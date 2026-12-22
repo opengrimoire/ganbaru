@@ -20,15 +20,47 @@ When each agent carries its own role, instructions, model, and approval mode, no
 
 Agents appear the first time any device detects Anthropic, OpenAI, Google, xAI, or OpenCode, or a person sets up GitHub, Kiro, Meta, or Pi there. Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
 
-- One line agent per model line, such as Claude's `@Opus` or Codex's `@Luna`. A line agent always runs the newest model of its line on the executing device. Line agents start on.
-- `@Mythos`, once a Claude account's catalog offers it.
-- One model agent per catalog model, such as `@Opus 5.5` or `@Luna 6`. Model names put the version after the line and drop a leading "GPT". Model agents start off.
+- One line agent per model line, such as `@Opus`, `@Luna`, `@Neon`, `@Spark`, or `@Grok`. A line agent always runs the newest model of its line on the executing device. Line agents start on, except a line that a newer line of its company replaces.
+- One model agent per catalog model, such as `@Opus 5.5` or `@Neon 4`. Model agents start off.
+
+A line that only some accounts receive, such as `@Mythos`, `@Wonder`, or `@Titanium`, gets its agent once the catalog offers it.
 
 A person can also add a named agent from the Custom agent dialog in Settings > Agents. Its name is one word, unique ignoring case, and never a model line. It sets a model of that provider, its reasoning, and its speed.
 
 Settings > Agents lists every agent of a provider with its `@` name, and a switch turns each one on or off. It is also provider setup: for each provider it shows whether the provider is installed and signed in on this device, and a test. Installation, executables, and credentials stay device-local. Removing a named agent deletes it when it was never used, and archives it otherwise (see [Agents and coordination](agents-and-coordination.md)).
 
 On a device without the provider, its agents still appear in channels and history, and a person can mention them. An agent has no home device: [agents and coordination](agents-and-coordination.md) says which desktop runs the work. Android never executes agent work.
+
+### Model names and order
+
+One table, `apps/client/src/lib/chat/models/model-lines.json`, lists the model lines of each company from the most to the least capable. Rust and TypeScript both read it. Support for a new line is one entry there.
+
+Names follow these rules:
+
+- A model with a line drops its brand and puts the version after the line: "GPT 5.6 Luna" becomes `@Luna 5.6`.
+- A model without a line keeps its brand, because the rest says nothing alone: `@Gemini 3.8 Flash`, `@Kimi K3.1 Pro`.
+- A provider that serves models of other companies adds its own name: `@Opus 5.5 Copilot`.
+- Google names its lines after chemical elements, so every element name is a line. A new element gets its line agent without an app update.
+- Any other unknown name stays as its company writes it, and gets no line agent.
+
+Every model and agent list uses the same order:
+
+1. New models with an unknown name, in the order of the provider's catalog. Reason: companies add new names at the top of their range more often than below it.
+2. Lines in table order, newest version first within each line. Google's lines follow the order of Google's own catalog, because element names have no rank.
+3. Other models by version, then by size.
+4. Routing entries such as Auto.
+
+### Models that are no longer offered
+
+A line agent moves to the newest model of its line. Any other agent keeps its exact model, so its model can leave the provider's catalog. Then:
+
+- The agent and its messages stay, and its name shows "(deprecated)" in Settings, in channels, and in the `@` menu.
+- A mention of it starts no work. The message says that the model is gone, and the person picks another agent. Ganbaru never swaps the model.
+- One row appears in [Notifications](../notifications.md) when the agent is on and in a channel.
+
+A line agent gets the same treatment only when its whole line is gone. A line that the account's plan never offered is not marked.
+
+Only a current, complete, and non-empty catalog from a working provider can say that a model is gone. A failed connection, a signed-out account, and a shared catalog that leaves models out say nothing.
 
 ### Deferred: extra accounts and ACP agents
 
@@ -121,7 +153,7 @@ A thread switches its own model with `/model` in a message that starts or contin
 4. The model of the agent's policy.
 5. The provider default.
 
-The executing device then runs the frozen model, or the newest model of a frozen line. When its catalog does not offer that model, the run uses the catalog's recommended model, else the model set in the provider's own tool. Without a catalog on that device, the frozen model runs as named.
+The executing device then runs the frozen model, or the newest model of a frozen line. When its catalog no longer offers that model, the work fails with that reason and runs nothing. Without a current catalog on that device, the frozen model runs as named. Work without a frozen model runs the catalog's recommended model, else the model set in the provider's own tool.
 
 The thread shows which model ran. The composer has no other model control, so a post never carries hidden model choices.
 

@@ -1,0 +1,100 @@
+{
+  "names": [
+    { "family": "claude", "id": "claude-opus-5-5", "name": "Opus 5.5", "short": "Opus 5.5", "agent": "Opus 5.5" },
+    { "family": "claude", "id": "claude-fable-5", "name": "Fable-5", "short": "Fable 5", "agent": "Fable 5" },
+    { "family": "claude", "id": "opus", "name": "  Opus   5.5 ", "short": "Opus 5.5", "agent": "Opus 5.5" },
+    { "family": "claude", "id": "sonnet[1m]", "name": "Sonnet 5.5 (1M context)", "short": "Sonnet 5.5 (1M context)", "agent": "Sonnet 5.5 (1M context)" },
+    { "family": "claude", "id": "claude-haiku-4-5-20251001", "name": "claude-haiku-4-5", "short": "Haiku 4.5", "agent": "Haiku 4.5" },
+    { "family": "claude", "id": "claude-3-7-sonnet", "name": "Claude 3.7 Sonnet", "short": "Sonnet 3.7", "agent": "Sonnet 3.7" },
+    { "family": "claude", "id": "claude-epic-6", "name": "Claude Epic 6", "short": "Claude Epic 6", "agent": "Claude Epic 6" },
+    { "family": "codex", "id": "gpt-6-luna", "name": "GPT-6-Luna", "short": "Luna 6", "agent": "Luna 6" },
+    { "family": "codex", "id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "short": "Sol 6.2", "agent": "Sol 6.2" },
+    { "family": "codex", "id": "gpt-5.6-sol", "name": "5.6 Sol", "short": "Sol 5.6", "agent": "Sol 5.6" },
+    { "family": "codex", "id": "gpt-6.2-sol-healthcare", "name": "GPT-6.2 Sol Healthcare", "short": "Sol 6.2 Healthcare", "agent": "Sol 6.2 Healthcare" },
+    { "family": "codex", "id": "gpt-5.3-codex", "name": "GPT-5.3-Codex", "short": "Codex 5.3", "agent": "Codex 5.3" },
+    { "family": "codex", "id": "gpt-5.3-codex-spark", "name": "GPT-5.3 Codex Spark", "short": "Codex Spark 5.3", "agent": "Codex Spark 5.3" },
+    { "family": "codex", "id": "gpt-5.5-codex-mini", "name": "gpt-5.5-codex-mini", "short": "codex mini 5.5", "agent": "codex mini 5.5" },
+    { "family": "codex", "id": "gpt-5", "name": "GPT-5", "short": "GPT 5", "agent": "GPT 5" },
+    { "family": "codex", "id": "gpt-5.4-nano", "name": "GPT-5.4 nano", "short": "GPT 5.4 nano", "agent": "GPT 5.4 nano" },
+    { "family": "codex", "id": "gpt-5.4-nano", "name": "nano 5.4", "short": "GPT 5.4 nano", "agent": "GPT 5.4 nano" },
+    { "family": "codex", "id": "gpt-5.5-pro", "name": "GPT-5.5 Pro", "short": "GPT 5.5 Pro", "agent": "GPT 5.5 Pro" },
+    { "family": "codex", "id": "gpt-4o-mini", "name": "GPT-4o mini", "short": "GPT 4o mini", "agent": "GPT 4o mini" },
+    { "family": "codex", "id": "gpt-image-1", "name": "GPT Image 1", "short": "GPT Image 1", "agent": "GPT Image 1" },
+    { "family": "google", "id": "gemini-4-neon", "name": "Gemini 4 Neon", "short": "Neon 4", "agent": "Neon 4" },
+    { "family": "google", "id": "gemini-4-neon", "name": "Gemini Neon", "short": "Neon 4", "agent": "Neon 4" },
+    { "family": "google", "id": "gemini-helium", "name": "Gemini Helium", "short": "Helium", "agent": "Helium" },
+    { "family": "google", "id": "gemini-5-krypton", "name": "Gemini 5 Krypton", "short": "Krypton 5", "agent": "Krypton 5" },
+    { "family": "google", "id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "short": "Gemini 3.8 Flash", "agent": "Gemini 3.8 Flash" },
+    { "family": "google", "id": "claude-opus-5-5", "name": "Claude Opus 5.5 (Thinking)", "short": "Opus 5.5 (Thinking)", "agent": "Opus 5.5 (Thinking) Google" },
+    { "family": "google", "id": "gpt-oss-120b", "name": "GPT-OSS 120B", "short": "GPT OSS 120B", "agent": "GPT OSS 120B Google" },
+    { "family": "grok", "id": "grok-4.7", "name": "Grok 4.7", "short": "Grok 4.7", "agent": "Grok 4.7" },
+    { "family": "grok", "id": "grok-4.20-0309-reasoning", "name": "Grok 4.20 (Reasoning)", "short": "Grok 4.20 (Reasoning)", "agent": "Grok 4.20 (Reasoning)" },
+    { "family": "grok", "id": "grok-build-0.1", "name": "Grok Build 0.1", "short": "Grok Build 0.1", "agent": "Grok Build 0.1" },
+    { "family": "grok", "id": "composer-2.5", "name": "Composer 2.5", "short": "Composer 2.5", "agent": "Composer 2.5" },
+    { "family": "meta", "id": "muse-spark-1.3", "name": "Muse Spark 1.3", "short": "Spark 1.3", "agent": "Spark 1.3" },
+    { "family": "meta", "id": "muse-wonder-full-1.0", "name": "Muse Wonder Full", "short": "Wonder 1.0 Full", "agent": "Wonder 1.0 Full" },
+    { "family": "meta", "id": "muse-spark-1.3-contributor", "name": "Muse Spark 1.3 Contributor", "short": "Spark 1.3 Contributor", "agent": "Spark 1.3 Contributor" },
+    { "family": "github", "id": "claude-opus-5.5", "name": "Claude Opus 5.5", "short": "Opus 5.5", "agent": "Opus 5.5 Copilot" },
+    { "family": "github", "id": "gpt-6-luna", "name": "GPT-6 Luna", "short": "Luna 6", "agent": "Luna 6 Copilot" },
+    { "family": "github", "id": "kimi-k3.1-pro", "name": "Kimi K3.1 Pro", "short": "Kimi K3.1 Pro", "agent": "Kimi K3.1 Pro Copilot" },
+    { "family": "github", "id": "mai-code-2-flash", "name": "MAI Code 2 Flash", "short": "MAI Code 2 Flash", "agent": "MAI Code 2 Flash Copilot" },
+    { "family": "kiro", "id": "auto", "name": "Auto", "short": "Auto", "agent": "Auto Kiro" },
+    { "family": "opencode", "id": "opencode/gpt-6-luna-free", "name": "GPT-6 Luna Free", "short": "Luna 6 Free", "agent": "Luna 6 Free OpenCode" },
+    { "family": "opencode", "id": "opencode/muse-spark-1.2", "name": "Muse Spark 1.2", "short": "Spark 1.2", "agent": "Spark 1.2 OpenCode" },
+    { "family": "opencode", "id": "alibaba/qwen4-35b-a3b", "name": "Qwen4 35B-A3B", "short": "Qwen4 35B A3B", "agent": "Qwen4 35B A3B OpenCode" },
+    { "family": "opencode", "id": "acme/lead-2", "name": "Lead 2", "short": "Lead 2", "agent": "Lead 2 OpenCode" },
+    { "family": "pi", "id": "anthropic/claude-opus-5.5", "name": "anthropic/claude-opus-5.5", "short": "Opus 5.5", "agent": "Opus 5.5 Pi" },
+    { "family": "acp", "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "short": "DeepSeek V4 Pro", "agent": "DeepSeek V4 Pro ACP" }
+  ],
+  "newest": [
+    {
+      "family": "codex",
+      "line": "sol",
+      "models": [["gpt-5.5-sol", "GPT-5.5-Sol"], ["gpt-5.6-sol-fast", "GPT-5.6-Sol-Fast"], ["gpt-5.6-sol", "GPT-5.6-Sol"], ["gpt-5.6-astra", "GPT-5.6-Astra"]],
+      "newest": "gpt-5.6-sol"
+    },
+    { "family": "codex", "line": "luna", "models": [["gpt-5.6-sol", "GPT-5.6-Sol"]], "newest": null },
+    {
+      "family": "claude",
+      "line": "sonnet",
+      "models": [["claude-sonnet-4-20250514", "Sonnet 4"], ["claude-sonnet-4-5-20250929", "Sonnet 4.5"], ["sonnet", "Sonnet 5.5"]],
+      "newest": "sonnet"
+    },
+    {
+      "family": "claude",
+      "line": "sonnet",
+      "models": [["claude-sonnet-4-20250514", "claude-sonnet-4-20250514"], ["claude-sonnet-4-5-20250929", "claude-sonnet-4-5-20250929"]],
+      "newest": "claude-sonnet-4-5-20250929"
+    },
+    {
+      "family": "google",
+      "line": "neon",
+      "models": [["gemini-4-neon", "Gemini 4 Neon"], ["gemini-4.5-neon", "Gemini Neon"], ["gemini-helium", "Gemini Helium"]],
+      "newest": "gemini-4.5-neon"
+    },
+    { "family": "google", "line": "helium", "models": [["gemini-4-neon", "Gemini 4 Neon"], ["gemini-helium", "Gemini Helium"]], "newest": "gemini-helium" },
+    { "family": "google", "line": "opus", "models": [["claude-opus-5-5", "Claude Opus 5.5"]], "newest": null },
+    {
+      "family": "grok",
+      "line": "grok",
+      "models": [["grok-build-9", "Grok Build 9"], ["grok-4.20-0309-reasoning", "Grok 4.20 (Reasoning)"], ["grok-4.7", "Grok 4.7"], ["grok-4.6", "Grok 4.6"], ["claude-opus-5-5", "Claude Opus 5.5"]],
+      "newest": "grok-4.7"
+    },
+    { "family": "grok", "line": "grok", "models": [["grok-build", "Grok Build"], ["composer-2.5", "Composer 2.5"]], "newest": null },
+    {
+      "family": "meta",
+      "line": "spark",
+      "models": [["muse-spark-1.3-contributor", "Muse Spark 1.3 Contributor"], ["muse-spark-1.3", "Muse Spark 1.3"], ["gpt-5.3-codex-spark", "GPT-5.3 Codex Spark"]],
+      "newest": "muse-spark-1.3"
+    },
+    { "family": "github", "line": "opus", "models": [["claude-opus-5.5", "Claude Opus 5.5"]], "newest": null }
+  ],
+  "aliases": [
+    { "family": "claude", "id": "opus", "name": "Opus 5.5", "alias": true },
+    { "family": "google", "id": "gemini-helium", "name": "Gemini Helium", "alias": true },
+    { "family": "meta", "id": "muse-wonder", "name": "Muse Wonder", "alias": true },
+    { "family": "google", "id": "gemini-4-neon", "name": "Gemini Neon", "alias": false },
+    { "family": "github", "id": "gemini-helium", "name": "Gemini Helium", "alias": false },
+    { "family": "opencode", "id": "opus", "name": "Opus", "alias": false }
+  ]
+}

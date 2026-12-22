@@ -141,6 +141,7 @@
       case "error": return chatErrorMessage({ code: cause.code });
       case "provider_limit": return t("chat.composer.providerLimitUntimed");
       case "owner_only": return t("chatErrors.reasons.ownerOnlyAgent");
+      case "model_not_offered": return t("chatErrors.reasons.modelNotOffered");
       case "launch":
       case "unknown": return t("chatErrors.generic");
     }
@@ -148,7 +149,7 @@
 
   /** The lead-in naming the agent and whether it failed before or after output. */
   function failureTitle(cause: ChatAgentFailureCause): string {
-    return cause.kind === "launch" || cause.kind === "owner_only"
+    return cause.kind === "launch" || cause.kind === "owner_only" || cause.kind === "model_not_offered"
       ? t("chat.runs.outcome.failedBeforeOutput", authorDisplayName)
       : t("chat.runs.outcome.failedAfterOutput", authorDisplayName);
   }

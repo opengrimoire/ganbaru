@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod events;
+pub mod model_lines;
 pub mod model_recommendation;
 pub mod models;
 pub mod protected_paths;

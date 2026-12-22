@@ -43,3 +43,14 @@ pub fn provider_family_display_name(family_id: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// The word the family `family_id` adds to the name of an agent whose model another company
+/// makes, as in `Opus 5.5 Copilot`: the product people know the provider by.
+#[must_use]
+pub fn provider_agent_suffix(family_id: &str) -> Option<&'static str> {
+    match family_id {
+        "github" => Some("Copilot"),
+        "acp" => Some("ACP"),
+        _ => provider_family_display_name(family_id),
+    }
+}

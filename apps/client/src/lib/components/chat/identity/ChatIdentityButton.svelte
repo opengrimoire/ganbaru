@@ -9,7 +9,7 @@
   import { agentCardStatus } from "$lib/chat/agents/agent-card-status";
   import type { ChatModelParticipant } from "$lib/chat/agents/participant-identity";
   import { compactModelOptionLabel } from "$lib/chat/composer/model-picker-model";
-  import { formatModelDisplayName } from "$lib/chat/composer/model-company";
+  import { shortModelName } from "$lib/chat/models/model-lines";
   import { agentExecutionSummary } from "$lib/chat/agents/execution-summary";
   import { chatAgentModelParticipant } from "$lib/chat/agents/identity";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -88,7 +88,7 @@
   const cardModel = $derived(agentModel ?? model);
   const cardReasoning = $derived(agentReasoning() ?? cardModel?.defaultReasoning ?? null);
   const formattedModelName = $derived(cardModel
-    ? formatModelDisplayName(cardModel.displayName)
+    ? shortModelName(cardModel.providerFamilyId, { id: cardModel.modelId ?? "", displayName: cardModel.displayName })
     : null);
   const formattedReasoning = $derived(cardReasoning
     ? compactModelOptionLabel(

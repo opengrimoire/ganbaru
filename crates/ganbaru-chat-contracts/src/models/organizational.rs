@@ -1182,6 +1182,8 @@ pub struct ChatDeviceProviderStatusRead {
     pub device_id: String,
     pub available: bool,
     pub models: Vec<ProviderModel>,
+    /// Whether the provider lists models this status leaves out.
+    pub models_partial: bool,
     pub usage_limits: Option<ChatDeviceUsageLimitsRead>,
 }
 

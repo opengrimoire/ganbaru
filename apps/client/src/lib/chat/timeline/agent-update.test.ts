@@ -290,6 +290,10 @@ describe("failure updates", () => {
     expect(cause(failure({ launchFailure: true, reason: "owner_only_agent" }, null))).toEqual({ kind: "owner_only" });
   });
 
+  it("reads work refused because the agent's model is gone", () => {
+    expect(cause(failure({ launchFailure: true, reason: "model_not_offered" }, null))).toEqual({ kind: "model_not_offered" });
+  });
+
   it("falls back to an unknown cause for codes and payloads this build does not know", () => {
     expect(chatAgentUpdatePresentation(failure({ code: "from_a_newer_build" })))
       .toMatchObject({ kind: "failure", cause: { kind: "unknown" }, code: "from_a_newer_build" });

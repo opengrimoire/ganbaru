@@ -45,6 +45,11 @@ export function promptCatalogKey(input: {
 /** The word that starts a model choice in a channel message; the backend reads the first one. */
 export const MODEL_COMMAND = "/model";
 
+/** Whether channel message `text` names a model with `/model <model>`, as the backend reads it. */
+export function namesModel(text: string): boolean {
+  return /(?:^|\s)\/model\s+\S/u.test(text);
+}
+
 /**
  * One `/model <id>` suggestion per model the agent's provider offers, so the model choice is discoverable
  * from the slash menu. Choosing one inserts the token into the draft instead of running anything.

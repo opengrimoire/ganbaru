@@ -5,13 +5,17 @@ import { chatPersonalNoticeReads, chatReviewQueueReads } from "$lib/chat/notific
 import { listRecentNotesMentions } from "$lib/api/notes/collaboration";
 import { listenSyncApplied } from "$lib/api/sync";
 import { attentionSignals, type ChatAttentionSignal } from "$lib/chat/notifications/gate";
-import { readChatAgent } from "$lib/api/chat/coordination";
+import { listChatAgents, readChatAgent } from "$lib/api/chat/coordination";
+import { listenForProviderActivity, readChatSettings } from "$lib/api/chat/settings";
+import { channelAgentModels, type ChannelAgentModels } from "$lib/chat/agents/agent-model";
 import { chatAgentCompany } from "$lib/chat/agents/identity";
 import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { isNotesSyncTable } from "$lib/notes/sync-presentation";
 import { availableAppUpdate, startAppUpdateChecks } from "$lib/notifications/device-updates";
 import {
+  agentModelItems,
+  agentModelKey,
   appUpdateItems,
   assignmentItems,
   authorityItems,
@@ -66,6 +70,12 @@ const contacts = getContacts();
 const sync = getSync();
 const authority = getSyncAuthorityState();
 
+/** Reads which agents of the person's channels lost their model. */
+async function readAgentModels(): Promise<ChannelAgentModels> {
+  const [agents, archived, settings] = await Promise.all([listChatAgents(false), listChatAgents(true), readChatSettings()]);
+  return channelAgentModels([...agents, ...archived], settings);
+}
+
 // The Chat lists read through the window's shared reads and also show what the Chat readers of a change read.
 const notices = new PolledSource("Chat messages", () => chatPersonalNoticeReads.request());
 const reviewQueue = new PolledSource(
@@ -74,7 +84,8 @@ const reviewQueue = new PolledSource(
 );
 const mentions = new PolledSource("Notes mentions", listRecentNotesMentions);
 const backup = new PolledSource("backup status", getAutomaticBackupStatus);
-const polled = [notices, reviewQueue, mentions, backup] as const;
+const agentModels = new PolledSource("agent models", readAgentModels);
+const polled = [notices, reviewQueue, mentions, backup, agentModels] as const;
 
 function readStored(): ReadonlySet<string> {
   const vaultId = activeVaultIdentity();
@@ -202,6 +213,7 @@ const reported = $derived.by((): NotificationItem[] => {
     ...(inbox === null ? [] : invitationItems(t, inbox, invitations.now)),
     ...contactRequestItems(t, contacts.receivedPending),
     ...assignmentItems(t, reviewQueue.value ?? [], (agentId) => agentIcons.get(agentId) ?? null),
+    ...agentModelItems(t, agentModels.value?.withdrawn ?? []),
     ...messageItems(t, notices.value ?? []),
     ...noteMentionItems(t, mentions.value ?? []),
     ...conflictItems(t, syncConflictLines(t, syncPresentations, sync.status)),
@@ -256,6 +268,7 @@ const readySources = $derived.by((): ReadonlySet<NotificationSource> => {
   if (invitations.data !== null) ready.add("invitation").add("approval").add("transfer");
   if (contacts.loaded) ready.add("contactRequest");
   if (reviewQueue.phase === "ready") ready.add("assignment");
+  if (agentModels.phase === "ready") ready.add("agentModel");
   if (notices.phase === "ready") ready.add("message");
   if (mentions.phase === "ready") ready.add("note");
   if (backup.phase === "ready") ready.add("backup");
@@ -266,6 +279,9 @@ const readySources = $derived.by((): ReadonlySet<NotificationSource> => {
   if (availableAppUpdate() !== null) ready.add("appUpdate");
   return ready;
 });
+
+/** Keys of rows a ready source cannot judge now, so a provider that is signed out for a while announces nothing twice. */
+const heldKeys = $derived<ReadonlySet<string>>(new Set((agentModels.value?.undecided ?? []).map(agentModelKey)));
 
 const inboxLoadFailed = $derived(invitations.failure !== null && invitations.failure.action === null);
 const contactsLoadFailed = $derived(!contacts.loaded && contacts.error !== null);
@@ -332,6 +348,8 @@ function start(): () => void {
     if (tables.some(isNotesSyncTable)) void mentions.refresh();
   }), isStopped);
   keepListener(stops, "automatic backups", listenForAutomaticBackupChanges(() => void backup.refresh()), isStopped);
+  // A probe refreshes a provider's catalog and ends with this event.
+  keepListener(stops, "provider activity", listenForProviderActivity(() => void agentModels.refresh()), isStopped);
   // Loading also starts the store's own listener for contact changes that sync applies.
   void contacts.ensureLoaded();
   // A contact request from another person arrives with no sync change.
@@ -358,11 +376,11 @@ function start(): () => void {
     const syncing = $derived(sync.status.state !== "off");
     $effect(() => (syncing ? authority.subscribe() : undefined));
     $effect(() => {
-      updateRead(pruneRead(read, new Set(listed.flatMap((item) => item.keys)), readySources));
+      updateRead(pruneRead(read, new Set([...listed.flatMap((item) => item.keys), ...heldKeys]), readySources));
     });
     $effect(() => readAgentIcons(reviewQueue.value ?? []));
     $effect(() => {
-      updateFirstSeen(recordFirstSeen(firstSeen, reported, readySources, Date.now()));
+      updateFirstSeen(recordFirstSeen(firstSeen, reported, readySources, Date.now(), heldKeys));
     });
   }));
 
@@ -399,6 +417,7 @@ function startAnnouncing(target: NotificationsAnnouncer): () => void {
         reported,
         readySources,
         (item) => isUnread(item, effectiveRead),
+        heldKeys,
       );
       untrack(() => {
         updateAnnounced(pass.announced);

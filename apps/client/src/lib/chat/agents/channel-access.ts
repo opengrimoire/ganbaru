@@ -3,13 +3,18 @@ import type {
   ChatAgentAccessSource,
   ChatAgentPolicyRead,
   ChatAgentResolvedAccessRead,
+  ChatAiAgentRead,
   ChatEffectiveAgentAccess,
   ChatParticipantId,
   ModelId,
   ProviderModel,
+  ProviderModelCatalog,
 } from "$lib/chat/contracts";
 import { CHAT_AGENT_ACCESS_LEVELS } from "$lib/chat/contracts";
+import { lineDisplayName, shortModelName } from "$lib/chat/models/model-lines";
 import type { Translate } from "$lib/i18n/translator.svelte";
+import { agentFollowedLine } from "./agent-names";
+import { selectedEffortLabel } from "./agent-roster";
 
 /** The access every scope inherits until the app settings choose another. */
 export const CHAT_DEFAULT_AGENT_ACCESS: ChatAgentAccess = "own";
@@ -116,28 +121,38 @@ export interface ChatAgentModelCatalog {
 }
 
 /**
- * The model an agent runs, as dispatch resolves it: its own model while the catalog offers it, else the
- * catalog's recommended model. Without a catalog on this device the agent's own model runs as named, or `null`
- * when the provider picks.
+ * The model an agent runs, as dispatch resolves it: its own model, whether or not the catalog still offers it, since no
+ * other model answers in its place, or the catalog's recommended model for an agent that names none. It is `null` when
+ * the provider picks.
  */
 export function chatAgentDefaultModelId(
   policy: Pick<ChatAgentPolicyRead, "providerManagedModel" | "modelId"> | null,
   catalog: ChatAgentModelCatalog | null,
 ): ModelId | null {
   const modelId = policy && !policy.providerManagedModel ? policy.modelId : null;
-  if (!catalog) return modelId;
-  if (modelId && catalog.models.some((model) => model.id === modelId)) return modelId;
-  return catalog.recommendedModelId;
+  return modelId ?? catalog?.recommendedModelId ?? null;
 }
 
-/** The model an agent runs, by display name. */
-export function chatAgentDefaultModelName(
+/** The fields of an agent that say which model it runs. */
+type ChatAgentModelFields = Pick<ChatAiAgentRead, "agentKind" | "participant" | "providerFamilyId"> & {
+  latestPolicy: Pick<ChatAgentPolicyRead, "providerManagedModel" | "modelId" | "modelOptions"> | null;
+};
+
+/**
+ * The sentence that says what model an agent runs: the newest of its line for an agent that follows one, any other
+ * agent its own model and effort.
+ */
+export function chatAgentModelSentence(
   t: Translate,
-  policy: Pick<ChatAgentPolicyRead, "providerManagedModel" | "modelId"> | null,
-  catalog: ChatAgentModelCatalog | null,
+  agent: ChatAgentModelFields,
+  catalog: Pick<ProviderModelCatalog, "models" | "recommendedModelId"> | null,
 ): string {
-  const modelId = chatAgentDefaultModelId(policy, catalog);
-  if (!modelId) return t("chat.agentAccess.providerDefault");
-  return catalog?.models.find((model) => model.id === modelId)?.displayName ?? modelId;
+  const line = agentFollowedLine(agent);
+  if (line) return t("chat.agentAccess.newestOfLine", lineDisplayName(line));
+  const modelId = chatAgentDefaultModelId(agent.latestPolicy, catalog);
+  if (!modelId) return t("chat.agentAccess.fixedModel", t("chat.agentAccess.providerDefault"));
+  const model = catalog?.models.find((entry) => entry.id === modelId);
+  const name = shortModelName(agent.providerFamilyId, model ?? { id: modelId, displayName: modelId });
+  const effort = model ? selectedEffortLabel(agent.latestPolicy?.modelOptions ?? [], model.options) : null;
+  return effort ? t("chat.agentAccess.fixedModelEffort", name, effort) : t("chat.agentAccess.fixedModel", name);
 }
-

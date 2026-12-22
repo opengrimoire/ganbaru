@@ -9,11 +9,9 @@
     ChatChannelRead,
     ChatChannelRememberedApprovalRead,
     ChatParticipantId,
-    ProviderModelCatalog,
   } from "$lib/chat/contracts";
-  import { selectedEffortLabel } from "$lib/chat/agents/agent-roster";
-  import { chatAgentBehaviorLine, chatAgentDefaultModelName, ownAccessAvailable } from "$lib/chat/agents/channel-access";
-  import { formatModelDisplayName } from "$lib/chat/composer/model-company";
+  import { agentLabel } from "$lib/chat/agents/agent-model";
+  import { chatAgentBehaviorLine, chatAgentModelSentence, ownAccessAvailable } from "$lib/chat/agents/channel-access";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import ChatAgentScopeSettings, { type ChatAgentScopeValue } from "$lib/components/chat/agents/ChatAgentScopeSettings.svelte";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
@@ -79,18 +77,9 @@
         provider.configuration.instanceId === agent.localProviderInstanceId
       ))?.modelCatalog ?? null;
       const behavior = chatAgentBehaviorLine(t, resolved, agent.participant.displayName);
-      return [{ agent, resolved, behavior, modelLabel: modelLabel(agent, catalog) }];
+      return [{ agent, resolved, behavior, modelLabel: chatAgentModelSentence(t, agent, catalog) }];
     });
   });
-
-  /** What an agent runs: a line agent the newest model of its line, any other agent its own model and effort. */
-  function modelLabel(agent: ChatAiAgentRead, catalog: ProviderModelCatalog | null): string {
-    if (agent.agentKind === "line") return t("chat.agentAccess.newestOfLine", agent.participant.displayName);
-    const modelName = formatModelDisplayName(chatAgentDefaultModelName(t, agent.latestPolicy, catalog));
-    const model = catalog?.models.find((entry) => entry.id === agent.latestPolicy?.modelId);
-    const effort = model ? selectedEffortLabel(agent.latestPolicy?.modelOptions ?? [], model.options) : null;
-    return effort ? t("chat.agentAccess.fixedModelEffort", modelName, effort) : t("chat.agentAccess.fixedModel", modelName);
-  }
 
   async function load(channelId: string): Promise<void> {
     const current = ++request;
@@ -197,7 +186,7 @@
             <ChatParticipantAvatar participant={row.agent.participant} agent={row.agent} size={AVATAR_SIZE} />
             <div class="grid min-w-0 flex-1 gap-1">
               <div class="flex min-w-0 items-center gap-1">
-                <span class="agent-name" dir="auto">{row.agent.participant.displayName}</span>
+                <span class="agent-name" dir="auto">{agentLabel(t, row.agent.participant, chat.agentsWithoutModel)}</span>
                 <button
                   type="button"
                   class="agent-remove"

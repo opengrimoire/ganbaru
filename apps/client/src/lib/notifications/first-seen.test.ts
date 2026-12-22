@@ -29,6 +29,11 @@ describe("recordFirstSeen", () => {
     expect([...next.keys()]).toEqual(["appUpdate:1.0.0"]);
   });
 
+  it("keeps the time of a row its source cannot judge now", () => {
+    const seen: FirstSeen = new Map([["authority:kit", 1]]);
+    expect(recordFirstSeen(seen, [], ALL_READY, 100, new Set(["authority:kit"])).get("authority:kit")).toBe(1);
+  });
+
   it("dates a row that comes back after it was resolved from its return", () => {
     const gone = recordFirstSeen(new Map([["authority:kit", 1]]), [], ALL_READY, 50);
     expect(recordFirstSeen(gone, [{ key: "authority:kit", atMs: null }], ALL_READY, 100).get("authority:kit")).toBe(100);

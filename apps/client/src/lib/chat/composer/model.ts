@@ -16,7 +16,8 @@ import type {
 } from "$lib/chat/contracts";
 import { parseApprovalSubject, parseSessionPermissionGrant } from "$lib/chat/validation/events";
 import { readArray } from "$lib/utils/readers";
-import { compareCompanyModels, modelCompany } from "./model-company";
+import { isProviderRoute, sortCompanyModels } from "$lib/chat/models/model-order";
+import { modelCompany } from "./model-company";
 export { clipboardImageFiles } from "$lib/utils/clipboard-images";
 
 export const CHAT_IMAGE_LIMIT = 8;
@@ -37,9 +38,6 @@ export function isProviderAvailable(provider: ProviderInstanceRead): boolean {
   return provider.configuration.enabled && provider.lastProbe?.state === "healthy";
 }
 
-/** Model ids that route to whatever the provider decides instead of naming a model. */
-const PROVIDER_ROUTE_MODEL_IDS: ReadonlySet<string> = new Set(["auto", "default"]);
-
 /**
  * Selects the catalog's recommended model when it is listed, otherwise the strongest
  * built-in model of the first listed company.
@@ -50,20 +48,17 @@ export function recommendedProviderModel(
 ): ProviderModel | null {
   const pool = candidates.filter((model) => (
     (model.availability === "available" || model.availability === "stale")
-    && !PROVIDER_ROUTE_MODEL_IDS.has(model.id.toLowerCase())
+    && !isProviderRoute(model)
   ));
   const recommendedModelId = provider.modelCatalog?.recommendedModelId ?? null;
   const recommended = pool.find((model) => model.id === recommendedModelId);
   if (recommended) return recommended;
   const first = pool[0];
   if (!first) return null;
-  const company = modelCompany(provider.configuration.familyId, first);
-  const sameCompany = pool.filter((model) => (
-    modelCompany(provider.configuration.familyId, model).id === company.id
-  ));
-  return [...sameCompany].sort((left, right) => (
-    compareCompanyModels(company.id, left, right)
-  ))[0] ?? first;
+  const { familyId } = provider.configuration;
+  const company = modelCompany(familyId, first);
+  const sameCompany = pool.filter((model) => modelCompany(familyId, model).id === company.id);
+  return sortCompanyModels(familyId, company.id, sameCompany)[0] ?? first;
 }
 
 /**

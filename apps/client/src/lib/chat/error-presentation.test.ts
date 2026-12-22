@@ -84,6 +84,11 @@ describe("chatErrorMessage", () => {
     expect(es.chatErrors.reasons.agentNotGranted("Ana")).toContain("Ana");
   });
 
+  it("says that the model is gone instead of the code's message", () => {
+    expect(chatErrorMessage({ code: "configuration_invalid", details: { reason: "model_not_offered" } }, "Fallback"))
+      .toBe(en.chatErrors.reasons.modelNotOffered);
+  });
+
   it("ignores unknown reasons and falls through to the code", () => {
     expect(chatErrorMessage({ code: "conflict", details: { reason: "invented" } })).toBe(en.chatErrors.codes.conflict);
   });

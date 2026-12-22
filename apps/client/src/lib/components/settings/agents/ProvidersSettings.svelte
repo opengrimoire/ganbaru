@@ -10,8 +10,8 @@
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import * as chatApi from "$lib/api/chat";
-  import { newestModelOfLine } from "$lib/chat/agents/agent-names";
-  import { familyAgentRoster, isRemovableAgent, listedCatalogModels, sortCatalogModels } from "$lib/chat/agents/agent-roster";
+  import { agentLabel } from "$lib/chat/agents/agent-model";
+  import { agentCatalogModel, familyAgentRoster, isRemovableAgent, listedCatalogModels, sortCatalogModels } from "$lib/chat/agents/agent-roster";
   import type {
     ChatAiAgentRead,
     ProviderFamilyMetadataRead,
@@ -23,8 +23,9 @@
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { GENERIC_ACP_FAMILY_ID, providerCliName, providerCliSummary, providerFamilyCliName, providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import { providerVersionNotice, type ProviderVersionNotice } from "$lib/chat/provider-version";
-  import { formatModelDisplayName, modelCompany } from "$lib/chat/composer/model-company";
+  import { modelCompany, modelCompanyForIdentity, type ModelCompanyIdentity } from "$lib/chat/composer/model-company";
   import { familiesInPickerOrder, providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
+  import { shortModelName } from "$lib/chat/models/model-lines";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import type { Component, ComponentProps } from "svelte";
   import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
@@ -106,30 +107,32 @@
   );
   const models = $derived.by(() => {
     const query = search.trim().toLocaleLowerCase(localization.locale);
-    const collator = new Intl.Collator(localization.locale);
     const familyId = selectedProvider?.configuration.familyId ?? "";
     const listed = listedCatalogModels(familyId, selectedProvider?.modelCatalog?.models ?? [])
       .filter((model) => !query
-        || formatModelDisplayName(model.displayName).toLocaleLowerCase(localization.locale).includes(query)
+        || shortModelName(familyId, model).toLocaleLowerCase(localization.locale).includes(query)
         || model.id.toLocaleLowerCase(localization.locale).includes(query));
-    return sortCatalogModels(familyId, listed, collator.compare);
+    return sortCatalogModels(familyId, listed);
   });
   /** Custom agents are created where providers run, so only a device with local execution offers the dialog. */
   const canCreateAgents = platformHasCapability(BUILD_PLATFORM_PROFILE, "chat.local-execution");
   const roster = $derived(familyAgentRoster(
     selectedProvider?.configuration.familyId ?? "",
     chat.agentIdentities,
+    selectedProvider?.modelCatalog?.models ?? [],
     new Intl.Collator(localization.locale).compare,
   ));
   const hasArchivedAgents = $derived(roster.namedAgents.some((agent) => agent.hiddenAt !== null));
-  /** The line and named agents whose name holds the search, listed above the catalog models. */
-  const listedAgents = $derived.by(() => {
-    const query = search.trim().toLocaleLowerCase(localization.locale);
-    return [...roster.lineAgents, ...roster.namedAgents].filter((agent) => (
-      (showArchived || agent.hiddenAt === null)
-      && (!query || agent.participant.displayName.toLocaleLowerCase(localization.locale).includes(query))
-    ));
-  });
+  /** The model agents in use whose model the catalog lost, which stay listed so a person can turn them off. */
+  const withdrawnAgents = $derived([...roster.modelAgents.values()].filter((agent) => (
+    chat.agentsWithoutModel.has(agent.participant.id)
+    && (agent.participant.archivedAt === null || agent.channelCount > 0)
+  )));
+  /** The agents without a catalog row whose name holds the search: line and named agents above the catalog models, withdrawn ones below. */
+  const listedAgents = $derived([...roster.lineAgents, ...roster.namedAgents].filter((agent) => (
+    (showArchived || agent.hiddenAt === null) && agentMatchesSearch(agent)
+  )));
+  const listedWithdrawnAgents = $derived(withdrawnAgents.filter(agentMatchesSearch));
 
   $effect(() => {
     if (!hasArchivedAgents) showArchived = false;
@@ -301,14 +304,17 @@
     });
   }
 
-  /** The catalog model whose company icon an agent above the catalog shows. */
-  function agentAvatarModel(agent: ChatAiAgentRead): ProviderModel | null {
-    if (!selectedProvider) return null;
-    const models = selectedProvider.modelCatalog?.models ?? [];
-    if (agent.agentKind === "line") {
-      return newestModelOfLine(selectedProvider.configuration.familyId, agent.participant.displayName.trim().toLowerCase(), models);
-    }
-    return models.find((model) => model.id === agent.latestPolicy?.modelId) ?? null;
+  function agentMatchesSearch(agent: ChatAiAgentRead): boolean {
+    const query = search.trim().toLocaleLowerCase(localization.locale);
+    return !query || agent.participant.displayName.toLocaleLowerCase(localization.locale).includes(query);
+  }
+
+  /** The company whose icon an agent without a catalog row shows. */
+  function agentCompany(agent: ChatAiAgentRead): ModelCompanyIdentity {
+    const model = agentCatalogModel(agent, selectedProvider?.modelCatalog?.models ?? []);
+    return model
+      ? modelCompany(agent.providerFamilyId, model)
+      : modelCompanyForIdentity(agent.providerFamilyId, agent.latestPolicy?.modelId ?? null);
   }
 
   function providerStateLabel(provider: ProviderInstanceRead): string {
@@ -661,41 +667,18 @@
                       <p class="catalog-warning">{t("settings.agents.models.catalogStale")}</p>
                     {/if}
 
-                    {#if models.length === 0 && listedAgents.length === 0}
+                    {#if models.length === 0 && listedAgents.length === 0 && listedWithdrawnAgents.length === 0}
                       <p class="models-empty">
                         {search.trim() ? t("settings.agents.models.noSearchResults") : t("settings.agents.models.empty")}
                       </p>
                     {:else}
                       <div class="model-list">
                         {#each listedAgents as agent (agent.participant.id)}
-                          {@const agentCompany = modelCompany(selectedProvider.configuration.familyId, agentAvatarModel(agent))}
-                          <div class="model-row" class:archived={agent.hiddenAt !== null}>
-                            <ChatModelAvatar familyId={agentCompany.iconFamilyId} label={agentCompany.name} size={25} />
-                            <div class="model-identity">
-                              <span class="model-name">@{agent.participant.displayName}</span>
-                              {#if agent.agentKind === "line"}
-                                <span
-                                  class="latest-mark"
-                                  role="img"
-                                  aria-label={t("settings.agents.roster.latest")}
-                                  data-app-tooltip={t("settings.agents.roster.latest")}
-                                ><CircleQuestionMark size={14} strokeWidth={1.8} aria-hidden="true" /></span>
-                              {/if}
-                            </div>
-                            <div class="model-actions">
-                              <Switch
-                                checked={agent.participant.archivedAt === null}
-                                ariaLabel={`@${agent.participant.displayName}`}
-                                disabled={selectedBusy}
-                                onChange={(enabled) => void setAgentEnabled(agent, enabled)}
-                              />
-                              {@render agentRemoveAction(agent, selectedBusy)}
-                            </div>
-                          </div>
+                          {@render agentRow(agent, selectedBusy)}
                         {/each}
                         {#each models as model (model.id)}
                           {@const modelAgent = roster.modelAgents.get(model.id)}
-                          {@const modelName = modelAgent?.participant.displayName ?? formatModelDisplayName(model.displayName)}
+                          {@const modelName = modelAgent?.participant.displayName ?? shortModelName(selectedProvider.configuration.familyId, model)}
                           {@const company = modelCompany(selectedProvider.configuration.familyId, model)}
                           <div class="model-row">
                             <ChatModelAvatar familyId={company.iconFamilyId} label={company.name} size={25} />
@@ -714,6 +697,9 @@
                               {@render agentRemoveAction(modelAgent, selectedBusy)}
                             </div>
                           </div>
+                        {/each}
+                        {#each listedWithdrawnAgents as agent (agent.participant.id)}
+                          {@render agentRow(agent, selectedBusy)}
                         {/each}
                       </div>
                     {/if}
@@ -775,6 +761,34 @@
     </div>
   {/if}
 </section>
+
+{#snippet agentRow(agent: ChatAiAgentRead, busy: boolean)}
+  {@const company = agentCompany(agent)}
+  {@const name = agentLabel(t, agent.participant, chat.agentsWithoutModel)}
+  <div class="model-row" class:archived={agent.hiddenAt !== null}>
+    <ChatModelAvatar familyId={company.iconFamilyId} label={company.name} size={25} />
+    <div class="model-identity">
+      <span class="model-name">@{name}</span>
+      {#if agent.agentKind === "line"}
+        <span
+          class="latest-mark"
+          role="img"
+          aria-label={t("settings.agents.roster.latest")}
+          data-app-tooltip={t("settings.agents.roster.latest")}
+        ><CircleQuestionMark size={14} strokeWidth={1.8} aria-hidden="true" /></span>
+      {/if}
+    </div>
+    <div class="model-actions">
+      <Switch
+        checked={agent.participant.archivedAt === null}
+        ariaLabel={`@${name}`}
+        disabled={busy}
+        onChange={(enabled) => void setAgentEnabled(agent, enabled)}
+      />
+      {@render agentRemoveAction(agent, busy)}
+    </div>
+  </div>
+{/snippet}
 
 {#snippet agentRemoveAction(agent: ChatAiAgentRead | undefined, busy: boolean)}
   {#if agent && isRemovableAgent(agent) && agent.hiddenAt !== null}

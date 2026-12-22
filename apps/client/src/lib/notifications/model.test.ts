@@ -7,6 +7,8 @@ import type { ChatAttentionSignal } from "$lib/chat/notifications/gate";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
 import {
   MAX_NOTIFICATION_KEY_LENGTH,
+  agentModelItems,
+  agentModelKey,
   appUpdateItems,
   assignmentItems,
   authorityItems,
@@ -241,6 +243,19 @@ describe("Chat notifications", () => {
     expect(unknown!.agent).toEqual({ name: "Sol", iconFamilyId: null });
     expect(known!.project).toEqual(project);
     expect(known!.person).toBeNull();
+  });
+});
+
+describe("agents whose model is gone", () => {
+  it("names the agent, opens Settings > Agents, and keeps one key per agent", () => {
+    const [row] = agentModelItems(t, [{ agentId: "agent-catalog:1", name: "Argon 4", iconFamilyId: "google" }]);
+    expect(plain(row!.title)).toBe("Argon 4 is no longer offered");
+    expect(row).toMatchObject({
+      source: "agentModel",
+      agent: { name: "Argon 4", iconFamilyId: "google" },
+      target: { kind: "settings", section: "agents" },
+      keys: [agentModelKey("agent-catalog:1")],
+    });
   });
 });
 

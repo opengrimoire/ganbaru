@@ -29,7 +29,10 @@ The recommendation prefers the native company's balanced flagship, newest versio
 
 - Anthropic: Opus, then Mythos, Fable, Sonnet, and Haiku.
 - OpenAI: Sol, then Astra, Terra, and Luna.
-- Mixed catalogs such as OpenCode: Anthropic, then OpenAI, then their first listed model.
+- Google: Neon, then Carbon and Helium.
+- Meta: Spark, then Wonder and Ember.
+- xAI: the newest numbered Grok.
+- Mixed catalogs such as OpenCode: Anthropic, OpenAI, Google, xAI, Meta, then their first listed model.
 - Routing entries such as Auto are never recommended.
 
 ### Archive and removal

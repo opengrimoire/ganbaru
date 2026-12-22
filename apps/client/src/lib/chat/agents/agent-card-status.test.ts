@@ -40,7 +40,7 @@ function limits(usedPercent: number): ProviderUsageLimitsObservation {
 }
 
 function deviceStatus(available: boolean, models: ProviderModel[] = []): ChatDeviceProviderStatusRead {
-  return { deviceId: "device-desktop", available, models, usageLimits: limits(30) };
+  return { deviceId: "device-desktop", available, models, modelsPartial: false, usageLimits: limits(30) };
 }
 
 function agent(

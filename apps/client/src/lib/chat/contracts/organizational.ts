@@ -575,6 +575,8 @@ export interface ChatDeviceProviderStatusRead {
   deviceId: string;
   available: boolean;
   models: ProviderModel[];
+  /** Whether the provider lists models this status leaves out, so a missing one says nothing. */
+  modelsPartial: boolean;
   usageLimits: ProviderUsageLimitsObservation | null;
 }
 

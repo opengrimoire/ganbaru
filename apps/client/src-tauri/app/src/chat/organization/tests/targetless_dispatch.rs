@@ -79,7 +79,7 @@ async fn add_channel_agent(pool: &SqlitePool, channel_id: &str, access: &str) {
             TEST_FAMILY.to_string(),
             FamilyCatalog {
                 agents: vec![agent],
-                gated_lines: Vec::new(),
+                lines: Vec::new(),
             },
         )]),
     )

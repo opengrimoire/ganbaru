@@ -78,6 +78,12 @@ describe("announcementPass", () => {
     expect(announcementPass(gone.announced, [item("conflict", "a")], ALL_READY, unread).announce).toHaveLength(1);
   });
 
+  it("does not announce a row again after its source could not judge it for a while", () => {
+    const held = announcementPass(baselined(["agentModel:a"]), [], ALL_READY, unread, new Set(["agentModel:a"]));
+    expect([...held.announced.keys]).toEqual(["agentModel:a"]);
+    expect(announcementPass(held.announced, [item("agentModel", "a")], ALL_READY, unread).announce).toEqual([]);
+  });
+
   it("keeps at most the bound of keys", () => {
     const rows = Array.from({ length: MAX_ANNOUNCED_KEYS + 5 }, (_, index) => item("contactRequest", `${index}`));
     expect(announcementPass(baselined(), rows, ALL_READY, unread).announced.keys.size).toBe(MAX_ANNOUNCED_KEYS);

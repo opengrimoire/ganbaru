@@ -34,7 +34,7 @@ pub static META_PROFILE: AcpProfile = AcpProfile {
     family: ProviderFamily {
         id: "meta",
         display_name: META_DISPLAY_NAME,
-        native_company: NativeCompany::None,
+        native_company: NativeCompany::Meta,
         protocol_name: "acp",
         maturity: ProviderMaturity::Beta,
         executable_candidates: &["muse"],

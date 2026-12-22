@@ -74,7 +74,7 @@ Daily agent usage replicates one row per executing device, agent, and local date
 
 ### Provider status
 
-Provider status replicates one row per desktop and provider family, and only that desktop writes it. A phone never runs agents, so it uses these rows to show what the desktop that would run an agent offers. A row holds whether the family can start, a bounded model catalog, and the last plan limits.
+Provider status replicates one row per desktop and provider family, and only that desktop writes it. A phone never runs agents, so it uses these rows to show what the desktop that would run an agent offers. A row holds whether the family can start, a bounded model catalog, and the last plan limits. A catalog that leaves models out to stay within its bound says so, so a phone never reads a missing model as withdrawn.
 
 The desktop never writes model descriptions, probe output, executables, provider homes, paths, account emails, or raw provider payloads. It rewrites a row only when its content changes.
 

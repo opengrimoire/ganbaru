@@ -949,7 +949,7 @@ fn leaves_harmless_lookalikes_of_category_keywords_open() {
         ("analytics.google.com", "/", "nsfw"),
         ("javascript.info", "/", "nsfw"),
         ("www.xxxlutz.de", "/", "nsfw"),
-        ("reddit.com", "/r/unixporn/", "nsfw"),
+        ("www.dickinson.edu", "/", "nsfw"),
         ("reddit.com", "/r/dataanalysis/", "nsfw"),
         ("www.pygame.org", "/", "gaming"),
         ("console.aws.amazon.com", "/", "shopping"),
@@ -971,6 +971,8 @@ fn blocks_category_domain_endings_and_whole_subreddit_names() {
         ("example.sex", "/", "nsfw"),
         ("jav.guru", "/", "nsfw"),
         ("reddit.com", "/r/anal/", "nsfw"),
+        ("reddit.com", "/r/unixporn/", "nsfw"),
+        ("adult-videos.example", "/", "nsfw"),
         ("gamedev-games.example", "/", "gaming"),
     ];
     for (host, path, category_id) in cases {

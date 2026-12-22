@@ -32,8 +32,6 @@ interface DistractionsCategoryDefinition {
   /** Complete subreddit names, for words too common to search inside other names. */
   redditSubreddits: readonly string[];
   redditSubredditKeywords?: readonly string[];
-  /** Complete subreddit names that the category never blocks. */
-  allowedRedditSubreddits: readonly string[];
 }
 
 export const DISTRACTIONS_PROTECTED_DESKTOP_APP_NAMES = [
@@ -281,11 +279,6 @@ function loadDistractionsCategoryDefinitions(value: unknown): readonly Distracti
         item.redditSubredditKeywords,
         id,
         "redditSubredditKeywords",
-      ),
-      allowedRedditSubreddits: parseCategoryStringList(
-        item.allowedRedditSubreddits,
-        id,
-        "allowedRedditSubreddits",
       ),
     });
   }
@@ -1176,7 +1169,7 @@ function categoryRuleMatchesUrl(
     return true;
   }
   const subreddit = redditSubredditFromUrl(parsedUrl);
-  if (subreddit === null || category.allowedRedditSubreddits.includes(subreddit)) return false;
+  if (subreddit === null) return false;
   return category.redditSubreddits.includes(subreddit)
     || (category.redditSubredditKeywords?.some((keyword) => subreddit.includes(keyword)) ?? false);
 }

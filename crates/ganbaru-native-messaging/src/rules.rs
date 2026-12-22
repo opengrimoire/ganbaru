@@ -261,9 +261,6 @@ fn category_matches_url(host: &str, url: Option<&str>, category: &BuiltInCategor
     let Some(subreddit) = url.and_then(reddit_subreddit_from_url) else {
         return false;
     };
-    if category.allowed_reddit_subreddits.contains(&subreddit) {
-        return false;
-    }
     category.reddit_subreddits.contains(&subreddit)
         || category
             .reddit_subreddit_keywords

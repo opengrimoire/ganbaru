@@ -29,9 +29,6 @@ pub(super) struct BuiltInCategory {
     pub(super) reddit_subreddits: Vec<String>,
     #[serde(default)]
     pub(super) reddit_subreddit_keywords: Vec<String>,
-    /// Complete subreddit names that the category never blocks.
-    #[serde(default)]
-    pub(super) allowed_reddit_subreddits: Vec<String>,
     /// Whether the category blocks before the vault records a choice.
     #[serde(default = "enabled_by_default")]
     pub(super) default_enabled: bool,

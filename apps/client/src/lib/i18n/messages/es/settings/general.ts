@@ -345,9 +345,9 @@ export const general = {
     summaryDetails:
       "Puedes usar, modificar, compartir y vender Ganbaru. Si distribuyes u hospedas una versión modificada, debes proporcionar el código fuente y licenciar esa versión bajo AGPL 3.0. Se incluyen los derechos de patente de los contribuidores. La app se entrega sin garantía y los autores no son responsables por daños.",
     acknowledgmentsHeading: "Agradecimientos",
+    seeAttribution: "Ver atribución",
     soundEffects: "Efectos de sonido",
     soundEffectsDescriptionPrefix: "Los efectos de sonido provienen de",
-    soundEffectsDescriptionSuffix: "bajo licencias Attribution 4.0 y CC0",
     icons: "Íconos",
     iconsDescription: "Los íconos de la interfaz y de archivos de Chat provienen de estos proyectos",
     iconUse: {
@@ -359,8 +359,7 @@ export const general = {
     lucideAuthor: "Colaboradores de Lucide",
     vscodeIconsAuthor: "Colaboradores de vscode-icons",
     file: "Archivo",
-    source: "Fuente",
-    author: "Autor",
+    creditBy: "de",
     soundUse: {
       eventNotification: "Notificación de evento",
       idleAlert: "Alerta de inactividad",

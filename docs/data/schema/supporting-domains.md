@@ -74,6 +74,7 @@ Portable rules are rows in replicated tables. Browser, desktop, and Android have
 - **Usage limits.** A limit and its entries merge as one value.
 - **Usage totals.** One row per device, source, and local date. Only its device writes it, seconds merge by maximum, and rows are never deleted. A later timezone change never reassigns past usage.
 - **Usage samples.** A local table: each device's usage journal, from which it derives its totals.
+- **Phone apps.** One row per phone with its selectable apps as one value, written only by that phone. Rules never depend on it: a rule keeps its own app name and package.
 - **Block events.** Events replicate with their Focus run and go with it. Each event keeps an immutable rule snapshot.
 
 Native commands make each edit in one transaction and return the assembled rules or a refusal reason. The desktop blocker, browser host, Android projection, and Settings all read that one assembled snapshot. Assembly skips unusable rows instead of failing.

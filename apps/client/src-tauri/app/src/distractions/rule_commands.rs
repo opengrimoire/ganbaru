@@ -5,6 +5,7 @@ use ganbaru_distractions::config::store::{
     self, HostList, LimitDraft, RuleEdit, RuleRefusal, RuleTarget, RulesError,
 };
 use ganbaru_distractions::config::{DistractionsConfig, DistractionsMode};
+use ganbaru_sync::domains::distractions::DeviceApp;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
@@ -94,6 +95,15 @@ pub async fn distractions_rules_add_mobile_app<R: Runtime>(
     package_name: String,
 ) -> Result<RulesEditOutcome, String> {
     edit(&app, RuleEdit::AddMobileApp { name, package_name }).await
+}
+
+/// Lists the apps of the phones in sync, which rules and limits written on any device can name.
+#[tauri::command]
+pub async fn distractions_device_apps_list<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<DeviceApp>, String> {
+    let pool = crate::db::connect_vault(&app).await?;
+    ganbaru_distractions::device_apps::list(&pool).await
 }
 
 /// Removes a custom category, host, app, or usage limit.

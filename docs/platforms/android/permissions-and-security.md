@@ -33,7 +33,7 @@ This capability requires store-policy review and the appropriate Play declaratio
 
 ## Package visibility
 
-The app uses targeted launchable-activity queries for the selected-app picker. It does not request `QUERY_ALL_PACKAGES`.
+The app uses targeted launchable-activity queries for the selected-app picker and for the app list it shares with the other devices of the vault. It does not request `QUERY_ALL_PACKAGES`. The list holds app names and packages only, and [replication](../../data/sync/replication.md#distraction-rules-usage-and-block-events) owns who receives it.
 
 The app rejects unknown packages, system UIDs, Ganbaru, Home, Settings, dialer, and protected apps.
 

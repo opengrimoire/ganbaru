@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { cn } from "$lib/utils";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getDistractions } from "$lib/stores/distractions.svelte";
+  import { createPhoneApps } from "$lib/stores/phone-apps.svelte";
   import DistractionsMobileAccess from "$lib/components/settings/distractions/DistractionsMobileAccess.svelte";
   import DistractionsConfigurationSection from "./DistractionsConfigurationSection.svelte";
   import DistractionsMobileAppSelector, {
@@ -17,6 +19,7 @@
 
   const distractions = getDistractions();
   const { t } = getLocalization();
+  const phoneApps = createPhoneApps();
   let pickerOpen = $state(false);
   let pendingAction = $state<PendingAction | null>(null);
 
@@ -89,6 +92,8 @@
     if (action.toggle === "longBreaks") return t("settings.distractions.mobile.longBreaksOffMessage");
     return t("settings.distractions.mobile.pauseActiveMessage");
   }
+
+  onMount(() => phoneApps.follow());
 </script>
 
 <div class="flex flex-col gap-6">
@@ -124,6 +129,7 @@
         items={appItems}
         onAdd={() => false}
         onOpenSelector={() => { pickerOpen = true; }}
+        selectorUnavailable={phoneApps.unavailable ? t("settings.distractions.mobile.noPhoneApps") : null}
         selectorLabel={t("settings.distractions.mobile.addApp")}
         onEnabledChange={requestAppChange}
         onDelete={requestAppDelete}

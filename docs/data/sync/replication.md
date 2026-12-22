@@ -73,6 +73,7 @@ Device-local state never replicates. This is a privacy boundary as well as a des
 - A device flushes stale totals on desktop exit, when Android moves to the background, and before a vault snapshot.
 - Limits add the totals of other devices to the samples of this device. Simultaneous use on disconnected devices can briefly exceed a combined limit.
 - Block events replicate with the Focus run they happened in, and an event without a run publishes at once. Events never change after they are written. Deleting a run deletes its block events on every device.
+- Each phone publishes the names and packages of the apps its picker offers, so every device can write mobile rules and limits. The phone writes the list only when it changed. An empty listing never replaces a stored list. Lists go only to the devices of the vault, never to a shared space, and readers skip the list of a removed device.
 - No process other than the app writes the vault. The native messaging host writes only a device-local spool, and the app moves its events into the vault.
 
 ### Focus

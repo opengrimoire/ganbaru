@@ -188,7 +188,7 @@
       <button type="button" class="dialog-icon-button" aria-label={t("common.close")} onclick={requestClose}><X size={16} /></button>
     </header>
 
-    <div class="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-3 text-panel">
+    <div class="flex min-h-0 flex-col gap-2 overflow-y-auto px-5 py-3 text-panel">
       <div class="grid gap-1.5">
         <input
           bind:this={nameInput}
@@ -230,7 +230,7 @@
       </div>
 
       {#if hosts.length > 0}
-        <ul class="flex flex-col">
+        <ul class="flex flex-col gap-2">
           {#each hosts as host (host)}
             <li class="flex min-h-(--panel-row-height) min-w-0 items-center gap-2 pl-2.5">
               <span class="min-w-0 flex-1 truncate">{host}</span>
@@ -245,7 +245,7 @@
           {/each}
         </ul>
       {:else}
-        <p class="px-2.5 text-muted-foreground">{t("settings.distractions.browser.noWebsitesAdded")}</p>
+        <p class="flex min-h-(--panel-row-height) items-center px-2.5 text-muted-foreground">{t("settings.distractions.browser.noWebsitesAdded")}</p>
       {/if}
     </div>
 

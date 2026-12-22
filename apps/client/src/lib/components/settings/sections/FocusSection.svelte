@@ -24,6 +24,8 @@
   const pomodoro = getPomodoro();
   const { t } = getLocalization();
 
+  const isAndroid = __GANBARU_BUILD_PLATFORM__ === "android";
+
   type SelectOption = { value: string; label: string };
 
   const DISABLED_SELECT_VALUE = "disabled";
@@ -239,6 +241,14 @@
           canReset={preferences.focusBreakEndWarningSeconds !== DEFAULT_FOCUS_BREAK_END_WARNING_SECONDS}
           onReset={() => preferences.resetFocusBreakEndWarningSeconds()}
         />
+        {#if !isAndroid}
+          <SwitchField
+            label={t("settings.focus.blockSystemShortcuts")}
+            description={t("settings.focus.blockSystemShortcutsDescription")}
+            checked={preferences.focusBlockSystemShortcuts}
+            onChange={(checked) => preferences.setFocusBlockSystemShortcuts(checked)}
+          />
+        {/if}
     </div>
   </section>
 

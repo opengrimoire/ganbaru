@@ -8,6 +8,8 @@ mod desktop;
 mod mobile;
 
 #[cfg(desktop)]
+pub(crate) use desktop::relaunch_target_path;
+#[cfg(desktop)]
 pub use desktop::run;
 #[cfg(mobile)]
 pub use mobile::run;

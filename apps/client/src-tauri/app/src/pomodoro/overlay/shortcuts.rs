@@ -2,6 +2,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 #[cfg(target_os = "linux")]
@@ -9,6 +10,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use tauri::Manager;
 
+#[cfg(target_os = "linux")]
+use super::shortcut_watcher::ShortcutWatcher;
 #[cfg(target_os = "linux")]
 use crate::system_command::{fixed_command_output, fixed_command_status};
 
@@ -51,18 +54,42 @@ pub(super) struct SavedShortcuts {
 pub(super) struct ShortcutRestoreCleanup {
     saved: SavedShortcuts,
     path: PathBuf,
+    watcher: Option<ShortcutWatcher>,
 }
 
 #[cfg(target_os = "linux")]
 impl ShortcutRestoreCleanup {
-    pub(super) fn restore(&self) {
-        restore_shortcuts(&self.saved);
-        clear_shortcut_restore(&self.path);
+    /// Restores the shortcuts and stops the watcher. When the live values cannot be confirmed,
+    /// the record stays for the next overlay or launch.
+    pub(super) fn restore(self) -> Result<(), String> {
+        let lock = lock_restore_record(&self.path);
+        if let Err(err) = &lock {
+            eprintln!("restoring GNOME shortcuts without the record lock: {err}");
+        }
+        let restored = restore_until_live(&self.saved);
+        if restored.is_ok() {
+            clear_shortcut_restore(&self.path);
+        }
+        if let Some(watcher) = self.watcher {
+            watcher.stop();
+        }
+        restored
     }
 }
 
 #[cfg(target_os = "linux")]
-const SHORTCUT_RESTORE_FILE: &str = "gnome-shortcuts-restore.json";
+pub(super) const SHORTCUT_RESTORE_FILE: &str = "gnome-shortcuts-restore.json";
+#[cfg(target_os = "linux")]
+const SHORTCUT_RESTORE_LOCK_FILE: &str = "gnome-shortcuts-restore.lock";
+/// Longest wait for another process to finish with the restore record.
+#[cfg(target_os = "linux")]
+const SHORTCUT_RESTORE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(target_os = "linux")]
+const SHORTCUT_RESTORE_LOCK_POLL: Duration = Duration::from_millis(20);
+#[cfg(target_os = "linux")]
+const SHORTCUT_RESTORE_ATTEMPTS: u32 = 3;
+#[cfg(target_os = "linux")]
+const SHORTCUT_RESTORE_RETRY_DELAY: Duration = Duration::from_millis(250);
 #[cfg(target_os = "linux")]
 const SHORTCUT_RESTORE_UNUSABLE_FILE: &str = "gnome-shortcuts-restore.unusable.json";
 #[cfg(target_os = "linux")]
@@ -331,22 +358,20 @@ impl SavedShortcuts {
         }
     }
 
-    /// Records the user's shortcuts and disables them for the overlay.
+    /// Records the user's shortcuts at `path` before the overlay disables them.
     ///
     /// A restore file left by an unfinished session holds the real originals,
     /// so it is reused instead of being overwritten by a capture of the
     /// already disabled values.
-    fn save_and_disable(app: &tauri::AppHandle) -> Result<Self, String> {
+    fn capture_and_record(path: &Path) -> Result<Self, String> {
         let known_keys = current_shortcut_schema_keys()?;
-        let path = shortcut_restore_path(app)?;
         let captured = Self::capture();
-        let saved = match load_pending_restore(&path, &known_keys) {
+        let saved = match load_pending_restore(path, &known_keys) {
             Ok(Some(pending)) => merge_pending_originals(pending, captured),
             Ok(None) | Err(_) => captured,
         };
         validate_saved_shortcuts(&saved, &known_keys)?;
-        persist_shortcut_restore(&path, &saved)?;
-        saved.disable();
+        persist_shortcut_restore(path, &saved)?;
         Ok(saved)
     }
 }
@@ -358,11 +383,41 @@ fn shortcut_restore_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Serializes every process that changes shortcuts through the record at `path`: this app, its
+/// watcher, and a relaunched app. The lock ends when the returned file is dropped.
 #[cfg(target_os = "linux")]
-fn persist_shortcut_restore(path: &Path, saved: &SavedShortcuts) -> Result<(), String> {
+fn lock_restore_record(path: &Path) -> Result<std::fs::File, String> {
+    lock_restore_record_within(path, SHORTCUT_RESTORE_LOCK_TIMEOUT)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn lock_restore_record_within(
+    path: &Path,
+    timeout: Duration,
+) -> Result<std::fs::File, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_file_name(SHORTCUT_RESTORE_LOCK_FILE))
+        .map_err(|e| format!("open the GNOME shortcut restore lock: {e}"))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(SHORTCUT_RESTORE_LOCK_POLL);
+            }
+            Err(err) => return Err(format!("lock the GNOME shortcut restore record: {err}")),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn persist_shortcut_restore(path: &Path, saved: &SavedShortcuts) -> Result<(), String> {
     let temporary_path = path.with_extension("json.tmp");
     let json = serde_json::to_string(saved).map_err(|e| e.to_string())?;
     write_owner_only_file(&temporary_path, &json)?;
@@ -395,6 +450,46 @@ fn restore_shortcuts(saved: &SavedShortcuts) {
     }
 }
 
+/// Applies the recorded shortcuts until the live settings match them.
+///
+/// `gsettings set` succeeds even when the settings service drops the write, which happens while a
+/// session ends, so only a read decides whether the record is still needed.
+#[cfg(target_os = "linux")]
+fn restore_until_live(saved: &SavedShortcuts) -> Result<(), String> {
+    for attempt in 0..SHORTCUT_RESTORE_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(SHORTCUT_RESTORE_RETRY_DELAY);
+        }
+        restore_shortcuts(saved);
+        let overlay_key = gsettings_get("org.gnome.mutter", "overlay-key");
+        let live = GNOME_KEYBINDING_SCHEMAS
+            .iter()
+            .filter_map(|schema| {
+                let entries = gsettings_list_recursively(schema).ok()?;
+                Some((schema.to_string(), entries.into_iter().collect()))
+            })
+            .collect();
+        if recorded_shortcuts_are_live(saved, overlay_key.as_deref(), &live) {
+            return Ok(());
+        }
+    }
+    Err("GNOME shortcuts did not return to their recorded values".to_string())
+}
+
+/// Whether the overlay key and every recorded keybinding hold their recorded values. The dock
+/// setting is left out because its extension may not be installed.
+#[cfg(target_os = "linux")]
+pub(super) fn recorded_shortcuts_are_live(
+    saved: &SavedShortcuts,
+    overlay_key: Option<&str>,
+    live: &HashMap<String, HashMap<String, String>>,
+) -> bool {
+    overlay_key == Some(saved.overlay_key.as_str())
+        && saved.disabled.iter().all(|(schema, key, value)| {
+            live.get(schema).and_then(|keys| keys.get(key)) == Some(value)
+        })
+}
+
 #[cfg(target_os = "linux")]
 fn clear_shortcut_restore(path: &Path) {
     if path.exists() {
@@ -404,27 +499,46 @@ fn clear_shortcut_restore(path: &Path) {
     }
 }
 
+/// Records and disables the shortcuts that would leave the overlay, under a watcher that restores
+/// them if the app ends first.
 #[cfg(target_os = "linux")]
 pub(super) fn disable_overlay_shortcuts(
     app: &tauri::AppHandle,
 ) -> Result<ShortcutRestoreCleanup, String> {
     let path = shortcut_restore_path(app)?;
-    let saved = SavedShortcuts::save_and_disable(app)?;
-    Ok(ShortcutRestoreCleanup { saved, path })
+    let _lock = lock_restore_record(&path)?;
+    let saved = SavedShortcuts::capture_and_record(&path)?;
+    let watcher = ShortcutWatcher::start(&path)
+        .inspect_err(|err| {
+            eprintln!("GNOME shortcuts will only be restored by the app itself: {err}");
+        })
+        .ok();
+    saved.disable();
+    Ok(ShortcutRestoreCleanup {
+        saved,
+        path,
+        watcher,
+    })
 }
 
 #[cfg(target_os = "linux")]
 pub fn restore_stale_shortcuts(app: &tauri::AppHandle) -> Result<(), String> {
-    let path = shortcut_restore_path(app)?;
+    restore_recorded_shortcuts(&shortcut_restore_path(app)?)
+}
+
+/// Applies the restore record at `path` and removes it, or does nothing when no record exists.
+#[cfg(target_os = "linux")]
+pub(super) fn restore_recorded_shortcuts(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
     }
+    let _lock = lock_restore_record(path)?;
     let known_keys = current_shortcut_schema_keys()?;
-    let Some(saved) = load_pending_restore(&path, &known_keys)? else {
+    let Some(saved) = load_pending_restore(path, &known_keys)? else {
         return Ok(());
     };
-    restore_shortcuts(&saved);
-    clear_shortcut_restore(&path);
+    restore_until_live(&saved)?;
+    clear_shortcut_restore(path);
     Ok(())
 }
 

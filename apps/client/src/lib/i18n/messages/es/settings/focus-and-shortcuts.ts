@@ -44,6 +44,9 @@ export const focusAndShortcuts = {
     warningBeforeBreakEnds: "Aviso antes de que termine el descanso",
     warningBeforeBreakEndsDescription:
       "Reproduce el mismo sonido una vez antes de que el descanso termine",
+    blockSystemShortcuts: "Bloquear atajos del sistema",
+    blockSystemShortcutsDescription:
+      "Desactiva atajos como la tecla Super o Windows y Alt+Tab mientras una pantalla completa de Enfoque está abierta",
     idlePauseConfirmTitle: "¿Desactivar la pausa por inactividad predeterminada?",
     idlePauseConfirmMessage:
       "La pausa por inactividad es una función importante de productividad. Mantiene honesto el tiempo de enfoque cuando te alejas.",

@@ -237,6 +237,21 @@ fn preferences_preserve_explicit_disabled_options_and_reject_unsupported_values(
 }
 
 #[test]
+fn system_shortcuts_stay_blocked_unless_explicitly_turned_off() {
+    let blocks = |root: serde_json::Value| Preferences::parse(&root).block_system_shortcuts;
+    assert!(blocks(json!({})));
+    assert!(blocks(
+        json!({"preferences": {"focusBlockSystemShortcuts": "no"}})
+    ));
+    assert!(blocks(
+        json!({"preferences": {"focusBlockSystemShortcuts": true}})
+    ));
+    assert!(!blocks(
+        json!({"preferences": {"focusBlockSystemShortcuts": false}})
+    ));
+}
+
+#[test]
 fn native_completion_distinguishes_later_commitments_from_day_and_friday_endings() {
     use ganbaru_calendar::reads::focus_context::FocusPlannedBlock;
     let block = |id: &str, date: &str, start: &str| FocusPlannedBlock {

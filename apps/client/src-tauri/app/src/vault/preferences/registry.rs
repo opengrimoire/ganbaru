@@ -291,6 +291,7 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
         "preferences.focusBreakExtensionLimit",
         ValueRule::Nullable(&FOCUS_EXTENSION_LIMIT),
     ),
+    portable("preferences.focusBlockSystemShortcuts", BOOL),
     portable(
         "preferences.focusPauseNotificationIntervalMinutes",
         ValueRule::IntegerChoice(&[0, 3, 5, 10, 15]),
@@ -546,7 +547,7 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 63);
+        assert_eq!(specs(Scope::Portable).count(), 64);
         assert_eq!(specs(Scope::Device).count(), 25);
     }
 

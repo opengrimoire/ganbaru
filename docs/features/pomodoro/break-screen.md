@@ -12,12 +12,15 @@ Where the platform supports it, the screen blocks ordinary window switching and 
 
 The primary display shows the full overlay with countdown and controls. Secondary displays show quiet blocker surfaces, and a click on one returns attention to the primary overlay.
 
-A native Rust guard keeps the overlay on top, follows display changes, holds power assertions, suppresses supported app-switch shortcuts, and cleans up. These rules apply:
+A native Rust guard keeps the overlay on top, follows display changes, holds power assertions, suppresses supported system shortcuts, and cleans up. These rules apply:
 
 - Display changes update coverage without duplicate controls.
 - Cleanup is safe to repeat after partial setup, display changes, or exit.
 - Overlays open and close only from committed native state. Hiding a window never advances the timer.
-- On GNOME, the app records suppressed shortcuts in a device-local restore file before it disables them. It restores them at cleanup or the next launch. It reuses a pending record instead of recapturing it, and keeps an unreadable record aside for manual recovery, so a crash never loses the original shortcuts.
+- Settings > Focus can turn off system shortcut suppression on desktop. The setting is on by default, is portable, and applies to the break, idle, and completion screens. A change applies from the next screen. The other guards stay active.
+- On GNOME, the app records suppressed shortcuts in a device-local restore file before it disables them. It restores them at cleanup.
+- On GNOME, a watcher process runs while shortcuts are suppressed. It restores them if the app ends first, for example after a crash or a forced kill. If the watcher cannot restore them, the next launch does.
+- The app removes the restore file only after the live shortcuts match it. The app reuses a pending record instead of recapturing it, and keeps an unreadable record aside for manual recovery, so a crash never loses the original shortcuts.
 
 ## Deadline
 

@@ -225,7 +225,7 @@ pub async fn probe_resource_scope() {
 
 /// The cached launcher while scopes work on this device.
 #[cfg(target_os = "linux")]
-pub(crate) fn scope_launcher() -> Option<&'static ScopeLauncher> {
+pub fn scope_launcher() -> Option<&'static ScopeLauncher> {
     if SCOPE_DISABLED.load(Ordering::Acquire) {
         return None;
     }

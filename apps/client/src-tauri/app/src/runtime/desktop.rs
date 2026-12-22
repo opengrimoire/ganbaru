@@ -195,7 +195,9 @@ fn spawn_delayed_relaunch_helper(delay_ms: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn relaunch_target_path(fallback: &std::path::Path) -> PathBuf {
+/// Executable that starts the app again: the AppImage file when the app runs from one, because its
+/// mounted contents go away with the app, and `fallback` otherwise.
+pub(crate) fn relaunch_target_path(fallback: &std::path::Path) -> PathBuf {
     #[cfg(target_os = "linux")]
     if let Ok(appimage) = std::env::var("APPIMAGE") {
         let candidate = PathBuf::from(appimage);
@@ -259,6 +261,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
     crate::install_default_tls_crypto_provider();
 
     if run_delayed_relaunch_helper_if_needed() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if pomodoro::overlay::shortcut_watcher::run_if_requested() {
         return;
     }
     PROCESS_START.set(std::time::Instant::now()).ok();

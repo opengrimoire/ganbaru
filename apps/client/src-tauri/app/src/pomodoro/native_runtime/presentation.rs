@@ -55,6 +55,7 @@ struct Preferences {
     warning_seconds: i64,
     esc_presses: Option<u32>,
     extension_limit: Option<u32>,
+    block_system_shortcuts: bool,
 }
 
 impl Default for Preferences {
@@ -64,6 +65,7 @@ impl Default for Preferences {
             warning_seconds: 10,
             esc_presses: Some(10),
             extension_limit: Some(3),
+            block_system_shortcuts: true,
         }
     }
 }
@@ -100,6 +102,9 @@ impl Preferences {
                 &[1, 3, 5, 10, 15],
                 defaults.extension_limit,
             ),
+            block_system_shortcuts: branch["focusBlockSystemShortcuts"]
+                .as_bool()
+                .unwrap_or(defaults.block_system_shortcuts),
         }
     }
 }
@@ -425,12 +430,23 @@ impl DesktopPresentation {
                     preferences.esc_presses,
                     preferences.extension_limit,
                     scope,
+                    preferences.block_system_shortcuts,
                 )?,
                 Some(Surface::Idle(seconds)) => {
-                    crate::pomodoro::overlay::show_idle_overlay(app.clone(), seconds, scope)?;
+                    crate::pomodoro::overlay::show_idle_overlay(
+                        app.clone(),
+                        seconds,
+                        scope,
+                        preferences.block_system_shortcuts,
+                    )?;
                 }
                 Some(Surface::IdleFailed) => {
-                    crate::pomodoro::overlay::show_idle_overlay(app.clone(), 0, scope)?;
+                    crate::pomodoro::overlay::show_idle_overlay(
+                        app.clone(),
+                        0,
+                        scope,
+                        preferences.block_system_shortcuts,
+                    )?;
                     crate::pomodoro::overlay::set_pomodoro_overlay_state(
                         app.clone(),
                         app.state::<PomodoroOverlayState>(),
@@ -445,6 +461,7 @@ impl DesktopPresentation {
                         preferences.esc_presses,
                         preferences.extension_limit,
                         scope,
+                        preferences.block_system_shortcuts,
                     )?;
                     crate::pomodoro::overlay::set_pomodoro_overlay_state(
                         app.clone(),
@@ -460,6 +477,7 @@ impl DesktopPresentation {
                         app.clone(),
                         kind.into(),
                         scope,
+                        preferences.block_system_shortcuts,
                     )?;
                 }
                 None => {}

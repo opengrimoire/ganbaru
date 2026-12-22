@@ -12,6 +12,7 @@ import {
   DEFAULT_MUSIC_PAUSE_SOUNDSCAPE_WITH_MUSIC,
   DEFAULT_CALENDAR_TIME_FORMAT,
   DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED,
+  DEFAULT_FOCUS_BLOCK_SYSTEM_SHORTCUTS,
   DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
   DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
   DEFAULT_FOCUS_BREAK_END_WARNING_SECONDS,
@@ -109,6 +110,7 @@ const FOCUS_BREAK_END_ESC_PRESSES_CONFIG_KEY =
   "preferences.focusBreakEndEscPresses";
 const FOCUS_BREAK_EXTENSION_LIMIT_CONFIG_KEY =
   "preferences.focusBreakExtensionLimit";
+const FOCUS_BLOCK_SYSTEM_SHORTCUTS_CONFIG_KEY = "preferences.focusBlockSystemShortcuts";
 const FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_CONFIG_KEY =
   "preferences.focusPauseNotificationIntervalMinutes";
 const MUSIC_PAUSE_ON_POMODORO_PAUSE_CONFIG_KEY = "preferences.musicPauseOnPomodoroPause";
@@ -236,6 +238,12 @@ function loadSavedFocusAdaptivePresetEnabled(): boolean {
   return DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED;
 }
 
+function loadSavedFocusBlockSystemShortcuts(): boolean {
+  const saved = getConfigKey<unknown>(FOCUS_BLOCK_SYSTEM_SHORTCUTS_CONFIG_KEY, undefined);
+  if (typeof saved === "boolean") return saved;
+  return DEFAULT_FOCUS_BLOCK_SYSTEM_SHORTCUTS;
+}
+
 function loadSavedFocusBreakFinishedRepeatSeconds(): FocusBreakSoundIntervalSeconds {
   const saved = getConfigKey<unknown>(FOCUS_BREAK_FINISHED_REPEAT_SECONDS_CONFIG_KEY, undefined);
   return parseFocusBreakSoundIntervalSeconds(
@@ -354,6 +362,7 @@ let focusBreakEndEscPresses = $state<FocusBreakEndEscPresses>(
 let focusBreakExtensionLimit = $state<FocusBreakExtensionLimit>(
   loadSavedFocusBreakExtensionLimit(),
 );
+let focusBlockSystemShortcuts = $state<boolean>(loadSavedFocusBlockSystemShortcuts());
 let focusPauseNotificationIntervalMinutes = $state<FocusPauseNotificationIntervalMinutes>(
   loadSavedFocusPauseNotificationIntervalMinutes(),
 );
@@ -466,6 +475,7 @@ export function reloadSavedPreferences(): void {
   focusBreakEndWarningSeconds = loadSavedFocusBreakEndWarningSeconds();
   focusBreakEndEscPresses = loadSavedFocusBreakEndEscPresses();
   focusBreakExtensionLimit = loadSavedFocusBreakExtensionLimit();
+  focusBlockSystemShortcuts = loadSavedFocusBlockSystemShortcuts();
   focusPauseNotificationIntervalMinutes = loadSavedFocusPauseNotificationIntervalMinutes();
   musicPauseOnPomodoroPause = loadSavedMusicPauseOnPomodoroPause();
   musicPauseSoundscapeWithMusic = loadSavedMusicPauseSoundscapeWithMusic();
@@ -678,6 +688,11 @@ function setFocusBreakExtensionLimit(value: number | null): void {
   setConfigKey(FOCUS_BREAK_EXTENSION_LIMIT_CONFIG_KEY, parsed);
 }
 
+function setFocusBlockSystemShortcuts(value: boolean): void {
+  focusBlockSystemShortcuts = value;
+  setConfigKey(FOCUS_BLOCK_SYSTEM_SHORTCUTS_CONFIG_KEY, value);
+}
+
 function setFocusPauseNotificationIntervalMinutes(value: number): void {
   const parsed = parseFocusPauseNotificationIntervalMinutes(
     value,
@@ -888,6 +903,10 @@ export function getPreferences() {
     get focusBreakExtensionLimit(): FocusBreakExtensionLimit {
       return focusBreakExtensionLimit;
     },
+    /** Whether desktop Focus overlays block system shortcuts that would leave them. */
+    get focusBlockSystemShortcuts(): boolean {
+      return focusBlockSystemShortcuts;
+    },
     get focusPauseNotificationIntervalMinutes(): FocusPauseNotificationIntervalMinutes {
       return focusPauseNotificationIntervalMinutes;
     },
@@ -990,6 +1009,7 @@ export function getPreferences() {
     setFocusBreakEndWarningSeconds,
     setFocusBreakEndEscPresses,
     setFocusBreakExtensionLimit,
+    setFocusBlockSystemShortcuts,
     setFocusPauseNotificationIntervalMinutes,
     setMusicPauseOnPomodoroPause,
     setMusicPauseSoundscapeWithMusic,

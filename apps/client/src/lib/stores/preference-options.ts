@@ -145,6 +145,8 @@ export type FocusBreakExtensionLimit =
   | (typeof FOCUS_BREAK_EXTENSION_LIMIT_OPTIONS)[number]
   | null;
 export const DEFAULT_FOCUS_BREAK_EXTENSION_LIMIT: FocusBreakExtensionLimit = 3;
+/** Desktop overlays keep system shortcuts from leaving them unless the user opts out. */
+export const DEFAULT_FOCUS_BLOCK_SYSTEM_SHORTCUTS = true;
 export const FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_OPTIONS = Object.freeze(
   [0, 3, 5, 10, 15] as const,
 );

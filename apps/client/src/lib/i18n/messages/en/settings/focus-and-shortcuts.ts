@@ -34,6 +34,9 @@ export const focusAndShortcuts = {
     warningBeforeBreakEnds: "Warning before break ends",
     warningBeforeBreakEndsDescription:
       "Play the same sound once before the break completes",
+    blockSystemShortcuts: "Block system shortcuts",
+    blockSystemShortcutsDescription:
+      "Turn off shortcuts such as the Super or Windows key and Alt+Tab while a full-screen Focus screen is open",
     idlePauseConfirmTitle: "Turn off idle pause by default?",
     idlePauseConfirmMessage:
       "Idle pause is an important productivity feature. It keeps focus time honest when you step away.",

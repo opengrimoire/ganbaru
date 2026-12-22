@@ -60,6 +60,11 @@ function isSettled(state: MailboxSetupState): state is SettledState {
   return state.phase === "none" || state.phase === "createFailed" || state.phase === "exists";
 }
 
+/** The phase the setup opens in: settled on the latest answer, or loading before there is one. */
+export function openingMailboxSetup(latest: MailboxSetupRead | null): MailboxSetupState {
+  return latest === null ? INITIAL_MAILBOX_SETUP : settledFromRead(latest, false);
+}
+
 function settledFromRead(read: MailboxSetupRead, created: boolean): MailboxSetupState {
   return read.mailbox === null
     ? { phase: "none", vaultRelay: read.vaultRelay, refreshing: null }

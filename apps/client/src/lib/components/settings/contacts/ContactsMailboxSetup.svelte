@@ -5,8 +5,6 @@
     CollaborationError,
     createPersonMailbox,
     createPersonMailboxOnVaultRelay,
-    loadPersonMailbox,
-    loadVaultRelay,
     onCollaborationChanged,
     type CollaborationErrorCode,
   } from "$lib/api/collaboration";
@@ -17,16 +15,16 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { MAILBOX_GUIDE_URL } from "$lib/sync/server";
   import {
-    INITIAL_MAILBOX_SETUP,
     mailboxErrorMessage,
     mailboxRetryFor,
     mailboxSetupBusy,
+    openingMailboxSetup,
     transitionMailboxSetup,
     type MailboxCreateRequest,
     type MailboxSetupEvent,
-    type MailboxSetupRead,
     type MailboxSetupState,
   } from "./mailbox-setup";
+  import { latestMailboxRead, readMailboxSetup } from "./mailbox-read";
 
   /**
    * Settings > Contacts > Invitations: the person mailbox on a relay that invitations travel through. Without one it
@@ -36,7 +34,7 @@
    * invitations lands on the task.
    */
   const { t } = getLocalization();
-  let setup = $state.raw<MailboxSetupState>(INITIAL_MAILBOX_SETUP);
+  let setup = $state.raw<MailboxSetupState>(openingMailboxSetup(latestMailboxRead()));
   let code = $state("");
   let codeField = $state<HTMLInputElement | null>(null);
   let vaultButton = $state<HTMLButtonElement | null>(null);
@@ -79,32 +77,13 @@
     return cause instanceof CollaborationError ? cause.code : "failed";
   }
 
-  /**
-   * The vault relay this desktop can create the mailbox on. A failed read only hides that option, since the code field
-   * still creates a mailbox.
-   */
-  async function readVaultRelay(): Promise<string | null> {
-    try {
-      return (await loadVaultRelay())?.relayAddress ?? null;
-    } catch (cause: unknown) {
-      console.warn("the vault's relay could not be read", cause);
-      return null;
-    }
-  }
-
-  /** Reads the mailbox and, when there is none, the vault relay that could hold it. */
-  async function loadSetup(): Promise<MailboxSetupRead> {
-    const mailbox = await loadPersonMailbox();
-    return { mailbox, vaultRelay: mailbox === null ? await readVaultRelay() : null };
-  }
-
   /** Reads the mailbox; a newer read or a running create makes this read's result land nowhere. */
   async function read(): Promise<void> {
     const token = ++tokens;
     const started = dispatch({ type: "read", token });
     if (started.phase !== "loading" || started.token !== token) return;
     try {
-      dispatch({ type: "readSucceeded", token, read: await loadSetup() });
+      dispatch({ type: "readSucceeded", token, read: await readMailboxSetup() });
     } catch (cause: unknown) {
       console.warn("person mailbox could not be read", cause);
       dispatch({ type: "readFailed", token, error: errorCode(cause) });
@@ -122,7 +101,7 @@
     const foreground = started.phase === "loading" && started.token === token;
     if (!background && !foreground) return;
     try {
-      const read = await loadSetup();
+      const read = await readMailboxSetup();
       dispatch(background ? { type: "refreshSucceeded", token, read } : { type: "readSucceeded", token, read });
     } catch (cause: unknown) {
       console.warn("person mailbox could not be read", cause);
@@ -147,7 +126,7 @@
     const readToken = ++tokens;
     dispatch({ type: "createSucceeded", token, readToken });
     try {
-      dispatch({ type: "readSucceeded", token: readToken, read: await loadSetup() });
+      dispatch({ type: "readSucceeded", token: readToken, read: await readMailboxSetup() });
     } catch (cause: unknown) {
       console.warn("person mailbox could not be read", cause);
       dispatch({ type: "readFailed", token: readToken, error: errorCode(cause) });
@@ -172,7 +151,7 @@
   }
 
   onMount(() => {
-    void read();
+    void (setup.phase === "loading" ? read() : refresh());
     let stop: (() => void) | null = null;
     let unmounted = false;
     onCollaborationChanged(() => { void refresh(); })

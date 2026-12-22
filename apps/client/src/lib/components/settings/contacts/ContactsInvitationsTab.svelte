@@ -7,6 +7,7 @@
   import ContactsEmptyState from "$lib/components/contacts/ContactsEmptyState.svelte";
   import ContactsHeadingAction from "$lib/components/contacts/ContactsHeadingAction.svelte";
   import ContactsMailboxSetup from "./ContactsMailboxSetup.svelte";
+  import { prepareInvitationsTab } from "./prepare-invitations";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import ApprovalRow from "$lib/components/invitations/ApprovalRow.svelte";
   import InvitationRowView from "$lib/components/invitations/InvitationRowView.svelte";
@@ -53,6 +54,8 @@
   const codes = getInvitationCodes();
   let direction = $state<Direction>("received");
   let inbox = $state<HTMLElement | null>(null);
+  /** Whether the tab may show: it has what it lists, or the wait for it reached its limit. */
+  let ready = $state(!desktopActions);
 
   const data = $derived(invitations.data);
   const action = $derived(invitations.action);
@@ -91,7 +94,7 @@
 
   onMount(() => {
     invitations.start();
-    codes.startWaiting();
+    void prepareInvitationsTab().then(() => { ready = true; });
     invitations.setInboxVisible(true);
     return () => invitations.setInboxVisible(false);
   });
@@ -106,7 +109,7 @@
   /** Shows the invitation a notification opened: Received, scrolled into view, and marked for a moment. */
   const highlightListed = $derived.by(() => {
     const id = invitations.highlightedId;
-    if (id === null || sections === null) return null;
+    if (id === null || sections === null || !ready) return null;
     return [...sections.offered, ...sections.active, ...sections.past].some((row) => row.id === id);
   });
 
@@ -245,6 +248,7 @@
   {#if invitations.isUnread(key)}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
 {/snippet}
 
+{#if ready}
 {#if desktopActions}
   <ContactsMailboxSetup />
 {/if}
@@ -462,6 +466,7 @@
     </div>
   </div>
 </section>
+{/if}
 
 {#if desktopActions}<RedeemCodeDialog />{/if}
 {#if naming}<LeaveSuccessorsDialog title={naming.row.title} blockers={naming.blockers} onLeave={leaveNaming} onClose={() => { naming = null; }} />{/if}

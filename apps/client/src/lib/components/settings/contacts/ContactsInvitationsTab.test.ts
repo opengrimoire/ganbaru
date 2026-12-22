@@ -3,6 +3,7 @@
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PersonMailboxStatus } from "$lib/api/collaboration";
+import { setActiveVaultIdentity } from "$lib/vault/active-vault";
 import ContactsInvitationsTab from "./ContactsInvitationsTab.svelte";
 
 const api = vi.hoisted(() => ({
@@ -37,7 +38,7 @@ vi.mock("$lib/stores/invitations.svelte", () => ({ getInvitations: () => invitat
 const codes = vi.hoisted(() => ({
   waiting: [],
   redeem: { phase: "closed" },
-  startWaiting: () => undefined,
+  startWaiting: () => Promise.resolve(),
   openRedeem: () => undefined,
   removeWaiting: () => undefined,
 }));
@@ -46,8 +47,10 @@ vi.mock("$lib/stores/invitation-codes.svelte", () => ({ getInvitationCodes: () =
 describe("ContactsInvitationsTab", () => {
   let target: HTMLDivElement;
   let component: ReturnType<typeof mount> | undefined;
+  let vaults = 0;
 
   beforeEach(() => {
+    setActiveVaultIdentity(`vault-${++vaults}`);
     api.loadPersonMailbox.mockReset().mockResolvedValue(null);
     target = document.createElement("div");
     document.body.append(target);
@@ -64,7 +67,7 @@ describe("ContactsInvitationsTab", () => {
     vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", platform);
     component = mount(ContactsInvitationsTab, { target });
     flushSync();
-    await tick();
+    for (let round = 0; round < 12; round += 1) await tick();
     flushSync();
   }
 
@@ -74,6 +77,19 @@ describe("ContactsInvitationsTab", () => {
     expect(sections[0]?.hasAttribute("data-mailbox-setup")).toBe(true);
     expect(sections.some((section) => section.classList.contains("inbox"))).toBe(true);
     expect(api.loadPersonMailbox).toHaveBeenCalled();
+  });
+
+  it("shows nothing until the mailbox answers, then everything together", async () => {
+    let answer: (mailbox: PersonMailboxStatus | null) => void = () => undefined;
+    const mailbox = { relayAddress: "relay.example:7443" };
+    api.loadPersonMailbox.mockResolvedValue(mailbox).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await mountTab("linux");
+    expect(target.querySelector("section")).toBeNull();
+    answer(mailbox);
+    for (let round = 0; round < 12; round += 1) await tick();
+    flushSync();
+    expect(target.querySelector("[data-mailbox-setup]")?.textContent).toContain(mailbox.relayAddress);
+    expect(target.querySelector("section.inbox")).not.toBeNull();
   });
 
   it("shows no mailbox setup on a phone and never reads the mailbox", async () => {

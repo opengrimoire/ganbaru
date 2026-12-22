@@ -308,7 +308,6 @@ commands.allow = [
   "collaboration_set_code_expiry",
   "collaboration_set_restricted",
   "collaboration_share",
-  "collaboration_share_summary",
   "collaboration_shared_scopes",
   "collaboration_start_direct_conversation",
   "collaboration_start_private_channel",

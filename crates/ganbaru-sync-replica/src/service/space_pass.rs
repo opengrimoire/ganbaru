@@ -1712,16 +1712,17 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         if state.status.closed {
             self.runtime.stopped(space);
         }
-        if !self.moves_operations(state)
-            || !self.may_sequence
-            || !self.session.anchors_here(self.manager).await?
-        {
+        if !self.moves_operations(state) || !self.may_sequence {
+            return Ok(false);
+        }
+        if !self.session.anchors_here(self.manager).await? {
+            // Only the anchor stops sharing, so a request that outlived the anchor's move ends.
+            self.runtime.stopped(space);
             return Ok(false);
         }
         let Some(active) = state.writer.as_mut() else {
             return Ok(false);
         };
-        // Stopping takes the place of the mirror, which would give inherited grants back.
         if self.runtime.stopping(space) {
             return self.stop_sharing(active).await;
         }
@@ -1749,8 +1750,8 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     }
 
     /// Takes one bounded step of stopping sharing the space, see
-    /// [`ganbaru_sync::Engine::stop_sharing`]. Returns whether the space is still on its way to
-    /// closing, so the service passes again.
+    /// [`ganbaru_sync::Engine::stop_sharing`]. Returns whether the service passes again: people
+    /// remain, or the last one left and the mirror owes its next step.
     #[cfg(desktop)]
     async fn stop_sharing(&self, active: &mut ActiveWriter) -> Result<bool, String> {
         let session = self.session;
@@ -1771,7 +1772,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         // The record must name what the step sealed, also when a rejection stopped it.
         session.record_commit(active).await?;
         match outcome {
-            Ok(ganbaru_sync::StopSharing::Closed(_)) => {
+            Ok(ganbaru_sync::StopSharing::Stopped) => {
                 self.runtime.stopped(session.ctx.space);
                 Ok(true)
             }
@@ -1784,7 +1785,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     /// devices the personal log removed in a space another person owns, in its outbox when the
     /// selected log holds this device live. The next exchange carries them to the anchor; a
     /// desktop or server that anchors the space and may sequence sequences its outbox here,
-    /// since no exchange reaches itself. Returns whether an entry was sealed.
+    /// since no exchange reaches itself. The proposals this device requested wait while the
+    /// space stops sharing, so a person invited after the stop is not removed with the people
+    /// before it. Returns whether an entry was sealed.
     async fn forward_enrollments(&self, state: &mut SpaceState) -> Result<bool, String> {
         let Some(view) = read_head(self.session).await?.view else {
             return Ok(false);
@@ -1797,7 +1800,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             enrollment::remove_dropped(self.session, &view, personal, self.own_device_id).await?;
         }
         #[cfg(desktop)]
-        {
+        if !self.runtime.stopping(self.session.ctx.space) {
             let space = self.session.ctx.space;
             let requested = self.runtime.take_space_proposals(space);
             if !requested.is_empty() {

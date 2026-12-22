@@ -76,6 +76,7 @@ function access(sharing: ScopeSharingState, members: ScopeMember[]): ScopeAccess
     anchoredHere: false,
     isChild: false,
     childSpacesOpen: false,
+    invitationsReady: true,
     shareBlock: null,
     earlierShares: [],
     channelFrozen: false,

@@ -209,7 +209,7 @@ Only the device that polls the person mailbox and anchors the space issues an in
 
 A person's other devices, including later ones, join the person's shared spaces through personal device enrollments ([Synchronization](../sync.md)).
 
-Stopping sharing needs the owner on the anchoring device. Stopping sharing and transferring ownership both refuse a space that parents other spaces. Withdrawing an invitation queues the removal before it saves the revoked record, so a restart never leaves the invitation revoked with the invitee still admitted. A command that reports a failure cancels its queued entry, so the failure never takes effect later.
+Stopping sharing needs the owner on the anchoring device. Transferring ownership refuses a space that parents other spaces. Withdrawing an invitation queues the removal before it saves the revoked record, so a restart never leaves the invitation revoked with the invitee still admitted. A command that reports a failure cancels its queued entry, so the failure never takes effect later.
 
 ## Collaboration records
 

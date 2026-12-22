@@ -586,6 +586,8 @@ export interface ScopeAccess {
   isChild: boolean;
   /** Whether this build lets a scope inside a shared space be founded as a child space of its own. Absent from a response that predates the field, which reads as closed. */
   childSpacesOpen: boolean;
+  /** Whether this vault has the mailbox that carries invitations and codes, which inviting anybody requires. Absent from a response that predates the field, which reads as true. */
+  invitationsReady: boolean;
   /** Why a private scope cannot be shared from here, so the dialog says so up front; null when it can, and for a pending or shared scope. */
   shareBlock: ShareBlock | null;
   /** For a shared project read by its owner, the items shared on their own earlier inside it and what the project share did to each as the space logs now say, so a pending or refused join shows. Empty otherwise, and absent from a response that predates the field. */
@@ -639,25 +641,8 @@ export interface ScopeDelivery {
   lapsed: ScopeLapsedChange[];
 }
 
-/** What sharing a scope for the first time would share, counted over the scope and everything inside it. */
-export interface ShareSummary {
-  pages: number;
-  databases: number;
-  /** Distinct pages and databases outside the scope that its pages link to, which other members see as "No access". */
-  outsideLinks: number;
-  tasks: number;
-  channels: number;
-  files: number;
-  /** Total size in bytes of the files and images that would be shared. */
-  assetBytes: number;
-  /** Whether the count stopped before reading everything, so each count is a lower bound. */
-  capped: boolean;
-  /** For a project, the items inside it that were shared on their own earlier, and what sharing the project does to each. */
-  earlierShares: EarlierShare[];
-}
-
-/** What sharing a whole project does, or did, to an item inside it that was shared on its own earlier: `joins` is the summary's prediction, `requested` a join the anchor has not accepted yet, and `joined` one it accepted. */
-export const EARLIER_SHARE_EFFECTS = ["joins", "requested", "joined", "kept_separate", "not_owner", "anchored_elsewhere", "has_child_spaces", "not_joined"] as const;
+/** What sharing a whole project did to an item inside it that was shared on its own earlier: `requested` is a join the anchor has not accepted yet, and `joined` one it accepted. */
+export const EARLIER_SHARE_EFFECTS = ["requested", "joined", "not_owner", "anchored_elsewhere", "has_child_spaces", "not_joined"] as const;
 export type EarlierShareEffect = (typeof EARLIER_SHARE_EFFECTS)[number];
 
 /** An item inside a project that was shared on its own before the project. */
@@ -809,6 +794,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     anchoredHere: record.anchoredHere === undefined ? true : readBoolean(record.anchoredHere, "scope access.anchoredHere"),
     isChild: record.isChild === undefined ? false : readBoolean(record.isChild, "scope access.isChild"),
     childSpacesOpen: record.childSpacesOpen === undefined ? false : readBoolean(record.childSpacesOpen, "scope access.childSpacesOpen"),
+    invitationsReady: record.invitationsReady === undefined ? true : readBoolean(record.invitationsReady, "scope access.invitationsReady"),
     shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
     earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "scope access.earlierShares"),
     ...(record.delivery == null ? {} : { delivery: readScopeDelivery(record.delivery, "scope access.delivery") }),
@@ -820,29 +806,8 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
   return access;
 }
 
-/** Reads the counts of what sharing a scope would share. */
-export function parseShareSummary(value: unknown): ShareSummary {
-  const record = readRecord(value, "share summary");
-  return {
-    pages: readNonNegativeSafeInteger(record.pages, "share summary.pages"),
-    databases: readNonNegativeSafeInteger(record.databases, "share summary.databases"),
-    outsideLinks: readNonNegativeSafeInteger(record.outsideLinks, "share summary.outsideLinks"),
-    tasks: readNonNegativeSafeInteger(record.tasks, "share summary.tasks"),
-    channels: readNonNegativeSafeInteger(record.channels, "share summary.channels"),
-    files: readNonNegativeSafeInteger(record.files, "share summary.files"),
-    assetBytes: readNonNegativeSafeInteger(record.assetBytes, "share summary.assetBytes"),
-    capped: readBoolean(record.capped, "share summary.capped"),
-    earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "share summary.earlierShares"),
-  };
-}
-
 function scopeArg(scope: ScopeRef): { kind: SharedScopeKind; rootKey: string } {
   return { kind: scope.kind, rootKey: scope.rootKey };
-}
-
-/** What sharing the scope for the first time would share: counts of pages, databases, tasks, channels, and files, their total size, and the links that leave it. */
-export function shareSummary(scope: ScopeRef): Promise<ShareSummary> {
-  return invokeCollaboration("collaboration_share_summary", parseShareSummary, { request: { scope: scopeArg(scope) } });
 }
 
 /** How the scope is shared, with its members and, for managers, the invitations issued for it. */
@@ -936,20 +901,19 @@ export function listSharedScopes(): Promise<SharedScope[]> {
 }
 
 /**
- * Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`. Sharing a project
- * brings in the items shared on their own inside it, except those in `keepSeparate`, and returns what it did to each,
- * along with how many Chat agents it took off the project's tasks because the space cannot resolve them.
+ * Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`, and a vault without
+ * an invitations mailbox with `no_mailbox`. Sharing a project brings in the items shared on their own inside it and
+ * returns what it did to each, along with how many Chat agents it took off the project's tasks because the space cannot
+ * resolve them.
  */
-export function shareScope(scope: ScopeRef, keepSeparate: readonly ScopeRef[] = []): Promise<ShareOutcome> {
+export function shareScope(scope: ScopeRef): Promise<ShareOutcome> {
   return invokeCollaborationChange("collaboration_share", (value) => parseShareOutcome(value), {
     scope: scopeArg(scope),
-    keepSeparate: keepSeparate.map(scopeArg),
   });
 }
 
 /**
- * Asks again for an earlier share inside the shared project `project` to follow it, after the project share kept it
- * separate or its join was refused. Only the project's owner on the anchoring desktop asks; the result is the share's
+ * Asks again for an earlier share inside the shared project `project` to follow it, after its join was refused. Only the project's owner on the anchoring desktop asks; the result is the share's
  * effect afterwards.
  */
 export function adoptEarlierShare(project: ScopeRef, share: ScopeRef): Promise<EarlierShare> {

@@ -239,7 +239,7 @@ fn the_anchor_lists_and_admits_only_open_shares_the_project_adopted() {
 
         let person = bob.key();
         let device = bob.device_key();
-        let (folder, charter) = shares.adopted;
+        let (folder, _) = shares.adopted;
         let refused = [
             (shares.apart, "a share the project never adopted"),
             (
@@ -262,17 +262,11 @@ fn the_anchor_lists_and_admits_only_open_shares_the_project_adopted() {
             .runtime
             .request_stop_sharing(folder)
             .expect("ask to stop sharing the folder");
-        settle_until(alice, &bob, "the adopted folder closing", || async {
-            ask_list(&network, &bob.device, alice, parent)
-                .await
-                .is_ok_and(|children| children.is_empty())
-        })
-        .await;
-        let proposal = enrollment(&bob, &bob.device, &person, &device, (folder, charter));
+        alice.device.pass().await;
         assert_eq!(
-            ask_enroll(&network, &bob.device, alice, parent, &proposal).await,
-            Ok(Err(ProposalRejection::ChildNotBound)),
-            "a closed adopted share"
+            ask_list(&network, &bob.device, alice, parent).await,
+            Ok(vec![listed(shares.adopted)]),
+            "stopping the folder's own share keeps the project's members"
         );
     });
 }

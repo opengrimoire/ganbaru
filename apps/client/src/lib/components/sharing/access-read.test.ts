@@ -12,6 +12,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     restricted: false,
     anchoredHere: true,
     childSpacesOpen: false,
+    invitationsReady: true,
     isChild: false,
     shareBlock: null,
     earlierShares: [],

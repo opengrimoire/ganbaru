@@ -1750,11 +1750,12 @@ pub(super) async fn suspended(replica: &mut Replica, space: SpaceId) -> bool {
         .unwrap()
 }
 
-/// Stop sharing removes every person but the owner, direct grants and inherited ones, and then
-/// closes the space; the closure needs `manage_space`, refuses while anyone else holds a grant,
-/// never applies to a personal space, ends the log, and keeps the space from sealing.
+/// Stop sharing removes every person the space admitted, leaves the people its parent gives it
+/// to the mirror, and keeps the space open, so it seals and admits people again. A closure
+/// needs `manage_space`, refuses while anyone else holds a grant, never applies to a personal
+/// space, ends the log, and keeps the space from sealing.
 #[test]
-fn stop_sharing_removes_everyone_but_the_owner_and_closes_the_space() {
+fn stop_sharing_removes_the_people_of_the_space_and_a_closure_ends_it() {
     block_on(async {
         let mut anchor = Replica::anchor(0, 612).await;
         let owner = anchor_device_key(&person());
@@ -1826,13 +1827,47 @@ fn stop_sharing_removes_everyone_but_the_owner_and_closes_the_space() {
             .unwrap();
         assert_eq!(refused, Err(ProposalRejection::NotAnchor));
 
-        let Ok(crate::StopSharing::Closed(closed)) = stop_sharing(&mut anchor, &mut child).await
-        else {
-            panic!("a space without key epochs closes in one step");
-        };
-        for person in [&inherited, &holder_key] {
-            assert!(person_row(&mut anchor, space, person).await.2.is_some());
-        }
+        assert_eq!(
+            stop_sharing(&mut anchor, &mut child).await,
+            Ok(crate::StopSharing::Stopped),
+            "a space without key epochs stops in one step"
+        );
+        assert!(
+            person_row(&mut anchor, space, &holder_key)
+                .await
+                .2
+                .is_some()
+        );
+        assert!(
+            person_row(&mut anchor, space, &inherited).await.2.is_none(),
+            "the parent still gives this person the child"
+        );
+        propose(&mut anchor, &owner, remove_person(&inherited))
+            .await
+            .unwrap();
+        assert_eq!(mirror(&mut anchor, &mut child).await.unwrap().len(), 1);
+        assert!(person_row(&mut anchor, space, &inherited).await.2.is_some());
+
+        // The space stays open, so sharing it again is one admission. The clock moves on, since
+        // a removal signed at the same instant as the first would be the same proposal.
+        assert!(!suspended(&mut anchor, space).await);
+        anchor.now_ms += 1;
+        propose_in_child(
+            &mut anchor,
+            &mut child,
+            &owner,
+            admit(&holder_key, Capabilities::COMMENT, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stop_sharing(&mut anchor, &mut child).await,
+            Ok(crate::StopSharing::Stopped)
+        );
+
+        let closed = propose_in_child(&mut anchor, &mut child, &owner, Entry::SpaceClose)
+            .await
+            .unwrap();
         let view = anchor
             .engine
             .authorization(&mut anchor.conn, &ctx)
@@ -1845,6 +1880,7 @@ fn stop_sharing_removes_everyone_but_the_owner_and_closes_the_space() {
         assert!(child.seal(&mut anchor).await.suspended);
 
         // The log ends at the closure, and neither the mirror nor another step changes it.
+        anchor.now_ms += 1;
         assert_eq!(
             propose_in_child(
                 &mut anchor,
@@ -1858,7 +1894,7 @@ fn stop_sharing_removes_everyone_but_the_owner_and_closes_the_space() {
         assert_eq!(mirror(&mut anchor, &mut child).await, Ok(Vec::new()));
         assert_eq!(
             stop_sharing(&mut anchor, &mut child).await,
-            Ok(crate::StopSharing::Closed(closed))
+            Ok(crate::StopSharing::Stopped)
         );
         let personal = anchor.ctx.space;
         assert!(!suspended(&mut anchor, personal).await);
@@ -2103,9 +2139,11 @@ fn stopping_the_parent_share_ends_what_an_adopted_space_inherited() {
             );
         }
 
-        let Ok(crate::StopSharing::Closed(_)) = stop_sharing(&mut anchor, &mut parent).await else {
-            panic!("a parent without key epochs closes in one step");
-        };
+        assert_eq!(
+            stop_sharing(&mut anchor, &mut parent).await,
+            Ok(crate::StopSharing::Stopped),
+            "a parent without key epochs stops in one step"
+        );
         assert_eq!(
             person_row(&mut anchor, space, &member_key).await,
             (None, Some(i64::from(edit.bits())), None),

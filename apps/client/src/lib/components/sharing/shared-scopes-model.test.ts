@@ -94,6 +94,11 @@ describe("sharedBadge", () => {
     expect(sharedBadge(indexSharedScopes([root()]), page)).toEqual({ owned: false, otherPeople: 1, pending: false });
   });
 
+  it("leaves an own root unmarked while nobody else has access, such as after sharing stops", () => {
+    expect(sharedBadge(indexSharedScopes([root({ isOwner: true, otherPeople: 0 })]), page)).toBeNull();
+    expect(sharedBadge(indexSharedScopes([root({ isOwner: true, otherPeople: 0, sharing: "pending" })]), page)?.pending).toBe(true);
+  });
+
   it("marks a finishing share and hides private and removed roots", () => {
     expect(sharedBadge(indexSharedScopes([root({ sharing: "pending", ownStatus: null })]), page)?.pending).toBe(true);
     expect(sharedBadge(indexSharedScopes([]), page)).toBeNull();

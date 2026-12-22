@@ -36,7 +36,7 @@ use crate::{
 
 pub(crate) mod baseline;
 
-pub use baseline::{MAX_SCOPE_CONTENTS_WALK, ScopeContents, UnrestatableRow};
+pub use baseline::UnrestatableRow;
 mod capture;
 mod firewall;
 

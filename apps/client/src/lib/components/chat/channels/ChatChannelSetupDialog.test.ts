@@ -114,6 +114,7 @@ const privateAccess: ScopeAccess = {
   anchoredHere: true,
   isChild: false,
   childSpacesOpen: true,
+  invitationsReady: true,
   shareBlock: null,
   earlierShares: [],
   channelFrozen: false,

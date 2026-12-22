@@ -64,4 +64,4 @@ Once you accept, the item appears under **Shared with me** in one of these place
 
 ## Remove people or stop sharing
 
-The same place changes a person's level or removes them, and the owner can stop sharing. A removed person keeps what they already received, but gets no more changes. To stop sharing a project, first stop sharing the items inside it that are shared on their own.
+The same place changes a person's level or removes them, and the owner can stop sharing. A removed person keeps what they already received, but gets no more changes. After you stop sharing, you can share the item again with a new invitation. Items inside a project that you shared on their own stay shared with their people.

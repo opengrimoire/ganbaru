@@ -58,8 +58,6 @@ pub enum Adoption {
     /// The share becomes an inheriting child of the project space: the project's people reach
     /// it, and the people it admitted itself keep their grants.
     Inherit,
-    /// The person keeps the share to its own people, so the project's people never reach it.
-    Restricted,
     /// Another person owns the space, so it stays as it is.
     NotOwner,
     /// Another device anchors the space, so it stays as it is until shared from there.
@@ -70,21 +68,15 @@ pub enum Adoption {
 }
 
 impl EarlierShare {
-    /// What sharing the project does to this share when the person keeps the shares in
-    /// `restricted` to their own people. Only the owner on the anchoring device adopts a share,
+    /// What sharing the project does to this share. Only the owner on the anchoring device adopts a share,
     /// since the space parent entry needs the space's own anchor to sequence it.
-    pub fn adoption(&self, restricted: &[(ScopeKind, String)]) -> Adoption {
+    pub fn adoption(&self) -> Adoption {
         if !self.owned {
             Adoption::NotOwner
         } else if !self.anchored_here {
             Adoption::AnchoredElsewhere
         } else if self.has_child_spaces {
             Adoption::HasChildSpaces
-        } else if restricted
-            .iter()
-            .any(|(kind, key)| *kind == self.kind && *key == self.root_key)
-        {
-            Adoption::Restricted
         } else {
             Adoption::Inherit
         }

@@ -1131,7 +1131,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::scoped::collaboration_withdraw_invitation,
             crate::collaboration::scoped::collaboration_share,
             crate::collaboration::scoped::collaboration_adopt_earlier_share,
-            crate::collaboration::scoped::collaboration_share_summary,
             crate::collaboration::private_chat::collaboration_private_conversations,
             crate::collaboration::private_chat::starts::collaboration_start_direct_conversation,
             crate::collaboration::private_chat::starts::collaboration_start_private_channel,

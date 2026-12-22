@@ -115,8 +115,8 @@ pub use recovery::{MAX_UNSEEN_PRESENTATIONS, RecoveryDescendant, RecoveryEntry};
 pub use relay::{RelayKeys, open_space_keys};
 pub use reseal::ResealReport;
 pub use seal::{
-    InvalidRow, MAX_BYTES_PER_SEAL, MAX_CHANGES_PER_SEAL, MAX_OPS_PER_SEAL,
-    MAX_SCOPE_CONTENTS_WALK, ScopeContents, SealReport, UnrestatableRow,
+    InvalidRow, MAX_BYTES_PER_SEAL, MAX_CHANGES_PER_SEAL, MAX_OPS_PER_SEAL, SealReport,
+    UnrestatableRow,
 };
 pub use space_recovery::SpaceRecovery;
 pub use status::{ChangeMark, HeldCounts, HeldOp, SyncStatus, WriterSummary};

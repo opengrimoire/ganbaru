@@ -6,6 +6,7 @@
 //! cards it signs, so one device acknowledges each message and answers each acceptance against
 //! its own regrant budget.
 
+use super::CollaborationError;
 use ganbaru_contacts::{CardMailbox, RELAY_PIN_BYTES, RelayAddress};
 use ganbaru_sync_contracts::mailbox::{MAILBOX_ID_BYTES, MailboxId};
 #[cfg(any(desktop, test))]
@@ -40,6 +41,17 @@ impl PersonMailbox {
             relay_pin: self.relay_pin,
             mailbox_id: *self.id.as_bytes(),
         }
+    }
+}
+
+/// Refuses with [`CollaborationError::NoMailbox`] when this device polls no person mailbox:
+/// invitations and codes are answered there, so nothing is shared or issued without one.
+pub(crate) async fn require(pool: &SqlitePool) -> Result<(), CollaborationError> {
+    match load(pool).await? {
+        Some(_) => Ok(()),
+        None => Err(CollaborationError::NoMailbox(
+            "sharing starts on a device that polls the person mailbox".to_string(),
+        )),
     }
 }
 

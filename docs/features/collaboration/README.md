@@ -11,7 +11,7 @@ The current state is:
 - **Shareable kinds:** Notes pages, projects, Chat channels, and Chat conversations. Notes folders are not shareable yet.
 - **Planned:** the history boundary that starts at acceptance. Every invitation shares the full current content today.
 - **Not implemented:** groups, direct conversations outside a shared project, contact pictures, consumption of once permissions, Calendar invitations, and a surface whose picker lists contacts.
-- **Android:** only received invitations, their decline, a scope's access list and share summary, and agent grants work. Private channels and direct conversations start on one of the person's computers. Everything else answers `desktop_only` ([Android capabilities](../../platforms/android/architecture-and-capabilities.md)).
+- **Android:** only received invitations, their decline, a scope's access list, and agent grants work. Private channels and direct conversations start on one of the person's computers. Everything else answers `desktop_only` ([Android capabilities](../../platforms/android/architecture-and-capabilities.md)).
 
 Outside shared Notes pages, projects, and Chat channels and conversations, AI agents are still the only participants in any space. Controls whose behavior is not implemented keep their final appearance and are inert ([Unavailable controls](#unavailable-controls)).
 
@@ -87,7 +87,7 @@ Contacts belong to the portable vault and follow the person across their devices
 
 An invitation names one space, one role, and one history boundary. The boundary is either the entire retained history of the space or only what happens after acceptance. It applies alike to channel history, page content and comments, task history, and event details. [Notes access](../notes/links-and-collaboration.md#access) requires the same choice.
 
-Sending and receiving invitations needs a person mailbox on a relay for each person, even on one network.
+Sending and receiving invitations needs a person mailbox on a relay for each person, even on one network. Until this vault has one, inviting a person or making a code opens its setup, and nothing is shared.
 
 An invitation goes only to a contact with the invite permission, so the picker never offers strangers. To invite someone who is not a contact yet, exchange contact cards or use a single-use invitation code:
 
@@ -204,7 +204,6 @@ One Share dialog serves Notes items. Projects show its people controls in their 
 
 The dialog:
 
-- Shows, on the first share, what the item carries: pages, databases, attachment size, and links that point outside it. Members see those links as "No access".
 - Lists the people with access and their levels. A level granted on a parent shows as inherited.
 - Invites a contact at a level, or offers a code for someone who is not a contact yet.
 - Leaves agent grants to the settings of the channel or project they belong to ([Agents and coordination](../chat/agents-and-coordination.md)).
@@ -219,7 +218,7 @@ The dialog says why an item cannot be shared from this device, and surfaces hide
 
 The dialog shows a warning only when delivery needs the person: no server set up, a problem a server reported, or paused sync. Each warning offers its fix in place. A people change that waited too long to take effect stays visible until it takes effect, the person makes it again, or it ages out.
 
-Rows of shared Notes pages and folders carry a badge: "Shared with N people", "Shared with you", or "Finishing sharing" until the first share reaches the other devices. Chat channel rows carry none; the channel dialog shows who has access.
+Rows of Notes pages and folders that someone else can access carry a badge: "Shared with N people", "Shared with you", or "Finishing sharing" until the first share reaches the other devices. Chat channel rows carry none; the channel dialog shows who has access.
 
 The Projects and Chat sidebars and the Notes project home carry a "Shared with me" section. It lists the items others share with the person, invitations still joining, and shares whose access ended. Each sidebar lists only the kinds it can open. Rows it cannot open show a short reason. A shared Notes page whose project this device lacks opens with only the shared root, and lists in the home of the first project.
 
@@ -233,7 +232,7 @@ A Notes page in a shared space opens read-only for a person without edit access:
 
 ## Sharing a whole project
 
-Sharing a project shares its tasks, Notes pages and databases, and channels at once. These stay with each person, and the first-share summary says so:
+Sharing a project shares its tasks, Notes pages and databases, and channels at once. These stay with each person:
 
 - The working folder's files, private channels, Calendar events, and Focus history.
 - The project's Focus playlist, work environment, and blocker choices.
@@ -243,17 +242,21 @@ Task dates stay, because they are the task's own planning fields. Task activity 
 
 The share publishes the person's Chat agents on the project's roster with no grants, so tasks keep naming them. It removes any other local agent from tasks and person fields, because no other member can use it, and records each removal in task history.
 
-Items inside the project that were shared on their own before are listed in the summary. By default each one joins the project:
+Items inside the project that were shared on their own before join the project:
 
 - The project's people reach it.
 - The people it already had keep their own grants, so a guest of one page still reaches only that page.
 - A person with their own grant keeps it when they leave or are removed from the project.
 
-The sharer can keep a share separate with a switch in the summary. Its people stay its own, and the project's people never see it. A share also stays separate when another person owns it, another computer anchors it, or it holds its own shared items.
+A share stays separate when another person owns it, another computer anchors it, or it holds its own shared items.
 
-A share joins only once its anchor accepts the request. The project's dialog lists each earlier share as part of the project or not, and offers to ask again for one that did not join. A project with a joined share keeps its owner. A device that reaches the project's sharing computer only through the relay does not learn of a joined share yet.
+A share joins only once its anchor accepts the request. The project's members section lists only the shares that did not join, and offers to add each one. A project with a joined share keeps its owner. A device that reaches the project's sharing computer only through the relay does not learn of a joined share yet.
 
-The app refuses to stop a project share while a share inside it stays shared. Those stop first, because a join cannot be undone. Stopping a joined share also ends the access of its own people.
+## Stopping sharing
+
+Stopping sharing removes everyone except the owner, withdraws the pending invitations, and revokes the codes. The item then looks like one that was never shared, and the owner can share it again with a new invitation.
+
+Items shared on their own inside a project stay shared with the people added to them directly. People who reached them through the project lose access.
 
 ## Safety and privacy
 

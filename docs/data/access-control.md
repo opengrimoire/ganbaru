@@ -56,7 +56,7 @@ Child spaces follow these rules:
 - A restricted child admits only the people it lists. Anyone else receives no charter, rows, or key of the child.
 - A child adopted through a parent entry inherits only while that parent has the same owner and stays open. Otherwise it keeps only its direct grants.
 - Sharing a project can make an earlier top-level share inside it an inheriting child, unless that share holds child spaces of its own. The project then keeps its owner, because a transfer would end the inherited grants.
-- A space that other shared spaces hang from keeps its owner and stays shared until those spaces stop sharing.
+- A space that other shared spaces hang from keeps its owner.
 
 [Collaboration security](security/collaboration.md#child-spaces) owns how devices enroll into child spaces.
 

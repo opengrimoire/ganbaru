@@ -41,8 +41,8 @@ pub const MAX_MIRRORED_PER_PASS: usize = 32;
 pub enum StopSharing {
     /// People remain, or a removal waits for its key epoch, so a later step continues.
     Removing,
-    /// The space is closed from this revision.
-    Closed(u64),
+    /// Nobody holds a grant of the space itself other than its owner.
+    Stopped,
 }
 
 /// Opens the key of `state`'s key epoch with `holder` from any envelope of that epoch in
@@ -979,13 +979,14 @@ impl Engine {
         .await
     }
 
-    /// Stops sharing the space, on its anchor: removes every person other than the owner, a
-    /// direct grant before an inherited one, then closes the space. A removal that waits for a
-    /// key epoch ends the step with [`StopSharing::Removing`]; the anchor seals the key epoch and
-    /// calls again, so each call is bounded and a later one resumes where the log stands. The
-    /// caller does not mirror the parent's people into the space meanwhile, so an inherited
-    /// grant this removes does not return. The rows stay in the space with the owner, and the
-    /// closed space exchanges authorization records only, see [`AuthorizationView::closed_revision`].
+    /// Stops sharing the space, on its anchor: removes every person the space itself admitted,
+    /// other than the owner. A space with no open parent it inherits from keeps nobody else; an
+    /// inheriting child keeps the people its parent gives it, whom the mirror removes once the
+    /// parent stops sharing too. A removal that waits for a key epoch ends the step with
+    /// [`StopSharing::Removing`]; the anchor seals the key epoch and calls again, so each call is
+    /// bounded and a later one resumes where the log stands. The space stays open with its rows and
+    /// its owner, so the owner's devices keep syncing it and sharing it again is one admission. A
+    /// closed space has already stopped.
     pub async fn stop_sharing(
         &self,
         conn: &mut SqliteConnection,
@@ -1000,8 +1001,8 @@ impl Engine {
                 return Err(SyncError::ResetRequired("the space has no charter"));
             };
             let state = &selection.state;
-            if let Some(revision) = state.closed() {
-                return Ok(Ok(StopSharing::Closed(revision)));
+            if state.closed().is_some() {
+                return Ok(Ok(StopSharing::Stopped));
             }
             if writer.certificate.certificate.device_id != state.anchor_device_id {
                 return Ok(Err(ProposalRejection::NotAnchor));
@@ -1009,14 +1010,12 @@ impl Engine {
             if state.pending.is_some() {
                 return Ok(Ok(StopSharing::Removing));
             }
-            let (entry, inherited) = match state.others().first() {
-                Some((person, inherited)) => (
-                    Entry::PersonRemove(PersonRemove {
-                        person_key: *person,
-                    }),
-                    *inherited,
-                ),
-                None => (Entry::SpaceClose, false),
+            let Some(person) = state
+                .others()
+                .into_iter()
+                .find_map(|(person, inherited)| (!inherited).then_some(person))
+            else {
+                return Ok(Ok(StopSharing::Stopped));
             };
             let charter = state.charter;
             if let Err(rejection) = self
@@ -1024,8 +1023,8 @@ impl Engine {
                     conn,
                     ctx,
                     charter,
-                    vec![entry],
-                    inherited,
+                    vec![Entry::PersonRemove(PersonRemove { person_key: person })],
+                    false,
                     writer,
                     now_ms,
                     discovery_keys,

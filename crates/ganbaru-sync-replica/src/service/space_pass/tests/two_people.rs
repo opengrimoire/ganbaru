@@ -1218,7 +1218,7 @@ async fn propose_from(
         .expect("the proposal reached the anchor")
 }
 
-/// Once Alice stops sharing, the closed log ends: the anchor refuses a device key Bob's device
+/// Once Alice closes the space, its log ends: the anchor refuses a device key Bob's device
 /// proposes as final, and Bob's own pass ends his join of the closed space and purges it with
 /// the outbox that held the same proposal, so the proposal is never sent and the shared rows
 /// leave his device while Alice keeps hers.
@@ -1244,10 +1244,28 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
             .runtime
             .request_stop_sharing(space)
             .expect("request stop sharing");
-        settle_until(alice, &bob, "Bob learning of the close", || async {
-            bob.view(space).await.closed_revision.is_some()
-        })
-        .await;
+        // Bob's device stays away meanwhile, so it still holds the space when the log closes. The
+        // close waits for the removal, since a space anybody else holds refuses it.
+        let bob_key = bob.key().public_key();
+        for _ in 0..SETTLE_ROUNDS {
+            alice.device.pass().await;
+            if alice.access(space, &bob_key).await.devices.is_empty() {
+                break;
+            }
+        }
+        queue_close(
+            &alice.device,
+            ALICE_VAULT,
+            space,
+            issued.invitation.invitation.charter_digest(),
+        );
+        for _ in 0..SETTLE_ROUNDS {
+            alice.device.pass().await;
+            if alice.view(space).await.closed_revision.is_some() {
+                break;
+            }
+        }
+        assert!(alice.view(space).await.closed_revision.is_some());
 
         let keys = bob.device.host.key_store().expect("key store");
         let encryption = ensure_encryption_key(keys.as_ref(), BOB_VAULT).expect("encryption key");
@@ -1276,11 +1294,16 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
         assert!(outbox().add(device_key).expect("queue the device key"));
         assert_eq!(outbox().pending().len(), 1);
 
-        // Bob's own pass ends his join of the closed space and purges it with its outbox, so
-        // the proposal is never sent.
+        // Bob's own passes learn of the end, end his join of the space, and purge it with its
+        // outbox, so the proposal is never sent.
         let from = network.dials().len();
-        bob.device.pass().await;
-        alice.device.pass().await;
+        for _ in 0..SETTLE_ROUNDS {
+            bob.device.pass().await;
+            alice.device.pass().await;
+            if !path.exists() {
+                break;
+            }
+        }
         let proposed = |from| {
             network
                 .dials_by(&bob.device, from)
@@ -1312,12 +1335,12 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
     });
 }
 
-/// A member who keeps pushing after the close gets nothing in: the operations Bob's device
-/// wrote while the anchor was unreachable, pushed over his admitted link once Alice closed the
-/// space, are refused at admission, since the close took his device out of the space, and
-/// never reach her rows.
+/// A member who keeps pushing after Alice stopped sharing gets nothing in: the operations
+/// Bob's device wrote while the anchor was unreachable, pushed over his admitted link, are
+/// refused at admission, since stopping took his device out of the space, and never reach her
+/// rows.
 #[test]
-fn operations_a_member_pushes_into_a_closed_space_are_refused() {
+fn operations_a_member_pushes_after_sharing_stopped_are_refused() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();
@@ -1345,7 +1368,9 @@ fn operations_a_member_pushes_into_a_closed_space_are_refused() {
             .request_stop_sharing(space)
             .expect("request stop sharing");
         alice.device.pass().await;
-        assert!(alice.view(space).await.closed_revision.is_some());
+        let bob_key = bob.key().public_key();
+        assert!(!alice.access(space, &bob_key).await.member);
+        assert!(alice.view(space).await.closed_revision.is_none());
 
         let pulled = member_hub(&bob.device.host, &bob.device.runtime)
             .respond(ControlMessage::SyncPull {
@@ -1386,6 +1411,54 @@ fn operations_a_member_pushes_into_a_closed_space_are_refused() {
         }
         assert_eq!(alice.device.count("project_tasks", "task-late").await, 0);
         assert_eq!(alice.device.count("project_tasks", "task-alice").await, 1);
+    });
+}
+
+/// Alice stops sharing and invites Carol before any pass ran: the stop takes Bob out, who was
+/// in the space when she asked, and Carol, invited after it, stays. Inviting Carol the same way
+/// again after a second stop admits her again.
+#[test]
+fn a_person_invited_right_after_sharing_stopped_stays() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let bob_key = bob.key().public_key();
+        let carol = PersonKeyPair::from_seed(&[23; 32])
+            .expect("person seed")
+            .public_key();
+        let runtime = &alice.device.runtime;
+        for round in ["first", "second"] {
+            runtime
+                .request_stop_sharing(space)
+                .expect("request stop sharing");
+            if round == "second" {
+                for _ in 0..4 {
+                    alice.device.pass().await;
+                }
+                assert!(!alice.access(space, &carol).await.member);
+            }
+            // A ledger without the first invitation, as withdrawing it leaves it.
+            let mut records = alice.records().await;
+            let admit = inviter
+                .issue(alice, &mut records.ledger, &carol, Capabilities::COMMENT)
+                .await
+                .expect("Alice invites Carol")
+                .admit;
+            runtime
+                .request_space_proposal(space, SpaceProposal::Signed(admit))
+                .expect("queue the admission");
+            for _ in 0..4 {
+                alice.device.pass().await;
+            }
+            assert!(!alice.access(space, &bob_key).await.member);
+            assert!(alice.access(space, &carol).await.member, "{round}");
+            assert!(!runtime.stopping(space));
+        }
     });
 }
 

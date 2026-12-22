@@ -51,7 +51,8 @@ fn status_name(status: MemberStatus) -> &'static str {
     }
 }
 
-/// The roots bound to an open shared space, ordered by kind and key.
+/// The roots bound to an open shared space, ordered by kind and key. A space whose log is closed
+/// is left out.
 async fn shared_roots(
     pool: &SqlitePool,
 ) -> Result<Vec<(ScopeKind, String, SpaceId, bool)>, String> {
@@ -60,6 +61,8 @@ async fn shared_roots(
          FROM sync_scopes AS scopes
          JOIN sync_spaces AS spaces ON spaces.space_id = scopes.space_id
          WHERE spaces.kind = 'shared' AND spaces.state = 'active'
+           AND NOT EXISTS (SELECT 1 FROM sync_space_closures AS closures
+                           WHERE closures.space_id = spaces.space_id)
          ORDER BY scopes.scope_kind, scopes.root_key",
     )
     .fetch_all(pool)

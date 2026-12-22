@@ -73,6 +73,7 @@
     onClose,
     onRevealInactive,
     onDirtyChange,
+    onMembersSettled,
   }: {
     projectId: string;
     presentation?: "side" | "popover";
@@ -83,6 +84,8 @@
     onClose: () => void;
     onRevealInactive: () => void;
     onDirtyChange: (dirty: boolean) => void;
+    /** Called once the members section can show everything it reads, so a dialog can reveal the panel in one piece. */
+    onMembersSettled?: () => void;
   } = $props();
 
   const projects = useProjects();
@@ -818,7 +821,7 @@
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
           <div bind:this={membersSectionElement}>
-            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} bind:changesFlash={memberChangesFlash} bind:delivery={memberDelivery} />
+            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} bind:changesFlash={memberChangesFlash} bind:delivery={memberDelivery} onSettled={onMembersSettled} />
           </div>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>

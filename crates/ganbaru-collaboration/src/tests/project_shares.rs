@@ -190,14 +190,9 @@ async fn project_lists_the_earlier_shares_inside_it() {
             (ScopeKind::NotesPage, "page-sub", space(2), "Guest notes", 1),
         ]
     );
-    let none: [(ScopeKind, String); 0] = [];
-    assert_eq!(shares[0].adoption(&none), Adoption::AnchoredElsewhere);
-    assert_eq!(shares[1].adoption(&none), Adoption::HasChildSpaces);
-    assert_eq!(shares[2].adoption(&none), Adoption::Inherit);
-    let restricted = [(ScopeKind::NotesPage, "page-sub".to_string())];
-    assert_eq!(shares[2].adoption(&restricted), Adoption::Restricted);
-    let mismatched = [(ScopeKind::NotesFolder, "page-sub".to_string())];
-    assert_eq!(shares[2].adoption(&mismatched), Adoption::Inherit);
+    assert_eq!(shares[0].adoption(), Adoption::AnchoredElsewhere);
+    assert_eq!(shares[1].adoption(), Adoption::HasChildSpaces);
+    assert_eq!(shares[2].adoption(), Adoption::Inherit);
 
     let theirs = earlier_shares_in_project(&pool, "project-a", &stranger)
         .await
@@ -206,7 +201,7 @@ async fn project_lists_the_earlier_shares_inside_it() {
     assert!(
         theirs
             .iter()
-            .all(|share| share.adoption(&none) == Adoption::NotOwner)
+            .all(|share| share.adoption() == Adoption::NotOwner)
     );
     let other = earlier_shares_in_project(&pool, "project-b", &owner)
         .await

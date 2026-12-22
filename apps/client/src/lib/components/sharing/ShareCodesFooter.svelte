@@ -7,11 +7,7 @@
   import ShareScopeCodes from "./ShareScopeCodes.svelte";
 
   /** The end of a scope's member list: its open invite codes as rows, then a quiet action that generates another. */
-  let { share, onGenerate = share.generateCode }: {
-    share: ScopeSharing;
-    /** Replaces the direct request, for a surface that asks something before the first share. */
-    onGenerate?: () => void;
-  } = $props();
+  let { share }: { share: ScopeSharing } = $props();
 
   const { t } = getLocalization();
   const generating = $derived(share.isPending({ kind: "code" }));
@@ -33,8 +29,8 @@
     onDismissChange={() => share.scopeCodes.dismissChange()}
   />
 {/if}
-{#if share.canStartInvite}
-  <button type="button" class="row-text-action generate self-start" aria-busy={generating} disabled={share.sharing.blocked} data-share-generate-code onclick={onGenerate}>
+{#if share.offersInvite}
+  <button type="button" class="row-text-action generate self-start" aria-busy={generating} disabled={share.inviteDisabled} data-share-generate-code onclick={share.generateCode}>
     {#if generating}<Loading layout="inline" delay={0} />{:else}<Plus size={13} />{/if}
     <span>{t("collaboration.share.codes.generate")}</span>
   </button>

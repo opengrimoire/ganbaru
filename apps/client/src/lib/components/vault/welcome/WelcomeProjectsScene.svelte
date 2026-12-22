@@ -1653,13 +1653,13 @@
                   {@render settingsRow(t("projects.settings.defaultDuration"), durationControl)}
                   {@render settingsRow(t("projects.settings.defaultPomodoro"), pomodoroControl)}
                   {#if idleDetectionAvailable}
-                    <div class="flex items-center justify-between gap-4 px-1 py-1">
+                    <div class="flex min-h-[calc(var(--control-height)+0.5rem)] items-center justify-between gap-4 px-1 py-1">
                       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.useGlobalIdleSettings")}</span>
                       {@render switchControl(true)}
                     </div>
                     <!-- The global idle settings the project follows, visible but off. -->
                     <div class="flex flex-col gap-1.5 opacity-50">
-                      <div class="flex items-center justify-between gap-4 px-1 py-1">
+                      <div class="flex min-h-[calc(var(--control-height)+0.5rem)] items-center justify-between gap-4 px-1 py-1">
                         <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.idlePauseDefault")}</span>
                         {@render switchControl(DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE)}
                       </div>

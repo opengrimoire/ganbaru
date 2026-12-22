@@ -49,7 +49,7 @@ F6 opens the address field on the current tab. The field works like a browser ad
 
 Ctrl+Shift+T or the tab menu reopens closed tabs. Dragging a tab along the bar reorders it. Dragging it off the bar moves it as described in [Windows](#windows).
 
-Tabs size like browser tabs: equal widths that shrink evenly only when the bar runs out of room. Opening or closing a tab eases the widths, while the highlight and the content change at once. After the user closes a tab with the mouse, the other tabs keep their width until the pointer leaves the bar. The next close button then stays under the pointer. When they no longer fit, the strip shows only the active tab, and the address field lists every tab. The compact tabs setting shows icons only. A strip of empty title bar always stays free for moving the window.
+Tabs size like browser tabs: equal widths that shrink evenly only when the bar runs out of room. An opened tab grows into the strip, and a closed tab disappears at once while the others ease into its room. The highlight and the content change at once. After the user closes a tab with the mouse, the other tabs keep their width until the pointer leaves the bar. The next close button then stays under the pointer. A name that does not fit fades out at its end instead of leaving the tab. When they no longer fit, the strip shows only the active tab, and the address field lists every tab. The compact tabs setting shows icons only. A strip of empty title bar always stays free for moving the window.
 
 The user can reorder the icons between the tabs and the window controls, and hide them from the bar's context menu. The order and hidden icons persist per device.
 

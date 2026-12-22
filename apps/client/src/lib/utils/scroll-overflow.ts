@@ -48,3 +48,19 @@ export function scrollOverflowAction(node: HTMLElement) {
     },
   };
 }
+
+/**
+ * Svelte action that sets `data-text-overflow` on a one-line text container while its text is wider than it, so the
+ * stylesheet can fade the end only of text that is cut. The text sits in a child as wide as itself.
+ */
+export function textOverflowAction(node: HTMLElement) {
+  const stop = observeScrollContent(node, () => {
+    node.toggleAttribute("data-text-overflow", hasHorizontalOverflow(node));
+  });
+  return {
+    destroy() {
+      stop();
+      node.removeAttribute("data-text-overflow");
+    },
+  };
+}

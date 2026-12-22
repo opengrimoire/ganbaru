@@ -27,6 +27,7 @@
   } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { createSteadyPointerFilter, waitForPointerTravel } from "$lib/utils/hover-suppression";
+  import { textOverflowAction } from "$lib/utils/scroll-overflow";
   import {
     expandedWorkspaceTabs,
     type WorkspaceTab,
@@ -364,7 +365,7 @@
     untrack(() => {
       if (!strip || reducedMotion) return;
       if (slidingChange || stripDragActive || activeOnly) resize.stop();
-      else resize.capture(strip, new Set(shownItems.map((item) => item.key)));
+      else resize.capture(strip);
     });
   });
 
@@ -384,7 +385,7 @@
     } while (measured !== densityMeasured);
     if (!strip || !resize.pending) return;
     if (activeOnly) resize.stop();
-    else resize.play(strip, visibleItems(), stripGap(), { duration: TAB_SLIDE_MS, easing: TAB_EASE });
+    else resize.play(visibleItems(), stripGap(), { duration: TAB_SLIDE_MS, easing: TAB_EASE });
     watchSlides();
   }
 
@@ -505,19 +506,10 @@
         if (item.kind === "tab" && isLifted(item.tab)) continue;
         const drawn = item.key === heldId ? movingOffset : item.key === incomingTab?.id ? incomingOffset : 0;
         left = Math.min(left, element.offsetLeft);
-        right = Math.max(right, slotRight(element) + Math.max(0, drawn));
-      }
-      for (const { element, groupId } of resize.leaving) {
-        if (groupId === group.id) right = Math.max(right, slotRight(element));
+        right = Math.max(right, element.offsetLeft + element.offsetWidth + Math.max(0, drawn));
       }
       return right > left ? [{ id: group.id, left, width: right - left }] : [];
     });
-  }
-
-  /** Right edge of a label or tab, less the gap that one opening or closing does not take up yet. */
-  function slotRight(element: HTMLElement): number {
-    const margin = slidingLayout ? Number.parseFloat(getComputedStyle(element).marginRight) || 0 : 0;
-    return element.offsetLeft + element.offsetWidth + margin;
   }
 
   $effect(() => {
@@ -1558,8 +1550,8 @@
 {#snippet tabFace(tab: WorkspaceTab, iconOnly: boolean)}
   <WorkspaceTabIcon {tab} class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
   {#if !iconOnly}
-    <span class="titlebar-tab-label min-w-0 flex-1 truncate text-start">
-      {workspaceTabLabel(tab, t)}
+    <span class="titlebar-tab-label min-w-0 flex-1 overflow-hidden text-start whitespace-nowrap" use:textOverflowAction>
+      <span class="inline-block align-top">{workspaceTabLabel(tab, t)}</span>
     </span>
   {/if}
 {/snippet}
@@ -1612,8 +1604,6 @@
         <div
           bind:this={itemElements[item.key]}
           data-strip-key={item.key}
-          data-strip-kind="label"
-          data-strip-group={group.id}
           data-highlighted={hoveredKey === item.key ? "" : undefined}
           class={cn(
             "titlebar-group-label relative z-1 flex shrink-0 rounded-md text-sm font-medium",
@@ -1665,8 +1655,6 @@
       <div
         bind:this={itemElements[item.key]}
         data-strip-key={item.key}
-        data-strip-kind="tab"
-        data-strip-group={tab.groupId ?? undefined}
         data-active={active ? "" : undefined}
         data-bare={!active && !moving && !partner && !hovered && side === null ? "" : undefined}
         class={cn(
@@ -1865,12 +1853,30 @@
     }
   }
 
-  @container (width < 4.5rem) {
+  /* A name that does not fit fades out at its end, as in browsers. */
+  .titlebar-tab-label:global([data-text-overflow]) {
+    mask-image: linear-gradient(to right, black calc(100% - min(1.25rem, 100%)), transparent);
+  }
+
+  /* The name leaves where its room runs out: at that width the centered icon stays where it was. The active tab gets
+     there sooner, since it keeps its close button. */
+  @container (width < 2.5rem) {
     .titlebar-tab-label {
       display: none;
     }
 
     .titlebar-tab-button {
+      justify-content: center;
+      padding-left: 0;
+    }
+  }
+
+  @container (width < 4.25rem) {
+    .titlebar-tab[data-active] .titlebar-tab-label {
+      display: none;
+    }
+
+    .titlebar-tab[data-active] .titlebar-tab-button {
       justify-content: center;
       padding-left: 0;
     }

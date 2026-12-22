@@ -21,6 +21,7 @@ const ACCESS: ScopeAccess = {
   restricted: false,
   anchoredHere: true,
   childSpacesOpen: false,
+  invitationsReady: true,
   isChild: false,
   shareBlock: null,
   earlierShares: [],

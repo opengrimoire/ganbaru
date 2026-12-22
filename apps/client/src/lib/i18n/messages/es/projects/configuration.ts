@@ -24,8 +24,6 @@ export const configuration = {
       heading: "Miembros",
       invite: "Invitar",
       addPeople: "Agregar personas",
-      loading: "Cargando miembros",
-      loadingGuests: "Cargando invitados",
       guestsFailed: "No se pudo cargar quién tiene acceso a elementos dentro de este proyecto",
       guestItems: (items: string) => `Solo ${items}`,
     },

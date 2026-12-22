@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, EARLIER_SHARE_EFFECTS, LAPSED_CHANGES, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
+import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, LAPSED_CHANGES, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
 import { GRANTABLE_ACCESS_LEVELS } from "$lib/components/contacts/model";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
@@ -49,18 +49,8 @@ describe("share dialog text", () => {
     expect(confirm.transferMessage("Ana")).toContain("Ana");
   });
 
-  it.each(catalogs)("words every effect of a project share on an earlier share as one phrase in %s", (_language, collaboration) => {
-    const { summary } = collaboration.share;
-    for (const effect of EARLIER_SHARE_EFFECTS) expectPhrase(summary.earlier[effect]);
-    for (const text of [summary.earlier.joinsAlone, summary.earlier.joinedAlone]) expectPhrase(text);
-    for (const text of [summary.notShared, summary.cleared, summary.earlierHeading]) expectPhrase(text);
-  });
-
-  it.each(catalogs)("puts the names and counts into the summary and status lines in %s", (_language, collaboration) => {
-    const { summary, status, toast } = collaboration.share;
-    expect(summary.line("3 pages")).toContain("3 pages");
-    expect(summary.pages(1, "1")).not.toBe(summary.pages(2, "1"));
-    expect(summary.filesSize("1 MB")).toContain("1 MB");
+  it.each(catalogs)("puts the names and counts into the status lines in %s", (_language, collaboration) => {
+    const { status, toast } = collaboration.share;
     expect(status.inheritedFrom("Garden")).toContain("Garden");
     expect(status.invitedExpires("Dec 5")).toContain("Dec 5");
     expect(status.endsOn("Dec 5")).toContain("Dec 5");

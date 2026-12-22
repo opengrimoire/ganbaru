@@ -14,7 +14,8 @@ import { buildAccessView, clampEndsAt, groupAccessRows, inviteLevelFor, memberCh
 import { requestedChangeOf } from "./requested-changes";
 import { NO_ROW_EDITOR, reconcileRowEditor, type RowAction, type RowEditorState } from "./row-editor";
 import { codeRowKey, sameScope } from "./scope-codes";
-import { requestPlace, samePlace, type FirstShare, type RequestPlace, type ShareRequest } from "./sharing-flow";
+import { askForInvitationSetup } from "./invitation-setup";
+import { requestPlace, samePlace, type ChildMembership, type RequestPlace, type ShareRequest } from "./sharing-flow";
 
 /** A failed change shown where it was asked for. */
 export interface PlaceFailure {
@@ -62,8 +63,6 @@ export function createScopeSharing(options: ScopeSharingOptions) {
   const flow = $derived(sharing.state);
   const access = $derived(sharing.access);
   const view = $derived(access === null ? null : buildAccessView(access, sharing.requested));
-  const choice = $derived(sharing.choice);
-  const summaryRead = $derived(flow.phase === "ready" || flow.phase === "submitting" ? flow.summary : null);
   const isPrivate = $derived(access?.sharing === "private");
   const shareBlock = $derived(isPrivate ? (access?.shareBlock ?? null) : null);
   const hidden = $derived(flow.phase === "loadFailed" && flow.error.code === "desktop_only");
@@ -73,9 +72,8 @@ export function createScopeSharing(options: ScopeSharingOptions) {
   const pendingPlace = $derived(sharing.pending === null ? null : requestPlace(sharing.pending));
   const failure = $derived(sharing.failure);
   const failurePlace = $derived(failure === null ? null : requestPlace(failure.request));
-  const canStartInvite = $derived(
-    desktopActions && view !== null && shareBlock === null && view.canInvite && view.anchoredHere && (!isPrivate || (summaryRead?.status === "loaded" && (choice === null || choice.kind === "none" || choice.kind === "choose"))),
-  );
+  const canStartInvite = $derived(desktopActions && shareBlock === null && view !== null && view.canInvite && view.anchoredHere);
+  const offersInvite = $derived(canStartInvite || (desktopActions && view === null && !hidden));
   const sentOffers = $derived(new Set(
     (invitations.data?.transfers ?? [])
       .filter((offer) => offer.direction === "sent" && offer.state === "open" && offer.scopeKind === scopeKind && offer.rootKey === rootKey)
@@ -170,8 +168,15 @@ export function createScopeSharing(options: ScopeSharingOptions) {
     await submit(request);
   }
 
-  function shareFor(): FirstShare | null {
-    return isPrivate ? { membership: sharing.membership, keepSeparate: sharing.keepSeparate } : null;
+  function shareFor(): ChildMembership | null {
+    return isPrivate ? sharing.membership : null;
+  }
+
+  /** Runs `start` when invitations can be sent, or asks for their setup first, so nothing is shared without it. */
+  function startInvite(start: () => void): void {
+    if (access === null || !canStartInvite) return;
+    if (access.invitationsReady) start();
+    else void askForInvitationSetup(t, openInvitations);
   }
 
   function clamped(endsAt: string | null): string | null {
@@ -194,9 +199,10 @@ export function createScopeSharing(options: ScopeSharingOptions) {
    * Generates an invite code at the invite level that works for a week, and leaves it to its row in the list, which
    * offers the copy and changes its access and expiry.
    */
-  async function generateCode(): Promise<void> {
+  function generateCode(): void {
     if (inviteLevel === null) return;
-    await submit({ kind: "issueCode", level: inviteLevel, accessEndsAt: clamped(null), share: shareFor(), delivery: "list" });
+    const level = inviteLevel;
+    startInvite(() => void submit({ kind: "issueCode", level, accessEndsAt: clamped(null), share: shareFor(), delivery: "list" }));
   }
 
   function rowAction(row: AccessRow, action: RowAction): void {
@@ -268,6 +274,15 @@ export function createScopeSharing(options: ScopeSharingOptions) {
     launcher.open("contacts", { contactsTab: "invitations" });
   }
 
+  /**
+   * Whether the delivery line has what it needs to show at once.
+   *
+   * @param authoritySettled Whether the read of the viewer's own devices answered.
+   */
+  function deliverySettled(authoritySettled: boolean): boolean {
+    return !view?.sharedWithOthers || access?.delivery === undefined || !access.isOwner || authoritySettled;
+  }
+
   /** Sends the person to Sent invitations, where a code someone used is approved or declined. */
   function reviewSent(): void {
     invitations.showDirection("sent");
@@ -284,15 +299,17 @@ export function createScopeSharing(options: ScopeSharingOptions) {
     get flow() { return flow; },
     get access() { return access; },
     get view() { return view; },
-    get choice() { return choice; },
-    get summaryRead() { return summaryRead; },
     /** Whether nobody else can reach the scope yet, so the first invite or code shares it. */
     get isPrivate() { return isPrivate; },
     get shareBlock() { return shareBlock; },
     /** Whether this device never shares, so the surface hides its sharing controls instead of failing. */
     get hidden() { return hidden; },
     get localName() { return localName; },
-    get canStartInvite() { return canStartInvite; },
+    /** Whether the invite actions show; they also show while the access is read, so they never appear late. */
+    get offersInvite() { return offersInvite; },
+    get inviteDisabled() { return sharing.blocked || !canStartInvite; },
+    /** How the scope's changes travel to other people; undefined while nobody else has or awaits access. */
+    get delivery() { return view?.sharedWithOthers ? access?.delivery : undefined; },
     /** The people with an open ownership offer. */
     get sentOffers() { return sentOffers; },
     /** People with access first, then people still joining or invited, then ended access, in one list. */
@@ -312,12 +329,14 @@ export function createScopeSharing(options: ScopeSharingOptions) {
     rowName,
     rowFullName,
     submit,
+    startInvite,
     addPeople,
     generateCode,
     rowAction,
     stopSharing,
     revokeCode,
     openInvitations,
+    deliverySettled,
     reviewSent,
   };
 }

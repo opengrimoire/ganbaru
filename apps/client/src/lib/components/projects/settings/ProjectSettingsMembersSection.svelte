@@ -4,6 +4,8 @@
   import { loadScopeAccess, type ScopeAccess } from "$lib/api/collaboration";
   import type { ParticipantSelection } from "$lib/components/contacts/model";
   import MemberList from "$lib/components/contacts/MemberList.svelte";
+  import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
+  import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
   import type { DeliverySubject } from "$lib/components/invitations/connectivity";
@@ -13,7 +15,6 @@
   import { createScopeSharing } from "$lib/components/sharing/scope-sharing.svelte";
   import ShareAccessRow from "$lib/components/sharing/ShareAccessRow.svelte";
   import ShareCodesFooter from "$lib/components/sharing/ShareCodesFooter.svelte";
-  import ShareFirstShare from "$lib/components/sharing/ShareFirstShare.svelte";
   import ShareLapsedChanges from "$lib/components/sharing/ShareLapsedChanges.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import SharePlaceNotice from "$lib/components/sharing/SharePlaceNotice.svelte";
@@ -23,6 +24,7 @@
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
 
   /**
@@ -31,8 +33,9 @@
    * level and its X, then the guests, who reach only items inside the project that were shared on their own. A long
    * list shows its first rows and a summary that opens the rest. The invite codes still out follow as rows of their
    * own, then a quiet action that generates another. Stop sharing lives with the project actions. A private project
-   * offers the same controls, and its first invite or code shares it. A phone shows who has access without changes,
-   * and the section hides where this device never shares.
+   * lists only the viewer and offers the same controls, and its first invite or code shares it. The viewer's own row
+   * shows while access is read. A phone shows who has access without changes, and the section hides where this device
+   * never shares.
    */
   let {
     projectId,
@@ -41,6 +44,7 @@
     changesWait = $bindable(false),
     changesFlash = $bindable(0),
     delivery = $bindable(null),
+    onSettled,
   }: {
     projectId: string;
     projectName: string;
@@ -50,6 +54,8 @@
     changesFlash?: number;
     /** How the project's changes travel, for the footer line that names a server problem; null until read. */
     delivery?: DeliverySubject | null;
+    /** Called once every read behind the section has an answer or an error to show, so it can appear in one piece. */
+    onSettled?: () => void;
     /** Closes the project settings, when a change takes the viewer out of the project or opens Settings. */
     onClose: () => void;
   } = $props();
@@ -59,6 +65,7 @@
   const localization = getLocalization();
   const { t } = localization;
   const people = getProjectPeople();
+  const syncAuthority = getSyncAuthorityState();
   const share = createScopeSharing({
     scope: () => ({ kind: "project", rootKey: projectId }),
     title: () => projectName,
@@ -78,7 +85,7 @@
   $effect(() => { changesWait = share.changesWait; });
   $effect(() => { changesFlash = share.changesFlash; });
   $effect(() => {
-    delivery = access === null || share.hidden ? null : { delivery: access.sharing === "shared" ? access.delivery : undefined, isOwner: access.isOwner };
+    delivery = access === null || share.hidden ? null : { delivery: share.delivery, isOwner: access.isOwner };
   });
 
   /**
@@ -133,20 +140,35 @@
     shownGuestsRead.phase === "loaded" ? shownGuestsRead.guests : shownGuestsRead.phase === "loading" ? shownGuestsRead.previous : null,
   );
 
-  /** One row of the member list: a person with access to the project, or a guest of an item inside it. */
-  type MemberListRow = { kind: "access"; row: AccessRow } | { kind: "guest"; guest: GuestRow };
+  /** Whether every read behind the section has an answer or an error to show. */
+  const settled = $derived(flow.phase === "loadFailed" || (access !== null
+    && share.codesState?.list.kind !== "loading"
+    && (access.sharing !== "shared" || guests !== null || shownGuestsRead.phase === "failed")
+    && share.deliverySettled(syncAuthority.settled)));
 
-  /** The member list's rows: the people above, then the guests once they are read. */
+  $effect(() => {
+    if (settled) untrack(() => onSettled?.());
+  });
+
+  /**
+   * One row of the member list: the viewer alone, in a project nobody else has access to or whose access is still being
+   * read; a person with access to the project; or a guest of an item inside it.
+   */
+  type MemberListRow = { kind: "self" } | { kind: "access"; row: AccessRow } | { kind: "guest"; guest: GuestRow };
+
+  /** The member list's rows: the people with access, or the viewer alone, then the guests once they are read. */
   const listRows = $derived<MemberListRow[]>([
-    ...share.rows.map((row): MemberListRow => ({ kind: "access", row })),
+    ...(share.rows.length === 0 ? [{ kind: "self" } as const] : share.rows.map((row): MemberListRow => ({ kind: "access", row }))),
     ...(access?.sharing === "shared" && guests !== null ? guests.map((guest): MemberListRow => ({ kind: "guest", guest })) : []),
   ]);
 
   function listRowKey(entry: MemberListRow): string {
+    if (entry.kind === "self") return "self";
     return entry.kind === "access" ? entry.row.key : `guest:${entry.guest.personKey}`;
   }
 
   function listRowName(entry: MemberListRow): string {
+    if (entry.kind === "self") return share.localName;
     return entry.kind === "access" ? share.rowName(entry.row) : guestName(entry.guest);
   }
 
@@ -170,7 +192,7 @@
     <div class="min-w-0 flex-1">
       <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} />
     </div>
-    {#if share.canStartInvite && view !== null}
+    {#if share.offersInvite}
       <button
         bind:this={addButton}
         type="button"
@@ -178,9 +200,9 @@
         aria-haspopup="dialog"
         aria-expanded={pickerOpen}
         aria-busy={inviting}
-        disabled={sharing.blocked}
+        disabled={share.inviteDisabled}
         data-project-members-add
-        onclick={() => { pickerOpen = !pickerOpen; }}
+        onclick={() => share.startInvite(() => { pickerOpen = !pickerOpen; })}
       >
         {#if inviting}<Loading layout="inline" delay={0} />{:else}<UserRoundPlus size={13} />{/if}
         <span>{t("projects.settings.members.addPeople")}</span>
@@ -188,27 +210,10 @@
     {/if}
   </div>
 
-  {#if flow.phase === "loading" || flow.phase === "closed"}
-    <Loading layout="rows" rows={2} label={t("projects.settings.members.loading")} />
-  {:else if flow.phase === "loadFailed"}
-    {#if !share.hidden}
-      <Notice message={share.errorText(flow.error.code)} onRetry={sharing.canRetry ? () => sharing.retry() : undefined} retryLabel={t("collaboration.share.retry")} copy={false} />
-    {/if}
-  {:else if view !== null && access !== null}
-    {#if desktopActions && share.isPrivate && share.shareBlock === null && share.summaryRead !== null && share.choice !== null}
-      <ShareFirstShare
-        summary={share.summaryRead}
-        project
-        choice={share.choice}
-        membership={sharing.membership}
-        kept={sharing.keepSeparate}
-        disabled={sharing.blocked}
-        onChooseMembership={(membership) => sharing.chooseMembership(membership)}
-        onKeepSeparate={(earlier, separate) => sharing.setKeepSeparate(earlier, separate)}
-        onRetrySummary={() => sharing.retrySummary()}
-      />
-    {/if}
-
+  {#if flow.phase === "loadFailed"}
+    <Notice message={share.errorText(flow.error.code)} onRetry={sharing.canRetry ? () => sharing.retry() : undefined} retryLabel={t("collaboration.share.retry")} copy={false} />
+  {/if}
+  {#if view !== null && access !== null}
     {#if access.sharing === "pending"}
       {#if flow.phase === "ready" && flow.result.kind === "finishStalled"}
         <Notice message={t("collaboration.share.finishStalled")} onRetry={() => sharing.retry()} retryLabel={t("collaboration.share.retry")} copy={false} />
@@ -227,8 +232,15 @@
 
     <ShareLapsedChanges {share} />
     <SharePlaceNotice {share} place={{ kind: "list" }} />
+  {/if}
+  {#if flow.phase !== "loadFailed"}
     {#snippet memberRow(entry: MemberListRow)}
-      {#if entry.kind === "access"}
+      {#if entry.kind === "self"}
+        <MemberRow name={share.localName}>
+          {#snippet avatar()}<LocalPersonAvatar size={AVATAR_SIZE} />{/snippet}
+          {#snippet trailing()}{#if access !== null}<MemberRoleChip label={t("contacts.role.owner")} />{/if}{/snippet}
+        </MemberRow>
+      {:else if entry.kind === "access" && view !== null}
         {@const row = entry.row}
         <ShareAccessRow
           row={desktopActions ? row : readOnlyRow(row)}
@@ -245,7 +257,7 @@
           onEditorChange={(next) => { share.editor = withRowEditor(row.key, next); }}
           onAction={(action) => share.rowAction(row, action)}
         />
-      {:else}
+      {:else if entry.kind === "guest"}
         {@const guest = entry.guest}
         {@const name = guestName(guest)}
         <MemberRow {name} detail={t("projects.settings.members.guestItems", formatList(localization.locale, guest.items))} stacked>
@@ -265,21 +277,19 @@
       footer={listFooter}
     />
 
-    {#if access.sharing === "shared"}
+    {#if view !== null && access?.sharing === "shared"}
       {#if shownGuestsRead.phase === "failed"}
         <Notice message={t("projects.settings.members.guestsFailed")} onRetry={retryGuests} retryLabel={t("collaboration.share.retry")} copy={false} />
-      {:else if guests === null}
-        <Loading layout="rows" rows={1} label={t("projects.settings.members.loadingGuests")} />
       {/if}
 
-      <EarlierShareList
+      {#if desktopActions && view.anchoredHere}<EarlierShareList
         shares={sharing.earlierShares}
         stillOut={sharing.earlierStillOut}
         disabled={sharing.blocked}
         pendingKey={sharing.pending?.kind === "adoptEarlier" ? earlierShareKey(sharing.pending.share) : null}
         failureFor={(key) => share.failureAt({ kind: "row", key: `earlier:${key}` })}
-        onAdopt={desktopActions && view.anchoredHere ? (earlier) => void share.submit({ kind: "adoptEarlier", share: earlier }) : undefined}
-      />
+        onAdopt={(earlier) => void share.submit({ kind: "adoptEarlier", share: earlier })}
+      />{/if}
     {/if}
   {/if}
 </section>

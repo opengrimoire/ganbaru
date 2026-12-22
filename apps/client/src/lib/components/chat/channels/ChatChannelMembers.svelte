@@ -27,7 +27,6 @@
   import { createScopeSharing } from "$lib/components/sharing/scope-sharing.svelte";
   import ShareAccessRow from "$lib/components/sharing/ShareAccessRow.svelte";
   import ShareCodesFooter from "$lib/components/sharing/ShareCodesFooter.svelte";
-  import ShareFirstShare from "$lib/components/sharing/ShareFirstShare.svelte";
   import ShareLapsedChanges from "$lib/components/sharing/ShareLapsedChanges.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import SharePlaceNotice from "$lib/components/sharing/SharePlaceNotice.svelte";
@@ -85,8 +84,6 @@
   let addPeopleButton = $state<HTMLButtonElement | null>(null);
   let addAgentsButton = $state<HTMLButtonElement | null>(null);
   let picker = $state<"people" | "agents" | null>(null);
-  /** What waits for the first share's confirmation: the people picked, or an invite code. */
-  let firstShare = $state.raw<{ kind: "none" } | { kind: "people"; selection: ParticipantSelection } | { kind: "code" }>({ kind: "none" });
   /** The agent or admin change that runs, one at a time. */
   let busy = $state(false);
   let agentsError = $state<string | null>(null);
@@ -161,15 +158,15 @@
   });
 
   /**
-   * Whether every read behind the first view has an answer or an error to show: the access, what sharing would share,
-   * the open codes, the project's people, and, for a shared channel, the devices its delivery line depends on.
+   * Whether every read behind the first view has an answer or an error to show: the access, the open codes,
+   * the project's people, and, for a shared channel, the devices its delivery line depends on.
    */
   export function isComplete(): boolean {
     const { phase } = share.flow;
     if (phase === "closed" || phase === "loading") return false;
-    if (share.summaryRead?.status === "loading" || share.codesState?.list.kind === "loading") return false;
+    if (share.codesState?.list.kind === "loading") return false;
     if (peopleSection.phase === "loading" || projectRead?.phase === "idle") return false;
-    return share.access?.delivery === undefined || !share.access.isOwner || syncAuthority.settled;
+    return share.deliverySettled(syncAuthority.settled);
   }
 
   /** Opens the agent picker, for a dialog restored after a detour through Settings. */
@@ -211,24 +208,9 @@
   });
   const inviting = $derived(share.isPending({ kind: "invite" }));
 
-  /** The first invite or code shares the channel, so it waits until the person sees what that shares. */
   function invite(selection: ParticipantSelection): void {
     picker = null;
-    if (share.isPrivate) firstShare = { kind: "people", selection };
-    else void share.addPeople(selection);
-  }
-
-  function requestCode(): void {
-    if (share.isPrivate) firstShare = { kind: "code" };
-    else void share.generateCode();
-  }
-
-  async function confirmFirstShare(): Promise<void> {
-    const pending = firstShare;
-    if (pending.kind === "none" || !share.canStartInvite || sharing.blocked) return;
-    if (pending.kind === "people") await share.addPeople(pending.selection);
-    else await share.generateCode();
-    firstShare = { kind: "none" };
+    void share.addPeople(selection);
   }
 
   function peopleFailure(cause: unknown): string {
@@ -395,10 +377,6 @@
         share.editor = NO_ROW_EDITOR;
         return true;
       }
-      if (firstShare.kind !== "none" && !sharing.busy) {
-        firstShare = { kind: "none" };
-        return true;
-      }
       return false;
     }
     if (share.editor.kind !== "menu") return false;
@@ -458,7 +436,7 @@
   {/if}
 {/snippet}
 
-{#snippet codes()}<ShareCodesFooter {share} onGenerate={requestCode} />{/snippet}
+{#snippet codes()}<ShareCodesFooter {share} />{/snippet}
 
 <ChatMemberSection
   heading={t("chat.organization.people")}
@@ -469,36 +447,16 @@
   avatarSize={AVATAR_SIZE}
   status={peopleSection.phase === "loaded" ? null : peopleStatus}
   row={personRow}
-  footer={firstShare.kind === "none" && addPeople.kind !== "blocked" ? codes : null}
+  footer={addPeople.kind !== "blocked" ? codes : null}
 >
   {#snippet action()}
     {#if addPeople.kind === "ready"}
-      <button bind:this={addPeopleButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={picker === "people"} aria-busy={inviting} disabled={sharing.blocked || firstShare.kind !== "none"} data-add-people onclick={() => { picker = "people"; }}>{#if inviting}<Loading layout="inline" delay={0} />{:else}<UserRoundPlus size={13} />{/if}{t("chat.organization.addPeople")}</button>
+      <button bind:this={addPeopleButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={picker === "people"} aria-busy={inviting} disabled={sharing.blocked} data-add-people onclick={() => share.startInvite(() => { picker = "people"; })}>{#if inviting}<Loading layout="inline" delay={0} />{:else}<UserRoundPlus size={13} />{/if}{t("chat.organization.addPeople")}</button>
     {:else if addPeople.kind === "blocked"}
       <UnavailableAction class="row-text-action" reason={addPeople.reason} data-add-people><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</UnavailableAction>
     {/if}
   {/snippet}
 </ChatMemberSection>
-
-{#if firstShare.kind !== "none" && share.summaryRead !== null && share.choice !== null}
-  <div class="grid gap-2" data-first-share>
-    <ShareFirstShare
-      summary={share.summaryRead}
-      project={false}
-      choice={share.choice}
-      membership={sharing.membership}
-      kept={sharing.keepSeparate}
-      disabled={sharing.blocked}
-      onChooseMembership={(membership) => sharing.chooseMembership(membership)}
-      onKeepSeparate={(earlier, separate) => sharing.setKeepSeparate(earlier, separate)}
-      onRetrySummary={() => sharing.retrySummary()}
-    />
-    <div class="flex justify-end gap-2">
-      <button type="button" class="chat-secondary-button" disabled={sharing.blocked} onclick={() => { firstShare = { kind: "none" }; }}>{t("common.cancel")}</button>
-      <button type="button" class="chat-primary-button" disabled={sharing.blocked || !share.canStartInvite} onclick={() => void confirmFirstShare()}>{#if sharing.busy}<LoaderCircle size={14} class="animate-spin" />{/if}{t("collaboration.share.title")}</button>
-    </div>
-  </div>
-{/if}
 
 {#if share.access?.sharing === "pending"}
   {#if share.flow.phase === "ready" && share.flow.result.kind === "finishStalled"}
@@ -517,7 +475,7 @@
       {#key share.changesFlash}<p class="text-panel-detail text-muted-foreground" class:attention-flash={share.changesFlash > 0}>{t("collaboration.share.changesWait")}</p>{/key}
     {/if}
   {/snippet}
-  <ConnectivityLine class="text-panel-detail" delivery={share.access.delivery} isOwner={share.access.isOwner} onRefresh={() => sharing.refresh()} onBeforeOpen={onClose} fallback={waitLine} />
+  <ConnectivityLine class="text-panel-detail" delivery={share.delivery} isOwner={share.access.isOwner} onRefresh={() => sharing.refresh()} onBeforeOpen={onClose} fallback={waitLine} />
 {/if}
 
 <ChatMemberSection

@@ -42,18 +42,32 @@
     onDirtyChange: (dirty: boolean) => void;
   } = $props();
 
+  /** How long the panel may wait for its members section before it shows with loaders in the missing places. */
+  const MEMBERS_WAIT_LIMIT_MS = 500;
+
   const { t } = getLocalization();
   const projects = useProjects();
   const projectRoster = getProjectRoster();
 
   let dialog = $state<HTMLDivElement | null>(null);
   let panelLoad = $state.raw<LazyComponentLoadState<"panel", ProjectSettingsPanelComponent> | null>(null);
+  /** Whether the panel may show: its members section has what it reads, or the wait for it reached its limit. */
+  let membersReady = $state(false);
   /** Whether the current press started on the backdrop, so a drag out of a field does not close the dialog. */
   let pressedBackdrop = false;
 
   const title = $derived(dialogTitle(scope));
   /** Whether the project's agents read has answered, so the agents section opens with the panel instead of after it. */
   const rosterSettled = $derived(scope !== "project" || projectRosterSettled(projectRoster.read(projectId)));
+
+  const panelShown = $derived(scope !== "project" || membersReady);
+
+  // The limit counts from the moment the panel is mounted behind the loader.
+  $effect(() => {
+    if (panelShown || !rosterSettled || panelLoad?.status !== "ready") return;
+    const limit = setTimeout(() => { membersReady = true; }, MEMBERS_WAIT_LIMIT_MS);
+    return () => clearTimeout(limit);
+  });
 
   function dialogTitle(of: ProjectSettingsDialogScope): string {
     if (of === "calendar") return t("projects.settings.defaultsTitle", projects.projectById(projectId)?.name ?? "");
@@ -144,15 +158,20 @@
   >
     {#if panelLoad?.status === "ready" && rosterSettled}
       {@const ProjectSettingsPanel = panelLoad.component}
-      <ProjectSettingsPanel
-        {projectId}
-        scope={scope === "calendar" ? undefined : scope}
-        {initialSection}
-        presentation="popover"
-        {onClose}
-        {onRevealInactive}
-        {onDirtyChange}
-      />
+      <!-- The panel reads behind the loader until its members are in place, so nothing arrives after it shows. -->
+      {#if !panelShown}<div class="absolute inset-0 flex flex-col"><Loading label={title} /></div>{/if}
+      <div class={panelShown ? "contents" : "invisible contents"} inert={!panelShown}>
+        <ProjectSettingsPanel
+          {projectId}
+          scope={scope === "calendar" ? undefined : scope}
+          {initialSection}
+          presentation="popover"
+          {onClose}
+          {onRevealInactive}
+          {onDirtyChange}
+          onMembersSettled={() => { membersReady = true; }}
+        />
+      </div>
     {:else if panelLoad?.status === "failed"}
       <Notice layout="fill" message={t("common.viewLoadFailed", title)} onRetry={loadPanel} />
     {:else}

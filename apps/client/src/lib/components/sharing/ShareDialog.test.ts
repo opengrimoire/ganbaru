@@ -21,6 +21,7 @@ const PRIVATE_ACCESS: ScopeAccess = {
   anchoredHere: true,
   isChild: false,
   childSpacesOpen: true,
+  invitationsReady: true,
   shareBlock: null,
   earlierShares: [],
   channelFrozen: false,
@@ -29,7 +30,7 @@ const PRIVATE_ACCESS: ScopeAccess = {
 vi.mock("$lib/stores/sharing.svelte", () => ({
   getSharing: () => ({
     get state() {
-      return { phase: "ready", target: { scope: { kind: "notes_page", rootKey: "page:a" }, title: "Garden" }, summary: null, result: { kind: "none" } };
+      return { phase: "ready", target: { scope: { kind: "notes_page", rootKey: "page:a" }, title: "Garden" }, result: { kind: "none" } };
     },
     access: PRIVATE_ACCESS,
     choice: null,
@@ -40,7 +41,6 @@ vi.mock("$lib/stores/sharing.svelte", () => ({
     canRetry: false,
     busy: false,
     membership: "inherit",
-    keepSeparate: [],
     earlierShares: [],
     earlierStillOut: [],
     open: () => undefined,

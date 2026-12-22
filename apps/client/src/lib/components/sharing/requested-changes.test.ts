@@ -39,6 +39,7 @@ function access(members: ScopeMember[]): ScopeAccess {
     restricted: false,
     anchoredHere: true,
     childSpacesOpen: true,
+    invitationsReady: true,
     isChild: false,
     shareBlock: null,
     earlierShares: [],

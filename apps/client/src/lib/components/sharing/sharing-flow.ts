@@ -6,7 +6,6 @@ import {
   type EarlierShare,
   type ScopeAccess,
   type ScopeRef,
-  type ShareSummary,
 } from "$lib/api/collaboration";
 import type { GrantableAccessLevel } from "$lib/components/contacts/model";
 
@@ -16,8 +15,8 @@ import type { GrantableAccessLevel } from "$lib/components/contacts/model";
  * phase or another scope never lands (docs/architecture/decisions/state-machines.md).
  *
  * A scope that is not shared yet opens straight into the invite picker: the first invite, or the first invite code,
- * shares the scope and invites in one request. The summary of what sharing would share is read beside it and gates
- * that first request.
+ * shares the scope and invites in one request. Neither starts until this vault can deliver an invitation, so nothing
+ * is shared without anybody to share it with.
  */
 
 /** The scope the dialog is open for, with the name the invitee sees before joining. */
@@ -33,15 +32,6 @@ export interface ShareTarget {
  * (`restricted`). The choice is made once, when sharing, and never changes afterwards.
  */
 export type ChildMembership = "inherit" | "restricted";
-
-/**
- * How a first share founds its scope: the membership, and for a project, the items inside it that were shared on their
- * own earlier and stay with their own people instead of being asked to join.
- */
-export interface FirstShare {
-  membership: ChildMembership;
-  keepSeparate: readonly ScopeRef[];
-}
 
 /** The key an earlier share goes by in the dialog, unique per scope. */
 export function earlierShareKey(share: Pick<ScopeRef, "kind" | "rootKey">): string {
@@ -65,12 +55,12 @@ export type CodeDelivery = "copy" | "list";
  * once it is.
  */
 export type ShareRequest =
-  | { kind: "invite"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: FirstShare | null }
+  | { kind: "invite"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: ChildMembership | null }
   /**
    * Issues a one-time invitation code at the level chosen in the invite row. `delivery` copies it to the clipboard, or
    * leaves it to the list of codes, where its row offers the copy.
    */
-  | { kind: "issueCode"; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: FirstShare | null; delivery: CodeDelivery }
+  | { kind: "issueCode"; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: ChildMembership | null; delivery: CodeDelivery }
   | { kind: "setLevel"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null }
   /** Carries the capabilities the person holds now, so a custom set is never rewritten to a preset. */
   | { kind: "setEndDate"; personKey: string; capabilities: readonly CollaborationCapability[]; accessEndsAt: UtcTimestamp | null }
@@ -101,13 +91,6 @@ export interface ShareFailure {
   code: CollaborationErrorCode;
 }
 
-/** The read of what sharing a private scope would share. Shared and pending scopes need none. */
-export type SummaryRead =
-  | { status: "none" }
-  | { status: "loading"; token: number }
-  | { status: "loaded"; summary: ShareSummary }
-  | { status: "failed"; error: ShareFailure };
-
 /** What the last change left on screen, beside the list. */
 export type ShareResult =
   | { kind: "none" }
@@ -132,11 +115,8 @@ export type ShareState =
       target: ShareTarget;
       token: number;
       access: ScopeAccess;
-      summary: SummaryRead;
       /** Who can open the scope once shared, while the founding choice is on offer. */
       membership: ChildMembership;
-      /** The earlier shares the viewer keeps out of a first project share. */
-      keepSeparate: readonly ScopeRef[];
       /** What the first share made here did to each earlier share, until the access list reports them itself. */
       shareOutcome: readonly EarlierShare[];
       result: ShareResult;
@@ -146,9 +126,7 @@ export type ShareState =
       target: ShareTarget;
       token: number;
       access: ScopeAccess;
-      summary: SummaryRead;
       membership: ChildMembership;
-      keepSeparate: readonly ScopeRef[];
       shareOutcome: readonly EarlierShare[];
       request: ShareRequest;
     };
@@ -159,14 +137,8 @@ export type ShareOutcome = { kind: "codeShown"; text: string; expiresAt: UtcTime
 export type ShareEvent =
   | { type: "open"; target: ShareTarget; token: number }
   | { type: "loaded"; token: number; access: ScopeAccess }
-  | { type: "summarized"; token: number; summary: ShareSummary }
-  | { type: "summaryFailed"; token: number; error: ShareFailure }
-  /** Reads the summary again after a retryable failure; `token` becomes the new read's token. */
-  | { type: "retrySummary"; token: number }
   /** Picks who can open the scope once it is shared; legal only where the dialog offers the choice. */
   | { type: "chooseMembership"; membership: ChildMembership }
-  /** Keeps an earlier share out of the first project share, or lets it be asked to join again. */
-  | { type: "keepSeparate"; share: ScopeRef; separate: boolean }
   | { type: "refreshed"; token: number; access: ScopeAccess }
   | { type: "submit"; token: number; request: ShareRequest }
   | { type: "submitted"; token: number; access: ScopeAccess; outcome?: ShareOutcome; earlier?: readonly EarlierShare[] }
@@ -192,12 +164,6 @@ export function isShareBusy(state: ShareState): boolean {
 /** The access list the dialog shows, whichever phase holds one. */
 export function shareAccess(state: ShareState): ScopeAccess | null {
   return state.phase === "ready" || state.phase === "submitting" ? state.access : null;
-}
-
-/** The first-share summary, when it is loaded. */
-export function shareSummaryOf(state: ShareState): ShareSummary | null {
-  if (state.phase !== "ready" && state.phase !== "submitting") return null;
-  return state.summary.status === "loaded" ? state.summary.summary : null;
 }
 
 /** The membership the viewer picked, or the default when no choice is on offer. */
@@ -296,25 +262,14 @@ export function foundingChoice(target: ShareTarget, access: ScopeAccess | null):
   return parent.foundable ? { kind: "choose", parentTitle: parent.title } : { kind: "blocked", parentTitle: parent.title };
 }
 
-/** Whether the summary predicts that sharing the project asks `share` to join, which is when it can be kept out. */
-function joinsOnShare(summary: SummaryRead, share: ScopeRef): boolean {
-  if (summary.status !== "loaded") return false;
-  const key = earlierShareKey(share);
-  return summary.summary.earlierShares.some((earlier) => earlier.effect === "joins" && earlierShareKey(earlier) === key);
-}
-
-/**
- * Whether a first share may start: nothing blocks it here, it follows the founding choice, the summary is shown, and
- * it keeps out only earlier shares the summary says would join.
- */
-function mayShare(target: ShareTarget, access: ScopeAccess, summary: SummaryRead, share: FirstShare): boolean {
-  if (access.sharing !== "private" || access.shareBlock !== null || summary.status !== "loaded") return false;
-  if (!share.keepSeparate.every((kept) => joinsOnShare(summary, kept))) return false;
+/** Whether a first share may start: nothing blocks it here, invitations can travel, and it follows the founding choice. */
+function mayShare(target: ShareTarget, access: ScopeAccess, membership: ChildMembership): boolean {
+  if (access.sharing !== "private" || access.shareBlock !== null || !access.invitationsReady) return false;
   switch (foundingChoice(target, access).kind) {
     case "none":
-      return share.membership === "inherit";
+      return membership === "inherit";
     case "choose":
-      return share.keepSeparate.length === 0 || share.membership === "inherit";
+      return true;
     case "closed":
     case "blocked":
       return false;
@@ -322,11 +277,11 @@ function mayShare(target: ShareTarget, access: ScopeAccess, summary: SummaryRead
 }
 
 /** Whether a request may start for the scope as it stands; nothing but a reload runs while sharing is finishing. */
-function isAllowed(target: ShareTarget, access: ScopeAccess, summary: SummaryRead, request: ShareRequest): boolean {
+function isAllowed(target: ShareTarget, access: ScopeAccess, request: ShareRequest): boolean {
   if (request.kind === "reload") return true;
   if (request.kind === "finishSharing") return access.sharing === "pending";
   if ((request.kind === "invite" || request.kind === "issueCode") && request.share !== null) {
-    return mayShare(target, access, summary, request.share);
+    return mayShare(target, access, request.share);
   }
   if (request.kind === "adoptEarlier") return access.sharing === "shared" && mayAdopt(access, request.share);
   return access.sharing === "shared";
@@ -377,24 +332,13 @@ export function mergeEarlierAnswers(answers: EarlierAnswers, earlier: readonly E
   return next;
 }
 
-/** The earlier shares the viewer keeps out of the first share. */
-export function shareKeepSeparate(state: ShareState): readonly ScopeRef[] {
-  return state.phase === "ready" || state.phase === "submitting" ? state.keepSeparate : [];
-}
-
-/** The summary read that goes with an access list: kept while the scope stays private and shareable here, dropped otherwise. */
-function summaryFor(access: ScopeAccess, previous: SummaryRead, token: number): SummaryRead {
-  if (access.sharing !== "private" || access.shareBlock !== null) return { status: "none" };
-  return previous.status === "none" ? { status: "loading", token } : previous;
-}
-
 /** The choices a first share is made with, and what it answered, carried from phase to phase. */
-type ShareChoices = Pick<Extract<ShareState, { phase: "ready" }>, "membership" | "keepSeparate" | "shareOutcome">;
+type ShareChoices = Pick<Extract<ShareState, { phase: "ready" }>, "membership" | "shareOutcome">;
 
-const INITIAL_CHOICES: ShareChoices = { membership: "inherit", keepSeparate: [], shareOutcome: [] };
+const INITIAL_CHOICES: ShareChoices = { membership: "inherit", shareOutcome: [] };
 
 function choicesOf(state: Extract<ShareState, { phase: "ready" | "submitting" }>): ShareChoices {
-  return { membership: state.membership, keepSeparate: state.keepSeparate, shareOutcome: state.shareOutcome };
+  return { membership: state.membership, shareOutcome: state.shareOutcome };
 }
 
 /** The choices with a first share's answer, when the change carried one. */
@@ -406,21 +350,17 @@ function readyState(
   target: ShareTarget,
   token: number,
   access: ScopeAccess,
-  previous: SummaryRead,
   choices: ShareChoices,
   result: ShareResult,
 ): ShareState {
   const shown: ShareResult = result.kind === "finishStalled" && access.sharing !== "pending" ? { kind: "none" } : result;
-  const isPrivate = access.sharing === "private";
   return {
     phase: "ready",
     target,
     token,
     access,
-    summary: summaryFor(access, previous, token),
     membership: choices.membership,
-    keepSeparate: isPrivate ? choices.keepSeparate : [],
-    shareOutcome: isPrivate ? [] : choices.shareOutcome,
+    shareOutcome: access.sharing === "private" ? [] : choices.shareOutcome,
     result: shown,
   };
 }
@@ -437,43 +377,22 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
       return CLOSED_SHARE_STATE;
     case "loaded":
       if (state.phase !== "loading" || state.token !== event.token) return state;
-      return readyState(state.target, state.token, event.access, { status: "none" }, INITIAL_CHOICES, { kind: "none" });
-    case "summarized":
-    case "summaryFailed": {
-      if (state.phase !== "ready" && state.phase !== "submitting") return state;
-      if (state.summary.status !== "loading" || state.summary.token !== event.token) return state;
-      const summary: SummaryRead = event.type === "summarized"
-        ? { status: "loaded", summary: event.summary }
-        : { status: "failed", error: event.error };
-      return { ...state, summary };
-    }
-    case "retrySummary":
-      if (state.phase !== "ready" || state.summary.status !== "failed" || !isRetryableCollaborationError(state.summary.error.code)) return state;
-      return { ...state, summary: { status: "loading", token: event.token } };
+      return readyState(state.target, state.token, event.access, INITIAL_CHOICES, { kind: "none" });
     case "chooseMembership":
       if (state.phase !== "ready" || state.access.sharing !== "private") return state;
       if (event.membership === "restricted" && foundingChoice(state.target, state.access).kind !== "choose") return state;
       return { ...state, membership: event.membership };
-    case "keepSeparate": {
-      if (state.phase !== "ready" || state.access.sharing !== "private" || !joinsOnShare(state.summary, event.share)) return state;
-      const key = earlierShareKey(event.share);
-      const others = state.keepSeparate.filter((kept) => earlierShareKey(kept) !== key);
-      const share: ScopeRef = { kind: event.share.kind, rootKey: event.share.rootKey };
-      return { ...state, keepSeparate: event.separate ? [...others, share] : others };
-    }
     case "refreshed":
       if (state.phase !== "ready" || state.token !== event.token) return state;
-      return readyState(state.target, state.token, event.access, state.summary, choicesOf(state), state.result);
+      return readyState(state.target, state.token, event.access, choicesOf(state), state.result);
     case "submit":
-      if (state.phase !== "ready" || !isAllowed(state.target, state.access, state.summary, event.request)) return state;
+      if (state.phase !== "ready" || !isAllowed(state.target, state.access, event.request)) return state;
       return {
         phase: "submitting",
         target: state.target,
         token: event.token,
         access: state.access,
-        summary: state.summary,
         membership: state.membership,
-        keepSeparate: state.keepSeparate,
         shareOutcome: state.shareOutcome,
         request: event.request,
       };
@@ -481,7 +400,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
       if (state.phase !== "submitting" || state.token !== event.token) return state;
       const outcome = event.outcome ?? null;
       const result: ShareResult = outcome === null ? { kind: "none" } : outcome;
-      return readyState(state.target, state.token, event.access, state.summary, withOutcome(choicesOf(state), event.earlier), result);
+      return readyState(state.target, state.token, event.access, withOutcome(choicesOf(state), event.earlier), result);
     }
     case "failed":
       if (state.phase === "loading" && state.token === event.token) {
@@ -493,7 +412,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
         const result: ShareResult = event.error.code === "not_shared" && access.sharing === "pending"
           ? { kind: "none" }
           : { kind: "failed", request: state.request, retry: event.retry ?? state.request, error: event.error };
-        return readyState(state.target, state.token, access, state.summary, withOutcome(choicesOf(state), event.earlier), result);
+        return readyState(state.target, state.token, access, withOutcome(choicesOf(state), event.earlier), result);
       }
       return state;
     case "retry":
@@ -505,9 +424,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
         target: state.target,
         token: event.token,
         access: state.access,
-        summary: state.summary,
         membership: state.membership,
-        keepSeparate: state.keepSeparate,
         shareOutcome: state.shareOutcome,
         request: state.result.kind === "failed" ? state.result.retry : { kind: "finishSharing" },
       };

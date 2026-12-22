@@ -321,58 +321,40 @@ describe("scoped collaboration client", () => {
     expect(() => parseScopeAccess({ ...sharedAccess, members: [{ ...member, parentTitle: 4 }] })).toThrow();
   });
 
-  it("reads what a first share would share", async () => {
-    const counts = { pages: 3, databases: 0, outsideLinks: 0, tasks: 12, channels: 1, files: 2, assetBytes: 4096, capped: false };
-    invokeMock.mockResolvedValue(counts);
-    const { shareSummary } = await import("./collaboration");
-    expect(await shareSummary(scope)).toEqual({ ...counts, earlierShares: [] });
-    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share_summary", { request: { scope } });
-    invokeMock.mockResolvedValue({ ...counts, capped: true });
-    expect((await shareSummary(scope)).capped).toBe(true);
-    const earlierShares = [
-      { kind: "notes_page", rootKey: "page-1", title: "Guest notes", others: 1, effect: "joins" },
-      { kind: "chat_channel", rootKey: "channel-1", title: "design", others: 0, effect: "anchored_elsewhere" },
-    ];
-    invokeMock.mockResolvedValue({ ...counts, earlierShares });
-    expect((await shareSummary(scope)).earlierShares).toEqual(earlierShares);
-  });
-
   it.each([
     ["an unknown effect", [{ kind: "notes_page", rootKey: "page-1", title: "Notes", others: 0, effect: "moved" }]],
-    ["an unknown kind", [{ kind: "calendar", rootKey: "page-1", title: "Notes", others: 0, effect: "joins" }]],
-    ["a negative count of people", [{ kind: "notes_page", rootKey: "page-1", title: "Notes", others: -1, effect: "joins" }]],
-    ["a missing title", [{ kind: "notes_page", rootKey: "page-1", others: 0, effect: "joins" }]],
+    ["an unknown kind", [{ kind: "calendar", rootKey: "page-1", title: "Notes", others: 0, effect: "requested" }]],
+    ["a negative count of people", [{ kind: "notes_page", rootKey: "page-1", title: "Notes", others: -1, effect: "requested" }]],
+    ["a missing title", [{ kind: "notes_page", rootKey: "page-1", others: 0, effect: "requested" }]],
     ["a list that is not an array", { kind: "notes_page" }],
   ])("refuses earlier shares with %s", async (_label, earlierShares) => {
-    const { parseShareSummary } = await import("./collaboration");
-    const counts = { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: false };
-    expect(() => parseShareSummary({ ...counts, earlierShares })).toThrow();
+    const { parseEarlierShares } = await import("./collaboration");
+    expect(() => parseEarlierShares(earlierShares)).toThrow();
   });
 
   it("refuses more earlier shares than a project lists", async () => {
     const { MAX_EARLIER_SHARES, parseEarlierShares } = await import("./collaboration");
-    const share = { kind: "notes_page", rootKey: "page-1", title: "Notes", others: 0, effect: "joins" };
+    const share = { kind: "notes_page", rootKey: "page-1", title: "Notes", others: 0, effect: "requested" };
     expect(parseEarlierShares(Array.from({ length: MAX_EARLIER_SHARES }, () => share))).toHaveLength(MAX_EARLIER_SHARES);
     expect(() => parseEarlierShares(Array.from({ length: MAX_EARLIER_SHARES + 1 }, () => share))).toThrow();
   });
 
-  it("shares a project keeping the named items separate and reads what it did to each", async () => {
+  it("shares a project and reads what it did to each item shared before", async () => {
     const outcome = {
       earlierShares: [
-        { kind: "notes_page", rootKey: "page-1", title: "Guest notes", others: 1, effect: "joins" },
-        { kind: "chat_channel", rootKey: "channel-1", title: "design", others: 2, effect: "kept_separate" },
+        { kind: "notes_page", rootKey: "page-1", title: "Guest notes", others: 1, effect: "requested" },
+        { kind: "chat_channel", rootKey: "channel-1", title: "design", others: 2, effect: "not_joined" },
       ],
       removedAgents: 2,
     };
     invokeMock.mockResolvedValue(outcome);
     const { shareScope } = await import("./collaboration");
     const project = { kind: "project" as const, rootKey: "project-1" };
-    const channel = { kind: "chat_channel" as const, rootKey: "channel-1" };
-    await expect(shareScope(project, [channel])).resolves.toEqual(outcome);
-    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share", { scope: project, keepSeparate: [channel] });
+    await expect(shareScope(project)).resolves.toEqual(outcome);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share", { scope: project });
     invokeMock.mockResolvedValue({ earlierShares: [], removedAgents: 0 });
     await expect(shareScope(scope)).resolves.toEqual({ earlierShares: [], removedAgents: 0 });
-    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share", { scope, keepSeparate: [] });
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share", { scope });
   });
 
   it.each([
@@ -383,18 +365,6 @@ describe("scoped collaboration client", () => {
   ])("refuses a share outcome with %s", async (_label, value) => {
     const { parseShareOutcome } = await import("./collaboration");
     expect(() => parseShareOutcome(value)).toThrow();
-  });
-
-  it.each([
-    ["a negative count", { pages: -1, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: false }],
-    ["a fractional count", { pages: 0, databases: 0, outsideLinks: 0, tasks: 1.5, channels: 0, files: 0, assetBytes: 0, capped: false }],
-    ["a missing count", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, capped: false }],
-    ["a non-numeric size", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: "big", capped: false }],
-    ["a missing capped flag", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0 }],
-    ["a non-boolean capped flag", { pages: 0, databases: 0, outsideLinks: 0, tasks: 0, channels: 0, files: 0, assetBytes: 0, capped: 1 }],
-  ])("refuses a share summary with %s", async (_label, value) => {
-    const { parseShareSummary } = await import("./collaboration");
-    expect(() => parseShareSummary(value)).toThrow();
   });
 
   it("sends member changes with the scope and the person", async () => {

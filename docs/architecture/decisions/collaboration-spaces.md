@@ -47,7 +47,7 @@ Dragging content between spaces copies it with fresh ids and deletes the origina
 
 ### Stop sharing keeps the space
 
-Stopping a share removes the other people and rotates the key (planned). The space stays with one member and is never merged back, so there is no reverse migration and sharing again later is one admission.
+Stopping a share removes the other people and rotates the key. The space stays with one member and is never merged back, so there is no reverse migration and sharing again later is one admission.
 
 ### Unique values are per space
 

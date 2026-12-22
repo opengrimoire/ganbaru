@@ -130,7 +130,7 @@ Only a writer of a sharer's device supersedes a base, and only with a Create of 
 - **Deleted rows.** A row deleted before the baseline, or moved already tombstoned, is not restated, so deleted content does not reach new members. A derived-key row moved already removed is excluded without refusing the share.
 - **Concurrent emitters.** Around an anchor handover, two emitters can restate the same values. Both are kept as concurrent Creates of one key.
 
-Stopping sharing closes the space and leaves every row, restated or not, where it is.
+Stopping sharing removes the other people and leaves every row, restated or not, in the space.
 
 ### Worked example
 

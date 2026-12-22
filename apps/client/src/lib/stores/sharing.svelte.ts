@@ -11,14 +11,12 @@ import {
   setMemberAccess,
   setScopeRestricted,
   shareScope,
-  shareSummary,
   stopSharingScope,
   transferOwnership,
   withdrawInvitation,
   type EarlierShare,
   type ScopeAccess,
   type ScopeRef,
-  type ShareSummary,
 } from "$lib/api/collaboration";
 import { syncNow } from "$lib/api/sync";
 import type { UtcTimestamp } from "$lib/chat/contracts";
@@ -34,13 +32,10 @@ import {
   isShareBusy,
   pendingRequest,
   shareAccess,
-  shareKeepSeparate,
   shareMembership,
-  shareSummaryOf,
   shownEarlierShares,
   transition,
   type ChildMembership,
-  type FirstShare,
   type FoundingChoice,
   type ShareEvent,
   type ShareFailure,
@@ -88,8 +83,6 @@ let state = $state.raw<ShareState>(CLOSED_SHARE_STATE);
 let toast = $state.raw<ShareToast | null>(null);
 let nextToken = 0;
 let nextToastId = 0;
-/** The token of the summary read started last, so a ready phase never starts the same read twice. */
-let startedSummary = 0;
 /** Set when a change event arrives while a load or change is running, so the list is read again once it settles. */
 let staleWhileBusy = false;
 /** Orders quiet refreshes against each other: only the latest one started may land. */
@@ -195,10 +188,6 @@ function dispatch(event: ShareEvent): void {
   syncSlowTimer();
   const access = shareAccess(state);
   if (access !== null) requested = settleRequestedChanges(requested, access);
-  if ((state.phase === "ready" || state.phase === "submitting") && state.summary.status === "loading" && state.summary.token !== startedSummary) {
-    startedSummary = state.summary.token;
-    void loadSummary(state.target, state.summary.token);
-  }
   if (state.phase === "ready" && staleWhileBusy) {
     staleWhileBusy = false;
     void refreshQuietly();
@@ -209,29 +198,17 @@ function toFailure(error: unknown): ShareFailure {
   return { code: normalizeCollaborationError(error).code };
 }
 
-/** Reads what sharing a private scope would share. */
-async function loadSummary(target: ShareTarget, token: number): Promise<void> {
-  let summary: ShareSummary;
-  try {
-    summary = await shareSummary(target.scope);
-  } catch (error) {
-    dispatch({ type: "summaryFailed", token, error: toFailure(error) });
-    return;
-  }
-  dispatch({ type: "summarized", token, summary });
-}
-
 /**
  * Shares a private scope: a restricted child is founded through the restricted command, everything else through share,
- * which for a project keeps out the earlier shares the viewer chose and answers what it did to each of the others. A
- * share that took local Chat agents off the project's tasks says how many.
+ * which for a project answers what it did to each item shared on its own earlier inside it. A share that took
+ * local Chat agents off the project's tasks says how many.
  */
-async function shareFirst(target: ShareTarget, share: FirstShare): Promise<readonly EarlierShare[]> {
-  if (share.membership === "restricted") {
+async function shareFirst(target: ShareTarget, membership: ChildMembership): Promise<readonly EarlierShare[]> {
+  if (membership === "restricted") {
     await setScopeRestricted(target.scope, true);
     return [];
   }
-  const { earlierShares, removedAgents } = await shareScope(target.scope, share.keepSeparate);
+  const { earlierShares, removedAgents } = await shareScope(target.scope);
   recordEarlierAnswers(target.scope, earlierShares);
   if (removedAgents > 0) showToast({ kind: "agentsRemoved", count: removedAgents });
   return earlierShares;
@@ -296,7 +273,7 @@ function withoutShare(request: ShareRequest): ShareRequest {
   return request.kind === "invite" || request.kind === "issueCode" ? { ...request, share: null } : request;
 }
 
-function firstShareOf(request: ShareRequest): FirstShare | null {
+function firstShareOf(request: ShareRequest): ChildMembership | null {
   return request.kind === "invite" || request.kind === "issueCode" ? request.share : null;
 }
 
@@ -430,11 +407,6 @@ function chooseMembership(membership: ChildMembership): void {
   dispatch({ type: "chooseMembership", membership });
 }
 
-/** Keeps an earlier share out of the first project share, or lets it be asked to join. */
-function setKeepSeparate(share: ScopeRef, separate: boolean): void {
-  dispatch({ type: "keepSeparate", share, separate });
-}
-
 /** Whether the dialog still offers to ask `share` again: no answer says its request is waiting. */
 function askableAgain(share: ScopeRef): boolean {
   const key = earlierShareKey(share);
@@ -465,11 +437,6 @@ function retry(): void {
   else if (state.phase === "submitting" && before.phase === "ready") void run(state.target, token, state.request, before.access);
 }
 
-/** Reads the first-share summary again after a retryable failure. */
-function retrySummary(): void {
-  dispatch({ type: "retrySummary", token: newToken() });
-}
-
 function dismissResult(): void {
   dispatch({ type: "dismissResult" });
 }
@@ -491,9 +458,7 @@ export function getSharing() {
     get requested(): RequestedChanges {
       return state.phase === "submitting" ? withRequestedChange(requested, state.request) : requested;
     },
-    get summary(): ShareSummary | null { return shareSummaryOf(state); },
     get membership(): ChildMembership { return shareMembership(state); },
-    get keepSeparate(): readonly ScopeRef[] { return shareKeepSeparate(state); },
     /** The earlier shares the dialog lists, with the commands' answers laid over what the list cannot see. */
     get earlierShares(): EarlierShare[] { return shownEarlier().map((shown) => shown.share); },
     /** The `earlierShareKey` of each earlier share asked again that still did not join. */
@@ -513,9 +478,7 @@ export function getSharing() {
     refresh: refreshQuietly,
     submit,
     chooseMembership,
-    setKeepSeparate,
     retry,
-    retrySummary,
     dismissResult,
     dismissToast(id: number): void {
       if (toast?.id === id) toast = null;

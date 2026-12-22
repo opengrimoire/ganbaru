@@ -648,7 +648,7 @@ impl RuntimeState {
 
     /// Asks the pass of the shared space `space`, on the device that anchors it, to stop
     /// sharing it, see [`ganbaru_sync::Engine::stop_sharing`], and wakes the service. Each pass
-    /// takes one bounded step until the space closes; its status then reports it closed.
+    /// takes one bounded step until nobody the space admitted remains.
     #[cfg(desktop)]
     pub fn request_stop_sharing(&self, space: SpaceId) -> Result<(), String> {
         self.stopping
@@ -659,7 +659,7 @@ impl RuntimeState {
         Ok(())
     }
 
-    /// Whether this device was asked to stop sharing `space` and the space has not closed yet.
+    /// Whether this device was asked to stop sharing `space` and people may still remain.
     #[cfg(desktop)]
     fn stopping(&self, space: SpaceId) -> bool {
         self.stopping
@@ -667,7 +667,7 @@ impl RuntimeState {
             .is_ok_and(|stopping| stopping.contains(&space))
     }
 
-    /// Forgets the stop request of `space` once the space closed.
+    /// Forgets the stop request of `space` once nobody it admitted remains.
     #[cfg(desktop)]
     fn stopped(&self, space: SpaceId) {
         if let Ok(mut stopping) = self.stopping.lock() {

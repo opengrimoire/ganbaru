@@ -301,13 +301,12 @@ fn mobile_runtime_excludes_desktop_only_commands() {
 
 #[test]
 fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_only_ones() {
-    const ON_MOBILE: [&str; 17] = [
+    const ON_MOBILE: [&str; 16] = [
         "crate::collaboration::commands::collaboration_mailbox",
         "crate::collaboration::commands::collaboration_invitations",
         "crate::collaboration::commands::collaboration_decline",
         "crate::collaboration::hidden::collaboration_hide_invitations",
         "crate::collaboration::scoped::collaboration_scope_access",
-        "crate::collaboration::scoped::collaboration_share_summary",
         "crate::collaboration::private_chat::collaboration_private_conversations",
         "crate::collaboration::private_chat::starts::collaboration_start_direct_conversation",
         "crate::collaboration::private_chat::starts::collaboration_start_private_channel",

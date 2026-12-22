@@ -104,10 +104,9 @@ Implementation gap: the engine lets the anchor remove a person admitted directly
 
 ## Closing, adopting, and leaving spaces
 
-Stop sharing ends a shared space on its anchor:
+Stop sharing removes every person who was admitted directly, other than the owner, and rotates the key. The space stays open with its owner, so sharing again is one admission. People who hold access through a parent space keep it.
 
-1. The anchor removes every person other than the owner.
-2. It sequences a space close, signed by a device of a person who holds `manage_space`. The close is valid only when the owner is the only person left.
+A space close is a separate log entry, signed by a device of a person who holds `manage_space`. It is valid only when the owner is the only person left. No command writes one today.
 
 The log refuses every entry after a close. The closed space keeps its rows with the owner, seals and applies nothing, and exchanges authorization records only. Content never merges back into the personal space.
 

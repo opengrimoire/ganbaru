@@ -1,5 +1,5 @@
 use super::*;
-use ganbaru_distractions::contracts::{ActivePhase, BlockingPhase, RuntimeAuthority};
+use ganbaru_distractions::contracts::{ActivePhase, BlockingPhase, PhaseClock, RuntimeAuthority};
 use std::io::{Read, Write};
 
 static STATE_WRITE_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -112,7 +112,7 @@ pub(super) fn read_fresh_runtime_state(
     {
         return None;
     }
-    if state.validity_expired(updated_at.timestamp_millis(), checked_at.timestamp_millis()) {
+    if state.validity_expired(checked_at.timestamp_millis()) {
         return None;
     }
     Some(state)
@@ -127,9 +127,16 @@ fn accepted_phase(
 ) -> Option<ActivePhase> {
     use super::focus_pause::FocusPhaseHold;
     use ganbaru_pomodoro::FocusPhase;
-    let pause_reason = match FocusPhaseHold::of(effect.mode) {
-        FocusPhaseHold::Running => None,
-        FocusPhaseHold::Paused(reason) => Some(reason),
+    // `remaining_ms` was observed with the snapshot, which can be seconds old here, so a running
+    // phase publishes the end instant that the snapshot fixes.
+    let clock = match FocusPhaseHold::of(effect.mode) {
+        FocusPhaseHold::Running => PhaseClock::Running {
+            ends_at_ms: effect.phase_deadline_ms?,
+        },
+        FocusPhaseHold::Paused(reason) => PhaseClock::Paused {
+            reason,
+            remaining_ms: effect.remaining_ms.max(0),
+        },
         FocusPhaseHold::Released => return None,
     };
     effect.segment_id.as_ref()?;
@@ -143,11 +150,10 @@ fn accepted_phase(
     };
     Some(ActivePhase {
         phase,
-        pause_reason,
+        clock,
         run_id: effect.run_id.clone()?,
         occurrence_id: effect.occurrence_id.clone(),
-        remaining_seconds: effect.remaining_ms.max(0).saturating_add(999) / 1000,
-        total_seconds: effect.phase_duration_ms.max(0).saturating_add(999) / 1000,
+        total_ms: effect.phase_duration_ms.max(0),
     })
 }
 

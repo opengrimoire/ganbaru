@@ -37,7 +37,7 @@ The app can tell only whether the extension has connected, not whether a browser
 
 Phase and budget rules each follow their own freshness contract.
 
-- A phase snapshot expires at its accepted validity deadline, or when its published remaining time elapses, even if its heartbeat is fresh.
+- A phase snapshot expires at its accepted validity deadline, or when the running phase reaches its published end, even if its heartbeat is fresh.
 - Budget snapshots come from native accounting. The host rejects an exhausted result whose limit configuration changed, whose local day ended, whose timestamp is in the future, or whose arithmetic is inconsistent.
 
 If the host is unavailable, the popup says that it cannot connect, and the extension stops enforcing at once. If the app stops publishing state, the host stops enforcing once the snapshot expires. The extension does not guess whether the browser, registration, app, or vault caused the failure.
@@ -55,6 +55,7 @@ The block page is deliberately quiet. It shows the normalized host, whether a da
 The popup answers one question: how the session goes. It is a status surface, not a second settings app. It does not repeat what is blocked, because the user chose those rules and the block page already explains a block.
 
 - A ring shows the phase and its remaining time. A paused session keeps its time, and an open app without a session shows an empty ring.
+- The app publishes the instant when a running phase ends, and the popup counts down to it. A published remaining time would age between writes and make the countdown jump.
 - When the app is closed or the host does not answer, one message says what to do.
 - The session stays visible while website blocking is off.
 

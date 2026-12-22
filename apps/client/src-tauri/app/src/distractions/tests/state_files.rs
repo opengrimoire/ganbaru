@@ -19,18 +19,21 @@ fn malformed_runtime_files_read_as_no_authority() {
             "updatedAt": "2026-05-26T00:00:00.000Z", "validUntilMs": i64::MAX
         }),
         serde_json::json!({
-            "authority": {"status": "active", "phase": "focus", "pauseReason": "network",
-                "runId": "run-1", "occurrenceId": null, "remainingSeconds": 30, "totalSeconds": 1500},
+            "authority": {"status": "active", "phase": "focus",
+                "clock": {"status": "paused", "reason": "network", "remainingMs": 30_000},
+                "runId": "run-1", "occurrenceId": null, "totalMs": 1_500_000},
             "updatedAt": "2026-05-26T00:00:00.000Z", "validUntilMs": i64::MAX
         }),
         serde_json::json!({
-            "authority": {"status": "active", "phase": "planning", "pauseReason": null,
-                "runId": "run-1", "occurrenceId": null, "remainingSeconds": 30, "totalSeconds": 1500},
+            "authority": {"status": "active", "phase": "planning",
+                "clock": {"status": "running", "endsAtMs": i64::MAX},
+                "runId": "run-1", "occurrenceId": null, "totalMs": 1_500_000},
             "updatedAt": "2026-05-26T00:00:00.000Z", "validUntilMs": i64::MAX
         }),
         serde_json::json!({
-            "authority": {"status": "active", "phase": "focus", "pauseReason": null,
-                "runId": "run-1", "occurrenceId": null, "remainingSeconds": -1, "totalSeconds": 1500},
+            "authority": {"status": "active", "phase": "focus",
+                "clock": {"status": "running", "endsAtMs": -1},
+                "runId": "run-1", "occurrenceId": null, "totalMs": 1_500_000},
             "updatedAt": "2026-05-26T00:00:00.000Z", "validUntilMs": i64::MAX
         }),
     ];
@@ -67,7 +70,9 @@ fn accepted_focus_validity_expires_at_the_deadline_even_with_a_fresh_heartbeat()
     );
     let mut short = focus_state();
     if let RuntimeAuthority::Active(active) = &mut short.authority {
-        active.remaining_seconds = 1;
+        active.clock = PhaseClock::Running {
+            ends_at_ms: updated.timestamp_millis() + 1_000,
+        };
     }
     write_state(&path, &short);
     assert!(
@@ -105,14 +110,15 @@ fn native_phase_rules_are_bounded_by_accepted_phase_event_and_owner_validity() {
         running.authority,
         RuntimeAuthority::Active(ActivePhase {
             phase: BlockingPhase::Focus,
-            pause_reason: None,
+            clock: PhaseClock::Running { ends_at_ms: 1500 },
             run_id: "run".into(),
             occurrence_id: Some("event::date".into()),
-            remaining_seconds: 1,
-            total_seconds: 2,
+            total_ms: 1500,
         })
     );
     assert_eq!(running.valid_until_ms, 1500);
+    // A renewed lease republishes the same snapshot later without moving the end.
+    assert_eq!(committed(&effect, 1400).authority, running.authority);
     assert_eq!(
         committed(&effect, 1500).authority,
         RuntimeAuthority::Inactive {}
@@ -126,8 +132,13 @@ fn native_phase_rules_are_bounded_by_accepted_phase_event_and_owner_validity() {
         effect.remaining_ms = 42_000;
         let paused = committed(&effect, 1000);
         let active = paused.authority.active_phase().unwrap();
-        assert_eq!(active.pause_reason, Some(reason));
-        assert_eq!(active.remaining_seconds, 42);
+        assert_eq!(
+            active.clock,
+            PhaseClock::Paused {
+                reason,
+                remaining_ms: 42_000
+            }
+        );
         assert_eq!(paused.valid_until_ms, 2000);
     }
     for mode in [

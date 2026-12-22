@@ -16,53 +16,55 @@ function answer(popupState) {
   return { popupState: { app: "idle", session: null, ...popupState } };
 }
 
-function running(remainingMs, phase = "focus") {
+function running(endsAtMs, phase = "focus") {
   return answer({
     app: "session",
-    session: { phase, paused: false, remainingMs, totalMs: 1_500_000 },
+    session: { phase, clock: { status: "running", endsAtMs }, totalMs: 1_500_000 },
   });
 }
 
 describe("Chromium extension popup view", () => {
   it("reports no connection without an answer or with the answer of an older host", () => {
-    expect(popupView(null, null, NOW)).toEqual({ kind: "disconnected" });
-    expect(popupView({ connected: true, phase: "focus" }, null, NOW))
+    expect(popupView(null, null)).toEqual({ kind: "disconnected" });
+    expect(popupView({ connected: true, phase: "focus" }, null))
       .toEqual({ kind: "disconnected" });
   });
 
   it("separates a closed app from an open one without a session", () => {
-    expect(popupView(answer({ app: "closed" }), null, NOW)).toEqual({ kind: "closed" });
-    expect(popupView(answer({}), null, NOW))
+    expect(popupView(answer({ app: "closed" }), null)).toEqual({ kind: "closed" });
+    expect(popupView(answer({}), null))
       .toEqual({ kind: "open", session: { kind: "idle" } });
   });
 
-  it("keeps the countdown steady between answers and follows a real change", () => {
-    const first = popupView(running(60_000), null, NOW);
-    expect(first.session.endsAtMs).toBe(NOW + 60_000);
-    const jitter = popupView(running(56_200), first, NOW + 3_000);
-    expect(jitter.session.endsAtMs).toBe(NOW + 60_000);
-    const extended = popupView(running(357_000), first, NOW + 3_000);
-    expect(extended.session.endsAtMs).toBe(NOW + 360_000);
-    const nextPhase = popupView(running(57_500, "short_break"), first, NOW + 3_000);
+  it("counts down to the end that the app fixed and follows a real change", () => {
+    const first = popupView(running(NOW + 60_000), null);
+    expect(remainingMsAt(first.session, NOW)).toBe(60_000);
+    expect(remainingMsAt(first.session, NOW + 3_000)).toBe(57_000);
+    const extended = popupView(running(NOW + 360_000), first);
+    expect(remainingMsAt(extended.session, NOW + 3_000)).toBe(357_000);
+    const nextPhase = popupView(running(NOW + 60_500, "short_break"), first);
     expect(nextPhase.session).toMatchObject({ phase: "short_break", endsAtMs: NOW + 60_500 });
   });
 
   it("holds the ended phase until the app publishes the next one", () => {
-    const ended = popupView(running(1_000), null, NOW);
-    const changing = popupView(answer({ app: "changing" }), ended, NOW + 2_000);
+    const ended = popupView(running(NOW + 1_000), null);
+    const changing = popupView(answer({ app: "changing" }), ended);
     expect(changing.session).toEqual(ended.session);
     expect(remainingMsAt(changing.session, NOW + 2_000)).toBe(0);
-    expect(popupView(answer({ app: "changing" }), null, NOW).session).toEqual({ kind: "idle" });
+    expect(popupView(answer({ app: "changing" }), null).session).toEqual({ kind: "idle" });
   });
 
   it("freezes the time of a paused session", () => {
     const view = popupView(
       answer({
         app: "session",
-        session: { phase: "focus", paused: true, remainingMs: 90_000, totalMs: 1_500_000 },
+        session: {
+          phase: "focus",
+          clock: { status: "paused", reason: "manual", remainingMs: 90_000 },
+          totalMs: 1_500_000,
+        },
       }),
       null,
-      NOW,
     );
     expect(remainingMsAt(view.session, NOW + 60_000)).toBe(90_000);
   });

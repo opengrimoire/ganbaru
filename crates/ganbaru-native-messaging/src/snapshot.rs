@@ -210,7 +210,7 @@ pub(super) struct RuntimeStatus {
     /// The file's authority, or inactive when rules are disabled or the file is missing, stale,
     /// or past its validity.
     pub(super) authority: RuntimeAuthority,
-    /// Seconds left in the active phase at the check, frozen while paused.
+    /// Seconds left in the active phase at the check, rounded up and frozen while paused.
     pub(super) remaining_seconds: Option<i64>,
     /// Why the file's authority was not accepted.
     pub(super) reason: Option<InactiveReason>,
@@ -266,15 +266,16 @@ pub(super) fn accepted_runtime_at(
     if age < chrono::Duration::zero() || age > chrono::Duration::seconds(stale_state_seconds) {
         return RuntimeStatus::inactive(InactiveReason::Stale);
     }
-    if runtime.validity_expired(updated_at.timestamp_millis(), checked_at.timestamp_millis()) {
+    let checked_at_ms = checked_at.timestamp_millis();
+    if runtime.validity_expired(checked_at_ms) {
         return RuntimeStatus::inactive(InactiveReason::ValidityExpired);
     }
     let remaining_seconds = active.map(|active| {
-        if active.is_paused() {
-            active.remaining_seconds
-        } else {
-            (active.remaining_seconds - age.num_seconds()).max(0)
-        }
+        active
+            .clock
+            .remaining_ms_at(checked_at_ms)
+            .saturating_add(999)
+            / 1000
     });
     RuntimeStatus {
         authority: runtime.authority.clone(),

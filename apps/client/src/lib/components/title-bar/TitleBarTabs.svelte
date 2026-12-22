@@ -1452,15 +1452,15 @@
 {/snippet}
 
 <div
-  class="flex min-w-0 shrink items-center gap-(--tab-gap) pl-1.5"
+  class="flex h-full min-w-0 shrink items-center gap-(--tab-gap) pl-1.5"
   style:--tab-slide={`${TAB_SLIDE_MS}ms`}
   style:--tab-ease={TAB_EASE}
 >
   <div
     bind:this={strip}
     class={cn(
-      // As tall as the bar, so each group's line runs below its tabs.
-      "relative flex min-w-0 items-center gap-(--tab-gap) py-1",
+      // As tall as the bar, so each group's line runs below its tabs, right on the content's top edge.
+      "relative flex h-full min-w-0 items-center gap-(--tab-gap)",
       // A dragged tab may slide past the last slot, and stays drawn there until it settles.
       stripInMotion ? "overflow-visible" : "overflow-hidden",
     )}
@@ -1470,7 +1470,7 @@
     {#if indicatorStyle && !tabsDrawHighlight}
       <div
         class={cn(
-          "tab-indicator absolute inset-y-1 rounded-md bg-card",
+          "tab-indicator titlebar-tab-layer absolute rounded-md bg-card",
           activeSplitSide === 0 && "rounded-r-none",
           activeSplitSide === 1 && "rounded-l-none",
         )}
@@ -1481,7 +1481,7 @@
       <!-- A group dragged or easing over other tabs hides them, its gaps included. -->
       {#if line.id === movingGroupId || settlingKey === tabStripLabelKey(line.id)}
         <div
-          class={cn("absolute inset-y-1 z-2 rounded-md bg-sidebar", line.id !== movingGroupId && "titlebar-settling")}
+          class={cn("titlebar-tab-layer absolute z-2 rounded-md bg-sidebar", line.id !== movingGroupId && "titlebar-settling")}
           style:left={`${line.left}px`}
           style:width={`${line.width}px`}
           style:translate={line.id === movingGroupId ? `${movingOffset}px 0` : undefined}
@@ -1632,7 +1632,7 @@
         <div
           data-group-line={tabStripLabelKey(line.id)}
           class={cn(
-            "pointer-events-none absolute bottom-px z-3 h-(--tab-group-line) rounded-full",
+            "pointer-events-none absolute bottom-0 z-3 h-(--tab-group-line) rounded-full",
             settlingKey === tabStripLabelKey(line.id) && "titlebar-settling",
           )}
           style:left={`calc(${line.left}px + var(--tab-group-line-inset))`}
@@ -1719,7 +1719,7 @@
     flex: 0 1 auto;
     width: 12.5rem;
     min-width: 2.25rem;
-    height: 28px;
+    height: var(--tab-height);
   }
 
   /* Wide enough to type in even when the tabs around it shrink or show only their icons. */
@@ -1736,7 +1736,7 @@
   /* A group's label, tinted with its color. Its text leans toward the foreground so pale colors stay readable. */
   .titlebar-group-label {
     min-width: 28px;
-    height: 28px;
+    height: var(--tab-height);
     background-color: color-mix(in srgb, var(--group-color) 24%, transparent);
     color: color-mix(in srgb, var(--group-color) 65%, var(--foreground));
   }
@@ -1799,6 +1799,12 @@
 
   .titlebar-add.titlebar-add-pushed {
     transition: color 150ms ease, background-color 150ms ease;
+  }
+
+  /* Lies exactly behind the tabs, which the strip centers. */
+  .titlebar-tab-layer {
+    top: calc((100% - var(--tab-height)) / 2);
+    height: var(--tab-height);
   }
 
   .tab-indicator {

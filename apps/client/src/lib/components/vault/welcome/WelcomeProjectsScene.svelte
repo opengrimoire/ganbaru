@@ -84,7 +84,7 @@
   import WelcomePhoneBottomBar, { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
-  import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
+  import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { CALENDAR_SCROLLBAR_TRACK_PX, calendarScrollbarThumb } from "$lib/calendar/timeline-scroll";
   import { GUTTER_WIDTH_PER_TIMEZONE } from "$lib/calendar/timezone-utils";
@@ -287,7 +287,7 @@
   const idleDetectionAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "pomodoro.native-idle-detection");
 
   /** The title bar on desktop, or the phone's top bar, as tall as the Calendar toolbar that replaces it. */
-  const TOP_BAR_H = mobileShell ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : 36;
+  const TOP_BAR_H = mobileShell ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : WELCOME_TITLE_BAR_PX;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The project header, as `--toolbar-h` sizes it. */

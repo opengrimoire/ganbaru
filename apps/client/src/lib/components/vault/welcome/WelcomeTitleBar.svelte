@@ -25,6 +25,9 @@
   /** The utilities after the Focus ring: the sync devices control, Quick notes, Music, notifications, and Settings. */
   const UTILITIES_AFTER_RING = 5;
 
+  /** The desktop title bar's height in pixels, as `--titlebar-h` sets it. */
+  export const WELCOME_TITLE_BAR_PX = 34;
+
   /** The Focus ring's size and strokes in the title bar, for a scene that draws a running ring. */
   export const WELCOME_TITLE_RING_SIZE = ICON_SIZE + 0.5;
   export const WELCOME_TITLE_RING_TRACK_CLASS = "stroke-foreground/20 dark:stroke-white/20";
@@ -97,7 +100,7 @@
 {#snippet groupLine(color: string, part: "start" | "middle" | "end")}
   <span
     class={cn(
-      "pointer-events-none absolute -bottom-0.75 h-(--tab-group-line)",
+      "pointer-events-none title-group-line absolute h-(--tab-group-line)",
       part === "start" ? "left-(--tab-group-line-inset)" : "left-0",
       part === "end" ? "right-(--tab-group-line-inset)" : "-right-(--tab-gap)",
     )}
@@ -106,8 +109,8 @@
 {/snippet}
 
 <div class="flex shrink-0 items-center gap-2 bg-sidebar" style:height={`${height}px`} style:padding-right={`${endPadding}px`}>
-  <div class="flex min-w-0 flex-1 items-center gap-(--tab-gap) pl-1.5">
-    <div class="flex min-w-0 items-center gap-(--tab-gap) overflow-hidden py-1">
+  <div class="flex h-full min-w-0 flex-1 items-center gap-(--tab-gap) pl-1.5">
+    <div class="flex h-full min-w-0 items-center gap-(--tab-gap) overflow-hidden">
       {#each tabs as tab, index (tab.place)}
         {#if tab.group?.start}
           <span
@@ -185,13 +188,17 @@
     flex: 0 1 auto;
     width: 12.5rem;
     min-width: 2.25rem;
-    height: 28px;
+    height: var(--tab-height);
   }
   .title-group-label {
     min-width: 28px;
-    height: 28px;
+    height: var(--tab-height);
     background-color: color-mix(in srgb, var(--group-color) 24%, transparent);
     color: color-mix(in srgb, var(--group-color) 65%, var(--foreground));
+  }
+  /* On the bar's bottom edge, below the centered tab it belongs to. */
+  .title-group-line {
+    bottom: calc((var(--tab-height) - var(--titlebar-h)) / 2);
   }
   .title-tab-close {
     width: 18px;

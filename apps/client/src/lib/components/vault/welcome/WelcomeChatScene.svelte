@@ -58,7 +58,7 @@
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
   import WelcomeTabMenus from "$lib/components/vault/welcome/WelcomeTabMenus.svelte";
-  import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
+  import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { getEventColor } from "$lib/calendar/utils";
   import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -130,7 +130,7 @@
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
-  const TOP_BAR_H = mobileShell ? 48 : 36;
+  const TOP_BAR_H = mobileShell ? 48 : WELCOME_TITLE_BAR_PX;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The workspace header and the desktop thread header, as `--toolbar-h` sizes them. */

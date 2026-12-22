@@ -73,6 +73,7 @@
     WELCOME_PHONE_CALENDAR_TOOLBAR_H,
   } from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
   import WelcomeTitleBar, {
+    WELCOME_TITLE_BAR_PX,
     WELCOME_TITLE_RING_PROGRESS_CLASS,
     WELCOME_TITLE_RING_SIZE,
     WELCOME_TITLE_RING_TRACK_CLASS,
@@ -162,7 +163,7 @@
   const showSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
   /** The title bar on desktop, tall enough for its label; a phone's Calendar section has no top bar. */
-  const TOP_BAR_H = mobileShell ? 0 : 36;
+  const TOP_BAR_H = mobileShell ? 0 : WELCOME_TITLE_BAR_PX;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The phone Calendar's toolbar, which desktop keeps in its title bar's tab. */

@@ -218,7 +218,9 @@
   /* Whole pixels: with the 15px root size, rem gaps put content edges between device pixels and blur their hairline. */
   --shell-gap: 6px;
   --content-radius: 8px;
-  --titlebar-h: 36px;
+  --titlebar-h: 34px;
+  /* Height of a tab or group label in the title bar. The bar leaves the same space above and below it, also in device pixels at common display scales, and a group's line runs inside the space below. */
+  --tab-height: 28px;
   /* Space between the tabs and group labels of the title bar. */
   --tab-gap: 4px;
   /* A tab group's line: two device pixels at display scales from 100% to 133%, starting and ending just inside the group. */

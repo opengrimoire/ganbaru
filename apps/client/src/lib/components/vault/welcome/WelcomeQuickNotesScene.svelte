@@ -54,7 +54,7 @@
   import WelcomeQuickNotesDrawing from "$lib/components/vault/welcome/WelcomeQuickNotesDrawing.svelte";
   import WelcomeQuickNotesRecorder from "$lib/components/vault/welcome/WelcomeQuickNotesRecorder.svelte";
   import WelcomeQuickNotesSketch from "$lib/components/vault/welcome/WelcomeQuickNotesSketch.svelte";
-  import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
+  import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -144,7 +144,7 @@
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
   /** The title bar on desktop; a phone's Calendar section has no top bar. */
-  const TOP_BAR_H = mobileShell ? 0 : 36;
+  const TOP_BAR_H = mobileShell ? 0 : WELCOME_TITLE_BAR_PX;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The title bar's end padding, as the title bar draws it. */

@@ -77,7 +77,7 @@
   import WelcomePhoneDrawers from "$lib/components/vault/welcome/WelcomePhoneDrawers.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
-  import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
+  import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { NotesCalloutLayer } from "$lib/notes/block-types/callout-layout";
@@ -233,7 +233,7 @@
   });
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
-  const TOP_BAR_H = mobileShell ? 48 : 36;
+  const TOP_BAR_H = mobileShell ? 48 : WELCOME_TITLE_BAR_PX;
   /** The page header, as `--toolbar-h` sizes it. */
   const HEADER_H = 40;
   /** The title bar's end padding, as the title bar draws it. */

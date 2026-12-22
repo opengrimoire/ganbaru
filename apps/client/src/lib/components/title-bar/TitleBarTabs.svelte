@@ -1694,7 +1694,7 @@
             class={cn(
               "titlebar-tab-close mr-1 flex shrink-0 items-center justify-center rounded-sm",
               hovered && "hover:bg-sidebar-accent hover:opacity-100",
-              active || hovered ? "opacity-70" : "opacity-0",
+              active || moving || hovered ? "opacity-70" : "opacity-0",
             )}
             aria-label={t("titleBar.tab.closeTab")}
             title={t("titleBar.tab.withShortcut", t("titleBar.tab.closeTab"), formatShortcut("Mod + W"))}
@@ -1903,10 +1903,6 @@
   /* The dragged tab or group rides above its neighbors, following the pointer without easing. */
   .titlebar-tab-moving {
     z-index: 2;
-  }
-
-  .titlebar-tab-moving .titlebar-tab-close {
-    visibility: hidden;
   }
 
   /* Dropped on the bar, the tab or group eases from where it was drawn into its slot. */

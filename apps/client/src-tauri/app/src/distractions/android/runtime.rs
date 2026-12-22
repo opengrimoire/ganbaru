@@ -6,7 +6,9 @@ use super::{
     synchronize_locked,
 };
 use crate::{distractions::limits, vault};
+use ganbaru_distractions::device_apps::{self, PublishSchedule};
 use ganbaru_mobile_distractions::MobileDistractionsExt;
+use ganbaru_sync::domains::distractions::DeviceApp;
 use serde_json::Value;
 use std::{
     sync::{
@@ -37,6 +39,7 @@ struct UsageReadState {
 struct Control {
     frame: Mutex<Frame>,
     usage: Mutex<UsageReadState>,
+    device_apps: Mutex<PublishSchedule>,
     wake: tokio::sync::Notify,
     stopped: AtomicBool,
 }
@@ -76,6 +79,7 @@ pub(crate) fn setup<R: Runtime>(app: &tauri::AppHandle<R>) {
             view: None,
         }),
         usage: Mutex::new(UsageReadState::default()),
+        device_apps: Mutex::new(PublishSchedule::default()),
         wake: tokio::sync::Notify::new(),
         stopped: AtomicBool::new(false),
     });
@@ -113,6 +117,9 @@ pub(crate) fn setup<R: Runtime>(app: &tauri::AppHandle<R>) {
                 } else {
                     previous_error = None;
                 }
+                if let Err(error) = publish_device_apps(&app, &control.device_apps).await {
+                    eprintln!("phone app list was not shared: {error}");
+                }
             }
             tokio::select! { _ = control.wake.notified() => {}, _ = tokio::time::sleep(REFRESH_INTERVAL) => {} }
         }
@@ -142,9 +149,74 @@ async fn revoke_failed_publication<R: Runtime>(
     .map_err(|error| format!("Guardian invalidation worker: {error}"))?
 }
 
+/// Shares this phone's launchable apps with the devices in sync when a listing is due. The apps
+/// are read before the vault write is admitted, because asking Android for them is slow.
+async fn publish_device_apps<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    schedule: &Mutex<PublishSchedule>,
+) -> Result<(), String> {
+    let vault_id = vault::active_vault_id(app)?;
+    let started = Instant::now();
+    if !device_apps_schedule(schedule).is_due(&vault_id, started) {
+        return Ok(());
+    }
+    let result = store_device_apps(app, &vault_id).await;
+    let mut schedule = device_apps_schedule(schedule);
+    match result {
+        Ok(()) => schedule.succeeded(&vault_id, started),
+        Err(_) => schedule.failed(started),
+    }
+    result
+}
+
+async fn store_device_apps<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    vault_id: &str,
+) -> Result<(), String> {
+    let list_app = app.clone();
+    let apps: Vec<DeviceApp> = tauri::async_runtime::spawn_blocking(move || {
+        list_app.mobile_distractions().list_launchable_apps()
+    })
+    .await
+    .map_err(|error| format!("phone app list worker: {error}"))??
+    .into_iter()
+    .map(|app| DeviceApp {
+        name: app.name,
+        package_name: app.package_name,
+    })
+    .collect();
+    let device_id = vault::ensure_device_id(app)?;
+    let _sync = GUARDIAN_SYNC.lock().await;
+    let _permit = app
+        .state::<vault::write_fence::VaultWriteFence>()
+        .acquire_managed_write()?;
+    let pool = crate::db::connect_vault(app).await?;
+    if vault::active_vault_id(app)? != vault_id {
+        return Err("vault changed before the phone app list was stored".into());
+    }
+    device_apps::publish(&pool, &device_id, &apps).await?;
+    Ok(())
+}
+
+/// The schedule holds no invariant a panicking holder could break.
+fn device_apps_schedule(schedule: &Mutex<PublishSchedule>) -> MutexGuard<'_, PublishSchedule> {
+    schedule
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Native lifecycle and persisted configuration changes wake the existing owner.
 pub(crate) fn wake<R: Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(control) = control(app) {
+        control.wake.notify_one();
+    }
+}
+
+/// The app came back to the foreground, so its rules are published again and the phone's apps
+/// may have changed.
+pub(crate) fn resumed<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(control) = control(app) {
+        device_apps_schedule(&control.device_apps).request();
         control.wake.notify_one();
     }
 }

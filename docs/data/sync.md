@@ -6,7 +6,7 @@ These domains replicate concurrently as signed operations:
 
 - Quick notes, portable preferences, user themes, contacts, and the Music library.
 - Projects with working folder bindings, and Calendar.
-- Distraction rules, daily distraction usage totals, and distraction block history.
+- Distraction rules, daily distraction usage totals, distraction block history, and the app list of each phone.
 - Closed Focus runs and device Focus activity.
 - Chat organizational content: identity, agent settings, channels, conversations, memberships, messages, scheduled messages, work assignments, daily agent usage, and the provider status of each desktop.
 - The Notes structure and databases: folders, pages, page aliases, blocks, databases, properties, values, views, templates, comments, suggestions, and assets.
@@ -112,7 +112,7 @@ Every persisted field has an explicit replication classification, and unknown fi
 | Notes | Folders, pages, blocks, databases, templates, comments, suggestions, reactions, Trash, assets | Page history, editor undo, held edits, comment read and mute state, mention delivery, notification settings, block view state, search and link indexes |
 | Projects, Calendar, Quick notes | Content, relationships, templates, archive, Trash, retained history, favorites | Recents, current selection, navigation, viewport layout |
 | Preferences | Profile, themes, quick-toggle theme pair, language, time format, rhythm defaults, favorites, sidebar orders | Active theme, font family and scale, Calendar view mode, title bar, Notes notification delivery, automatic update notifications and check time, multiline terminal paste confirmation, recents, selection, and collapsed sidebar state |
-| Distraction blocker | Rule definitions, daily usage totals per device, block history | Raw usage samples, permissions, application bindings, enforcement state, the native host spool |
+| Distraction blocker | Rule definitions, daily usage totals per device, block history, the app list of each phone | Raw usage samples, permissions, application bindings, enforcement state, the native host spool |
 | Music | Library items and metadata, roots, which devices link a folder to each root, locations, source collections, playlists and memberships, snoozes, soundscapes and presets, assignments, artwork, and listening statistics per device | Root binding folder paths, availability and file observations, media bytes, sessions and checkpoints, refresh jobs, current playback, volume, routing |
 | Chat | Organizational content and work assignments | Unsent drafts, review history, execution processes, provider configuration, credentials, provider homes, terminals, native trust, paths, caches |
 | Managed assets | Immutable content and metadata | Transfer staging, local availability, caches |
@@ -216,7 +216,7 @@ Every milestone still needs physical multi-device acceptance on desktop and Andr
 | Concurrent replication of Quick notes, portable preferences and the profile picture, user themes, contacts, the Music library, Projects, Focus history and device activity, and Chat organizational content | Implemented | None beyond acceptance |
 | Anchored authority and LAN peer exchange | Implemented | None beyond acceptance |
 | Concurrent replication of Calendar | Implemented | Android reminder rescheduling |
-| Concurrent replication of distraction rules, usage totals, and block history | Implemented | The first Android build of the Guardian export |
+| Concurrent replication of distraction rules, usage totals, block history, and phone app lists | Implemented | The first Android build of the Guardian export |
 | Connectivity: address refresh, DNS-SD discovery, overlay networks, firewall scopes, and Android background sync | Implemented | The first Android build of the background sync module |
 | Concurrent replication of the Notes structure, databases, comments, suggestions, and assets | Implemented | Text merging is planned |
 | Encrypted backups | Implemented | None beyond acceptance |

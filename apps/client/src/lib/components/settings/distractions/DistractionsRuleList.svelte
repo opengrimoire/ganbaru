@@ -3,6 +3,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Power from "@lucide/svelte/icons/power";
   import Trash2 from "@lucide/svelte/icons/trash";
+  import UnavailableAction from "$lib/components/ui/UnavailableAction.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
 
@@ -26,6 +27,7 @@
     items,
     onAdd,
     onOpenSelector,
+    selectorUnavailable = null,
     selectorLabel = t("settings.distractions.shared.add"),
     onEnabledChange,
     onDelete,
@@ -39,6 +41,8 @@
     items: readonly DistractionsRuleListItem[];
     onAdd: (text: string) => boolean;
     onOpenSelector?: () => void;
+    /** Why the selector cannot open yet, or `null` when it can. */
+    selectorUnavailable?: string | null;
     selectorLabel?: string;
     onEnabledChange: (id: string, enabled: boolean) => void;
     onDelete: (id: string) => void;
@@ -70,7 +74,15 @@
     </div>
   </div>
   <div class="flex flex-col">
-    {#if onOpenSelector}
+    {#if onOpenSelector && selectorUnavailable}
+      <UnavailableAction
+        reason={selectorUnavailable}
+        class="flex h-10 min-w-0 items-center gap-1.5 border-b border-border/70 px-1 text-[0.8rem] font-medium text-muted-foreground"
+      >
+        <Plus size={13} strokeWidth={2.25} />
+        <span>{selectorLabel}</span>
+      </UnavailableAction>
+    {:else if onOpenSelector}
       <button
         type="button"
         onclick={onOpenSelector}

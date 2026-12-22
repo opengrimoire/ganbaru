@@ -75,6 +75,27 @@ export function addDistractionsMobileApp(name: string, packageName: string): Pro
   return editRules("distractions_rules_add_mobile_app", { name, packageName });
 }
 
+/** An app a phone can open, which rules and limits name by its package. */
+export interface DistractionsPhoneApp {
+  name: string;
+  packageName: string;
+}
+
+function parsePhoneApp(value: unknown): DistractionsPhoneApp {
+  if (typeof value === "object" && value !== null && "name" in value && "packageName" in value
+    && typeof value.name === "string" && typeof value.packageName === "string") {
+    return { name: value.name, packageName: value.packageName };
+  }
+  throw new Error("Invalid native Distractions phone app");
+}
+
+/** List the apps of the phones in sync, empty until a phone shares its own. */
+export async function listDistractionsPhoneApps(): Promise<DistractionsPhoneApp[]> {
+  const apps = await invoke<unknown>("distractions_device_apps_list");
+  if (!Array.isArray(apps)) throw new Error("Invalid native Distractions phone apps");
+  return apps.map(parsePhoneApp);
+}
+
 /** Remove a custom category, host, app, or usage limit. */
 export function removeDistractionsRule(target: DistractionsRuleTarget): Promise<DistractionsRulesEditOutcome> {
   return editRules("distractions_rules_remove", { target });

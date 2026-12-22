@@ -353,6 +353,7 @@ pub const SMALL_TABLES: &[&str] = &[
     "distractions_app_rules",
     "distractions_category_rules",
     "distractions_custom_categories",
+    "distractions_device_apps",
     "distractions_host_rules",
     "distractions_settings",
     "distractions_usage_limit_entries",

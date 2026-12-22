@@ -326,6 +326,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::distractions::rule_commands::distractions_rules_add_hosts,
             crate::distractions::rule_commands::distractions_rules_add_desktop_app,
             crate::distractions::rule_commands::distractions_rules_add_mobile_app,
+            crate::distractions::rule_commands::distractions_device_apps_list,
             crate::distractions::rule_commands::distractions_rules_remove,
             crate::distractions::rule_commands::distractions_rules_save_custom_category,
             crate::distractions::rule_commands::distractions_rules_save_usage_limit,
@@ -764,7 +765,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         if matches!(event, tauri::RunEvent::Resumed) {
             crate::sync::lan::receiver::trigger_coordinator_reconciliation(_app.clone());
             tauri::Manager::state::<crate::sync::SyncRuntime>(_app).sync_now();
-            crate::distractions::android::runtime::wake(_app);
+            crate::distractions::android::runtime::resumed(_app);
         }
         // Moving to the background forces this device's usage totals into the vault, because
         // Android may end the process without an exit event.

@@ -59,6 +59,8 @@ Android uses Usage Access to count explicitly selected packages. An opt-in Acces
 
 When a selected package matches a fresh phase rule or an exhausted limit, the service performs the standard Home action. It does not draw overlays, inject input, capture the screen, or act as device owner.
 
+Mobile app rules and limits are editable on every device. The phone picks from its own apps. Other devices pick from the apps that the phones in sync share, merged by package. Until a phone shares its apps, those devices show the add action as unavailable, with the reason. A rule for an app that a phone does not have has no effect there.
+
 The service rejects Ganbaru, Home, Settings, dialer, system UIDs, unknown packages, and stale projections.
 
 ## Android lifecycle

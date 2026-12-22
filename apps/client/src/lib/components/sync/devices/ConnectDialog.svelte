@@ -30,7 +30,8 @@
    * Connects devices from Settings, titled "Connect to" with a tab for each kind of device. A tab with a way to
    * add its device (`invite` for a phone or another computer, `addServer` for a server) brings that device into this
    * vault. Without one, or when the user asks to join instead, the tab uses another computer's pairing code or the
-   * setup code an anchor server printed to bring this computer into that vault (see {@link ConnectSteps}).
+   * setup code an anchor server printed to bring this computer into that vault (see {@link ConnectSteps}). Between two
+   * computers either one can show the code, so that tab names both ways at its top.
    */
   let {
     sources = ["computer", "server"],
@@ -81,6 +82,7 @@
   const tabSources = $derived(sources.map((id) => ({ id, label: t(SOURCE_LABELS[id]) })));
   let dialog = $state<HTMLDivElement | null>(null);
   let tabs = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
+  let codeTabs = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
   let steps = $state<{ submit: () => void; focusField: () => Promise<void> } | null>(null);
   let serverSteps = $state<{ submit: () => Promise<void>; focusField: () => void } | null>(null);
   let source = $state<ConnectDialogSource>(untrack(() => initialSource ?? sources[0] ?? "computer"));
@@ -117,11 +119,11 @@
     else await steps?.focusField();
   }
 
-  async function setJoining(next: boolean): Promise<void> {
+  async function setJoining(next: boolean, fromKeyboard = false): Promise<void> {
     if (anyBusy) return;
     joining = next;
     onEdit();
-    if (next) await focusCode();
+    if (next && !fromKeyboard) await focusCode();
   }
 
   // The modal layer captures keys before the controls see them, so it routes them here.
@@ -131,7 +133,7 @@
       trapModalTabKey(dialog, event);
       return;
     }
-    if (tabs?.handleKeydown(event)) return;
+    if (tabs?.handleKeydown(event) || codeTabs?.handleKeydown(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();
@@ -186,6 +188,23 @@
       />
     </h2>
 
+    {#if source === "computer" && ownPanel && joinable}
+      <p class="-mt-2 mb-5 text-sm leading-5 text-foreground">
+        <ConnectSourceTabs
+          bind:this={codeTabs}
+          sources={[
+            { id: "show", label: t("syncDevices.computerCode.show") },
+            { id: "enter", label: t("syncDevices.computerCode.enter") },
+          ]}
+          active={joining ? "enter" : "show"}
+          disabled={anyBusy}
+          idPrefix="connect-computer-code"
+          panelId={PANEL_ID}
+          onChoose={(next, fromKeyboard) => void setJoining(next === "enter", fromKeyboard)}
+        />
+      </p>
+    {/if}
+
     <ConnectSteps
       bind:this={steps}
       bind:serverBusy
@@ -200,7 +219,7 @@
       {onServerActivated}
     >
       {#snippet actions()}
-        {#if ownPanel}
+        {#if ownPanel && source === "server"}
           <button type="button" class={CLOSE_CLASS} disabled={anyBusy} onclick={() => void setJoining(false)}>
             {t("common.back")}
           </button>
@@ -218,14 +237,14 @@
         {:else}
           {@render invite?.(source)}
         {/if}
-        {#if joinable && source !== "phone"}
+        {#if joinable && source === "server"}
           <button
             type="button"
             class="self-center text-[0.8rem] text-muted-foreground underline underline-offset-2 hover:text-foreground"
             disabled={anyBusy}
             onclick={() => void setJoining(true)}
           >
-            {source === "computer" ? t("syncDevices.joinComputer") : t("syncDevices.joinServer")}
+            {t("syncDevices.joinServer")}
           </button>
         {/if}
       </div>

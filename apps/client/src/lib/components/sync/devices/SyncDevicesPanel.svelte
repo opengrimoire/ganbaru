@@ -1044,13 +1044,18 @@
           {/if}
           <NumberedStep number={1 + offset} {total}>
             <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">
-              {device === "phone" ? t("syncDevices.phoneSteps.install") : t("syncDevices.computerSteps.install")}
+              {device === "phone" ? t("syncDevices.phoneSteps.install") : t("syncDevices.computerSteps.installOther")}
             </p>
           </NumberedStep>
           <NumberedStep number={2 + offset} {total}>
             <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">
-              {t("syncDevices.computerSteps.goTo")}
-              <SettingsPath trail={[t("settings.section.data"), t("sync.heading")]} />
+              {#if device === "phone"}
+                {t("syncDevices.computerSteps.goTo")}
+                <SettingsPath trail={[t("settings.section.data"), t("sync.heading")]} />
+              {:else}
+                {t("syncDevices.computerSteps.goToThere")}
+                <SettingsPath trail={[t("settings.section.data"), t("sync.heading"), t("syncDevices.addDevice")]} />
+              {/if}
             </p>
           </NumberedStep>
           <NumberedStep number={3 + offset} {total}>

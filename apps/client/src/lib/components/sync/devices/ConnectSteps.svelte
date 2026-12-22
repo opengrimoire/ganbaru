@@ -14,7 +14,7 @@
     recoverVaultThroughServer,
     releaseStarterVault,
   } from "$lib/api/sync-devices";
-  import ServerSetupButton from "$lib/components/sync/ServerSetupButton.svelte";
+  import ServerInstallSteps from "$lib/components/sync/ServerInstallSteps.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { syncServerErrorLabel } from "$lib/sync/server";
@@ -322,7 +322,7 @@
             <NumberedStep number={1} total={3}>
               <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">
                 {t("syncDevices.computerSteps.open")}
-                <SettingsPath trail={[t("settings.section.data")]} />
+                <SettingsPath trail={[t("settings.section.data"), t("sync.heading"), t("syncDevices.addDevice")]} />
               </p>
             </NumberedStep>
             <NumberedStep number={2} total={3}>
@@ -367,18 +367,7 @@
     {:else if source === "server"}
       <div class="mx-auto w-full max-w-md min-w-0">
         <ol class="flex flex-col">
-          <NumberedStep number={1} total={3}>
-            <div class="min-w-0 flex-1 pt-0.5 pb-4">
-              <p class="text-sm leading-5 text-foreground">{t("sync.server.steps.setUp")}</p>
-              <ServerSetupButton label={t("sync.server.steps.showSteps")} roles={["anchor"]} disabled={serverBusy} class="mt-2 pointer-coarse:min-h-11" />
-            </div>
-          </NumberedStep>
-          <NumberedStep number={2} total={3}>
-            <div class="min-w-0 flex-1 pt-0.5 pb-4">
-              <p class="text-sm leading-5 text-foreground">{t("sync.server.steps.getCode")}</p>
-              <ServerSetupButton label={t("sync.server.steps.showCommand")} roles={["anchor"]} mode="code" disabled={serverBusy} class="mt-2 pointer-coarse:min-h-11" />
-            </div>
-          </NumberedStep>
+          <ServerInstallSteps roles={["anchor"]} disabled={serverBusy} />
           <NumberedStep number={3} total={3} beside={mobile ? "text" : "field"}>
             <div class="min-w-0 flex-1">
               {#if mobile}{@render codeMode("server")}{/if}

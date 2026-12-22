@@ -72,19 +72,18 @@ export const sync = {
     checkUpdates: "Check for updates",
   },
   serverSetup: {
-    title: "Set up",
-    codeTitle: "Get a setup code from",
+    title: "Install Ganbaru server",
+    codeTitle: "Get a setup code from the Ganbaru server",
+    on: "on",
     with: "with",
-    installedWith: "installed with",
-    roles: {
-      anchor: "anchor",
-      anchorLead: "an",
-      relay: "relay",
+    machines: {
+      anchor: "your own machine",
+      relay: "rented one",
       relayLead: "a",
     },
     about: {
-      anchor: "An anchor keeps a full copy of your vault that it can read, so run it only on hardware you own.",
-      relay: "A relay passes on encrypted changes it can't read, so a rented server works too.",
+      anchor: "It keeps a full copy of your vault, so your devices sync and new ones can join while your computers are off",
+      relay: "It holds changes until your devices pick them up, encrypted so that whoever rents you the machine can't read them",
     },
     steps: {
       podmanFiles: "On the server, create the data folder and the service file",
@@ -193,10 +192,10 @@ export const sync = {
     codeLabel: "Server setup code",
     codePlaceholder: "ganbaru-relay:… or ganbaru-anchor:…",
     steps: {
-      setUp: "Set up a server on a machine that's always on",
-      showSteps: "Show steps",
-      getCode: "Get a setup code from it",
-      showCommand: "Show command",
+      install: "Install Ganbaru server",
+      installWhere: "on a machine that's always on",
+      printCode: "Print a setup code",
+      printCodeWhere: "on that machine",
     },
     takeAnchor: "Make this server the anchor, so devices keep syncing while every computer is off",
     anchorReadable: "An anchor server can read the whole vault, so use one only on hardware you own.",

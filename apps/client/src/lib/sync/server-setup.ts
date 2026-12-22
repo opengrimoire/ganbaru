@@ -4,11 +4,14 @@
  */
 
 import {
+  DEFAULT_SERVER_INSTALL_KIND,
+  SERVER_ARCHITECTURES,
   SERVER_IMAGE,
   SERVER_PORT,
   SERVER_SERVICE,
   serverBinaryCommands,
   serverDockerRunCommand,
+  type ServerArchitecture,
   type ServerInstallKind,
   type ServerRole,
   type ServerUpdateTarget,
@@ -31,6 +34,18 @@ export type ServerSetupStepId =
 export interface ServerSetupStep {
   id: ServerSetupStepId;
   command: string;
+}
+
+/** What the user said about the server, shared by the screens that install it and print its setup code. */
+export interface ServerSetupChoice {
+  role: ServerRole;
+  kind: ServerInstallKind;
+  architecture: ServerArchitecture;
+}
+
+/** The choice a screen starts from, for a server that runs as `role`. */
+export function defaultServerSetupChoice(role: ServerRole): ServerSetupChoice {
+  return { role, kind: DEFAULT_SERVER_INSTALL_KIND, architecture: SERVER_ARCHITECTURES[0] };
 }
 
 /** What the commands need to know about the server. */
@@ -132,12 +147,11 @@ export function serverSetupCodeStep(
 }
 
 /**
- * Lists the steps that set up a server as `kind`, ending with its setup code. Docker opens its published port by
- * itself, so only the other kinds have a firewall step.
+ * Lists the steps that install a server as `kind` and start it. Docker opens its published port by itself, so only
+ * the other kinds have a firewall step.
  */
-export function serverSetupSteps(kind: ServerInstallKind, target: ServerSetupTarget): ServerSetupStep[] {
+export function serverInstallSteps(kind: ServerInstallKind, target: ServerUpdateTarget): ServerSetupStep[] {
   const openPort: ServerSetupStep = { id: "openPort", command: `sudo ufw allow ${SERVER_PORT}/tcp` };
-  const setupCode = serverSetupCodeStep(kind, target);
   switch (kind) {
     case "podman":
       return [
@@ -158,13 +172,11 @@ export function serverSetupSteps(kind: ServerInstallKind, target: ServerSetupTar
           ),
         },
         openPort,
-        setupCode,
       ];
     case "docker":
       return [
         { id: "dockerFolder", command: "sudo install -d -o 65532 -g 65532 -m 700 /srv/ganbaru-server" },
         { id: "dockerRun", command: serverDockerRunCommand(target.role) },
-        setupCode,
       ];
     case "binary": {
       const binary = serverBinaryCommands(target);
@@ -183,8 +195,12 @@ export function serverSetupSteps(kind: ServerInstallKind, target: ServerSetupTar
         },
         { id: "binaryStart", command: inOrder("sudo systemctl daemon-reload", `sudo systemctl enable --now ${SERVER_SERVICE}`) },
         openPort,
-        setupCode,
       ];
     }
   }
+}
+
+/** Lists the steps that install a server as `kind`, ending with its setup code. */
+export function serverSetupSteps(kind: ServerInstallKind, target: ServerSetupTarget): ServerSetupStep[] {
+  return [...serverInstallSteps(kind, target), serverSetupCodeStep(kind, target)];
 }

@@ -135,7 +135,7 @@ describe("ConnectDialog", () => {
   it("opens the server's setup steps above the join steps and copies a command from them", async () => {
     writeTextToClipboard.mockResolvedValue(undefined);
     await chooseServer();
-    buttonNamed(target, "Show command").click();
+    buttonNamed(target, "Print a setup code").click();
     const copy = await vi.waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>("[data-copy-command]");
       if (!button) throw new Error("missing copy button");
@@ -365,16 +365,47 @@ describe("ConnectDialog adding a device", () => {
     open(true);
     target.querySelector<HTMLButtonElement>("#connect-tab-computer")?.click();
     flushSync();
-    joinLink()?.click();
+    expect(target.querySelector("[data-invite]")).not.toBeNull();
+    target.querySelector<HTMLButtonElement>("#connect-computer-code-enter")?.click();
     await tick();
     flushSync();
     expect(target.querySelector("#pairing-code")).not.toBeNull();
     await vi.waitFor(() => expect(target.querySelector("[data-invite]")).toBeNull());
-    Array.from(target.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "Back")?.click();
+    target.querySelector<HTMLButtonElement>("#connect-computer-code-show")?.click();
     flushSync();
     await vi.waitFor(() => expect(target.querySelector("#pairing-code")).toBeNull());
     expect(target.querySelector("[data-invite]")).not.toBeNull();
-    expect(joinLink()).not.toBeNull();
+  });
+
+  it("offers no other computer's code once this computer syncs", () => {
+    open(false);
+    target.querySelector<HTMLButtonElement>("#connect-tab-computer")?.click();
+    flushSync();
+    expect(target.querySelector("[data-invite]")).not.toBeNull();
+    expect(target.querySelector("#connect-computer-code-enter")).toBeNull();
+  });
+
+  it("prints the setup code for the server chosen while installing it", async () => {
+    open(false);
+    target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
+    flushSync();
+    buttonNamed(target, "Install Ganbaru server").click();
+    const choose = async (id: string): Promise<void> => {
+      const tab = await vi.waitFor(() => {
+        const found = document.querySelector<HTMLButtonElement>(id);
+        if (!found) throw new Error(`missing ${id}`);
+        return found;
+      });
+      tab.click();
+      flushSync();
+    };
+    await choose("#server-setup-role-relay");
+    await choose("#server-setup-kind-docker");
+    expect(document.body.textContent).not.toContain(" setup --endpoint ");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector("#server-setup-role-relay")).toBeNull());
+    buttonNamed(target, "Print a setup code").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("sudo docker exec ganbaru-server /usr/local/bin/ganbaru-server relay setup --endpoint "));
   });
 
   it("closes from its own footer while a device panel shows", () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { addSyncServer, SyncServerError } from "$lib/api/sync";
-  import ServerSetupButton from "$lib/components/sync/ServerSetupButton.svelte";
+  import ServerInstallSteps from "$lib/components/sync/ServerInstallSteps.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -43,8 +43,7 @@
 
   /** The text every anchor server setup code starts with. */
   const ANCHOR_CODE_PREFIX = "ganbaru-anchor:";
-  const TEXT_CLASS = "text-sm leading-5 text-foreground";
-  const BUTTON_SIZE_CLASS = "pointer-coarse:min-h-11";
+  const SERVER_ROLES = ["anchor", "relay"] as const;
 
   const { t } = getLocalization();
   let request = $state<AddState>({ phase: "idle" });
@@ -93,18 +92,7 @@
 </script>
 
 <ol class="flex min-w-0 flex-col">
-  <NumberedStep number={1} total={3}>
-    <div class="min-w-0 flex-1 pt-0.5 pb-4">
-      <p class={TEXT_CLASS}>{t("sync.server.steps.setUp")}</p>
-      <ServerSetupButton label={t("sync.server.steps.showSteps")} roles={["anchor", "relay"]} class={["mt-2", BUTTON_SIZE_CLASS]} />
-    </div>
-  </NumberedStep>
-  <NumberedStep number={2} total={3}>
-    <div class="min-w-0 flex-1 pt-0.5 pb-4">
-      <p class={TEXT_CLASS}>{t("sync.server.steps.getCode")}</p>
-      <ServerSetupButton label={t("sync.server.steps.showCommand")} roles={["anchor", "relay"]} mode="code" class={["mt-2", BUTTON_SIZE_CLASS]} />
-    </div>
-  </NumberedStep>
+  <ServerInstallSteps roles={SERVER_ROLES} />
   <NumberedStep number={3} total={3} beside="field">
     <div class="min-w-0 flex-1">
       <MaskedCodeInput

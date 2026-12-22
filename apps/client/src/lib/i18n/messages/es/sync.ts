@@ -77,19 +77,18 @@ export const sync = {
     checkUpdates: "Buscar actualizaciones",
   },
   serverSetup: {
-    title: "Configura",
-    codeTitle: "Obtén un código de configuración de",
+    title: "Instala el servidor de Ganbaru",
+    codeTitle: "Obtén un código de configuración del servidor de Ganbaru",
+    on: "en",
     with: "con",
-    installedWith: "instalado con",
-    roles: {
-      anchor: "ancla",
-      anchorLead: "un",
-      relay: "relé",
-      relayLead: "un",
+    machines: {
+      anchor: "tu propio equipo",
+      relay: "rentado",
+      relayLead: "uno",
     },
     about: {
-      anchor: "Un ancla guarda una copia completa de tu bóveda que puede leer, así que úsalo solo en hardware propio.",
-      relay: "Un relé transmite cambios cifrados que no puede leer, así que también sirve un servidor rentado.",
+      anchor: "Guarda una copia completa de tu bóveda, así que tus dispositivos se sincronizan y otros pueden unirse con tus computadoras apagadas",
+      relay: "Guarda los cambios hasta que tus dispositivos los recogen, cifrados para que quien te renta el equipo no pueda leerlos",
     },
     steps: {
       podmanFiles: "En el servidor, crea la carpeta de datos y el archivo del servicio",
@@ -198,10 +197,10 @@ export const sync = {
     codeLabel: "Código de configuración del servidor",
     codePlaceholder: "ganbaru-relay:… o ganbaru-anchor:…",
     steps: {
-      setUp: "Configura un servidor en un equipo que siempre esté encendido",
-      showSteps: "Ver pasos",
-      getCode: "Obtén de él un código de configuración",
-      showCommand: "Ver comando",
+      install: "Instala el servidor de Ganbaru",
+      installWhere: "en un equipo que siempre esté encendido",
+      printCode: "Imprime un código de configuración",
+      printCodeWhere: "en ese equipo",
     },
     takeAnchor: "Hacer de este servidor el ancla, para que los dispositivos sigan sincronizándose con todas las computadoras apagadas",
     anchorReadable: "Un servidor ancla puede leer toda la bóveda, así que usa uno solo en hardware propio.",

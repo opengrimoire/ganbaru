@@ -1,19 +1,21 @@
 <!--
   @component
-  What the gear of the Calendar header opens: a panel of what the Calendar shows, a bottom sheet on phones, and the
+  What the gear of the Calendar header opens: a panel of what the Calendar shows, a centered dialog on phones, and the
   editor of a project's event defaults that opens over it. The panel stays open behind the editor.
 -->
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import X from "@lucide/svelte/icons/x";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import type { CalendarImport } from "$lib/components/settings/sections/calendar-import.svelte";
   import ProjectSettingsDialog from "$lib/components/projects/settings/ProjectSettingsDialog.svelte";
   import { loadProjectSettingsPanel } from "$lib/components/projects/settings/settings-panel-loader";
-  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { CALENDAR_OPTIONS_DIALOG } from "./calendar-options-dialog";
   import CalendarOptionsRows from "./CalendarOptionsRows.svelte";
 
   let {
@@ -86,7 +88,15 @@
 {/snippet}
 
 {#if mobileLayout}
-  <ActionSheet title={t("calendar.toolbar.options")} {onClose}>{@render rows()}</ActionSheet>
+  <PickerDialog label={t("calendar.toolbar.options")} layer="panel" class={CALENDAR_OPTIONS_DIALOG.surface} {onClose}>
+    <header class={CALENDAR_OPTIONS_DIALOG.header}>
+      <h2 class={CALENDAR_OPTIONS_DIALOG.title}>{t("calendar.toolbar.options")}</h2>
+      <button type="button" class={[CALENDAR_OPTIONS_DIALOG.close, "active:bg-accent"]} aria-label={t("common.close")} onclick={onClose}>
+        <X class="size-5" aria-hidden="true" />
+      </button>
+    </header>
+    <div class={[CALENDAR_OPTIONS_DIALOG.rows, "overflow-y-auto overscroll-contain"]}>{@render rows()}</div>
+  </PickerDialog>
 {:else}
   <!-- Takes the press that dismisses the panel, so it does not also create or open an event under the pointer. -->
   <div data-calendar-edit-close-ignore class="fixed inset-0 z-40" aria-hidden="true"></div>

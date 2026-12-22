@@ -8,9 +8,9 @@
   import { onDestroy } from "svelte";
   import Settings from "@lucide/svelte/icons/settings";
   import { createCalendarImport } from "$lib/components/settings/sections/calendar-import.svelte";
-  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
   import ActionToast from "$lib/components/ui/ActionToast.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
@@ -120,7 +120,7 @@
   {@const Panel = options.Panel}
   <Panel {projectId} {mobileLayout} anchor={button} {calendarImport} onClose={close} />
 {:else if options.phase === "failed" && mobileLayout}
-  <ActionSheet title={t("calendar.toolbar.options")} onClose={close}>{@render failure()}</ActionSheet>
+  <PickerDialog label={t("calendar.toolbar.options")} onClose={close}>{@render failure()}</PickerDialog>
 {:else if options.phase === "failed" && button}
   <div
     use:portal

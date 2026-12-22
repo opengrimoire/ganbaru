@@ -4,30 +4,28 @@
   import Settings from "@lucide/svelte/icons/settings";
   import X from "@lucide/svelte/icons/x";
   import type { EventColor } from "$lib/calendar/types";
+  import { CALENDAR_OPTIONS_DIALOG } from "$lib/components/calendar/calendar-options-dialog";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
   import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
 
   /**
-   * The Calendar options of a welcome scene, drawn as the Calendar draws them: every project under its group with the
-   * button that opens its event defaults, then the calendars. A desktop shows them in a panel under the toolbar's options
-   * button; a phone shows them in a bottom sheet over the dimmed Calendar. They cover the nearest positioned parent.
+   * The Calendar options of a welcome scene, drawn as the Calendar draws them: every calendar, then every project under its
+   * group with the button that opens its event defaults. A desktop shows them in a panel under the toolbar's options
+   * button; a phone shows them in a centered dialog over the dimmed Calendar. They cover the nearest positioned parent.
    */
   let {
     phone,
     top = 0,
-    rise = 1,
     hovered = null,
     settingsCursor,
     closeCursor,
   }: {
-    /** Whether to draw the phone's sheet instead of the desktop panel. */
+    /** Whether to draw the phone's dialog instead of the desktop panel. */
     phone: boolean;
     /** Where the desktop panel starts, in pixels from the parent's top. */
     top?: number;
-    /** How far the phone's sheet has risen, from 0 to 1. */
-    rise?: number;
     /** The name of what the scene's pointer rests on. */
     hovered?: string | null;
     /** The names the scene's pointer finds the Novel project's settings button and what closes the options by. */
@@ -71,6 +69,13 @@
   </span>
 {/snippet}
 
+{#snippet label(place: Place)}
+  <span class={cn("flex min-w-0 items-center", phone ? "gap-2" : "gap-1.5")}>
+    <ProjectAvatar {place} size={AVATAR_SIZE} class="shrink-0" />
+    <span class="min-w-0 truncate">{place.name}</span>
+  </span>
+{/snippet}
+
 {#snippet rows()}
   <p class="menu-label first:pt-0">{t("calendar.toolbar.calendars")}</p>
   <span class="menu-item">
@@ -85,16 +90,14 @@
   {#each lists as { group, projects } (group.id)}
     <span class="menu-item">
       {@render checked()}
-      <ProjectAvatar place={group} size={AVATAR_SIZE} class="shrink-0" />
-      <span class="min-w-0 truncate">{group.name}</span>
+      {@render label(group)}
     </span>
     {#each projects as project (project.id)}
       {@const settingsHovered = project.id === NOVEL_ID && hovered === settingsCursor}
       <span class={cn("menu-item gap-0 p-0 ps-5", settingsHovered && "bg-accent")}>
-        <span class="flex min-w-0 flex-1 items-center gap-1.5 self-stretch px-2">
+        <span class="flex min-w-0 flex-1 items-center gap-(--menu-item-gap) self-stretch px-2">
           {@render checked()}
-          <ProjectAvatar place={project} size={AVATAR_SIZE} class="shrink-0" />
-          <span class="min-w-0 truncate">{project.name}</span>
+          {@render label(project)}
         </span>
         <span
           data-cursor={project.id === NOVEL_ID ? settingsCursor : undefined}
@@ -116,17 +119,15 @@
 {/snippet}
 
 {#if phone}
-  <div class="absolute inset-0 z-50 flex flex-col justify-end">
-    <div class="absolute inset-0 bg-(--sheet-backdrop) will-change-[opacity]" style:opacity={rise}></div>
-    <!-- What stays of the dimmed Calendar above the sheet, where a tap closes it. -->
-    <span data-cursor={closeCursor} class="relative min-h-10 flex-1 shrink-0"></span>
-    <div
-      class="options-sheet surface-floating relative flex min-h-0 flex-col overflow-hidden rounded-t-sheet rounded-b-none"
-      style:transform={rise < 1 ? `translateY(${(1 - rise) * 100}%)` : undefined}
-    >
-      <div class="shrink-0 pt-3"></div>
-      <span class="shrink-0 truncate px-4 pt-1 pb-1 font-semibold">{t("calendar.toolbar.options")}</span>
-      <div class="surface-floating-body flex min-h-0 flex-col overflow-hidden">{@render rows()}</div>
+  <div class="absolute inset-0 z-50 flex items-center justify-center p-4">
+    <div class="surface-backdrop absolute inset-0"></div>
+    <!-- A small screen shows as much of the options as fits, so the rows the finger taps stay in view. -->
+    <div class={cn("surface-dialog relative w-full", CALENDAR_OPTIONS_DIALOG.surface, "max-h-full")}>
+      <div class={CALENDAR_OPTIONS_DIALOG.header}>
+        <span class={CALENDAR_OPTIONS_DIALOG.title}>{t("calendar.toolbar.options")}</span>
+        <span data-cursor={closeCursor} class={cn("relative", CALENDAR_OPTIONS_DIALOG.close)}><X class="size-5" /></span>
+      </div>
+      <div class={cn("overflow-hidden", CALENDAR_OPTIONS_DIALOG.rows)}>{@render rows()}</div>
     </div>
   </div>
 {:else}
@@ -150,28 +151,3 @@
     <div class="min-h-0 overflow-hidden p-1.5 pt-1">{@render rows()}</div>
   </div>
 {/if}
-
-<style>
-  /* A phone's bottom sheet spans the screen width, and its rows take the note text size, a full touch height, and the note text side margin, as the bottom sheet draws them. */
-  .options-sheet {
-    max-width: none;
-    border-inline: 0;
-    --panel-font-size: var(--paragraph-font-size);
-    --panel-detail-font-size: calc(var(--paragraph-font-size) * 0.875);
-    --panel-row-height: 3rem;
-    font-size: var(--panel-font-size);
-  }
-
-  .options-sheet :global(.surface-floating-body) {
-    padding-inline: 0.75rem;
-  }
-
-  .options-sheet :global(.menu-item) {
-    gap: 0.875rem;
-  }
-
-  .options-sheet :global(.menu-item > svg) {
-    width: 1.25rem;
-    height: 1.25rem;
-  }
-</style>

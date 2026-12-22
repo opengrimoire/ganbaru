@@ -1,7 +1,7 @@
 <!--
   @component
-  What the Calendar options panel lists: every project with its visibility and a button to its event defaults, then
-  every calendar with its visibility. A project's own Calendar lists that project's defaults and the calendars only.
+  What the Calendar options panel lists: every calendar with its visibility, then every project with its visibility and a
+  button to its event defaults. A project's own Calendar lists that project's defaults and the calendars only.
 -->
 <script lang="ts">
   import { untrack } from "svelte";
@@ -16,7 +16,7 @@
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { buildProjectLists } from "$lib/projects/lists";
-  import type { Project } from "$lib/projects/types";
+  import type { Project, ProjectGroup } from "$lib/projects/types";
   import { getCalendarProjects } from "$lib/stores/calendar-projects.svelte";
   import { getCalendars } from "$lib/stores/calendars.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
@@ -61,6 +61,14 @@
     return calendarProjectShown(calendarProjects.hidden, project.id);
   }
 </script>
+
+<!-- An avatar sits closer to its name than to the checkbox, so both read as one label. -->
+{#snippet place(avatar: Project | ProjectGroup | null, name: string)}
+  <span class="flex min-w-0 items-center gap-1.5 pointer-coarse:gap-2">
+    {#if avatar}<ProjectAvatar place={avatar} size={AVATAR_SIZE} class="shrink-0" />{/if}
+    <span class="min-w-0 truncate" dir="auto" use:overflowTooltip={name}>{name}</span>
+  </span>
+{/snippet}
 
 <div class={["contents", covered && "covered"]}>
   {#if scopedProject}
@@ -110,16 +118,14 @@
             indeterminate={shownCount > 0 && shownCount < list.projects.length}
             onChange={() => calendarProjects.setProjectsShown(list.projects.map((project) => project.id), shownCount < list.projects.length)}
           />
-          {#if list.group}<ProjectAvatar place={list.group} size={AVATAR_SIZE} class="shrink-0" />{/if}
-          <span class="min-w-0 truncate" dir="auto" use:overflowTooltip={listName}>{listName}</span>
+          {@render place(list.group, listName)}
         </label>
       {/if}
       {#each list.projects as project (project.id)}
         <div class="menu-item gap-0 p-0 {grouped ? 'ps-5' : ''}">
-          <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 self-stretch px-2">
+          <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-(--menu-item-gap) self-stretch px-2">
             <Checkbox checked={shown(project)} onChange={(next) => calendarProjects.setProjectsShown([project.id], next)} />
-            <ProjectAvatar place={project} size={AVATAR_SIZE} class="shrink-0" />
-            <span class="min-w-0 truncate" dir="auto" use:overflowTooltip={project.name}>{project.name}</span>
+            {@render place(project, project.name)}
           </label>
           <button
             type="button"

@@ -176,7 +176,7 @@ export const PROJECTS_BEATS = {
   /** Save saves the defaults and turns back to its idle color, and the close button then returns to the options panel. */
   settingsSaveTap: 25240,
   settingsCloseTap: 26640,
-  /** The options panel closes, with its close button on desktop and a tap outside its sheet on a phone. */
+  /** The options close with their close button. */
   optionsCloseTap: 27840,
   /** A press drags an event out over the empty hour, and letting go opens the event panel on it. */
   createStart: 29040,
@@ -279,11 +279,6 @@ export function projectsSettingsOpen(elapsed: number): boolean {
 /** Whether the Calendar's options are open, which highlights their button: from its tap until they close, behind the event defaults too. */
 export function projectsOptionsOpen(elapsed: number): boolean {
   return elapsed >= B.optionsTap && elapsed < B.optionsCloseTap;
-}
-
-/** How far a phone's options sheet has risen, from 0 to 1, starting with the options tap. */
-export function projectsOptionsSheetRise(elapsed: number): number {
-  return 1 - (1 - filmSpan(elapsed, B.optionsTap, B.optionsTap + FILM_SHEET_RISE_MS)) ** 3;
 }
 
 /**
@@ -527,8 +522,7 @@ function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
     // It starts in the toolbar's empty space, off its buttons, so it visibly moves over to the options button.
     cursorRest("calendar-toolbar-space", 0, { anchor: [0.5, 0.5] }),
     cursorClick("calendar-options", B.optionsTap, { after: 0 }),
-    // A phone's sheet rises before the finger leaves for a row in it.
-    cursorClick("projects-settings", B.settingsTap, { after: B.optionsTap + (keyboard ? FILM_SHEET_RISE_MS : 0) }),
+    cursorClick("projects-settings", B.settingsTap, { after: B.optionsTap }),
     cursorClick("projects-name", B.nameTap, { glyph: "text", after: B.settingsTap, stays: true }),
     ...(keyboard ? [keyboard] : []),
     ...PROJECTS_PICKERS.flatMap((picker, index) => pickerClicks(picker, keyboard ? { keyboard: index === 0 ? keyboard : undefined } : undefined)),
@@ -576,7 +570,7 @@ export const PROJECTS_CURSOR: WelcomeCursorScript = [
 
 /**
  * The phone's touch, which moves, rests, and presses as the desktop pointer does: it goes through the event
- * defaults, out of view at the keyboard while the event name is typed, closes the options sheet, drags the event out, and
+ * defaults, out of view at the keyboard while the event name is typed, closes the options, drags the event out, and
  * once the event sheet has risen taps the project trigger, the Personal group, and Novel, and saves the event from the
  * sheet at its peek.
  */

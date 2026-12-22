@@ -33,7 +33,6 @@ import {
   projectsPanelOpen,
   projectsOptionHovered,
   projectsOptionsOpen,
-  projectsOptionsSheetRise,
   projectsPlaylist,
   projectsSettingsDirty,
   projectsSettingsOpen,
@@ -238,14 +237,6 @@ describe("welcome projects scene", () => {
     }
     expect(projectsOptionsOpen(B.optionsCloseTap)).toBe(false);
     expect(B.createStart - PROJECTS_CREATE_PRESS_MS).toBeGreaterThan(B.optionsCloseTap);
-  });
-
-  it("raises the phone's options sheet once, before a tap in it", () => {
-    expect(projectsOptionsSheetRise(B.optionsTap)).toBe(0);
-    for (const elapsed of [B.optionsTap + FILM_SHEET_RISE_MS, B.settingsCloseTap, B.optionsCloseTap - 1]) {
-      expect(projectsOptionsSheetRise(elapsed)).toBe(1);
-    }
-    expect(B.settingsTap - FILM_TAP_MS).toBeGreaterThan(B.optionsTap + FILM_SHEET_RISE_MS);
   });
 
   it("drags the event out to its drawn length, then gives it the project's default duration the moment Novel is picked", () => {

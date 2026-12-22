@@ -46,7 +46,7 @@ Month cells keep labels legible before maximizing count. When events do not fit,
 
 ## Calendar options
 
-The gear in the Calendar header opens the Calendar options. They list every calendar, and then every project under its group. On phones they open as a bottom sheet.
+The gear in the Calendar header opens the Calendar options. They list every calendar, and then every project under its group. On phones they open in a centered dialog that leaves the Calendar in view around it, and long lists scroll inside it.
 
 - Each project, group, and calendar has a checkbox that shows or hides its events. Events without a project have their own checkbox.
 - The settings button of a project opens its [event defaults](../projects/settings-and-scheduling.md#event-defaults) over the options, which stay open.

@@ -166,7 +166,6 @@
     projectsEventPicked,
     projectsEventRail,
     projectsOptionsOpen,
-    projectsOptionsSheetRise,
     projectsPanelOpen,
     projectsOptionHovered,
     projectsPlaylist,
@@ -1611,7 +1610,6 @@
         <WelcomeCalendarOptions
           phone={mobileShell}
           top={TOP_BAR_H + CAL_TOOLBAR_H}
-          rise={projectsOptionsSheetRise(defaultsElapsed)}
           hovered={settingsOpen && cursorHovered === OPTIONS_SETTINGS_CURSOR ? null : cursorHovered}
           settingsCursor={OPTIONS_SETTINGS_CURSOR}
           closeCursor={OPTIONS_CLOSE_CURSOR}

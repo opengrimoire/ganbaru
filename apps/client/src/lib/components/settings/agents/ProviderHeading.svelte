@@ -23,8 +23,8 @@
   };
 
   /**
-   * A provider's identity line: its avatar, name, and state dot, then the CLI it runs with the account, plan limits,
-   * and sign-in kind as icons whose tooltips hold the details, and `actions` at the end.
+   * A provider's identity line: its avatar, name, and state dot, then the CLI it runs with the account, sign-in kind,
+   * and plan limits as icons whose tooltips hold the details, and `actions` at the end.
    */
   let {
     familyId,
@@ -46,7 +46,7 @@
     stateLabel: string;
     /** The CLI name, with its version once a probe read it. */
     subtitle: string;
-    /** The configuration whose last probe supplies the account, plan limits, and sign-in kind, if any. */
+    /** The configuration whose last probe supplies the account, sign-in kind, and plan limits, if any. */
     provider: ProviderInstanceRead | null;
     avatarSize?: number;
     actions?: Snippet;
@@ -75,7 +75,6 @@
             data-app-tooltip-keep-on-click="true"
           ><Mail size={12} strokeWidth={1.8} /></button>
         {/if}
-        {#if provider}<ProviderPlanLimitRings {provider} />{/if}
         {#if probe?.authSource}
           {@const authSourceLabel = t(AUTH_SOURCE_LABELS[probe.authSource])}
           <button
@@ -96,6 +95,7 @@
             {/if}
           </button>
         {/if}
+        {#if provider}<ProviderPlanLimitRings {provider} />{/if}
       </div>
     </div>
     {#if actions}<div class="provider-heading-actions">{@render actions()}</div>{/if}

@@ -135,7 +135,7 @@
     style:top={`${top}px`}
     style:max-height={`calc(100% - ${top}px - 0.5rem)`}
   >
-    <div class="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5">
+    <div class="flex shrink-0 items-center gap-1 px-2 pt-1.5">
       <span class="min-w-0 flex-1 truncate px-1 font-medium">{t("calendar.toolbar.options")}</span>
       <span
         data-cursor={closeCursor}

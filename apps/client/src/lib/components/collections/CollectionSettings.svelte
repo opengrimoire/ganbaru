@@ -203,7 +203,7 @@
 
 <CollectionPanel bind:element={panel} label={activePage?.label ?? label} class="fixed z-80">
   {#if showHeader || activePage}
-    <div data-collection-settings-header class="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5">
+    <div data-collection-settings-header class="flex shrink-0 items-center gap-1 px-2 pt-1.5">
       {#if activePage}
         <button type="button" class="collection-settings-control flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("common.back")} onclick={back}><ArrowLeft class="size-3.5" /></button>
       {/if}

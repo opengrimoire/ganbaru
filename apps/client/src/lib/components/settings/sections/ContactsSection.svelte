@@ -28,8 +28,9 @@
   import { getInvitations } from "$lib/stores/invitations.svelte";
 
   /**
-   * Settings > Contacts. Contacts and invitations are two sections of rows that are always there, each naming what it
-   * lists. The page shows once everything it lists was read, so nothing appears late.
+   * Settings > Contacts. Contacts and invitations are two sections of rows, each naming what it lists. Every row
+   * is always there except the blocked people, who appear only while someone is blocked. The page shows once everything
+   * it lists was read, so nothing appears late.
    */
 
   /** How long the page may wait for what it lists before it shows with a loader. */

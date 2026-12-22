@@ -183,13 +183,13 @@ An agent executes only on devices of the person who owns it. Other members can m
 - **Calendar (planned):** attendees chosen with the shared picker, next to read-only imported attendees. See [Event editing](../calendar/event-editing.md#meeting-metadata).
 - **Notes:** Share on a page and in page and folder menus. A database is shared with the page that holds it. See [Links and collaboration](../notes/links-and-collaboration.md#access).
 
-Settings > Contacts is one page with two sections, Contacts and Invitations. Every row below is always there in this order, with a name and a short description, and lists what it holds under it. The page appears complete, so nothing moves while the person reads.
+Settings > Contacts is one page with two sections, Contacts and Invitations. The rows below keep this order. Each has a name and a short description, and lists what it holds under it. Every row is always there, except Blocked people. The page appears complete, so nothing moves while the person reads.
 
 Contacts:
 
 - **Your code:** **Show code** opens the person's own code as a QR code and as text.
 - **People:** contacts, and sent contact requests that the person can cancel. Search appears only for a long list. **Add contact** opens one dialog that shows the person's own code and takes a code from someone else. The same field accepts a contact code and an invitation code. A phone accepts only contact codes.
-- **Blocked people:** each with **Unblock**.
+- **Blocked people:** each with **Unblock**. This row appears only while someone is blocked, because blocking is rare.
 
 Invitations:
 

@@ -97,7 +97,7 @@ describe("ContactsSection", () => {
       .map((entry) => entry.textContent ?? "");
   }
 
-  const EVERY_ROW = ["Contacts", "Your code", "People", "Blocked people", "Invitations", "Waiting for you", "Shared with you", "Invitation server"];
+  const EVERY_ROW = ["Contacts", "Your code", "People", "Invitations", "Waiting for you", "Shared with you", "Invitation server"];
 
   it("lists every row on the first visit, with the actions a new person needs", async () => {
     await mountPage();
@@ -153,9 +153,10 @@ describe("ContactsSection", () => {
     expect(target.querySelector("input")).not.toBeNull();
   });
 
-  it("lists blocked people with the way to unblock them", async () => {
+  it("lists blocked people after the contacts, with the way to unblock them", async () => {
     stores.contacts.blocked = [person("b", "Bob")];
     await mountPage();
+    expect(outline().slice(0, 5)).toEqual(["Contacts", "Your code", "People", "Blocked people", "Invitations"]);
     expect(target.textContent).toContain("Bob");
     button("Unblock").click();
     await settle();

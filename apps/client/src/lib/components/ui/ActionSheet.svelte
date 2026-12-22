@@ -50,7 +50,8 @@
         <span class="min-w-0 truncate">{title}</span>
       </button>
     {:else}
-      <h2 class="truncate px-4 pb-1 pt-1 font-semibold">{title}</h2>
+      <!-- The title starts where the content of the rows below it starts. -->
+      <h2 class="truncate px-5 pb-1 pt-1 font-semibold">{title}</h2>
     {/if}
     <div bind:this={body} class={`surface-floating-body flex min-h-0 grow flex-col overflow-y-auto overscroll-contain ${className}`} role="menu" aria-label={title}>
       {@render children()}

@@ -38,12 +38,13 @@ The tour has one screen per feature, each with a short looping scene of the real
 10. A card for each coding agent this computer can run, checked when the screen opens. Cards show the same state, CLI version, account, and plan limits as Settings, with a refresh action. A setup dialog shows the install and sign-in steps or the full setup form.
 11. The person's display name, full name, and picture. The display name is required to continue.
 12. The projects they work on, optionally in groups, each with its own color or picture.
-13. Installing the browser extension: whether it is connected, a way to check again, and the steps while it is not, with a scene that plays them.
-14. An about screen with the public source repository, the full AGPL 3.0 text, acknowledgments, and the source link.
+13. The websites to block: the categories, their own websites, and the exceptions, with the same controls as Settings.
+14. Installing the browser extension: whether it is connected, a way to check again, and the steps while it is not, with a scene that plays them.
+15. An about screen with the public source repository, the full AGPL 3.0 text, acknowledgments, and the source link.
 
 Tour rules:
 
-- The coding agents screen and the browser extension screen are desktop-only. They need a device that runs coding agents and takes the extension.
+- The coding agents, blocked websites, and browser extension screens are desktop-only. They need a device that runs coding agents and takes the extension.
 - Quitting during the tour starts it again from its first screen at the next launch.
 - A vault that the setup screens create always gets the tour.
 - An existing vault picked to recover from a startup error, such as a moved vault, skips the tour. A vault opened any other way also skips it.

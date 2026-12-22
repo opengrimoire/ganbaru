@@ -395,6 +395,12 @@ export default defineConfig({
           ? "src/lib/api/collaboration-events.mobile.ts"
           : "src/lib/api/collaboration-events.ts",
       ),
+      "$lib/vault/welcome-websites-loader": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/vault/welcome-websites-loader.mobile.ts"
+          : "src/lib/vault/welcome-websites-loader.ts",
+      ),
       "$lib/vault/welcome-extension-loader": path.resolve(
         configDir,
         isMobileBuild

@@ -5,6 +5,7 @@
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
   import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
   import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
+  import { loadWelcomeWebsitesStep } from "$lib/vault/welcome-websites-loader";
   import { clampWelcomeStep, welcomeProgress, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
   import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
   import WelcomeAboutStep from "./welcome/WelcomeAboutStep.svelte";
@@ -78,6 +79,7 @@
 
   // Some screens load their own module, so the screen before each starts the load and Continue shows it at once.
   $effect(() => {
+    if (nearing("websites")) preload(loadWelcomeWebsitesStep());
     if (nearing("extension")) preload(loadWelcomeExtensionStep());
     if (nearing("agents")) preload(loadWelcomeAgentsStep());
     if (nearing("ownProjects")) preload(loadWelcomeOwnProjectsStep());
@@ -119,6 +121,10 @@
         <WelcomeBlockingStep />
       {:else if current === "limits"}
         <WelcomeLimitsStep />
+      {:else if current === "websites"}
+        {#await loadWelcomeWebsitesStep() then WelcomeWebsitesStep}
+          <WelcomeWebsitesStep />
+        {/await}
       {:else if current === "extension"}
         {#await loadWelcomeExtensionStep() then WelcomeExtensionStep}
           <WelcomeExtensionStep />

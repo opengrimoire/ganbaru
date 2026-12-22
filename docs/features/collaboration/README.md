@@ -62,7 +62,7 @@ A contact request works as follows:
 - Acceptance is mutual: both people become contacts of each other.
 - A sent request stays pending for seven days, and the sender can cancel it.
 - When no LAN path answers and the card names a mailbox, a desktop leaves the request there. So each person needs a mailbox for an exchange across networks.
-- The sender chooses the trust scope for the future contact when sending. The recipient chooses theirs when accepting. Both start from the defaults in Settings.
+- The sender chooses the trust scope for the future contact when sending. The recipient chooses theirs when accepting. Both start from the defaults in Settings > Contacts.
 
 The trust scope has two independent permissions:
 
@@ -176,26 +176,27 @@ An agent executes only on devices of the person who owns it. Other members can m
 
 - **Chat channels:** the channel dialog holds the members and the sharing of a channel in one place, with the shared picker. A member gets a notification only for a message that mentions them or a direct message. Read state stays on each member's own devices. See [Conversations](../chat/conversations.md).
 - **Chat sidebar:** no direct messages or contacts entry. Direct messages are planned as a separate tab.
-- **Settings > Profile:** the person's contact code and the trust defaults for new contacts. Until the person reveals them, the QR and code show a blurred placeholder that does not derive from the real identity, so a shared screen leaks nothing. The Add contact dialog shows the code directly, because the person opened it to share the code.
-- **Settings > Contacts:** one page for contacts, invitations, and blocked people, described below. AI agents stay under Settings > Agents while they are only usable in Chat.
+- **Settings > Contacts:** one page for the person's own code, contacts, invitations, blocked people, and the permissions new contacts start with, described below. AI agents stay under Settings > Agents while they are only usable in Chat.
 - **Settings > Notifications:** invitation notification settings.
 - **Projects:** a Members section in project settings. Task assignee and reviewer pickers offer only active members. See [Projects](../projects/README.md).
 - **Calendar (planned):** attendees chosen with the shared picker, next to read-only imported attendees. See [Event editing](../calendar/event-editing.md#meeting-metadata).
 - **Notes:** Share on a page and in page and folder menus. A database is shared with the page that holds it. See [Links and collaboration](../notes/links-and-collaboration.md#access).
 
-Settings > Contacts is one page with two sections, Contacts and Invitations. Every row below is always there in this order, with a name and a short description, and lists what it holds under it. The page appears complete, so nothing moves while the person reads.
+Settings > Contacts is one page with three sections: Contacts, Invitations, and Permissions for new contacts. The rows below keep this order. Each has a name and a short description, and lists what it holds under it. Every row is always there, except Blocked people. The page appears complete, so nothing moves while the person reads.
 
 Contacts:
 
-- **Your code:** **Show code** opens the person's own code as a QR code and as text.
+- **Your code:** **Show code** opens the person's own code as a QR code and as text, with **Regenerate** and, on desktop, **Save as image**. The page itself never shows the code, so a shared screen leaks nothing.
 - **People:** contacts, and sent contact requests that the person can cancel. Search appears only for a long list. **Add contact** opens one dialog that shows the person's own code and takes a code from someone else. The same field accepts a contact code and an invitation code. A phone accepts only contact codes.
-- **Blocked people:** each with **Unblock**.
+- **Blocked people:** each with **Unblock**. This row appears only while someone is blocked, because blocking is rare.
 
 Invitations:
 
 - **Waiting for you:** contact requests, invitations, people who used a code, and ownership offers, each with its answer.
 - **Shared with you:** joined items with their join progress, redeemed codes that wait for approval, and ownership offers the person made. A code that was revoked or expired says so instead of waiting.
 - **Invitation server (desktop):** the person mailbox. **Set up** opens one dialog, and sharing without a server opens the same dialog over the current one. A desktop with a vault admin key can use the vault's own relay. Any other relay takes a relay setup code. The dialog says that the server's owner can see the network address.
+
+Permissions for new contacts holds the default [trust scope](#contacts-and-trust): one choice for **Can invite me** and one for **Can message me directly**.
 
 Invitations the person sent stay in the Share dialog of the item.
 

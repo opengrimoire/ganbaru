@@ -9,14 +9,14 @@
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { rowRevision, runContactChange } from "./contact-actions";
 
-  /** People this person blocked, and the way to unblock them. */
+  /** People this person blocked, and the way to unblock them. Shown only while someone is blocked. */
   const { t } = getLocalization();
   const contacts = getContacts();
 </script>
 
-<div class="flex min-w-0 flex-col gap-2">
-  <SettingsActionRow label={t("contacts.page.blocked")} description={t("contacts.page.blockedDescription")} />
-  {#if contacts.blocked.length > 0}
+{#if contacts.blocked.length > 0}
+  <div class="flex min-w-0 flex-col gap-2">
+    <SettingsActionRow label={t("contacts.page.blocked")} description={t("contacts.page.blockedDescription")} />
     <ul class="grid">
       {#each contacts.blocked as contact (contact.id)}
         <MemberRow name={contact.displayName} subtitle={personSecondaryName(contact)}>
@@ -25,5 +25,5 @@
         </MemberRow>
       {/each}
     </ul>
-  {/if}
-</div>
+  </div>
+{/if}

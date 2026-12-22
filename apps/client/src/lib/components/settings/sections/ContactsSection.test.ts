@@ -25,6 +25,7 @@ const stores = vi.hoisted(() => ({
     cardLoading: false,
     identity: null,
     loadCard: vi.fn<() => Promise<void>>(),
+    regenerateCard: vi.fn<() => Promise<void>>(),
     ensureLoaded: vi.fn<() => Promise<void>>(),
     syncRequests: () => Promise.resolve(),
     accept: vi.fn<(row: unknown, trust: unknown) => Promise<void>>(),
@@ -54,7 +55,8 @@ describe("ContactsSection", () => {
   let component: ReturnType<typeof mount> | undefined;
 
   beforeEach(() => {
-    Object.assign(stores.contacts, { activeContacts: [], blocked: [], receivedPending: [], sentPending: [] });
+    Object.assign(stores.contacts, { activeContacts: [], blocked: [], receivedPending: [], sentPending: [], card: null });
+    stores.contacts.regenerateCard.mockReset().mockResolvedValue(undefined);
     stores.contacts.ensureLoaded.mockReset().mockResolvedValue(undefined);
     for (const change of [stores.contacts.accept, stores.contacts.decline, stores.contacts.cancel, stores.contacts.unblock]) change.mockReset().mockResolvedValue(undefined);
     stores.contacts.loadCard.mockReset().mockResolvedValue(undefined);
@@ -83,8 +85,8 @@ describe("ContactsSection", () => {
     await settle();
   }
 
-  function button(label: string): HTMLButtonElement {
-    const found = [...target.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent?.trim() === label);
+  function button(label: string, root: ParentNode = target): HTMLButtonElement {
+    const found = [...root.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent?.trim() === label);
     if (!found) throw new Error(`the ${label} button is missing`);
     return found;
   }
@@ -97,13 +99,13 @@ describe("ContactsSection", () => {
       .map((entry) => entry.textContent ?? "");
   }
 
-  const EVERY_ROW = ["Contacts", "Your code", "People", "Blocked people", "Invitations", "Waiting for you", "Shared with you", "Invitation server"];
+  const EVERY_ROW = ["Contacts", "Your code", "People", "Invitations", "Waiting for you", "Shared with you", "Invitation server", "Permissions for new contacts"];
 
   it("lists every row on the first visit, with the actions a new person needs", async () => {
     await mountPage();
     expect(outline()).toEqual(EVERY_ROW);
     expect(target.querySelector("li")).toBeNull();
-    expect([...target.querySelectorAll("button")].map((entry) => entry.textContent?.trim())).toEqual(["Show code", "Add contact", "Set up"]);
+    expect([...target.querySelectorAll("button")].map((entry) => entry.textContent?.trim())).toEqual(["Show code", "Add contact", "Set up", "Ask every time", "Ask every time"]);
     button("Set up").click();
     expect(stores.server.openDialog).toHaveBeenCalledTimes(1);
   });
@@ -114,7 +116,20 @@ describe("ContactsSection", () => {
     button("Show code").click();
     flushSync();
     expect(stores.contacts.loadCard).toHaveBeenCalledTimes(2);
-    expect(target.querySelector("[role=dialog] input")).not.toBeNull();
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("Your code");
+  });
+
+  it("replaces the person's code from its dialog and says what happened to the old one", async () => {
+    stores.contacts.card = { text: "code", verificationCode: "1234", endpointHint: "host", hasMailbox: false, qr: { width: 1, modules: [true] } };
+    await mountPage();
+    button("Show code").click();
+    flushSync();
+    expect(document.querySelector("[role=dialog] svg[role=img]")).not.toBeNull();
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("1234");
+    button("Regenerate", document).click();
+    await settle();
+    expect(stores.contacts.regenerateCard).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("The old code no longer works for new requests");
   });
 
   it("shows nothing until everything it lists was read, then all of it together", async () => {
@@ -153,9 +168,10 @@ describe("ContactsSection", () => {
     expect(target.querySelector("input")).not.toBeNull();
   });
 
-  it("lists blocked people with the way to unblock them", async () => {
+  it("lists blocked people after the contacts, with the way to unblock them", async () => {
     stores.contacts.blocked = [person("b", "Bob")];
     await mountPage();
+    expect(outline().slice(0, 5)).toEqual(["Contacts", "Your code", "People", "Blocked people", "Invitations"]);
     expect(target.textContent).toContain("Bob");
     button("Unblock").click();
     await settle();

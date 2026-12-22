@@ -2,7 +2,6 @@
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import { COMPACT_IDENTITY_ICON_SIZE, COMPACT_IDENTITY_ICON_STROKE_WIDTH } from "$lib/icon-sizing";
   import MobileSidebarPanel from "$lib/components/mobile/MobileSidebarPanel.svelte";
-  import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import AppWindow from "@lucide/svelte/icons/app-window";
@@ -1354,7 +1353,6 @@
     <button type="button" class="channel-row explorer-row-label" class:selected={chat.selectedChannelId === channel.id && !chat.channelArchiveOpen} aria-current={chat.selectedChannelId === channel.id && !chat.channelArchiveOpen ? "page" : undefined} onmousedown={preventMiddleClickAutoscroll} onclick={(event) => handleChannelRowClick(event, channel)} onauxclick={(event) => handleChannelRowClick(event, channel)} oncontextmenu={(event) => void openChannelContextMenu(event, channel)}>
       {#if reorderable}<Hash size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" />{:else}<Lock size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />{/if}
       <span class="min-w-0 flex-1 truncate" use:overflowTooltip={channel.name}>{channel.name}</span>
-      <SharedBadge scope={{ kind: "chat_channel", rootKey: channel.id }} />
       {#if attention}<span class="attention-marker" role="img" data-attention={attention} aria-label={t(`chat.reviewQueue.attention.${attention}`)}></span>{/if}
       {#if unread.count > 0}<span class="unread-count" aria-label={t("chat.channels.unreadCount", unread.count)}>{unread.count}</span>{/if}
       {#if unread.failure}<span class="failure-marker" role="img" aria-label={t("chat.channels.unseenFailure")} data-chat-unseen-failure></span>{/if}

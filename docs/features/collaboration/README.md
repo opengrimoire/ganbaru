@@ -219,7 +219,7 @@ The dialog says why an item cannot be shared from this device, and surfaces hide
 
 The dialog shows a warning only when delivery needs the person: no server set up, a problem a server reported, or paused sync. Each warning offers its fix in place. A people change that waited too long to take effect stays visible until it takes effect, the person makes it again, or it ages out.
 
-Rows of shared items carry a badge: "Shared with N people", "Shared with you", or "Finishing sharing" until the first share reaches the other devices.
+Rows of shared Notes pages and folders carry a badge: "Shared with N people", "Shared with you", or "Finishing sharing" until the first share reaches the other devices. Chat channel rows carry none; the channel dialog shows who has access.
 
 The Projects and Chat sidebars and the Notes project home carry a "Shared with me" section. It lists the items others share with the person, invitations still joining, and shares whose access ended. Each sidebar lists only the kinds it can open. Rows it cannot open show a short reason. A shared Notes page whose project this device lacks opens with only the shared root, and lists in the home of the first project.
 

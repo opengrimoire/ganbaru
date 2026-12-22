@@ -214,8 +214,9 @@ export const agentsSettings = {
     configurationPlaceholder: "Agrega la configuración global...",
     instructionsPlaceholder: "Agrega instrucciones globales para este agente...",
     docs: {
+      open: "Referencia",
       settings: "Referencia de ajustes",
-      instructions: "Archivos de instrucciones",
+      instructions: "Referencia de instrucciones",
     },
   },
   setup: {

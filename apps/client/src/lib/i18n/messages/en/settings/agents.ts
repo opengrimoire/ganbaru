@@ -211,8 +211,9 @@ export const agentsSettings = {
     configurationPlaceholder: "Add global settings...",
     instructionsPlaceholder: "Add global instructions for this coding agent...",
     docs: {
+      open: "Reference",
       settings: "Settings reference",
-      instructions: "Instruction files",
+      instructions: "Instructions reference",
     },
   },
   setup: {

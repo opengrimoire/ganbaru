@@ -3,11 +3,9 @@
  * sits, and where the project settings rest for each control, all from measured boxes in logical canvas pixels.
  */
 import { welcomeSwipeReach } from "./welcome-cursor";
-import { PROJECTS_DESKTOP_SETTINGS_PLAYS, PROJECTS_SETTINGS_TARGETS, type ProjectsSettingsTarget } from "./welcome-projects-scene";
+import { PROJECTS_PICKERS, type ProjectsScenePicker } from "./welcome-projects-scene";
 import { welcomeSwipePlay, type WelcomeScrollPlay } from "./welcome-timeline";
 
-/** Where the Defaults heading rests once the settings scroll to it, below the top of their viewport. */
-const DEFAULTS_SCROLL_PAD = 4;
 /** Room kept above or below a settings control once the settings scroll it into view. */
 const CONTROL_SCROLL_PAD = 8;
 
@@ -40,13 +38,12 @@ export interface ListLayout {
 
 /**
  * Where the settings' parts sit, measured once the panel lays itself out for the canvas. The viewport is within the
- * panel, and the Defaults heading and the controls are within the settings' content, before any scroll.
+ * panel, and the controls are within the settings' content, before any scroll.
  */
 export interface SettingsLayout {
   viewport: Box;
   contentHeight: number;
-  defaultsTop: number;
-  controls: Record<ProjectsSettingsTarget, Box>;
+  controls: Record<ProjectsScenePicker, Box>;
   durationMenuHeight: number;
   pomodoroMenuHeight: number;
   durationMenuWidth: number;
@@ -113,8 +110,8 @@ export function projectsCellMenuPlace(input: {
 }
 
 /**
- * Where the settings rest for each control: the Defaults heading at the top for the event name, then for every other
- * control the least scroll from the one before that brings it into view. A control that already shows whole where the
+ * Where the settings rest for each picker's control: the least scroll from the one before, or from the top for the first,
+ * that brings it into view. A control that already shows whole where the
  * settings rest keeps them there, so its scroll has nowhere to go. A phone's finger, with `touch`, swipes past the
  * least scroll by its reach of the settings' height when that keeps the control in view, as a person's stroke goes
  * past the least it needs.
@@ -122,27 +119,21 @@ export function projectsCellMenuPlace(input: {
 export function projectsSettingsOffsets(
   layout: SettingsLayout,
   touch = false,
-): Record<ProjectsSettingsTarget, number> {
+): Record<ProjectsScenePicker, number> {
   const viewportHeight = layout.viewport.height;
   const maxScroll = Math.max(0, layout.contentHeight - viewportHeight);
   const clamp = (value: number) => Math.min(maxScroll, Math.max(0, value));
-  const offsets = {} as Record<ProjectsSettingsTarget, number>;
+  const offsets = {} as Record<ProjectsScenePicker, number>;
   let previous = 0;
-  for (const target of PROJECTS_SETTINGS_TARGETS) {
+  for (const target of PROJECTS_PICKERS) {
     const box = layout.controls[target];
     const shows = box.top >= previous && box.top + box.height <= previous + viewportHeight;
-    let offset: number;
-    if (target === "name") {
-      offset = shows ? previous : clamp(layout.defaultsTop - DEFAULTS_SCROLL_PAD);
-    } else {
-      const pad = CONTROL_SCROLL_PAD;
-      const low = clamp(box.top + box.height + pad - viewportHeight);
-      const high = Math.max(low, clamp(box.top - pad));
-      if (shows) offset = previous;
-      else offset = touch ? welcomeSwipeReach({ low, high }, previous, viewportHeight) : Math.min(high, Math.max(low, previous));
+    if (!shows) {
+      const low = clamp(box.top + box.height + CONTROL_SCROLL_PAD - viewportHeight);
+      const high = Math.max(low, clamp(box.top - CONTROL_SCROLL_PAD));
+      previous = touch ? welcomeSwipeReach({ low, high }, previous, viewportHeight) : Math.min(high, Math.max(low, previous));
     }
-    offsets[target] = offset;
-    previous = offset;
+    offsets[target] = previous;
   }
   return offsets;
 }
@@ -153,23 +144,22 @@ const SETTINGS_SKIP_PX = 0.5;
 /**
  * How a layout plays each settings scroll, from where the settings rest for each control: a scroll that has nowhere to
  * go is skipped, so its time leaves the scene. A phone's finger, with `touch`, swipes the rest in the drags that keep it
- * inside the settings' viewport, `extent` tall, pressing `anchor` of the way down; the desktop wheel keeps the beats, apart from
- * {@link PROJECTS_DESKTOP_SETTINGS_PLAYS}.
+ * inside the settings' viewport, `extent` tall, pressing `anchor` of the way down; the desktop wheel keeps the beats.
  */
 export function projectsSettingsPlays(
-  offsets: Record<ProjectsSettingsTarget, number>,
+  offsets: Record<ProjectsScenePicker, number>,
   extent: number,
   anchor: number,
   touch = false,
-): Record<ProjectsSettingsTarget, WelcomeScrollPlay> {
-  const plays = {} as Record<ProjectsSettingsTarget, WelcomeScrollPlay>;
+): Record<ProjectsScenePicker, WelcomeScrollPlay> {
+  const plays = {} as Record<ProjectsScenePicker, WelcomeScrollPlay>;
   let previous = 0;
-  for (const target of PROJECTS_SETTINGS_TARGETS) {
+  for (const target of PROJECTS_PICKERS) {
     const next = offsets[target];
     const distance = Math.abs(next - previous);
     if (distance < SETTINGS_SKIP_PX) plays[target] = { kind: "skip" };
     else if (touch) plays[target] = welcomeSwipePlay(distance, { extent, anchor, forward: next >= previous });
-    else plays[target] = PROJECTS_DESKTOP_SETTINGS_PLAYS[target] ?? { kind: "beats" };
+    else plays[target] = { kind: "beats" };
     previous = next;
   }
   return plays;

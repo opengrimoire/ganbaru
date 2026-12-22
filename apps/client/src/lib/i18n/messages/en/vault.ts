@@ -46,7 +46,7 @@ export const vaultSetup = {
   projects: {
     headline: "Set defaults for each project",
     sceneDescription:
-      "A short animation of the Novel project's settings, opened from its List view on Event defaults, where the event name is set to Writing session, the duration to 2 hours, and the Pomodoro to Creative, a playlist is picked for focus, short breaks, and long breaks, and the settings are saved and closed. In the Calendar, an event is then dragged out, and picking Novel for it gives it the project's color, the name Writing session, 2 hours, the Creative Pomodoro, and the three playlists.",
+      "A short animation of the Calendar's options, which list every project, and of the Novel project's event defaults, opened from there, where the event name is set to Writing session, the duration to 2 hours, and the Pomodoro to Creative, a playlist is picked for focus, short breaks, and long breaks, and the defaults are saved and closed. An event is then dragged out, and picking Novel for it gives it the project's color, the name Writing session, 2 hours, the Creative Pomodoro, and the three playlists.",
     project: "Novel",
     eventName: "Writing session",
     task: {

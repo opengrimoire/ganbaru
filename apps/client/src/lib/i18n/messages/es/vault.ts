@@ -54,7 +54,7 @@ export const vaultSetup = {
   projects: {
     headline: "Predeterminados para cada proyecto",
     sceneDescription:
-      "Una breve animación de la configuración del proyecto Novela, abierta desde su vista de lista en los valores predeterminados de eventos, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y la configuración se guarda y se cierra. En el Calendario, se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
+      "Una breve animación de las opciones del Calendario, que muestran todos los proyectos, y de los predeterminados de eventos del proyecto Novela, abiertos desde ahí, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y los predeterminados se guardan y se cierran. Luego se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
     project: "Novela",
     eventName: "Sesión de escritura",
     task: {

@@ -94,7 +94,6 @@ export const configuration = {
       trustGrant: "Trust folder",
       trustRevoke: "Revoke trust",
     },
-    defaults: "Event defaults",
     defaultsTitle: (project: string) => `${project} event defaults`,
     defaultsClose: "Close event defaults",
     defaultEventName: "Event name",

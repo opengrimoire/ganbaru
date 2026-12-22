@@ -68,8 +68,38 @@
       <CalendarCog size={14} aria-hidden="true" />
       <span class="min-w-0 truncate">{t("calendar.toolbar.eventDefaults")}</span>
     </button>
-  {:else if projectId === null}
-    <p class="menu-label first:pt-0">{t("calendar.toolbar.projects")}</p>
+  {/if}
+
+  <p class="menu-label first:pt-0">{t("calendar.toolbar.calendars")}</p>
+  {#each calendars.list as calendar (calendar.id)}
+    {@const displayName = calendarDisplayName(calendar)}
+    <label class="menu-item cursor-pointer">
+      <Checkbox checked={calendar.visible} onChange={() => calendars.toggleVisibility(calendar.id)} />
+      <span class="min-w-0 truncate" dir="auto" use:overflowTooltip={displayName}>{displayName}</span>
+      {#if calendar.readOnly}
+        <span class="ml-auto shrink-0 text-panel-detail text-muted-foreground">{t("calendar.toolbar.readOnly")}</span>
+      {/if}
+    </label>
+  {/each}
+  <button type="button" class="menu-item" aria-disabled={calendarImport.busy} onclick={() => void calendarImport.start()}>
+    {#if calendarImport.busy}
+      <LoaderCircle size={14} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+    {:else}
+      <Plus size={14} aria-hidden="true" />
+    {/if}
+    <span class="min-w-0 truncate">{calendarImport.label}</span>
+  </button>
+  {#if calendarImport.warnings.length > 0}
+    <section class="px-2 py-1 text-panel-detail text-muted-foreground">
+      <h3 class="font-medium">{t("settings.calendars.importWarnings")}</h3>
+      <ul class="mt-1 list-disc space-y-1 ps-4">
+        {#each calendarImport.warnings as warning (warning)}<li>{warning}</li>{/each}
+      </ul>
+    </section>
+  {/if}
+
+  {#if projectId === null}
+    <p class="menu-label">{t("calendar.toolbar.projects")}</p>
     {#each lists as list (list.key)}
       {@const listName = list.group?.name ?? t("projects.navigator.noGroup")}
       {@const shownCount = list.projects.filter(shown).length}
@@ -107,34 +137,6 @@
       <Checkbox checked={!calendarProjects.hidden.withoutProject} onChange={(next) => calendarProjects.setWithoutProjectShown(next)} />
       <span class="min-w-0 truncate">{t("calendar.toolbar.withoutProject")}</span>
     </label>
-  {/if}
-
-  <p class="menu-label first:pt-0">{t("calendar.toolbar.calendars")}</p>
-  {#each calendars.list as calendar (calendar.id)}
-    {@const displayName = calendarDisplayName(calendar)}
-    <label class="menu-item cursor-pointer">
-      <Checkbox checked={calendar.visible} onChange={() => calendars.toggleVisibility(calendar.id)} />
-      <span class="min-w-0 truncate" dir="auto" use:overflowTooltip={displayName}>{displayName}</span>
-      {#if calendar.readOnly}
-        <span class="ml-auto shrink-0 text-panel-detail text-muted-foreground">{t("calendar.toolbar.readOnly")}</span>
-      {/if}
-    </label>
-  {/each}
-  <button type="button" class="menu-item" aria-disabled={calendarImport.busy} onclick={() => void calendarImport.start()}>
-    {#if calendarImport.busy}
-      <LoaderCircle size={14} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-    {:else}
-      <Plus size={14} aria-hidden="true" />
-    {/if}
-    <span class="min-w-0 truncate">{calendarImport.label}</span>
-  </button>
-  {#if calendarImport.warnings.length > 0}
-    <section class="px-2 py-1 text-panel-detail text-muted-foreground">
-      <h3 class="font-medium">{t("settings.calendars.importWarnings")}</h3>
-      <ul class="mt-1 list-disc space-y-1 ps-4">
-        {#each calendarImport.warnings as warning (warning)}<li>{warning}</li>{/each}
-      </ul>
-    </section>
   {/if}
 </div>
 

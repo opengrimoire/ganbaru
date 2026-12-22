@@ -16,7 +16,7 @@ export const calendar = {
     zoomInTitle: "Zoom in (Shift + +)",
     goToToday: (shortcut: string) => `Go to today (${shortcut})`,
     options: "Calendar options",
-    projects: "Projects",
+    projects: "Project events",
     withoutProject: "No project",
     eventDefaults: "Event defaults",
     calendars: "Calendars",

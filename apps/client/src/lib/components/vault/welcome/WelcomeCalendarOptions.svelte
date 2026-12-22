@@ -72,7 +72,16 @@
 {/snippet}
 
 {#snippet rows()}
-  <p class="menu-label first:pt-0">{t("calendar.toolbar.projects")}</p>
+  <p class="menu-label first:pt-0">{t("calendar.toolbar.calendars")}</p>
+  <span class="menu-item">
+    {@render checked()}
+    <span class="min-w-0 truncate">{LOCAL_CALENDAR_NAME}</span>
+  </span>
+  <span class="menu-item">
+    <Plus size={ROW_ICON_SIZE} />
+    <span class="min-w-0 truncate">{t("settings.calendars.importCalendar")}</span>
+  </span>
+  <p class="menu-label">{t("calendar.toolbar.projects")}</p>
   {#each lists as { group, projects } (group.id)}
     <span class="menu-item">
       {@render checked()}
@@ -103,15 +112,6 @@
   <span class="menu-item">
     {@render checked()}
     <span class="min-w-0 truncate">{t("calendar.toolbar.withoutProject")}</span>
-  </span>
-  <p class="menu-label">{t("calendar.toolbar.calendars")}</p>
-  <span class="menu-item">
-    {@render checked()}
-    <span class="min-w-0 truncate">{LOCAL_CALENDAR_NAME}</span>
-  </span>
-  <span class="menu-item">
-    <Plus size={ROW_ICON_SIZE} />
-    <span class="min-w-0 truncate">{t("settings.calendars.importCalendar")}</span>
   </span>
 {/snippet}
 

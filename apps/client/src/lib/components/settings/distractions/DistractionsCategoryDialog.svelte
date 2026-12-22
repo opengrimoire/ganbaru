@@ -38,6 +38,7 @@
 
   let dialog = $state<HTMLDivElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
+  let hostField = $state<HTMLInputElement | null>(null);
   let name = $state(initialName);
   let hostInput = $state("");
   let hosts = $state<string[]>(initialHosts);
@@ -79,19 +80,6 @@
     hostError = "";
   }
 
-  /** Enter adds the typed website instead of saving; with Ctrl or Command it saves. */
-  function handleHostKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Enter" || event.isComposing) return;
-    event.preventDefault();
-    if (event.ctrlKey || event.metaKey) save();
-    else if (hostInput.trim()) addTypedHosts();
-  }
-
-  function submit(event: SubmitEvent): void {
-    event.preventDefault();
-    save();
-  }
-
   /** Saves the category, including a website typed but not added yet. */
   function save(): void {
     if (!canSave) return;
@@ -125,9 +113,31 @@
     else onClose();
   }
 
+  /** Adds the typed websites and keeps the field focused for the next one. */
+  function addAndContinue(): void {
+    addTypedHosts();
+    hostField?.focus();
+  }
+
+  /**
+   * Enter never closes the dialog from a field: it moves from the name to the websites, then adds each one. With Ctrl
+   * or Command it saves. The modal keyboard layer keeps keys from the inputs, so this runs in the dialog's handler.
+   */
+  function handleFieldEnter(event: KeyboardEvent): void {
+    if (event.isComposing || (event.target !== nameInput && event.target !== hostField)) return;
+    event.preventDefault();
+    if (event.ctrlKey || event.metaKey) save();
+    else if (event.target === nameInput) hostField?.focus();
+    else if (hostInput.trim()) addAndContinue();
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
     if (event.key === "Tab" && dialog) {
       trapModalTabKey(dialog, event);
+      return;
+    }
+    if (event.key === "Enter") {
+      handleFieldEnter(event);
       return;
     }
     if (event.key !== "Escape") return;
@@ -173,84 +183,82 @@
     data-floating-root
     onclick={(event) => event.stopPropagation()}
   >
-    <form class="contents" onsubmit={submit}>
-      <header class="flex items-center justify-between gap-3 px-5 pt-4 pb-1">
-        <h2 id="distractions-category-dialog-title" class="truncate text-[1rem] font-semibold">{title}</h2>
-        <button type="button" class="dialog-icon-button" aria-label={t("common.close")} onclick={requestClose}><X size={16} /></button>
-      </header>
+    <header class="flex items-center justify-between gap-3 px-5 pt-4 pb-1">
+      <h2 id="distractions-category-dialog-title" class="truncate text-[1rem] font-semibold">{title}</h2>
+      <button type="button" class="dialog-icon-button" aria-label={t("common.close")} onclick={requestClose}><X size={16} /></button>
+    </header>
 
-      <div class="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-3 text-panel">
-        <div class="grid gap-1.5">
-          <input
-            bind:this={nameInput}
-            bind:value={name}
-            oninput={() => { nameError = ""; }}
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label={t("settings.distractions.browser.categoryName")}
-            aria-invalid={nameError !== ""}
-            placeholder={t("settings.distractions.browser.categoryName")}
-            class="field w-full px-2.5"
-          />
-          {#if nameError}<span class="text-panel-detail text-destructive" role="alert">{nameError}</span>{/if}
-        </div>
-
-        <div class="grid gap-1.5">
-          <div class="flex min-w-0 items-center gap-2">
-            <input
-              bind:value={hostInput}
-              oninput={() => { hostError = ""; }}
-              onkeydown={handleHostKeydown}
-              type="text"
-              inputmode="url"
-              autocapitalize="none"
-              autocomplete="off"
-              spellcheck="false"
-              aria-label={t("settings.distractions.browser.enterDomain")}
-              aria-invalid={hostError !== ""}
-              placeholder={t("settings.distractions.browser.enterDomain")}
-              class="field min-w-0 flex-1 px-2.5"
-            />
-            <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} disabled={!hostInput.trim()} onclick={addTypedHosts}>
-              <Plus size={13} strokeWidth={2.25} />
-              {t("settings.distractions.browser.add")}
-            </button>
-          </div>
-          {#if hostError}<span class="text-panel-detail text-destructive" role="alert">{hostError}</span>{/if}
-        </div>
-
-        {#if hosts.length > 0}
-          <ul class="flex flex-col">
-            {#each hosts as host (host)}
-              <li class="flex min-h-(--panel-row-height) min-w-0 items-center gap-2 pl-2.5">
-                <span class="min-w-0 flex-1 truncate">{host}</span>
-                <button
-                  type="button"
-                  class="dialog-icon-button"
-                  aria-label={t("settings.distractions.shared.remove", host)}
-                  data-app-tooltip-disabled="true"
-                  onclick={() => removeHost(host)}
-                ><X size={14} /></button>
-              </li>
-            {/each}
-          </ul>
-        {:else}
-          <p class="px-2.5 text-muted-foreground">{t("settings.distractions.browser.noWebsitesAdded")}</p>
-        {/if}
+    <div class="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-3 text-panel">
+      <div class="grid gap-1.5">
+        <input
+          bind:this={nameInput}
+          bind:value={name}
+          oninput={() => { nameError = ""; }}
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label={t("settings.distractions.browser.categoryName")}
+          aria-invalid={nameError !== ""}
+          placeholder={t("settings.distractions.browser.categoryName")}
+          class="field w-full px-2.5"
+        />
+        {#if nameError}<span class="text-panel-detail text-destructive" role="alert">{nameError}</span>{/if}
       </div>
 
-      <footer class="flex flex-wrap justify-end gap-2 px-5 pt-2 pb-4">
-        {#if category}
-          {@const edited = category}
-          <button type="button" class="{SETTINGS_SECONDARY_BUTTON_CLASS} mr-auto" onclick={() => onDelete(edited)}>
-            {t("settings.distractions.browser.delete")}
+      <div class="grid gap-1.5">
+        <div class="flex min-w-0 items-center gap-2">
+          <input
+            bind:this={hostField}
+            bind:value={hostInput}
+            oninput={() => { hostError = ""; }}
+            type="text"
+            inputmode="url"
+            autocapitalize="none"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label={t("settings.distractions.browser.enterDomain")}
+            aria-invalid={hostError !== ""}
+            placeholder={t("settings.distractions.browser.enterDomain")}
+            class="field min-w-0 flex-1 px-2.5"
+          />
+          <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} disabled={!hostInput.trim()} onclick={addAndContinue}>
+            <Plus size={13} strokeWidth={2.25} />
+            {t("settings.distractions.browser.add")}
           </button>
-        {/if}
-        <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} onclick={onClose}>{t("settings.distractions.browser.cancel")}</button>
-        <button type="submit" class={SETTINGS_PRIMARY_BUTTON_CLASS} disabled={!canSave}>{t("settings.distractions.browser.save")}</button>
-      </footer>
-    </form>
+        </div>
+        {#if hostError}<span class="text-panel-detail text-destructive" role="alert">{hostError}</span>{/if}
+      </div>
+
+      {#if hosts.length > 0}
+        <ul class="flex flex-col">
+          {#each hosts as host (host)}
+            <li class="flex min-h-(--panel-row-height) min-w-0 items-center gap-2 pl-2.5">
+              <span class="min-w-0 flex-1 truncate">{host}</span>
+              <button
+                type="button"
+                class="dialog-icon-button"
+                aria-label={t("settings.distractions.shared.remove", host)}
+                data-app-tooltip-disabled="true"
+                onclick={() => removeHost(host)}
+              ><X size={14} /></button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="px-2.5 text-muted-foreground">{t("settings.distractions.browser.noWebsitesAdded")}</p>
+      {/if}
+    </div>
+
+    <footer class="flex flex-wrap justify-end gap-2 px-5 pt-2 pb-4">
+      {#if category}
+        {@const edited = category}
+        <button type="button" class="{SETTINGS_SECONDARY_BUTTON_CLASS} mr-auto" onclick={() => onDelete(edited)}>
+          {t("settings.distractions.browser.delete")}
+        </button>
+      {/if}
+      <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} onclick={onClose}>{t("settings.distractions.browser.cancel")}</button>
+      <button type="button" class={SETTINGS_PRIMARY_BUTTON_CLASS} disabled={!canSave} onclick={save}>{t("settings.distractions.browser.save")}</button>
+    </footer>
   </div>
 </div>
 

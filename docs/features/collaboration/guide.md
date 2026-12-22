@@ -37,7 +37,7 @@ If your vault already syncs through a relay and this computer manages the vault:
 
 Otherwise, use a setup code:
 
-1. Set up the server in relay mode as the [server guide](../../platforms/server/README.md) describes.
+1. Set up the server in relay mode. **How to get one** in the **Invitation server** dialog shows the steps, and the [server guide](../../platforms/server/README.md) has the details.
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
 3. On your desktop, open **Settings > Contacts** and choose **Set up** in the **Invitation server** row. Paste the code and choose **Set up**. Then share your contact code again, so contacts who saved your older card can reach your mailbox.
 

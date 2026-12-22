@@ -3,8 +3,18 @@
 
   /** A tab of the connect dialog: a phone to add, another computer, or a server. */
   export type ConnectDialogSource = "phone" | ConnectSource;
+
+  /** What the vault's owner does around adding a server to it. */
+  export interface AddServerHandlers {
+    onStarted: () => void;
+    /** Runs after an add ends either way; its outcome shows once this settles. */
+    onEnded: () => Promise<void>;
+    /** Runs once the server is added, with the message that reports it. */
+    onAdded: (message: string) => void;
+  }
 </script>
 <script lang="ts">
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
@@ -12,12 +22,13 @@
     activateModalKeyboardLayer,
     trapModalTabKey,
   } from "$lib/modal-focus";
+  import AddServerSteps from "./AddServerSteps.svelte";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
   import ConnectSteps from "./ConnectSteps.svelte";
 
   /**
-   * Connects devices from Settings, titled "Connect to" with a tab for each kind of device. A tab with a panel of
-   * its own (`invite` for a phone or another computer, `serverPanel` for a server) brings that device into this
+   * Connects devices from Settings, titled "Connect to" with a tab for each kind of device. A tab with a way to
+   * add its device (`invite` for a phone or another computer, `addServer` for a server) brings that device into this
    * vault. Without one, or when the user asks to join instead, the tab uses another computer's pairing code or the
    * setup code an anchor server printed to bring this computer into that vault (see {@link ConnectSteps}).
    */
@@ -25,7 +36,7 @@
     sources = ["computer", "server"],
     initialSource,
     invite,
-    serverPanel,
+    addServer,
     joinable = false,
     busy,
     enrollmentCode,
@@ -40,8 +51,8 @@
     initialSource?: ConnectDialogSource;
     /** Shows how a phone or another computer joins this vault. */
     invite?: Snippet<[device: "phone" | "computer"]>;
-    /** Shows how a server joins this vault. */
-    serverPanel?: Snippet;
+    /** Lets the server tab add a server to this vault. */
+    addServer?: AddServerHandlers;
     /** Whether the computer and server tabs also offer to bring this computer into their vault instead. */
     joinable?: boolean;
     /** Whether a pairing code is being used, which the panel owns. */
@@ -63,6 +74,7 @@
     computer: "syncDevices.connectTabs.computer",
     server: "syncDevices.connectTabs.server",
   } as const;
+  const PRIMARY_CLASS = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-55 pointer-coarse:min-h-11";
   const CLOSE_CLASS = "inline-flex min-h-9 items-center justify-center rounded-md border border-border px-3 text-[0.8rem] font-medium hover:bg-accent";
 
   const { t } = getLocalization();
@@ -70,20 +82,23 @@
   let dialog = $state<HTMLDivElement | null>(null);
   let tabs = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
   let steps = $state<{ submit: () => void; focusField: () => Promise<void> } | null>(null);
+  let serverSteps = $state<{ submit: () => Promise<void>; focusField: () => void } | null>(null);
   let source = $state<ConnectDialogSource>(untrack(() => initialSource ?? sources[0] ?? "computer"));
   /** Whether the shown tab brings this computer into the other device's vault instead of adding that device. */
   let joining = $state(false);
   let serverBusy = $state(false);
-  const anyBusy = $derived(busy || serverBusy);
+  let serverAdding = $state(false);
+  let serverReady = $state(false);
+  const anyBusy = $derived(busy || serverBusy || serverAdding);
   /** Whether the shown tab has a panel of its own for adding the device. */
   const ownPanel = $derived(
-    source === "phone" || (source === "computer" ? invite !== undefined : serverPanel !== undefined),
+    source === "phone" || (source === "computer" ? invite !== undefined : addServer !== undefined),
   );
   /** The code the steps ask for, or null while the tab shows its own panel. */
   const stepsSource = $derived<ConnectSource | null>(source === "phone" || (ownPanel && !joining) ? null : source);
 
   function close(): void {
-    if (!serverBusy) onClose();
+    if (!serverBusy && !serverAdding) onClose();
   }
 
   /** Shows `next`, focusing its code field unless the keyboard chose it from the tabs. */
@@ -92,17 +107,21 @@
     source = next;
     joining = false;
     onEdit();
-    if (!fromKeyboard) void steps?.focusField();
+    if (!fromKeyboard) void focusCode();
+  }
+
+  /** Focuses the code field of the shown tab, when it has one. */
+  async function focusCode(): Promise<void> {
+    await tick();
+    if (stepsSource === null) serverSteps?.focusField();
+    else await steps?.focusField();
   }
 
   async function setJoining(next: boolean): Promise<void> {
     if (anyBusy) return;
     joining = next;
     onEdit();
-    if (next) {
-      await tick();
-      await steps?.focusField();
-    }
+    if (next) await focusCode();
   }
 
   // The modal layer captures keys before the controls see them, so it routes them here.
@@ -118,9 +137,10 @@
       close();
       return;
     }
-    if (event.key === "Enter" && event.target instanceof HTMLInputElement && stepsSource !== null) {
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type !== "checkbox") {
       event.preventDefault();
-      steps?.submit();
+      if (stepsSource === null) void serverSteps?.submit();
+      else steps?.submit();
     }
   }
 
@@ -192,7 +212,9 @@
       {/snippet}
       <div class="flex min-w-0 flex-col gap-4">
         {#if source === "server"}
-          {@render serverPanel?.()}
+          {#if addServer}
+            <AddServerSteps bind:this={serverSteps} bind:adding={serverAdding} bind:ready={serverReady} {...addServer} />
+          {/if}
         {:else}
           {@render invite?.(source)}
         {/if}
@@ -209,8 +231,14 @@
       </div>
     </ConnectSteps>
     {#if stepsSource === null}
-      <div class="mt-5 flex justify-end">
+      <div class="mt-5 flex justify-end gap-2">
         <button type="button" class={CLOSE_CLASS} disabled={anyBusy} onclick={close}>{t("common.close")}</button>
+        {#if source === "server"}
+          <button type="button" class={PRIMARY_CLASS} disabled={!serverReady} onclick={() => void serverSteps?.submit()}>
+            {#if serverAdding}<LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />{/if}
+            {serverAdding ? t("sync.server.adding") : t("sync.server.add")}
+          </button>
+        {/if}
       </div>
     {/if}
   </div>

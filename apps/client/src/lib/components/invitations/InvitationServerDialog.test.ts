@@ -3,7 +3,6 @@
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CollaborationError, type PersonMailboxStatus } from "$lib/api/collaboration";
-import { MAILBOX_GUIDE_URL } from "$lib/sync/server";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
 import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
 import InvitationServerDialog from "./InvitationServerDialog.svelte";
@@ -26,9 +25,6 @@ vi.mock("$lib/api/collaboration", async (importOriginal) => ({
     return Promise.resolve(() => { api.changed = null; });
   },
 }));
-
-const opener = vi.hoisted(() => ({ openUrl: vi.fn<(url: string) => Promise<void>>() }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: opener.openUrl }));
 
 const RELAY = "relay.example:7443";
 const CODE = "ganbaru-relay:setup";
@@ -58,7 +54,6 @@ describe("InvitationServerDialog", () => {
     api.loadVaultRelay.mockReset().mockResolvedValue(null);
     api.createPersonMailboxOnVaultRelay.mockReset().mockResolvedValue(undefined);
     api.changed = null;
-    opener.openUrl.mockReset().mockResolvedValue(undefined);
     target = document.createElement("div");
     document.body.append(target);
   });
@@ -120,14 +115,13 @@ describe("InvitationServerDialog", () => {
     expect(createButton().disabled).toBe(false);
   });
 
-  it("puts focus on the code field when it lands without a mailbox and opens the mailbox guide", async () => {
+  it("puts focus on the code field when it lands without a mailbox and opens the steps that set up a relay", async () => {
     await mountSetup();
     expect(document.activeElement).toBe(codeInput());
     const guide = [...dialog().querySelectorAll("button")].find((button) => button.textContent?.includes("How to get one"));
     guide?.click();
-    await settle();
-    expect(opener.openUrl).toHaveBeenCalledWith(MAILBOX_GUIDE_URL);
-    expect(MAILBOX_GUIDE_URL).toMatch(/\/docs\/features\/collaboration\/guide\.md#set-up-a-mailbox$/);
+    await vi.waitFor(() => expect(document.body.textContent).toContain(" relay setup --endpoint "));
+    expect(document.body.textContent).not.toContain(" anchor setup ");
   });
 
   it("names the relay of an existing mailbox without asking to share the contact code again", async () => {

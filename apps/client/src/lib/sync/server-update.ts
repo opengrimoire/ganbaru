@@ -52,14 +52,35 @@ export interface ServerUpdateTarget {
 /** The placeholder the server guide writes in place of a release version. */
 export const SERVER_VERSION_PLACEHOLDER = "<version>";
 
-const IMAGE = "ghcr.io/opengrimoire/ganbaru-server:latest";
+/** The published container image, on its newest release. */
+export const SERVER_IMAGE = "ghcr.io/opengrimoire/ganbaru-server:latest";
+/** The port a server listens on unless it is configured otherwise. */
+export const SERVER_PORT = 43823;
 const RELEASE_DOWNLOADS = "https://github.com/opengrimoire/ganbaru/releases/download/app-v";
-const SERVICE = "ganbaru-server";
+/** The name of the server's container, service, and system user. */
+export const SERVER_SERVICE = "ganbaru-server";
 
 /** Whether `version` is safe to place in a shell command and a download address. */
 function plainVersion(version: string | null): string {
   const trimmed = version?.trim() ?? "";
   return /^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(trimmed) ? trimmed : SERVER_VERSION_PLACEHOLDER;
+}
+
+/** The commands that download and check a release binary and put it in place. */
+export function serverBinaryCommands(
+  target: Pick<ServerUpdateTarget, "version" | "architecture">,
+): { download: string; install: string } {
+  const version = plainVersion(target.version);
+  const file = `ganbaru-server_${version}_linux_${target.architecture}`;
+  return {
+    download: `base=${RELEASE_DOWNLOADS}${version} && curl -LO "$base/${file}" -LO "$base/SHA256SUMS" && sha256sum --check --ignore-missing SHA256SUMS`,
+    install: `sudo install -m 755 ${file} /usr/local/bin/ganbaru-server`,
+  };
+}
+
+/** The command that starts the server as a Docker container with its data folder. */
+export function serverDockerRunCommand(role: ServerRole): string {
+  return `sudo docker run -d --name ${SERVER_SERVICE} --restart unless-stopped -p ${SERVER_PORT}:${SERVER_PORT} -v /srv/ganbaru-server:/data ${SERVER_IMAGE} ${role}`;
 }
 
 /**
@@ -77,24 +98,17 @@ export function serverUpdateSteps(kind: ServerInstallKind, target: ServerUpdateT
       ];
     case "docker":
       return [
-        { id: "dockerPull", command: `sudo docker pull ${IMAGE}` },
-        { id: "dockerRemove", command: `sudo docker stop ${SERVICE} && sudo docker rm ${SERVICE}` },
-        {
-          id: "dockerRun",
-          command: `sudo docker run -d --name ${SERVICE} --restart unless-stopped -p 43823:43823 -v /srv/ganbaru-server:/data ${IMAGE} ${target.role}`,
-        },
+        { id: "dockerPull", command: `sudo docker pull ${SERVER_IMAGE}` },
+        { id: "dockerRemove", command: `sudo docker stop ${SERVER_SERVICE} && sudo docker rm ${SERVER_SERVICE}` },
+        { id: "dockerRun", command: serverDockerRunCommand(target.role) },
         { id: "checkVersion", command: null },
       ];
     case "binary": {
-      const version = plainVersion(target.version);
-      const file = `ganbaru-server_${version}_linux_${target.architecture}`;
+      const binary = serverBinaryCommands(target);
       return [
-        {
-          id: "binaryDownload",
-          command: `base=${RELEASE_DOWNLOADS}${version} && curl -LO "$base/${file}" -LO "$base/SHA256SUMS" && sha256sum --check --ignore-missing SHA256SUMS`,
-        },
-        { id: "binaryInstall", command: `sudo install -m 755 ${file} /usr/local/bin/ganbaru-server` },
-        { id: "binaryRestart", command: `sudo systemctl restart ${SERVICE}` },
+        { id: "binaryDownload", command: binary.download },
+        { id: "binaryInstall", command: binary.install },
+        { id: "binaryRestart", command: `sudo systemctl restart ${SERVER_SERVICE}` },
         { id: "checkVersion", command: null },
       ];
     }

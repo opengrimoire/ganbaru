@@ -4,9 +4,7 @@
 </script>
 
 <script lang="ts">
-  import ExternalLink from "@lucide/svelte/icons/external-link";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick, untrack, type Snippet } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
   import { addSyncServer, SyncServerError } from "$lib/api/sync";
@@ -16,10 +14,10 @@
     recoverVaultThroughServer,
     releaseStarterVault,
   } from "$lib/api/sync-devices";
-  import CommandBox from "$lib/components/ui/CommandBox.svelte";
+  import ServerSetupButton from "$lib/components/sync/ServerSetupButton.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { SERVER_GUIDE_URL, syncServerErrorLabel } from "$lib/sync/server";
+  import { syncServerErrorLabel } from "$lib/sync/server";
   import { cn } from "$lib/utils";
   import { isServerWithoutVault, serverConnectError } from "$lib/vault/server-connect";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
@@ -84,7 +82,6 @@
   } = $props();
 
   /** The command an anchor server operator runs to print a setup code. */
-  const SERVER_SETUP_COMMAND = "ganbaru-server anchor setup";
 
   const { t } = getLocalization();
   const mobile = untrack(() => platform === "android");
@@ -135,14 +132,6 @@
     if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement)) return;
     event.preventDefault();
     submit();
-  }
-
-  async function openServerGuide(): Promise<void> {
-    try {
-      await openUrl(SERVER_GUIDE_URL);
-    } catch (cause: unknown) {
-      console.warn("server setup guide could not be opened", cause);
-    }
   }
 
   /**
@@ -379,22 +368,15 @@
       <div class="mx-auto w-full max-w-md min-w-0">
         <ol class="flex flex-col">
           <NumberedStep number={1} total={3}>
-            <p class="min-w-0 flex-1 pt-0.5 pb-4 text-sm leading-5 text-foreground">
-              {t("syncDevices.serverConnect.installPrefix")}
-              <button
-                type="button"
-                class="inline-flex items-baseline gap-0.5 text-primary underline underline-offset-2 hover:text-primary/80"
-                onclick={() => void openServerGuide()}
-              >
-                {t("syncDevices.serverConnect.installLink")}<ExternalLink size={12} class="self-center" aria-hidden="true" />
-              </button>
-              {t("syncDevices.serverConnect.installSuffix")}
-            </p>
+            <div class="min-w-0 flex-1 pt-0.5 pb-4">
+              <p class="text-sm leading-5 text-foreground">{t("sync.server.steps.setUp")}</p>
+              <ServerSetupButton label={t("sync.server.steps.showSteps")} roles={["anchor"]} disabled={serverBusy} class="mt-2 pointer-coarse:min-h-11" />
+            </div>
           </NumberedStep>
           <NumberedStep number={2} total={3}>
             <div class="min-w-0 flex-1 pt-0.5 pb-4">
-              <p class="text-sm leading-5 text-foreground">{t("syncDevices.serverConnect.run")}</p>
-              <CommandBox class="mt-2" command={SERVER_SETUP_COMMAND} />
+              <p class="text-sm leading-5 text-foreground">{t("sync.server.steps.getCode")}</p>
+              <ServerSetupButton label={t("sync.server.steps.showCommand")} roles={["anchor"]} mode="code" disabled={serverBusy} class="mt-2 pointer-coarse:min-h-11" />
             </div>
           </NumberedStep>
           <NumberedStep number={3} total={3} beside={mobile ? "text" : "field"}>

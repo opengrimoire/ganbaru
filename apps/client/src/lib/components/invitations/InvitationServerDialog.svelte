@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
   import ContactsDialog from "$lib/components/contacts/ContactsDialog.svelte";
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
@@ -8,7 +7,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
-  import { MAILBOX_GUIDE_URL } from "$lib/sync/server";
+  import ServerSetupButton from "$lib/components/sync/ServerSetupButton.svelte";
   import { mailboxErrorMessage, mailboxRetryFor, mailboxSetupBusy, type MailboxSetupState } from "./mailbox-setup";
 
   /**
@@ -31,14 +30,6 @@
   const failure = $derived(setup.phase === "createFailed" ? setup : null);
   const formShown = $derived(settling || setup.phase === "none" || setup.phase === "createFailed");
   const canSubmit = $derived(!busy && code.trim().length > 0);
-
-  async function openGuide(): Promise<void> {
-    try {
-      await openUrl(MAILBOX_GUIDE_URL);
-    } catch (cause: unknown) {
-      console.warn("the invitation server guide could not be opened", cause);
-    }
-  }
 
   function submit(event?: SubmitEvent): void {
     event?.preventDefault();
@@ -93,11 +84,11 @@
       </button>
     {/if}
     <form class="flex min-w-0 flex-col gap-1.5" onsubmit={submit} aria-busy={busy}>
-      <div class="flex items-baseline justify-between gap-3">
+      <div class="flex items-center justify-between gap-3">
         <label class="text-panel-detail text-muted-foreground" for={fieldId}>
           {vaultRelay === null ? t("contacts.server.codeLabel") : t("contacts.server.otherCodeLabel")}
         </label>
-        <button type="button" class="row-text-action" onclick={() => void openGuide()}>{t("contacts.server.guide")}</button>
+        <ServerSetupButton label={t("contacts.server.guide")} roles={["relay"]} />
       </div>
       <MaskedCodeInput
         id={fieldId}

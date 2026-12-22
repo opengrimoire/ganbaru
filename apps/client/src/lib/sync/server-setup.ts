@@ -1,0 +1,190 @@
+/**
+ * The steps that set up a self-hosted Ganbaru server and print the code that adds it to a vault. The commands follow
+ * `docs/platforms/server/README.md`, which stays their source of truth; a test checks every command against it.
+ */
+
+import {
+  SERVER_IMAGE,
+  SERVER_PORT,
+  SERVER_SERVICE,
+  serverBinaryCommands,
+  serverDockerRunCommand,
+  type ServerInstallKind,
+  type ServerRole,
+  type ServerUpdateTarget,
+} from "./server-update";
+
+/** What one step asks for, which names its localized sentence. */
+export type ServerSetupStepId =
+  | "podmanFiles"
+  | "podmanStart"
+  | "dockerFolder"
+  | "dockerRun"
+  | "binaryDownload"
+  | "binaryInstall"
+  | "binaryService"
+  | "binaryStart"
+  | "openPort"
+  | "setupCode";
+
+/** One step of a server setup, with the command to run. */
+export interface ServerSetupStep {
+  id: ServerSetupStepId;
+  command: string;
+}
+
+/** What the commands need to know about the server. */
+export interface ServerSetupTarget extends ServerUpdateTarget {
+  /** The address devices reach the server at, as the user typed it. */
+  address: string;
+}
+
+/** The placeholder the server guide writes in place of the server's address. */
+export const SERVER_ADDRESS_PLACEHOLDER = "<address>";
+
+const HOST_WITH_OPTIONAL_PORT = /^(?:[0-9A-Za-z](?:[0-9A-Za-z.-]*[0-9A-Za-z])?|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?$/;
+const BARE_IPV6 = /^[0-9A-Fa-f.]*:[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*$/;
+
+/**
+ * The endpoint a setup code names for `address`, with the default port unless it has one. An address that could change
+ * the command keeps the guide's placeholder.
+ */
+export function serverSetupEndpoint(address: string): string {
+  const trimmed = address.trim();
+  if (BARE_IPV6.test(trimmed)) return `[${trimmed}]:${SERVER_PORT}`;
+  const match = HOST_WITH_OPTIONAL_PORT.exec(trimmed);
+  if (!match) return `${SERVER_ADDRESS_PLACEHOLDER}:${SERVER_PORT}`;
+  return match[1] ? trimmed : `${trimmed}:${SERVER_PORT}`;
+}
+
+/** The command that writes `lines` to a file through a quoted heredoc, so the shell expands nothing in them. */
+function writeFile(command: string, lines: readonly string[]): string {
+  return [`${command} <<'EOF'`, ...lines, "EOF"].join("\n");
+}
+
+/**
+ * Joins commands so each runs only after the one before it worked. The shell reads all of them before it runs the
+ * first, so a password prompt never takes a pasted line.
+ */
+function inOrder(...commands: readonly string[]): string {
+  return commands.join(" &&\n");
+}
+
+function podmanUnit(role: ServerRole): string[] {
+  return [
+    "[Container]",
+    `ContainerName=${SERVER_SERVICE}`,
+    `Image=${SERVER_IMAGE}`,
+    `Exec=${role}`,
+    `PublishPort=${SERVER_PORT}:${SERVER_PORT}`,
+    "Volume=%h/ganbaru-server:/data:Z",
+    "UserNS=keep-id:uid=65532,gid=65532",
+    "AutoUpdate=registry",
+    "",
+    "[Service]",
+    "Restart=always",
+    "",
+    "[Install]",
+    "WantedBy=default.target",
+  ];
+}
+
+function systemdUnit(role: ServerRole): string[] {
+  return [
+    "[Unit]",
+    "Description=Ganbaru server",
+    "After=network-online.target",
+    "Wants=network-online.target",
+    "",
+    "[Service]",
+    `User=${SERVER_SERVICE}`,
+    "StateDirectory=ganbaru-server",
+    "StateDirectoryMode=0700",
+    "Environment=GANBARU_SERVER_DATA_DIR=/var/lib/ganbaru-server",
+    `ExecStart=/usr/local/bin/ganbaru-server ${role}`,
+    "Restart=on-failure",
+    "NoNewPrivileges=true",
+    "PrivateTmp=true",
+    "ProtectHome=true",
+    "ProtectSystem=strict",
+    "",
+    "[Install]",
+    "WantedBy=multi-user.target",
+  ];
+}
+
+/** How each kind of install runs the server program to print a setup code. */
+const SETUP_RUNNERS: Record<ServerInstallKind, string> = {
+  podman: `podman exec ${SERVER_SERVICE} /usr/local/bin/ganbaru-server`,
+  docker: `sudo docker exec ${SERVER_SERVICE} /usr/local/bin/ganbaru-server`,
+  binary: `sudo -u ${SERVER_SERVICE} GANBARU_SERVER_DATA_DIR=/var/lib/ganbaru-server ganbaru-server`,
+};
+
+/** The step that prints a setup code on a server installed as `kind`. */
+export function serverSetupCodeStep(
+  kind: ServerInstallKind,
+  target: Pick<ServerSetupTarget, "role" | "address">,
+): ServerSetupStep {
+  return {
+    id: "setupCode",
+    command: `${SETUP_RUNNERS[kind]} ${target.role} setup --endpoint ${serverSetupEndpoint(target.address)}`,
+  };
+}
+
+/**
+ * Lists the steps that set up a server as `kind`, ending with its setup code. Docker opens its published port by
+ * itself, so only the other kinds have a firewall step.
+ */
+export function serverSetupSteps(kind: ServerInstallKind, target: ServerSetupTarget): ServerSetupStep[] {
+  const openPort: ServerSetupStep = { id: "openPort", command: `sudo ufw allow ${SERVER_PORT}/tcp` };
+  const setupCode = serverSetupCodeStep(kind, target);
+  switch (kind) {
+    case "podman":
+      return [
+        {
+          id: "podmanFiles",
+          command: inOrder(
+            "mkdir -p -m 700 ~/ganbaru-server ~/.config/containers/systemd",
+            writeFile("cat > ~/.config/containers/systemd/ganbaru-server.container", podmanUnit(target.role)),
+          ),
+        },
+        {
+          id: "podmanStart",
+          command: inOrder(
+            "systemctl --user daemon-reload",
+            `systemctl --user start ${SERVER_SERVICE}`,
+            'sudo loginctl enable-linger "$USER"',
+            "systemctl --user enable --now podman-auto-update.timer",
+          ),
+        },
+        openPort,
+        setupCode,
+      ];
+    case "docker":
+      return [
+        { id: "dockerFolder", command: "sudo install -d -o 65532 -g 65532 -m 700 /srv/ganbaru-server" },
+        { id: "dockerRun", command: serverDockerRunCommand(target.role) },
+        setupCode,
+      ];
+    case "binary": {
+      const binary = serverBinaryCommands(target);
+      return [
+        { id: "binaryDownload", command: binary.download },
+        {
+          id: "binaryInstall",
+          command: inOrder(
+            binary.install,
+            `sudo useradd --system --home-dir /var/lib/ganbaru-server --shell /usr/sbin/nologin ${SERVER_SERVICE}`,
+          ),
+        },
+        {
+          id: "binaryService",
+          command: writeFile("sudo tee /etc/systemd/system/ganbaru-server.service >/dev/null", systemdUnit(target.role)),
+        },
+        { id: "binaryStart", command: inOrder("sudo systemctl daemon-reload", `sudo systemctl enable --now ${SERVER_SERVICE}`) },
+        openPort,
+        setupCode,
+      ];
+    }
+  }
+}

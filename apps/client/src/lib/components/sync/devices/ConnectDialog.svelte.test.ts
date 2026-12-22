@@ -3,6 +3,7 @@
 import { createRawSnippet, flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VaultBootstrapOutcome } from "$lib/api/sync-devices";
+import type { SyncServerAddStep } from "$lib/api/sync";
 import ConnectDialog from "./ConnectDialog.svelte";
 
 const joinVaultThroughServer = vi.hoisted(() => vi.fn<(code: string) => Promise<VaultBootstrapOutcome>>());
@@ -10,6 +11,9 @@ const recoverVaultThroughServer = vi.hoisted(() => vi.fn<(code: string, kit: str
 vi.mock("$lib/api/sync-devices", () => ({ joinVaultThroughServer, recoverVaultThroughServer }));
 const writeTextToClipboard = vi.hoisted(() => vi.fn<(text: string) => Promise<void>>());
 vi.mock("$lib/utils/clipboard", () => ({ writeTextToClipboard }));
+
+const addSyncServer = vi.hoisted(() => vi.fn<(code: string, takeAnchor: boolean) => Promise<SyncServerAddStep>>());
+vi.mock("$lib/api/sync", async (importOriginal) => ({ ...(await importOriginal<typeof import("$lib/api/sync")>()), addSyncServer }));
 
 const CODE = "ganbaru-anchor:abc";
 const KIT = "AAAA-BBBB-CCCC";
@@ -20,6 +24,13 @@ function finishedAnimation(): Animation {
   const animation = { onfinish: null, cancel: () => undefined, currentTime: 0, playState: "finished", effect: null } as unknown as Animation;
   queueMicrotask(() => animation.onfinish?.(new Event("finish") as AnimationPlaybackEvent));
   return animation;
+}
+
+/** The button in `root` whose visible text is `name`. */
+function buttonNamed(root: ParentNode, name: string): HTMLButtonElement {
+  const button = Array.from(root.querySelectorAll("button")).find((candidate) => candidate.textContent?.trim() === name);
+  if (!button) throw new Error(`missing button ${name}`);
+  return button;
 }
 
 beforeAll(() => {
@@ -121,28 +132,23 @@ describe("ConnectDialog", () => {
     expect(field("pairing-code")).toBeTruthy();
   });
 
-  it("copies the server setup command and confirms it on the button", async () => {
+  it("opens the server's setup steps above the join steps and copies a command from them", async () => {
     writeTextToClipboard.mockResolvedValue(undefined);
     await chooseServer();
-    const copy = target.querySelector<HTMLButtonElement>("[data-copy-command]");
-    if (!copy) throw new Error("missing copy button");
+    buttonNamed(target, "Show command").click();
+    const copy = await vi.waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>("[data-copy-command]");
+      if (!button) throw new Error("missing copy button");
+      return button;
+    });
+    expect(target.contains(copy)).toBe(false);
     const idleLabel = copy.getAttribute("aria-label");
     copy.click();
     await vi.waitFor(() => expect(copy.getAttribute("aria-label")).not.toBe(idleLabel));
-    expect(writeTextToClipboard).toHaveBeenCalledWith("ganbaru-server anchor setup");
-  });
-
-  it("keeps the copy label when the clipboard refuses", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    writeTextToClipboard.mockRejectedValue(new Error("denied"));
-    await chooseServer();
-    const copy = target.querySelector<HTMLButtonElement>("[data-copy-command]");
-    if (!copy) throw new Error("missing copy button");
-    const idleLabel = copy.getAttribute("aria-label");
-    copy.click();
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
-    flushSync();
-    expect(copy.getAttribute("aria-label")).toBe(idleLabel);
+    expect(writeTextToClipboard).toHaveBeenCalledWith(expect.stringMatching(/ anchor setup --endpoint <address>:43823$/));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector("[data-copy-command]")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("shows a pasted setup code by its ends and joins with the whole code", async () => {
@@ -249,7 +255,7 @@ describe("ConnectDialog adding a device", () => {
       $effect(() => element.setAttribute("data-invite", device()));
     },
   }));
-  const serverPanel = createRawSnippet(() => ({ render: () => `<p data-server-panel>server</p>` }));
+  const addServer = { onStarted: vi.fn(), onEnded: vi.fn(() => Promise.resolve()), onAdded: vi.fn() };
 
   function open(joinable: boolean): void {
     target = document.createElement("div");
@@ -259,7 +265,7 @@ describe("ConnectDialog adding a device", () => {
       props: {
         sources: ["phone", "computer", "server"],
         invite,
-        serverPanel,
+        addServer,
         joinable,
         busy: false,
         enrollmentCode: null,
@@ -274,17 +280,72 @@ describe("ConnectDialog adding a device", () => {
   }
 
   function joinLink(): HTMLButtonElement | null {
-    return Array.from(target.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("?")) ?? null;
+    return Array.from(target.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim().startsWith("Already")) ?? null;
   }
 
   beforeEach(() => {
     onClose.mockReset();
+    addSyncServer.mockReset();
+    addServer.onStarted.mockClear();
+    addServer.onEnded.mockClear();
+    addServer.onAdded.mockClear();
   });
 
   afterEach(async () => {
     if (component) await unmount(component);
     target.remove();
     component = null;
+  });
+
+  /** Opens the server tab and enters `code` in its last step. */
+  function enterServerCode(code: string): HTMLInputElement {
+    open(false);
+    target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
+    flushSync();
+    const input = target.querySelector<HTMLInputElement>("#sync-server-code");
+    if (!input) throw new Error("missing server code field");
+    input.value = code;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    return input;
+  }
+
+  it("shows the server steps whole at once and adds the entered relay", async () => {
+    addSyncServer.mockResolvedValue("proposed");
+    enterServerCode("ganbaru-relay:abc");
+    expect(target.querySelectorAll("ol > li")).toHaveLength(3);
+    expect(target.querySelector("[role=checkbox], input[type=checkbox]")).toBeNull();
+    buttonNamed(target, "Add server").click();
+    await vi.waitFor(() => expect(addServer.onAdded).toHaveBeenCalledOnce());
+    expect(addSyncServer).toHaveBeenCalledWith("ganbaru-relay:abc", false);
+    expect(addServer.onStarted).toHaveBeenCalledOnce();
+    expect(addServer.onEnded).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the code in place while the anchor has not confirmed the server", async () => {
+    addSyncServer.mockResolvedValue("waitingForAnchor");
+    const input = enterServerCode(CODE);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(target.querySelector("[role=status]")?.textContent).toContain("same code"));
+    flushSync();
+    expect(addSyncServer).toHaveBeenCalledWith(CODE, true);
+    expect(input.value).toBe(CODE);
+    expect(addServer.onAdded).not.toHaveBeenCalled();
+    expect(buttonNamed(target, "Add server").disabled).toBe(false);
+  });
+
+  it("stays open while a server is added and reports a failure under the code", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail: (cause: Error) => void = () => undefined;
+    addSyncServer.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    enterServerCode(CODE);
+    buttonNamed(target, "Add server").click();
+    flushSync();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onClose).not.toHaveBeenCalled();
+    fail(new Error("offline"));
+    await vi.waitFor(() => expect(target.querySelector("#sync-server-outcome")?.textContent).toContain("could not be changed"));
+    expect(addServer.onAdded).not.toHaveBeenCalled();
   });
 
   it("shows how each kind of device joins this vault, starting with a phone", () => {
@@ -295,7 +356,7 @@ describe("ConnectDialog adding a device", () => {
     expect(target.querySelector("[data-invite]")?.getAttribute("data-invite")).toBe("computer");
     target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
     flushSync();
-    expect(target.querySelector("[data-server-panel]")).not.toBeNull();
+    expect(target.querySelector("#sync-server-code")).not.toBeNull();
     expect(target.querySelector("#pairing-code")).toBeNull();
     expect(joinLink()).toBeNull();
   });

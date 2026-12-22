@@ -227,13 +227,15 @@
       || networkAccess?.state === "granted"
       || networkAccess?.state === "notRequired",
   );
+  /** Whether the Connect dialog has started adding a server, which keeps its tab until the dialog closes. */
+  let serverAddOpen = $state(false);
   /**
    * The tabs of the Connect dialog: a phone or another computer when this computer can invite one, and a server
    * while the vault has none and this computer may add one.
    */
   const addSources = $derived<ConnectDialogSource[]>([
     ...(status?.canInvite ? (["phone", "computer"] as const) : status?.enrolled === false ? (["computer"] as const) : []),
-    ...(server === null && (!syncing || canManageServer) ? (["server"] as const) : []),
+    ...((server === null && (!syncing || canManageServer)) || serverAddOpen ? (["server"] as const) : []),
   ]);
   const sync = getSync();
   const authorityState = getSyncAuthorityState();
@@ -569,6 +571,10 @@
     invitation = null;
     approvalError = null;
     codeError = null;
+    if (serverAddOpen) {
+      serverAddOpen = false;
+      void loadServer();
+    }
   }
 
   /** Shows the sync state a finished server add left, read before the held view is released. */
@@ -641,6 +647,7 @@
   function serverChanged(message: string): void {
     notice = message;
     addDialog = null;
+    serverAddOpen = false;
     void loadServer();
   }
 
@@ -1133,10 +1140,6 @@
   {#if status}{@render invitePanel(status, device)}{/if}
 {/snippet}
 
-{#snippet addServer()}
-  {@render serverControls("inline")}
-{/snippet}
-
 <section class={presentation === "control" ? "" : "flex flex-col gap-4"}>
   {#snippet connectSourceTabs()}
     <ConnectSourceTabs
@@ -1513,7 +1516,11 @@
       sources={addSources}
       initialSource={addDialog.source}
       invite={status.canInvite ? addInvite : undefined}
-      serverPanel={addSources.includes("server") ? addServer : undefined}
+      addServer={{
+        onStarted: () => { holdUnsynced = !syncing; serverAddOpen = true; },
+        onEnded: releaseSyncView,
+        onAdded: serverChanged,
+      }}
       joinable={!status.enrolled}
       busy={busy === "pair"}
       {enrollmentCode}

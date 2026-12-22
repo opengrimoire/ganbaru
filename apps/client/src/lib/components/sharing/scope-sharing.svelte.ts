@@ -5,6 +5,7 @@ import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
 import { addedFullName, ownRowName } from "$lib/contacts/names";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { getContacts } from "$lib/stores/contacts.svelte";
+import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
 import { getInvitations } from "$lib/stores/invitations.svelte";
 import { getPreferences } from "$lib/stores/preferences.svelte";
 import { getScopeCodes } from "$lib/stores/scope-codes.svelte";
@@ -14,7 +15,6 @@ import { buildAccessView, clampEndsAt, groupAccessRows, inviteLevelFor, memberCh
 import { requestedChangeOf } from "./requested-changes";
 import { NO_ROW_EDITOR, reconcileRowEditor, type RowAction, type RowEditorState } from "./row-editor";
 import { codeRowKey, sameScope } from "./scope-codes";
-import { askForInvitationSetup } from "./invitation-setup";
 import { requestPlace, samePlace, type ChildMembership, type RequestPlace, type ShareRequest } from "./sharing-flow";
 
 /** A failed change shown where it was asked for. */
@@ -172,11 +172,11 @@ export function createScopeSharing(options: ScopeSharingOptions) {
     return isPrivate ? sharing.membership : null;
   }
 
-  /** Runs `start` when invitations can be sent, or asks for their setup first, so nothing is shared without it. */
+  /** Runs `start` when invitations can be sent, or opens the server setup first, so nothing is shared without it. */
   function startInvite(start: () => void): void {
     if (access === null || !canStartInvite) return;
     if (access.invitationsReady) start();
-    else void askForInvitationSetup(t, openInvitations);
+    else getInvitationServer().openDialog();
   }
 
   function clamped(endsAt: string | null): string | null {
@@ -269,9 +269,10 @@ export function createScopeSharing(options: ScopeSharingOptions) {
     void scopeCodes.revoke(code.id);
   }
 
-  function openInvitations(): void {
+  /** Opens Contacts, where a code someone used is approved or declined. */
+  function openContacts(): void {
     options.onClose();
-    launcher.open("contacts", { contactsTab: "invitations" });
+    launcher.open("contacts");
   }
 
   /**
@@ -281,12 +282,6 @@ export function createScopeSharing(options: ScopeSharingOptions) {
    */
   function deliverySettled(authoritySettled: boolean): boolean {
     return !view?.sharedWithOthers || access?.delivery === undefined || !access.isOwner || authoritySettled;
-  }
-
-  /** Sends the person to Sent invitations, where a code someone used is approved or declined. */
-  function reviewSent(): void {
-    invitations.showDirection("sent");
-    openInvitations();
   }
 
   return {
@@ -321,7 +316,7 @@ export function createScopeSharing(options: ScopeSharingOptions) {
     get changesWait() { return view !== null && memberChangesWait(view); },
     /** Bumped each time a change that waits for the anchor is asked for, so the line that says so flashes. */
     get changesFlash() { return changesFlash; },
-    /** Whether the last failure needs the invitations mailbox to be set up first. */
+    /** Whether the last failure needs the invitation server to be set up first. */
     get needsMailbox() { return failure?.error.code === "no_mailbox"; },
     errorText,
     isPending,
@@ -335,9 +330,8 @@ export function createScopeSharing(options: ScopeSharingOptions) {
     rowAction,
     stopSharing,
     revokeCode,
-    openInvitations,
+    openContacts,
     deliverySettled,
-    reviewSent,
   };
 }
 

@@ -31,8 +31,8 @@ The list opens in these ways:
 
 | Kind | Opens |
 | --- | --- |
-| Invitations received | Settings > Contacts > Invitations |
-| People waiting for approval to join, and offers to take over a shared space (desktop) | Settings > Contacts > Invitations |
+| Invitations received | Settings > Contacts |
+| People waiting for approval to join, and offers to take over a shared space (desktop) | Settings > Contacts |
 | Contact requests received | Settings > Contacts |
 | Chat mentions and direct messages from other people | The message |
 | Agent work that needs an answer or a review | The reply thread; a summary of several opens this list |

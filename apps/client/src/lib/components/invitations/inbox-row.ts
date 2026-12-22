@@ -1,3 +1,5 @@
+import { formatRelativeDays } from "$lib/i18n/formatters";
+import type { Translate } from "$lib/i18n/translator.svelte";
 import type { SyncStatusView } from "$lib/api/sync";
 import type { InboxAction } from "./inbox-flow";
 import type { InvitationProgress } from "./inbox-model";
@@ -52,14 +54,9 @@ export function calendarDaysUntil(expiresMs: number, nowMs: number): number {
   return Math.round((startOfDay(expiresMs) - startOfDay(nowMs)) / DAY_MS);
 }
 
-/**
- * How many Sent items wait on the person: codes redeemed and not yet answered, and approvals whose invitation was not
- * issued, which need Send again. An issued invitation that did not arrive yet waits on nobody, since it is resent on
- * its own.
- *
- * @param approvals The pending approvals.
- * @returns The number of approvals that need an answer.
- */
-export function sentAttentionCount(approvals: readonly { state: string; invitation?: unknown }[]): number {
-  return approvals.filter((approval) => approval.state === "redeemed" || approval.invitation === undefined).length;
+/** When an open offer ends, in calendar days, or null when it does not. */
+export function expiryText(t: Translate, expiresAt: string | null, nowMs: number): string | null {
+  if (expiresAt === null) return null;
+  const days = calendarDaysUntil(Date.parse(expiresAt), nowMs);
+  return days <= 0 ? t("collaboration.inbox.row.expiresToday") : t("collaboration.inbox.row.expiresIn", formatRelativeDays(t, days));
 }

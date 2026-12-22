@@ -32,7 +32,7 @@ vi.mock("$lib/api/collaboration", async (importOriginal) => ({
   loadScopeAccess,
 }));
 vi.mock("$lib/stores/invitations.svelte", () => ({
-  getInvitations: () => ({ data: null, start: () => undefined, showDirection: () => undefined }),
+  getInvitations: () => ({ data: null, start: () => undefined }),
 }));
 vi.mock("$lib/stores/scope-codes.svelte", () => ({
   getScopeCodes: () => ({ state: { phase: "closed" }, codes: [], open: () => undefined, close: () => undefined, refresh: () => undefined }),

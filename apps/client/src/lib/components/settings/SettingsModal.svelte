@@ -35,7 +35,6 @@
     DistractionsLimitEditorTarget,
     DistractionsSettingsTab,
     NotesTransferOperation,
-    ContactsSettingsTab,
     ChatProviderSetupTarget,
     SectionId,
     SettingsDetailKind,
@@ -55,13 +54,11 @@
     onClose,
     initialSection,
     initialDistractionsTab,
-    initialContactsTab,
     presentation,
   }: {
     onClose: () => void;
     initialSection?: SectionId;
     initialDistractionsTab?: DistractionsSettingsTab;
-    initialContactsTab?: ContactsSettingsTab;
     presentation?: "dialog" | "mobile";
   } = $props();
 
@@ -450,7 +447,6 @@
             <SettingsSectionRenderer
               {activeSection}
               {initialDistractionsTab}
-              {initialContactsTab}
               onOpenDistractionsLimitEditor={openDistractionsLimitEditor}
               onOpenNotesTransferPanel={openNotesTransferPanel}
               onOpenChatProviderSetup={openChatProviderSetup}
@@ -706,7 +702,6 @@
           <SettingsSectionRenderer
             {activeSection}
             {initialDistractionsTab}
-            {initialContactsTab}
             onOpenDistractionsLimitEditor={openDistractionsLimitEditor}
             onOpenNotesTransferPanel={openNotesTransferPanel}
             onOpenChatProviderSetup={openChatProviderSetup}

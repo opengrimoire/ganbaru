@@ -1,42 +1,48 @@
 <script lang="ts">
   import ScanLine from "@lucide/svelte/icons/scan-line";
   import X from "@lucide/svelte/icons/x";
+  import { onMount } from "svelte";
+  import { isRetryableCollaborationError } from "$lib/api/collaboration";
   import { decodeContactCardQr, normalizeContactsError, parseContactCard, type ContactsErrorCode, type ParsedContactCard } from "$lib/api/contacts";
+  import { isCodeTextTooLong, isInvitationCodeText } from "$lib/components/invitations/code-flows";
   import MobilePairingScanner from "$lib/components/sync/devices/MobilePairingScanner.svelte";
+  import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { describeContactSendError } from "$lib/contacts/presentation";
   import { trustKindForDuration } from "$lib/contacts/trust";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getContacts } from "$lib/stores/contacts.svelte";
+  import { getInvitationCodes } from "$lib/stores/invitation-codes.svelte";
+  import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
-  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
-  import { cn } from "$lib/utils";
   import ContactsDialog from "./ContactsDialog.svelte";
+  import OwnContactCode from "./OwnContactCode.svelte";
   import PersonAvatar from "./PersonAvatar.svelte";
   import PersonNameLines from "./PersonNameLines.svelte";
 
   /**
-   * Adds a contact from a pasted code or a scanned card. The card is parsed natively as soon as it is typed so the
-   * other person's name and verification code appear before the request leaves, and the request carries the trust
-   * defaults from Settings so acceptance on the other side needs nothing more from here.
+   * Connects two people: it shows this person's code to hand over, and takes the code they were handed. The field takes
+   * a contact code or an invitation code, so nobody has to tell them apart. A contact code is parsed natively as soon as
+   * it is typed, so the other person's name and verification code appear before the request leaves, and the request
+   * carries the trust defaults from Settings. An invitation code is redeemed, and the dialog then shows the verification
+   * code both people compare while the inviter approves.
    */
   let {
     layer = "first",
     onClose,
-    onSent,
   }: {
     layer?: "first" | "second";
     onClose: () => void;
-    /** Runs after a request left this device, before the dialog closes. */
-    onSent?: () => void;
   } = $props();
 
   const PARSE_DEBOUNCE_MS = 250;
   const { t } = getLocalization();
   const contacts = getContacts();
   const preferences = getPreferences();
-  const launcher = getSettingsLauncher();
+  const codes = getInvitationCodes();
+  /** Redeeming an invitation code needs a computer. */
+  const canRedeem = __GANBARU_BUILD_PLATFORM__ !== "android";
   const canScan = BUILD_PLATFORM_PROFILE.shell === "mobile";
   let codeInput = $state<HTMLTextAreaElement | null>(null);
   /** What reading a code found, kept with the code so it never describes a code typed since. */
@@ -55,6 +61,12 @@
   let parseSequence = 0;
 
   const trimmedCode = $derived(code.trim());
+  const invitationCode = $derived(isInvitationCodeText(code));
+  const redeem = $derived(codes.redeem);
+  const redeemed = $derived(redeem.phase === "redeemed" ? redeem.result : null);
+  const redeeming = $derived(redeem.phase === "redeeming");
+  const redeemError = $derived(redeem.phase === "entering" && redeem.error !== null && invitationCode ? redeem.error.code : null);
+  const redeemable = $derived(invitationCode && canRedeem && !redeeming && !isCodeTextTooLong(code));
   const currentParse = $derived(parseOutcome?.code === trimmedCode ? parseOutcome : null);
   const parsed = $derived(currentParse?.status === "parsed" ? currentParse.card : null);
   const parseError = $derived(currentParse?.status === "invalid" ? currentParse.error : null);
@@ -78,7 +90,7 @@
   const canSend = $derived(parsed !== null && blocker === null && !sending);
 
   $effect(() => {
-    const text = trimmedCode;
+    const text = invitationCode ? "" : trimmedCode;
     if (parseTimer) clearTimeout(parseTimer);
     parseTimer = null;
     sendFailure = null;
@@ -115,9 +127,18 @@
     }
   }
 
-  function setUpMailbox(): void {
-    onClose();
-    launcher.open("contacts", { contactsTab: "invitations" });
+  /** Redeems the pasted invitation code; the store keeps its failure until the text changes. */
+  function redeemCode(): void {
+    if (!redeemable) return;
+    codes.openRedeem();
+    codes.editRedeem(code);
+    codes.submitRedeem();
+  }
+
+  function confirm(): void {
+    if (redeemed !== null) onClose();
+    else if (invitationCode) redeemCode();
+    else void send();
   }
 
   /** Sends again and keeps the failure on screen meanwhile; resolves false when it failed again. */
@@ -141,7 +162,6 @@
         messageTrust: trustKindForDuration(preferences.contactsMessageTrustDefault),
       });
       sendFailure = null;
-      onSent?.();
       onClose();
     } catch (cause: unknown) {
       sendFailure = { code: sentCode, error: normalizeContactsError(cause).code };
@@ -165,23 +185,36 @@
     scanning = false;
     scanFailed = true;
   }
+
+  onMount(() => {
+    void contacts.loadCard().catch(() => undefined);
+    return () => codes.closeRedeem();
+  });
 </script>
 
 {#snippet mailboxAction()}
-  <button type="button" class="notice-action-text" onclick={setUpMailbox}>{t("collaboration.share.setUpInvitations")}</button>
+  <button type="button" class="notice-action-text" onclick={() => getInvitationServer().openDialog()}>{t("contacts.server.setUp")}</button>
 {/snippet}
 
 <ContactsDialog
-  title={t("contacts.addContact.title")}
-  description={t("contacts.addContact.description")}
+  title={redeemed === null ? t("contacts.addContact.title") : t("collaboration.inbox.redeem.redeemedTitle")}
+  description={redeemed === null ? null : t("collaboration.inbox.redeem.redeemedDescription", redeemed.inviterName ?? t("collaboration.inbox.redeem.unknownInviter"))}
   {layer}
   initialFocus={codeInput}
-  cancelLabel={t("contacts.invite.cancel")}
-  confirmLabel={t("contacts.addContact.confirm")}
-  confirmDisabled={!canSend}
-  onConfirm={() => { void send(); }}
+  cancelLabel={redeemed === null ? t("contacts.invite.cancel") : null}
+  confirmLabel={redeemed !== null ? t("collaboration.inbox.redeem.done") : invitationCode ? t("collaboration.inbox.redeem.submit") : t("contacts.addContact.confirm")}
+  confirmDisabled={redeemed === null && (invitationCode ? !redeemable : !canSend)}
+  onConfirm={confirm}
   {onClose}
 >
+{#if redeemed !== null}
+  <div class="grid gap-1">
+    <span class="contacts-field-label">{t("collaboration.inbox.redeem.verification")}</span>
+    <output class="field py-0 font-mono text-lg tracking-widest select-all">{redeemed.verificationCode}</output>
+    <p class="text-panel-detail text-muted-foreground">{t("collaboration.inbox.redeem.verificationHint")}</p>
+  </div>
+{:else}
+  <OwnContactCode />
   <label class="grid gap-1.5">
     <span class="contacts-field-label">{t("contacts.addContact.codeLabel")}</span>
     <textarea
@@ -193,6 +226,8 @@
       autocomplete="off"
       spellcheck="false"
       rows="3"
+      readonly={redeeming}
+      oninput={() => { if (redeemError !== null) codes.editRedeem(code); }}
     ></textarea>
   </label>
 
@@ -205,8 +240,8 @@
         <span>{t("contacts.addContact.stopScan")}</span>
       </button>
     </div>
-  {:else}
-    <button type="button" class={cn("menu-item", !canScan && "control-unavailable")} aria-disabled={!canScan || undefined} onclick={startScan}>
+  {:else if canScan}
+    <button type="button" class="menu-item" onclick={startScan}>
       <ScanLine size={16} class="text-muted-foreground" />
       <span>{t("contacts.addContact.scan")}</span>
     </button>
@@ -224,7 +259,24 @@
     </div>
   {/if}
 
-  {#if message}
+  {#if invitationCode}
+    {#if !canRedeem}
+      <p class="text-panel-detail text-muted-foreground" aria-live="polite">{t("contacts.addContact.invitationOnComputer")}</p>
+    {:else if redeeming}
+      <Loading layout="inline" delay={0} label={t("collaboration.inbox.redeem.submit")} />
+    {:else if isCodeTextTooLong(code)}
+      <Notice class="text-panel-detail" message={t("collaboration.inbox.redeem.tooLong")} copy={false} />
+    {:else if redeemError !== null}
+      <Notice
+        class="text-panel-detail"
+        message={t(`collaboration.share.error.${redeemError}`)}
+        onRetry={isRetryableCollaborationError(redeemError) ? redeemCode : undefined}
+        retryLabel={t("collaboration.inbox.retry")}
+        actions={redeemError === "no_mailbox" ? mailboxAction : undefined}
+        copy={false}
+      />
+    {/if}
+  {:else if message}
     {#if sendError || parseError || scanFailed}
       <Notice
         class="text-panel-detail"
@@ -237,6 +289,7 @@
       <p class="text-panel-detail text-muted-foreground" aria-live="polite">{message}</p>
     {/if}
   {/if}
+{/if}
 </ContactsDialog>
 
 <style>

@@ -15,6 +15,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
+  import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { addedFullName, ownRowName } from "$lib/contacts/names";
@@ -34,7 +35,6 @@
   import ShareScopeCodes from "./ShareScopeCodes.svelte";
   import { codeRowKey, sameScope } from "./scope-codes";
   import { requestedChangeOf } from "./requested-changes";
-  import { askForInvitationSetup } from "./invitation-setup";
   import { earlierShareKey, requestPlace, samePlace, type ChildMembership, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
 
   /**
@@ -64,6 +64,7 @@
   const sharing = getSharing();
   const invitations = getInvitations();
   const launcher = getSettingsLauncher();
+  const invitationServer = getInvitationServer();
   const scopeCodes = getScopeCodes();
   /** Sharing changes and invite codes need a computer; a phone only reads who has access. */
   const desktopActions = __GANBARU_BUILD_PLATFORM__ !== "android";
@@ -110,7 +111,7 @@
       .map((offer) => offer.candidateKey),
   ));
   const parentTitle = $derived(target.parent?.title ?? view?.parentTitle ?? null);
-  const dismissEnabled = $derived(activeConfirmation() === null);
+  const dismissEnabled = $derived(activeConfirmation() === null && !invitationServer.dialogOpen);
 
   $effect(() => {
     const scope: ScopeRef = { kind, rootKey };
@@ -203,7 +204,7 @@
   }
 
   function setUpInvitations(): void {
-    void askForInvitationSetup(t, openInvitations);
+    invitationServer.openDialog();
   }
 
   function adoptEarlier(share: ScopeRef): void {
@@ -288,18 +289,7 @@
 
   function openContacts(): void {
     onClose();
-    launcher.open("contacts", { contactsTab: "contacts" });
-  }
-
-  function openInvitations(): void {
-    onClose();
-    launcher.open("contacts", { contactsTab: "invitations" });
-  }
-
-  /** Sends the person to Sent invitations, where a code someone used is approved or declined. */
-  function reviewSent(): void {
-    invitations.showDirection("sent");
-    openInvitations();
+    launcher.open("contacts");
   }
 
   /** Closes an open submenu, then a row's menu, before Escape reaches the dialog. */
@@ -346,7 +336,7 @@
     <Notice message={entry.message} onRetry={entry.onRetry} retryLabel={t("collaboration.share.retry")} onDismiss={entry.onDismiss} copy={false}>
       {#snippet actions()}
         {#if failure?.error.code === "no_mailbox"}
-          <button type="button" class="notice-action-text" onclick={openInvitations}>{t("collaboration.share.setUpInvitations")}</button>
+          <button type="button" class="notice-action-text" onclick={setUpInvitations}>{t("contacts.server.setUp")}</button>
         {/if}
       {/snippet}
     </Notice>
@@ -498,7 +488,7 @@
           onSetExpiry={(code, expiresAt) => void scopeCodes.setExpiry(code.id, expiresAt)}
           onRetryChange={() => scopeCodes.retryChange()}
           onRetryList={() => scopeCodes.refresh()}
-          onReview={reviewSent}
+          onReview={openContacts}
           onDismissChange={() => scopeCodes.dismissChange()}
         />
       {/if}

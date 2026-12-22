@@ -1461,7 +1461,6 @@
         presentation="mobile"
         initialSection={settingsLauncher.targetSection}
         initialDistractionsTab={settingsLauncher.targetDistractionsTab}
-        initialContactsTab={settingsLauncher.targetContactsTab}
         onClose={closePage}
       />
     </div>

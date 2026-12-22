@@ -28,7 +28,6 @@
   let {
     activeSection,
     initialDistractionsTab,
-    initialContactsTab,
     onOpenDistractionsLimitEditor,
     onOpenNotesTransferPanel,
     onOpenChatProviderSetup,
@@ -79,7 +78,7 @@
     {/snippet}
   </AboutSection>
 {:else if activeSection === "contacts"}
-  <ContactsSection initialTab={initialContactsTab} />
+  <ContactsSection />
 {:else if activeSection === "notes"}
   <NotesSection onOpenTransferPanel={onOpenNotesTransferPanel} />
 {:else if activeSection === "distractions"}

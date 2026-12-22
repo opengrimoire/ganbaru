@@ -3,7 +3,7 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 import type { MailboxSetupRead } from "./mailbox-setup";
 
 /**
- * Reads what the mailbox setup shows and keeps the latest answer for the active vault, so the setup opens with it
+ * Reads what the invitation server setup shows and keeps the latest answer for the active vault, so it opens with it
  * already in place and only checks it again in the background.
  */
 

@@ -15,7 +15,6 @@ export const collaboration = {
     close: "Cerrar",
     loading: "Cargando quién tiene acceso",
     retry: "Reintentar",
-    dismiss: "Descartar",
     unknownPerson: "Persona desconocida",
     you: "Tú",
     people: "Personas con acceso",
@@ -23,7 +22,6 @@ export const collaboration = {
     finishStalled: "No se terminó de compartir",
     anchoredElsewhere: "Invita personas desde la computadora que compartió esto",
     changesWait: "Los cambios de miembros se aplican al encender la computadora del propietario",
-    setUpInvitations: "Configurar invitaciones",
     thisItem: {
       project: "este proyecto",
       notes_folder: "esta carpeta",
@@ -36,11 +34,6 @@ export const collaboration = {
       adopt: "Agregar al proyecto",
       adopting: "Agregando al proyecto",
       stillNotJoined: "No se pudo agregar",
-    },
-    setup: {
-      title: "Primero configura las invitaciones",
-      message: "Las invitaciones llegan a las personas a través de un servidor que tú eliges.",
-      confirm: "Configurar",
     },
     invite: {
       label: "Agregar personas",
@@ -134,7 +127,6 @@ export const collaboration = {
     },
     stop: {
       action: "Dejar de compartir",
-      description: "Los demás pierden el acceso",
     },
     codes: {
       action: (count: number) => `Códigos de invitación (${count})`,
@@ -172,7 +164,6 @@ export const collaboration = {
       holds_others_rows: "Esto contiene cosas creadas por otras personas, así que no se puede compartir por separado",
     },
     code: {
-      label: "Código de invitación",
       notCopied: "No se pudo copiar. Selecciona el código y cópialo tú.",
       done: "Listo",
     },
@@ -199,7 +190,7 @@ export const collaboration = {
       not_shareable: "Este elemento no se puede compartir",
       not_shared: "Este elemento no está compartido",
       not_permitted: "No tienes permiso para hacer esto",
-      no_mailbox: "Primero configura las invitaciones en Contactos",
+      no_mailbox: "Primero configura un servidor de invitaciones",
       no_vault_relay: "Esta bóveda no se sincroniza a través de un relé",
       has_child_spaces: "Contiene elementos compartidos por separado",
       not_child_space: "Solo un elemento dentro de algo compartido puede seguir a sus personas",
@@ -269,7 +260,6 @@ export const collaboration = {
   inbox: {
     loading: "Cargando invitaciones",
     retry: "Reintentar",
-    clearPast: "Limpiar",
     scopeKind: {
       project: "Proyecto",
       notes_folder: "Carpeta de notas",
@@ -277,14 +267,12 @@ export const collaboration = {
       chat_channel: "Canal de chat",
       chat_conversation: "Conversación",
     },
-    section: {
-      offered: "Nuevas",
-      active: "Compartido contigo",
-      past: "Anteriores",
-    },
     row: {
-      from: (name: string) => `De ${name}`,
-      fromUnknown: "De alguien que no está en tus contactos",
+      invited: (name: string, title: string) => `${name} te invitó a ${title}`,
+      invitedUnknown: (title: string) => `Alguien te invitó a ${title}`,
+      sharedBy: (kind: string, name: string) => `${kind} de ${name}`,
+      sharedByUnknown: (kind: string) => `${kind} de alguien que no está en tus contactos`,
+      dismiss: "Descartar",
       expiresToday: "Vence hoy",
       expiresIn: (relative: string) => `Vence ${relative}`,
       held: "De alguien nuevo",
@@ -302,27 +290,18 @@ export const collaboration = {
     },
     progress: {
       expired: "Venció",
-      declined: "Rechazada",
       joining: "Uniéndote, lo que puede tardar unos minutos cuando la respuesta viaja por un servidor",
       joinPaused: "La unión espera porque la sincronización está en pausa",
       joinResume: "Reanudar sincronización",
       joiningElsewhere: "Uniéndote en otro dispositivo",
-      joined: "Te uniste",
       joinedElsewhere: "Te uniste en otro dispositivo",
       lapsed: "La invitación venció antes de que terminaras de unirte",
       refused: (name: string) => `No pudiste unirte, así que pídele a ${name} una invitación nueva`,
       refusedUnknown: "No pudiste unirte, así que pide una invitación nueva",
       removed: "Ya no tienes acceso",
-      left: "Saliste",
     },
     redeem: {
-      action: "Ingresar un código",
-      title: "Ingresa un código de invitación",
-      description: "Pega el código que te enviaron.",
-      label: "Código de invitación",
-      placeholder: "Pega el código",
       submit: "Continuar",
-      cancel: "Cancelar",
       done: "Listo",
       tooLong: "Este código es demasiado largo. Revisa que copiaste solo el código.",
       redeemedTitle: "Esperando aprobación",
@@ -339,11 +318,8 @@ export const collaboration = {
       revokedHint: (name: string) => `Pide a ${name} un código nuevo`,
     },
     approvals: {
-      heading: "Códigos que usaron",
       redeemedBy: (name: string, title: string) => `${name} usó tu código para ${title}`,
       unknownPerson: "Alguien",
-      description: "Compara el código de verificación con el que ven antes de aprobar.",
-      verification: (code: string) => `Código de verificación ${code}`,
       approve: "Aprobar",
       decline: "Rechazar",
       sending: "Enviando la invitación",
@@ -355,8 +331,6 @@ export const collaboration = {
       copyFailed: "No se pudo copiar. Selecciona la invitación y cópiala tú.",
     },
     transfers: {
-      receivedHeading: "Ofertas de propiedad",
-      sentHeading: "Ofertas de propiedad que hiciste",
       received: (name: string, item: string) => `${name} quiere darte ${item}`,
       receivedUnknownItem: (name: string) => `${name} te ofrece la propiedad`,
       confirm: (item: string) => `¿Tomar la propiedad de ${item}?`,
@@ -378,12 +352,6 @@ export const collaboration = {
         chat_channel: "este canal de Chat",
         chat_conversation: "esta conversación",
       },
-    },
-    empty: {
-      receivedTitle: "Sin invitaciones",
-      receivedDescription: "Aquí aparecen las invitaciones que te envían.",
-      sentTitle: "Nada en espera",
-      sentDescription: "Aquí aparecen los códigos que usaron y tus ofertas de propiedad.",
     },
     badge: (count: number) => (count === 1 ? "1 pendiente" : `${count} pendientes`),
   },
@@ -473,8 +441,6 @@ export const collaboration = {
     directNoResults: "Ningún mensaje directo coincide con tu búsqueda.",
     directNone: "No hay mensajes directos en este proyecto.",
     notShared: "Comparte el proyecto primero para hablar en privado en él",
-    notAdded: (count: number) =>
-      pluralCategory("es", count) === "one" ? "1 persona sin agregar" : `${count} personas sin agregar`,
     notAddedNames: (count: number, names: string) =>
       `${pluralCategory("es", count) === "one" ? "1 persona sin agregar" : `${count} personas sin agregar`}: ${names}`,
     moreNames: (count: number) => `${count} más`,

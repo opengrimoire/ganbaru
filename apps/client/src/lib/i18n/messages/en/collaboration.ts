@@ -8,7 +8,6 @@ export const collaboration = {
     close: "Close",
     loading: "Loading who has access",
     retry: "Try again",
-    dismiss: "Dismiss",
     unknownPerson: "Unknown person",
     you: "You",
     people: "People with access",
@@ -16,7 +15,6 @@ export const collaboration = {
     finishStalled: "Sharing didn't finish",
     anchoredElsewhere: "Invite people from the computer that shared this",
     changesWait: "Member changes apply once the owner's computer is on",
-    setUpInvitations: "Set up invitations",
     /** The item the dialog shares, as a confirmation names it. */
     thisItem: {
       project: "this project",
@@ -30,11 +28,6 @@ export const collaboration = {
       adopt: "Add to project",
       adopting: "Adding to the project",
       stillNotJoined: "Couldn't be added",
-    },
-    setup: {
-      title: "Set up invitations first",
-      message: "Invitations reach people through a server you choose.",
-      confirm: "Set up",
     },
     invite: {
       label: "Add people",
@@ -128,7 +121,6 @@ export const collaboration = {
     },
     stop: {
       action: "Stop sharing",
-      description: "Everyone else loses access",
     },
     codes: {
       action: (count: number) => `Invite codes (${count})`,
@@ -166,7 +158,6 @@ export const collaboration = {
       holds_others_rows: "This holds things other people created, so it can't be shared separately",
     },
     code: {
-      label: "Invite code",
       notCopied: "Couldn't copy. Select the code and copy it yourself.",
       done: "Done",
     },
@@ -193,7 +184,7 @@ export const collaboration = {
       not_shareable: "This item can't be shared",
       not_shared: "This item isn't shared",
       not_permitted: "You don't have permission to do this",
-      no_mailbox: "Set up invitations in Contacts first",
+      no_mailbox: "Set up an invitation server first",
       no_vault_relay: "This vault doesn't sync through a relay",
       has_child_spaces: "Items inside it are shared on their own",
       not_child_space: "Only an item inside a shared item can follow its people",
@@ -263,7 +254,6 @@ export const collaboration = {
   inbox: {
     loading: "Loading invitations",
     retry: "Try again",
-    clearPast: "Clear",
     scopeKind: {
       project: "Project",
       notes_folder: "Notes folder",
@@ -271,14 +261,12 @@ export const collaboration = {
       chat_channel: "Chat channel",
       chat_conversation: "Conversation",
     },
-    section: {
-      offered: "New",
-      active: "Shared with you",
-      past: "Earlier",
-    },
     row: {
-      from: (name: string) => `From ${name}`,
-      fromUnknown: "From someone not in your contacts",
+      invited: (name: string, title: string) => `${name} invited you to ${title}`,
+      invitedUnknown: (title: string) => `Someone invited you to ${title}`,
+      sharedBy: (kind: string, name: string) => `${kind} from ${name}`,
+      sharedByUnknown: (kind: string) => `${kind} from someone not in your contacts`,
+      dismiss: "Dismiss",
       expiresToday: "Expires today",
       expiresIn: (relative: string) => `Expires ${relative}`,
       held: "From someone new",
@@ -296,27 +284,18 @@ export const collaboration = {
     },
     progress: {
       expired: "Expired",
-      declined: "Declined",
       joining: "Joining, which can take a few minutes when the answer travels through a server",
       joinPaused: "Joining waits because sync is paused",
       joinResume: "Resume sync",
       joiningElsewhere: "Joining on another device",
-      joined: "Joined",
       joinedElsewhere: "Joined on another device",
       lapsed: "The invitation expired before you finished joining",
       refused: (name: string) => `Couldn't join, so ask ${name} for a new invitation`,
       refusedUnknown: "Couldn't join, so ask for a new invitation",
       removed: "You no longer have access",
-      left: "You left",
     },
     redeem: {
-      action: "Enter a code",
-      title: "Enter an invitation code",
-      description: "Paste the code someone sent you.",
-      label: "Invitation code",
-      placeholder: "Paste the code",
       submit: "Continue",
-      cancel: "Cancel",
       done: "Done",
       tooLong: "This code is too long. Check that you copied only the code.",
       redeemedTitle: "Waiting for approval",
@@ -333,11 +312,8 @@ export const collaboration = {
       revokedHint: (name: string) => `Ask ${name} for a new code`,
     },
     approvals: {
-      heading: "Codes people used",
       redeemedBy: (name: string, title: string) => `${name} used your code for ${title}`,
       unknownPerson: "Someone",
-      description: "Compare the verification code with the one they see before you approve.",
-      verification: (code: string) => `Verification code ${code}`,
       approve: "Approve",
       decline: "Decline",
       sending: "Sending the invitation",
@@ -349,8 +325,6 @@ export const collaboration = {
       copyFailed: "Couldn't copy. Select the invitation and copy it yourself.",
     },
     transfers: {
-      receivedHeading: "Ownership offers",
-      sentHeading: "Ownership offers you made",
       received: (name: string, item: string) => `${name} wants to give you ${item}`,
       receivedUnknownItem: (name: string) => `${name} offers you ownership`,
       confirm: (item: string) => `Take ownership of ${item}?`,
@@ -372,12 +346,6 @@ export const collaboration = {
         chat_channel: "this Chat channel",
         chat_conversation: "this conversation",
       },
-    },
-    empty: {
-      receivedTitle: "No invitations",
-      receivedDescription: "Invitations people send you show up here.",
-      sentTitle: "Nothing waiting",
-      sentDescription: "Codes people used and ownership offers show up here.",
     },
     badge: (count: number) => `${count} waiting`,
   },
@@ -472,7 +440,6 @@ export const collaboration = {
     directNoResults: "No direct messages match your search.",
     directNone: "No direct messages in this project.",
     notShared: "Share the project first to talk privately in it",
-    notAdded: (count: number) => (pluralCategory("en", count) === "one" ? "1 person not added" : `${count} people not added`),
     notAddedNames: (count: number, names: string) =>
       `${pluralCategory("en", count) === "one" ? "1 person not added" : `${count} people not added`}: ${names}`,
     moreNames: (count: number) => `${count} more`,

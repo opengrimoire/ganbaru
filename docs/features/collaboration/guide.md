@@ -19,11 +19,11 @@ Each shared item lives on one of the sharer's computers, called its anchor. Othe
 
 ## Add a contact
 
-1. Open Settings > Contacts. Under **Share your contact**, copy the code, or show the QR code.
-2. Send it to the other person any way you like. They choose **Add contact** and paste it.
-3. You see their request in Settings > Contacts. Compare the verification code with them out loud or in a message you trust, then choose **Accept**.
+1. Open Settings > Contacts and choose **Add contact**. Under **Your code**, copy the code, or show the QR code.
+2. Send it to the other person any way you like. They paste it in their own **Add contact** dialog.
+3. You see their request under **Waiting for you** in Settings > Contacts. Compare the verification code with them out loud or in a message you trust, then choose **Accept**.
 
-A request waits seven days. When you accept, you also choose what the contact may do without asking, for example **Can invite me**.
+A request waits seven days. The contact gets the trust you chose for new contacts, which you can change with **Permissions** in the menu on their row.
 
 ## Set up a mailbox
 
@@ -31,15 +31,15 @@ A person mailbox is a box on a relay. A relay is a [self-hosted server](../../pl
 
 If your vault already syncs through a relay and this computer manages the vault:
 
-1. On your desktop, open **Settings > Contacts > Invitations**.
-2. Under **Mailbox for invitations**, choose **Use this vault's server**.
+1. On your desktop, open **Settings > Contacts**.
+2. In the **Invitation server** row, choose **Set up**, then **Use this vault's server**.
 3. Share your contact code again, so contacts who saved your older card can reach your mailbox.
 
 Otherwise, use a setup code:
 
 1. Set up the server in relay mode as the [server guide](../../platforms/server/README.md) describes.
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
-3. On your desktop, open **Settings > Contacts > Invitations**, paste the code under **Mailbox for invitations**, and choose **Create mailbox**. Then share your contact code again, so contacts who saved your older card can reach your mailbox.
+3. On your desktop, open **Settings > Contacts** and choose **Set up** in the **Invitation server** row. Paste the code and choose **Set up**. Then share your contact code again, so contacts who saved your older card can reach your mailbox.
 
 The other person's devices must reach the relay's address. Give it an address that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes.
 
@@ -58,7 +58,7 @@ For someone who is not a contact yet, the dialog offers a one-time code instead.
 
 ## Receive an invitation
 
-A received invitation appears in Settings > Contacts, with a notification on desktop. It shows who sent it, whether they are your contact, and their verification code to compare. Choose accept or decline. Declining sends nothing, so the sender sees the invitation lapse. An invitation lapses after seven days.
+A received invitation appears under **Waiting for you** in Settings > Contacts, with a notification on desktop. It shows who sent it. If you got an invitation code instead, paste it in **Add contact**. Choose accept or decline. Declining sends nothing, so the sender sees the invitation lapse. An invitation lapses after seven days.
 
 Once you accept, the item appears under **Shared with me** in one of these places: the project picker of the header breadcrumb, the Chat sidebar, or the Notes home. It fills in as soon as the sharer's anchor computer is on and reachable. Through a server, joining can take a few minutes.
 

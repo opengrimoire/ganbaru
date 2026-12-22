@@ -49,7 +49,7 @@ export type MailboxSetupEvent =
   | { type: "createSucceeded"; token: number; readToken: number }
   | { type: "createFailed"; token: number; error: CollaborationErrorCode };
 
-export const INITIAL_MAILBOX_SETUP: MailboxSetupState = { phase: "loading", token: 0, afterCreate: false };
+export const INITIAL_MAILBOX_SETUP = { phase: "loading", token: 0, afterCreate: false } as const satisfies MailboxSetupState;
 
 /** What a retry after a create failure does: create again with the held request, read the mailbox again, or nothing. */
 export type MailboxRetry = "create" | "read" | "none";

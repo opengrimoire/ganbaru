@@ -55,7 +55,7 @@
     onRetryChange: () => void;
     onRetryList: () => void;
     onDismissChange: () => void;
-    /** Opens the Sent invitations, where a code that waits for approval is answered. */
+    /** Opens Contacts, where a code that waits for approval is answered. */
     onReview: () => void;
   } = $props();
 

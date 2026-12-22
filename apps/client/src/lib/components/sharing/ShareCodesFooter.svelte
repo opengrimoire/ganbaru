@@ -25,7 +25,7 @@
     onSetExpiry={(code, expiresAt) => void share.scopeCodes.setExpiry(code.id, expiresAt)}
     onRetryChange={() => share.scopeCodes.retryChange()}
     onRetryList={() => share.scopeCodes.refresh()}
-    onReview={share.reviewSent}
+    onReview={share.openContacts}
     onDismissChange={() => share.scopeCodes.dismissChange()}
   />
 {/if}

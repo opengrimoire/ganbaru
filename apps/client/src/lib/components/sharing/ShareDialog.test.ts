@@ -7,7 +7,7 @@ import type { ShareRequest } from "./sharing-flow";
 import ShareDialog from "./ShareDialog.svelte";
 
 const stores = vi.hoisted(() => ({
-  openSettings: vi.fn<(section: string, options?: Record<string, unknown>) => void>(),
+  openServer: vi.fn<() => void>(),
   sharing: { failure: null as { request: ShareRequest; error: { code: string } } | null },
 }));
 
@@ -51,13 +51,13 @@ vi.mock("$lib/stores/sharing.svelte", () => ({
   }),
 }));
 vi.mock("$lib/stores/invitations.svelte", () => ({
-  getInvitations: () => ({ data: null, start: () => undefined, showDirection: () => undefined }),
+  getInvitations: () => ({ data: null, start: () => undefined }),
 }));
 vi.mock("$lib/stores/scope-codes.svelte", () => ({
   getScopeCodes: () => ({ state: { phase: "closed" }, codes: [], open: () => undefined, close: () => undefined, refresh: () => undefined }),
 }));
 vi.mock("$lib/stores/preferences.svelte", () => ({ getPreferences: () => ({ profileDisplayName: "Ana" }) }));
-vi.mock("$lib/stores/settings-launcher.svelte", () => ({ getSettingsLauncher: () => ({ open: stores.openSettings }) }));
+vi.mock("$lib/stores/invitation-server.svelte", () => ({ getInvitationServer: () => ({ dialogOpen: false, openDialog: stores.openServer }) }));
 
 describe("ShareDialog", () => {
   let anchor: HTMLButtonElement;
@@ -67,7 +67,7 @@ describe("ShareDialog", () => {
   beforeEach(() => {
     vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    stores.openSettings.mockReset();
+    stores.openServer.mockReset();
     onClose.mockReset();
     stores.sharing.failure = {
       request: { kind: "invite", personKey: "person", level: "can_edit", accessEndsAt: null, share: null },
@@ -85,7 +85,7 @@ describe("ShareDialog", () => {
     vi.unstubAllGlobals();
   });
 
-  it("sends an invite refused for a missing mailbox to the mailbox setup in Contacts > Invitations", async () => {
+  it("opens the invitation server setup over the dialog when an invite is refused for lack of one", async () => {
     component = mount(ShareDialog, {
       target: document.body,
       props: { anchor, target: { scope: { kind: "notes_page", rootKey: "page:a" }, title: "Garden" }, onClose },
@@ -94,12 +94,12 @@ describe("ShareDialog", () => {
     await tick();
 
     const notice = document.querySelector("[data-share-dialog] [role=alert]");
-    expect(notice?.textContent).toContain("Set up invitations in Contacts first");
-    const action = [...(notice?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Set up invitations");
+    expect(notice?.textContent).toContain("Set up an invitation server first");
+    const action = [...(notice?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Set up");
     expect(action).toBeDefined();
     action?.click();
 
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(stores.openSettings).toHaveBeenCalledWith("contacts", { contactsTab: "invitations" });
+    expect(stores.openServer).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

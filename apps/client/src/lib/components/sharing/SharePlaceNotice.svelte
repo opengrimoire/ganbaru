@@ -1,6 +1,7 @@
 <script lang="ts">
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
   import type { ScopeSharing } from "./scope-sharing.svelte";
   import type { RequestPlace } from "./sharing-flow";
 
@@ -15,7 +16,7 @@
   <Notice message={failure.message} onRetry={failure.onRetry} retryLabel={t("collaboration.share.retry")} onDismiss={failure.onDismiss} copy={false}>
     {#snippet actions()}
       {#if share.needsMailbox}
-        <button type="button" class="notice-action-text" onclick={share.openInvitations}>{t("collaboration.share.setUpInvitations")}</button>
+        <button type="button" class="notice-action-text" onclick={() => getInvitationServer().openDialog()}>{t("contacts.server.setUp")}</button>
       {/if}
     {/snippet}
   </Notice>

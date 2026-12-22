@@ -3,7 +3,6 @@ import type {
   DistractionsLimitEditorTarget,
   DistractionsSettingsTab,
   NotesTransferOperation,
-  ContactsSettingsTab,
   SectionId,
 } from "$lib/settings/types";
 
@@ -11,7 +10,6 @@ import type {
 export interface SettingsSectionRendererProps {
   readonly activeSection: SectionId;
   readonly initialDistractionsTab?: DistractionsSettingsTab;
-  readonly initialContactsTab?: ContactsSettingsTab;
   readonly onOpenDistractionsLimitEditor: (target: DistractionsLimitEditorTarget) => void;
   readonly onOpenNotesTransferPanel: (operation: NotesTransferOperation) => void;
   readonly onOpenChatProviderSetup: (target: ChatProviderSetupTarget) => void;

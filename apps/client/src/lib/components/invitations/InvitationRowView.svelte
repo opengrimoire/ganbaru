@@ -2,49 +2,55 @@
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import { keyHue } from "$lib/components/sharing/person-color";
-  import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { formatRelativeDays } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
   import { canAnswer, canLeave, type InvitationProgress, type InvitationRow } from "./inbox-model";
-  import { calendarDaysUntil, isJoinPaused, type InboxRowFailure } from "./inbox-row";
+  import { expiryText, isJoinPaused, type InboxRowFailure } from "./inbox-row";
+  import RowButton from "./RowButton.svelte";
+  import RowMenu from "./RowMenu.svelte";
 
   /**
-   * One received invitation, laid out like a Contacts row: the inviter's avatar, the item's title, and one line saying
-   * who sent it, what it is, the access, and when it expires. A sender who is not a contact gets their verification code
-   * to check and a quiet Accept. Where accepting needs a computer, the row offers Decline and says so. Only this row
-   * waits while its own answer runs; the parent confirms Leave before calling it.
+   * One received invitation. While it can be answered it reads as a sentence, who invited the person to what, with the
+   * kind, the access, and the expiry under it; afterwards it is the item and who shares it. A sender who is not a
+   * contact gets their verification code to check and a quiet Accept. Where accepting needs a computer, the row offers
+   * Decline and says so. Only this row waits while its own answer runs; the parent confirms Leave before running it.
    */
   let {
     row,
     nowMs,
-    unread,
+    unread = false,
     highlighted = false,
     desktopActions = true,
     pending,
+    dismissing = false,
     disabled,
     failure,
     onAccept,
     onDecline,
     onLeave,
+    onDismiss,
   }: {
     row: InvitationRow;
     nowMs: number;
-    /** The invitation was new when the inbox opened. */
-    unread: boolean;
+    /** The invitation was new when the page opened. */
+    unread?: boolean;
     /** A notification opened this invitation. */
     highlighted?: boolean;
     /** Whether accepting and leaving work here; on a phone only Decline does. */
     desktopActions?: boolean;
     /** The answer running for this row, if any. */
     pending: "accept" | "decline" | "leave" | null;
+    /** The finished row is leaving the list. */
+    dismissing?: boolean;
     /** Another row's answer is running, and this one waits. */
     disabled: boolean;
     failure: InboxRowFailure | null;
-    onAccept: () => void;
-    onDecline: () => void;
-    onLeave: () => void;
+    onAccept?: () => void;
+    onDecline?: () => void;
+    onLeave?: () => void;
+    /** Takes a finished row off the list; absent while the row is not over. */
+    onDismiss?: () => void;
   } = $props();
 
   const AVATAR_SIZE = 28;
@@ -60,36 +66,41 @@
 
   const inviterName = $derived(row.inviterName ?? t("collaboration.share.unknownPerson"));
   const answerable = $derived(canAnswer(row));
-  const leavable = $derived(desktopActions && canLeave(row));
+  const leavable = $derived(desktopActions && onLeave !== undefined && canLeave(row));
   const trusted = $derived(row.sender !== "unknown");
   const busy = $derived(pending !== null || disabled);
 
-  function expiryText(): string {
-    const days = calendarDaysUntil(Date.parse(row.expiresAt), nowMs);
-    return days <= 0 ? t("collaboration.inbox.row.expiresToday") : t("collaboration.inbox.row.expiresIn", formatRelativeDays(t, days));
-  }
-
-  const caption = $derived.by(() => {
-    const parts = [row.inviterName === null ? t("collaboration.inbox.row.fromUnknown") : t("collaboration.inbox.row.from", row.inviterName)];
-    if (row.scopeKind !== null) parts.push(t(`collaboration.inbox.scopeKind.${row.scopeKind}`));
-    parts.push(row.level === null ? t("collaboration.inbox.row.customAccess") : t(`collaboration.share.level.${row.level}`));
-    if (answerable) parts.push(expiryText());
-    return parts.join(" · ");
+  const title = $derived.by(() => {
+    if (!answerable) return row.title;
+    return row.inviterName === null
+      ? t("collaboration.inbox.row.invitedUnknown", row.title)
+      : t("collaboration.inbox.row.invited", row.inviterName, row.title);
   });
 
+  const caption = $derived.by(() => {
+    const kind = row.scopeKind === null ? null : t(`collaboration.inbox.scopeKind.${row.scopeKind}`);
+    if (answerable) {
+      const access = row.level === null ? t("collaboration.inbox.row.customAccess") : t(`collaboration.share.level.${row.level}`);
+      return [kind, access, expiryText(t, row.expiresAt, nowMs)].filter((part) => part !== null).join(" · ");
+    }
+    if (kind === null) return row.inviterName;
+    return row.inviterName === null ? t("collaboration.inbox.row.sharedByUnknown", kind) : t("collaboration.inbox.row.sharedBy", kind, row.inviterName);
+  });
+
+  /** What the row says about its state, or null when the place it is listed in says it already. */
   function progressText(progress: InvitationProgress): string | null {
     switch (progress.kind) {
       case "offered":
+      case "declined":
         return null;
       case "expired":
         return t("collaboration.inbox.progress.expired");
-      case "declined":
-        return t("collaboration.inbox.progress.declined");
       case "joining":
         return progress.here ? t("collaboration.inbox.progress.joining") : t("collaboration.inbox.progress.joiningElsewhere");
       case "joined":
-        return progress.here ? t("collaboration.inbox.progress.joined") : t("collaboration.inbox.progress.joinedElsewhere");
+        return progress.here ? null : t("collaboration.inbox.progress.joinedElsewhere");
       case "ended":
+        if (progress.end === "left") return null;
         if (progress.end === "refused") {
           return row.inviterName === null ? t("collaboration.inbox.progress.refusedUnknown") : t("collaboration.inbox.progress.refused", row.inviterName);
         }
@@ -104,21 +115,19 @@
   const hasBelow = $derived(checkCode || acceptElsewhere || progress !== null || failure !== null);
 </script>
 
-{#snippet spinner(kind: "accept" | "decline" | "leave")}
-  {#if pending === kind}<Loading layout="inline" delay={0} label={t("collaboration.inbox.loading")} />{/if}
-{/snippet}
-
-<MemberRow name={row.title} detail={caption} stacked {highlighted} anchor={row.id}>
+<MemberRow name={title} detail={caption} stacked {highlighted} anchor={row.id}>
   {#snippet avatar()}<SharePersonAvatar personKey={row.inviterKey} name={inviterName} hue={keyHue(row.inviterKey)} size={AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
     {#if unread}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
     {#if answerable}
+      <RowButton label={t("collaboration.inbox.row.decline")} running={pending === "decline"} disabled={busy} onclick={() => onDecline?.()} />
       {#if desktopActions}
-        <button type="button" class={["row-text-action", trusted && "row-text-action-primary"]} disabled={busy} aria-busy={pending === "accept"} onclick={onAccept}>{@render spinner("accept")}{t("collaboration.inbox.row.accept")}</button>
+        <RowButton label={t("collaboration.inbox.row.accept")} primary={trusted} running={pending === "accept"} disabled={busy} onclick={() => onAccept?.()} />
       {/if}
-      <button type="button" class="row-text-action" disabled={busy} aria-busy={pending === "decline"} onclick={onDecline}>{@render spinner("decline")}{t("collaboration.inbox.row.decline")}</button>
     {:else if leavable}
-      <button type="button" class="row-text-action" disabled={busy} aria-busy={pending === "leave"} onclick={onLeave}>{@render spinner("leave")}{t("collaboration.inbox.row.leave")}</button>
+      <RowMenu name={row.title} disabled={busy} items={[{ label: t("collaboration.inbox.row.leave"), destructive: true, onSelect: () => onLeave?.() }]} />
+    {:else if onDismiss}
+      <RowButton label={t("collaboration.inbox.row.dismiss")} running={dismissing} disabled={busy} onclick={onDismiss} />
     {/if}
   {/snippet}
   {#snippet below()}

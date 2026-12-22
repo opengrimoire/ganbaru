@@ -15,7 +15,6 @@
   let {
     activeSection,
     initialDistractionsTab,
-    initialContactsTab,
     onOpenDistractionsLimitEditor,
   }: SettingsSectionRendererProps = $props();
 
@@ -26,7 +25,7 @@
 {:else if activeSection === "profile"}
   <ProfileSection />
 {:else if activeSection === "contacts"}
-  <ContactsSection initialTab={initialContactsTab} />
+  <ContactsSection />
 {:else if activeSection === "calendars"}
   <CalendarsSection fileTransfersAvailable={__GANBARU_BUILD_PLATFORM__ === "android"} />
 {:else if activeSection === "projects"}

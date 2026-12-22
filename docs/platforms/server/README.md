@@ -215,7 +215,7 @@ A relay can also hold person mailboxes. People who are never online together can
 - A relay holds 1024 mailboxes unless `--max-mailboxes` sets another number. `--max-mailboxes 0` turns them off, existing ones included.
 - An anchor holds no mailboxes.
 
-Each person needs a mailbox to send and receive invitations. A desktop creates one under Settings > Contacts > Invitations. It uses the vault's own relay when the desktop holds a vault admin key, or else a separate relay setup code.
+Each person needs a mailbox to send and receive invitations. A desktop creates one from the **Invitation server** row in Settings > Contacts. It uses the vault's own relay when the desktop holds a vault admin key, or else a separate relay setup code.
 
 ## Shared spaces
 

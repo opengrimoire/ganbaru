@@ -13,11 +13,10 @@
  * `onClosed` to restore its own surface once the modal is gone.
  */
 
-import type { DistractionsSettingsTab, ContactsSettingsTab, SectionId } from "$lib/settings/types";
+import type { DistractionsSettingsTab, SectionId } from "$lib/settings/types";
 
 interface SettingsLaunchOptions {
   distractionsTab?: DistractionsSettingsTab;
-  contactsTab?: ContactsSettingsTab;
   /** Runs once after the modal closes, however it closes, so the opener can bring back what it had to hide. */
   onClosed?: () => void;
 }
@@ -26,7 +25,6 @@ class SettingsLauncherStore {
   isOpen = $state(false);
   targetSection = $state<SectionId | undefined>(undefined);
   targetDistractionsTab = $state<DistractionsSettingsTab | undefined>(undefined);
-  targetContactsTab = $state<ContactsSettingsTab | undefined>(undefined);
   private onClosed: (() => void) | null = null;
 
   /**
@@ -39,7 +37,6 @@ class SettingsLauncherStore {
     this.targetDistractionsTab = section === "distractions"
       ? options.distractionsTab
       : undefined;
-    this.targetContactsTab = section === "contacts" ? options.contactsTab : undefined;
     this.onClosed = options.onClosed ?? null;
     this.isOpen = true;
   }
@@ -50,7 +47,6 @@ class SettingsLauncherStore {
     this.isOpen = false;
     this.targetSection = undefined;
     this.targetDistractionsTab = undefined;
-    this.targetContactsTab = undefined;
     onClosed?.();
   }
 }

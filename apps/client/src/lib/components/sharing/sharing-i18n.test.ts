@@ -41,7 +41,7 @@ describe("share dialog text", () => {
 
   it.each(catalogs)("keeps the general access and stop texts to one phrase in %s", (_language, collaboration) => {
     const { generalAccess, stop, confirm } = collaboration.share;
-    for (const text of [generalAccess.fixed, generalAccess.closed, generalAccess.blocked, stop.description]) expectPhrase(text);
+    for (const text of [generalAccess.fixed, generalAccess.closed, generalAccess.blocked]) expectPhrase(text);
     expect(generalAccess.inheritNamed("Garden")).toContain("Garden");
     expect(generalAccess.closedNamed("Garden")).toContain("Garden");
     expect(generalAccess.blockedNamed("Garden")).toContain("Garden");

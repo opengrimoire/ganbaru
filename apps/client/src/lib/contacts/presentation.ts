@@ -1,7 +1,5 @@
-import type { Contact, ContactsErrorCode } from "$lib/api/contacts";
-import { formatRelativeDays } from "$lib/i18n/formatters";
+import type { ContactsErrorCode } from "$lib/api/contacts";
 import type { Translate } from "$lib/i18n/translator.svelte";
-import { daysUntil, trustStatus, type ContactTrustScope, type ContactTrustStatus } from "./trust";
 
 export type ContactsMutationErrorKey = "revisionConflict" | "identityPending" | "failed";
 
@@ -46,24 +44,21 @@ export function describeContactSendError(t: Translate, code: ContactsErrorCode):
   }
 }
 
-/** Short lowercase phrase for one resolved trust scope, for use inside a row detail. */
-export function formatTrustSummary(t: Translate, status: ContactTrustStatus, now: Date): string {
-  switch (status.kind) {
-    case "notAllowed":
-      return t("contacts.list.trustSummary.notAllowed");
-    case "once":
-      return t("contacts.list.trustSummary.once");
-    case "untilRevoked":
-      return t("contacts.list.trustSummary.untilRevoked");
-    case "until":
-      return t("contacts.list.trustSummary.until", formatRelativeDays(t, daysUntil(status.expiresAt, now)));
-    case "expired":
-      return t("contacts.list.trustSummary.expired");
+/**
+ * The sentence that explains why this person has no contact code.
+ *
+ * @param t The translator.
+ * @param code The error code loading the card failed with.
+ */
+export function describeCardError(t: Translate, code: ContactsErrorCode): string {
+  switch (code) {
+    case "profile_incomplete":
+      return t("contacts.card.profileIncomplete");
+    case "key_unavailable":
+      return t("contacts.card.keyPending");
+    case "identity_unavailable":
+      return t("contacts.card.identityPending");
+    default:
+      return t("contacts.card.loadFailed");
   }
-}
-
-/** Row detail describing both trust scopes of a contact as of now. */
-export function formatContactTrustDetail(t: Translate, contact: Contact, now: Date): string {
-  const summary = (scope: ContactTrustScope) => formatTrustSummary(t, trustStatus(contact, scope, now), now);
-  return t("contacts.list.trustDetail", summary("invite"), summary("message"));
 }

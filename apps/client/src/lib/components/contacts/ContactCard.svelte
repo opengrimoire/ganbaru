@@ -7,14 +7,16 @@
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import ImageDown from "@lucide/svelte/icons/image-down";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import { type ContactsErrorCode, saveCardImage } from "$lib/api/contacts";
+  import { saveCardImage } from "$lib/api/contacts";
   import type { PairingQrMatrix } from "$lib/api/sync-devices";
+  import { describeCardError } from "$lib/contacts/presentation";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { cn } from "$lib/utils";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
+  import ContactQr from "./ContactQr.svelte";
   import { contactCardPlaceholderCode, placeholderCardMatrix } from "./model";
 
   /**
@@ -23,7 +25,6 @@
    * an accidental screen share or stream leaks nothing even if the blur is undone. Opening the tab signs a fresh
    * card so the network hint inside it is current.
    */
-  const QUIET_ZONE_MODULES = 2;
   const ACTION_ICON_SIZE = 13;
   const IMAGE_MODULE_PIXELS = 8;
   const IMAGE_QUIET_ZONE_MODULES = 4;
@@ -52,11 +53,10 @@
   const ready = $derived(revealed && card !== null);
   const code = $derived(ready && card ? card.text : placeholderCode);
   const matrix = $derived<PairingQrMatrix>(ready && card ? card.qr : placeholderMatrix);
-  const viewBox = $derived(`${-QUIET_ZONE_MODULES} ${-QUIET_ZONE_MODULES} ${matrix.width + 2 * QUIET_ZONE_MODULES} ${matrix.width + 2 * QUIET_ZONE_MODULES}`);
   const actionsAvailable = $derived(card !== null && !busy);
   /** Why the card is missing or limited; `blocking` marks reasons that keep the card from existing at all. */
   const detail = $derived.by<{ message: string; blocking: boolean } | null>(() => {
-    if (contacts.cardError) return { message: describeCardError(contacts.cardError.code), blocking: true };
+    if (contacts.cardError) return { message: describeCardError(t, contacts.cardError.code), blocking: true };
     if (contacts.identity && !contacts.identity.privateKeyAvailable) return { message: t("contacts.card.keyPending"), blocking: true };
     if (card && card.endpointHint === "" && !card.hasMailbox) return { message: t("contacts.card.unreachable"), blocking: false };
     return null;
@@ -81,19 +81,6 @@
       return;
     }
     if (detail?.blocking) detailFlash += 1;
-  }
-
-  function describeCardError(code: ContactsErrorCode): string {
-    switch (code) {
-      case "profile_incomplete":
-        return t("contacts.card.profileIncomplete");
-      case "key_unavailable":
-        return t("contacts.card.keyPending");
-      case "identity_unavailable":
-        return t("contacts.card.identityPending");
-      default:
-        return t("contacts.card.loadFailed");
-    }
   }
 
   function showStatus(message: string, error = false): void {
@@ -232,21 +219,7 @@
     </div>
   </div>
   <div class="relative shrink-0 overflow-hidden max-[480px]:self-center">
-    <svg
-      {viewBox}
-      class={cn("aspect-square w-52 bg-white max-[480px]:w-full max-[480px]:max-w-64", !ready && "blur-xs")}
-      role="img"
-      aria-label={t("contacts.card.qrLabel", displayName)}
-      aria-hidden={!ready}
-      shape-rendering="crispEdges"
-    >
-      <rect x={-QUIET_ZONE_MODULES} y={-QUIET_ZONE_MODULES} width={matrix.width + 2 * QUIET_ZONE_MODULES} height={matrix.width + 2 * QUIET_ZONE_MODULES} fill="white" />
-      {#each matrix.modules as enabled, index (index)}
-        {#if enabled}
-          <rect x={index % matrix.width} y={Math.floor(index / matrix.width)} width="1" height="1" fill="black" />
-        {/if}
-      {/each}
-    </svg>
+    <ContactQr {matrix} label={t("contacts.card.qrLabel", displayName)} hidden={!ready} class={cn("w-52 max-[480px]:w-full max-[480px]:max-w-64", !ready && "blur-xs")} />
     {@render revealOverlay()}
   </div>
 </div>

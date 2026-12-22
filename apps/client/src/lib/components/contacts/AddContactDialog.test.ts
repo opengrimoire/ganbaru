@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 import { flushSync, mount, unmount } from "svelte";
+import { CollaborationError, type RedeemedCode } from "$lib/api/collaboration";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ParsedContactCard } from "$lib/api/contacts";
-import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
+import { getInvitationCodes } from "$lib/stores/invitation-codes.svelte";
 import AddContactDialog from "./AddContactDialog.svelte";
 
 const contactsApi = vi.hoisted(() => ({
@@ -35,8 +36,25 @@ vi.mock("$lib/components/sync/devices/MobilePairingScanner.svelte", () => ({
 }));
 
 vi.mock("$lib/stores/contacts.svelte", () => ({
-  getContacts: () => ({ sendRequest: contactsApi.sendRequest }),
+  getContacts: () => ({
+    sendRequest: contactsApi.sendRequest,
+    loadCard: () => Promise.resolve(),
+    card: { text: "GANB-mine", verificationCode: "9876", qr: { width: 1, modules: [true] }, endpointHint: "192.168.1.2:1", hasMailbox: false },
+    cardError: null,
+    cardLoading: false,
+    identity: null,
+  }),
 }));
+
+const redeemApi = vi.hoisted(() => ({ redeemInvitationCode: vi.fn<(code: string) => Promise<RedeemedCode>>() }));
+vi.mock("$lib/api/collaboration", async (importOriginal) => ({
+  ...await importOriginal<typeof import("$lib/api/collaboration")>(),
+  redeemInvitationCode: redeemApi.redeemInvitationCode,
+  listWaitingRedemptions: () => Promise.resolve([]),
+}));
+
+const server = vi.hoisted(() => ({ openDialog: vi.fn<() => void>() }));
+vi.mock("$lib/stores/invitation-server.svelte", () => ({ getInvitationServer: () => server }));
 
 function card(displayName: string, verificationCode: string, fullName: string | null = null): ParsedContactCard {
   return {
@@ -58,8 +76,11 @@ describe("AddContactDialog", () => {
   let component: ReturnType<typeof mount> | null = null;
 
   beforeEach(() => {
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
     contactsApi.parseContactCard.mockReset();
     contactsApi.sendRequest.mockReset();
+    redeemApi.redeemInvitationCode.mockReset();
+    server.openDialog.mockReset();
     target = document.createElement("div");
     document.body.append(target);
     component = mount(AddContactDialog, { target, props: { onClose: () => {} } });
@@ -67,6 +88,7 @@ describe("AddContactDialog", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllGlobals();
     if (component) await unmount(component);
     target?.remove();
     component = null;
@@ -155,14 +177,11 @@ describe("AddContactDialog", () => {
     expect(contactsApi.sendRequest.mock.lastCall?.[0]).toBe("GANB-alice");
   });
 
-  it("offers the mailbox setup instead of a retry when the sender has no mailbox", async () => {
+  it("offers the server setup instead of a retry when the sender has no server", async () => {
     await failSendWith("own_mailbox_missing");
     expect(noticeButton("Retry")).toBeUndefined();
-    noticeButton("Set up invitations")?.click();
-    const launcher = getSettingsLauncher();
-    onTestFinished(() => launcher.close());
-    expect(launcher.targetSection).toBe("contacts");
-    expect(launcher.targetContactsTab).toBe("invitations");
+    noticeButton("Set up")?.click();
+    expect(server.openDialog).toHaveBeenCalledTimes(1);
   });
 
   it("replaces a failed scan notice with what a pasted code says", async () => {
@@ -186,5 +205,46 @@ describe("AddContactDialog", () => {
 
     expect(document.body.textContent).toContain("Already a contact");
     expect(document.body.textContent).not.toContain("The camera could not be started");
+  });
+
+  it("shows this person's own code and verification code, with the QR code on demand", () => {
+    expect(document.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe("GANB-mine");
+    expect(document.body.textContent).toContain("9876");
+    expect(document.querySelector("svg[role=img]")).toBeNull();
+    noticeButton("Show QR code")?.click();
+    flushSync();
+    expect(document.querySelector("svg[role=img]")).not.toBeNull();
+  });
+
+  it("redeems an invitation code pasted in the same field and shows the code to compare", async () => {
+    redeemApi.redeemInvitationCode.mockResolvedValueOnce({ inviterKey: "key-w", inviterName: "Alice", verificationCode: "4321" });
+    typeCode("GANBC-invite");
+    expect(contactsApi.parseContactCard).not.toHaveBeenCalled();
+    noticeButton("Continue")?.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Waiting for approval"));
+    expect(document.querySelector("output")?.textContent).toBe("4321");
+    expect(document.body.textContent).toContain("Alice");
+    expect(contactsApi.sendRequest).not.toHaveBeenCalled();
+  });
+
+  it("keeps a refused invitation code in place and drops the notice once the code changes", async () => {
+    redeemApi.redeemInvitationCode.mockRejectedValueOnce(new CollaborationError("invalid_code", "bad"));
+    typeCode("GANBC-wrong");
+    noticeButton("Continue")?.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    expect(document.querySelector("textarea")?.value).toBe("GANBC-wrong");
+    typeCode("GANBC-other");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(noticeButton("Continue")?.disabled).toBe(false);
+  });
+
+  it("forgets the redeemed code when the dialog closes", async () => {
+    redeemApi.redeemInvitationCode.mockRejectedValueOnce(new CollaborationError("invalid_code", "bad"));
+    typeCode("GANBC-wrong");
+    noticeButton("Continue")?.click();
+    await vi.waitFor(() => expect(getInvitationCodes().redeem.phase).toBe("entering"));
+    if (component) await unmount(component);
+    component = null;
+    expect(getInvitationCodes().redeem.phase).toBe("closed");
   });
 });

@@ -123,5 +123,7 @@ describe("sameActionTarget", () => {
     expect(sameActionTarget({ kind: "accept", id: "a" }, { kind: "decline", id: "b" })).toBe(false);
     expect(sameActionTarget({ kind: "answerCode", codeId: "c", approve: true }, { kind: "answerCode", codeId: "c", approve: false })).toBe(true);
     expect(sameActionTarget({ kind: "answerTransfer", offerId: "o", accept: true }, { kind: "answerCode", codeId: "o", approve: true })).toBe(false);
+    expect(sameActionTarget({ kind: "clearPast", ids: ["a", "b"] }, { kind: "clearPast", ids: ["b"] })).toBe(true);
+    expect(sameActionTarget({ kind: "clearPast", ids: ["a"] }, { kind: "clearPast", ids: ["b"] })).toBe(false);
   });
 });

@@ -229,7 +229,7 @@ An always-on anchor is outside this boundary, because it is a member that holds 
 
 ### Relay mailboxes
 
-**Implemented in source; the desktop polls the mailbox.** A relay can also hold contact mailboxes. A desktop creates one under Settings > Contacts > Invitations.
+**Implemented in source; the desktop polls the mailbox.** A relay can also hold contact mailboxes. A desktop creates one from the **Invitation server** row in Settings > Contacts.
 
 - The owner key derives from the person secret.
 - Creation needs a relay setup code, or a vault admin key signature on the relay that the vault uses. That signature tells the relay which vault created which mailbox.

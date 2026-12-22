@@ -134,10 +134,11 @@
   </div>
 {/snippet}
 
-<StepsDialog {title} layer="second" {routeKey} {onClose}>
-  {#if mode === "setup" && roles.length > 1}
-    <p class="-mt-3 mb-4 text-[0.8rem] leading-5 text-muted-foreground">{t(`sync.serverSetup.about.${role}`)}</p>
-  {/if}
+{#snippet about()}
+  <p class="text-[0.8rem] leading-5 text-muted-foreground">{t(`sync.serverSetup.about.${role}`)}</p>
+{/snippet}
+
+<StepsDialog {title} layer="second" size="wide" intro={mode === "setup" && roles.length > 1 ? about : undefined} {routeKey} {onClose}>
   <div {@attach smoothHeight(swap)}>
     <div id={PANEL_ID} role="tabpanel" aria-labelledby={`${ID_PREFIX}-kind-${kind}`} class="relative">
       {#if mode === "code"}

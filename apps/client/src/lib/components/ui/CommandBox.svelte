@@ -11,8 +11,7 @@
    * A terminal command shown in monospace with a button that copies it. The prompt marker is
    * decoration only: it is not selectable and the button copies the command alone. A command
    * wider than the box scrolls sideways under a visible scrollbar, and the text keeps equal space
-   * above and below while the scrollbar shows. Several lines show without a prompt in a box of
-   * bounded height. The font size follows the `class` text size.
+   * above and below while the scrollbar shows. Several lines show in full and without a prompt. The font size follows the `class` text size.
    */
   let {
     command,
@@ -62,7 +61,7 @@
   {#if multiline}
   <!-- A focusable box lets the keyboard scroll it; the text stays on one line so the box adds no spaces of its own. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <pre class="command-scroll max-h-40 w-0 min-w-0 flex-1 overflow-auto py-1.5 ps-3 font-mono leading-5 whitespace-pre text-foreground outline-none" tabindex="0"><code>{command}</code></pre>
+  <pre class="command-scroll w-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden py-1.5 ps-3 font-mono leading-5 whitespace-pre text-foreground outline-none" tabindex="0"><code>{command}</code></pre>
   {:else}
   <code
     bind:this={scrollElement}

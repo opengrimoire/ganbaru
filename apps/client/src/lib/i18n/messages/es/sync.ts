@@ -105,21 +105,6 @@ export const sync = {
     },
     address: "Dirección del servidor, como 192.168.1.20",
   },
-  serverNeed: {
-    title: "¿Necesitas un servidor?",
-    sameNetwork: {
-      when: "Tus dispositivos comparten una red",
-      answer: "No, se encuentran entre sí",
-    },
-    apart: {
-      when: "Están en lugares distintos y una computadora suele estar encendida",
-      answer: "No, ponlos en la misma VPN, como Tailscale",
-    },
-    rarelyTogether: {
-      when: "Rara vez están encendidos al mismo tiempo",
-      answer: "Sí, el servidor los mantiene sincronizados",
-    },
-  },
   serverUpdate: {
     open: "Cómo actualizar",
     titleAnchor: "Actualiza tu servidor ancla instalado con",
@@ -215,7 +200,6 @@ export const sync = {
     steps: {
       setUp: "Configura un servidor en un equipo que siempre esté encendido",
       showSteps: "Ver pasos",
-      needOne: "¿Necesito uno?",
       getCode: "Obtén de él un código de configuración",
       showCommand: "Ver comando",
     },

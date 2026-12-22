@@ -1,6 +1,5 @@
 <script lang="ts">
   import { addSyncServer, SyncServerError } from "$lib/api/sync";
-  import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import ServerSetupButton from "$lib/components/sync/ServerSetupButton.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
@@ -52,7 +51,6 @@
   let code = $state("");
   let takeAnchor = $state(true);
   let input = $state<HTMLInputElement | null>(null);
-  let needOpen = $state(false);
   const isAnchorCode = $derived(code.trim().startsWith(ANCHOR_CODE_PREFIX));
   const canSubmit = $derived(request.phase !== "adding" && code.trim().length > 0);
 
@@ -98,12 +96,7 @@
   <NumberedStep number={1} total={3}>
     <div class="min-w-0 flex-1 pt-0.5 pb-4">
       <p class={TEXT_CLASS}>{t("sync.server.steps.setUp")}</p>
-      <div class="mt-2 flex flex-wrap gap-2">
-        <ServerSetupButton label={t("sync.server.steps.showSteps")} roles={["anchor", "relay"]} class={BUTTON_SIZE_CLASS} />
-        <button type="button" class={[SETTINGS_SECONDARY_BUTTON_CLASS, BUTTON_SIZE_CLASS]} onclick={() => { needOpen = true; }}>
-          {t("sync.server.steps.needOne")}
-        </button>
-      </div>
+      <ServerSetupButton label={t("sync.server.steps.showSteps")} roles={["anchor", "relay"]} class={["mt-2", BUTTON_SIZE_CLASS]} />
     </div>
   </NumberedStep>
   <NumberedStep number={2} total={3}>
@@ -148,9 +141,3 @@
     </div>
   </NumberedStep>
 </ol>
-
-{#if needOpen}
-  {#await import("$lib/components/sync/ServerNeedDialog.svelte") then { default: ServerNeedDialog }}
-    <ServerNeedDialog onClose={() => { needOpen = false; }} />
-  {/await}
-{/if}

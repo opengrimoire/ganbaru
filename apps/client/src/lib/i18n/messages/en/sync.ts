@@ -100,21 +100,6 @@ export const sync = {
     },
     address: "Server address, such as 192.168.1.20",
   },
-  serverNeed: {
-    title: "Do you need a server?",
-    sameNetwork: {
-      when: "Your devices share a network",
-      answer: "No, they find each other",
-    },
-    apart: {
-      when: "They're in different places and a computer is usually on",
-      answer: "No, put them on the same VPN, such as Tailscale",
-    },
-    rarelyTogether: {
-      when: "They're rarely on at the same time",
-      answer: "Yes, the server keeps them in sync",
-    },
-  },
   serverUpdate: {
     open: "How to update",
     titleAnchor: "Update your anchor server installed with",
@@ -210,7 +195,6 @@ export const sync = {
     steps: {
       setUp: "Set up a server on a machine that's always on",
       showSteps: "Show steps",
-      needOne: "Do I need one?",
       getCode: "Get a setup code from it",
       showCommand: "Show command",
     },

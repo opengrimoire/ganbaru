@@ -1,7 +1,7 @@
 <script lang="ts">
   import X from "@lucide/svelte/icons/x";
   import { onMount, tick } from "svelte";
-  import AboutAcknowledgments from "$lib/components/settings/sections/AboutAcknowledgments.svelte";
+  import AboutCredits from "$lib/components/settings/sections/AboutCredits.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -12,9 +12,19 @@
 
   const licenseBlocks = parseLicenseText(licenseText);
 
-  let { kind, onClose }: { kind: "license" | "acknowledgments"; onClose: () => void } = $props();
+  /** What the dialog shows. `acknowledgments` lists the credits of every kind together. */
+  type InformationKind = "license" | "acknowledgments" | "sounds" | "icons";
+
+  let { kind, onClose }: { kind: InformationKind; onClose: () => void } = $props();
   const { t } = getLocalization();
-  const title = $derived(kind === "license" ? t("vaultSetup.licenseButton") : t("settings.about.acknowledgmentsHeading"));
+  const title = $derived.by(() => {
+    switch (kind) {
+      case "license": return t("vaultSetup.licenseButton");
+      case "acknowledgments": return t("settings.about.acknowledgmentsHeading");
+      case "sounds": return t("settings.about.soundEffects");
+      case "icons": return t("settings.about.icons");
+    }
+  });
   let dialog = $state<HTMLDivElement | null>(null);
   let content = $state<HTMLDivElement | null>(null);
 
@@ -87,7 +97,17 @@
           {/each}
         </div>
       {:else}
-        <AboutAcknowledgments showHeading={false} />
+        <div class="-mx-1 flex flex-col gap-4 wrap-break-word">
+          <h2 class="px-1 pr-10 text-base font-semibold leading-snug text-foreground">{title}</h2>
+          {#if kind === "acknowledgments"}
+            <h3 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.soundEffects")}</h3>
+            <AboutCredits kind="sounds" />
+            <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.icons")}</h3>
+            <AboutCredits kind="icons" />
+          {:else}
+            <AboutCredits {kind} />
+          {/if}
+        </div>
       {/if}
     </div>
   </div>

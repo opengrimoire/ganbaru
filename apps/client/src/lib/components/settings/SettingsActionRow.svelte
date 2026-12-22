@@ -15,7 +15,8 @@
     labelAdornment,
   }: {
     label: string;
-    description?: string;
+    /** Plain text, or a snippet for text with links or several lines. */
+    description?: string | Snippet;
     actions?: Snippet;
     /** Announces the text when it changes, for rows that show a live state. */
     role?: "status";
@@ -39,7 +40,9 @@
         <div class="text-[0.866667rem] wrap-anywhere text-foreground">{label}</div>
       {/if}
       {#if description}
-        <div class={cn("wrap-anywhere text-muted-foreground", icon ? "text-[0.733333rem] leading-[1.4]" : "mt-0.5 text-[0.8rem] leading-5")}>{description}</div>
+        <div class={cn("wrap-anywhere text-muted-foreground", icon ? "text-[0.733333rem] leading-[1.4]" : "mt-0.5 text-[0.8rem] leading-5")}>
+          {#if typeof description === "string"}{description}{:else}{@render description()}{/if}
+        </div>
       {/if}
     </div>
   </div>

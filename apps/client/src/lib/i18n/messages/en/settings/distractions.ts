@@ -211,11 +211,9 @@ export const distractions = {
       trading: "Trading",
     },
     blockedWebsites: "Blocked websites",
-    blockedWebsitesDescription:
-      "Block selected domains when browser blocking is active. Example: youtube.com",
+    blockedWebsitesDescription: "Example: youtube.com",
     exceptions: "Exceptions",
-    exceptionsDescription:
-      "Allow specific subdomains inside blocked domains. Example: music.youtube.com",
+    exceptionsDescription: "Example: music.youtube.com",
     allowedWebsites: "Allowed websites",
     allowedWebsitesDescription:
       "Only these domains stay available in whitelist mode. Example: github.com",

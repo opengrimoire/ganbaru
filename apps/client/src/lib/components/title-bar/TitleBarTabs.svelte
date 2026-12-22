@@ -429,8 +429,8 @@
 
   /**
    * Measure each group's line from its label to its last tab, so it runs unbroken under whatever the group shows,
-   * such as a new tab's address field, and follows a tab of the group dragged past the last slot. The line of a group
-   * dragged as a whole is drawn shifted along with it.
+   * such as a new tab's address field. A dragged tab of the group counts where it is drawn, so the line grows and shrinks
+   * with it, never short of the group's other tabs. The line of a group dragged as a whole is drawn shifted along with it.
    */
   function measureGroupLines(): void {
     groupLines = shownGroups.flatMap((group) => {
@@ -444,7 +444,7 @@
         if (item.kind === "tab" && isLifted(item.tab)) continue;
         const drawn = item.key === heldId ? movingOffset : item.key === incomingTab?.id ? incomingOffset : 0;
         left = Math.min(left, element.offsetLeft);
-        right = Math.max(right, element.offsetLeft + element.offsetWidth + Math.max(0, drawn));
+        right = Math.max(right, element.offsetLeft + element.offsetWidth + drawn);
       }
       return right > left ? [{ id: group.id, left, width: right - left }] : [];
     });
@@ -931,8 +931,10 @@
       settle(id);
     }
     tabs.finishDrag(id, { accepted: true, screen: tearOffWindowPosition(event.screenX, event.screenY) });
-    incomingOffset = 0;
-    endDrag();
+    slideLayout(() => {
+      incomingOffset = 0;
+      endDrag();
+    }, [id]);
   }
 
   /** Take another window's tab out of the strip once it is off the bar or outside the window, sliding the rest back. */
@@ -1228,9 +1230,16 @@
     const lifted = offBar;
     const origin = nativeDrag?.origin ?? null;
     tabs.finishDrag(held.id, { accepted: true, screen });
-    if (lifted) departures.hold(held.id, tabs.detach(held.id, screen), origin);
-    else settle(held.id);
-    endDrag();
+    if (lifted) {
+      departures.hold(held.id, tabs.detach(held.id, screen), origin);
+      endDrag();
+      return;
+    }
+    // The line of the tab's group eases to the slot along with the tab.
+    slideLayout(() => {
+      settle(held.id);
+      endDrag();
+    }, [held.id]);
   }
 
   /** Ease a tab, or the group with the label `key`, dropped on the bar from where it was drawn into its slot. */
@@ -1672,7 +1681,7 @@
         <div
           data-group-line={tabStripLabelKey(line.id)}
           class={cn(
-            "pointer-events-none absolute bottom-0 z-3 h-(--tab-group-line) rounded-full",
+            "titlebar-group-line pointer-events-none absolute bottom-0 z-3 h-(--tab-group-line) rounded-full",
             settlingKey === tabStripLabelKey(line.id) && "titlebar-settling",
           )}
           style:left={`calc(${line.left}px + var(--tab-group-line-inset))`}
@@ -1839,6 +1848,15 @@
 
   .titlebar-add.titlebar-add-pushed {
     transition: none;
+  }
+
+  /* On a fractional display scale, WebKit can leave the last, partly covered pixel column of a moving piece on screen.
+     This margin, which paints nothing, makes the area it redraws reach past the piece's edge. */
+  .titlebar-tab,
+  .titlebar-group-label,
+  .titlebar-tab-layer,
+  .titlebar-group-line {
+    box-shadow: 0 0 0 2px transparent;
   }
 
   /* Lies exactly behind the tabs, which the strip centers. */

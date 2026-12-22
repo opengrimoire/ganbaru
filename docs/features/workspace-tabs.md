@@ -57,7 +57,7 @@ A tab's context menu follows a browser's: a new tab to the right, groups, [split
 
 ## Tab groups
 
-Grouped tabs sit together after a label with the group's name and color. On desktop, one line in that color runs under the label and every tab of the group, including a new tab.
+Grouped tabs sit together after a label with the group's name and color. On desktop, one line in that color runs under the label and every tab of the group, including a new tab. While the user drags a tab of the group, the line follows the edge of that tab.
 
 On desktop, a group works like a browser tab group:
 

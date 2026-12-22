@@ -21,11 +21,11 @@
   } from "./focus-access-review";
   import {
     focusAccessGranted,
-    focusAccessSensitive,
     focusAccessSteps,
     type FocusAccessStatuses,
     type FocusAccessStep,
   } from "$lib/mobile/focus-access-steps";
+  import { focusAccessBody, focusAccessDisclosure } from "$lib/mobile/focus-access-copy";
   import { readFocusAccessStatuses, UNREAD_FOCUS_ACCESS_STATUSES } from "$lib/mobile/focus-access-statuses";
   import { setOnboardingPermissionCount } from "$lib/mobile/onboarding-permissions.svelte";
   import {
@@ -210,25 +210,6 @@
     }
   }
 
-  function stepBody(step: FocusAccessStep): string {
-    switch (step) {
-      case "notifications": return t("mobile.focusOnboarding.notificationsBody", appLabel);
-      case "exact-alarm": return t("mobile.focusOnboarding.exactAlarmBody");
-      case "autostart": return t("mobile.focusOnboarding.autostartBody", appLabel);
-      case "battery": return t("mobile.focusOnboarding.batteryBody", appLabel);
-      case "usage-access": return t("mobile.focusOnboarding.usageAccessBody", appLabel);
-      case "app-blocking": return t("mobile.focusOnboarding.appBlockingBody", appLabel);
-    }
-  }
-
-  /** What sensitive access lets Ganbaru see, and what it never sees. */
-  function stepBoundary(step: FocusAccessStep): { sees: string; neverSees: string } | null {
-    if (!focusAccessSensitive(step)) return null;
-    return step === "usage-access"
-      ? { sees: t("mobile.focusOnboarding.usageAccessSees"), neverSees: t("mobile.focusOnboarding.usageAccessNeverSees") }
-      : { sees: t("mobile.focusOnboarding.appBlockingSees"), neverSees: t("mobile.focusOnboarding.appBlockingNeverSees") };
-  }
-
   /**
    * The step's primary action: continue once its access is on, or once the person came back from settings Android
    * cannot check; otherwise open its settings, or ask for notifications in place while Android still can, once the
@@ -298,19 +279,16 @@
       </div>
     {:else}
       {@const step = current}
-      {@const boundary = stepBoundary(step)}
+      {@const disclosure = focusAccessDisclosure(t, step)}
       <div class="@container flex h-full flex-col">
         <div class="relative min-h-0 flex-1 overflow-hidden">
           <div class="absolute inset-0">
             {#key step}
-              <WelcomeSceneStep headline={t("mobile.focusOnboarding.permissionProgress", index + 1, steps.length)} body={stepBody(step)} asideBelow>
+              <WelcomeSceneStep headline={t("mobile.focusOnboarding.permissionProgress", index + 1, steps.length)} body={focusAccessBody(t, step, appLabel)} asideBelow>
                 {#snippet details()}
-                  {#if boundary}
-                    <!-- The data line comes last so the two lines about what the app does follow its description. -->
-                    <p class="text-sm leading-6 text-muted-foreground @min-[560px]:text-base @min-[560px]:leading-7">{boundary.sees}</p>
-                    <p class="text-sm leading-6 text-muted-foreground @min-[560px]:text-base @min-[560px]:leading-7">{boundary.neverSees}</p>
-                    <p class="text-sm leading-6 text-muted-foreground @min-[560px]:text-base @min-[560px]:leading-7">{t("mobile.focusOnboarding.privacyPoint")}</p>
-                  {/if}
+                  {#each disclosure as line (line)}
+                    <p class="text-sm leading-6 text-muted-foreground @min-[560px]:text-base @min-[560px]:leading-7">{line}</p>
+                  {/each}
                   {#if step === "battery" && statuses.background?.backgroundRestricted}
                     <p class="text-sm leading-6 text-foreground @min-[560px]:text-base @min-[560px]:leading-7">{t("mobile.focusOnboarding.backgroundRestricted")}</p>
                   {/if}

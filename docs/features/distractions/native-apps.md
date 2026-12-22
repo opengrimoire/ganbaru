@@ -65,6 +65,6 @@ The service rejects Ganbaru, Home, Settings, dialer, system UIDs, unknown packag
 
 The lightweight Guardian process receives validated rule and phase projections through a private, signature-protected boundary. It keeps a bounded journal while the main Activity is absent. Journal import accepts only the current vault identity. The projection is rebuildable device state, not canonical user configuration.
 
-Usage Access and Accessibility each need their own localized disclosure immediately before the app opens system settings. Returning from settings refreshes the actual status. Revocation or denial leaves a useful read-only configuration surface and a direct recovery action.
+Usage Access and Accessibility each need their own localized disclosure immediately before the app opens system settings. Returning from settings refreshes the actual status. The phone lists a permission only while it is missing. Desktop cannot read or change phone permissions, so it does not show them; the shared mobile rules stay editable there. Revocation or denial leaves a useful read-only configuration surface and a direct recovery action.
 
 See [Android native services and data](../../platforms/android/native-services-and-data.md) and [Android permissions and security](../../platforms/android/permissions-and-security.md).

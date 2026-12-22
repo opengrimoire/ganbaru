@@ -365,6 +365,12 @@ export default defineConfig({
           ? "src/lib/components/settings/distractions/DistractionsBrowserConnectionStatus.mobile.svelte"
           : "src/lib/components/settings/distractions/DistractionsBrowserConnectionStatus.svelte",
       ),
+      "$lib/components/settings/distractions/DistractionsMobileAccess.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/settings/distractions/DistractionsMobileAccess.mobile.svelte"
+          : "src/lib/components/settings/distractions/DistractionsMobileAccess.svelte",
+      ),
       "$lib/components/themes/editor/mobile-editor-loader": path.resolve(
         configDir,
         isMobileBuild

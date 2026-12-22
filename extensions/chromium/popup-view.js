@@ -1,4 +1,3 @@
-/** @typedef {import("./messages.js").Messages} Messages */
 /** @typedef {"focus" | "short_break" | "long_break"} Phase */
 
 /**
@@ -10,19 +9,9 @@
  */
 
 /**
- * The site row: its host, what the rules do with it, and its usage limit.
- *
- * @typedef {object} SiteView
- * @property {string} host
- * @property {string} status
- * @property {boolean} blocked
- * @property {{ text: string, usedFraction: number } | null} limit
- */
-
-/**
  * @typedef {{ kind: "disconnected" }
  *   | { kind: "closed" }
- *   | { kind: "open", session: SessionView, site: SiteView | null }} PopupView
+ *   | { kind: "open", session: SessionView }} PopupView
  */
 
 const PHASES = ["focus", "short_break", "long_break"];
@@ -52,22 +41,17 @@ function amount(value) {
 /**
  * Turns an answer of the native host into what the popup shows.
  *
- * @param {unknown} response Answer to `get_page_state`, or null when the host did not answer.
+ * @param {unknown} response Answer to `get_popup_state`, or null when the host did not answer.
  * @param {PopupView | null} previous View on screen.
- * @param {Messages} messages Catalog for the browser language.
  * @param {number} nowMs Time the answer arrived.
  * @returns {PopupView}
  */
-export function popupView(response, previous, messages, nowMs) {
-  const state = isRecord(response) ? response.pageState : null;
+export function popupView(response, previous, nowMs) {
+  const state = isRecord(response) ? response.popupState : null;
   if (!isRecord(state)) return { kind: "disconnected" };
   if (state.app === "closed") return { kind: "closed" };
   const previousSession = previous?.kind === "open" ? previous.session : null;
-  return {
-    kind: "open",
-    session: sessionView(state, previousSession, nowMs),
-    site: siteView(state, messages),
-  };
+  return { kind: "open", session: sessionView(state, previousSession, nowMs) };
 }
 
 /**
@@ -90,74 +74,6 @@ function sessionView(state, previous, nowMs) {
     && previous.phase === phase
     && Math.abs(previous.endsAtMs - endsAtMs) < DEADLINE_TOLERANCE_MS;
   return { kind: "running", phase, endsAtMs: steady ? previous.endsAtMs : endsAtMs, totalMs };
-}
-
-/**
- * @param {Record<string, unknown>} state
- * @param {Messages} messages
- * @returns {SiteView | null}
- */
-function siteView(state, messages) {
-  const site = state.site;
-  if (!isRecord(site) || typeof site.host !== "string") return null;
-  const limit = isRecord(site.limit) ? site.limit : null;
-  const period = limit?.period === "week" ? "week" : "day";
-  const limitSeconds = amount(limit?.limitSeconds);
-  const usedSeconds = Math.min(amount(limit?.usedSeconds), limitSeconds);
-  return {
-    host: site.host.replace(/^www\./, ""),
-    status: siteStatus(site, state.blockingEnabled === true, period, messages),
-    blocked: site.blockedBy === "rules" || site.blockedBy === "limit",
-    limit: limitSeconds > 0
-      ? {
-        text: messages.limitUse[period](
-          formatMinutes(usedSeconds, messages.locale),
-          formatMinutes(limitSeconds, messages.locale),
-        ),
-        usedFraction: usedSeconds / limitSeconds,
-      }
-      : null,
-  };
-}
-
-/**
- * @param {Record<string, unknown>} site
- * @param {boolean} blockingEnabled
- * @param {"day" | "week"} period
- * @param {Messages} messages
- * @returns {string}
- */
-function siteStatus(site, blockingEnabled, period, messages) {
-  if (site.blockedBy === "limit") return messages.limitReached[period];
-  if (site.blockedBy === "rules") return messages.blockedNow;
-  if (!blockingEnabled) return messages.blockingOff;
-  const phases = Array.isArray(site.blockedPhases)
-    ? PHASES.filter((phase) => site.blockedPhases.includes(phase))
-    : [];
-  if (phases.length === 0) return messages.notBlocked;
-  const allBreaks = phases.includes("short_break") && phases.includes("long_break");
-  const names = allBreaks
-    ? [...phases.filter((phase) => phase === "focus"), "breaks"]
-    : phases;
-  const list = new Intl.ListFormat(messages.locale, { type: "conjunction" })
-    .format(names.map((name) => messages.blockedPhases[name]));
-  return messages.blockedDuring(list);
-}
-
-/**
- * Formats a usage amount in whole minutes, such as `45 min` or `1 h 30 min`.
- *
- * @param {number} seconds
- * @param {string} locale
- * @returns {string}
- */
-export function formatMinutes(seconds, locale) {
-  const minutes = Math.floor(seconds / 60);
-  const number = new Intl.NumberFormat(locale);
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (hours === 0) return `${rest} min`;
-  return rest === 0 ? `${number.format(hours)} h` : `${number.format(hours)} h ${rest} min`;
 }
 
 /**

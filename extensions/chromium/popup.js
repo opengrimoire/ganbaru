@@ -1,5 +1,4 @@
 import { HOST_NAME } from "./host-config.js";
-import { decisionUrl, hostFromUrl, isSupportedPageUrl } from "./page-url.js";
 import { messagesFor } from "./messages.js";
 import { formatCountdown, popupView, remainingMsAt, ringFraction } from "./popup-view.js";
 
@@ -26,37 +25,17 @@ document.documentElement.lang = messages.locale;
 elements.retry.textContent = messages.tryAgain;
 
 /**
- * URL of the page in the current tab, or of the page that the block page replaced.
- *
- * @returns {Promise<string | null>}
- */
-async function currentPageUrl() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const url = tab?.url;
-  if (isSupportedPageUrl(url)) return url;
-  if (!url?.startsWith(chrome.runtime.getURL("blocked.html"))) return null;
-  const key = `blockedPage:${new URL(url).searchParams.get("blocked")}`;
-  const original = (await chrome.storage.session.get(key))[key]?.originalUrl;
-  return isSupportedPageUrl(original) ? original : null;
-}
-
-/**
  * Asks the native host directly, so the popup also works while the browser still runs the
  * service worker of an earlier extension version.
  *
- * @param {string | null} url
  * @returns {Promise<unknown>} The answer, or null when the host does not give one.
  */
-function requestPageState(url) {
+function requestPopupState() {
   return new Promise((resolve) => {
     const timeout = setTimeout(() => resolve(null), ANSWER_TIMEOUT_MS);
     chrome.runtime.sendNativeMessage(
       HOST_NAME,
-      {
-        type: "get_page_state",
-        url: url ? decisionUrl(url) : null,
-        host: url ? hostFromUrl(url) : null,
-      },
+      { type: "get_popup_state" },
       (response) => {
         clearTimeout(timeout);
         resolve(chrome.runtime.lastError ? null : response);
@@ -69,11 +48,10 @@ async function refresh() {
   clearTimeout(refreshTimer);
   latestRequest += 1;
   const request = latestRequest;
-  const url = await currentPageUrl().catch(() => null);
-  const response = await requestPageState(url);
+  const response = await requestPopupState();
   if (request !== latestRequest) return;
-  view = popupView(response, view, messages, Date.now());
-  render(view, url);
+  view = popupView(response, view, Date.now());
+  render(view);
   refreshTimer = setTimeout(refresh, nextRefreshDelay(view));
 }
 
@@ -92,15 +70,13 @@ function nextRefreshDelay(current) {
 
 /**
  * @param {PopupView} next
- * @param {string | null} url Page the view describes.
  */
-function render(next, url) {
+function render(next) {
   elements.open.hidden = next.kind !== "open";
   elements.notice.hidden = next.kind === "open";
   elements.retry.disabled = false;
   if (next.kind === "open") {
     renderSession();
-    renderSite(next.site, url);
     return;
   }
   const closed = next.kind === "closed";
@@ -126,26 +102,6 @@ function renderSession() {
   // A round cap would still paint a dot on an empty arc.
   elements["ring-arc"].style.visibility = fraction > 0 ? "visible" : "hidden";
   elements["ring-arc"].style.strokeDasharray = `${fraction * 100} 100`;
-}
-
-/**
- * @param {import("./popup-view.js").SiteView | null} site
- * @param {string | null} url
- */
-function renderSite(site, url) {
-  elements.site.hidden = !site || !url;
-  if (!site || !url) return;
-  const pageUrl = encodeURIComponent(decisionUrl(url) ?? "");
-  const icon = chrome.runtime.getURL(`/_favicon/?pageUrl=${pageUrl}&size=32`);
-  if (elements["site-icon"].src !== icon) elements["site-icon"].src = icon;
-  elements["site-host"].textContent = site.host;
-  elements["site-host"].title = site.host;
-  elements["site-status"].textContent = site.status;
-  elements["site-status"].classList.toggle("blocked", site.blocked);
-  elements.limit.hidden = site.limit === null;
-  if (!site.limit) return;
-  elements["limit-text"].textContent = site.limit.text;
-  elements["limit-fill"].style.width = `${site.limit.usedFraction * 100}%`;
 }
 
 elements.retry.addEventListener("click", () => {

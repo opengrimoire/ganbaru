@@ -52,14 +52,13 @@ The block page is deliberately quiet. It shows the normalized host, whether a da
 
 ## Popup
 
-The popup answers two questions: how the session goes, and what happens with the current site. It is a status surface, not a second settings app.
+The popup answers one question: how the session goes. It is a status surface, not a second settings app. It does not repeat what is blocked, because the user chose those rules and the block page already explains a block.
 
 - A ring shows the phase and its remaining time. A paused session keeps its time, and an open app without a session shows an empty ring.
-- A card shows the site of the current tab, when the rules block it, and the usage limit with the least time left. Pages that are not websites have no card.
 - When the app is closed or the host does not answer, one message says what to do.
 - The session stays visible while website blocking is off.
 
-The popup reads this state through `get_page_state`. The host answers it without recording a block event. The popup follows the browser language (English or Spanish) and the browser light or dark preference.
+The popup reads this state through `get_popup_state`. The request carries no page address. The popup follows the browser language (English or Spanish) and the browser light or dark preference.
 
 ## Safety allowlist
 

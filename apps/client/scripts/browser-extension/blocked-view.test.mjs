@@ -23,6 +23,8 @@ describe("blocked page text", () => {
   it("names the phase that blocks the site", () => {
     expect(blockedView(blockedBy("X", { phase: "short_break", remainingSeconds: 300 }), en).detail)
       .toBe("5 min left in this break");
+    expect(blockedView(blockedBy("X", { remainingSeconds: 5_400 }), en).detail)
+      .toBe("1 h 30 min left in focus");
     expect(blockedView(blockedBy("X", { paused: true }), en).detail).toBe("Session paused");
   });
 

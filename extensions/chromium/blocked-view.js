@@ -1,5 +1,3 @@
-import { formatMinutes } from "./popup-view.js";
-
 /** @typedef {import("./messages.js").Messages} Messages */
 
 /**
@@ -51,4 +49,20 @@ function sessionDetail(state, messages) {
   const seconds = state?.remainingSeconds;
   if (!timeLeft || typeof seconds !== "number" || !(seconds > 0)) return "";
   return timeLeft(formatMinutes(Math.ceil(seconds / 60) * 60, messages.locale));
+}
+
+/**
+ * Formats a duration in whole minutes, such as `45 min` or `1 h 30 min`.
+ *
+ * @param {number} seconds
+ * @param {string} locale
+ * @returns {string}
+ */
+function formatMinutes(seconds, locale) {
+  const minutes = Math.floor(seconds / 60);
+  const number = new Intl.NumberFormat(locale);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `${rest} min`;
+  return rest === 0 ? `${number.format(hours)} h` : `${number.format(hours)} h ${rest} min`;
 }

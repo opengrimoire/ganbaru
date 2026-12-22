@@ -36,7 +36,7 @@ If you add a file that the browser loads, add it to `EXTENSION_FILES` in `apps/c
 3. Add `reddit.com` to the blocked websites.
 4. Start a Pomodoro focus phase and open `https://reddit.com`.
 5. Confirm that the browser shows the Ganbaru block page.
-6. Click the extension on the block page. Confirm that the popup counts the phase down and says that `reddit.com` is blocked.
+6. Click the extension on the block page. Confirm that the popup counts the phase down.
 7. Add another blocked website while focus is active. After the next state poll, confirm that an open tab for that website redirects.
 8. Stop the Pomodoro session and confirm that the site is allowed again.
 

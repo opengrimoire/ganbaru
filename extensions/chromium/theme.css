@@ -3,12 +3,10 @@
   color-scheme: light dark;
   --background: #f4f4f7;
   --page: #ffffff;
-  --card: #ffffff;
   --foreground: #17171f;
   --muted-foreground: #6f6f7a;
   --track: rgb(23 23 31 / 12%);
   --arc: rgb(23 23 31 / 72%);
-  --border: rgb(0 0 20 / 10%);
   --button: #404048;
   --button-foreground: #ffffff;
 }
@@ -17,12 +15,10 @@
   :root {
     --background: #27282a;
     --page: #151518;
-    --card: #2e2f31;
     --foreground: #ececf2;
     --muted-foreground: #9c9ca8;
     --track: rgb(255 255 255 / 14%);
     --arc: rgb(255 255 255 / 80%);
-    --border: rgb(255 255 255 / 10%);
     --button: #ececf2;
     --button-foreground: #27282a;
   }

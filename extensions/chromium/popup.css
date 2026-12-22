@@ -9,8 +9,8 @@
 /* The size never depends on the content, so the popup does not resize when an answer arrives. */
 html,
 body {
-  width: 272px;
-  height: 296px;
+  width: 240px;
+  height: 240px;
   margin: 0;
   overflow: hidden;
   background: var(--background);
@@ -47,8 +47,8 @@ p {
 }
 
 .ring {
-  width: 144px;
-  height: 144px;
+  width: 184px;
+  height: 184px;
   fill: none;
   stroke-width: 6;
 }
@@ -69,11 +69,11 @@ p {
 }
 
 .time {
-  font-size: 30px;
+  font-size: 36px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   letter-spacing: -0.02em;
-  line-height: 36px;
+  line-height: 42px;
 }
 
 .phase {
@@ -85,75 +85,10 @@ p {
   opacity: 0.5;
 }
 
-.site {
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card);
-}
-
-.site-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.site-icon {
-  flex: none;
-  width: 20px;
-  height: 20px;
-}
-
-.site-text {
-  min-width: 0;
-}
-
-.site-host {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-}
-
-.site-status {
-  color: var(--muted-foreground);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.site-status.blocked {
-  color: var(--foreground);
-}
-
-.limit {
-  margin-top: 10px;
-}
-
-.limit-track {
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--track);
-}
-
-.limit-fill {
-  height: 100%;
-  border-radius: 2px;
-  background: var(--arc);
-}
-
-.limit-text {
-  margin-top: 5px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  line-height: 16px;
-}
-
 .notice {
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 20px;
   text-align: center;
 }
 

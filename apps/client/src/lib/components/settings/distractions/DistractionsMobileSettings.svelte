@@ -194,7 +194,6 @@
     focusDescription={t("settings.distractions.mobile.focusDescription")}
     shortBreakDescription={t("settings.distractions.mobile.shortBreakDescription")}
     longBreakDescription={t("settings.distractions.mobile.longBreakDescription")}
-    pauseDescription={t("settings.distractions.mobile.pauseDescription")}
     onScheduleChange={requestConfigurationChange}
   />
 

@@ -19,7 +19,8 @@ export const distractions = {
     blockDuringFocus: "Block during focus",
     blockDuringShortBreaks: "Block during short breaks",
     blockDuringLongBreaks: "Block during long breaks",
-    pauseIfFocusPaused: "Pause if the focus session is paused",
+    pauseIfFocusPaused: "Pause while focus is paused",
+    pauseIfFocusPausedDescription: "Only when you pause it yourself, not when you go idle",
     websiteMode: "Website mode",
     websiteModeDescription: "Choose how listed websites are handled",
     blacklistDescription: "Blocks listed websites",
@@ -70,8 +71,6 @@ export const distractions = {
     focusDescription: "Apply app rules while a focus session is running",
     shortBreakDescription: "Apply app rules during short breaks",
     longBreakDescription: "Apply app rules during long breaks",
-    pauseDescription:
-      "Pause mobile app blocking while focus is manually paused, then resume when focus continues",
     blockedApps: "Blocked apps",
     blockedAppsDescription: "Return Home when a selected app is blocked",
     noBlockedApps: "No blocked apps yet",
@@ -233,8 +232,6 @@ export const distractions = {
     focusDescription: "Apply website rules while a focus session is running",
     shortBreakDescription: "Apply website rules during short breaks",
     longBreakDescription: "Apply website rules during long breaks",
-    pauseDescription:
-      "Pause website blocking while focus is manually paused, then resume when focus continues",
     modeDescription: "Choose whether listed websites are blocked or allowed",
     blacklistMode: "Blacklist mode",
     whitelistMode: "Whitelist mode",
@@ -293,8 +290,6 @@ export const distractions = {
     focusDescription: "Apply app rules while a focus session is running",
     shortBreakDescription: "Apply app rules during short breaks",
     longBreakDescription: "Apply app rules during long breaks",
-    pauseDescription:
-      "Pause desktop app blocking while focus is manually paused, then resume when focus continues",
     blocklist: "Blocklist",
     addApp: "Add app",
     chooseAppToBlock: "Choose an app to block",

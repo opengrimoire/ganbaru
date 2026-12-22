@@ -22,7 +22,8 @@ export const distractions = {
     blockDuringFocus: "Bloquear durante enfoque",
     blockDuringShortBreaks: "Bloquear durante descansos cortos",
     blockDuringLongBreaks: "Bloquear durante descansos largos",
-    pauseIfFocusPaused: "Pausar si se pausa la sesión de enfoque",
+    pauseIfFocusPaused: "Pausar mientras el enfoque está en pausa",
+    pauseIfFocusPausedDescription: "Solo cuando lo pausas tú, no por inactividad",
     websiteMode: "Modo de sitios web",
     websiteModeDescription: "Elige cómo se manejan los sitios listados",
     blacklistDescription: "Bloquea los sitios listados",
@@ -73,8 +74,6 @@ export const distractions = {
     focusDescription: "Aplica reglas de apps mientras una sesión de enfoque está activa",
     shortBreakDescription: "Aplica reglas de apps durante descansos cortos",
     longBreakDescription: "Aplica reglas de apps durante descansos largos",
-    pauseDescription:
-      "Pausa el bloqueo móvil mientras el enfoque está pausado manualmente y lo reanuda al continuar",
     blockedApps: "Apps bloqueadas",
     blockedAppsDescription: "Vuelve al inicio cuando una app seleccionada está bloqueada",
     noBlockedApps: "Aún no hay apps bloqueadas",
@@ -236,8 +235,6 @@ export const distractions = {
     focusDescription: "Aplica reglas de sitios web mientras una sesión de enfoque está activa",
     shortBreakDescription: "Aplica reglas de sitios web durante descansos cortos",
     longBreakDescription: "Aplica reglas de sitios web durante descansos largos",
-    pauseDescription:
-      "Pausa el bloqueo de sitios web mientras el enfoque está pausado manualmente y lo reanuda cuando continúa",
     modeDescription: "Elige si los sitios listados se bloquean o se permiten",
     blacklistMode: "Modo de lista bloqueada",
     whitelistMode: "Modo de lista permitida",
@@ -297,8 +294,6 @@ export const distractions = {
     focusDescription: "Aplica reglas de apps mientras una sesión de enfoque está activa",
     shortBreakDescription: "Aplica reglas de apps durante descansos cortos",
     longBreakDescription: "Aplica reglas de apps durante descansos largos",
-    pauseDescription:
-      "Pausa el bloqueo de apps mientras el enfoque está pausado manualmente y lo reanuda cuando continúa",
     blocklist: "Lista bloqueada",
     addApp: "Agregar app",
     chooseAppToBlock: "Elige una app para bloquear",

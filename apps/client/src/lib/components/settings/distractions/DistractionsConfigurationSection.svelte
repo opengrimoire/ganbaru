@@ -20,7 +20,6 @@
     focusDescription,
     shortBreakDescription,
     longBreakDescription,
-    pauseDescription,
     showMode = true,
     modeHeading = "Website mode",
     modeDescription = "Choose how listed websites are handled",
@@ -41,7 +40,6 @@
     focusDescription: string;
     shortBreakDescription: string;
     longBreakDescription: string;
-    pauseDescription: string;
     showMode?: boolean;
     modeHeading?: string;
     modeDescription?: string;
@@ -93,7 +91,7 @@
         />
         <SwitchField
           label={t("settings.distractions.shared.pauseIfFocusPaused")}
-          description={pauseDescription}
+          description={t("settings.distractions.shared.pauseIfFocusPausedDescription")}
           checked={pauseDuringFocusPause}
           onChange={(checked) => onScheduleChange("pause", checked)}
         />

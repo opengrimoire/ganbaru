@@ -4,7 +4,6 @@ import {
   WELCOME_DATA_STEP,
   WELCOME_SETUP_STEPS,
   welcomeProgress,
-  welcomeReplaySteps,
   welcomeStepAt,
   welcomeTourSteps,
 } from "./welcome-steps";
@@ -34,18 +33,6 @@ describe("welcome steps", () => {
   it("leaves the browser extension screen out where browsers take no extension", () => {
     expect(welcomeTourSteps(android)).not.toContain("extension");
     expect(welcomeTourSteps(desktop).slice(-2)).toEqual(["extension", "about"]);
-  });
-
-  it("replays every tour screen in order without the coding agents or setup screens", () => {
-    expect(welcomeReplaySteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "profile", "ownProjects", "extension", "about",
-    ]);
-    expect(welcomeReplaySteps(android)).toEqual(welcomeTourSteps(android));
-    for (const profile of [desktop, android]) {
-      const replay = welcomeReplaySteps(profile);
-      expect(replay).not.toContain("agents");
-      for (const setup of WELCOME_SETUP_STEPS) expect(replay).not.toContain(setup);
-    }
   });
 
   it("clamps out of range and fractional positions to a real screen of the stage", () => {

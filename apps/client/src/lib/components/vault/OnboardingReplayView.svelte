@@ -3,7 +3,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateIsolatingKeyboardLayer } from "$lib/modal-focus";
   import MobileOnboardingProgress from "$lib/components/mobile/MobileOnboardingProgress.svelte";
-  import { welcomeReplaySteps } from "$lib/vault/welcome-steps";
+  import { WELCOME_TOUR_STEPS } from "$lib/vault/welcome-steps";
   import VaultWelcomeContent from "./VaultWelcomeContent.svelte";
 
   /**
@@ -12,14 +12,14 @@
    * onboarding progress or permissions, but the profile screen edits the saved profile. Without `frame` it draws the
    * Android onboarding layout, with the segmented progress bar at the top instead of the step dots; `frame` wraps the
    * tour in a desktop window frame instead, which stays out of this component so the Android build never loads desktop
-   * window code.
+   * window code. Its layer sits above the app and below the dialogs and pickers that the screens open outside it.
    */
   let { onClose, frame }: { onClose: () => void; frame?: Snippet<[Snippet]> } = $props();
 
   const { t } = getLocalization();
   let root = $state<HTMLDivElement | null>(null);
   let step = $state(0);
-  const replayCount = welcomeReplaySteps().length;
+  const replayCount = WELCOME_TOUR_STEPS.length;
 
   async function refreshNotesAuthor(): Promise<void> {
     const { getNotes } = await import("$lib/stores/notes.svelte");
@@ -41,7 +41,7 @@
   <VaultWelcomeContent stage="tour" replay onDisplayNameSaved={refreshNotesAuthor} last={{ label: t("vaultSetup.continue"), onClick: onClose }} />
 {/snippet}
 
-<div bind:this={root} tabindex="-1" role="presentation" data-floating-root class="fixed inset-0 z-130 outline-none">
+<div bind:this={root} tabindex="-1" role="presentation" data-floating-root class="fixed inset-0 z-78 outline-none">
   {#if frame}
     {@render frame(content)}
   {:else}

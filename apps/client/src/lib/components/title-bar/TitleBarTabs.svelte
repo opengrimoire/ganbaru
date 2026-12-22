@@ -402,7 +402,7 @@
     const flexible = activeOnly || compact
       ? []
       : shownItems.flatMap((item) =>
-        item.kind === "tab" && !item.tab.pinned && item.key !== addressTabId ? [item.key] : [],
+        item.kind === "tab" && !item.tab.pinned ? [item.key] : [],
       );
     const sample = itemElements[flexible.includes(tab.id) ? tab.id : flexible[0]];
     const width = sample && heldTabWidth({
@@ -1661,6 +1661,7 @@
           "titlebar-tab relative z-1 flex items-center rounded-md text-sm font-medium",
           iconOnly && !address && "titlebar-tab-compact",
           address && "titlebar-tab-address",
+          address && iconOnly && "titlebar-tab-widened",
           activeOnly && !active && !moving && !partner ? "hidden" : "",
           // A split's tabs join into one piece, closing the strip's gap and squaring their inner corners.
           side === 0 && "rounded-r-none",
@@ -1823,8 +1824,13 @@
     height: var(--tab-height);
   }
 
-  /* Wide enough to type in even when the tabs around it shrink or show only their icons. */
+  /* As wide as the tabs around it, down to the least room to type in. */
   .titlebar-tab.titlebar-tab-address {
+    min-width: 4.5rem;
+  }
+
+  /* A tab that shows only its icon, and has no room to type in, takes a full tab's width. */
+  .titlebar-tab.titlebar-tab-widened {
     width: 12.5rem;
     flex-shrink: 0.25;
     min-width: 7.5rem;
@@ -1879,6 +1885,13 @@
     .titlebar-tab[data-active] .titlebar-tab-button {
       justify-content: center;
       padding-left: 0;
+    }
+  }
+
+  /* The field needs the room more than the close button does. */
+  @container (width < 5.5rem) {
+    .titlebar-tab-address .titlebar-tab-close {
+      display: none;
     }
   }
 

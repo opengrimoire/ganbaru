@@ -344,6 +344,8 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
     device("updates.autoNotifications", BOOL),
     device("updates.lastAutoCheckAt", ValueRule::Text { max_bytes: 64 }),
     portable("projects.starredProjectIds", IDS),
+    portable("calendar.hiddenProjectIds", IDS),
+    portable("calendar.hideEventsWithoutProject", BOOL),
     portable("projects.starredViewIds", IDS),
     portable("projects.iconPicker.askEveryTime", BOOL),
     portable("projects.iconPicker.defaultColor", PALETTE_COLOR),
@@ -522,6 +524,8 @@ mod tests {
             "chat.behavior.timelineDensity",
             "preferences.collaborationInvitationNotificationsEnabled",
             "preferences.quickNotesDefaultBackground",
+            "calendar.hiddenProjectIds",
+            "calendar.hideEventsWithoutProject",
         ];
         let device = [
             "preferences.fontScale",
@@ -542,7 +546,7 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 61);
+        assert_eq!(specs(Scope::Portable).count(), 63);
         assert_eq!(specs(Scope::Device).count(), 25);
     }
 

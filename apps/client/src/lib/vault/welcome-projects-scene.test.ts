@@ -10,10 +10,8 @@ import {
   PROJECTS_DEFAULT_RAIL,
   PROJECTS_EVENT,
   PROJECTS_PHASES,
-  PROJECTS_PHONE_CALENDAR_TARGET,
   PROJECTS_SETTINGS_CONTENT_TARGET,
   PROJECTS_PLAYLISTS,
-  PROJECTS_CALENDAR_TAB_TARGET,
   PROJECTS_PRESET,
   PROJECTS_PRIORITY_COLORS,
   PROJECTS_PRIORITY_ORDER,
@@ -22,8 +20,6 @@ import {
   PROJECTS_STATUS_ORDER,
   PROJECTS_STILL,
   PROJECTS_TOUCH,
-  projectsCalendarShown,
-  projectsCalendarTabActive,
   projectsDefaultMinutes,
   projectsDefaultPreset,
   projectsEventCreating,
@@ -34,9 +30,11 @@ import {
   projectsEventNameFocused,
   projectsEventPanelFrame,
   projectsEventRail,
-  projectsListShown,
   projectsPanelOpen,
   projectsOptionHovered,
+  projectsOptionsOpen,
+  projectsOptionsPanelShown,
+  projectsOptionsSheetRise,
   projectsPlaylist,
   projectsSettingsDirty,
   projectsSettingsOpen,
@@ -45,7 +43,7 @@ import {
   PROJECTS_SETTINGS_SCROLLS,
   projectsTimeline,
   type ProjectsScenePhase,
-  type ProjectsSettingsTarget,
+  type ProjectsScenePicker,
 } from "./welcome-projects-scene";
 import { welcomeTimelineReal, welcomeTimelineScript, welcomeTimelineSlot } from "./welcome-timeline";
 
@@ -58,9 +56,9 @@ const PHASE_TAPS: Readonly<Record<ProjectsScenePhase, { tap: number; pick: numbe
 };
 
 /** How far the phone's settings have scrolled to `target`, from 0 before its scroll to 1 once it, or a later one, has. */
-function settingsScrolled(elapsed: number, target: ProjectsSettingsTarget): number {
+function settingsScrolled(elapsed: number, target: ProjectsScenePicker): number {
   const settings = projectsSettingsScroll(elapsed, true);
-  const order = (to: ProjectsSettingsTarget | null) => PROJECTS_SETTINGS_SCROLLS.findIndex((scroll) => scroll.target === to);
+  const order = (to: ProjectsScenePicker | null) => PROJECTS_SETTINGS_SCROLLS.findIndex((scroll) => scroll.target === to);
   if (settings.to === target) return settings.progress;
   return order(settings.to) > order(target) ? 1 : 0;
 }
@@ -77,8 +75,9 @@ function moments(step = 10): number[] {
   return Array.from({ length: Math.floor(B.end / step) + 1 }, (_, index) => index * step);
 }
 
-/** The beats the scene's taps land on, outside the event panel: the settings, their pickers and options, Save, close, and the Calendar's tab. */
+/** The beats the scene's taps land on, outside the event panel: the options, the settings, their pickers and options, Save, and each close. */
 const TAP_BEATS: readonly number[] = [
+  B.optionsTap,
   B.settingsTap,
   B.nameTap,
   B.durationTap,
@@ -88,7 +87,7 @@ const TAP_BEATS: readonly number[] = [
   ...Object.values(PHASE_TAPS).flatMap(({ tap, pick }) => [tap, pick]),
   B.settingsSaveTap,
   B.settingsCloseTap,
-  B.calendarTap,
+  B.optionsCloseTap,
 ];
 
 /** How far each of the scene's taps presses at `elapsed`, as one flat list. */
@@ -129,20 +128,20 @@ describe("welcome projects scene", () => {
 
   it("scrolls each control into view before its tap, from the one before it", () => {
     expect(projectsSettingsScroll(B.settingsTap)).toEqual({ from: null, to: null, progress: 0 });
-    expect(projectsSettingsScroll(B.nameTap)).toEqual({ from: null, to: "name", progress: 1 });
-    const taps: readonly [ProjectsSettingsTarget, number][] = [
+    expect(projectsSettingsScroll(B.nameTypeEnd)).toEqual({ from: null, to: null, progress: 0 });
+    const taps: readonly [ProjectsScenePicker, number][] = [
       ["duration", B.durationTap],
       ["pomodoro", B.pomodoroTap],
       ["focus", B.focusTap],
       ["short-break", B.shortBreakTap],
       ["long-break", B.longBreakTap],
     ];
-    let previous: ProjectsSettingsTarget = "name";
+    let previous: ProjectsScenePicker | null = null;
     for (const [target, tap] of taps) {
       expect(projectsSettingsScroll(tap)).toEqual({ from: previous, to: target, progress: 1 });
       previous = target;
     }
-    const duration = PROJECTS_SETTINGS_SCROLLS[1];
+    const duration = PROJECTS_SETTINGS_SCROLLS[0];
     const midDuration = projectsSettingsScroll((duration.wheel.start + duration.wheel.end) / 2);
     expect(midDuration.progress).toBeGreaterThan(0);
     expect(midDuration.progress).toBeLessThan(1);
@@ -150,8 +149,7 @@ describe("welcome projects scene", () => {
   });
 
   it("drags the settings once to each control on a phone, done before its tap, while the desktop wheel scrolls them as the drag starts", () => {
-    const scrolls: readonly [ProjectsSettingsTarget, number, number][] = [
-      ["name", B.nameScrollStart, B.nameScrollEnd],
+    const scrolls: readonly [ProjectsScenePicker, number, number][] = [
       ["duration", B.durationScrollStart, B.durationScrollEnd],
       ["pomodoro", B.pomodoroScrollStart, B.pomodoroScrollEnd],
       ["focus", B.focusScrollStart, B.focusScrollEnd],
@@ -172,7 +170,7 @@ describe("welcome projects scene", () => {
   });
 
   it("skips the scrolls a layout has no need of, tapping each control sooner, on desktop and on a phone", () => {
-    const skipped: readonly ProjectsSettingsTarget[] = ["name", "pomodoro"];
+    const skipped: readonly ProjectsScenePicker[] = ["pomodoro", "long-break"];
     const timeline = projectsTimeline(Object.fromEntries(skipped.map((target) => [target, { kind: "skip" }])));
     const lost = skipped.reduce((sum, target) => {
       const slot = welcomeTimelineSlot(timeline, target);
@@ -182,7 +180,7 @@ describe("welcome projects scene", () => {
     for (const script of [PROJECTS_CURSOR, PROJECTS_TOUCH]) {
       const real = welcomeTimelineScript(timeline, script);
       expect(welcomeCursorScriptOrdered(real)).toBe(true);
-      expect(real.filter((stop) => stop.holds).map((stop) => stop.holds)).toHaveLength(script === PROJECTS_TOUCH ? 4 : 0);
+      expect(real.filter((stop) => stop.holds).map((stop) => stop.holds)).toHaveLength(script === PROJECTS_TOUCH ? 3 : 0);
       const tap = (target: string) => real.find((stop) => stop.target === target && stop.press)?.press?.end;
       expect(tap("projects-close")).toBe(B.settingsCloseTap - lost);
     }
@@ -234,16 +232,26 @@ describe("welcome projects scene", () => {
     expect(projectsSettingsDirty(B.settingsSaveTap)).toBe(false);
   });
 
-  it("gives way to the Calendar from the tap on its tab, once the settings are closed", () => {
-    expect(B.calendarTap).toBeGreaterThan(B.settingsCloseTap);
-    expect(projectsSettingsOpen(B.calendarTap - FILM_TAP_MS)).toBe(false);
-    expect(projectsCalendarTabActive(B.calendarTap - 1)).toBe(false);
-    expect(projectsCalendarShown(B.calendarTap)).toBe(0);
-    expect(projectsListShown(B.calendarTap)).toBe(1);
-    expect(projectsCalendarTabActive(B.calendarTap)).toBe(true);
-    expect(projectsCalendarShown(B.calendarIn)).toBe(1);
-    expect(projectsListShown(B.calendarIn)).toBe(0);
-    expect(B.createStart - PROJECTS_CREATE_PRESS_MS).toBeGreaterThan(B.calendarIn);
+  it("opens the options with their button, steps aside for the event defaults, and closes them before the event is drawn", () => {
+    expect(projectsOptionsOpen(B.optionsTap - 1)).toBe(false);
+    expect(projectsOptionsPanelShown(B.optionsTap)).toBe(true);
+    expect(projectsOptionsPanelShown(B.settingsTap - 1)).toBe(true);
+    for (const elapsed of [B.settingsTap, B.settingsSaveTap, B.settingsCloseTap - 1]) {
+      expect(projectsOptionsPanelShown(elapsed)).toBe(false);
+      expect(projectsOptionsOpen(elapsed)).toBe(true);
+    }
+    expect(projectsOptionsPanelShown(B.settingsCloseTap)).toBe(true);
+    expect(projectsOptionsOpen(B.optionsCloseTap)).toBe(false);
+    expect(projectsOptionsPanelShown(B.optionsCloseTap)).toBe(false);
+    expect(B.createStart - PROJECTS_CREATE_PRESS_MS).toBeGreaterThan(B.optionsCloseTap);
+  });
+
+  it("raises the phone's options sheet each time it shows, before a tap in it", () => {
+    for (const [shown, tap] of [[B.optionsTap, B.settingsTap], [B.settingsCloseTap, B.optionsCloseTap]] as const) {
+      expect(projectsOptionsSheetRise(shown)).toBe(0);
+      expect(projectsOptionsSheetRise(shown + FILM_SHEET_RISE_MS)).toBe(1);
+      expect(tap - FILM_TAP_MS).toBeGreaterThan(shown + FILM_SHEET_RISE_MS);
+    }
   });
 
   it("drags the event out to its drawn length, then gives it the project's default duration the moment Novel is picked", () => {
@@ -305,6 +313,7 @@ describe("welcome projects scene", () => {
     expect(welcomeCursorScriptOrdered(PROJECTS_CURSOR)).toBe(true);
     const clicks = PROJECTS_CURSOR.filter((stop) => stop.press && !stop.follow);
     expect(clicks.map((stop) => [stop.target, stop.press?.end])).toEqual([
+      ["calendar-options", B.optionsTap],
       ["projects-settings", B.settingsTap],
       ["projects-name", B.nameTap],
       ["projects-duration", B.durationTap],
@@ -317,7 +326,7 @@ describe("welcome projects scene", () => {
       ]),
       ["projects-save", B.settingsSaveTap],
       ["projects-close", B.settingsCloseTap],
-      [PROJECTS_CALENDAR_TAB_TARGET, B.calendarTap],
+      ["calendar-options-close", B.optionsCloseTap],
       ["panel-project", B.projectTap],
       ["panel-project-pick", B.projectPick],
       ["panel-save", B.eventSaveTap],
@@ -346,14 +355,9 @@ describe("welcome projects scene", () => {
     expect(welcomeCursorHovered(PROJECTS_CURSOR, B.groupTap)).toBe("panel-group");
   });
 
-  it("moves into the settings before they scroll, since a wheel scrolls what is under the pointer", () => {
-    expect(welcomeCursorHovered(PROJECTS_CURSOR, B.nameScrollStart)).toBe("projects-settings-scroll");
-    expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-settings-scroll")?.depart).toBeGreaterThanOrEqual(B.settingsTap);
-  });
-
   it("reaches the event name under a text beam, and each picker only once the settings have scrolled to it", () => {
     expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-name")?.glyph).toBe("text");
-    expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-name")?.depart).toBeGreaterThan(B.nameScrollStart);
+    expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-name")?.depart).toBeGreaterThanOrEqual(B.settingsTap);
     expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-duration")?.depart).toBeGreaterThan(B.durationScrollStart);
     for (const phase of PROJECTS_PHASES) {
       expect(PROJECTS_CURSOR.find((stop) => stop.target === `projects-${phase}`)?.depart).toBeGreaterThan(B.focusScrollStart);
@@ -369,16 +373,13 @@ describe("welcome projects scene", () => {
       expectTouchLeavesForTyping(PROJECTS_TOUCH, [{ start: B.nameTypeStart, end: B.nameTypeEnd }]);
     });
 
-    it("taps the settings' controls on the pointer's beats, dragging the settings up to each one first, then opens the Calendar from the bottom bar", () => {
-      const settings = PROJECTS_CURSOR.slice(0, PROJECTS_CURSOR.findIndex((stop) => stop.target === PROJECTS_CALENDAR_TAB_TARGET));
-      const touchSettings = PROJECTS_TOUCH.slice(0, PROJECTS_TOUCH.findIndex((stop) => stop.target === PROJECTS_PHONE_CALENDAR_TARGET));
+    it("taps the options and the settings' controls on the pointer's beats, dragging the settings up to each picker first", () => {
+      const untilDrawn = (script: typeof PROJECTS_TOUCH) => script.slice(0, script.findIndex((stop) => stop.target === "projects-drag"));
       const taps = (stops: typeof PROJECTS_TOUCH) => stops.filter((stop) => stop.press && !stop.holds).map((stop) => [stop.target, stop.press]);
-      expect(taps(touchSettings)).toEqual(taps(settings));
+      const touch = untilDrawn(PROJECTS_TOUCH);
+      expect(taps(touch)).toEqual(taps(untilDrawn(PROJECTS_CURSOR)));
       expectSwipes(PROJECTS_TOUCH, SETTINGS_SWIPES);
-      for (const swipe of touchSettings.filter((stop) => stop.holds)) expect(swipe.target).toBe("projects-settings-scroll");
-      const calendar = PROJECTS_TOUCH[touchSettings.length];
-      expect(calendar.target).toBe(PROJECTS_PHONE_CALENDAR_TARGET);
-      expect(calendar.press).toEqual({ start: B.calendarTap - FILM_TAP_MS, end: B.calendarTap });
+      for (const swipe of touch.filter((stop) => stop.holds)) expect(swipe.target).toBe("projects-settings-scroll");
     });
 
     it("draws the event with the same press and drag as the desktop pointer", () => {

@@ -39,7 +39,6 @@
   } from "$lib/stores/preference-options";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { cn } from "$lib/utils";
-  import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
   import ProjectSettingsPlaylistRows from "./ProjectSettingsPlaylistRows.svelte";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
@@ -463,7 +462,6 @@
 </script>
 
 <section class="flex flex-col gap-1.5">
-  <ProjectSettingsSectionHeading label={t("projects.settings.defaults")} />
   <div class="flex flex-col gap-1.5">
     <fieldset class="contents" disabled={!projectEditable}>
     <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">

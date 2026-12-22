@@ -11,17 +11,9 @@
    * them: the views a new project starts with, the buttons that add a view and open the project settings, and the
    * divider before the header's own actions. The views give up their room first in a narrow header.
    */
-  let {
-    active,
-    settingsOpen = false,
-    settingsCursor,
-  }: {
+  let { active }: {
     /** The type of the view that is showing. */
     active: ProjectViewType;
-    /** Whether the project settings are open, which marks their button. */
-    settingsOpen?: boolean;
-    /** The name the scene's pointer finds the settings button by. */
-    settingsCursor?: string;
   } = $props();
 
   const { t } = getLocalization();
@@ -46,7 +38,7 @@
   <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground">
     <Plus size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
   </span>
-  <span data-cursor={settingsCursor} class={cn("relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground", settingsOpen && "bg-accent")}>
+  <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground">
     <Settings size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
   </span>
 </div>

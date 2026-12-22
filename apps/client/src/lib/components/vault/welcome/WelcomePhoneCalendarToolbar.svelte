@@ -6,8 +6,8 @@
 <script lang="ts">
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Layers from "@lucide/svelte/icons/layers";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import Settings from "@lucide/svelte/icons/settings";
   import CalendarDaysIcon from "$lib/components/ui/CalendarDaysIcon.svelte";
   import { formatMonthYear } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -15,16 +15,24 @@
 
   /**
    * A phone welcome scene's Calendar toolbar, drawn as the phone Calendar draws it: the date navigation and month, then
-   * Today, the view selector, and the calendar picker.
+   * Today, the view selector, and the Calendar options.
    */
   let {
     date,
     viewDays,
+    optionsOpen = false,
+    optionsCursor,
+    spaceCursor,
   }: {
     /** The day the Calendar shows, which names the month. */
     date: Date;
     /** How many days the view on screen shows, printed in the view selector icon. */
     viewDays: number;
+    /** Whether the Calendar options are open, which highlights their button. */
+    optionsOpen?: boolean;
+    /** The names the scene's touch finds the options button and the toolbar's empty space by. */
+    optionsCursor?: string;
+    spaceCursor?: string;
   } = $props();
 
   const localization = getLocalization();
@@ -43,8 +51,10 @@
     {formatMonthYear(date, localization.locale)}
   </span>
   <span class={COLUMN_CLASS}><ChevronRight size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
-  <span class="flex-1"></span>
+  <span data-cursor={spaceCursor} class="h-full flex-1"></span>
   <span class={cn(COLUMN_CLASS, "text-muted-foreground/30")}><RotateCcw size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
   <span class={COLUMN_CLASS}><CalendarDaysIcon days={viewDays} strokeWidth={ICON_STROKE} /></span>
-  <span class={COLUMN_CLASS}><Layers size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
+  <span data-cursor={optionsCursor} class={cn(COLUMN_CLASS, "relative", optionsOpen && "bg-accent")}>
+    <Settings size={ICON_SIZE} strokeWidth={ICON_STROKE} />
+  </span>
 </div>

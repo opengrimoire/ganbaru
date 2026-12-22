@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateIsolatingKeyboardLayer, activateModalFocus, trapModalTabKey } from "$lib/modal-focus";
-  import type { ProjectSettingsPanelScope, ProjectSettingsSection } from "$lib/projects/toolbar";
+  import type { ProjectSettingsDialogScope, ProjectSettingsSection } from "$lib/projects/toolbar";
   import { APP_FLOATING_SURFACE_SELECTOR } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -14,10 +14,11 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import { loadProjectSettingsPanel, type ProjectSettingsPanelComponent } from "./settings-panel-loader";
+  import { useProjects } from "$lib/stores/projects.svelte";
   import { getProjectRoster, projectRosterSettled } from "$lib/stores/project-roster.svelte";
 
   /**
-   * The project settings draft editor as a centered modal, fullscreen on phones. Pressing the backdrop or Escape asks to
+   * An editor of the project settings draft as a centered modal, fullscreen on phones. Pressing the backdrop or Escape asks to
    * close through `onClose`, which guards unsaved changes.
    */
   let {
@@ -26,20 +27,22 @@
     initialSection = null,
     mobileLayout = false,
     onClose,
-    onRevealInactive,
+    onRevealInactive = () => undefined,
     onDirtyChange,
   }: {
     projectId: string;
-    scope: ProjectSettingsPanelScope;
+    scope: ProjectSettingsDialogScope;
     /** The section to open at, scrolled into view, or null to open at the top. */
     initialSection?: ProjectSettingsSection | null;
     mobileLayout?: boolean;
     onClose: () => void;
-    onRevealInactive: () => void;
+    /** Shows inactive projects, once a save makes this one inactive. */
+    onRevealInactive?: () => void;
     onDirtyChange: (dirty: boolean) => void;
   } = $props();
 
   const { t } = getLocalization();
+  const projects = useProjects();
   const projectRoster = getProjectRoster();
 
   let dialog = $state<HTMLDivElement | null>(null);
@@ -47,15 +50,20 @@
   /** Whether the current press started on the backdrop, so a drag out of a field does not close the dialog. */
   let pressedBackdrop = false;
 
-  const title = $derived(scope === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle"));
+  const title = $derived(dialogTitle(scope));
   /** Whether the project's agents read has answered, so the agents section opens with the panel instead of after it. */
   const rosterSettled = $derived(scope !== "project" || projectRosterSettled(projectRoster.read(projectId)));
+
+  function dialogTitle(of: ProjectSettingsDialogScope): string {
+    if (of === "calendar") return t("projects.settings.defaultsTitle", projects.projectById(projectId)?.name ?? "");
+    return of === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle");
+  }
 
   /** Loads the panel body, ignoring results of a request a retry has replaced. */
   function loadPanel(): void {
     const loading = beginLazyComponentLoad(panelLoad, "panel");
     panelLoad = loading;
-    loadProjectSettingsPanel().then(
+    loadProjectSettingsPanel(scope).then(
       (component) => {
         if (panelLoad) panelLoad = resolveLazyComponentLoad(panelLoad, "panel", loading.requestId, component);
       },
@@ -134,7 +142,7 @@
       {@const ProjectSettingsPanel = panelLoad.component}
       <ProjectSettingsPanel
         {projectId}
-        {scope}
+        scope={scope === "calendar" ? undefined : scope}
         {initialSection}
         presentation="popover"
         {onClose}

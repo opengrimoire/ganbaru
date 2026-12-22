@@ -34,33 +34,23 @@
   import CornerDownLeft from "@lucide/svelte/icons/corner-down-left";
   import Columns3 from "@lucide/svelte/icons/columns-3";
   import Music from "@lucide/svelte/icons/eighth-notes";
-  import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Repeat from "@lucide/svelte/icons/repeat";
   import Users from "@lucide/svelte/icons/users";
-  import FolderPlus from "@lucide/svelte/icons/folder-plus";
   import Layers from "@lucide/svelte/icons/layers";
   import List from "@lucide/svelte/icons/list";
   import ListFilter from "@lucide/svelte/icons/list-filter";
-  import Bot from "@lucide/svelte/icons/bot";
   import PanelRight from "@lucide/svelte/icons/panel-right";
-  import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Save from "@lucide/svelte/icons/save";
   import Search from "@lucide/svelte/icons/search";
-  import Star from "@lucide/svelte/icons/star";
-  import Trash2 from "@lucide/svelte/icons/trash-2";
-  import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import Settings from "@lucide/svelte/icons/settings";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import Share2 from "@lucide/svelte/icons/share-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import VolumeX from "@lucide/svelte/icons/volume-x";
-  import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
   import X from "@lucide/svelte/icons/x";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
-  import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
-  import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import CollectionCell from "$lib/components/collections/CollectionCell.svelte";
   import CollectionPropertyIcon from "$lib/components/collections/CollectionPropertyIcon.svelte";
   import CollectionRow from "$lib/components/collections/CollectionRow.svelte";
@@ -76,6 +66,8 @@
   import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeFilmEventPanel from "$lib/components/vault/welcome/WelcomeFilmEventPanel.svelte";
+  import WelcomeCalendarOptions from "$lib/components/vault/welcome/WelcomeCalendarOptions.svelte";
+  import WelcomeCalendarToolbar from "$lib/components/vault/welcome/WelcomeCalendarToolbar.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
   import WelcomeDayHeaderLabel from "$lib/components/vault/welcome/WelcomeDayHeaderLabel.svelte";
@@ -142,11 +134,9 @@
   } from "$lib/vault/welcome-projects-layout";
   import {
     PROJECTS_BEATS,
-    PROJECTS_CALENDAR_TAB_TARGET,
     PROJECTS_CLOCK,
     PROJECTS_COLOR,
     PROJECTS_CURSOR,
-    PROJECTS_PHONE_CALENDAR_TARGET,
     PROJECTS_TOUCH,
     PROJECTS_SETTINGS_SWIPE_ANCHOR,
     PROJECTS_TIMELINE,
@@ -163,8 +153,6 @@
     PROJECTS_STATUS_COLORS,
     PROJECTS_STATUS_ORDER,
     PROJECTS_TASKS,
-    projectsCalendarShown,
-    projectsCalendarTabActive,
     projectsDefaultMinutes,
     projectsDefaultPreset,
     projectsEventCreating,
@@ -177,6 +165,9 @@
     projectsEventPanelFrame,
     projectsEventPicked,
     projectsEventRail,
+    projectsOptionsOpen,
+    projectsOptionsPanelShown,
+    projectsOptionsSheetRise,
     projectsPanelOpen,
     projectsOptionHovered,
     projectsPlaylist,
@@ -185,10 +176,10 @@
     projectsSettingsPicker,
     projectsSettingsScroll,
     type ProjectsScenePhase,
+    type ProjectsScenePicker,
     type ProjectsScenePriority,
     type ProjectsSceneStatus,
     type ProjectsSceneTaskEntry,
-    type ProjectsSettingsTarget,
   } from "$lib/vault/welcome-projects-scene";
   import {
     TASKS_CELL_TARGETS,
@@ -230,10 +221,10 @@
 
   /**
    * One frame of a welcome scene on the Novel project, drawn with the app's own surfaces. With `part` on `defaults`,
-   * project settings open from the header in the List view on Event defaults, where the event name is typed, a
-   * duration and a Pomodoro are picked, a playlist is picked for each phase, and the settings are saved and closed, each
-   * control scrolled into view before its tap. In the Calendar, an event is then dragged out, and picking Novel in its
-   * panel gives it every default just saved. With `part` on `tasks`, a task is typed into the list's add row and added,
+   * the Calendar's options list every project, and Novel's settings button opens its event defaults, where the event name
+   * is typed, a duration and a Pomodoro are picked, a playlist is picked for each phase, and the defaults are saved and
+   * closed, each control scrolled into view before its tap. An event is then dragged out, and picking Novel in its panel
+   * gives it every default just saved. With `part` on `tasks`, a task is typed into the list's add row and added,
    * expanded, and given two subtasks from its add-subtask row, then its status and priority are changed from their cells'
    * menus. Every style is a function of `elapsed`, with no CSS transitions. `timeline` is how this layout plays the part:
    * a phone's finger swipes each scroll with as many drags as keep it inside what it scrolls.
@@ -302,12 +293,6 @@
   /** The settings panel's header buttons, as the panel shell draws them. */
   const HEADER_ICON_SIZE = 16;
   const HEADER_ICON_STROKE_WIDTH = 1.75;
-  /** The icon of a section heading's text action, such as Add people. */
-  const ROW_ACTION_ICON_SIZE = 13;
-  /** The project picture in its settings row. */
-  const PICTURE_AVATAR_SIZE = 40;
-  /** The avatar size of the members section's rows. */
-  const MEMBER_AVATAR_SIZE = 26;
   /** The avatar size of the list's assignee and reviewer cells, as the people picker draws them there. */
   const PEOPLE_CELL_AVATAR_SIZE = 20;
   /** A phone header icon button, as the project header draws it. */
@@ -328,6 +313,13 @@
   const PLAYLIST_POPOVER_W = 320;
   const PLAYLIST_POPOVER_MAX_H = 520;
 
+  /** The desktop Calendar's toolbar, which a phone draws in place of its top bar instead. */
+  const CAL_TOOLBAR_H = mobileShell ? 0 : HEADER_H;
+  /** The names the pointer finds the Calendar's options button, the toolbar's empty space, and the options' parts by. */
+  const OPTIONS_CURSOR = "calendar-options";
+  const TOOLBAR_SPACE_CURSOR = "calendar-toolbar-space";
+  const OPTIONS_SETTINGS_CURSOR = "projects-settings";
+  const OPTIONS_CLOSE_CURSOR = "calendar-options-close";
   /** The Calendar's day header and time gutter. */
   const CAL_HEADER_H = 40;
   const GUTTER_W = GUTTER_WIDTH_PER_TIMEZONE;
@@ -440,17 +432,13 @@
   const eventName = $derived(projectsEventName(defaultsElapsed, t("vaultSetup.projects.eventName")));
   const openPhase = $derived(picker === "focus" || picker === "short-break" || picker === "long-break" ? picker : null);
 
-  const calendarShown = $derived(projectsCalendarShown(defaultsElapsed));
-  const calendarTabActive = $derived(projectsCalendarTabActive(defaultsElapsed));
-  /** The title bar's tabs: the Calendar's, which the pointer clicks in the scene on defaults, and the Novel project's List view. */
+  /** Whether the Calendar is on screen, where the scene on defaults plays, rather than the Novel project's List view. */
+  const calendarActive = $derived(part === "defaults");
+  const optionsOpen = $derived(projectsOptionsOpen(defaultsElapsed));
+  /** The title bar's tabs: the Calendar's and the Novel project's List view. */
   const titleTabs = $derived<readonly WelcomeTitleTab[]>([
-    {
-      place: null,
-      active: calendarTabActive,
-      hovered: cursorHovered === PROJECTS_CALENDAR_TAB_TARGET,
-      cursor: PROJECTS_CALENDAR_TAB_TARGET,
-    },
-    { place: t("projects.tabs.list"), active: !calendarTabActive },
+    { place: null, active: calendarActive },
+    { place: t("projects.tabs.list"), active: !calendarActive },
   ]);
   const calendarDark = $derived(isThemeCalendarDark(theme.current));
   const fullEventName = $derived(t("vaultSetup.projects.eventName"));
@@ -459,26 +447,27 @@
   const eventPicked = $derived(projectsEventPicked(defaultsElapsed));
   const eventPanelOpen = $derived(projectsPanelOpen(defaultsElapsed));
   const rail = $derived(projectsEventRail(defaultsElapsed));
-  /** The event's length: snapped as the Calendar snaps while it is dragged out, then the project's default. */
   /** Where the press that drags the event out is, in minutes past its start: on the start line, then smoothly down as the event snaps. */
   const pressMinutes = $derived(projectsEventDrawn(defaultsElapsed) * (PROJECTS_EVENT.drawnEnd - PROJECTS_EVENT.start));
+  /** The event's length: snapped as the Calendar snaps while it is dragged out, then the project's default. */
   const eventMinutes = $derived(
     eventPicked
       ? projectsEventMinutes(defaultsElapsed)
       : Math.max(CREATE_SNAP_MINUTES, Math.round(projectsEventMinutes(defaultsElapsed) / CREATE_SNAP_MINUTES) * CREATE_SNAP_MINUTES),
   );
-  const viewMinutes = $derived(((canvasH - TOP_BAR_H - BOTTOM_BAR_H - CAL_HEADER_H) / HOUR_PX) * 60);
+  /** The height the Calendar leaves its day grid. */
+  const calendarGridH = $derived(canvasH - TOP_BAR_H - BOTTOM_BAR_H - CAL_TOOLBAR_H - CAL_HEADER_H);
+  const viewMinutes = $derived((calendarGridH / HOUR_PX) * 60);
   const hours = $derived(
     Array.from({ length: Math.ceil(viewMinutes / 60) + 1 }, (_, index) => Math.ceil(VIEW_START / 60) + index)
       .filter((hour) => hour * 60 > VIEW_START && hour * 60 < VIEW_START + viewMinutes),
   );
-  const scrollThumb = $derived.by(() => {
-    const visibleHeight = canvasH - TOP_BAR_H - BOTTOM_BAR_H - CAL_HEADER_H;
-    return calendarScrollbarThumb(
-      { scrollTop: (VIEW_START / 60) * HOUR_PX, scrollHeight: 24 * HOUR_PX, clientHeight: visibleHeight },
-      visibleHeight,
-    );
-  });
+  const scrollThumb = $derived(
+    calendarScrollbarThumb(
+      { scrollTop: (VIEW_START / 60) * HOUR_PX, scrollHeight: 24 * HOUR_PX, clientHeight: calendarGridH },
+      calendarGridH,
+    ),
+  );
   const dayFormat = $derived(dayNameFormatForWidth(canvasW - GUTTER_W));
   /** The event panel's anchor: the event as it was drawn, in the day's only column. */
   const panelAnchor = $derived.by<EventPanelAnchor>(() => {
@@ -486,7 +475,7 @@
     const blockWidth = ((canvasW - columnLeft) * (100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT)) / 100;
     return {
       x: columnLeft + blockWidth,
-      y: TOP_BAR_H + CAL_HEADER_H + y(PROJECTS_EVENT.start),
+      y: TOP_BAR_H + CAL_TOOLBAR_H + CAL_HEADER_H + y(PROJECTS_EVENT.start),
       width: blockWidth,
       height: px(PROJECTS_EVENT.drawnEnd - PROJECTS_EVENT.start),
     };
@@ -530,8 +519,6 @@
   let settingsPanel = $state<HTMLDivElement>();
   let settingsViewport = $state<HTMLDivElement>();
   let settingsContent = $state<HTMLDivElement>();
-  let defaultsSection = $state<HTMLElement>();
-  let eventNameTrigger = $state<HTMLSpanElement>();
   let durationTrigger = $state<HTMLDivElement>();
   let pomodoroTrigger = $state<HTMLDivElement>();
   let playlistTriggers = $state<Record<ProjectsScenePhase, HTMLDivElement | undefined>>({
@@ -640,16 +627,14 @@
     }
     const { focus, "short-break": shortBreak, "long-break": longBreak } = playlistTriggers;
     if (
-      settingsPanel && settingsViewport && settingsContent && defaultsSection && eventNameTrigger && durationTrigger
-      && pomodoroTrigger && focus && shortBreak && longBreak && durationMenu && pomodoroMenu && playlistMenu
+      settingsPanel && settingsViewport && settingsContent && durationTrigger && pomodoroTrigger
+      && focus && shortBreak && longBreak && durationMenu && pomodoroMenu && playlistMenu
     ) {
       const content = settingsContent;
       settingsLayout = {
         viewport: relBox(settingsViewport, settingsPanel),
         contentHeight: content.offsetHeight,
-        defaultsTop: relBox(defaultsSection, content).top,
         controls: {
-          name: relBox(eventNameTrigger, content),
           duration: relBox(durationTrigger, content),
           pomodoro: relBox(pomodoroTrigger, content),
           focus: relBox(focus, content),
@@ -761,7 +746,7 @@
   });
 
   /** Where the settings rest for each control, once the settings have laid themselves out. */
-  const settingsOffsets = $derived<Record<ProjectsSettingsTarget, number> | null>(
+  const settingsOffsets = $derived<Record<ProjectsScenePicker, number> | null>(
     settingsLayout ? projectsSettingsOffsets(settingsLayout, mobileShell) : null,
   );
 
@@ -823,10 +808,6 @@
   const durationValue = $derived(defaultMinutes === null ? "default" : String(defaultMinutes));
   const durationLabel = $derived(durationOptions.find((option) => option.value === durationValue)?.label ?? "");
   const pomodoroLabel = $derived(defaultPreset === null ? t("common.none") : presetLabel(defaultPreset));
-
-  /** The project's only member, as the members section names the person using this device. */
-  const memberName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
-  const memberDetail = $derived(preferences.profileDisplayName.trim() ? t("contacts.you") : null);
 
   /**
    * An element's place within `ancestor`, in the ancestor's logical pixels, so the scene's scale and any transform the two
@@ -1177,34 +1158,6 @@
   </span>
 {/snippet}
 
-{#snippet nameControl()}
-  <span class={cn("field flex min-w-0 items-center px-2.5 font-medium text-foreground", stackedRows ? "w-full" : "w-44")}>{t("vaultSetup.projects.project")}</span>
-{/snippet}
-
-{#snippet groupControl()}
-  <span class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>{@render selectTrigger(t("vaultSetup.film.personalGroup"), false)}</span>
-{/snippet}
-
-{#snippet lifecycleControl()}
-  <span class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>{@render selectTrigger(t("projects.lifecycle.active"), false)}</span>
-{/snippet}
-
-{#snippet pictureControl()}
-  <span class="relative flex shrink-0">
-    <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={PICTURE_AVATAR_SIZE} />
-    <span class="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full border border-border bg-card text-foreground">
-      <Pencil size={10} strokeWidth={2} />
-    </span>
-  </span>
-{/snippet}
-
-<!-- A settings section heading, as the Projects settings draw it. -->
-{#snippet sectionHeading(label: string)}
-  <div class="flex min-h-(--control-height) items-center justify-between gap-3 px-1">
-    <h2 class="truncate text-[0.866667rem] font-semibold text-foreground">{label}</h2>
-  </div>
-{/snippet}
-
 {#snippet eventBlock(
   start: number,
   end: number,
@@ -1274,7 +1227,7 @@
 {#snippet eventNameControl()}
   {@const focused = projectsEventNameFocused(defaultsElapsed)}
   {@const caretOn = projectsEventNameCaretOn(defaultsElapsed)}
-  <span bind:this={eventNameTrigger} data-cursor="projects-name" class={cn("field relative flex min-w-0 items-center px-2.5 text-left font-medium text-foreground", stackedRows ? "w-full" : "w-44")}>
+  <span data-cursor="projects-name" class={cn("field relative flex min-w-0 items-center px-2.5 text-left font-medium text-foreground", stackedRows ? "w-full" : "w-44")}>
     <span class="min-w-0 truncate">
       {#if eventName}{eventName}{#if focused && caretOn}{@render caret()}{/if}{:else}{@render placeholder(t("common.none"), focused && caretOn)}{/if}
     </span>
@@ -1326,286 +1279,280 @@
     style:height={`${canvasH}px`}
   >
     {#if mobileShell}
-      <!-- The phone's top bar on the Novel project's List view. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} place={t("projects.tabs.list")} />
+      <!-- The phone's top bar on the Novel project's List view. The Calendar draws its own toolbar in its place. -->
+      {#if !calendarActive}<WelcomePhoneTopBar height={TOP_BAR_H} place={t("projects.tabs.list")} />{/if}
     {:else}
       <!-- The title bar's tabs and its utilities. -->
       <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
     {/if}
 
-    <!-- The Novel project's List view. -->
-    <div class="relative flex min-h-0 flex-1 flex-col bg-(--cal-bg)">
-      {#if mobileShell}
-        <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
-          <div class="flex h-12 min-w-0 flex-1 items-center">
-            <span class={MOBILE_CHROME_BUTTON_CLASS}><List size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
-            <span data-cursor="projects-header-space" class="h-full min-w-0 flex-1"></span>
+    {#if !calendarActive}
+      <!-- The Novel project's List view. -->
+      <div class="relative flex min-h-0 flex-1 flex-col bg-(--cal-bg)">
+        {#if mobileShell}
+          <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
+            <div class="flex h-12 min-w-0 flex-1 items-center">
+              <span class={MOBILE_CHROME_BUTTON_CLASS}><List size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
+            </div>
+            <span class={MOBILE_CHROME_BUTTON_CLASS}><SlidersHorizontal size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
+            <span class={MOBILE_CHROME_BUTTON_CLASS}><Share2 size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
+            <span class={MOBILE_CHROME_BUTTON_CLASS}><Settings size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
           </div>
-          <span class={MOBILE_CHROME_BUTTON_CLASS}><SlidersHorizontal size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
-          <span class={MOBILE_CHROME_BUTTON_CLASS}><Share2 size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
-          <span data-cursor="projects-settings" class={cn("relative", MOBILE_CHROME_BUTTON_CLASS, settingsOpen && "bg-accent")}>
-            <Settings size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
-          </span>
-        </div>
-      {:else}
-        <div class="flex shrink-0 items-center gap-1 px-3" style:height={`${HEADER_H}px`}>
-          <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
-            <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
-              <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
-              <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
+        {:else}
+          <div class="flex shrink-0 items-center gap-1 px-3" style:height={`${HEADER_H}px`}>
+            <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
+              <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
+                <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
+                <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
+              </span>
+              <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
+              <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
+                <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
+                <span class="truncate">{t("vaultSetup.projects.project")}</span>
+                <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
+              </span>
+              <span class="grid h-7 w-7 shrink-0 place-items-center rounded-md"><WorkspaceBreadcrumbTerminalIcon kind="plus" /></span>
             </span>
-            <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
-            <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
-              <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
-              <span class="truncate">{t("vaultSetup.projects.project")}</span>
-              <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
+            <span class="flex-1"></span>
+            <WelcomeProjectViews active="list" />
+            <span class="flex shrink-0 items-center gap-1">
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Share2 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><ListFilter size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><ArrowUpDown size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Columns3 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Layers size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings2 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
             </span>
-            <span class="grid h-7 w-7 shrink-0 place-items-center rounded-md"><WorkspaceBreadcrumbTerminalIcon kind="plus" /></span>
-          </span>
-          <span data-cursor="projects-header-space" class="h-full flex-1"></span>
-          <WelcomeProjectViews active="list" {settingsOpen} settingsCursor="projects-settings" />
-          <span class="flex shrink-0 items-center gap-1">
-            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Share2 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><ListFilter size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><ArrowUpDown size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Columns3 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Layers size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings2 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-          </span>
-        </div>
-      {/if}
+          </div>
+        {/if}
 
-      <div bind:this={listViewport} data-cursor="projects-list" class={cn("list-scroll relative min-h-0 flex-1 overflow-hidden", !mobileShell && "pr-2 pb-2")} style:--list-divider-left={contentStart}>
-        <div
-          bind:this={listContent}
-          data-cursor={PROJECTS_LIST_CONTENT_TARGET}
-          class="flex w-max min-w-full flex-col gap-5 p-3"
-          style:transform={listTransform}
-        >
-          <section class="flex flex-col" style:min-width={`max(100%, ${gridMinWidth})`}>
-            <!-- The section header, whose leading part stays in place as the list scrolls sideways. -->
-            <div class="list-divider grid min-h-(--collection-table-row-height) items-center px-1" style:grid-template-columns={gridTemplate} style:min-width={gridMinWidth}>
+        <div bind:this={listViewport} data-cursor="projects-list" class={cn("list-scroll relative min-h-0 flex-1 overflow-hidden", !mobileShell && "pr-2 pb-2")} style:--list-divider-left={contentStart}>
+          <div
+            bind:this={listContent}
+            data-cursor={PROJECTS_LIST_CONTENT_TARGET}
+            class="flex w-max min-w-full flex-col gap-5 p-3"
+            style:transform={listTransform}
+          >
+            <section class="flex flex-col" style:min-width={`max(100%, ${gridMinWidth})`}>
+              <!-- The section header, whose leading part stays in place as the list scrolls sideways. -->
+              <div class="list-divider grid min-h-(--collection-table-row-height) items-center px-1" style:grid-template-columns={gridTemplate} style:min-width={gridMinWidth}>
+                <div
+                  class="grid min-h-(--collection-table-row-height) items-center"
+                  style:grid-column="1 / span 3"
+                  style:grid-template-columns={leadingGridTemplate}
+                  style:transform={listScrollPx > 0 ? `translateX(${listScrollPx}px)` : undefined}
+                >
+                  {@render checkbox()}
+                  <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground"><ChevronDown size={14} strokeWidth={1.75} /></span>
+                  <span class="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2">
+                    <span class="truncate text-[0.866667rem] font-semibold">{t("projects.list.general")}</span>
+                  </span>
+                </div>
+              </div>
+
+              <div class="list-divider">
+                <CollectionRow template={gridTemplate} minWidth={gridMinWidth} {gutter} header divider={false}>
+                  <div></div>
+                  <div></div>
+                  <CollectionCell class="gap-1.5">
+                    {#if preferences.projectsShowPropertyIcons}
+                      <CollectionPropertyIcon kind={projectListColumnKind("name", undefined)} class="size-3.5 shrink-0 text-muted-foreground" />
+                    {/if}
+                    <span class="truncate">{t("projects.list.name")}</span>
+                  </CollectionCell>
+                  {#each taskColumns as column (column)}
+                    <CollectionCell class="gap-1.5">
+                      {#if preferences.projectsShowPropertyIcons}
+                        <CollectionPropertyIcon kind={projectListColumnKind(column, undefined)} class="size-3.5 shrink-0 text-muted-foreground" />
+                      {/if}
+                      <span class="truncate">{columnLabel(column)}</span>
+                    </CollectionCell>
+                  {/each}
+                  <div class="grid min-h-(--collection-table-row-height) min-w-0 place-items-center self-stretch text-muted-foreground">
+                    <span class="grid size-9 place-items-center"><Plus size={14} strokeWidth={1.75} class="size-3.5" /></span>
+                  </div>
+                </CollectionRow>
+              </div>
+
+              {#each tasks as task (task.key)}
+                {@const added = task.key === TASKS_NEW_TASK.key}
+                {@render taskRow(task, added, 0, false)}
+                {#if added && taskExpanded}
+                  {#each subtasks as subtask, index (subtask.key)}
+                    {@render taskRow(subtask, false, 1, index === 0)}
+                  {/each}
+                  {@render addRow({
+                    label: t("projects.detail.addSubtask"),
+                    active: subtaskAddActive,
+                    draft: tasksSubtaskDraft(tasksElapsed, TASKS_SUBTASKS.map((entry) => t(`vaultSetup.projects.task.${entry.key}`))),
+                    caretOn: tasksSubtaskCaretOn(tasksElapsed),
+                    indent: collectionRowIndent(1),
+                    target: "tasks-subtask-add",
+                  })}
+                {/if}
+              {/each}
+
+              {@render addRow({
+                label: t("projects.list.addTaskInSection", t("projects.list.general")),
+                active: addActive,
+                draft: tasksDraft(tasksElapsed, t("vaultSetup.projects.task.draftChapter")),
+                caretOn: tasksCaretOn(tasksElapsed),
+                indent: undefined,
+                target: "tasks-add",
+              })}
+            </section>
+
+            <!-- The add section row, whose leading part stays in place as the list scrolls sideways. -->
+            <div class="grid min-h-(--collection-table-row-height) items-center px-1 text-collection" style:grid-template-columns={gridTemplate} style:min-width={`max(100%, ${gridMinWidth})`}>
               <div
-                class="grid min-h-(--collection-table-row-height) items-center"
+                class="grid items-center"
                 style:grid-column="1 / span 3"
                 style:grid-template-columns={leadingGridTemplate}
                 style:transform={listScrollPx > 0 ? `translateX(${listScrollPx}px)` : undefined}
               >
-                {@render checkbox()}
-                <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground"><ChevronDown size={14} strokeWidth={1.75} /></span>
-                <span class="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2">
-                  <span class="truncate text-[0.866667rem] font-semibold">{t("projects.list.general")}</span>
-                </span>
-              </div>
-            </div>
-
-            <div class="list-divider">
-              <CollectionRow template={gridTemplate} minWidth={gridMinWidth} {gutter} header divider={false}>
                 <div></div>
                 <div></div>
-                <CollectionCell class="gap-1.5">
-                  {#if preferences.projectsShowPropertyIcons}
-                    <CollectionPropertyIcon kind={projectListColumnKind("name", undefined)} class="size-3.5 shrink-0 text-muted-foreground" />
-                  {/if}
-                  <span class="truncate">{t("projects.list.name")}</span>
-                </CollectionCell>
-                {#each taskColumns as column (column)}
-                  <CollectionCell class="gap-1.5">
-                    {#if preferences.projectsShowPropertyIcons}
-                      <CollectionPropertyIcon kind={projectListColumnKind(column, undefined)} class="size-3.5 shrink-0 text-muted-foreground" />
-                    {/if}
-                    <span class="truncate">{columnLabel(column)}</span>
-                  </CollectionCell>
-                {/each}
-                <div class="grid min-h-(--collection-table-row-height) min-w-0 place-items-center self-stretch text-muted-foreground">
-                  <span class="grid size-9 place-items-center"><Plus size={14} strokeWidth={1.75} class="size-3.5" /></span>
+                <div class="relative flex min-h-8 min-w-0 items-center gap-2 px-2 text-muted-foreground">
+                  <span class="flex h-5 w-5 shrink-0 items-center justify-center"><Plus size={15} strokeWidth={1.75} /></span>
+                  <span class="truncate">{t("projects.header.addSection")}</span>
                 </div>
-              </CollectionRow>
-            </div>
-
-            {#each tasks as task (task.key)}
-              {@const added = task.key === TASKS_NEW_TASK.key}
-              {@render taskRow(task, added, 0, false)}
-              {#if added && taskExpanded}
-                {#each subtasks as subtask, index (subtask.key)}
-                  {@render taskRow(subtask, false, 1, index === 0)}
-                {/each}
-                {@render addRow({
-                  label: t("projects.detail.addSubtask"),
-                  active: subtaskAddActive,
-                  draft: tasksSubtaskDraft(tasksElapsed, TASKS_SUBTASKS.map((entry) => t(`vaultSetup.projects.task.${entry.key}`))),
-                  caretOn: tasksSubtaskCaretOn(tasksElapsed),
-                  indent: collectionRowIndent(1),
-                  target: "tasks-subtask-add",
-                })}
-              {/if}
-            {/each}
-
-            {@render addRow({
-              label: t("projects.list.addTaskInSection", t("projects.list.general")),
-              active: addActive,
-              draft: tasksDraft(tasksElapsed, t("vaultSetup.projects.task.draftChapter")),
-              caretOn: tasksCaretOn(tasksElapsed),
-              indent: undefined,
-              target: "tasks-add",
-            })}
-          </section>
-
-          <!-- The add section row, whose leading part stays in place as the list scrolls sideways. -->
-          <div class="grid min-h-(--collection-table-row-height) items-center px-1 text-collection" style:grid-template-columns={gridTemplate} style:min-width={`max(100%, ${gridMinWidth})`}>
-            <div
-              class="grid items-center"
-              style:grid-column="1 / span 3"
-              style:grid-template-columns={leadingGridTemplate}
-              style:transform={listScrollPx > 0 ? `translateX(${listScrollPx}px)` : undefined}
-            >
-              <div></div>
-              <div></div>
-              <div class="relative flex min-h-8 min-w-0 items-center gap-2 px-2 text-muted-foreground">
-                <span class="flex h-5 w-5 shrink-0 items-center justify-center"><Plus size={15} strokeWidth={1.75} /></span>
-                <span class="truncate">{t("projects.header.addSection")}</span>
               </div>
             </div>
           </div>
         </div>
       </div>
+    {:else}
+      <!-- The Calendar's day under its toolbar, as the Calendar film draws it, where the drawn event takes the Novel project's defaults. -->
+      <div class="relative isolate flex min-h-0 flex-1 flex-col bg-(--cal-bg)">
+        {#if mobileShell}
+          <WelcomePhoneCalendarToolbar date={sceneDate} viewDays={1} {optionsOpen} optionsCursor={OPTIONS_CURSOR} spaceCursor={TOOLBAR_SPACE_CURSOR} />
+          <WelcomePhoneCalendarCorner />
+        {:else}
+          <WelcomeCalendarToolbar
+            date={sceneDate}
+            height={CAL_TOOLBAR_H}
+            {optionsOpen}
+            optionsHovered={cursorHovered === OPTIONS_CURSOR}
+            optionsCursor={OPTIONS_CURSOR}
+            spaceCursor={TOOLBAR_SPACE_CURSOR}
+          />
+        {/if}
+        <div class="flex shrink-0 border-b border-sidebar" style:height={`${CAL_HEADER_H}px`}>
+          <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
+          <WelcomeDayHeaderLabel date={sceneDate} format={dayFormat} />
+        </div>
 
-      <!--
-        The Calendar's day, as the Calendar film draws it, where the drawn event takes the Novel project's defaults. A
-        phone's Calendar is a section of its own, so its toolbar takes the place of the Projects section's top bar.
-      -->
-      {#if calendarShown > 0}
-        <div
-          data-scene-cover
-          class="absolute inset-0 z-45 flex flex-col bg-(--cal-bg)"
-          style:top={mobileShell ? `${-TOP_BAR_H}px` : undefined}
-          style:opacity={calendarShown < 1 ? calendarShown : undefined}
-        >
-          {#if mobileShell}
-            <WelcomePhoneCalendarToolbar date={sceneDate} viewDays={1} />
-            <WelcomePhoneCalendarCorner />
+        <div class="relative flex min-h-0 flex-1 overflow-hidden">
+          {#if scrollThumb.height > 0}
+            <div class="absolute inset-y-0 right-0 z-48" style:width={`${CALENDAR_SCROLLBAR_TRACK_PX}px`}>
+              <div
+                class="absolute inset-x-0.5 rounded-full"
+                style:top={`${scrollThumb.top}px`}
+                style:height={`${scrollThumb.height}px`}
+                style:background-color="var(--cal-scrollbar-thumb, var(--muted))"
+              ></div>
+            </div>
           {/if}
-          <div class="flex shrink-0 border-b border-sidebar" style:height={`${CAL_HEADER_H}px`}>
-            <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
-            <WelcomeDayHeaderLabel date={sceneDate} format={dayFormat} />
+          <div class="relative shrink-0" style:width={`${GUTTER_W}px`}>
+            {#each hours as hour (hour)}
+              <span
+                class="absolute -translate-x-1/2 whitespace-nowrap text-[0.733333rem] leading-none antialiased"
+                style:top={`calc(${y(hour * 60)}px - 0.45em)`}
+                style:left={preferences.calendarTimeFormat === "12h" ? "calc(50% - 0.2px)" : "50%"}
+                style:color="var(--cal-time-label)"
+              >{hourLabel(hour)}</span>
+            {/each}
           </div>
 
-          <div class="relative flex min-h-0 flex-1 overflow-hidden">
-            {#if scrollThumb.height > 0}
-              <div class="absolute inset-y-0 right-0 z-48" style:width={`${CALENDAR_SCROLLBAR_TRACK_PX}px`}>
-                <div
-                  class="absolute inset-x-0.5 rounded-full"
-                  style:top={`${scrollThumb.top}px`}
-                  style:height={`${scrollThumb.height}px`}
-                  style:background-color="var(--cal-scrollbar-thumb, var(--muted))"
-                ></div>
-              </div>
-            {/if}
-            <div class="relative shrink-0" style:width={`${GUTTER_W}px`}>
+          <div class="relative min-w-0 flex-1" style:border-left="1px solid var(--cal-gridline)">
+            <div class="pointer-events-none absolute inset-0 z-1">
               {#each hours as hour (hour)}
-                <span
-                  class="absolute -translate-x-1/2 whitespace-nowrap text-[0.733333rem] leading-none antialiased"
-                  style:top={`calc(${y(hour * 60)}px - 0.45em)`}
-                  style:left={preferences.calendarTimeFormat === "12h" ? "calc(50% - 0.2px)" : "50%"}
-                  style:color="var(--cal-time-label)"
-                >{hourLabel(hour)}</span>
+                <div class="absolute inset-x-0 h-0 border-b border-(--cal-gridline)" style:top={`${y(hour * 60)}px`}></div>
               {/each}
             </div>
 
-            <div class="relative min-w-0 flex-1" style:border-left="1px solid var(--cal-gridline)">
-              <div class="pointer-events-none absolute inset-0 z-1">
-                {#each hours as hour (hour)}
-                  <div class="absolute inset-x-0 h-0 border-b border-(--cal-gridline)" style:top={`${y(hour * 60)}px`}></div>
-                {/each}
-              </div>
+            {#if rail}
+              {@render focusRail(rail.start, rail.end, rail.breaks)}
+            {/if}
 
-              {#if rail}
-                {@render focusRail(rail.start, rail.end, rail.breaks)}
+            <div class="absolute inset-y-0 right-0" style:left={`${EVENT_LEFT}px`}>
+              {#each DAY_EVENTS as event (event.start)}
+                {@render eventBlock(
+                  event.start,
+                  event.end,
+                  event.color,
+                  title(event.title),
+                  event.end <= PROJECTS_CLOCK,
+                  false,
+                  DAY_EVENTS.some((other) => other.start === event.end),
+                  event.icons,
+                )}
+              {/each}
+              {#if creating}
+                {@render eventBlock(
+                  PROJECTS_EVENT.start,
+                  PROJECTS_EVENT.start + eventMinutes,
+                  eventPicked ? PROJECTS_COLOR : undefined,
+                  eventPicked ? fullEventName : t("calendar.event.noTitle"),
+                  false,
+                  true,
+                  false,
+                  eventPicked ? ["music"] : [],
+                )}
+              {:else if drawnIn}
+                {@render eventBlock(
+                  PROJECTS_EVENT.start,
+                  PROJECTS_EVENT.start + PROJECTS_DEFAULT_MINUTES,
+                  PROJECTS_COLOR,
+                  fullEventName,
+                  false,
+                  false,
+                  false,
+                  ["music"],
+                )}
               {/if}
 
-              <div class="absolute inset-y-0 right-0" style:left={`${EVENT_LEFT}px`}>
-                {#each DAY_EVENTS as event (event.start)}
-                  {@render eventBlock(
-                    event.start,
-                    event.end,
-                    event.color,
-                    title(event.title),
-                    event.end <= PROJECTS_CLOCK,
-                    false,
-                    DAY_EVENTS.some((other) => other.start === event.end),
-                    event.icons,
-                  )}
-                {/each}
-                {#if creating}
-                  {@render eventBlock(
-                    PROJECTS_EVENT.start,
-                    PROJECTS_EVENT.start + eventMinutes,
-                    eventPicked ? PROJECTS_COLOR : undefined,
-                    eventPicked ? fullEventName : t("calendar.event.noTitle"),
-                    false,
-                    true,
-                    false,
-                    eventPicked ? ["music"] : [],
-                  )}
-                {:else if drawnIn}
-                  {@render eventBlock(
-                    PROJECTS_EVENT.start,
-                    PROJECTS_EVENT.start + PROJECTS_DEFAULT_MINUTES,
-                    PROJECTS_COLOR,
-                    fullEventName,
-                    false,
-                    false,
-                    false,
-                    ["music"],
-                  )}
-                {/if}
+              <!--
+                Where the pointer or the touch presses on the empty slot and drags the event out: its bottom edge
+                follows the drag smoothly while the event snaps to the grid.
+              -->
+              {#if defaultsElapsed < PROJECTS_BEATS.panelOpen}
+                <span
+                  data-cursor="projects-drag"
+                  class="pointer-events-none absolute left-0"
+                  style:width={`${100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT}%`}
+                  style:top={`${y(PROJECTS_EVENT.start)}px`}
+                  style:height={`${px(pressMinutes)}px`}
+                ></span>
+              {/if}
 
-                <!--
-                  Where the pointer or the touch presses on the empty slot and drags the event out: its bottom edge
-                  follows the drag smoothly while the event snaps to the grid.
-                -->
-                {#if defaultsElapsed < PROJECTS_BEATS.panelOpen}
-                  <span
-                    data-cursor="projects-drag"
-                    class="pointer-events-none absolute left-0"
-                    style:width={`${100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT}%`}
-                    style:top={`${y(PROJECTS_EVENT.start)}px`}
-                    style:height={`${px(pressMinutes)}px`}
-                  ></span>
-                {/if}
+              <!-- The drawn event's resize knobs, as a phone shows them from the start of the drawing until Save. -->
+              {#if mobileShell && creating}
+                <div
+                  class="pointer-events-none absolute left-0"
+                  style:width={`${100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT}%`}
+                  style:top={`${y(PROJECTS_EVENT.start)}px`}
+                  style:height={`${px(eventMinutes)}px`}
+                  style:z-index="11"
+                  style:--knob-color={getEventColor(eventPicked ? PROJECTS_COLOR : undefined, theme.current).bg}
+                >
+                  <div class="resize-knob absolute top-0 left-0"></div>
+                  <div class="resize-knob absolute right-0 bottom-0"></div>
+                </div>
+              {/if}
+            </div>
 
-                <!-- The drawn event's resize knobs, as a phone shows them from the start of the drawing until Save. -->
-                {#if mobileShell && creating}
-                  <div
-                    class="pointer-events-none absolute left-0"
-                    style:width={`${100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT}%`}
-                    style:top={`${y(PROJECTS_EVENT.start)}px`}
-                    style:height={`${px(eventMinutes)}px`}
-                    style:z-index="11"
-                    style:--knob-color={getEventColor(eventPicked ? PROJECTS_COLOR : undefined, theme.current).bg}
-                  >
-                    <div class="resize-knob absolute top-0 left-0"></div>
-                    <div class="resize-knob absolute right-0 bottom-0"></div>
-                  </div>
-                {/if}
-              </div>
-
-              <div class="pointer-events-none absolute inset-x-0" style:top={`${y(PROJECTS_CLOCK)}px`} style:z-index="46">
-                <div class="absolute size-2.5 shrink-0 rounded-full" style:background-color="var(--cal-current-time)" style:left="-5px" style:top="-5px"></div>
-                <div class="absolute inset-x-0 h-[2.3px]" style:background-color="var(--cal-current-time)" style:top="-1.15px"></div>
-              </div>
+            <div class="pointer-events-none absolute inset-x-0" style:top={`${y(PROJECTS_CLOCK)}px`} style:z-index="46">
+              <div class="absolute size-2.5 shrink-0 rounded-full" style:background-color="var(--cal-current-time)" style:left="-5px" style:top="-5px"></div>
+              <div class="absolute inset-x-0 h-[2.3px]" style:background-color="var(--cal-current-time)" style:top="-1.15px"></div>
             </div>
           </div>
         </div>
-      {/if}
-    </div>
+      </div>
+    {/if}
 
     {#if mobileShell}
-      <!-- The phone's bottom bar, in the Projects section until the scene taps the Calendar. -->
-      <WelcomePhoneBottomBar
-        current={calendarTabActive ? "calendar" : "projects"}
-        cursors={{ calendar: PROJECTS_PHONE_CALENDAR_TARGET }}
-      />
+      <WelcomePhoneBottomBar current={calendarActive ? "calendar" : "projects"} />
     {/if}
 
     {#if part === "tasks"}
@@ -1654,11 +1601,22 @@
     {/if}
 
     {#if part === "defaults"}
-      <!-- Project settings, as the header's settings button opens their dialog. They stay laid out while hidden so they can be measured. -->
-      <div data-scene-cover class="surface-backdrop absolute inset-0 z-50" style:visibility={settingsOpen ? undefined : "hidden"}></div>
+      <!-- The Calendar's options, over the whole screen on a phone. -->
+      {#if projectsOptionsPanelShown(defaultsElapsed)}
+        <WelcomeCalendarOptions
+          phone={mobileShell}
+          top={TOP_BAR_H + CAL_TOOLBAR_H}
+          rise={projectsOptionsSheetRise(defaultsElapsed)}
+          hovered={cursorHovered}
+          settingsCursor={OPTIONS_SETTINGS_CURSOR}
+          closeCursor={OPTIONS_CLOSE_CURSOR}
+        />
+      {/if}
+
+      <!-- Novel's event defaults, as its settings button in the options opens their dialog. They stay laid out while hidden so they can be measured. -->
+      <div class="surface-backdrop absolute inset-0 z-50" style:visibility={settingsOpen ? undefined : "hidden"}></div>
       <div
         bind:this={settingsPanel}
-        data-scene-cover
         class="absolute z-50"
         style:left={`${panel.left}px`}
         style:top={`${panel.top}px`}
@@ -1668,7 +1626,7 @@
       >
         <div class={cn("flex h-full min-h-0 flex-col overflow-hidden", panelFull ? "bg-card text-card-foreground" : "surface-dialog")}>
           <div class="flex shrink-0 items-center gap-2 px-3 pt-2 pb-1">
-            <span class="min-w-0 flex-1 truncate text-[0.866667rem] font-semibold">{t("projects.settings.title")}</span>
+            <span class="min-w-0 flex-1 truncate text-[0.866667rem] font-semibold">{t("projects.settings.defaultsTitle", t("vaultSetup.projects.project"))}</span>
             <span class="flex size-8 min-h-(--control-height) min-w-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground">
               <RotateCcw size={HEADER_ICON_SIZE} strokeWidth={HEADER_ICON_STROKE_WIDTH} />
             </span>
@@ -1684,84 +1642,7 @@
               class="relative flex flex-col gap-3 px-3 pt-1 pb-3 text-panel"
               style:transform={settingsScrollPx > 0 ? `translateY(${-settingsScrollPx}px)` : undefined}
             >
-              <section class="flex flex-col gap-2">
-                <div class="h-px bg-border/70"></div>
-                <div class="flex flex-col gap-1.5">
-                  <div class="flex min-w-0 items-center gap-1">
-                    <div class="min-w-0 flex-1">{@render sectionHeading(t("projects.settings.identity"))}</div>
-                    <span class="row-text-action"><Star size={ROW_ACTION_ICON_SIZE} /><span>{t("common.addToFavorites")}</span></span>
-                  </div>
-                  <div class="flex flex-col gap-1.5">
-                    {@render settingsRow(t("projects.settings.name"), nameControl)}
-                    <div class="flex items-center justify-between gap-4 px-1 py-1">
-                      <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.picture")}</span>
-                      {@render pictureControl()}
-                    </div>
-                    {@render settingsRow(t("projects.settings.group"), groupControl)}
-                    {@render settingsRow(t("projects.settings.lifecycle"), lifecycleControl)}
-                  </div>
-                </div>
-              </section>
-
-              <div class="h-px bg-border/70"></div>
-
-              <section class="flex flex-col gap-2">
-                <div class="flex min-w-0 items-center gap-1">
-                  <div class="min-w-0 flex-1">{@render sectionHeading(t("projects.settings.members.heading"))}</div>
-                  <span class="row-text-action"><UserRoundPlus size={ROW_ACTION_ICON_SIZE} /><span>{t("projects.settings.members.addPeople")}</span></span>
-                </div>
-                <ul class="-mx-0.5 grid">
-                  <MemberRow name={memberName} detail={memberDetail}>
-                    {#snippet avatar()}<LocalPersonAvatar size={MEMBER_AVATAR_SIZE} />{/snippet}
-                    {#snippet trailing()}<MemberRoleChip label={t("contacts.role.owner")} />{/snippet}
-                  </MemberRow>
-                </ul>
-              </section>
-
-              <div class="h-px bg-border/70"></div>
-
-              <section class="flex flex-col gap-2">
-                <div class="flex min-w-0 items-center gap-1">
-                  <div class="min-w-0 flex-1">{@render sectionHeading(t("projects.settings.agents.heading"))}</div>
-                  <span class="row-text-action"><Bot size={ROW_ACTION_ICON_SIZE} /><span>{t("projects.settings.agents.add")}</span></span>
-                </div>
-                <p class="px-1 text-panel-detail text-muted-foreground">{t("projects.settings.agents.empty")}</p>
-              </section>
-
-              <div class="h-px bg-border/70"></div>
-
-              {#if !mobileShell}
-                <section class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between gap-2">
-                    {@render sectionHeading(t("projects.settings.workingFolders.title"))}
-                    <span class="flex min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[0.733333rem] text-muted-foreground">
-                      <FolderPlus size={14} strokeWidth={1.75} />{t("projects.settings.workingFolders.addExisting")}
-                    </span>
-                  </div>
-                  <div class="flex flex-col gap-1.5">
-                    <div class={cn("flex min-w-0 justify-between px-1 py-1", stackedRows ? "flex-col items-stretch gap-2" : "items-center gap-4")}>
-                      <div class="flex min-w-0 flex-1 items-center gap-1.5">
-                        <span class="block min-w-0 truncate text-[0.866667rem] text-foreground">{t("vaultSetup.projects.project")}</span>
-                        <span class="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground"><Ellipsis strokeWidth={1.75} class="size-3.5" /></span>
-                      </div>
-                      <span class={cn("min-w-0 shrink-0", stackedRows ? "w-full" : "w-44")}>
-                        <span class="flex h-(--control-height) w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 font-medium text-foreground">
-                          <span class="flex min-w-0 flex-1 items-center gap-1.5">
-                            <WandSparkles size={14} strokeWidth={1.75} class="shrink-0 text-muted-foreground" />
-                            <span class="truncate">{t("projects.settings.workingFolders.providerAutomatic")}</span>
-                          </span>
-                          {@render chevron(false)}
-                        </span>
-                      </span>
-                    </div>
-                  </div>
-                </section>
-
-                <div class="h-px bg-border/70"></div>
-              {/if}
-
-              <section bind:this={defaultsSection} class="flex flex-col gap-1.5">
-                {@render sectionHeading(t("projects.settings.defaults"))}
+              <section class="flex flex-col gap-1.5">
                 <div class="flex flex-col gap-1.5">
                   {@render settingsRow(t("projects.settings.defaultEventName"), eventNameControl)}
                   {@render settingsRow(t("projects.settings.defaultDuration"), durationControl)}
@@ -1809,13 +1690,6 @@
                 </div>
               </section>
 
-              <section class="flex flex-col gap-0.5">
-                <div class="mb-1.5 h-px bg-border/70"></div>
-                <span class="menu-item menu-item-destructive">
-                  <Trash2 />
-                  <span>{t("projects.sidebar.deleteProject")}</span>
-                </span>
-              </section>
             </div>
           </div>
 
@@ -1838,7 +1712,6 @@
       <!-- The Duration and Pomodoro options. Both stay laid out while hidden so their size is known before they open. -->
       <div
         bind:this={durationMenu}
-        data-scene-cover
         class="surface-floating absolute z-60 flex flex-col overflow-hidden"
         style:left={`${selectGeometry && picker === "duration" ? selectGeometry.left : 0}px`}
         style:top={`${selectGeometry && picker === "duration" ? selectGeometry.top : 0}px`}
@@ -1860,7 +1733,6 @@
 
       <div
         bind:this={pomodoroMenu}
-        data-scene-cover
         class="surface-floating absolute z-60 flex flex-col overflow-hidden"
         style:left={`${selectGeometry && picker === "pomodoro" ? selectGeometry.left : 0}px`}
         style:top={`${selectGeometry && picker === "pomodoro" ? selectGeometry.top : 0}px`}
@@ -1892,7 +1764,6 @@
       <!-- The open phase's playlists, as the playlist select lists them. It stays laid out while hidden so its height is known. -->
       <div
         bind:this={playlistMenu}
-        data-scene-cover
         class="surface-floating absolute z-60 flex min-h-0 flex-col overflow-hidden"
         style:left={`${playlistGeometry?.left ?? 0}px`}
         style:top={`${playlistGeometry?.top ?? 0}px`}

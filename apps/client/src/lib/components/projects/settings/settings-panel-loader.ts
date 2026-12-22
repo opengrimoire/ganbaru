@@ -1,13 +1,17 @@
 import { createLazyComponentLoader } from "$lib/lazy-component-loader";
+import type { ProjectSettingsDialogScope } from "$lib/projects/toolbar";
 
 export type ProjectSettingsPanelComponent = typeof import("./ProjectSettingsPanel.svelte").default;
 
-/** Keeps the settings panel and its icon picker out of the shells that host the project view strip. */
-const loader = createLazyComponentLoader<"panel", ProjectSettingsPanelComponent>({
-  panel: () => import("./ProjectSettingsPanel.svelte"),
+type ProjectSettingsPanelModule = "settings" | "calendar";
+
+/** Keeps the settings panels and their pickers out of the shells that host the project view strip and the Calendar. */
+const loader = createLazyComponentLoader<ProjectSettingsPanelModule, ProjectSettingsPanelComponent>({
+  settings: () => import("./ProjectSettingsPanel.svelte"),
+  calendar: () => import("./ProjectCalendarDefaultsPanel.svelte"),
 });
 
-/** Loads and caches the project settings panel constructor. */
-export function loadProjectSettingsPanel(): Promise<ProjectSettingsPanelComponent> {
-  return loader.load("panel");
+/** Loads and caches the constructor of the panel that edits `scope`. */
+export function loadProjectSettingsPanel(scope: ProjectSettingsDialogScope): Promise<ProjectSettingsPanelComponent> {
+  return loader.load(scope === "calendar" ? "calendar" : "settings");
 }

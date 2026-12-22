@@ -80,7 +80,7 @@ export const distractions = {
     usageAccess: "Usage access",
     appBlocking: "App blocking",
     missingPermissions: "Missing permissions",
-    showPermissionGuide: (name: string) => `Show how to turn on ${name}`,
+    showPermissionGuide: "See how to enable it",
     permissionStatusError: "Android permissions could not be checked",
     browserReadOnly: "Browser rules are enforced on desktop and are read-only on Android",
     desktopReadOnly: "Desktop app rules are enforced on desktop and are read-only on Android",

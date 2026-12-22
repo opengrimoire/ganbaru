@@ -151,10 +151,10 @@
         {t("settings.about.creditBy")}
         <AboutLink url={credit.authorUrl} label={credit.author()} />
       </div>
-      <div>{t("settings.about.licenseHeading")}: {credit.license()}</div>
       {#if credit.filename}
         <div>{t("settings.about.file")}: <AboutLink url={soundFileUrl(credit.filename)} label={credit.filename} /></div>
       {/if}
+      <div>{t("settings.about.licenseHeading")}: {credit.license()}</div>
     {/snippet}
     <SettingsActionRow label={credit.appUse()} {description} />
   {/each}

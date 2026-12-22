@@ -5,7 +5,7 @@
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
   import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
   import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
-  import { clampWelcomeStep, welcomeProgress, welcomeReplaySteps, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
+  import { clampWelcomeStep, welcomeProgress, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
   import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
   import WelcomeAboutStep from "./welcome/WelcomeAboutStep.svelte";
   import WelcomeBlockingStep from "./welcome/WelcomeBlockingStep.svelte";
@@ -27,9 +27,8 @@
    * screen's primary action is `last`, such as the default location on the data screen; the shell's other data choices
    * sit in the data screen itself. `step` is bindable so a shell can start on a later screen or show the progress in
    * its own chrome; with `showStepDots`, the navigation shows it across every first-use screen instead. The tour's
-   * first screen shows Back disabled, since the screens before it cannot be chosen again. With `replay`, the tour leaves
-   * out the coding agents screen and counts its screens with their own dots, as a temporary entry to replay the onboarding
-   * tour during development.
+   * first screen shows Back disabled, since the screens before it cannot be chosen again. With `replay`, the tour counts
+   * its screens with their own dots, as a temporary entry to replay the onboarding tour during development.
    */
   let {
     stage,
@@ -52,15 +51,15 @@
     lastBackDisabled?: boolean;
     /** What the last screen shows above its primary action, such as why that action failed. */
     lastSecondary?: Snippet;
-    /** Temporary entry to replay the onboarding tour during development, without the coding agents screen. */
+    /** Temporary entry to replay the onboarding tour during development. */
     replay?: boolean;
     /** Runs once the profile screen saved a new display name, where Notes may already hold the previous one. */
     onDisplayNameSaved?: () => Promise<unknown>;
   } = $props();
 
   const { t } = getLocalization();
-  const steps = $derived(replay ? welcomeReplaySteps() : welcomeStageSteps(stage));
-  const index = $derived(replay ? clampReplayStep(step, steps.length) : clampWelcomeStep(stage, step));
+  const steps = $derived(welcomeStageSteps(stage));
+  const index = $derived(clampWelcomeStep(stage, step));
   const current = $derived(steps[index]);
   const onLast = $derived(index === steps.length - 1);
   let profileReady = $state(false);
@@ -76,10 +75,6 @@
   const progress = $derived(
     !showStepDots ? undefined : replay ? { index, count: steps.length } : welcomeProgress(stage, index),
   );
-
-  function clampReplayStep(value: number, count: number): number {
-    return Number.isFinite(value) ? Math.min(count - 1, Math.max(0, Math.trunc(value))) : 0;
-  }
 
   // Some screens load their own module, so the screen before each starts the load and Continue shows it at once.
   $effect(() => {

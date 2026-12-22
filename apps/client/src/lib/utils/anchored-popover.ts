@@ -16,7 +16,7 @@ export interface AnchoredPopoverOptions {
 
 /**
  * Keep a fixed popover beside its anchor, on its preferred side or the other one when there is more room, while the page scrolls,
- * the viewport resizes, or its content changes; and report pointer presses outside it.
+ * the viewport resizes, or its content or anchor changes size; and report pointer presses outside it.
  *
  * Pair it with `use:portal` and `position: fixed`. The popover stays hidden until it is first placed.
  */
@@ -54,6 +54,8 @@ export function anchoredPopover(node: HTMLElement, options: AnchoredPopoverOptio
   const frame = requestAnimationFrame(place);
   const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
   observer?.observe(node);
+  // An anchor that grows or shrinks, such as a tab easing open, takes the popover along.
+  if (options.anchor) observer?.observe(options.anchor);
   place();
   window.addEventListener("pointerdown", outside, true);
   window.addEventListener("resize", place);
@@ -62,6 +64,10 @@ export function anchoredPopover(node: HTMLElement, options: AnchoredPopoverOptio
 
   return {
     update(next: AnchoredPopoverOptions) {
+      if (next.anchor !== current.anchor) {
+        if (current.anchor) observer?.unobserve(current.anchor);
+        if (next.anchor) observer?.observe(next.anchor);
+      }
       current = next;
       place();
     },

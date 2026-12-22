@@ -59,6 +59,7 @@
   import WorkspaceSearchTab from "$lib/components/workspace-tabs/WorkspaceSearchTab.svelte";
   import TitleBarTabGroupEditor from "./TitleBarTabGroupEditor.svelte";
   import { TabDepartures } from "./tab-departures.svelte";
+  import { RESIZE_ANIMATION_ID, TabStripResize, heldTabWidth } from "./tab-strip-resize";
   import {
     TAB_WINDOW_DRAG_MIME,
     dragEndedOutsideWindow,
@@ -131,7 +132,7 @@
 
   const TAB_REORDER_MIME = "application/x-ganbaru-workspace-tab";
   const GROUP_REORDER_MIME = "application/x-ganbaru-workspace-tab-group";
-  /** How long tabs take to slide into their new slots while one is dragged across them, and to settle when dropped. */
+  /** How long tabs take to slide into their new slots, to settle when dropped, and to resize as others open and close. */
   const TAB_SLIDE_MS = 220;
   /** Ease-out curve of those slides, matching the cubic ease-out of the strip's reorder animation. */
   const TAB_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
@@ -268,7 +269,27 @@
   const addHovered = $derived(!hoverQuiet && pointerOnAdd);
   /** Tabs are dragged or still settling, so they may be drawn outside the strip. */
   const stripInMotion = $derived(stripDragActive || settlingKey !== null);
-  /** Tabs still slide into the places {@link slideLayout} gave them. */
+  /** Eases the strip as tabs open, close, and change width. */
+  const resize = new TabStripResize();
+  /** {@link slideLayout} is changing the strip, so it moves the tabs itself. */
+  let slidingChange = false;
+  /**
+   * The width tabs keep after one is closed with the pointer, while fewer than `tabCount` are open, so the next close
+   * button lands under the pointer. It ends once the pointer leaves the title bar.
+   */
+  let tabHold = $state.raw<{ width: number; tabCount: number } | null>(null);
+  const heldWidth = $derived(tabHold && tabs.tabs.length < tabHold.tabCount ? tabHold.width : null);
+  $effect(() => {
+    if (tabHold && heldWidth === null) tabHold = null;
+  });
+  /** What the strip draws and all that sets its widths, apart from the text and the window. */
+  const layoutKey = $derived([
+    addressTabId,
+    compact,
+    heldWidth,
+    ...shownItems.map((item) => (item.kind === "tab" && item.tab.pinned ? `${item.key} pinned` : item.key)),
+  ].join("\n"));
+  /** Tabs still slide into the places {@link slideLayout} gave them, or change width. */
   let slidingLayout = $state(false);
   /** Tabs are moving, so the active tab draws its own background and it moves with the tab, instead of the indicator. */
   const tabsDrawHighlight = $derived(stripInMotion || slidingLayout);
@@ -299,6 +320,8 @@
   /** Document drag entries minus exits while a tab or group is dragged, which reaches zero once the drag leaves the window. */
   let dragDepth = 0;
   let measureSequence = 0;
+  /** The latest density measurement, which the resizing of tabs waits for. */
+  let densityMeasured: Promise<void> = Promise.resolve();
 
   /**
    * Whether the labels and tabs are wider than the strip. Only they count: the active indicator is absolutely positioned and
@@ -333,8 +356,63 @@
     void compact;
     void preferences.fontFamilyId;
     void preferences.fontScale;
-    untrack(() => { void measureDensity(); });
+    untrack(() => { densityMeasured = measureDensity(); });
   });
+
+  $effect.pre(() => {
+    void layoutKey;
+    untrack(() => {
+      if (!strip || reducedMotion) return;
+      if (slidingChange || stripDragActive || activeOnly) resize.stop();
+      else resize.capture(strip, new Set(shownItems.map((item) => item.key)));
+    });
+  });
+
+  $effect(() => {
+    void layoutKey;
+    untrack(() => { void easeLayout(); });
+  });
+
+  /** Ease the strip into the layout it just took, once it is known whether every tab fits, before the browser paints. */
+  async function easeLayout(): Promise<void> {
+    if (!resize.pending) return;
+    resize.pause();
+    let measured: Promise<void>;
+    do {
+      measured = densityMeasured;
+      await measured;
+    } while (measured !== densityMeasured);
+    if (!strip || !resize.pending) return;
+    if (activeOnly) resize.stop();
+    else resize.play(strip, visibleItems(), stripGap(), { duration: TAB_SLIDE_MS, easing: TAB_EASE });
+    watchSlides();
+  }
+
+  /** The labels and tabs that take room in the strip. */
+  function visibleItems(): { key: string; element: HTMLElement }[] {
+    return shownItems.flatMap(({ key }) => {
+      const element = itemElements[key];
+      return element && element.offsetParent !== null ? [{ key, element }] : [];
+    });
+  }
+
+  /** Close a tab with the pointer, keeping the width of the others until the pointer leaves the title bar. */
+  function closeWithPointer(tab: WorkspaceTab): void {
+    const flexible = activeOnly || compact
+      ? []
+      : shownItems.flatMap((item) =>
+        item.kind === "tab" && !item.tab.pinned && item.key !== addressTabId ? [item.key] : [],
+      );
+    const sample = itemElements[flexible.includes(tab.id) ? tab.id : flexible[0]];
+    const width = sample && heldTabWidth({
+      width: heldWidth ?? sample.getBoundingClientRect().width,
+      gap: stripGap(),
+      closesLast: shownItems.at(-1)?.key === tab.id,
+      remaining: flexible.filter((key) => key !== tab.id).length,
+    });
+    tabHold = width ? { width, tabCount: tabs.tabs.length } : null;
+    tabs.close(tab.id);
+  }
 
   $effect(() => {
     // The title bar width depends only on the window, so density changes cannot feed back into this observer.
@@ -345,7 +423,7 @@
       const width = entry?.contentRect.width ?? lastWidth;
       if (Math.abs(width - lastWidth) < 1) return;
       lastWidth = width;
-      void measureDensity();
+      densityMeasured = measureDensity();
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -427,10 +505,19 @@
         if (item.kind === "tab" && isLifted(item.tab)) continue;
         const drawn = item.key === heldId ? movingOffset : item.key === incomingTab?.id ? incomingOffset : 0;
         left = Math.min(left, element.offsetLeft);
-        right = Math.max(right, element.offsetLeft + element.offsetWidth + Math.max(0, drawn));
+        right = Math.max(right, slotRight(element) + Math.max(0, drawn));
+      }
+      for (const { element, groupId } of resize.leaving) {
+        if (groupId === group.id) right = Math.max(right, slotRight(element));
       }
       return right > left ? [{ id: group.id, left, width: right - left }] : [];
     });
+  }
+
+  /** Right edge of a label or tab, less the gap that one opening or closing does not take up yet. */
+  function slotRight(element: HTMLElement): number {
+    const margin = slidingLayout ? Number.parseFloat(getComputedStyle(element).marginRight) || 0 : 0;
+    return element.offsetLeft + element.offsetWidth + margin;
   }
 
   $effect(() => {
@@ -441,10 +528,13 @@
   });
 
   $effect(() => {
-    // Text size, fonts, and the window's width move the tabs without changing the strip's items.
+    // Text size, fonts, the window's width, and tabs changing width move the tabs without changing the strip's items.
     const element = strip;
     if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => measureGroupLines());
+    const observer = new ResizeObserver(() => {
+      measureGroupLines();
+      if (slidingLayout) refreshHover();
+    });
     observer.observe(element);
     for (const item of Object.values(itemElements)) if (item) observer.observe(item);
     return () => observer.disconnect();
@@ -485,9 +575,8 @@
     if (groupId !== undefined) action(groupId);
   }
 
-  /** Collapse or expand a group, sliding the rest of the strip into place. */
   function toggleGroup(group: WorkspaceTabGroup): void {
-    slideLayout(() => tabs.setGroupCollapsed(group.id, !group.collapsed));
+    tabs.setGroupCollapsed(group.id, !group.collapsed);
   }
 
   function openGroupEditor(event: MouseEvent, group: WorkspaceTabGroup): void {
@@ -521,7 +610,7 @@
   function handleAuxClick(event: MouseEvent, tab: WorkspaceTab): void {
     if (event.button !== 1) return;
     event.preventDefault();
-    tabs.close(tab.id);
+    closeWithPointer(tab);
   }
 
   /** A tab opens as soon as it is pressed, as in a browser, so a tab dragged away is the one shown. */
@@ -534,7 +623,7 @@
 
   function closeFromButton(event: MouseEvent, tab: WorkspaceTab): void {
     event.stopPropagation();
-    tabs.close(tab.id);
+    closeWithPointer(tab);
   }
 
   /** The tabs that move with a dragged tab: itself and its split partner. */
@@ -752,8 +841,14 @@
       ? new Map<HTMLElement, number>()
       : new Map(slidingElements(skip).map((element) => [element, element.getBoundingClientRect().left]));
     const linesBefore = new Map(reducedMotion ? [] : groupLineElements(skip).map((element) => [element, lineExtent(element)]));
-    change();
-    flushSync();
+    resize.stop();
+    slidingChange = true;
+    try {
+      change();
+      flushSync();
+    } finally {
+      slidingChange = false;
+    }
     for (const element of groupLineElements(skip)) {
       const from = linesBefore.get(element);
       if (!from) continue;
@@ -778,13 +873,14 @@
     watchSlides();
   }
 
-  /** Keep {@link slidingLayout} on until every slide in the strip has finished or been cancelled. */
+  /** Keep {@link slidingLayout} on until every slide and resize in the strip has finished or been cancelled. */
   function watchSlides(): void {
     const running = slidingElements([]).flatMap((element) =>
-      element.getAnimations().filter((animation) => animation.id === SLIDE_ANIMATION_ID),
+      element.getAnimations().filter(({ id }) => id === SLIDE_ANIMATION_ID || id === RESIZE_ANIMATION_ID),
     );
     slidingLayout = running.length > 0;
     if (running.length > 0) void Promise.allSettled(running.map((animation) => animation.finished)).then(watchSlides);
+    else refreshHover();
   }
 
   /**
@@ -1325,6 +1421,7 @@
 
   $effect(() => () => {
     clearTimeout(settleTimer);
+    resize.stop();
     departures.dispose();
   });
 
@@ -1347,20 +1444,36 @@
   });
 
   const steadyPointer = createSteadyPointerFilter();
+  /** Where the pointer rests in this window, or null while it is outside. */
+  let restingPointer: { x: number; y: number } | null = null;
 
-  /** Records which label or tab, or the new tab button, the event's target sits in, skipping moves that jump like a replay. */
-  function trackPointer(event: Event): void {
-    const { clientX, clientY } = event as PointerEvent;
-    const steady = steadyPointer(clientX, clientY);
-    if (event.type === "pointermove" && !steady) return;
-    const target = event.target instanceof Element ? event.target : null;
+  /** Take the label or tab, or the new tab button, that holds `target` as the hovered one. */
+  function hoverTarget(target: Element | null): void {
     const item = target?.closest<HTMLElement>("[data-strip-key]");
     pointerItemKey = item && strip?.contains(item) ? (item.dataset.stripKey ?? null) : null;
     pointerOnAdd = target !== null && addButton?.contains(target) === true;
   }
 
+  /** Hover whatever the strip moved under a resting pointer. */
+  function refreshHover(): void {
+    if (restingPointer && !hoverQuiet) hoverTarget(document.elementFromPoint(restingPointer.x, restingPointer.y));
+  }
+
+  /** Records what the pointer is on, skipping moves that jump like a replay. */
+  function trackPointer(event: Event): void {
+    const { clientX, clientY } = event as PointerEvent;
+    const target = event.target instanceof Element ? event.target : null;
+    if (tabHold && !target?.closest(".app-title-bar")) tabHold = null;
+    const steady = steadyPointer(clientX, clientY);
+    if (event.type === "pointermove" && !steady) return;
+    restingPointer = { x: clientX, y: clientY };
+    hoverTarget(target);
+  }
+
   function forgetPointer(event: PointerEvent): void {
     if (event.relatedTarget !== null) return;
+    restingPointer = null;
+    tabHold = null;
     pointerItemKey = null;
     pointerOnAdd = false;
   }
@@ -1462,8 +1575,9 @@
       // As tall as the bar, so each group's line runs below its tabs, right on the content's top edge.
       "relative flex h-full min-w-0 items-center gap-(--tab-gap)",
       // A dragged tab may slide past the last slot, and stays drawn there until it settles.
-      stripInMotion ? "overflow-visible" : "overflow-hidden",
+      stripInMotion ? "overflow-visible" : "overflow-clip",
     )}
+    style:--tab-held-width={heldWidth === null ? undefined : `${heldWidth}px`}
     role="tablist"
     aria-orientation="horizontal"
   >
@@ -1498,6 +1612,8 @@
         <div
           bind:this={itemElements[item.key]}
           data-strip-key={item.key}
+          data-strip-kind="label"
+          data-strip-group={group.id}
           data-highlighted={hoveredKey === item.key ? "" : undefined}
           class={cn(
             "titlebar-group-label relative z-1 flex shrink-0 rounded-md text-sm font-medium",
@@ -1549,6 +1665,8 @@
       <div
         bind:this={itemElements[item.key]}
         data-strip-key={item.key}
+        data-strip-kind="tab"
+        data-strip-group={tab.groupId ?? undefined}
         data-active={active ? "" : undefined}
         data-bare={!active && !moving && !partner && !hovered && side === null ? "" : undefined}
         class={cn(
@@ -1559,19 +1677,14 @@
           // A split's tabs join into one piece, closing the strip's gap and squaring their inner corners.
           side === 0 && "rounded-r-none",
           side === 1 && cn("rounded-l-none", !lifted && "-ml-(--tab-gap)"),
-          // The highlight passes between the indicator and the tab itself at once, so it never fades in or out. A
-          // split partner keeps its own highlight unanimated, since the tab focus leaves takes it the moment the
-          // indicator moves away.
+          // Highlights change at once, like a browser's, so none lingers on a tab the pointer or the focus left.
           active || moving
             ? "text-foreground dark:text-white"
             : partner
               ? cn("text-foreground dark:text-white", hovered ? "bg-card/75" : "bg-card/50")
-              : cn(
-                "transition-colors",
-                hovered
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : cn("text-sidebar-foreground/70", side !== null && "bg-sidebar-accent/50"),
-              ),
+              : hovered
+                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                : cn("text-sidebar-foreground/70", side !== null && "bg-sidebar-accent/50"),
           (active || moving) && tabsDrawHighlight && "bg-card",
           (moving || inMovingGroup) && "titlebar-tab-moving",
           lifted && "titlebar-tab-lifted",
@@ -1612,7 +1725,7 @@
             type="button"
             tabindex="-1"
             class={cn(
-              "titlebar-tab-close mr-1 flex shrink-0 items-center justify-center rounded-sm transition-opacity",
+              "titlebar-tab-close mr-1 flex shrink-0 items-center justify-center rounded-sm",
               hovered && "hover:bg-sidebar-accent hover:opacity-100",
               active || hovered ? "opacity-70" : "opacity-0",
             )}
@@ -1717,13 +1830,14 @@
   .titlebar-tab {
     container-type: inline-size;
     flex: 0 1 auto;
-    width: 12.5rem;
+    width: min(var(--tab-held-width, 12.5rem), 12.5rem);
     min-width: 2.25rem;
     height: var(--tab-height);
   }
 
   /* Wide enough to type in even when the tabs around it shrink or show only their icons. */
   .titlebar-tab.titlebar-tab-address {
+    width: 12.5rem;
     flex-shrink: 0.25;
     min-width: 7.5rem;
   }
@@ -1794,11 +1908,11 @@
   .titlebar-add {
     width: 28px;
     height: 28px;
-    transition: color 150ms ease, background-color 150ms ease, translate var(--tab-slide) var(--tab-ease);
+    transition: translate var(--tab-slide) var(--tab-ease);
   }
 
   .titlebar-add.titlebar-add-pushed {
-    transition: color 150ms ease, background-color 150ms ease;
+    transition: none;
   }
 
   /* Lies exactly behind the tabs, which the strip centers. */

@@ -69,7 +69,7 @@
       <span class="min-w-0 truncate">{t("calendar.toolbar.eventDefaults")}</span>
     </button>
   {:else if projectId === null}
-    <p class="menu-label">{t("calendar.toolbar.projects")}</p>
+    <p class="menu-label first:pt-0">{t("calendar.toolbar.projects")}</p>
     {#each lists as list (list.key)}
       {@const listName = list.group?.name ?? t("projects.navigator.noGroup")}
       {@const shownCount = list.projects.filter(shown).length}
@@ -109,7 +109,7 @@
     </label>
   {/if}
 
-  <p class="menu-label not-first:mt-2">{t("calendar.toolbar.calendars")}</p>
+  <p class="menu-label first:pt-0">{t("calendar.toolbar.calendars")}</p>
   {#each calendars.list as calendar (calendar.id)}
     {@const displayName = calendarDisplayName(calendar)}
     <label class="menu-item cursor-pointer">

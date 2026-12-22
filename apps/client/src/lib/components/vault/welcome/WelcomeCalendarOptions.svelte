@@ -72,7 +72,7 @@
 {/snippet}
 
 {#snippet rows()}
-  <p class="menu-label">{t("calendar.toolbar.projects")}</p>
+  <p class="menu-label first:pt-0">{t("calendar.toolbar.projects")}</p>
   {#each lists as { group, projects } (group.id)}
     <span class="menu-item">
       {@render checked()}
@@ -104,7 +104,7 @@
     {@render checked()}
     <span class="min-w-0 truncate">{t("calendar.toolbar.withoutProject")}</span>
   </span>
-  <p class="menu-label mt-2">{t("calendar.toolbar.calendars")}</p>
+  <p class="menu-label">{t("calendar.toolbar.calendars")}</p>
   <span class="menu-item">
     {@render checked()}
     <span class="min-w-0 truncate">{LOCAL_CALENDAR_NAME}</span>
@@ -135,8 +135,8 @@
     style:top={`${top}px`}
     style:max-height={`calc(100% - ${top}px - 0.5rem)`}
   >
-    <div class="flex shrink-0 items-center gap-1 px-2 pt-1.5">
-      <span class="min-w-0 flex-1 truncate px-1 font-medium">{t("calendar.toolbar.options")}</span>
+    <div class="flex shrink-0 items-center gap-1 ps-1.5 pe-2 pt-1.5">
+      <span class="min-w-0 flex-1 truncate px-2 font-medium">{t("calendar.toolbar.options")}</span>
       <span
         data-cursor={closeCursor}
         class={cn(
@@ -147,7 +147,7 @@
         <X class="size-3.5" />
       </span>
     </div>
-    <div class="min-h-0 overflow-hidden p-1.5">{@render rows()}</div>
+    <div class="min-h-0 overflow-hidden p-1.5 pt-1">{@render rows()}</div>
   </div>
 {/if}
 

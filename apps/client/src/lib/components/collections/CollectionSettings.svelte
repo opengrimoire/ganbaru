@@ -203,18 +203,19 @@
 
 <CollectionPanel bind:element={panel} label={activePage?.label ?? label} class="fixed z-80">
   {#if showHeader || activePage}
-    <div data-collection-settings-header class="flex shrink-0 items-center gap-1 px-2 pt-1.5">
+    <!-- The title starts where the text of the rows below it starts. -->
+    <div data-collection-settings-header class="flex shrink-0 items-center gap-1 ps-1.5 pe-2 pt-1.5">
       {#if activePage}
         <button type="button" class="collection-settings-control flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("common.back")} onclick={back}><ArrowLeft class="size-3.5" /></button>
       {/if}
-      <h3 class="min-w-0 flex-1 truncate px-1 font-medium">{activePage?.label ?? label}</h3>
+      <h3 class={["min-w-0 flex-1 truncate font-medium", activePage ? "px-1" : "px-2"]}>{activePage?.label ?? label}</h3>
       {#if showHeader}
         <button type="button" class="collection-settings-control flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("common.close")} onclick={close}><X class="size-3.5" /></button>
       {/if}
     </div>
   {/if}
   <div use:scrollEdgeFadeAction class="min-h-0 overflow-x-hidden overflow-y-auto">
-    <div data-collection-settings-content class="@container flow-root h-max p-1.5">
+    <div data-collection-settings-content class={["@container flow-root h-max p-1.5", (showHeader || activePage) && "pt-1"]}>
       <div data-collection-settings-page hidden={pages.length > 0} inert={pages.length > 0}>
         {@render children()}
       </div>

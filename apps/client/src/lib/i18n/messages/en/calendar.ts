@@ -21,7 +21,6 @@ export const calendar = {
     eventDefaults: "Event defaults",
     calendars: "Calendars",
     readOnly: "read-only",
-    manageCalendars: "Manage calendars",
   },
   timePicker: {
     durationHours: (hours: string, singular: boolean) => `${hours} ${singular ? "hr" : "hrs"}`,

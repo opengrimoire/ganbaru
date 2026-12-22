@@ -1,5 +1,6 @@
 <script lang="ts">
   import Check from "@lucide/svelte/icons/check";
+  import Plus from "@lucide/svelte/icons/plus";
   import Settings from "@lucide/svelte/icons/settings";
   import X from "@lucide/svelte/icons/x";
   import type { EventColor } from "$lib/calendar/types";
@@ -76,7 +77,7 @@
     <span class="menu-item">
       {@render checked()}
       <ProjectAvatar place={group} size={AVATAR_SIZE} class="shrink-0" />
-      <span class="min-w-0 truncate font-medium">{group.name}</span>
+      <span class="min-w-0 truncate">{group.name}</span>
     </span>
     {#each projects as project (project.id)}
       {@const settingsHovered = project.id === NOVEL_ID && hovered === settingsCursor}
@@ -103,15 +104,14 @@
     {@render checked()}
     <span class="min-w-0 truncate">{t("calendar.toolbar.withoutProject")}</span>
   </span>
-  <div class="menu-separator"></div>
-  <p class="menu-label">{t("calendar.toolbar.calendars")}</p>
+  <p class="menu-label mt-2">{t("calendar.toolbar.calendars")}</p>
   <span class="menu-item">
     {@render checked()}
     <span class="min-w-0 truncate">{LOCAL_CALENDAR_NAME}</span>
   </span>
-  <span class="menu-item text-muted-foreground">
-    <Settings size={ROW_ICON_SIZE} />
-    <span class="min-w-0 truncate">{t("calendar.toolbar.manageCalendars")}</span>
+  <span class="menu-item">
+    <Plus size={ROW_ICON_SIZE} />
+    <span class="min-w-0 truncate">{t("settings.calendars.importCalendar")}</span>
   </span>
 {/snippet}
 

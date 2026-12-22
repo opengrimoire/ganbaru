@@ -1612,7 +1612,7 @@
           phone={mobileShell}
           top={TOP_BAR_H + CAL_TOOLBAR_H}
           rise={projectsOptionsSheetRise(defaultsElapsed)}
-          hovered={cursorHovered}
+          hovered={settingsOpen && cursorHovered === OPTIONS_SETTINGS_CURSOR ? null : cursorHovered}
           settingsCursor={OPTIONS_SETTINGS_CURSOR}
           closeCursor={OPTIONS_CLOSE_CURSOR}
         />

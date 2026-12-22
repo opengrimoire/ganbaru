@@ -1,11 +1,15 @@
 <!--
   @component
   The gear of the Calendar header. Its panel loads on the first open, so the project settings dialog and the panel's
-  shell stay out of startup; a failed load shows its notice with a retry where the panel would be.
+  shell stay out of startup; a failed load shows its notice with a retry where the panel would be. It owns the calendar
+  import, so an import that outlives the panel still reports how it ended.
 -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import Settings from "@lucide/svelte/icons/settings";
+  import { createCalendarImport } from "$lib/components/settings/sections/calendar-import.svelte";
   import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
+  import ActionToast from "$lib/components/ui/ActionToast.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
@@ -32,12 +36,30 @@
     | { phase: "failed" }
     | { phase: "open"; Panel: CalendarOptionsPanelComponent };
 
+  const TOAST_TIMEOUT_MS = 5_000;
+
   const { t } = getLocalization();
   const projects = useProjects();
 
   let options = $state.raw<OptionsState>({ phase: "closed" });
   let button = $state<HTMLButtonElement | null>(null);
+  let toast = $state<string | null>(null);
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  const calendarImport = createCalendarImport(showToast);
   const isOpen = $derived(options.phase !== "closed");
+
+  onDestroy(() => clearTimeout(toastTimer));
+
+  function showToast(message: string): void {
+    clearTimeout(toastTimer);
+    toast = message;
+    toastTimer = setTimeout(dismissToast, TOAST_TIMEOUT_MS);
+  }
+
+  function dismissToast(): void {
+    clearTimeout(toastTimer);
+    toast = null;
+  }
 
   function toggle(): void {
     if (options.phase !== "closed") {
@@ -45,6 +67,7 @@
       return;
     }
     onOpen();
+    calendarImport.clearWarnings();
     void projects.ensureLoaded().catch((error: unknown) => {
       console.error("load projects for the calendar options failed", error);
     });
@@ -95,7 +118,7 @@
 
 {#if options.phase === "open"}
   {@const Panel = options.Panel}
-  <Panel {projectId} {mobileLayout} anchor={button} onClose={close} />
+  <Panel {projectId} {mobileLayout} anchor={button} {calendarImport} onClose={close} />
 {:else if options.phase === "failed" && mobileLayout}
   <ActionSheet title={t("calendar.toolbar.options")} onClose={close}>{@render failure()}</ActionSheet>
 {:else if options.phase === "failed" && button}
@@ -107,5 +130,11 @@
     aria-label={t("calendar.toolbar.options")}
   >
     {@render failure()}
+  </div>
+{/if}
+
+{#if toast !== null}
+  <div use:portal class="contents">
+    <ActionToast message={toast} class="z-95" onDismiss={dismissToast} />
   </div>
 {/if}

@@ -50,7 +50,7 @@ The gear in the Calendar header opens the Calendar options. They list every proj
 
 - Each project, group, and calendar has a checkbox that shows or hides its events. Events without a project have their own checkbox.
 - The settings button of a project opens its [event defaults](../projects/settings-and-scheduling.md#event-defaults) over the options, which stay open.
-- Manage calendars opens Settings, where calendars are imported, exported, and deleted.
+- The last row imports a calendar from a file. Settings holds the export and deletion of calendars, and also imports them.
 
 Hiding a project changes only what the Calendar draws. Reminders, Focus, and scheduling still use its events. New projects always start visible, and the choice follows the user to every device. An event stays in view while its panel is open. The Calendar of one project always shows its events, so its options hold only that project's event defaults and the calendars.
 

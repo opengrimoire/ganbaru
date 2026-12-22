@@ -6,6 +6,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
+  import type { CalendarImport } from "$lib/components/settings/sections/calendar-import.svelte";
   import ProjectSettingsDialog from "$lib/components/projects/settings/ProjectSettingsDialog.svelte";
   import { loadProjectSettingsPanel } from "$lib/components/projects/settings/settings-panel-loader";
   import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
@@ -13,13 +14,13 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
-  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import CalendarOptionsRows from "./CalendarOptionsRows.svelte";
 
   let {
     projectId,
     mobileLayout,
     anchor,
+    calendarImport,
     onClose,
   }: {
     /** The project this Calendar is scoped to, or null for the main Calendar. */
@@ -27,6 +28,7 @@
     mobileLayout: boolean;
     /** The gear the panel sits beside. */
     anchor: HTMLElement | null;
+    calendarImport: CalendarImport;
     onClose: () => void;
   } = $props();
 
@@ -36,7 +38,6 @@
 
   const { t } = getLocalization();
   const projects = useProjects();
-  const settingsLauncher = getSettingsLauncher();
   const mobileBackStack = getMobileBackStack();
 
   let defaults = $state.raw<DefaultsState>({ phase: "closed" });
@@ -76,12 +77,10 @@
 {#snippet rows()}
   <CalendarOptionsRows
     {projectId}
+    {calendarImport}
+    covered={editingDefaults}
     onOpenDefaults={(id) => {
       defaults = { phase: "editing", projectId: id, dirty: false, confirmingDiscard: false };
-    }}
-    onManageCalendars={() => {
-      onClose();
-      settingsLauncher.open("calendars");
     }}
   />
 {/snippet}

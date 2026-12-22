@@ -1,11 +1,16 @@
 export const contacts = {
   you: "You",
   page: {
-    intro: "Share projects, notes, and chats with people you add",
+    invitations: "Invitations",
+    showCode: "Show code",
     waiting: "Waiting for you",
+    waitingDescription: "Requests and invitations to accept or decline",
     people: "People",
+    peopleDescription: "People you can share projects, notes, and chats with",
     shared: "Shared with you",
-    blocked: (count: number) => `Blocked (${count})`,
+    sharedDescription: "Projects, notes, and chats you joined",
+    blocked: "Blocked people",
+    blockedDescription: "They can't send you requests or invitations",
     loading: "Loading contacts",
   },
   card: {
@@ -116,7 +121,7 @@ export const contacts = {
     description: "Invitations to people on other networks travel through a server, whose owner can see your network address",
     loading: "Checking the server",
     loadFailed: "Couldn't check the invitation server",
-    notSetUp: "Not set up",
+    purpose: "Lets you invite people on other networks",
     setUp: "Set up",
     settingUp: "Setting up",
     done: "Done",

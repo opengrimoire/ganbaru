@@ -6,6 +6,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import InvitationCopyText from "./InvitationCopyText.svelte";
   import RowButton from "./RowButton.svelte";
+  import { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { InboxRowFailure } from "./inbox-row";
 
@@ -33,7 +34,6 @@
     onAnswer: (approve: boolean) => void;
   } = $props();
 
-  const AVATAR_SIZE = 28;
   const { t } = getLocalization();
   const name = $derived(approval.redeemerName ?? t("collaboration.inbox.approvals.unknownPerson"));
   const sending = $derived(approval.state === "approved" && approval.invitation === undefined);
@@ -47,7 +47,7 @@
 </script>
 
 <MemberRow name={t("collaboration.inbox.approvals.redeemedBy", name, approval.title)} {detail} stacked>
-  {#snippet avatar()}<SharePersonAvatar personKey={approval.redeemerKey} name={name} hue={keyHue(approval.redeemerKey)} size={AVATAR_SIZE} />{/snippet}
+  {#snippet avatar()}<SharePersonAvatar personKey={approval.redeemerKey} name={name} hue={keyHue(approval.redeemerKey)} size={SETTINGS_ROW_AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
     {#if unread}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
     {#if approval.state === "redeemed"}

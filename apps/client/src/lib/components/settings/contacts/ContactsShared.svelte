@@ -7,10 +7,12 @@
   import type { WaitingCode } from "$lib/components/invitations/code-flows";
   import type { InvitationRow } from "$lib/components/invitations/inbox-model";
   import { expiryText, isTransferWithdrawing, pendingInvitationAnswer } from "$lib/components/invitations/inbox-row";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import { keyHue } from "$lib/components/sharing/person-color";
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitationCodes } from "$lib/stores/invitation-codes.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
@@ -21,7 +23,6 @@
   /** What other people share with this person, the codes that wait for an approval, and the ownership offers this person made. */
   let { rows, desktopActions }: { rows: ContactsPageRows; desktopActions: boolean } = $props();
 
-  const AVATAR_SIZE = 28;
   const { t } = getLocalization();
   const invitations = getInvitations();
   const codes = getInvitationCodes();
@@ -96,9 +97,9 @@
   }
 </script>
 
-{#if count > 0}
-  <section class="flex flex-col gap-1">
-    <h3 class="px-1 panel-heading">{t("contacts.page.shared")}</h3>
+<div class="flex min-w-0 flex-col gap-2">
+  <SettingsActionRow label={t("contacts.page.shared")} description={t("contacts.page.sharedDescription")} />
+  {#if count > 0}
     <ul class="grid">
       {#each rows.shared as row (row.id)}
         {@const finished = isFinished(row)}
@@ -119,14 +120,14 @@
       {#each rows.codes as code (code.result.inviterKey)}
         {@const { inviterKey, inviterName } = code.result}
         <MemberRow name={codeTitle(code)} detail={codeDetail(code)} stacked>
-          {#snippet avatar()}<SharePersonAvatar personKey={inviterKey} name={inviterName ?? t("collaboration.inbox.approvals.unknownPerson")} hue={keyHue(inviterKey)} size={AVATAR_SIZE} />{/snippet}
+          {#snippet avatar()}<SharePersonAvatar personKey={inviterKey} name={inviterName ?? t("collaboration.inbox.approvals.unknownPerson")} hue={keyHue(inviterKey)} size={SETTINGS_ROW_AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}<RowButton label={t("collaboration.inbox.redeem.removeWaiting")} onclick={() => codes.removeWaiting(inviterKey)} />{/snippet}
         </MemberRow>
       {/each}
       {#each rows.sentOffers as offer (offer.offerId)}
         {@const failure = rowFailure(t, { kind: "withdrawTransfer", offerId: offer.offerId })}
         <MemberRow name={sentTransferTitle(t, offer)} detail={offer.state === "open" ? expiryText(t, offer.expiresAt, invitations.now) : null} stacked>
-          {#snippet avatar()}<SharePersonAvatar personKey={offer.candidateKey} name={transferName(t, offer)} hue={keyHue(offer.candidateKey)} size={AVATAR_SIZE} />{/snippet}
+          {#snippet avatar()}<SharePersonAvatar personKey={offer.candidateKey} name={transferName(t, offer)} hue={keyHue(offer.candidateKey)} size={SETTINGS_ROW_AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
             {#if offer.state === "open" && desktopActions}
               <RowButton label={t("collaboration.inbox.transfers.withdraw")} running={isTransferWithdrawing(action, offer.offerId)} disabled={action !== null} onclick={() => void confirmWithdraw(offer)} />
@@ -142,7 +143,7 @@
         </MemberRow>
       {/each}
     </ul>
-  </section>
-{/if}
+  {/if}
+</div>
 
 {#if naming}<LeaveSuccessorsDialog title={naming.row.title} blockers={naming.blockers} onLeave={leaveNaming} onClose={() => { naming = null; }} />{/if}

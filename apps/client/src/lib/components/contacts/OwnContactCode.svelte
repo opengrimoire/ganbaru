@@ -7,12 +7,17 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import ContactQr from "./ContactQr.svelte";
 
-  /** The person's own contact code to hand over, with the verification code the other person compares. */
+  /**
+   * The person's own contact code to hand over, with the verification code the other person compares. `titled` is for a
+   * dialog that already names the code and exists to show it, so the label is only read aloud and the QR code starts open.
+   */
+  let { titled = false }: { titled?: boolean } = $props();
   const { t } = getLocalization();
   const contacts = getContacts();
   const preferences = getPreferences();
   const fieldId = $props.id();
-  let qrShown = $state(false);
+  let qrToggled = $state(false);
+  const qrShown = $derived(titled !== qrToggled);
 
   const card = $derived(contacts.card);
   /** Why the code is missing, or why nobody can use it yet. */
@@ -25,7 +30,7 @@
 </script>
 
 <div class="grid min-w-0 gap-1.5">
-  <label class="text-panel-detail text-muted-foreground" for={fieldId}>{t("contacts.addContact.yourCode")}</label>
+  <label class={titled ? "sr-only" : "text-panel-detail text-muted-foreground"} for={fieldId}>{t("contacts.addContact.yourCode")}</label>
   <div class="flex min-w-0 items-center gap-1">
     <input id={fieldId} class="field min-w-0 flex-1 truncate font-mono text-[0.8rem]" type="text" readonly value={card?.text ?? ""} aria-busy={contacts.cardLoading} />
     <CopyButton text={card?.text ?? ""} disabled={card === null} label={t("contacts.card.copyCode")} copiedLabel={t("contacts.card.copied")} failedLabel={t("contacts.card.copyFailed")} />
@@ -36,7 +41,7 @@
       aria-label={qrShown ? t("contacts.addContact.hideQr") : t("contacts.addContact.showQr")}
       data-app-tooltip={qrShown ? t("contacts.addContact.hideQr") : t("contacts.addContact.showQr")}
       disabled={card === null}
-      onclick={() => { qrShown = !qrShown; }}
+      onclick={() => { qrToggled = !qrToggled; }}
     ><QrCode size={14} aria-hidden="true" /></button>
   </div>
   <p class="min-h-lh text-panel-detail wrap-break-word text-muted-foreground" role="status">

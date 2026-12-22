@@ -183,14 +183,19 @@ An agent executes only on devices of the person who owns it. Other members can m
 - **Calendar (planned):** attendees chosen with the shared picker, next to read-only imported attendees. See [Event editing](../calendar/event-editing.md#meeting-metadata).
 - **Notes:** Share on a page and in page and folder menus. A database is shared with the page that holds it. See [Links and collaboration](../notes/links-and-collaboration.md#access).
 
-Settings > Contacts is one page. It shows a section only when the section has rows, and it appears complete, so nothing moves while the person reads. An empty page holds one line, **Add contact**, and the server row.
+Settings > Contacts is one page with two sections, Contacts and Invitations. Every row below is always there in this order, with a name and a short description, and lists what it holds under it. The page appears complete, so nothing moves while the person reads.
 
-- **Add contact:** one dialog shows the person's own code and takes a code from someone else. The same field accepts a contact code and an invitation code. A phone accepts only contact codes.
+Contacts:
+
+- **Your code:** **Show code** opens the person's own code as a QR code and as text.
+- **People:** contacts, and sent contact requests that the person can cancel. Search appears only for a long list. **Add contact** opens one dialog that shows the person's own code and takes a code from someone else. The same field accepts a contact code and an invitation code. A phone accepts only contact codes.
+- **Blocked people:** each with **Unblock**.
+
+Invitations:
+
 - **Waiting for you:** contact requests, invitations, people who used a code, and ownership offers, each with its answer.
-- **People:** contacts, and sent contact requests that the person can cancel. Search appears only for a long list.
 - **Shared with you:** joined items with their join progress, redeemed codes that wait for approval, and ownership offers the person made. A code that was revoked or expired says so instead of waiting.
-- **Blocked:** one row that opens the list of blocked people.
-- **Invitation server (desktop):** the person mailbox. **Set up** opens one dialog, and sharing without a server opens the same dialog over the current one. A desktop with a vault admin key can use the vault's own relay. Any other relay takes a relay setup code. The row says that the server's owner can see the network address.
+- **Invitation server (desktop):** the person mailbox. **Set up** opens one dialog, and sharing without a server opens the same dialog over the current one. A desktop with a vault admin key can use the vault's own relay. Any other relay takes a relay setup code. The dialog says that the server's owner can see the network address.
 
 Invitations the person sent stay in the Share dialog of the item.
 

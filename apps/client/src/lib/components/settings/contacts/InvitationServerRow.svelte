@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Plus from "@lucide/svelte/icons/plus";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { onMount } from "svelte";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
@@ -18,7 +20,7 @@
       case "loadFailed":
         return t("contacts.server.loadFailed");
       default:
-        return t("contacts.server.notSetUp");
+        return t("contacts.server.purpose");
     }
   });
 
@@ -28,9 +30,15 @@
 <SettingsActionRow label={t("contacts.server.label")} description={status} role="status">
   {#snippet actions()}
     {#if server.setup.phase === "loadFailed"}
-      <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} onclick={() => void server.read()}>{t("contacts.server.checkAgain")}</button>
+      <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} onclick={() => void server.read()}>
+        <RefreshCw size={14} strokeWidth={1.8} class="shrink-0" aria-hidden="true" />
+        {t("contacts.server.checkAgain")}
+      </button>
     {:else if server.setup.phase !== "exists" && server.setup.phase !== "loading"}
-      <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} onclick={() => server.openDialog()}>{t("contacts.server.setUp")}</button>
+      <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} onclick={() => server.openDialog()}>
+        <Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+        {t("contacts.server.setUp")}
+      </button>
     {/if}
   {/snippet}
 </SettingsActionRow>

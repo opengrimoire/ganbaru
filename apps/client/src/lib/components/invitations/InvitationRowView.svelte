@@ -3,6 +3,7 @@
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import { keyHue } from "$lib/components/sharing/person-color";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
   import { canAnswer, canLeave, type InvitationProgress, type InvitationRow } from "./inbox-model";
@@ -53,7 +54,6 @@
     onDismiss?: () => void;
   } = $props();
 
-  const AVATAR_SIZE = 28;
   const { t } = getLocalization();
   const sync = getSync();
 
@@ -116,7 +116,7 @@
 </script>
 
 <MemberRow name={title} detail={caption} stacked {highlighted} anchor={row.id}>
-  {#snippet avatar()}<SharePersonAvatar personKey={row.inviterKey} name={inviterName} hue={keyHue(row.inviterKey)} size={AVATAR_SIZE} />{/snippet}
+  {#snippet avatar()}<SharePersonAvatar personKey={row.inviterKey} name={inviterName} hue={keyHue(row.inviterKey)} size={SETTINGS_ROW_AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
     {#if unread}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
     {#if answerable}

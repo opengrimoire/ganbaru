@@ -7,10 +7,13 @@
   import RowButton from "$lib/components/invitations/RowButton.svelte";
   import RowMenu from "$lib/components/invitations/RowMenu.svelte";
   import { expiryText, pendingCodeAnswer, pendingInvitationAnswer, pendingTransferAnswer } from "$lib/components/invitations/inbox-row";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import { keyHue } from "$lib/components/sharing/person-color";
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
+  import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
@@ -26,7 +29,6 @@
     onBlock: (person: { publicKey: string; displayName: string }) => void;
   } = $props();
 
-  const AVATAR_SIZE = 28;
   const { t } = getLocalization();
   const contacts = getContacts();
   const invitations = getInvitations();
@@ -47,13 +49,14 @@
   }
 </script>
 
-{#if count > 0}
-  <section class="flex flex-col gap-1">
-    <h3 class="px-1 panel-heading">{t("contacts.page.waiting")}</h3>
+<div class="flex min-w-0 flex-col gap-2">
+  <SettingsActionRow label={t("contacts.page.waiting")} description={t("contacts.page.waitingDescription")} />
+  {#if invitations.data === null && invitations.failure === null}<Loading label={t("contacts.page.loading")} layout="rows" />{/if}
+  {#if count > 0}
     <ul class="grid">
       {#each contacts.receivedPending as request (request.id)}
         <MemberRow name={t("contacts.list.wantsToConnect", request.displayName)} detail={t("contacts.list.compareCode", request.verificationCode)} stacked>
-          {#snippet avatar()}<PersonAvatar displayName={request.displayName} color={request.color} size={AVATAR_SIZE} />{/snippet}
+          {#snippet avatar()}<PersonAvatar displayName={request.displayName} color={request.color} size={SETTINGS_ROW_AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
             <RowMenu name={request.displayName} items={[{ label: t("contacts.list.block"), destructive: true, onSelect: () => onBlock(request) }]} />
             <RowButton label={t("contacts.invitations.decline")} onclick={() => void runContactChange(() => contacts.decline(rowRevision(request)))} />
@@ -91,7 +94,7 @@
         {@const pending = pendingTransferAnswer(action, offer.offerId)}
         {@const failure = rowFailure(t, { kind: "answerTransfer", offerId: offer.offerId, accept: true })}
         <MemberRow name={receivedTransferTitle(t, offer)} detail={expiryText(t, offer.expiresAt, invitations.now)} stacked>
-          {#snippet avatar()}<SharePersonAvatar personKey={offer.ownerKey} name={transferName(t, offer)} hue={keyHue(offer.ownerKey)} size={AVATAR_SIZE} />{/snippet}
+          {#snippet avatar()}<SharePersonAvatar personKey={offer.ownerKey} name={transferName(t, offer)} hue={keyHue(offer.ownerKey)} size={SETTINGS_ROW_AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
             {#if invitations.isUnread(`transfer:${offer.offerId}`)}<span class="inbox-unread" role="img" aria-label={t("collaboration.inbox.row.unread")}></span>{/if}
             <RowButton label={t("collaboration.inbox.transfers.decline")} running={pending === false} disabled={action !== null} onclick={() => invitations.act({ kind: "answerTransfer", offerId: offer.offerId, accept: false })} />
@@ -107,5 +110,5 @@
         </MemberRow>
       {/each}
     </ul>
-  </section>
-{/if}
+  {/if}
+</div>

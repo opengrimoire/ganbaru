@@ -4,11 +4,16 @@ import type { MessageShape } from "../types";
 export const contacts = {
   you: "Tú",
   page: {
-    intro: "Comparte proyectos, notas y chats con las personas que agregues",
+    invitations: "Invitaciones",
+    showCode: "Mostrar código",
     waiting: "Esperan tu respuesta",
+    waitingDescription: "Solicitudes e invitaciones por aceptar o rechazar",
     people: "Personas",
+    peopleDescription: "Con quienes puedes compartir proyectos, notas y chats",
     shared: "Compartido contigo",
-    blocked: (count: number) => `Bloqueados (${count})`,
+    sharedDescription: "Proyectos, notas y chats a los que te uniste",
+    blocked: "Personas bloqueadas",
+    blockedDescription: "No pueden enviarte solicitudes ni invitaciones",
     loading: "Cargando contactos",
   },
   card: {
@@ -119,7 +124,7 @@ export const contacts = {
     description: "Las invitaciones a personas en otras redes pasan por un servidor, cuyo dueño puede ver tu dirección de red",
     loading: "Revisando el servidor",
     loadFailed: "No se pudo revisar el servidor de invitaciones",
-    notSetUp: "Sin configurar",
+    purpose: "Te permite invitar a personas en otras redes",
     setUp: "Configurar",
     settingUp: "Configurando",
     done: "Listo",

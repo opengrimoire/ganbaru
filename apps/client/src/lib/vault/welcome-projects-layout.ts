@@ -44,6 +44,8 @@ export interface SettingsLayout {
   viewport: Box;
   contentHeight: number;
   controls: Record<ProjectsScenePicker, Box>;
+  /** Save, when it ends the content and scrolls along as on a phone, or null when it stays below the viewport. */
+  save: Box | null;
   durationMenuHeight: number;
   pomodoroMenuHeight: number;
   durationMenuWidth: number;
@@ -111,8 +113,8 @@ export function projectsCellMenuPlace(input: {
 
 /**
  * Where the settings rest for each picker's control: the least scroll from the one before, or from the top for the first,
- * that brings it into view. A control that already shows whole where the
- * settings rest keeps them there, so its scroll has nowhere to go. A phone's finger, with `touch`, swipes past the
+ * that brings it into view. The last control brings a Save that scrolls along into view too, since Save is tapped next.
+ * A control that already shows whole where the settings rest keeps them there, so its scroll has nowhere to go. A phone's finger, with `touch`, swipes past the
  * least scroll by its reach of the settings' height when that keeps the control in view, as a person's stroke goes
  * past the least it needs.
  */
@@ -127,9 +129,11 @@ export function projectsSettingsOffsets(
   let previous = 0;
   for (const target of PROJECTS_PICKERS) {
     const box = layout.controls[target];
-    const shows = box.top >= previous && box.top + box.height <= previous + viewportHeight;
+    const end = target === PROJECTS_PICKERS.at(-1) && layout.save ? layout.save : box;
+    const bottom = end.top + end.height;
+    const shows = box.top >= previous && bottom <= previous + viewportHeight;
     if (!shows) {
-      const low = clamp(box.top + box.height + CONTROL_SCROLL_PAD - viewportHeight);
+      const low = clamp(bottom + CONTROL_SCROLL_PAD - viewportHeight);
       const high = Math.max(low, clamp(box.top - CONTROL_SCROLL_PAD));
       previous = touch ? welcomeSwipeReach({ low, high }, previous, viewportHeight) : Math.min(high, Math.max(low, previous));
     }

@@ -118,7 +118,7 @@
       data-floating-root
       onclick={(event) => event.stopPropagation()}
     >
-      <header class="flex items-center justify-between gap-3 px-4 pt-3 pb-1">
+      <header class="flex items-center justify-between gap-3 px-4.5 pt-3 pb-1">
         <h2 id={`${titleId}-full`} class="truncate text-[0.933333rem] font-semibold">{title}</h2>
         <button type="button" class="full-list-close" aria-label={t("common.close")} onclick={closeFullList}><X size={16} /></button>
       </header>

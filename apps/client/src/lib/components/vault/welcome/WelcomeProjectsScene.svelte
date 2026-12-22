@@ -521,6 +521,7 @@
   let settingsPanel = $state<HTMLDivElement>();
   let settingsViewport = $state<HTMLDivElement>();
   let settingsContent = $state<HTMLDivElement>();
+  let settingsSave = $state<HTMLSpanElement>();
   let durationTrigger = $state<HTMLDivElement>();
   let pomodoroTrigger = $state<HTMLDivElement>();
   let playlistTriggers = $state<Record<ProjectsScenePhase, HTMLDivElement | undefined>>({
@@ -645,6 +646,7 @@
           "short-break": relBox(shortBreak, content),
           "long-break": relBox(longBreak, content),
         },
+        save: settingsSave && content.contains(settingsSave) ? relBox(settingsSave, content) : null,
         durationMenuHeight: durationMenu.offsetHeight,
         pomodoroMenuHeight: pomodoroMenu.offsetHeight,
         durationMenuWidth: durationMenu.scrollWidth,
@@ -1146,6 +1148,24 @@
 {/snippet}
 
 <!-- A labeled settings row, as the settings' fields and selects lay themselves out. -->
+<!-- Save ends the settings on a phone and scrolls along; elsewhere it stays below them. -->
+{#snippet settingsFooter(className: string)}
+  <div class={cn("flex shrink-0 items-center gap-2", className)}>
+    <span class="flex-1"></span>
+    <span
+      bind:this={settingsSave}
+      data-cursor="projects-save"
+      class={cn(
+        "relative flex h-8 min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.8rem] font-medium",
+        dirty ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground",
+      )}
+    >
+      <Save size={14} strokeWidth={1.75} />
+      <span>{t("projects.settings.save")}</span>
+    </span>
+  </div>
+{/snippet}
+
 {#snippet settingsRow(label: string, control: import("svelte").Snippet)}
   <div class={cn("flex justify-between px-1 py-1", stackedRows ? "flex-col items-stretch gap-2" : "items-center gap-4")}>
     <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">
@@ -1628,7 +1648,7 @@
         style:visibility={settingsOpen ? undefined : "hidden"}
       >
         <div class={cn("flex h-full min-h-0 flex-col overflow-hidden", panelFull ? "bg-card text-card-foreground" : "surface-dialog")}>
-          <div class="flex shrink-0 items-center gap-2 px-3 pt-2 pb-1">
+          <div class="flex shrink-0 items-center gap-2 pr-3 pl-4 pt-2 pb-1">
             <span class="min-w-0 flex-1 truncate text-[0.866667rem] font-semibold">{t("projects.settings.defaultsTitle", t("vaultSetup.projects.project"))}</span>
             <span class="flex size-8 min-h-(--control-height) min-w-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground">
               <RotateCcw size={HEADER_ICON_SIZE} strokeWidth={HEADER_ICON_STROKE_WIDTH} />
@@ -1692,23 +1712,10 @@
                   </div>
                 </div>
               </section>
-
+              {#if mobileShell}{@render settingsFooter("px-1 pt-1")}{/if}
             </div>
           </div>
-
-          <div class="flex shrink-0 items-center gap-2 px-3 pt-1 pb-2">
-            <span class="flex-1"></span>
-            <span
-              data-cursor="projects-save"
-              class={cn(
-                "relative flex h-8 min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.8rem] font-medium",
-                dirty ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground",
-              )}
-            >
-              <Save size={14} strokeWidth={1.75} />
-              <span>{t("projects.settings.save")}</span>
-            </span>
-          </div>
+          {#if !mobileShell}{@render settingsFooter("px-3 pt-1 pb-2")}{/if}
         </div>
       </div>
 

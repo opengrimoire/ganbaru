@@ -173,6 +173,7 @@
     discardLabel={t("projects.settings.discard")}
     closeLabel={t("projects.settings.defaultsClose")}
     saveLabel={t("projects.settings.save")}
+    footerPlacement={BUILD_PLATFORM_PROFILE.shell === "mobile" ? "inline" : "pinned"}
     onDiscard={discard}
     {onClose}
     onSave={() => { void save(); }}

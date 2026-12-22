@@ -1,20 +1,18 @@
 <!--
   @component
-  The gear of the Calendar header: a panel of what the Calendar shows, a bottom sheet on phones, and the editor of a
-  project's event defaults that opens from it. The panel steps aside while the editor is open and returns after it.
+  The gear of the Calendar header. Its panel loads on the first open, so the project settings dialog and the panel's
+  shell stay out of startup; a failed load shows its notice with a retry where the panel would be.
 -->
 <script lang="ts">
-  import { untrack } from "svelte";
   import Settings from "@lucide/svelte/icons/settings";
-  import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
-  import ProjectSettingsDialog from "$lib/components/projects/settings/ProjectSettingsDialog.svelte";
   import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
-  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
-  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
-  import CalendarOptionsRows from "./CalendarOptionsRows.svelte";
+  import { anchoredPopover } from "$lib/utils/anchored-popover";
+  import { portal } from "$lib/utils/portal";
+
+  type CalendarOptionsPanelComponent = typeof import("./CalendarOptionsPanel.svelte").default;
 
   let {
     projectId = null,
@@ -30,28 +28,16 @@
 
   type OptionsState =
     | { phase: "closed" }
-    | { phase: "panel" }
-    | { phase: "defaults"; projectId: string; dirty: boolean; confirmingDiscard: boolean };
+    | { phase: "loading" }
+    | { phase: "failed" }
+    | { phase: "open"; Panel: CalendarOptionsPanelComponent };
 
   const { t } = getLocalization();
   const projects = useProjects();
-  const settingsLauncher = getSettingsLauncher();
-  const mobileBackStack = getMobileBackStack();
 
   let options = $state.raw<OptionsState>({ phase: "closed" });
   let button = $state<HTMLButtonElement | null>(null);
   const isOpen = $derived(options.phase !== "closed");
-  const editingDefaults = $derived(options.phase === "defaults");
-
-  // A project deleted elsewhere takes its editor with it.
-  $effect(() => {
-    if (options.phase === "defaults" && !projects.projectById(options.projectId)) options = { phase: "panel" };
-  });
-
-  $effect(() => {
-    if (!mobileLayout || !editingDefaults) return;
-    return mobileBackStack.activate({ handle: requestCloseDefaults });
-  });
 
   function toggle(): void {
     if (options.phase !== "closed") {
@@ -62,37 +48,33 @@
     void projects.ensureLoaded().catch((error: unknown) => {
       console.error("load projects for the calendar options failed", error);
     });
-    options = { phase: "panel" };
+    void loadPanel();
+  }
+
+  /** Loads the panel and opens it, unless the options closed or a newer load started meanwhile. */
+  async function loadPanel(): Promise<void> {
+    const loading: OptionsState = { phase: "loading" };
+    options = loading;
+    try {
+      const module = await import("./CalendarOptionsPanel.svelte");
+      if (options === loading) options = { phase: "open", Panel: module.default };
+    } catch (error: unknown) {
+      console.error("load the calendar options panel failed", error);
+      if (options === loading) options = { phase: "failed" };
+    }
   }
 
   function close(): void {
     options = { phase: "closed" };
   }
-
-  /** Returns from the defaults editor to the panel, asking first when its draft holds unsaved changes. */
-  function requestCloseDefaults(): void {
-    if (options.phase !== "defaults") return;
-    options = options.dirty ? { ...options, confirmingDiscard: true } : { phase: "panel" };
-  }
-
-  /** Records whether the draft holds unsaved changes, replacing the state only when that changes. */
-  function setDirty(dirty: boolean): void {
-    untrack(() => {
-      if (options.phase === "defaults" && options.dirty !== dirty) options = { ...options, dirty };
-    });
-  }
 </script>
 
-{#snippet rows()}
-  <CalendarOptionsRows
-    {projectId}
-    onOpenDefaults={(id) => {
-      options = { phase: "defaults", projectId: id, dirty: false, confirmingDiscard: false };
-    }}
-    onManageCalendars={() => {
-      close();
-      settingsLauncher.open("calendars");
-    }}
+{#snippet failure()}
+  <Notice
+    message={t("common.viewLoadFailed", t("calendar.toolbar.options"))}
+    onRetry={loadPanel}
+    copy={false}
+    onDismiss={close}
   />
 {/snippet}
 
@@ -111,34 +93,19 @@
   </button>
 </div>
 
-{#if options.phase === "panel" && mobileLayout}
-  <ActionSheet title={t("calendar.toolbar.options")} onClose={close}>{@render rows()}</ActionSheet>
-{:else if options.phase === "panel"}
-  <!-- Takes the press that dismisses the panel, so it does not also create or open an event under the pointer. -->
-  <div data-calendar-edit-close-ignore class="fixed inset-0 z-40" aria-hidden="true"></div>
-  <CollectionSettings label={t("calendar.toolbar.options")} anchor={button} onClose={close}>{@render rows()}</CollectionSettings>
-{:else if options.phase === "defaults"}
-  {#key options.projectId}
-    <ProjectSettingsDialog
-      projectId={options.projectId}
-      scope="calendar"
-      {mobileLayout}
-      onClose={requestCloseDefaults}
-      onDirtyChange={setDirty}
-    />
-  {/key}
-  {#if options.confirmingDiscard}
-    <ConfirmDialog
-      title={t("calendar.view.discardUnsavedTitle")}
-      message={t("calendar.view.changesLost")}
-      confirmLabel={t("calendar.view.discard")}
-      cancelLabel={t("common.cancel")}
-      onConfirm={() => {
-        options = { phase: "panel" };
-      }}
-      onCancel={() => {
-        if (options.phase === "defaults") options = { ...options, confirmingDiscard: false };
-      }}
-    />
-  {/if}
+{#if options.phase === "open"}
+  {@const Panel = options.Panel}
+  <Panel {projectId} {mobileLayout} anchor={button} onClose={close} />
+{:else if options.phase === "failed" && mobileLayout}
+  <ActionSheet title={t("calendar.toolbar.options")} onClose={close}>{@render failure()}</ActionSheet>
+{:else if options.phase === "failed" && button}
+  <div
+    use:portal
+    use:anchoredPopover={{ anchor: button, horizontalAlign: "end", onOutside: close }}
+    class="surface-floating surface-floating-body fixed z-90 w-floating"
+    role="dialog"
+    aria-label={t("calendar.toolbar.options")}
+  >
+    {@render failure()}
+  </div>
 {/if}

@@ -30,7 +30,7 @@
   import type { Component, ComponentProps } from "svelte";
   import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
   import CustomAgentDialog from "./CustomAgentDialog.svelte";
-  import GlobalInstructionsDialog from "./GlobalInstructionsDialog.svelte";
+  import type GlobalInstructionsDialogComponent from "./GlobalInstructionsDialog.svelte";
   import ProviderHeading, { type ProviderDisplayState } from "./ProviderHeading.svelte";
   import ProviderInstallSteps from "./ProviderInstallSteps.svelte";
   import UnconfiguredProviderFamily from "./UnconfiguredProviderFamily.svelte";
@@ -72,6 +72,8 @@
   let customAgentOpen = $state(false);
   /** The instance whose user files the Global instructions dialog shows. */
   let globalInstructionsId = $state<string | null>(null);
+  /** The Global instructions dialog loads on first use, because few people open it. */
+  let GlobalInstructionsDialog = $state<Component<ComponentProps<typeof GlobalInstructionsDialogComponent>> | null>(null);
   let registryOpen = $state(false);
   /** The registry dialog loads on first use, because few people browse the registry. */
   let AcpRegistryDialog = $state<Component<ComponentProps<typeof AcpRegistryDialogComponent>> | null>(null);
@@ -399,6 +401,16 @@
     }
   }
 
+  async function openGlobalInstructions(instanceId: string): Promise<void> {
+    operationError = null;
+    try {
+      GlobalInstructionsDialog ??= (await import("./GlobalInstructionsDialog.svelte")).default;
+      globalInstructionsId = instanceId;
+    } catch (error: unknown) {
+      operationError = errorMessage(error);
+    }
+  }
+
   function errorMessage(error: unknown): string {
     return chatErrorMessage(error, t("settings.agents.providers.operationFailed"));
   }
@@ -522,7 +534,7 @@
                           class="icon-action"
                           aria-label={t("settings.agents.files.globalInstructions")}
                           data-app-tooltip={t("settings.agents.files.globalInstructions")}
-                          onclick={() => { globalInstructionsId = headerInstanceId; }}
+                          onclick={() => void openGlobalInstructions(headerInstanceId)}
                         >
                           <Brain size={14} />
                         </button>
@@ -854,7 +866,7 @@
   <CustomAgentDialog provider={selectedProvider} onClose={() => { customAgentOpen = false; }} />
 {/if}
 
-{#if globalInstructionsProvider}
+{#if globalInstructionsProvider && GlobalInstructionsDialog}
   <GlobalInstructionsDialog provider={globalInstructionsProvider} onClose={() => { globalInstructionsId = null; }} />
 {/if}
 

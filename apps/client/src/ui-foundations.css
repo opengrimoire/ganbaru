@@ -34,13 +34,10 @@
   --content-edge: color-mix(in srgb, var(--sidebar) 93%, rgb(0 0 20));
   /* Its width; content inside a surface starts past it. */
   --content-edge-width: 1px;
-  /* The active title bar tab reads as a raised chip on the frame. */
-  --tab-active-shadow: 0 0 0 1px rgb(0 0 20 / 0.04), 0 1px 2px rgb(0 0 20 / 0.08);
 }
 
 .dark {
   --content-edge: color-mix(in srgb, var(--sidebar) 94%, white);
-  --tab-active-shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
 }
 
 html[data-shell="mobile"] {

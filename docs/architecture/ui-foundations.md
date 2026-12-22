@@ -48,7 +48,8 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - Docked desktop explorers (Notes and Chat) belong to the frame. They take the `sidebar` color, run the full tab height, and collapse to a rail through the `explorer-dock` utilities.
 - Tabs without an explorer, such as Calendar and Projects task views, are one content surface. Sheet and mobile explorers keep the content surface color.
 - The content surface edge is a hairline border just inside its box, not a shadow ring. A border snaps to whole device pixels at fractional display scales; a shadow ring does not.
-- The edge and the active tab lift use fixed values, not editable tokens.
+- The active tab is a plain `card` fill with no outline or shadow.
+- The edge uses fixed values, not an editable token.
 
 ### Phone chrome
 

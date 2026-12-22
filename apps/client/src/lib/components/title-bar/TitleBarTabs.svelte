@@ -1470,7 +1470,7 @@
     {#if indicatorStyle && !tabsDrawHighlight}
       <div
         class={cn(
-          "tab-indicator absolute inset-y-1 rounded-md bg-card shadow-(--tab-active-shadow)",
+          "tab-indicator absolute inset-y-1 rounded-md bg-card",
           activeSplitSide === 0 && "rounded-r-none",
           activeSplitSide === 1 && "rounded-l-none",
         )}
@@ -1572,7 +1572,7 @@
                   ? "bg-sidebar-accent text-sidebar-accent-foreground"
                   : cn("text-sidebar-foreground/70", side !== null && "bg-sidebar-accent/50"),
               ),
-          (active || moving) && tabsDrawHighlight && "bg-card shadow-(--tab-active-shadow)",
+          (active || moving) && tabsDrawHighlight && "bg-card",
           (moving || inMovingGroup) && "titlebar-tab-moving",
           lifted && "titlebar-tab-lifted",
           settling && "titlebar-settling",
@@ -1684,7 +1684,7 @@
 {#if floating}
   <div
     class={cn(
-      "titlebar-tab-floating pointer-events-none fixed z-60 flex h-7 items-center rounded-md bg-card text-sm font-medium text-foreground shadow-(--tab-active-shadow) dark:text-white",
+      "titlebar-tab-floating pointer-events-none fixed z-60 flex h-7 items-center rounded-md bg-card text-sm font-medium text-foreground shadow-(--floating-shadow) dark:text-white",
       compact ? "justify-center" : "gap-1.5 px-3",
     )}
     style={floating.style}
@@ -1696,7 +1696,7 @@
 
 {#if floatingGroup}
   <div
-    class="pointer-events-none fixed z-60 rounded-md bg-card shadow-(--tab-active-shadow)"
+    class="pointer-events-none fixed z-60 rounded-md bg-card shadow-(--floating-shadow)"
     style={floatingGroup.style}
     aria-hidden="true"
   >

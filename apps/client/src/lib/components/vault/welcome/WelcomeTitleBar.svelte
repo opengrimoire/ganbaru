@@ -128,7 +128,7 @@
           class={cn(
             "title-tab relative flex items-center rounded-md text-sm font-medium",
             tab.active
-              ? "bg-card text-foreground shadow-(--tab-active-shadow) dark:text-white"
+              ? "bg-card text-foreground dark:text-white"
               : tab.hovered
                 ? "bg-sidebar-accent text-sidebar-accent-foreground"
                 : "text-sidebar-foreground/70",

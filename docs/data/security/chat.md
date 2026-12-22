@@ -54,7 +54,6 @@ Rust reads secrets from the operating-system credential store immediately before
 The provider-file settings portal is a narrow exception for user configuration and instruction files:
 
 - Rust resolves fixed file names from homes and values confirmed on this device. The portal stays closed until the instance's runtime values are confirmed.
-- Preference edits accept only catalog entries with valid values. The catalogs leave out every key that changes models, approvals, sandboxes, permissions, MCP servers, providers, credentials, hooks, or endpoints. So a typed control never widens what a provider may do.
 - Reads and writes refuse symlinks, traversal, stale revisions, and invalid data. Saves are atomic, with restrictive permissions. The webview gets only home-relative paths.
 - These files may contain secrets. They are never copied into the vault, SQLite, diagnostics, or logs.
 

@@ -204,7 +204,6 @@
   function openProviderSettings(): void {
     onBeforeOpenSettings?.();
     launcher.open("agents", {
-      agentsSubsection: "providers",
       onClosed: () => {
         if (disposed) return;
         localAgents = null;

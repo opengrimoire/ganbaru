@@ -6,7 +6,7 @@
 
 Run these steps for each provider, in an empty project folder, with the cheapest model and the lowest effort.
 
-1. Open Settings > Agents > Providers and follow the setup steps. The sign-in command runs in your own terminal, never in Ganbaru.
+1. Open Settings > Agents and follow the setup steps. The sign-in command runs in your own terminal, never in Ganbaru.
 2. Refresh. The card shows the program's version and a ready state, and shows no account token.
 3. Send a first message in a direct thread. The answer streams in and the turn ends.
 4. Ask for a shell command with Ask before commands. Deny it once, and the command does not run. Allow it once, and it runs.

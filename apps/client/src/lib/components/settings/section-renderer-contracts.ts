@@ -1,6 +1,5 @@
 import type {
   ChatProviderSetupTarget,
-  AgentsSettingsSubsection,
   DistractionsLimitEditorTarget,
   DistractionsSettingsTab,
   NotesTransferOperation,
@@ -13,9 +12,7 @@ export interface SettingsSectionRendererProps {
   readonly activeSection: SectionId;
   readonly initialDistractionsTab?: DistractionsSettingsTab;
   readonly initialContactsTab?: ContactsSettingsTab;
-  readonly activeAgentsSubsection: AgentsSettingsSubsection;
   readonly onOpenDistractionsLimitEditor: (target: DistractionsLimitEditorTarget) => void;
   readonly onOpenNotesTransferPanel: (operation: NotesTransferOperation) => void;
   readonly onOpenChatProviderSetup: (target: ChatProviderSetupTarget) => void;
-  readonly onAgentsSubsectionChange: (subsection: AgentsSettingsSubsection) => void;
 }

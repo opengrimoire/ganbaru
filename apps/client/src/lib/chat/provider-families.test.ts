@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import desktopCapability from "../../../src-tauri/capabilities/desktop.json?raw";
 import { integrationCompany } from "./composer/model-company";
 import { KNOWN_PROVIDER_FAMILIES } from "./contracts";
-import { defaultProviderConfiguration, PROVIDER_FAMILIES, providerDocLinks } from "./provider-families";
+import { defaultProviderConfiguration, PROVIDER_FAMILIES, providerDocLink } from "./provider-families";
 import { providerIcon } from "./provider-icons";
 
 describe("provider families", () => {
@@ -19,6 +19,12 @@ describe("provider families", () => {
     }
   });
 
+  it("links each kind of user file only where the provider documents it", () => {
+    expect(providerDocLink("claude", "instructions")).toBe("https://code.claude.com/docs/en/memory");
+    expect(providerDocLink("claude", "settings")).toBe("https://code.claude.com/docs/en/settings");
+    expect(providerDocLink("pi", "instructions")).toBeNull();
+  });
+
   it("gives a new configuration its own copy of the family defaults", () => {
     const first = defaultProviderConfiguration("opencode");
     expect(first).toEqual({ schemaVersion: 1, value: { mode: "local" } });
@@ -26,7 +32,7 @@ describe("provider families", () => {
   });
 
   it("has nothing to add for a family of another build", () => {
-    expect(providerDocLinks("constructor")).toEqual([]);
+    expect(providerDocLink("constructor", "settings")).toBeNull();
     expect(defaultProviderConfiguration("future")).toEqual({ schemaVersion: 1, value: {} });
     expect(providerIcon("toString")).toBeNull();
   });

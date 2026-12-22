@@ -122,7 +122,6 @@ export function parseProviderFamilyMetadata(value: unknown, label = "provider me
     installGuide: readNullable(record.installGuide, `${label}.installGuide`, parseProviderInstallGuide),
     defaultExecutableCandidates: readStringArray(record.defaultExecutableCandidates, `${label}.defaultExecutableCandidates`),
     home: readNullable(record.home, `${label}.home`, parseProviderHomeSetting),
-    filtersPreferences: readBoolean(record.filtersPreferences, `${label}.filtersPreferences`),
     automaticSetup: readBoolean(record.automaticSetup, `${label}.automaticSetup`),
     implementationStatus: readEnum(record.implementationStatus, PROVIDER_IMPLEMENTATION_STATUSES, `${label}.implementationStatus`),
     maturity: readEnum(record.maturity, PROVIDER_MATURITIES, `${label}.maturity`),

@@ -1473,7 +1473,6 @@
         initialSection={settingsLauncher.targetSection}
         initialDistractionsTab={settingsLauncher.targetDistractionsTab}
         initialContactsTab={settingsLauncher.targetContactsTab}
-        initialAgentsSubsection={settingsLauncher.targetAgentsSubsection}
         onClose={closePage}
       />
     </div>

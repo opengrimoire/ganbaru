@@ -3,13 +3,10 @@ import {
   PROVIDER_FILE_FORMATS,
   PROVIDER_FILE_KINDS,
   PROVIDER_FILE_NOTE_KINDS,
-  PROVIDER_PREFERENCE_TYPES,
   type ChatSettingsRead,
   type ProviderFileNote,
   type ProviderFileRead,
   type ProviderFilesRead,
-  type ProviderPreferenceRead,
-  type ProviderPreferencesRead,
   type ProviderInstanceRead,
   type ProviderRefreshResult,
   type ProviderRuntimeReviewItem,
@@ -157,41 +154,6 @@ export function parseProviderRefreshResult(value: unknown): ProviderRefreshResul
   };
 }
 
-function parseProviderPreferenceRead(value: unknown, label: string): ProviderPreferenceRead {
-  const record = readRecord(value, label);
-  const valueType = readEnum(record.valueType, PROVIDER_PREFERENCE_TYPES, `${label}.valueType`);
-  const options = readArray(record.options, `${label}.options`, readString);
-  if (valueType === "choice" && options.length === 0) {
-    throw new Error(`${label}.options must list the choices`);
-  }
-  const readValue = (raw: unknown, valueLabel: string): boolean | string => {
-    if (valueType === "switch" || valueType === "boolean") return readBoolean(raw, valueLabel);
-    const text = readString(raw, valueLabel);
-    if (valueType === "choice" && !options.includes(text)) {
-      throw new Error(`${valueLabel} must be one of the options`);
-    }
-    return text;
-  };
-  return {
-    id: readString(record.id, `${label}.id`),
-    valueType,
-    variable: readBoolean(record.variable, `${label}.variable`),
-    value: readNullable(record.value, `${label}.value`, readValue),
-    ignored: readBoolean(record.ignored, `${label}.ignored`),
-    maxBytes: readNullable(record.maxBytes, `${label}.maxBytes`, readNonNegativeSafeInteger),
-    multiline: readBoolean(record.multiline, `${label}.multiline`),
-    emptyAllowed: readBoolean(record.emptyAllowed, `${label}.emptyAllowed`),
-    options,
-  };
-}
-
-function parseProviderPreferencesRead(value: unknown, label: string): ProviderPreferencesRead {
-  const record = readRecord(value, label);
-  return {
-    editable: readBoolean(record.editable, `${label}.editable`),
-    entries: readArray(record.entries, `${label}.entries`, parseProviderPreferenceRead),
-  };
-}
 export function parseProviderFileRead(value: unknown, label = "provider file"): ProviderFileRead {
   const record = readRecord(value, label);
   return {
@@ -203,7 +165,6 @@ export function parseProviderFileRead(value: unknown, label = "provider file"): 
     exists: readBoolean(record.exists, `${label}.exists`),
     contents: readString(record.contents, `${label}.contents`),
     revision: readString(record.revision, `${label}.revision`),
-    preferences: readNullable(record.preferences, `${label}.preferences`, parseProviderPreferencesRead),
   };
 }
 

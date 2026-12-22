@@ -29,11 +29,9 @@
     activeSection,
     initialDistractionsTab,
     initialContactsTab,
-    activeAgentsSubsection,
     onOpenDistractionsLimitEditor,
     onOpenNotesTransferPanel,
     onOpenChatProviderSetup,
-    onAgentsSubsectionChange,
   }: SettingsSectionRendererProps = $props();
 
   const { t } = getLocalization();
@@ -92,11 +90,7 @@
 {:else if activeSection === "chat"}
   <ChatSection />
 {:else if activeSection === "agents"}
-  <AgentsSection
-    initialSubsection={activeAgentsSubsection}
-    onOpenProviderSetup={onOpenChatProviderSetup}
-    onSubsectionChange={onAgentsSubsectionChange}
-  />
+  <AgentsSection onOpenProviderSetup={onOpenChatProviderSetup} />
 {:else if activeSection === "data"}
   {#if DataSection}
     <DataSection />

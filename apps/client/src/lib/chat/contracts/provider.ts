@@ -124,8 +124,6 @@ export interface ProviderFamilyMetadataRead {
   defaultExecutableCandidates: string[];
   /** The folder the CLI keeps its sign-in in, which a configuration can replace. */
   home: ProviderHomeSetting | null;
-  /** Whether agent runs keep only the listed preferences of the CLI's configuration file, so a value that fails its check is skipped. */
-  filtersPreferences: boolean;
   /** Whether an installed CLI gets a configuration without the person asking for one. */
   automaticSetup: boolean;
   implementationStatus: ProviderImplementationStatus;

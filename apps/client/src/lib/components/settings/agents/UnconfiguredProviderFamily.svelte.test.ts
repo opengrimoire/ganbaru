@@ -32,7 +32,6 @@ function family(familyId: string, displayName: string): ProviderFamilyMetadataRe
     },
     defaultExecutableCandidates: [familyId],
     home: null,
-    filtersPreferences: false,
     automaticSetup: true,
     implementationStatus: "available",
     maturity: "stable",

@@ -66,7 +66,6 @@ fn unsupported_metadata(family_id: &ProviderFamilyId) -> ProviderFamilyMetadataR
         install_guide: None,
         default_executable_candidates: Vec::new(),
         home: None,
-        filters_preferences: false,
         automatic_setup: false,
         implementation_status: ProviderImplementationStatus::Unsupported,
         maturity: ProviderMaturity::Experimental,

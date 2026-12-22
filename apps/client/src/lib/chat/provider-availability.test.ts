@@ -14,7 +14,6 @@ function family(familyId: string, implementationStatus: ProviderFamilyMetadataRe
     installGuide: null,
     defaultExecutableCandidates: [familyId],
     home: null,
-    filtersPreferences: false,
     automaticSetup: true,
     implementationStatus,
     maturity: "stable",

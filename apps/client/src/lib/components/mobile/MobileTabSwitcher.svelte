@@ -30,7 +30,7 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { touchHoldScrollGuard } from "$lib/utils/touch-hold";
   import type { WorkspaceTab, WorkspaceTabGroup } from "$lib/workspace-tabs/model";
-  import { workspaceTabAddressLabel, workspaceTabProject } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabFullLabel, workspaceTabLabel } from "$lib/workspace-tabs/presentation";
   import MobileTabGroupDialog from "./MobileTabGroupDialog.svelte";
   import MobileTabPage from "./MobileTabPage.svelte";
 
@@ -354,9 +354,8 @@
 
 {#snippet tabCard(tab: WorkspaceTab, drag: TabGridDrag | null)}
   {@const active = tab.id === tabs.activeTabId && !selecting}
-  {@const label = workspaceTabAddressLabel(tab, t)}
-  {@const project = workspaceTabProject(tab)}
-  {@const fullLabel = project ? t("titleBar.tab.withProject", label, project) : label}
+  {@const label = workspaceTabLabel(tab, t)}
+  {@const fullLabel = workspaceTabFullLabel(tab, t)}
   <li
     class={cn("relative", dragClass(drag, tab.id))}
     style={dragStyle(drag, tab.id)}

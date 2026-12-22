@@ -2,8 +2,8 @@ import type { NamedItem } from "$lib/api/navigation-search";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import type { WorkspaceTab, WorkspaceTabGroup } from "$lib/workspace-tabs/model";
 import {
-  workspaceTabAddressLabel,
   workspaceTabKindLabel,
+  workspaceTabLabel,
   workspaceTabPlaceKind,
   workspaceTabProject,
 } from "$lib/workspace-tabs/presentation";
@@ -32,6 +32,6 @@ export function tabFilterItems(
       workspaceTabProject(tab),
       kind === null ? null : workspaceTabKindLabel(kind, t),
     ];
-    return { id: tab.id, title: workspaceTabAddressLabel(tab, t), route: route.filter((name): name is string => Boolean(name)) };
+    return { id: tab.id, title: workspaceTabLabel(tab, t), route: route.filter((name): name is string => Boolean(name)) };
   });
 }

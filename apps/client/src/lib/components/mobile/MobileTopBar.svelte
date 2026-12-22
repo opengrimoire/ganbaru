@@ -16,7 +16,7 @@
   import MobileTopBarLeading from "./MobileTopBarLeading.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
-  import { workspaceTabAddressLabel, workspaceTabHasContextSwitcher } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabHasContextSwitcher, workspaceTabLabel } from "$lib/workspace-tabs/presentation";
 
   /**
    * The Projects section's bar, shaped like a phone browser's: the open view's context switcher, the active tab's
@@ -55,7 +55,7 @@
   let seenFocusRequest = untrack(() => tabs.address?.focusRequest ?? 0);
   const address = $derived(tabs.address);
   const activeTab = $derived(tabs.activeTab);
-  const addressLabel = $derived(activeTab.location ? workspaceTabAddressLabel(activeTab, t) : t("titleBar.tab.newTab"));
+  const addressLabel = $derived(workspaceTabLabel(activeTab, t));
   /** A new tab covers the last place, so the switcher of the view beneath it stays hidden. */
   const showsLeading = $derived(workspaceTabHasContextSwitcher(activeTab));
   const tabCount = $derived(tabs.tabs.length);

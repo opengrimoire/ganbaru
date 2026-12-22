@@ -61,12 +61,14 @@ export function workspaceTabKindLabel(kind: View, t: Translate): string {
 }
 
 /**
- * Label a tab shows beside its icon: the name of the place it landed on, else its kind, or "New tab" for a tab that has
- * not gone anywhere yet. The icon tells the project apart, like a favicon.
+ * Label a tab shows beside its icon: the name of the place it landed on, with a channel written as `#name` the way Chat
+ * names it, else its kind, or "New tab" for a tab that has not gone anywhere yet. The icon tells the project apart, like a
+ * favicon.
  */
 export function workspaceTabLabel(tab: Pick<WorkspaceTab, "location" | "title">, t: Translate): string {
   if (!tab.location) return t("titleBar.tab.newTab");
-  return tab.title ?? workspaceTabKindLabel(tab.location.kind, t);
+  if (tab.title === null) return workspaceTabKindLabel(tab.location.kind, t);
+  return workspaceTabShowsChannel(tab) ? `#${tab.title}` : tab.title;
 }
 
 /** Whether a tab shows a place of Notes or Chat, on its own or inside a project's view, or null when it shows neither. */
@@ -84,12 +86,6 @@ function workspaceTabShowsChannel(tab: Pick<WorkspaceTab, "location">): boolean 
   if (!item) return false;
   if (item.type === "project-view") return item.place?.type === "chat-channel";
   return item.type === "chat-channel";
-}
-
-/** Label of a tab in the phone's address field and tab cards, with a channel written as `#name` the way Chat names it. */
-export function workspaceTabAddressLabel(tab: Pick<WorkspaceTab, "location" | "title">, t: Translate): string {
-  const label = workspaceTabLabel(tab, t);
-  return tab.title !== null && workspaceTabShowsChannel(tab) ? `#${label}` : label;
 }
 
 /** Project name a tab shows beside its label, or null for Calendar and tabs without a known project. */

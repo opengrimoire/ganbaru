@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { translate } from "$lib/i18n/translator.svelte";
 import { kindLocation } from "./model";
 import {
-  workspaceTabAddressLabel,
   workspaceTabFullLabel,
   workspaceTabGroupLabel,
   workspaceTabHasContextSwitcher,
@@ -107,7 +106,7 @@ describe("workspace tab project names", () => {
   });
 });
 
-describe("workspace tab address labels", () => {
+describe("workspace tab channel labels", () => {
   const projectPlace = (type: "chat-channel" | "notes-page") => ({
     kind: "projects" as const,
     projectId: "p1",
@@ -116,16 +115,15 @@ describe("workspace tab address labels", () => {
 
   it("writes a channel as #name, on its own or inside a project's Chat view", () => {
     const channel = { kind: "chat" as const, projectId: "p1", item: { type: "chat-channel" as const, id: "c" } };
-    expect(workspaceTabAddressLabel({ location: channel, title: "general" }, translate)).toBe("#general");
-    expect(workspaceTabAddressLabel({ location: projectPlace("chat-channel"), title: "general" }, translate)).toBe("#general");
+    expect(workspaceTabLabel({ location: channel, title: "general" }, translate)).toBe("#general");
+    expect(workspaceTabLabel({ location: projectPlace("chat-channel"), title: "general" }, translate)).toBe("#general");
   });
 
-  it("leaves other places, reply threads, and unnamed channels as their tab label", () => {
+  it("leaves other places, reply threads, and unnamed channels unmarked", () => {
     const thread = { kind: "chat" as const, projectId: "p1", item: { type: "chat-reply-thread" as const, id: "r", channelId: "c" } };
-    expect(workspaceTabAddressLabel({ location: projectPlace("notes-page"), title: "Roadmap" }, translate)).toBe("Roadmap");
-    expect(workspaceTabAddressLabel({ location: thread, title: "Thread" }, translate)).toBe("Thread");
-    expect(workspaceTabAddressLabel({ location: projectPlace("chat-channel"), title: null }, translate))
-      .toBe(workspaceTabLabel({ location: projectPlace("chat-channel"), title: null }, translate));
+    expect(workspaceTabLabel({ location: projectPlace("notes-page"), title: "Roadmap" }, translate)).toBe("Roadmap");
+    expect(workspaceTabLabel({ location: thread, title: "Thread" }, translate)).toBe("Thread");
+    expect(workspaceTabLabel({ location: projectPlace("chat-channel"), title: null }, translate)).toBe("Projects");
   });
 });
 

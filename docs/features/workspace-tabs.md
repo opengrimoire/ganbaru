@@ -26,7 +26,7 @@ A new tab opens only on explicit intent: the +, Ctrl+T, or an "Open in new tab" 
 
 A background open always adds a tab, even when another tab already shows the place.
 
-Each tab shows one icon and one name. The name is the place it shows, such as the page or channel. A tab inside a project shows the project's picture. Tooltips, the address field, and screen readers give the full name, such as the note with its project.
+Each tab shows one icon and one name. The name is the place it shows, such as the page or channel. A channel shows as "#name". A tab inside a project shows the project's picture. Tooltips, the address field, and screen readers give the full name, such as the note with its project.
 
 A fresh vault opens with Calendar only. Closing the last tab of a window closes that window. In the last open window, it asks to close the app, so the app is never left without a tab.
 
@@ -98,7 +98,7 @@ While the user edits the address, the results fill a solid page that hides the v
 
 The tab count, or a swipe to the left, opens the tab switcher: a drawer with a grid of tab cards. It switches and closes tabs, shows a Groups view, and selects several tabs to group or close. Android Back leaves the switcher.
 
-A card shows its project's avatar and the tab's name, with a channel as "#name". The switcher's filter follows the matching rules of the search. It also finds a tab by its project, its tab group, or Notes and Chat.
+A card shows its project's avatar and the tab's name. The switcher's filter follows the matching rules of the search. It also finds a tab by its project, its tab group, or Notes and Chat.
 
 A card previews its tab's page as it was last on screen. Preview images stay on this device until the tab closes or a week passes without a new copy. A tab without a preview shows its icon.
 

@@ -22,7 +22,7 @@ describe("provider families", () => {
   it("links each kind of user file only where the provider documents it", () => {
     expect(providerDocLink("claude", "instructions")).toBe("https://code.claude.com/docs/en/memory");
     expect(providerDocLink("claude", "settings")).toBe("https://code.claude.com/docs/en/settings");
-    expect(providerDocLink("pi", "instructions")).toBeNull();
+    expect(providerDocLink("acp", "instructions")).toBeNull();
   });
 
   it("gives a new configuration its own copy of the family defaults", () => {

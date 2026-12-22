@@ -387,22 +387,14 @@ describe("Chat provider contracts", () => {
       revision: "revision-1",
     }];
 
-    expect(parseProviderFiles({ files: fixture, notes: [] })).toEqual({ files: fixture, notes: [] });
-    expect(() => parseProviderFiles({ files: [{ ...fixture[0], format: "yaml" }], notes: [] })).toThrow(
+    expect(parseProviderFiles(fixture)).toEqual(fixture);
+    expect(() => parseProviderFiles([{ ...fixture[0], format: "yaml" }])).toThrow(
       "format has an unsupported value",
     );
-    expect(() => parseProviderFiles({ files: [{ ...fixture[0], exists: "yes" }], notes: [] })).toThrow(
+    expect(() => parseProviderFiles([{ ...fixture[0], exists: "yes" }])).toThrow(
       "exists must be a boolean",
     );
-    const notes = [{ kind: "codex_override", paths: ["~/.codex/AGENTS.override.md"] }];
-    expect(parseProviderFiles({ files: fixture, notes }).notes).toEqual(notes);
-    expect(() => parseProviderFiles({ files: fixture, notes: [{ kind: "future_source", paths: [] }] })).toThrow(
-      "kind has an unsupported value",
-    );
-    expect(() => parseProviderFiles({ files: fixture, notes: [{ kind: "claude_rules", paths: [1] }] })).toThrow(
-      "paths[0] must be a string",
-    );
-    expect(() => parseProviderFiles(fixture)).toThrow("provider files must be an object");
+    expect(() => parseProviderFiles({ files: fixture })).toThrow("provider files must be an array");
   });
 
   it("validates internal checkpoint restore audit events", () => {

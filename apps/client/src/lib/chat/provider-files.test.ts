@@ -1,24 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
-import { PROVIDER_FILE_NOTE_KINDS, type ProviderFileRead } from "./contracts";
-import {
-  PROVIDER_FILE_NOTE_LINKS,
-  PROVIDER_FILE_NOTE_NAMES,
-  providerFileSaves,
-  splitProviderFiles,
-} from "./provider-files";
-
-// Load test-only Node APIs without introducing Node globals into the browser type environment.
-const { readFileSync } = await vi.importActual<{
-  readFileSync: (path: string, encoding: "utf8") => string;
-}>("node:fs");
-const { fileURLToPath, URL: NodeUrl } = await vi.importActual<{
-  URL: typeof URL;
-  fileURLToPath: (url: string) => string;
-}>("node:url");
-const desktopCapability = readFileSync(
-  fileURLToPath(new NodeUrl("../../../src-tauri/capabilities/desktop.json", import.meta.url).href),
-  "utf8",
-);
+import { describe, expect, it } from "vitest";
+import type { ProviderFileRead } from "./contracts";
+import { providerFileSaves, splitProviderFiles } from "./provider-files";
 
 function file(fileId: string, kind: ProviderFileRead["kind"]): ProviderFileRead {
   return {
@@ -42,23 +24,6 @@ describe("provider files", () => {
     ]);
     expect(groups.instructions.map((entry) => entry.fileId)).toEqual(["instructions"]);
     expect(groups.configuration.map((entry) => entry.fileId)).toEqual(["configuration", "global_configuration"]);
-  });
-});
-
-describe("provider file notes", () => {
-  it("names and links every note kind the backend reports", () => {
-    for (const kind of PROVIDER_FILE_NOTE_KINDS) {
-      expect(PROVIDER_FILE_NOTE_NAMES[kind]).toBeTruthy();
-      expect(PROVIDER_FILE_NOTE_LINKS[kind]).toMatch(/^https:\/\//);
-    }
-    const names = Object.values(PROVIDER_FILE_NOTE_NAMES);
-    expect(new Set(names).size).toBe(names.length);
-  });
-
-  it("keeps every documentation link inside the desktop opener scope", () => {
-    for (const url of Object.values(PROVIDER_FILE_NOTE_LINKS)) {
-      expect(desktopCapability).toContain(`"url": "${url}"`);
-    }
   });
 });
 

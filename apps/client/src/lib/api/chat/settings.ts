@@ -22,7 +22,6 @@ import type {
   ProviderRefreshResult,
   ProviderFileRead,
   ProviderFileSave,
-  ProviderFilesRead,
   ProviderSetupTestRead,
   ProviderUpdateRead,
   ProviderUpdateRunRead,
@@ -63,7 +62,7 @@ export async function refreshAllChatProviders(): Promise<ProviderRefreshResult> 
   return parseProviderRefreshResult(await invoke<unknown>("chat_refresh_all_providers"));
 }
 
-export async function readChatProviderFiles(instanceId: ProviderInstanceId): Promise<ProviderFilesRead> {
+export async function readChatProviderFiles(instanceId: ProviderInstanceId): Promise<ProviderFileRead[]> {
   return parseProviderFiles(await invoke<unknown>("chat_read_provider_files", { instanceId }));
 }
 

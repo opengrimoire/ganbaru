@@ -37,7 +37,6 @@
 
   const selectedFile = $derived(files.find((file) => file.fileId === selectedFileId) ?? files[0] ?? null);
   const contents = $derived(selectedFile ? drafts[selectedFile.fileId] ?? selectedFile.contents : "");
-  const pending = $derived(selectedFile !== null && contents !== selectedFile.contents);
   const fileOptions = $derived(files.map((file) => ({
     value: file.fileId,
     label: file.name,
@@ -61,22 +60,16 @@
       {/if}
       <div class="wrap-break-word text-[0.8rem] leading-5 text-muted-foreground">{selectedFile.path}</div>
     </div>
-    <div class="overflow-hidden rounded-floating-item border border-border">
-      <textarea
-        class="h-[min(16rem,30vh)] min-h-28 w-full resize-y bg-transparent p-3 font-mono text-[0.766667rem] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
-        value={contents}
-        aria-label={`${label}: ${selectedFile.name}`}
-        {placeholder}
-        {disabled}
-        spellcheck="false"
-        autocapitalize="off"
-        oninput={(event) => onDraft(selectedFile.fileId, event.currentTarget.value)}
-      ></textarea>
-      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-[0.666667rem] text-muted-foreground">
-        <span>{t("settings.agents.files.fileLimit")}</span>
-        {#if pending}<span class="font-medium text-status-tentative">{t("settings.agents.files.unsaved")}</span>{/if}
-      </div>
-    </div>
+    <textarea
+      class="h-[min(16rem,30vh)] min-h-28 w-full resize-y rounded-floating-item border border-border bg-transparent p-3 font-mono text-[0.766667rem] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+      value={contents}
+      aria-label={`${label}: ${selectedFile.name}`}
+      {placeholder}
+      {disabled}
+      spellcheck="false"
+      autocapitalize="off"
+      oninput={(event) => onDraft(selectedFile.fileId, event.currentTarget.value)}
+    ></textarea>
   </div>
 {/if}
 

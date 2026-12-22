@@ -48,7 +48,7 @@ The brain button beside a provider's edit button in Settings > Agents opens the 
 
 - Edits stay drafts until one Save writes them. Closing the dialog with unsaved edits asks first.
 - Files follow the folders the CLI reads, such as the private home of a Grok instance with an API key.
-- Sources that the dialog cannot show, or that agents skip, get a short notice with the path and a documentation link. An example is Claude's home rules folder.
+- The dialog shows one instructions file: the one the CLI uses. When an override file such as `AGENTS.override.md` replaces the usual file, the dialog shows the override. Reason: edits to a file that the CLI skips have no effect.
 
 ## Vendor rules
 

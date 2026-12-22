@@ -526,12 +526,12 @@
   {@render results()}
 </div>
 {:else if listShown}
-<!-- Wider than the shared floating widths, so a deep place shows its title and route on one line. -->
+<!-- Wider than the shared floating widths, so a deep place shows its title and route on one line. It stays under the title bar menus. -->
 <div
   bind:this={listElement}
   use:portal
   use:anchoredPopover={{ anchor: draftElement, inside: [draftElement], onOutside: dismiss, horizontalAlign: "start" }}
-  class="surface-floating fixed z-90 flex w-[min(36rem,100vw_-_1rem)] flex-col overflow-hidden"
+  class="surface-floating fixed z-30 flex w-[min(36rem,100vw_-_1rem)] flex-col overflow-hidden"
   data-app-floating-surface
 >
   {@render results()}

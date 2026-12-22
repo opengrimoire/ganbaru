@@ -166,7 +166,6 @@
     projectsEventPicked,
     projectsEventRail,
     projectsOptionsOpen,
-    projectsOptionsPanelShown,
     projectsOptionsSheetRise,
     projectsPanelOpen,
     projectsOptionHovered,
@@ -497,14 +496,18 @@
     taskAdded ? [...PROJECTS_TASKS, { ...TASKS_NEW_TASK, status: newStatus, priority: newPriority }] : PROJECTS_TASKS,
   );
 
-  /** Whether Project settings fill the whole window, as their dialog does on a phone and on a narrow desktop window. */
+  /** Whether the event defaults fill the whole window, as their dialog does on a phone and on a narrow desktop window. */
   const panelFull = $derived(mobileShell || canvasW < DIALOG_FULL_BELOW_W);
 
-  /** Project settings as their dialog places them: centered over the window, or filling it. */
+  /** How tall the event defaults are with all of their content in view, once they have laid themselves out. */
+  let settingsNaturalHeight = $state(0);
+
+  /** The event defaults as their dialog places them: centered over the window at their content's height, or filling it. */
   const panel = $derived.by<Box>(() => {
     if (panelFull) return { top: 0, left: 0, width: canvasW, height: canvasH };
     const width = Math.min(DIALOG_MAX_WIDTH, canvasW - 2 * DIALOG_INSET);
-    const height = Math.min(DIALOG_MAX_HEIGHT, canvasH - 2 * DIALOG_INSET);
+    const maxHeight = Math.min(DIALOG_MAX_HEIGHT, canvasH - 2 * DIALOG_INSET);
+    const height = settingsNaturalHeight > 0 ? Math.min(settingsNaturalHeight, maxHeight) : maxHeight;
     return { top: (canvasH - height) / 2, left: (canvasW - width) / 2, width, height };
   });
 
@@ -612,6 +615,7 @@
     void canvasW;
     void canvasH;
     void stackedRows;
+    void panel.height;
     void localization.locale;
     if (listViewport && listContent && statusCell && priorityCell && statusMenu && priorityMenu) {
       listLayout = {
@@ -631,6 +635,7 @@
       && focus && shortBreak && longBreak && durationMenu && pomodoroMenu && playlistMenu
     ) {
       const content = settingsContent;
+      settingsNaturalHeight = settingsPanel.offsetHeight - settingsViewport.offsetHeight + content.offsetHeight;
       settingsLayout = {
         viewport: relBox(settingsViewport, settingsPanel),
         contentHeight: content.offsetHeight,
@@ -1602,7 +1607,7 @@
 
     {#if part === "defaults"}
       <!-- The Calendar's options, over the whole screen on a phone. -->
-      {#if projectsOptionsPanelShown(defaultsElapsed)}
+      {#if optionsOpen}
         <WelcomeCalendarOptions
           phone={mobileShell}
           top={TOP_BAR_H + CAL_TOOLBAR_H}

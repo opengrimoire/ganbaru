@@ -9,12 +9,14 @@
   import CollectionPanel from "./CollectionPanel.svelte";
   import { setCollectionSettingsNavigation, type CollectionSettingsPage } from "./collection-settings-context";
 
-  let { label, anchor = null, preferredWidth = 320, showHeader = true, onClose, children }: {
+  let { label, anchor = null, preferredWidth = 320, showHeader = true, covered = false, onClose, children }: {
     label: string;
     anchor?: HTMLElement | null;
     preferredWidth?: number;
     /** Shows the title and close button on the first page; drill-in pages always show a back header. */
     showHeader?: boolean;
+    /** Whether a dialog opened from the panel is over it. Presses, focus, and keys then belong to that dialog. */
+    covered?: boolean;
     onClose: () => void;
     children: Snippet;
   } = $props();
@@ -112,7 +114,7 @@
     /** A modal dialog opened from the panel, such as a delete confirmation, sits above it rather than outside it. */
     const inModal = (target: Node) => target instanceof Element && target.closest("[aria-modal='true']") !== null;
     const outside = (event: Event) => {
-      if (!dismissed && event.target instanceof Node && !node.contains(event.target) && !owner?.contains(event.target) && !inModal(event.target)) {
+      if (!dismissed && !covered && event.target instanceof Node && !node.contains(event.target) && !owner?.contains(event.target) && !inModal(event.target)) {
         dismissed = true;
         restoreFocus = false;
         const focused = document.activeElement;
@@ -125,7 +127,7 @@
       outside(event);
     };
     const keydown = (event: KeyboardEvent) => {
-      if (dismissed) return;
+      if (dismissed || covered) return;
       if (!(event.target instanceof Element)) return;
       const lostDisabledFocus = event.key === "Escape"
         && (event.target === document.body || event.target === document.documentElement)

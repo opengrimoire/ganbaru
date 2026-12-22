@@ -276,20 +276,14 @@ export function projectsSettingsOpen(elapsed: number): boolean {
   return elapsed >= B.settingsTap && elapsed < B.settingsCloseTap;
 }
 
-/** Whether the Calendar's options are open, which highlights their button: from its tap until they close, event defaults included. */
+/** Whether the Calendar's options are open, which highlights their button: from its tap until they close, behind the event defaults too. */
 export function projectsOptionsOpen(elapsed: number): boolean {
   return elapsed >= B.optionsTap && elapsed < B.optionsCloseTap;
 }
 
-/** Whether the options panel shows: while the options are open, stepping aside for the event defaults. */
-export function projectsOptionsPanelShown(elapsed: number): boolean {
-  return projectsOptionsOpen(elapsed) && !projectsSettingsOpen(elapsed);
-}
-
-/** How far a phone's options sheet has risen, from 0 to 1: with the options tap, and again as the event defaults close. */
+/** How far a phone's options sheet has risen, from 0 to 1, starting with the options tap. */
 export function projectsOptionsSheetRise(elapsed: number): number {
-  const start = elapsed < B.settingsCloseTap ? B.optionsTap : B.settingsCloseTap;
-  return 1 - (1 - filmSpan(elapsed, start, start + FILM_SHEET_RISE_MS)) ** 3;
+  return 1 - (1 - filmSpan(elapsed, B.optionsTap, B.optionsTap + FILM_SHEET_RISE_MS)) ** 3;
 }
 
 /**
@@ -540,7 +534,7 @@ function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
     ...PROJECTS_PICKERS.flatMap((picker, index) => pickerClicks(picker, keyboard ? { keyboard: index === 0 ? keyboard : undefined } : undefined)),
     cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick, travel: PROJECTS_SAVE_TRAVEL_MS }),
     cursorClick("projects-close", B.settingsCloseTap),
-    cursorClick("calendar-options-close", B.optionsCloseTap, { after: B.settingsCloseTap + (keyboard ? FILM_SHEET_RISE_MS : 0) }),
+    cursorClick("calendar-options-close", B.optionsCloseTap, { after: B.settingsCloseTap }),
   ];
 }
 

@@ -1,13 +1,13 @@
 <!--
   @component
   What the gear of the Calendar header opens: a panel of what the Calendar shows, a bottom sheet on phones, and the
-  editor of a project's event defaults that opens from it. The panel steps aside while the editor is open and returns
-  after it.
+  editor of a project's event defaults that opens over it. The panel stays open behind the editor.
 -->
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import ProjectSettingsDialog from "$lib/components/projects/settings/ProjectSettingsDialog.svelte";
+  import { loadProjectSettingsPanel } from "$lib/components/projects/settings/settings-panel-loader";
   import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -30,21 +30,28 @@
     onClose: () => void;
   } = $props();
 
-  type OptionsState =
-    | { phase: "panel" }
-    | { phase: "defaults"; projectId: string; dirty: boolean; confirmingDiscard: boolean };
+  type DefaultsState =
+    | { phase: "closed" }
+    | { phase: "editing"; projectId: string; dirty: boolean; confirmingDiscard: boolean };
 
   const { t } = getLocalization();
   const projects = useProjects();
   const settingsLauncher = getSettingsLauncher();
   const mobileBackStack = getMobileBackStack();
 
-  let options = $state.raw<OptionsState>({ phase: "panel" });
-  const editingDefaults = $derived(options.phase === "defaults");
+  let defaults = $state.raw<DefaultsState>({ phase: "closed" });
+  const editingDefaults = $derived(defaults.phase === "editing");
+
+  // The editor is as tall as its content, so its code loads ahead and it opens at its final height.
+  onMount(() => {
+    loadProjectSettingsPanel("calendar").catch((error: unknown) => {
+      console.error("preload the event defaults editor failed", error);
+    });
+  });
 
   // A project deleted elsewhere takes its editor with it.
   $effect(() => {
-    if (options.phase === "defaults" && !projects.projectById(options.projectId)) options = { phase: "panel" };
+    if (defaults.phase === "editing" && !projects.projectById(defaults.projectId)) defaults = { phase: "closed" };
   });
 
   $effect(() => {
@@ -52,16 +59,16 @@
     return mobileBackStack.activate({ handle: requestCloseDefaults });
   });
 
-  /** Returns from the defaults editor to the panel, asking first when its draft holds unsaved changes. */
+  /** Closes the defaults editor, asking first when its draft holds unsaved changes. */
   function requestCloseDefaults(): void {
-    if (options.phase !== "defaults") return;
-    options = options.dirty ? { ...options, confirmingDiscard: true } : { phase: "panel" };
+    if (defaults.phase !== "editing") return;
+    defaults = defaults.dirty ? { ...defaults, confirmingDiscard: true } : { phase: "closed" };
   }
 
   /** Records whether the draft holds unsaved changes, replacing the state only when that changes. */
   function setDirty(dirty: boolean): void {
     untrack(() => {
-      if (options.phase === "defaults" && options.dirty !== dirty) options = { ...options, dirty };
+      if (defaults.phase === "editing" && defaults.dirty !== dirty) defaults = { ...defaults, dirty };
     });
   }
 </script>
@@ -70,7 +77,7 @@
   <CalendarOptionsRows
     {projectId}
     onOpenDefaults={(id) => {
-      options = { phase: "defaults", projectId: id, dirty: false, confirmingDiscard: false };
+      defaults = { phase: "editing", projectId: id, dirty: false, confirmingDiscard: false };
     }}
     onManageCalendars={() => {
       onClose();
@@ -79,33 +86,37 @@
   />
 {/snippet}
 
-{#if options.phase === "panel" && mobileLayout}
+{#if mobileLayout}
   <ActionSheet title={t("calendar.toolbar.options")} {onClose}>{@render rows()}</ActionSheet>
-{:else if options.phase === "panel"}
+{:else}
   <!-- Takes the press that dismisses the panel, so it does not also create or open an event under the pointer. -->
   <div data-calendar-edit-close-ignore class="fixed inset-0 z-40" aria-hidden="true"></div>
-  <CollectionSettings label={t("calendar.toolbar.options")} {anchor} {onClose}>{@render rows()}</CollectionSettings>
-{:else if options.phase === "defaults"}
-  {#key options.projectId}
+  <CollectionSettings label={t("calendar.toolbar.options")} {anchor} covered={editingDefaults} {onClose}>
+    {@render rows()}
+  </CollectionSettings>
+{/if}
+
+{#if defaults.phase === "editing"}
+  {#key defaults.projectId}
     <ProjectSettingsDialog
-      projectId={options.projectId}
+      projectId={defaults.projectId}
       scope="calendar"
       {mobileLayout}
       onClose={requestCloseDefaults}
       onDirtyChange={setDirty}
     />
   {/key}
-  {#if options.confirmingDiscard}
+  {#if defaults.confirmingDiscard}
     <ConfirmDialog
       title={t("calendar.view.discardUnsavedTitle")}
       message={t("calendar.view.changesLost")}
       confirmLabel={t("calendar.view.discard")}
       cancelLabel={t("common.cancel")}
       onConfirm={() => {
-        options = { phase: "panel" };
+        defaults = { phase: "closed" };
       }}
       onCancel={() => {
-        if (options.phase === "defaults") options = { ...options, confirmingDiscard: false };
+        if (defaults.phase === "editing") defaults = { ...defaults, confirmingDiscard: false };
       }}
     />
   {/if}

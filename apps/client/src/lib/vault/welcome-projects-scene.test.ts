@@ -33,7 +33,6 @@ import {
   projectsPanelOpen,
   projectsOptionHovered,
   projectsOptionsOpen,
-  projectsOptionsPanelShown,
   projectsOptionsSheetRise,
   projectsPlaylist,
   projectsSettingsDirty,
@@ -232,26 +231,21 @@ describe("welcome projects scene", () => {
     expect(projectsSettingsDirty(B.settingsSaveTap)).toBe(false);
   });
 
-  it("opens the options with their button, steps aside for the event defaults, and closes them before the event is drawn", () => {
+  it("opens the options with their button, keeps them behind the event defaults, and closes them before the event is drawn", () => {
     expect(projectsOptionsOpen(B.optionsTap - 1)).toBe(false);
-    expect(projectsOptionsPanelShown(B.optionsTap)).toBe(true);
-    expect(projectsOptionsPanelShown(B.settingsTap - 1)).toBe(true);
-    for (const elapsed of [B.settingsTap, B.settingsSaveTap, B.settingsCloseTap - 1]) {
-      expect(projectsOptionsPanelShown(elapsed)).toBe(false);
+    for (const elapsed of [B.optionsTap, B.settingsTap, B.settingsSaveTap, B.settingsCloseTap, B.optionsCloseTap - 1]) {
       expect(projectsOptionsOpen(elapsed)).toBe(true);
     }
-    expect(projectsOptionsPanelShown(B.settingsCloseTap)).toBe(true);
     expect(projectsOptionsOpen(B.optionsCloseTap)).toBe(false);
-    expect(projectsOptionsPanelShown(B.optionsCloseTap)).toBe(false);
     expect(B.createStart - PROJECTS_CREATE_PRESS_MS).toBeGreaterThan(B.optionsCloseTap);
   });
 
-  it("raises the phone's options sheet each time it shows, before a tap in it", () => {
-    for (const [shown, tap] of [[B.optionsTap, B.settingsTap], [B.settingsCloseTap, B.optionsCloseTap]] as const) {
-      expect(projectsOptionsSheetRise(shown)).toBe(0);
-      expect(projectsOptionsSheetRise(shown + FILM_SHEET_RISE_MS)).toBe(1);
-      expect(tap - FILM_TAP_MS).toBeGreaterThan(shown + FILM_SHEET_RISE_MS);
+  it("raises the phone's options sheet once, before a tap in it", () => {
+    expect(projectsOptionsSheetRise(B.optionsTap)).toBe(0);
+    for (const elapsed of [B.optionsTap + FILM_SHEET_RISE_MS, B.settingsCloseTap, B.optionsCloseTap - 1]) {
+      expect(projectsOptionsSheetRise(elapsed)).toBe(1);
     }
+    expect(B.settingsTap - FILM_TAP_MS).toBeGreaterThan(B.optionsTap + FILM_SHEET_RISE_MS);
   });
 
   it("drags the event out to its drawn length, then gives it the project's default duration the moment Novel is picked", () => {

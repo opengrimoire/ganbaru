@@ -96,14 +96,15 @@
     </button>
   </header>
 
-  <form class="flex min-h-0 flex-1 flex-col" onsubmit={(event) => { event.preventDefault(); }}>
+  <!-- Each level takes its content's height as its basis, so a host without a fixed height fits the content and one with a limit scrolls it. -->
+  <form class="flex min-h-0 flex-auto flex-col" onsubmit={(event) => { event.preventDefault(); }}>
     {#if draftReady}
-      <div class="relative min-h-0 flex-1">
+      <div class="relative flex min-h-0 flex-auto flex-col">
         <div
           bind:this={scrollElement}
           data-settings-content
           use:scrollEdgeFadeAction
-          class="hide-scrollbar h-full min-h-0 overflow-y-auto px-3 pb-3 pt-1"
+          class="hide-scrollbar min-h-0 flex-auto overflow-y-auto px-3 pb-3 pt-1"
         >
           <fieldset disabled={saving} inert={saving} class="flex min-w-0 flex-col gap-3 border-0 p-0 text-panel">
             {@render children()}

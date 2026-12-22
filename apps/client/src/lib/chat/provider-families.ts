@@ -91,12 +91,18 @@ export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFam
   },
   meta: {
     company: "meta",
-    docLinks: [{ kind: "settings", url: "https://dev.meta.ai/docs/muse-code/configuration" }],
+    docLinks: [
+      { kind: "settings", url: "https://dev.meta.ai/docs/muse-code/configuration" },
+      { kind: "instructions", url: "https://dev.meta.ai/docs/muse-code/configuration" },
+    ],
     defaultConfiguration: {},
   },
   pi: {
     company: "pi",
-    docLinks: [{ kind: "settings", url: "https://docs.pi.dev/latest/settings" }],
+    docLinks: [
+      { kind: "settings", url: "https://docs.pi.dev/latest/settings" },
+      { kind: "instructions", url: "https://docs.pi.dev/latest/configuration" },
+    ],
     defaultConfiguration: {},
   },
   acp: {

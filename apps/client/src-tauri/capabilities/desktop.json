@@ -129,6 +129,9 @@
           "url": "https://docs.pi.dev/latest/settings"
         },
         {
+          "url": "https://docs.pi.dev/latest/configuration"
+        },
+        {
           "url": "https://github.com/earendil-works/pi/releases/tag/v*"
         },
         {

@@ -5,20 +5,14 @@
   import X from "@lucide/svelte/icons/x";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { readChatProviderFiles, saveChatProviderFile } from "$lib/api/chat";
-  import type { ProviderFileNote, ProviderFileRead, ProviderInstanceRead } from "$lib/chat/contracts";
+  import type { ProviderFileRead, ProviderInstanceRead } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { providerDocLink, type ProviderDocKind } from "$lib/chat/provider-families";
-  import {
-    PROVIDER_FILE_NOTE_LINKS,
-    PROVIDER_FILE_NOTE_NAMES,
-    providerFileSaves,
-    splitProviderFiles,
-  } from "$lib/chat/provider-files";
+  import { providerFileSaves, splitProviderFiles } from "$lib/chat/provider-files";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -29,15 +23,13 @@
   /** Edits the user files the CLI of `provider` reads in every folder: its instructions and its settings. */
   let { provider, onClose }: { provider: ProviderInstanceRead; onClose: () => void } = $props();
 
-  const localization = getLocalization();
-  const { t } = localization;
+  const { t } = getLocalization();
   const mobileBackStack = getMobileBackStack();
   const androidSystemBackAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "system.android-back");
   const backdropPress = createBackdropPress();
 
   let dialog = $state<HTMLDivElement | null>(null);
   let files = $state<ProviderFileRead[]>([]);
-  let fileNotes = $state<ProviderFileNote[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
   /** Edited file text, keyed by file ID, that the footer saves. */
@@ -56,12 +48,9 @@
     textDrafts = {};
     saveError = null;
     try {
-      const next = await readChatProviderFiles(instanceId);
-      files = next.files;
-      fileNotes = next.notes;
+      files = await readChatProviderFiles(instanceId);
     } catch (cause: unknown) {
       files = [];
-      fileNotes = [];
       error = errorMessage(cause);
     } finally {
       loading = false;
@@ -122,10 +111,6 @@
   function docsOpener(kind: ProviderDocKind): (() => void) | undefined {
     const url = providerDocLink(provider.configuration.familyId, kind);
     return url === null ? undefined : () => void openDocs(url);
-  }
-
-  function fileNoteMessage(fileNote: ProviderFileNote): string {
-    return t(`settings.agents.files.fileNotes.${PROVIDER_FILE_NOTE_NAMES[fileNote.kind]}`, formatList(localization.locale, fileNote.paths));
   }
 
   function errorMessage(cause: unknown): string {
@@ -192,13 +177,6 @@
       {#if loading}
         <Loading layout="fill" class="min-h-24" />
       {:else}
-        {#each fileNotes as fileNote (fileNote.kind)}
-          <Notice class="px-1 text-[0.8rem]" tone="warning" role="status" copy={false} message={fileNoteMessage(fileNote)}>
-            {#snippet actions()}
-              <button type="button" class="notice-action-text" onclick={() => void openDocs(PROVIDER_FILE_NOTE_LINKS[fileNote.kind])}>{t("settings.agents.files.fileNoteDocs")}</button>
-            {/snippet}
-          </Notice>
-        {/each}
         <ProviderFileEditor
           files={groups.instructions}
           label={t("settings.agents.files.globalInstructions")}

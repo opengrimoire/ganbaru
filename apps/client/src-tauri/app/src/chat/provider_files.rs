@@ -1,12 +1,9 @@
 //! Bounded access to documented coding-agent configuration and instruction files.
 
-mod notes;
-
 use super::settings_commands::read_provider;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProviderInstanceConfig, ProviderInstanceId,
 };
-pub use notes::ProviderFileNote;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -60,14 +57,6 @@ pub struct ProviderFileRead {
     pub revision: String,
 }
 
-/// The files of one provider instance and notes about the instruction sources they do not cover.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderFilesRead {
-    pub files: Vec<ProviderFileRead>,
-    pub notes: Vec<ProviderFileNote>,
-}
-
 /// The pending edits of one provider file, written together in a single save.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,47 +83,20 @@ struct ProviderFileSpec {
 pub fn chat_read_provider_files(
     app: tauri::AppHandle,
     instance_id: ProviderInstanceId,
-) -> ChatResult<ProviderFilesRead> {
+) -> ChatResult<Vec<ProviderFileRead>> {
     let provider = read_provider(&app, &instance_id)?;
     crate::chat::settings::require_runtime_approved_on_device(&app, &provider.configuration)?;
     let private_home =
         crate::chat::settings::configured_private_home(&app, &provider.configuration)?;
-    read_provider_files(
-        &provider.configuration,
-        private_home.as_deref(),
-        &user_home(),
-    )
-}
-
-/// Reads the files of one instance and the notes about sources those files do not cover, with
-/// `user_home` as the folder that holds other providers' home folders.
-fn read_provider_files(
-    configuration: &ProviderInstanceConfig,
-    private_home: Option<&Path>,
-    user_home: &Path,
-) -> ChatResult<ProviderFilesRead> {
-    let files = provider_file_specs(configuration, private_home)?
+    provider_file_specs(&provider.configuration, private_home.as_deref())?
         .into_iter()
         .map(read_provider_file)
-        .collect::<ChatResult<Vec<_>>>()?;
-    if configuration.family_id.as_str() == "acp" {
-        return Ok(ProviderFilesRead {
-            files,
-            notes: Vec::new(),
-        });
-    }
-    let own_home = provider_home(configuration)?;
-    let folders = notes::NoteFolders {
-        home: private_home.unwrap_or(&own_home),
-        replaced_home: private_home.map(|_| own_home.clone()),
-        user_home,
-    };
-    let notes = notes::provider_file_notes(configuration, &folders, &files);
-    Ok(ProviderFilesRead { files, notes })
+        .collect()
 }
 
 /// Writes the edited text of a provider file, after checking that the file still has the
-/// revision the edit started from.
+/// revision the edit started from. Returns the file the provider reads after the save, which is
+/// another one when the save emptied an override file.
 #[tauri::command]
 pub fn chat_save_provider_file(
     app: tauri::AppHandle,
@@ -150,10 +112,13 @@ pub fn chat_save_provider_file(
     crate::chat::settings::require_runtime_approved_on_device(&app, &provider.configuration)?;
     let private_home =
         crate::chat::settings::configured_private_home(&app, &provider.configuration)?;
-    let spec = provider_file_specs(&provider.configuration, private_home.as_deref())?
-        .into_iter()
-        .find(|spec| spec.file_id == request.file_id)
-        .ok_or_else(|| ChatError::validation("fileId", "Provider file is not supported"))?;
+    let find_spec = || {
+        provider_file_specs(&provider.configuration, private_home.as_deref())?
+            .into_iter()
+            .find(|spec| spec.file_id == request.file_id)
+            .ok_or_else(|| ChatError::validation("fileId", "Provider file is not supported"))
+    };
+    let spec = find_spec()?;
     let current = read_provider_file(spec.clone())?;
     if current.revision != request.expected_revision {
         return Err(ChatError::new(
@@ -163,7 +128,7 @@ pub fn chat_save_provider_file(
         ));
     }
     write_text_file_atomically(&spec.path, &request.contents, spec.create_parent)?;
-    read_provider_file(spec)
+    read_provider_file(find_spec()?)
 }
 
 /// The files a provider instance reads: its configuration and user instructions, in the
@@ -182,37 +147,35 @@ fn provider_file_specs(
         None => provider_home(configuration)?,
     };
     let mut specs = match family {
-        "codex" => {
-            let mut specs =
-                standard_pair(&home, "config.toml", ProviderFileFormat::Toml, "AGENTS.md");
-            // Codex reads this file instead of `AGENTS.md` while it has content.
-            let override_path = home.join("AGENTS.override.md");
-            if override_path.exists() {
-                specs.push(ProviderFileSpec {
-                    file_id: notes::CODEX_OVERRIDE_FILE_ID.to_string(),
-                    ..instructions_spec(override_path)
-                });
-            }
-            specs
-        }
+        // Codex skips a blank override file.
+        "codex" => vec![
+            configuration_spec(
+                "configuration",
+                home.join("config.toml"),
+                ProviderFileFormat::Toml,
+            ),
+            instructions_spec(
+                first_file(&home, &["AGENTS.override.md", "AGENTS.md"], has_text)
+                    .unwrap_or_else(|| home.join("AGENTS.md")),
+            ),
+        ],
         "claude" => standard_pair(
             &home,
             "settings.json",
             ProviderFileFormat::Json,
             "CLAUDE.md",
         ),
-        // The CLI reads both instruction files.
+        // The CLI combines both instruction files, so the dialog edits the one in use.
         "google" => vec![
             configuration_spec(
                 "configuration",
                 home.join("antigravity-cli").join("settings.json"),
                 ProviderFileFormat::Json,
             ),
-            ProviderFileSpec {
-                file_id: "gemini_instructions".to_string(),
-                ..instructions_spec(home.join("GEMINI.md"))
-            },
-            instructions_spec(home.join("AGENTS.md")),
+            instructions_spec(
+                first_file(&home, &["GEMINI.md", "AGENTS.md"], has_text)
+                    .unwrap_or_else(|| home.join("GEMINI.md")),
+            ),
         ],
         "grok" => standard_pair(&home, "config.toml", ProviderFileFormat::Toml, "AGENTS.md"),
         // The CLI strips comments from its settings.
@@ -239,12 +202,22 @@ fn provider_file_specs(
             },
             instructions_spec(home.join("AGENTS.md")),
         ],
-        "pi" => standard_pair(
-            &home,
-            "settings.json",
-            ProviderFileFormat::Json,
-            "AGENTS.md",
-        ),
+        // Pi reads only the first of these that exists, even a blank one.
+        "pi" => vec![
+            configuration_spec(
+                "configuration",
+                home.join("settings.json"),
+                ProviderFileFormat::Json,
+            ),
+            instructions_spec(
+                first_file(
+                    &home,
+                    &["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"],
+                    Path::is_file,
+                )
+                .unwrap_or_else(|| home.join("AGENTS.md")),
+            ),
+        ],
         "opencode" => opencode_specs(configuration, &home)?,
         _ => {
             return Err(ChatError::unsupported(
@@ -254,6 +227,20 @@ fn provider_file_specs(
     };
     specs.sort_by(|left, right| left.file_id.cmp(&right.file_id));
     Ok(specs)
+}
+
+/// The first of `names` in `home` whose path is `in_use`.
+fn first_file(home: &Path, names: &[&str], in_use: fn(&Path) -> bool) -> Option<PathBuf> {
+    names
+        .iter()
+        .map(|name| home.join(name))
+        .find(|path| in_use(path))
+}
+
+/// Whether `path` is a file with text. A file that cannot be read counts, so the dialog reports
+/// the problem instead of offering another file.
+fn has_text(path: &Path) -> bool {
+    path.is_file() && read_bounded_utf8(path).map_or(true, |text| !text.trim().is_empty())
 }
 
 fn standard_pair(
@@ -680,7 +667,6 @@ fn provider_file_error() -> ChatError {
 
 #[cfg(test)]
 mod tests {
-    use super::notes::ProviderFileNoteKind;
     use super::*;
     use ganbaru_chat_contracts::models::{ProviderFamilyId, VersionedJson};
     use std::collections::BTreeMap;
@@ -768,24 +754,14 @@ mod tests {
     }
 
     #[test]
-    fn google_files_are_the_settings_and_both_instruction_files() {
-        let specs = provider_file_specs(&configuration("google", Path::new("/unused")), None)
-            .unwrap()
-            .into_iter()
-            .map(|spec| (spec.file_id, spec.path))
-            .collect::<Vec<_>>();
+    fn google_files_are_the_cli_settings_and_one_instruction_file() {
+        let specs =
+            provider_file_specs(&configuration("google", Path::new("/unused")), None).unwrap();
         let home = resolve_absolute_path("~/.gemini", "home").unwrap();
-        assert_eq!(
-            specs,
-            [
-                (
-                    "configuration".to_string(),
-                    home.join("antigravity-cli/settings.json")
-                ),
-                ("gemini_instructions".to_string(), home.join("GEMINI.md")),
-                ("instructions".to_string(), home.join("AGENTS.md")),
-            ]
-        );
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].path, home.join("antigravity-cli/settings.json"));
+        assert_eq!(specs[1].kind, ProviderFileKind::Instructions);
+        assert_eq!(specs[1].path.parent(), Some(home.as_path()));
     }
 
     #[test]
@@ -1005,123 +981,54 @@ mod tests {
         assert!(shown.ends_with("config.toml"));
     }
 
-    fn note_kinds(read: &ProviderFilesRead) -> Vec<ProviderFileNoteKind> {
-        read.notes.iter().map(|note| note.kind).collect()
+    /// Name of the instruction file the dialog shows for `configuration`.
+    fn instructions_name(configuration: &ProviderInstanceConfig) -> String {
+        let mut names = provider_file_specs(configuration, None)
+            .unwrap()
+            .into_iter()
+            .filter(|spec| spec.kind == ProviderFileKind::Instructions)
+            .map(|spec| read_provider_file(spec).unwrap().name)
+            .collect::<Vec<_>>();
+        assert_eq!(names.len(), 1);
+        names.remove(0)
     }
 
     #[test]
-    fn codex_shows_its_override_file_and_notes_it_only_while_it_has_content() {
+    fn codex_shows_its_override_file_only_while_it_has_text() {
         let root = TestDirectory::new("codex-override");
         let codex = configuration("codex", root.path());
-        let read = read_provider_files(&codex, None, root.path()).unwrap();
-        assert!(
-            read.files
-                .iter()
-                .all(|file| file.file_id != "instructions_override")
-        );
-        assert!(read.notes.is_empty());
-
+        fs::write(root.path().join("AGENTS.md"), "Use pnpm.").unwrap();
+        assert_eq!(instructions_name(&codex), "AGENTS.md");
         fs::write(root.path().join("AGENTS.override.md"), "  \n").unwrap();
-        let read = read_provider_files(&codex, None, root.path()).unwrap();
-        assert!(
-            read.files
-                .iter()
-                .any(|file| file.file_id == "instructions_override")
-        );
-        assert!(read.notes.is_empty());
-
-        fs::write(root.path().join("AGENTS.override.md"), "Use pnpm.").unwrap();
-        let read = read_provider_files(&codex, None, root.path()).unwrap();
-        assert_eq!(note_kinds(&read), [ProviderFileNoteKind::CodexOverride]);
-        assert!(read.notes[0].paths[0].ends_with("AGENTS.override.md"));
+        assert_eq!(instructions_name(&codex), "AGENTS.md");
+        fs::write(root.path().join("AGENTS.override.md"), "Use npm.").unwrap();
+        assert_eq!(instructions_name(&codex), "AGENTS.override.md");
     }
 
     #[test]
-    fn grok_notes_name_the_replaced_home_its_rules_and_other_vendor_homes() {
-        let root = TestDirectory::new("grok-notes");
-        let own_home = root.path().join("grok");
-        let private = root.path().join("private");
-        let user_home = root.path().join("user");
-        fs::create_dir_all(private.join("rules")).unwrap();
-        fs::create_dir_all(user_home.join(".claude")).unwrap();
-        fs::create_dir_all(user_home.join(".cursor").join("rules")).unwrap();
-        fs::write(user_home.join(".claude").join("CLAUDE.md"), "rules").unwrap();
-        let grok = configuration("grok", &own_home);
-
-        let read = read_provider_files(&grok, Some(&private), &user_home).unwrap();
-        assert_eq!(
-            note_kinds(&read),
-            [
-                ProviderFileNoteKind::GrokPrivateHome,
-                ProviderFileNoteKind::GrokRules,
-                ProviderFileNoteKind::GrokOtherHomeInstructions,
-            ]
-        );
-        assert_eq!(read.notes[0].paths, [display_path(&own_home)]);
-        assert_eq!(read.notes[2].paths.len(), 2);
-
-        let empty_user_home = root.path().join("empty");
-        let read = read_provider_files(&grok, None, &empty_user_home).unwrap();
-        assert!(read.notes.is_empty());
+    fn pi_shows_the_first_instruction_file_that_exists() {
+        let root = TestDirectory::new("pi-instructions");
+        let pi = configuration("pi", root.path());
+        assert_eq!(instructions_name(&pi), "AGENTS.md");
+        fs::write(root.path().join("CLAUDE.md"), "Use pnpm.").unwrap();
+        assert_eq!(instructions_name(&pi), "CLAUDE.md");
+        fs::write(root.path().join("AGENTS.md"), "Use pnpm.").unwrap();
+        assert_eq!(instructions_name(&pi), "AGENTS.md");
+        fs::write(root.path().join("AGENTS.override.md"), "").unwrap();
+        assert_eq!(instructions_name(&pi), "AGENTS.override.md");
     }
 
     #[test]
-    fn opencode_notes_follow_the_claude_fallback_and_listed_instructions() {
-        let root = TestDirectory::new("opencode-notes");
-        let user_home = root.path().join("user");
-        fs::create_dir_all(user_home.join(".claude")).unwrap();
-        fs::write(user_home.join(".claude").join("CLAUDE.md"), "rules").unwrap();
-        let home = root.path().join("opencode");
-        fs::create_dir_all(&home).unwrap();
-        fs::write(
-            home.join("opencode.json"),
-            r#"{"instructions": ["docs/rules.md"]}"#,
-        )
-        .unwrap();
-        let mut opencode = configuration("opencode", &home);
-        opencode.environment.insert(
-            "XDG_CONFIG_HOME".to_string(),
-            root.path().to_string_lossy().into_owned(),
-        );
-
-        let read = read_provider_files(&opencode, None, &user_home).unwrap();
-        assert_eq!(
-            note_kinds(&read),
-            [
-                ProviderFileNoteKind::OpencodeClaudeFallback,
-                ProviderFileNoteKind::OpencodeInstructions,
-            ]
-        );
-
-        opencode.environment.insert(
-            "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT".to_string(),
-            "true".to_string(),
-        );
-        fs::write(home.join("opencode.json"), r#"{"instructions": []}"#).unwrap();
-        let read = read_provider_files(&opencode, None, &user_home).unwrap();
-        assert!(read.notes.is_empty());
-
-        opencode
-            .environment
-            .remove("OPENCODE_DISABLE_CLAUDE_CODE_PROMPT");
-        fs::write(home.join("AGENTS.md"), "rules").unwrap();
-        let read = read_provider_files(&opencode, None, &user_home).unwrap();
-        assert!(read.notes.is_empty());
-    }
-
-    #[test]
-    fn claude_notes_an_existing_rules_folder() {
-        let root = TestDirectory::new("vendor-notes");
-        let claude = configuration("claude", root.path());
-        assert!(
-            read_provider_files(&claude, None, root.path())
-                .unwrap()
-                .notes
-                .is_empty()
-        );
-        fs::create_dir_all(root.path().join("rules")).unwrap();
-        let read = read_provider_files(&claude, None, root.path()).unwrap();
-        assert_eq!(note_kinds(&read), [ProviderFileNoteKind::ClaudeRules]);
+    fn an_instruction_file_in_use_wins_over_a_blank_one() {
+        let root = TestDirectory::new("instructions-in-use");
+        let names = ["GEMINI.md", "AGENTS.md"];
+        let shown = || first_file(root.path(), &names, has_text);
+        assert_eq!(shown(), None);
+        fs::write(root.path().join("GEMINI.md"), "\n").unwrap();
+        fs::write(root.path().join("AGENTS.md"), "Use pnpm.").unwrap();
+        assert_eq!(shown(), Some(root.path().join("AGENTS.md")));
+        fs::write(root.path().join("GEMINI.md"), "Use pnpm.").unwrap();
+        assert_eq!(shown(), Some(root.path().join("GEMINI.md")));
     }
 
     #[test]

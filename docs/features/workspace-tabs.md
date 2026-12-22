@@ -64,7 +64,7 @@ On desktop, a group works like a browser tab group:
 - Click the label to collapse or expand the group. A collapsed group shows only its label, and tab shortcuts skip its tabs. The active tab always shows, so a group expands when one of its tabs opens.
 - Drag the label to move the whole group along the bar. It never lands inside another group or among the pinned tabs. Dropped on another window's tab strip, it moves there whole. Dropped off the bar or outside every window, it opens in a new window, unless it holds every tab of its window.
 - Right-click the label to open the group menu. The menu renames the group and offers every color of the event palette. It also adds a new tab to the group, moves the group to a new window, closes it, or ungroups its tabs.
-- Drag a tab to any position in a group to add it, including the end. Drag it past the group to take it out. A tab passes a collapsed group without joining it. The only tab of a group takes the group along.
+- Drag a tab to any position in a group to add it, including the end. Drag it past the group to take it out. A tab passes a collapsed group without joining it. The only tab of a group moves the whole group, with its label and line, along the bar.
 
 ## Split view
 

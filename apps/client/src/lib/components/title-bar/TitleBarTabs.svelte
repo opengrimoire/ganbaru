@@ -193,9 +193,17 @@
   let visitingPlace = $state.raw<WorkspaceTabsPlace | null>(null);
   /** That group while it holds a slot in this strip. */
   const drawnVisitor = $derived(visiting !== null && visitingPlace !== null ? visiting.drag : null);
+  /** The group with no tabs but the dragged one and its split partner, which moves along the strip whole. */
+  const heldGroupId = $derived.by((): string | null => {
+    const groupId = tabs.tabs.find((tab) => tab.id === heldId)?.groupId ?? null;
+    if (heldId === null || groupId === null) return null;
+    const block = draggedBlock(heldId);
+    return tabs.groupTabIds(groupId).every((id) => block.includes(id)) ? groupId : null;
+  });
   /** The group that follows the pointer along the strip. */
   const movingGroupId = $derived.by((): string | null => {
     if (groupDrag) return groupLifted(groupDrag) ? null : groupDrag.groupId;
+    if (heldGroupId !== null) return draggedTabLifted ? null : heldGroupId;
     return visiting?.phase === "dragged" ? drawnVisitor?.group.id ?? null : null;
   });
   /** The dragged tab has been pulled off the title bar and floats under the pointer, leaving the window when dropped. */
@@ -420,6 +428,13 @@
       || (tab.groupId !== null && tab.groupId === liftedGroupId);
   }
 
+  /** Whether the strip leaves out a group's label and line: when the group is off the bar, or every tab in it is. */
+  function isGroupLifted(groupId: string): boolean {
+    if (groupId === liftedGroupId) return true;
+    const members = tabs.tabs.filter((tab) => tab.groupId === groupId);
+    return members.length > 0 && members.every(isLifted);
+  }
+
   /** Keys of a group's label and shown tabs. */
   function groupItemKeys(groupId: string): string[] {
     return shownItems.flatMap((item) =>
@@ -434,7 +449,7 @@
    */
   function measureGroupLines(): void {
     groupLines = shownGroups.flatMap((group) => {
-      if (group.id === liftedGroupId) return [];
+      if (isGroupLifted(group.id)) return [];
       let left = Number.POSITIVE_INFINITY;
       let right = 0;
       for (const item of shownItems) {
@@ -442,7 +457,8 @@
         const element = itemElements[item.key];
         if (!member || !element || element.offsetParent === null) continue;
         if (item.kind === "tab" && isLifted(item.tab)) continue;
-        const drawn = item.key === heldId ? movingOffset : item.key === incomingTab?.id ? incomingOffset : 0;
+        const held = item.key === heldId && group.id !== movingGroupId;
+        const drawn = held ? movingOffset : item.key === incomingTab?.id ? incomingOffset : 0;
         left = Math.min(left, element.offsetLeft);
         right = Math.max(right, element.offsetLeft + element.offsetWidth + drawn);
       }
@@ -815,20 +831,33 @@
 
   /**
    * Keep the dragged tab under the pointer along the strip. The labels and tabs it passes trade places with it as
-   * soon as it covers half of them, and it is then drawn shifted from its new slot so it never jumps.
+   * soon as it covers half of them, and it is then drawn shifted from its new slot so it never jumps. The only tab of a
+   * group moves with the group's label, which stays within the strip too.
    */
   function slideAlongStrip(current: HeldTabDrag, clientX: number): void {
-    const left = tabStripVisualLeft(stripX(clientX), current.grabX, current.width, trackRight());
     const tab = tabs.tabs.find((candidate) => candidate.id === current.id);
     if (tab) {
       const carried = carriedGroup(tab);
       const { pinned, groupId } = tab;
       const place = placeAt(clientX, { ...current, pinned, groupId, carriedGroupId: carried?.id ?? null });
-      if (place && tabs.wouldMove([tab.id], place)) slideLayout(() => tabs.place([tab.id], place, carried), [tab.id]);
+      if (place && tabs.wouldMove([tab.id], place)) {
+        slideLayout(() => tabs.place([tab.id], place, carried), heldItemKeys(tab.id));
+      }
     }
+    const keys = heldItemKeys(current.id);
     const element = itemElements[current.id];
-    movingOffset = element ? left - element.offsetLeft : 0;
-    pushAddButton(left + current.width);
+    const first = itemElements[keys[0]];
+    const last = itemElements[keys[keys.length - 1]];
+    if (!element || !first || !last) return;
+    const width = last.offsetLeft + last.offsetWidth - first.offsetLeft;
+    const left = tabStripVisualLeft(stripX(clientX), element.offsetLeft - first.offsetLeft + current.grabX, width, trackRight());
+    movingOffset = left - first.offsetLeft;
+    pushAddButton(left + width);
+  }
+
+  /** Keys of what moves with the held tab `id`: its whole group when nothing else is in it, or only the tab. */
+  function heldItemKeys(id: string): string[] {
+    return heldGroupId === null ? [id] : groupItemKeys(heldGroupId);
   }
 
   /**
@@ -842,7 +871,7 @@
       if (draggedTabLifted === wasLifted) return;
       if (wasLifted) tabs.activate(id);
       else tabs.showNeighborOf(id);
-    }, [id]);
+    }, heldGroupId === null ? [id] : [id, tabStripLabelKey(heldGroupId)]);
   }
 
   /** Slide the dragged tab along the bar under the pointer, and lift it off once pulled away from the bar. */
@@ -1229,6 +1258,8 @@
     const screen = tearOffWindowPosition(event.screenX, event.screenY);
     const lifted = offBar;
     const origin = nativeDrag?.origin ?? null;
+    const settling = heldGroupId === null ? held.id : tabStripLabelKey(heldGroupId);
+    const keys = heldItemKeys(held.id);
     tabs.finishDrag(held.id, { accepted: true, screen });
     if (lifted) {
       departures.hold(held.id, tabs.detach(held.id, screen), origin);
@@ -1237,9 +1268,9 @@
     }
     // The line of the tab's group eases to the slot along with the tab.
     slideLayout(() => {
-      settle(held.id);
+      settle(settling);
       endDrag();
-    }, [held.id]);
+    }, keys);
   }
 
   /** Ease a tab, or the group with the label `key`, dropped on the bar from where it was drawn into its slot. */
@@ -1558,7 +1589,7 @@
             "titlebar-group-label relative z-1 flex overflow-clip rounded-md text-sm font-medium",
             group.title && "max-w-40",
             moving && "titlebar-tab-moving",
-            group.id === liftedGroupId && "titlebar-tab-lifted",
+            isGroupLifted(group.id) && "titlebar-tab-lifted",
             settlingKey === item.key && "titlebar-settling",
           )}
           style:--group-color={getEventColor(group.color, theme.current).bg}

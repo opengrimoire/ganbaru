@@ -103,6 +103,15 @@ function drag(type: string, types: string[], point: MouseEventInit = {}): MouseE
   return event;
 }
 
+/** jsdom has no layout, so every label and tab is 100 px wide with no gap. */
+function stubLayout(): void {
+  const slotOf = (element: HTMLElement) => [...document.querySelectorAll("[data-strip-key]")].indexOf(element) * 100;
+  vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
+  vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) { return slotOf(this); });
+  cleanups.push(() => vi.restoreAllMocks());
+}
+
 const OFF_BAR = { clientX: 300, clientY: 400, screenX: 500, screenY: 600 };
 
 beforeEach(() => {
@@ -118,12 +127,7 @@ afterEach(() => {
 
 describe("title bar tab groups", () => {
   it("ends the group's line at its last tab while that tab is dragged, and at its slot once dropped", () => {
-    // jsdom has no layout, so every label and tab is 100 px wide with no gap.
-    const slotOf = (element: HTMLElement) => [...document.querySelectorAll("[data-strip-key]")].indexOf(element) * 100;
-    vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
-    vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) { return slotOf(this); });
-    cleanups.push(() => vi.restoreAllMocks());
+    stubLayout();
     const { target, ids } = mountStrip();
     const last = target.querySelector<HTMLElement>(`[data-strip-key="${ids[2]}"]`);
     const line = () => target.querySelector<HTMLElement>("[data-group-line]")?.style.width;
@@ -138,6 +142,30 @@ describe("title bar tab groups", () => {
     last?.dispatchEvent(drag("drop", types, { clientX: 320 }));
     flushSync();
     expect(line()).toContain("300px");
+  });
+
+  it("moves a group's label and line with its only tab, and keeps the label within the strip", () => {
+    stubLayout();
+    const { target, ids, groupId } = mountStrip();
+    tabs.place([ids[1]], { anchorIds: [ids[0]], placement: "after", pinned: false, groupId: null });
+    flushSync();
+    const tab = target.querySelector<HTMLElement>(`[data-strip-key="${ids[2]}"]`);
+    const parts = () => [".titlebar-group-label", `[data-strip-key="${ids[2]}"]`, "[data-group-line]"]
+      .map((selector) => target.querySelector<HTMLElement>(selector)?.style.translate);
+    const types: string[] = [];
+
+    tab?.dispatchEvent(drag("dragstart", types, { clientX: 50 }));
+    flushSync();
+    tab?.dispatchEvent(drag("dragover", types, { clientX: 320 }));
+    flushSync();
+    expect(new Set(parts())).toEqual(new Set(["-30px 0"]));
+    expect(target.querySelector<HTMLElement>("[data-group-line]")?.style.width).toContain("200px");
+
+    tab?.dispatchEvent(drag("dragover", types, { clientX: 20 }));
+    flushSync();
+    expect(tabs.tabs.map((shown) => shown.id)).toEqual([ids[2], ids[0], ids[1]]);
+    expect(tabs.tabs[0].groupId).toBe(groupId);
+    expect(new Set(parts())).toEqual(new Set(["0px 0"]));
   });
 
   it("moves the group to a new window from its editor", async () => {

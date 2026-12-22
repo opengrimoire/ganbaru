@@ -66,7 +66,6 @@
       access={settings.access}
       effective={settings.effective}
       instructions={settings.instructions}
-      scope="project"
       idPrefix={`project-${settings.projectId}`}
       onSave={save}
     />

@@ -8,7 +8,7 @@ import {
 import type { MemberStatus } from "$lib/api/collaboration";
 
 /**
- * What a grant editor shows for one channel or scope: why nothing can be granted there, or each of this person's
+ * What a grant editor shows for one channel or scope: each of this person's
  * agents with who may ask it for work, and who else a grant could name.
  */
 
@@ -20,9 +20,6 @@ export interface LocalAgentChoice {
   /** Whether the provider account on this device works only for this person. */
   ownerOnly: boolean;
 }
-
-/** Why the editor offers no grants. */
-export type AgentGrantsBlock = "personal" | "pending" | "notMember";
 
 /** One live grant as the editor lists it. */
 export interface AgentGrantEntry {
@@ -62,9 +59,11 @@ export interface AgentGrantsAgent {
 }
 
 /** The editor's whole view. */
-export type AgentGrantsView =
-  | { kind: "blocked"; block: AgentGrantsBlock }
-  | { kind: "agents"; spaceId: string; spaceTitle: string | null; agents: AgentGrantsAgent[]; capReached: boolean };
+export interface AgentGrantsView {
+  spaceId: string;
+  agents: AgentGrantsAgent[];
+  capReached: boolean;
+}
 
 function byName(left: { name: string | null }, right: { name: string | null }): number {
   return (left.name ?? "").localeCompare(right.name ?? "");
@@ -115,12 +114,10 @@ function candidatesFor(grants: readonly AgentGrantEntry[], members: readonly Age
  *
  * @param access The agent access read of the channel or scope.
  * @param localAgents This device's agents that can be published, which name the published ones too.
+ * @returns The view, or `null` where this person cannot grant anything.
  */
-export function buildAgentGrantsView(access: AgentAccess, localAgents: readonly LocalAgentChoice[]): AgentGrantsView {
-  if (access.home !== "shared" || access.spaceId === null) {
-    return { kind: "blocked", block: access.home === "personal" ? "personal" : "pending" };
-  }
-  if (!access.canManage) return { kind: "blocked", block: "notMember" };
+export function buildAgentGrantsView(access: AgentAccess, localAgents: readonly LocalAgentChoice[]): AgentGrantsView | null {
+  if (access.home !== "shared" || access.spaceId === null || !access.canManage) return null;
   const members = new Map(access.members.map((member) => [member.personId, member]));
   const local = new Map(localAgents.map((agent) => [agent.agentId, agent]));
   const published = access.published.map((agent): AgentGrantsAgent => {
@@ -155,5 +152,5 @@ export function buildAgentGrantsView(access: AgentAccess, localAgents: readonly 
         candidates: agent.ownerOnly ? [] : candidatesFor([], access.members),
       }))
       .sort(byName);
-  return { kind: "agents", spaceId: access.spaceId, spaceTitle: access.spaceTitle, agents: [...published, ...unpublished], capReached };
+  return { spaceId: access.spaceId, agents: [...published, ...unpublished], capReached };
 }

@@ -98,6 +98,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - It never dims, badges, or explains. [Contacts and invitations](../features/collaboration/README.md) records why.
 - Do not use `disabled` or muted colors for this purpose, so unavailable controls stay distinct from controls disabled by state.
 - `menu-item`, `field`, and `Select` (through its `unavailable` prop) keep their normal colors and hover for such controls.
+- An implemented action that cannot run here, such as inviting people from a phone, uses `ui/UnavailableAction` instead. It dims, stays focusable, and gives its reason in a tooltip, or on a tap on a phone. An action never does nothing without a reason.
 
 ## Notices
 

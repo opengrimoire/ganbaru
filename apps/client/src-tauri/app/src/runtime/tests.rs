@@ -25,6 +25,15 @@ fn no_runtime_registers_removed_path_authority_commands() {
 #[test]
 fn mobile_runtime_registers_portable_core_commands() {
     for command in [
+        "chat::organization::access::chat_read_app_agent_settings",
+        "chat::organization::access::chat_update_app_agent_settings",
+        "chat::organization::access::chat_read_project_agent_settings",
+        "chat::organization::access::chat_update_project_agent_settings",
+        "chat::organization::access::chat_read_channel_agent_settings",
+        "chat::organization::access::chat_update_channel_agent_settings",
+        "chat::organization::access::chat_add_channel_agent",
+        "chat::organization::access::chat_remove_channel_agent",
+        "chat::organization::access::chat_preview_channel_membership_removal",
         "vault::vault_use_default",
         "vault::vault_pick_open",
         "vault::vault_lock::vault_lock_status",

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import Users from "@lucide/svelte/icons/users";
   import X from "@lucide/svelte/icons/x";
   import {
@@ -25,39 +25,34 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
+  import UnavailableAction from "$lib/components/ui/UnavailableAction.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import SharePersonAvatar from "./SharePersonAvatar.svelte";
   import { keyHue } from "./person-color";
 
   /**
    * Who may ask this person's agents for work in the shared space a Chat channel or shared item belongs to, and how far
    * each grant reaches. A grant names one person or everyone with access, at Talk, Read, or Ask and never Own; the first
-   * grant to an agent publishes it into the space. Every read and change shows its error with a retry in place. A
-   * channel or item in the personal space draws nothing, since nobody else could be granted there.
+   * grant to an agent publishes it into the space. Every read and change shows its error with a retry in place. A place
+   * where nothing can be granted, such as a personal channel, draws nothing.
    */
   let {
     place,
-    headingClass,
     quietWhileLoading = false,
-    onBeforeOpenSettings,
     agentId = null,
+    channelAgentIds = null,
+    agentAvatar,
   }: {
     place: AgentAccessPlace;
-    headingClass: string;
-    /**
-     * Shows only this local agent's grants, without the heading and the space description, for a host that lists the
-     * agent itself, such as a project's Agents section.
-     */
+    /** Shows only this local agent's grants, for a host that lists the agent itself, such as a project's Agents section. */
     agentId?: string | null;
     /** Draws nothing until the first read settles, for a host where most places turn out personal. */
     quietWhileLoading?: boolean;
-    /** Lets a floating host close itself before Settings opens over it. */
-    onBeforeOpenSettings?: () => void;
+    /** Lists only these agents and the ones someone may already ask, for a channel that holds some of them. */
+    channelAgentIds?: ReadonlySet<string> | null;
+    /** Draws the avatar before an agent's name, 26 pixels wide. */
+    agentAvatar?: Snippet<[string]>;
   } = $props();
-
-  const uid = $props.id();
-  const headingId = `agent-grants-${uid}`;
 
   type LoadState =
     | { phase: "loading" }
@@ -71,11 +66,10 @@
     | { phase: "failed"; at: string; message: string; run: () => Promise<void> };
 
   const { t } = getLocalization();
-  const launcher = getSettingsLauncher();
   let load = $state.raw<LoadState>({ phase: "loading" });
   let mutation = $state.raw<Mutation>({ phase: "idle" });
   let request = 0;
-  /** This device's agents, read once per mount and again after Settings closes; a collaboration change does not alter them. */
+  /** This device's agents, read once per mount; a collaboration change does not alter them. */
   let localAgents: LocalAgentChoice[] | null = null;
   /** Whether a read of the shown place has settled once, so a retry shows its progress even where the first read stays quiet. */
   let settled = $state(false);
@@ -83,10 +77,17 @@
   const view = $derived.by(() => {
     if (load.phase !== "loaded") return null;
     const built = buildAgentGrantsView(load.access, load.local);
-    if (agentId === null || built.kind !== "agents") return built;
-    return { ...built, agents: built.agents.filter((agent) => agent.agentId === agentId) };
+    if (built === null) return null;
+    return { ...built, agents: built.agents.filter((agent) => {
+      if (agentId !== null) return agent.agentId === agentId;
+      return channelAgentIds === null || channelAgentIds.has(agent.agentId) || agent.grants.length > 0;
+    }) };
   });
-  const ceilingOptions = $derived(AGENT_GRANT_CEILINGS.map((ceiling) => ({ value: ceiling, label: t(`chat.agentAccess.levels.${ceiling}`) })));
+  const ceilingOptions = $derived(AGENT_GRANT_CEILINGS.map((ceiling) => ({
+    value: ceiling,
+    label: t(`chat.agentAccess.levels.${ceiling}`),
+    description: t(`chat.agentAccess.descriptions.${ceiling}`),
+  })));
 
   function samePlace(left: AgentAccessPlace, right: AgentAccessPlace): boolean {
     if (left.kind === "channel") return right.kind === "channel" && left.channelId === right.channelId;
@@ -195,38 +196,13 @@
     return AGENT_GRANT_CEILINGS.find((ceiling) => ceiling === value) ?? null;
   }
 
-  function openAgentSettings(): void {
-    onBeforeOpenSettings?.();
-    launcher.open("agents");
+  function granteeName(grantee: Pick<AgentGrantCandidate, "everyone" | "name">): string {
+    if (grantee.everyone) return t("collaboration.agentGrants.everyone");
+    return grantee.name ?? t("collaboration.share.unknownPerson");
   }
 
-  /** Opens the providers of this device, and reads their accounts again once Settings closes. */
-  function openProviderSettings(): void {
-    onBeforeOpenSettings?.();
-    launcher.open("agents", {
-      onClosed: () => {
-        if (disposed) return;
-        localAgents = null;
-        void read(place);
-      },
-    });
-  }
-
-  function entryName(entry: AgentGrantEntry): string {
-    if (entry.everyone) return t("collaboration.agentGrants.everyone");
-    return entry.name ?? t("collaboration.share.unknownPerson");
-  }
-
-  function candidateName(candidate: AgentGrantCandidate): string {
-    if (candidate.everyone) return t("collaboration.agentGrants.everyone");
-    return candidate.name ?? t("collaboration.share.unknownPerson");
-  }
-
-  function entryStanding(agent: AgentGrantsAgent, entry: AgentGrantEntry): string | null {
-    if (entry.status === null || entry.status === "active") {
-      return agent.ownerOnly ? t("collaboration.agentGrants.paused") : null;
-    }
-    return t(`collaboration.agentGrants.standing.${entry.status}`);
+  function entryStanding(entry: AgentGrantEntry): string | null {
+    return entry.status === null || entry.status === "active" ? null : t(`collaboration.agentGrants.standing.${entry.status}`);
   }
 
   let shownPlace: AgentAccessPlace | null = null;
@@ -266,128 +242,112 @@
   {/if}
 {/snippet}
 
-{#if !(view !== null && view.kind === "blocked" && view.block === "personal") && !(quietWhileLoading && !settled)}
-<section class="grid gap-2" aria-labelledby={headingId} aria-busy={load.phase === "loading" || mutation.phase === "running"}>
-  <h3 id={headingId} class={agentId === null ? headingClass : "sr-only"}>{t("collaboration.agentGrants.heading")}</h3>
-  {#if load.phase === "loaded" && load.rereadFailed}
-    <Notice class="text-panel-detail" message={t("collaboration.agentGrants.rereadFailed")} onRetry={() => read(place)} retryLabel={t("collaboration.share.retry")} copy={false} />
+{#snippet agentControl(spaceId: string, agent: AgentGrantsAgent)}
+  {#if mutation.phase === "running" && mutation.at === `${agent.agentId}:add`}<Loading layout="inline" delay={0} />{/if}
+  {#if agent.ownerOnly}
+    <UnavailableAction class="row-text-action" reason={t("collaboration.agentGrants.ownerOnly")}>{agent.grants.length > 0 ? t("collaboration.agentGrants.paused") : t("collaboration.agentGrants.onlyYou")}</UnavailableAction>
+  {:else if agent.candidates.length > 0}
+    <Select
+      inline
+      appearance="quiet"
+      class="w-auto shrink-0"
+      popoverAlign="end"
+      value=""
+      triggerLabel={agent.grants.length > 0 ? t("collaboration.agentGrants.allow") : t("collaboration.agentGrants.onlyYou")}
+      options={agent.candidates.map((candidate) => ({ value: candidate.grantee, label: granteeName(candidate) }))}
+      ariaLabel={t("collaboration.agentGrants.allowLabel", agent.name)}
+      showActiveCheck={false}
+      disabled={mutation.phase === "running"}
+      onChange={(value) => { const candidate = agent.candidates.find((entry) => entry.grantee === value); if (candidate) grant(spaceId, agent, candidate); }}
+    />
   {/if}
-  {#if load.phase === "loading"}
-    <Loading layout="rows" rows={2} label={t("collaboration.agentGrants.loading")} />
-  {:else if load.phase === "failed"}
-    <Notice class="text-panel-detail" message={load.message} onRetry={retryLoad} retryLabel={t("collaboration.share.retry")} copy={false} />
-  {:else if view !== null && view.kind === "blocked" && view.block !== "personal"}
-    <p class="grants-detail">{t(`collaboration.agentGrants.block.${view.block}`)}</p>
-  {:else if view !== null && view.kind === "agents"}
-    {@const spaceId = view.spaceId}
-    {#if agentId === null}
-    <p class="grants-detail">{view.spaceTitle === null ? t("collaboration.agentGrants.descriptionUnnamed") : t("collaboration.agentGrants.description", view.spaceTitle)}</p>
+{/snippet}
+
+{#snippet grantRow(spaceId: string, agent: AgentGrantsAgent, entry: AgentGrantEntry)}
+  {@const at = `${agent.agentId}:${entry.key}`}
+  {@const name = granteeName(entry)}
+  {@const standing = entryStanding(entry)}
+  <li>
+    <div class="grants-row" data-agent-grant>
+      {#if entry.everyone}
+        <span class="grant-everyone" aria-hidden="true"><Users size={13} /></span>
+      {:else}
+        <SharePersonAvatar personKey={entry.requestGrantee} {name} hue={entry.hue} size={22} />
+      {/if}
+      <span class="grants-name" dir="auto">{name}</span>
+      {#if standing !== null}<span class="grants-detail">{standing}</span>{/if}
+      <div class="grants-trailing">
+        {#if mutation.phase === "running" && mutation.at === at}<Loading layout="inline" delay={0} />{/if}
+        {#if entry.editable}
+          <Select
+            inline
+            appearance="quiet"
+            class="w-auto shrink-0"
+            popoverAlign="end"
+            value={entry.ceiling}
+            options={ceilingOptions}
+            ariaLabel={t("collaboration.agentGrants.ceilingLabel", name, agent.name)}
+            disabled={agent.ownerOnly || mutation.phase === "running"}
+            onChange={(value) => { const ceiling = readCeiling(value); if (ceiling !== null) setCeiling(spaceId, agent, entry, ceiling); }}
+          />
+        {/if}
+        <button
+          type="button"
+          class="grant-revoke"
+          aria-label={t("collaboration.agentGrants.revoke", name, agent.name)}
+          disabled={mutation.phase === "running"}
+          onclick={() => revoke(spaceId, agent, entry)}
+        ><X size={14} /></button>
+      </div>
+    </div>
+    {@render failureAt(at)}
+  </li>
+{/snippet}
+
+{#if load.phase === "loading" && !(quietWhileLoading && !settled)}
+  <section aria-label={t("collaboration.agentGrants.heading")} aria-busy="true">
+    <Loading layout="rows" rows={1} label={t("collaboration.agentGrants.loading")} />
+  </section>
+{:else if load.phase === "failed"}
+  <Notice class="text-panel-detail" message={load.message} onRetry={retryLoad} retryLabel={t("collaboration.share.retry")} copy={false} />
+{:else if view !== null && view.agents.length > 0}
+  <section class="grid gap-1" aria-label={t("collaboration.agentGrants.heading")} aria-busy={mutation.phase === "running"}>
+    {#if agentId === null}<h3 class="grants-heading">{t("collaboration.agentGrants.heading")}</h3>{/if}
+    {#if load.phase === "loaded" && load.rereadFailed}
+      <Notice class="text-panel-detail" message={t("collaboration.agentGrants.rereadFailed")} onRetry={() => read(place)} retryLabel={t("collaboration.share.retry")} copy={false} />
     {/if}
-    {#if view.agents.length === 0 && agentId === null}
-      <p class="grants-detail">
-        <span>{t("collaboration.agentGrants.noAgents")}</span>
-        <button type="button" class="grants-link" onclick={openAgentSettings}>{t("collaboration.agentGrants.openSettings")}</button>
-      </p>
-    {/if}
-    <ul class="grid gap-3">
+    <ul class="grid gap-1">
       {#each view.agents as agent (agent.agentId)}
-        {@const addAt = `${agent.agentId}:add`}
-        <li class="grid gap-1">
-          {#if agentId === null}
-          <div class="flex min-w-0 items-baseline gap-2">
-            <span class="grants-name" dir="auto">{agent.name}</span>
-            <span class="grants-detail shrink-0">{agent.providerLabel}</span>
+        <li>
+          <div class="grants-row">
+            {#if agentId === null}
+              {@render agentAvatar?.(agent.agentId)}
+              <span class="grants-name" dir="auto">{agent.name}</span>
+            {:else}
+              <span class="grants-heading">{t("collaboration.agentGrants.heading")}</span>
+            {/if}
+            <div class="grants-trailing">{@render agentControl(view.spaceId, agent)}</div>
           </div>
-          {/if}
-          {#if agent.ownerOnly}
-            <p class="grants-detail">
-              <span>{t("collaboration.agentGrants.ownerOnly")}</span>
-              <button type="button" class="grants-link" onclick={openProviderSettings}>{t("collaboration.agentGrants.openProviderSettings")}</button>
-            </p>
-          {:else if agent.grants.length === 0}
-            <p class="grants-detail">{t("collaboration.agentGrants.notOffered")}</p>
-          {/if}
+          {@render failureAt(`${agent.agentId}:add`)}
           {#if agent.grants.length > 0}
-            <ul class="grid">
-              {#each agent.grants as entry (entry.key)}
-                {@const at = `${agent.agentId}:${entry.key}`}
-                {@const name = entryName(entry)}
-                {@const standing = entryStanding(agent, entry)}
-                <li class="grid gap-1">
-                  <div class="grant-row">
-                    {#if entry.everyone}
-                      <span class="grant-everyone" aria-hidden="true"><Users size={14} /></span>
-                    {:else}
-                      <SharePersonAvatar personKey={entry.requestGrantee} {name} hue={entry.hue} size={22} />
-                    {/if}
-                    <div class="grant-person">
-                      <span class="grants-person" dir="auto">{name}</span>
-                      {#if standing !== null}<span class="grants-detail">{standing}</span>{/if}
-                    </div>
-                    <div class="grant-controls">
-                    {#if mutation.phase === "running" && mutation.at === at}<Loading layout="inline" delay={0} />{/if}
-                    <Select
-                      inline
-                      appearance="quiet"
-                      class="w-auto shrink-0"
-                      value={entry.ceiling}
-                      options={ceilingOptions}
-                      ariaLabel={t("collaboration.agentGrants.ceilingLabel", name, agent.name)}
-                      disabled={!entry.editable || agent.ownerOnly || mutation.phase === "running"}
-                      onChange={(value) => { const ceiling = readCeiling(value); if (ceiling !== null) setCeiling(spaceId, agent, entry, ceiling); }}
-                    />
-                    <button
-                      type="button"
-                      class="grant-revoke"
-                      aria-label={t("collaboration.agentGrants.revoke", name, agent.name)}
-                      title={t("collaboration.agentGrants.revoke", name, agent.name)}
-                      disabled={mutation.phase === "running"}
-                      onclick={() => revoke(spaceId, agent, entry)}
-                    ><X size={14} /></button>
-                    </div>
-                  </div>
-                  <p class="grants-detail">{t(`chat.agentAccess.descriptions.${entry.ceiling}`)}</p>
-                  {@render failureAt(at)}
-                </li>
-              {/each}
+            <ul class={[agentId === null && "grants-nested"]}>
+              {#each agent.grants as entry (entry.key)}{@render grantRow(view.spaceId, agent, entry)}{/each}
             </ul>
           {/if}
-          {#if agent.candidates.length > 0}
-            <div class="flex min-w-0 items-center gap-2">
-              <Select
-                inline
-                class="min-w-0 flex-1"
-                value=""
-                triggerLabel={t("collaboration.agentGrants.allow")}
-                options={agent.candidates.map((candidate) => ({ value: candidate.grantee, label: candidateName(candidate) }))}
-                ariaLabel={t("collaboration.agentGrants.allowLabel", agent.name)}
-                showActiveCheck={false}
-                disabled={mutation.phase === "running"}
-                onChange={(value) => { const candidate = agent.candidates.find((entry) => entry.grantee === value); if (candidate) grant(spaceId, agent, candidate); }}
-              />
-              {#if mutation.phase === "running" && mutation.at === addAt}<Loading layout="inline" delay={0} />{/if}
-            </div>
-          {/if}
-          {@render failureAt(addAt)}
         </li>
       {/each}
     </ul>
-    {#if view.capReached && agentId === null}
-      <p class="grants-detail">{t("collaboration.agentGrants.capReached")}</p>
-    {/if}
-  {/if}
-</section>
+    {#if view.capReached && agentId === null}<p class="grants-detail">{t("collaboration.agentGrants.capReached")}</p>{/if}
+  </section>
 {/if}
 
 <style>
-  .grants-detail { margin: 0; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); line-height: 1.4; overflow-wrap: anywhere; }
-  .grants-link { margin-inline-start: 0.25rem; color: var(--foreground); font-weight: 500; text-underline-offset: 2px; }
-  .grants-link:hover { text-decoration: underline; }
-  .grants-name { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-  .grants-person { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .grant-row { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; padding-block: 0.2rem; }
-  .grant-person { display: grid; min-width: 0; flex: 1 1 7rem; }
-  .grant-controls { display: flex; flex: 0 0 auto; align-items: center; gap: 0.25rem; margin-inline-start: auto; }
+  .grants-heading { margin: 0; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); font-weight: 500; line-height: 1.4; }
+  .grants-row { display: flex; min-width: 0; min-height: 2.25rem; align-items: center; gap: 0.6rem; }
+  .grants-nested { padding-inline-start: calc(26px + 0.6rem); }
+  .grants-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grants-detail { margin: 0; flex: 0 1 auto; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); line-height: 1.4; }
+  .grants-trailing { display: flex; flex: 0 0 auto; align-items: center; gap: 0.125rem; margin-inline-start: auto; }
   .grant-everyone { display: grid; width: 22px; height: 22px; flex: 0 0 auto; place-items: center; border-radius: 9999px; background: var(--muted); color: var(--muted-foreground); }
   .grant-revoke { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--floating-item-radius); color: var(--muted-foreground); }
   .grant-revoke:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }

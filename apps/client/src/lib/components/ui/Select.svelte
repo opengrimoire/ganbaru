@@ -26,6 +26,8 @@
     summary?: string;
     /** Explains the option in a tooltip on a small help icon after its label, for a choice whose name alone is not enough. */
     help?: string;
+    /** Says what choosing the option does, on its own wrapping line under the label in the menu. */
+    description?: string;
     /** Keep unavailable choices visible without allowing selection. */
     disabled?: boolean;
     /** Optional inline style applied to the option label (e.g. for font previews). */
@@ -411,7 +413,9 @@
                 "min-w-0 flex-1",
                 alignOptionSummaryEnd
                   ? "grid grid-cols-[minmax(max-content,1fr)_max-content] items-center gap-4"
-                  : "flex items-center gap-1.5",
+                  : option.description
+                    ? "grid gap-0.5 py-0.5"
+                    : "flex items-center gap-1.5",
               )}
             >
               <span class="flex min-w-0 items-center gap-1.5">
@@ -427,6 +431,7 @@
               {:else if option.summary}
                 <span class="max-w-72 truncate justify-self-end text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
               {/if}
+              {#if option.description}<span class="max-w-72 text-panel-detail wrap-anywhere text-muted-foreground">{option.description}</span>{/if}
             </span>
             {#if showActiveCheck && isActive && !(option.summary && alignOptionSummaryEnd)}
               <Check size={12} strokeWidth={2.5} class="shrink-0" />

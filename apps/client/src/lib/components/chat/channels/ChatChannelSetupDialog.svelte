@@ -23,11 +23,13 @@
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
   import Select from "$lib/components/ui/Select.svelte";
+  import UnavailableAction from "$lib/components/ui/UnavailableAction.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat } from "$lib/stores/chat.svelte";
+  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
@@ -82,6 +84,7 @@
   const projectPeople = getProjectPeople();
   const projectRoster = getProjectRoster();
   const settingsLauncher = getSettingsLauncher();
+  const mobileBackStack = getMobileBackStack();
   const localization = getLocalization();
   const { t } = localization;
   const openedChannel = untrack(() => channel);
@@ -340,18 +343,25 @@
     }
     if (event.key !== "Escape" || dialog?.querySelector("[data-app-floating-surface]")) return;
     event.preventDefault();
+    goBack();
+  }
+
+  /** Leaves the agent settings for the rest of the dialog, else closes it. */
+  function goBack(): void {
     if (agentSettingsOpen) agentSettingsOpen = false;
     else dismiss();
   }
 
   onMount(() => {
     const deactivateKeyboard = activateModalKeyboardLayer(handleKeydown);
+    const deactivateBack = mobileBackStack.activate({ handle: goBack });
     let deactivateFocus = (): void => undefined;
     void tick().then(() => {
       if (dialog) deactivateFocus = activateModalFocus(dialog, nameInput?.disabled ? null : nameInput);
     });
     return () => {
       deactivateKeyboard();
+      deactivateBack();
       deactivateFocus();
     };
   });
@@ -399,7 +409,7 @@
     onclick={(event) => event.stopPropagation()}
   >
   <form class="contents" onsubmit={(event) => { event.preventDefault(); if (!membersOnly && !agentSettingsOpen) void save(); }}>
-    <header class="flex items-center justify-between gap-3 px-5 pt-4 pb-1">
+    <header class={cn("flex items-center justify-between gap-3 px-5 pt-4", !membersOnly && "pb-1")}>
       <div class="flex min-w-0 items-center gap-1">
         {#if agentSettingsOpen}<button type="button" class="dialog-icon-button -ml-1.5" aria-label={t("common.back")} onclick={() => { agentSettingsOpen = false; }}><ArrowLeft size={16} /></button>{/if}
         <h2 id="channel-dialog-title" class="truncate text-[1rem] font-semibold">{agentSettingsOpen ? t("chat.agentAccess.title") : currentChannel ? `#${currentChannel.name}` : t("chat.channels.createTitle")}</h2>
@@ -407,7 +417,7 @@
       <button type="button" class="dialog-icon-button" aria-label={t("common.close")} disabled={saving} onclick={dismiss}><X size={16} /></button>
     </header>
 
-    <div class={cn("dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-3 text-panel", membersOnly && !agentSettingsOpen && "pb-5")}>
+    <div class={cn("dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto px-5 text-panel", membersOnly || agentSettingsOpen ? "pt-1 pb-5" : "py-3")}>
       {#if currentChannel && agentSettingsOpen}<ChatChannelAgentSettings channel={currentChannel} />{/if}
       <div class={agentSettingsOpen ? "hidden" : "contents"}>
         {#if !membersOnly}
@@ -447,9 +457,9 @@
           >
             {#snippet action()}
               {#if addPeopleBlock === null}
-                <button bind:this={addPeopleButton} type="button" class="member-add-button" aria-haspopup="dialog" aria-expanded={picker === "people"} disabled={saving || createdChannel !== null} data-add-people onclick={() => { picker = "people"; }}><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</button>
+                <button bind:this={addPeopleButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={picker === "people"} disabled={saving || createdChannel !== null} data-add-people onclick={() => { picker = "people"; }}><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</button>
               {:else}
-                <button type="button" class="member-add-button control-unavailable" aria-disabled="true" data-app-tooltip={addPeopleBlock} data-add-people><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</button>
+                <UnavailableAction class="row-text-action" reason={addPeopleBlock} data-add-people><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</UnavailableAction>
               {/if}
             {/snippet}
             {#snippet row(entry)}
@@ -468,7 +478,7 @@
               avatarSize={MEMBER_AVATAR_SIZE}
             >
               {#snippet action()}
-                <button bind:this={addAgentsButton} type="button" class="member-add-button" aria-haspopup="dialog" aria-expanded={picker === "agents"} data-add-agents onclick={() => { picker = "agents"; }}><Bot size={13} />{t("chat.organization.addAgents")}</button>
+                <button bind:this={addAgentsButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={picker === "agents"} data-add-agents onclick={() => { picker = "agents"; }}><Bot size={13} />{t("chat.organization.addAgents")}</button>
               {/snippet}
               {#snippet row(agent)}
                 <MemberRow name={agentLabel(t, agent.participant, chat.agentsWithoutModel)} detail={agentNeedsSetupHere(agent.configurationState) ? t("chat.organization.needsSetup") : null}>
@@ -527,8 +537,5 @@
   .dialog-icon-button { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: 0.375rem; color: var(--muted-foreground); }
   .dialog-icon-button:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
   .dialog-icon-button:disabled { opacity: 0.45; }
-  .member-add-button { display: inline-flex; min-height: 1.75rem; align-items: center; gap: 0.3rem; border-radius: 0.375rem; padding-inline: 0.5rem; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); font-weight: 500; }
-  .member-add-button:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
-  .member-add-button:disabled { opacity: 0.45; }
-  @media (pointer: coarse) { .dialog-icon-button { width: 2.5rem; height: 2.5rem; } .member-add-button { min-height: 2.5rem; } }
+  @media (pointer: coarse) { .dialog-icon-button { width: 2.5rem; height: 2.5rem; } }
 </style>

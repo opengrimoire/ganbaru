@@ -328,7 +328,7 @@
 {/snippet}
 
 {#if mobileShell}
-  <ProjectPickerMobileDialog label={title} closeLabel={t("contacts.picker.close")} {onClose}>
+  <ProjectPickerMobileDialog label={title} closeLabel={t("contacts.picker.close")} layer="dialog" {onClose}>
     <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden rounded-2xl" data-floating-root data-app-floating-surface>
       {@render content(true)}
     </div>

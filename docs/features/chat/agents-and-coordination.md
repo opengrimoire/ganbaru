@@ -50,13 +50,14 @@ Nothing grants authority by itself. An agent acts in a channel only after a pers
 In a shared space, other people ask a person's agent for work only under that person's grants:
 
 - The channel's agent settings and a shared project's Agents settings manage the grants.
-- Each of the person's agents lists who may ask it: everyone with access, or one person.
+- Each of the person's agents lists who may ask it: everyone with access, or one person. A channel lists the person's agents that are in it, and any other agent that already has a grant.
+- An agent without a grant shows as "Only you". Nothing shows where the person cannot grant anything.
 - A grant is Talk only (the default), Read only, or Ask before commands, and never Work on their own.
 - The first grant to an agent publishes it into the space, at most eight agents per person.
 - A grant to someone whose access ended stays listed until it is revoked.
 - A published agent stays in the space after its grants are revoked, since there is no unpublish yet.
 - A person who mentions an agent without a grant is told to ask its owner to allow it.
-- Grants work only while the agent runs on an API key from Anthropic, OpenAI, Google, xAI, or Meta. On a subscription they show as paused, and a person who mentions the agent is told that only its owner can prompt it. What other people wrote still reaches the agent as context when its owner prompts it.
+- Grants work only while the agent runs on an API key from Anthropic, OpenAI, Google, xAI, or Meta. On a subscription they show as paused, the control says why, and a person who mentions the agent is told that only its owner can prompt it. What other people wrote still reaches the agent as context when its owner prompts it.
 - A message from another person never enters a running turn. It waits for the next prompt. [Chat security](../../data/security/chat.md#work-another-person-asks-for) owns the account rule.
 
 A project channel adds only agents on the project's roster, which Project settings manages (see [Settings and scheduling](../projects/settings-and-scheduling.md#agents)). Removing an agent from the roster takes it out of the project's channels.

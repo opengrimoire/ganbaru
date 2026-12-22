@@ -31,12 +31,12 @@ function shared(overrides: Partial<AgentAccess> = {}): AgentAccess {
 }
 
 describe("agent grants view", () => {
-  it("says why nothing is granted in the personal space, a space still binding, or without active access", () => {
+  it("offers nothing in the personal space, a space still binding, or without active access", () => {
     expect(buildAgentGrantsView({ home: "personal", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] }, [local("x")]))
-      .toEqual({ kind: "blocked", block: "personal" });
+      .toBeNull();
     expect(buildAgentGrantsView({ home: "pending", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] }, []))
-      .toEqual({ kind: "blocked", block: "pending" });
-    expect(buildAgentGrantsView(shared({ canManage: false }), [local("x")])).toEqual({ kind: "blocked", block: "notMember" });
+      .toBeNull();
+    expect(buildAgentGrantsView(shared({ canManage: false }), [local("x")])).toBeNull();
   });
 
   it("keeps the grants of an agent on a personal account and offers no new one", () => {
@@ -44,14 +44,14 @@ describe("agent grants view", () => {
       shared({ published: [published("agent:one", [{ grantee: personId("b"), ceiling: "read" }])] }),
       [local("agent:one", "Helper", true), local("agent:two", "Zed", true)],
     );
-    if (view.kind !== "agents") throw new Error("A shared space lists agents");
+    if (view === null) throw new Error("A shared space lists agents");
     expect(view.agents.map((agent) => [agent.agentId, agent.ownerOnly, agent.grants.length, agent.candidates.length]))
       .toEqual([["agent:one", true, 1, 0], ["agent:two", true, 0, 0]]);
   });
 
   it("claims nothing about the account of a published agent this device does not hold", () => {
     const view = buildAgentGrantsView(shared({ published: [published("agent:far")] }), []);
-    if (view.kind !== "agents") throw new Error("A shared space lists agents");
+    if (view === null) throw new Error("A shared space lists agents");
     expect(view.agents[0]).toMatchObject({ ownerOnly: false });
     expect(view.agents[0]?.candidates).not.toHaveLength(0);
   });
@@ -64,7 +64,7 @@ describe("agent grants view", () => {
       }),
       [local("agent:two", "Zed"), local("agent:one", "Helper")],
     );
-    if (view.kind !== "agents") throw new Error("A shared space lists agents");
+    if (view === null) throw new Error("A shared space lists agents");
     expect(view.agents.map((agent) => [agent.agentId, agent.published])).toEqual([["agent:one", true], ["agent:two", false]]);
     const [first, second] = view.agents;
     expect(first?.name).toBe("Helper");
@@ -84,7 +84,7 @@ describe("agent grants view", () => {
       }),
       [local("agent:one")],
     );
-    if (view.kind !== "agents") throw new Error("A shared space lists agents");
+    if (view === null) throw new Error("A shared space lists agents");
     expect(view.agents[0]?.grants.map((grant) => [grant.status, grant.requestGrantee, grant.editable])).toEqual([
       ["removed", "key-r", false],
       ["unlisted", personId("g"), false],
@@ -94,7 +94,7 @@ describe("agent grants view", () => {
   it("stops offering unpublished agents once this person publishes the most a space holds", () => {
     const eight = Array.from({ length: 8 }, (_, index) => published(`agent:${index}`));
     const view = buildAgentGrantsView(shared({ published: eight }), [local("agent:new")]);
-    if (view.kind !== "agents") throw new Error("A shared space lists agents");
+    if (view === null) throw new Error("A shared space lists agents");
     expect(view.capReached).toBe(true);
     expect(view.agents.some((agent) => agent.agentId === "agent:new")).toBe(false);
   });

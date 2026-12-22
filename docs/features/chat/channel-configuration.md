@@ -80,7 +80,7 @@ Channel notes are facts the channel keeps, and every agent in the channel reads 
 
 Work reads its instructions and model when it starts, so an edit changes only new work. Access is different: lowering it applies to running work at once, and raising it applies to work that starts afterward.
 
-The channel's agent settings show each resolved value with its source ("From project") and a reset to inherit.
+The channel's agent settings show an inherited access with its source ("From project"), and an access set for the channel with a reset to inherit.
 
 ## Agents in a channel
 

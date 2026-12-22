@@ -7,12 +7,14 @@
     ChatParticipantId,
   } from "$lib/chat/contracts";
   import { chatAgentBehaviorLine, ownAccessAvailable } from "$lib/chat/agents/channel-access";
+  import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import ChatAgentScopeSettings, { type ChatAgentScopeValue } from "$lib/components/chat/agents/ChatAgentScopeSettings.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat } from "$lib/stores/chat.svelte";
+  import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import ChatPushApprovalsList from "./ChatPushApprovalsList.svelte";
   import ChatRememberedApprovalsList from "./ChatRememberedApprovalsList.svelte";
 
@@ -90,9 +92,10 @@
     return chat.agents.find((agent) => agent.participant.id === agentId)?.participant.displayName ?? t("chat.organization.agent");
   }
 
-  /** The agents that work below the channel's access on this device or not at all, each with the reason. */
+  const channelAgentIds = $derived(new Set<string>(summarizeChannelMembers(channel.memberships).agentIds));
+  /** The installed agents that work below the channel's access on this device or not at all, each with the reason. */
   const limitedAgents = $derived((settings?.agents ?? []).flatMap((agent) => (
-    agent.installed && agent.effective !== null && agent.downgradeReason === null
+    !agent.installed || (agent.effective !== null && agent.downgradeReason === null)
       ? []
       : [{ agentId: agent.agentId, line: chatAgentBehaviorLine(t, agent, agentName(agent.agentId)) }]
   )));
@@ -104,7 +107,12 @@
   });
 </script>
 
-<section class="grid gap-3" aria-label={t("chat.agentAccess.title")}>
+{#snippet agentAvatar(agentId: string)}
+  {@const agent = chat.agents.find((entry) => entry.participant.id === agentId)}
+  {#if agent}<ChatParticipantAvatar participant={agent.participant} {agent} size={26} />{/if}
+{/snippet}
+
+<section class="grid gap-4" aria-label={t("chat.agentAccess.title")}>
   {#if loadError}
     <Notice class="text-panel-detail" message={loadError} onRetry={() => load(channel.id)} copy={false} />
   {:else if settings}
@@ -125,7 +133,7 @@
     {/if}
 
     {#if grantsPanel.phase === "ready"}
-      <grantsPanel.component place={{ kind: "channel", channelId: channel.id }} headingClass="text-panel-detail font-medium text-muted-foreground" quietWhileLoading />
+      <grantsPanel.component place={{ kind: "channel", channelId: channel.id }} {channelAgentIds} {agentAvatar} quietWhileLoading />
     {:else if grantsPanel.phase === "failed"}
       <Notice class="text-panel-detail" message={t("collaboration.agentGrants.loadFailed")} onRetry={loadGrantsPanel} copy={false} />
     {/if}

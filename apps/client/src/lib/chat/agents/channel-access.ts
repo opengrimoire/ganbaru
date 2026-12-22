@@ -50,39 +50,26 @@ export function ownAccessAvailable(
   return installed.length === 0 || installed.some((agent) => agent.ownOffered);
 }
 
-/** The four access levels as `Select` options, narrowest first, with their one-sentence descriptions. */
+/**
+ * The four access levels as `Select` options, narrowest first, each with one sentence on what it allows or why it cannot
+ * be chosen here.
+ */
 export function chatAccessOptions(t: Translate, context: ChatAccessOptionsContext): ChatAccessOption[] {
   return CHAT_AGENT_ACCESS_LEVELS.map((value) => {
     const label = t(`chat.agentAccess.levels.${value}`);
+    const disabled = value === "own" && !context.ownAvailable;
     return {
       value,
       label: context.markDefault && value === CHAT_DEFAULT_AGENT_ACCESS ? t("chat.agentAccess.defaultLevel", label) : label,
-      description: t(`chat.agentAccess.descriptions.${value}`),
-      disabled: value === "own" && !context.ownAvailable,
+      description: t(disabled ? "chat.agentAccess.ownUnavailable" : `chat.agentAccess.descriptions.${value}`),
+      disabled,
     };
   });
 }
 
-/** Where a resolved access comes from, as the line under an access `Select` names it. */
+/** Where a resolved access comes from, as the label beside an access `Select` names it. */
 export function chatAccessSourceLabel(t: Translate, source: ChatAgentAccessSource): string {
   return t(`chat.agentAccess.sources.${source}`);
-}
-
-/** A settings scope that may inherit its access: a channel from its project, a project from the app. */
-export type ChatInheritingAgentScope = "channel" | "project";
-
-/**
- * The source line under a scope's access `Select`: where the shown access comes from while the scope inherits,
- * else that the scope sets its own.
- */
-export function chatScopeSourceLine(
-  t: Translate,
-  scope: ChatInheritingAgentScope,
-  access: ChatAgentAccess | null,
-  inheritedSource: ChatAgentAccessSource,
-): string {
-  if (access === null) return chatAccessSourceLabel(t, inheritedSource);
-  return scope === "channel" ? chatAccessSourceLabel(t, "channel") : t("chat.agentAccess.setForProject");
 }
 
 /** The single line that says what one agent will actually do in a channel on this device. */

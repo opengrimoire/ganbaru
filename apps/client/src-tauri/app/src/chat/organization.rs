@@ -1,10 +1,8 @@
 //! Durable organizational messages, reply threads, agents, and work assignments.
 
-#[cfg(desktop)]
-use super::channels::sync_key;
 use super::channels::{
     chat_pool, i64_value, identifier_error, now_timestamp, optional_timestamp, persistence_error,
-    timestamp, u64_value,
+    sync_key, timestamp, u64_value,
 };
 use super::space_guard;
 pub use channel_notes::{
@@ -15,9 +13,7 @@ pub use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat_contracts::models::*;
 use ganbaru_sync::manifest::scopes::Capability;
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
-#[cfg(desktop)]
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use ganbaru_chat::local_participant::local_participant_id;
 /// The local participant id of test vaults.
@@ -31,7 +27,6 @@ const MAX_PAGE_SIZE: u32 = 100;
 const DEFAULT_PAGE_SIZE: u32 = 50;
 const MAX_SEARCH_RESULTS: u32 = 100;
 
-#[cfg(desktop)]
 pub mod access;
 mod agent_kinds;
 mod agent_lifecycle;

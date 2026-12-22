@@ -267,7 +267,7 @@ The app refuses to stop a project share while a share inside it stays shared. Th
 
 ## Unavailable controls
 
-Collaboration controls ship before their logic, so the complete experience can be judged. A control whose behavior is not implemented keeps its final appearance and placement, shows the not-allowed cursor, is marked unavailable for assistive technology, and does nothing. It has no muted color, badge, tooltip, or explanation, because the product does not narrate its roadmap. The shared `control-unavailable` utility in [UI foundations](../../architecture/ui-foundations.md) is the only way to mark such a control, so removing it later is a search.
+Collaboration controls ship before their logic, so the complete experience can be judged. A control whose behavior is not implemented keeps its final appearance and placement, shows the not-allowed cursor, is marked unavailable for assistive technology, and does nothing. It has no muted color, badge, tooltip, or explanation, because the product does not narrate its roadmap. The shared `control-unavailable` utility in [UI foundations](../../architecture/ui-foundations.md) is the only way to mark such a control, so removing it later is a search. A control that works elsewhere but not on this device or for this person gives its reason instead.
 
 ## Open decisions
 

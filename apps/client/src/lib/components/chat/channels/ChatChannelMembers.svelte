@@ -36,6 +36,7 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
+  import UnavailableAction from "$lib/components/ui/UnavailableAction.svelte";
   import { ownRowName } from "$lib/contacts/names";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat } from "$lib/stores/chat.svelte";
@@ -459,7 +460,7 @@
     {#if addPeople.kind === "ready"}
       <button bind:this={addPeopleButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={picker === "people"} aria-busy={inviting} disabled={sharing.blocked || firstShare.kind !== "none"} data-add-people onclick={() => { picker = "people"; }}>{#if inviting}<Loading layout="inline" delay={0} />{:else}<UserRoundPlus size={13} />{/if}{t("chat.organization.addPeople")}</button>
     {:else if addPeople.kind === "blocked"}
-      <button type="button" class="row-text-action control-unavailable" aria-disabled="true" data-app-tooltip={addPeople.reason} data-add-people><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</button>
+      <UnavailableAction class="row-text-action" reason={addPeople.reason} data-add-people><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</UnavailableAction>
     {/if}
   {/snippet}
 </ChatMemberSection>

@@ -8,7 +8,6 @@ import {
   chatAccessSourceLabel,
   chatAgentBehaviorLine,
   chatAgentDefaultModelId,
-  chatScopeSourceLine,
   effectiveAccessEditsFiles,
   ownAccessAvailable,
 } from "./channel-access";
@@ -70,9 +69,10 @@ describe("chatAccessOptions", () => {
     }
   });
 
-  it("disables only Work on their own when this device cannot confine commands", () => {
+  it("disables only Work on their own and says why when this device cannot confine commands", () => {
     const options = chatAccessOptions(tEn, { ownAvailable: false, markDefault: false });
     expect(options.filter((option) => option.disabled).map((option) => option.value)).toEqual(["own"]);
+    expect(options[3]?.description).toBe("No agent in this channel can confine its commands on this device.");
   });
 
   it("marks the default level only when asked", () => {
@@ -92,20 +92,6 @@ describe("chatAccessSourceLabel", () => {
     expect(chatAccessSourceLabel(tEn, "app")).toBe("From app settings");
     expect(chatAccessSourceLabel(tEn, "channel")).toBe("Set for this channel");
     expect(chatAccessSourceLabel(tEs, "app")).toBe("De la configuración de la app");
-  });
-});
-
-describe("chatScopeSourceLine", () => {
-  it("names the inherited source while a scope follows its parent", () => {
-    expect(chatScopeSourceLine(tEn, "channel", null, "project")).toBe("From project");
-    expect(chatScopeSourceLine(tEn, "channel", null, "app")).toBe("From app settings");
-    expect(chatScopeSourceLine(tEn, "project", null, "app")).toBe("From app settings");
-  });
-
-  it("says the scope sets its own access once it chooses one", () => {
-    expect(chatScopeSourceLine(tEn, "channel", "read", "project")).toBe("Set for this channel");
-    expect(chatScopeSourceLine(tEn, "project", "own", "app")).toBe("Set for this project");
-    expect(chatScopeSourceLine(tEs, "project", "talk", "app")).toBe("Definido para este proyecto");
   });
 });
 

@@ -14,8 +14,7 @@
   import {
     CHAT_AGENT_INSTRUCTIONS_LIMIT,
     chatAccessOptions,
-    chatScopeSourceLine,
-    type ChatInheritingAgentScope,
+    chatAccessSourceLabel,
   } from "$lib/chat/agents/channel-access";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { formatNumber } from "$lib/i18n/formatters";
@@ -35,7 +34,6 @@
     instructions,
     ownAvailable = true,
     markDefault = false,
-    scope = "channel",
     idPrefix,
     onSave,
   }: {
@@ -46,8 +44,6 @@
     instructions: string;
     ownAvailable?: boolean;
     markDefault?: boolean;
-    /** Which inheriting scope this is, for the source line; ignored at the app scope. */
-    scope?: ChatInheritingAgentScope;
     /** Unique prefix for the instructions field id. */
     idPrefix: string;
     onSave: (value: ChatAgentScopeValue) => Promise<void>;
@@ -63,8 +59,8 @@
 
   const shownAccess = $derived(access ?? effective?.access ?? "ask");
   const options = $derived(chatAccessOptions(t, { ownAvailable, markDefault }));
-  const description = $derived(options.find((option) => option.value === shownAccess)?.description ?? "");
-  const sourceLine = $derived(effective ? chatScopeSourceLine(t, scope, access, effective.source) : null);
+  /** Where the shown access comes from, while the scope sets none of its own. */
+  const inheritedFrom = $derived(effective && access === null ? chatAccessSourceLabel(t, effective.source) : null);
   const dirty = $derived(draft !== instructions);
   const tooLong = $derived(draft.length > CHAT_AGENT_INSTRUCTIONS_LIMIT);
 
@@ -108,21 +104,21 @@
   }
 </script>
 
-<div class="grid gap-3">
-  <div class="grid gap-1">
-    <span class="scope-label">{t("chat.agentAccess.access")}</span>
+<div class="grid gap-4">
+  <div class="grid gap-1.5">
+    <div class="flex items-baseline justify-between gap-3">
+      <span class="scope-label">{t("chat.agentAccess.access")}</span>
+      {#if inheritedFrom}<span class="scope-detail">{inheritedFrom}</span>{/if}
+    </div>
     <div class="flex min-w-0 items-center gap-1.5">
       <Select inline class="min-w-0 flex-1" value={shownAccess} {options} ariaLabel={t("chat.agentAccess.access")} disabled={pending} onChange={chooseAccess} />
-      {#if effective}
-        <ResetButton canReset={access !== null && !pending} label={t("chat.agentAccess.resetToInherited")} onReset={() => void save({ access: null, instructions })} />
+      {#if effective && access !== null}
+        <ResetButton canReset={!pending} label={t("chat.agentAccess.resetToInherited")} onReset={() => void save({ access: null, instructions })} />
       {/if}
     </div>
-    <p class="scope-detail">{description}</p>
-    {#if sourceLine}<p class="scope-detail">{sourceLine}</p>{/if}
-    {#if !ownAvailable}<p class="scope-detail">{t("chat.agentAccess.ownUnavailable")}</p>{/if}
   </div>
 
-  <div class="grid gap-1">
+  <div class="grid gap-1.5">
     <label class="scope-label" for={`${idPrefix}-instructions`}>{t("chat.agentAccess.instructions")}</label>
     <textarea
       id={`${idPrefix}-instructions`}
@@ -132,7 +128,7 @@
       placeholder={t("chat.agentAccess.instructionsPlaceholder")}
       disabled={pending}
     ></textarea>
-    <p class="scope-detail">{tooLong ? t("chat.agentAccess.instructionsTooLong", formatNumber(localization.locale, CHAT_AGENT_INSTRUCTIONS_LIMIT)) : t("chat.agentAccess.instructionsHint")}</p>
+    {#if tooLong}<p class="scope-detail">{t("chat.agentAccess.instructionsTooLong", formatNumber(localization.locale, CHAT_AGENT_INSTRUCTIONS_LIMIT))}</p>{/if}
     {#if dirty}
       <div class="flex justify-end gap-1.5">
         <button type="button" class="scope-button" disabled={pending} onclick={cancelInstructions}>{t("chat.agentAccess.cancel")}</button>

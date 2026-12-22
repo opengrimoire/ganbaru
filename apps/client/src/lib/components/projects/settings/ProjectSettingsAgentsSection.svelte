@@ -336,7 +336,6 @@
                 <div class="agent-below">
                   <AgentGrantsPanel
                     place={{ kind: "scope", scope: { kind: "project", rootKey: projectId } }}
-                    headingClass="menu-label"
                     agentId={agent.localAgentId}
                   />
                 </div>

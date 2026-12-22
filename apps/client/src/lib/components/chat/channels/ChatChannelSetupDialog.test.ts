@@ -282,7 +282,6 @@ describe("ChatChannelSetupDialog", () => {
     const host = await mountDialog();
     const addPeople = host.querySelector<HTMLButtonElement>("[data-add-people]");
     expect(addPeople?.getAttribute("aria-disabled")).toBe("true");
-    expect(addPeople?.classList.contains("control-unavailable")).toBe(true);
     expect(addPeople?.dataset.appTooltip).toBe("Everyone in the project is in this channel");
 
     addPeople?.click();

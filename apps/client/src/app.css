@@ -219,6 +219,11 @@
   --shell-gap: 6px;
   --content-radius: 8px;
   --titlebar-h: 36px;
+  /* Space between the tabs and group labels of the title bar. */
+  --tab-gap: 4px;
+  /* A tab group's line: two device pixels at display scales from 100% to 133%, starting and ending just inside the group. */
+  --tab-group-line: 1.6px;
+  --tab-group-line-inset: 2px;
   --toolbar-h: 40px;
   --panel-margin: 0.5rem;
   --safe-area-top: env(safe-area-inset-top, 0px);

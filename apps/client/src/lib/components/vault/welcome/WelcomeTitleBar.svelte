@@ -93,14 +93,21 @@
   const { t } = getLocalization();
 </script>
 
-<!-- One group's line runs under its label and tabs, so each part but the last also covers the gap after it. -->
-{#snippet groupLine(color: string, last: boolean)}
-  <span class={cn("pointer-events-none absolute -bottom-0.75 left-0 h-0.5", last ? "right-0" : "-right-0.5")} style:background-color={color}></span>
+<!-- One group's line runs under its label and tabs, so each part but the last also covers the gap after it. It stops just short of both ends. -->
+{#snippet groupLine(color: string, part: "start" | "middle" | "end")}
+  <span
+    class={cn(
+      "pointer-events-none absolute -bottom-0.75 h-(--tab-group-line)",
+      part === "start" ? "left-(--tab-group-line-inset)" : "left-0",
+      part === "end" ? "right-(--tab-group-line-inset)" : "-right-(--tab-gap)",
+    )}
+    style:background-color={color}
+  ></span>
 {/snippet}
 
 <div class="flex shrink-0 items-center gap-2 bg-sidebar" style:height={`${height}px`} style:padding-right={`${endPadding}px`}>
-  <div class="flex min-w-0 flex-1 items-center gap-0.5 pl-1.5">
-    <div class="flex min-w-0 items-center gap-0.5 overflow-hidden py-1">
+  <div class="flex min-w-0 flex-1 items-center gap-(--tab-gap) pl-1.5">
+    <div class="flex min-w-0 items-center gap-(--tab-gap) overflow-hidden py-1">
       {#each tabs as tab, index (tab.place)}
         {#if tab.group?.start}
           <span
@@ -112,7 +119,7 @@
             style:--group-color={tab.group.color}
           >
             <span class="truncate">{tab.group.name}</span>
-            {@render groupLine(tab.group.color, false)}
+            {@render groupLine(tab.group.color, "start")}
           </span>
         {/if}
         <span
@@ -127,7 +134,7 @@
                 : "text-sidebar-foreground/70",
           )}
         >
-          {#if tab.group}{@render groupLine(tab.group.color, !tabs[index + 1]?.group)}{/if}
+          {#if tab.group}{@render groupLine(tab.group.color, tabs[index + 1]?.group ? "middle" : "end")}{/if}
           <span class="title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
             {#if tab.place === null}
               <Calendar class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />

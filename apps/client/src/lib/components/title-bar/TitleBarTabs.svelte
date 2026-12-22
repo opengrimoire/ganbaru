@@ -1452,7 +1452,7 @@
 {/snippet}
 
 <div
-  class="flex min-w-0 shrink items-center gap-0.5 pl-1.5"
+  class="flex min-w-0 shrink items-center gap-(--tab-gap) pl-1.5"
   style:--tab-slide={`${TAB_SLIDE_MS}ms`}
   style:--tab-ease={TAB_EASE}
 >
@@ -1460,7 +1460,7 @@
     bind:this={strip}
     class={cn(
       // As tall as the bar, so each group's line runs below its tabs.
-      "relative flex min-w-0 items-center gap-0.5 py-1",
+      "relative flex min-w-0 items-center gap-(--tab-gap) py-1",
       // A dragged tab may slide past the last slot, and stays drawn there until it settles.
       stripInMotion ? "overflow-visible" : "overflow-hidden",
     )}
@@ -1558,7 +1558,7 @@
           activeOnly && !active && !moving && !partner ? "hidden" : "",
           // A split's tabs join into one piece, closing the strip's gap and squaring their inner corners.
           side === 0 && "rounded-r-none",
-          side === 1 && cn("rounded-l-none", !lifted && "-ml-0.5"),
+          side === 1 && cn("rounded-l-none", !lifted && "-ml-(--tab-gap)"),
           // The highlight passes between the indicator and the tab itself at once, so it never fades in or out. A
           // split partner keeps its own highlight unanimated, since the tab focus leaves takes it the moment the
           // indicator moves away.
@@ -1632,11 +1632,11 @@
         <div
           data-group-line={tabStripLabelKey(line.id)}
           class={cn(
-            "pointer-events-none absolute bottom-px z-3 h-0.5 rounded-full",
+            "pointer-events-none absolute bottom-px z-3 h-(--tab-group-line) rounded-full",
             settlingKey === tabStripLabelKey(line.id) && "titlebar-settling",
           )}
-          style:left={`${line.left}px`}
-          style:width={`${line.width}px`}
+          style:left={`calc(${line.left}px + var(--tab-group-line-inset))`}
+          style:width={`calc(${line.width}px - 2 * var(--tab-group-line-inset))`}
           style:translate={line.id === movingGroupId ? `${movingOffset}px 0` : undefined}
           style:background-color={getEventColor(group.color, theme.current).bg}
           aria-hidden="true"
@@ -1778,7 +1778,7 @@
     content: "";
     position: absolute;
     top: 50%;
-    left: -1.25px;
+    left: calc(var(--tab-gap) / -2 - 0.25px);
     height: 1rem;
     translate: 0 -50%;
     border-left: 0.5px solid color-mix(in oklab, var(--sidebar-foreground) 9%, transparent);
@@ -1824,7 +1824,7 @@
   [data-strip-key].titlebar-tab-lifted {
     width: 0;
     min-width: 0;
-    margin-right: -0.125rem;
+    margin-right: calc(-1 * var(--tab-gap));
     overflow: hidden;
     visibility: hidden;
   }

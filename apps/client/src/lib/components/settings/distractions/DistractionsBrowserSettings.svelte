@@ -136,7 +136,6 @@
     focusDescription={t("settings.distractions.browser.focusDescription")}
     shortBreakDescription={t("settings.distractions.browser.shortBreakDescription")}
     longBreakDescription={t("settings.distractions.browser.longBreakDescription")}
-    pauseDescription={t("settings.distractions.browser.pauseDescription")}
     modeHeading={t("settings.distractions.shared.websiteMode")}
     modeDescription={t("settings.distractions.browser.modeDescription")}
     blacklistDescription={t("settings.distractions.shared.blacklistDescription")}

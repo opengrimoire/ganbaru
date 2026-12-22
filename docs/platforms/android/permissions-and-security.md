@@ -19,7 +19,7 @@ Android requests access in context, only after the user enables a feature that n
 
 ## Special-access disclosure
 
-Usage Access and Accessibility each have a localized disclosure that shows immediately before the app opens system settings. Each disclosure states what is observed, what is not observed, the action performed, and that the user can revoke access. Onboarding asks for each access on its own screen, which is its disclosure. Settings pages use a confirmation dialog as the disclosure.
+Usage Access and Accessibility each have a localized disclosure that shows immediately before the app opens system settings. Each disclosure states what is observed, what is not observed, the action performed, and that the user can revoke access. Onboarding asks for each access on its own screen, which is its disclosure. Distractions settings show the same disclosure beside the button that opens the system settings, only while the permission is missing.
 
 Returning from settings refreshes the actual platform state. Manufacturer autostart settings have no reliable enabled query, so the app records only that the user reviewed the page and never shows a false granted state.
 

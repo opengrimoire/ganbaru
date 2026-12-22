@@ -36,7 +36,7 @@ export const focusAndShortcuts = {
       "Play the same sound once before the break completes",
     blockSystemShortcuts: "Block system shortcuts",
     blockSystemShortcutsDescription:
-      "Turn off shortcuts such as the Super or Windows key and Alt+Tab while a full-screen Focus screen is open",
+      "Keeps you from skipping a break with keys like Alt+Tab",
     idlePauseConfirmTitle: "Turn off idle pause by default?",
     idlePauseConfirmMessage:
       "Idle pause is an important productivity feature. It keeps focus time honest when you step away.",
@@ -53,6 +53,10 @@ export const focusAndShortcuts = {
     experimentalHeading: "Experimental",
     adaptivePreset: "Adaptive Pomodoro option",
     adaptivePresetDescription: "Preset that adjusts focus and break lengths to how your sessions go",
+    adaptivePresetConfirmTitle: "Turn on Adaptive Pomodoro?",
+    adaptivePresetConfirmMessage: "It is still in development, and using it is not recommended yet.",
+    turnOn: "Turn on",
+    keepOff: "Keep off",
   },
   shortcuts: {
     search: "Search shortcuts",

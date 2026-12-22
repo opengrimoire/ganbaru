@@ -66,6 +66,7 @@
 
   let showDisableIdlePauseConfirm = $state(false);
   let showDisableBreakEndConfirm = $state(false);
+  let showEnableAdaptivePresetConfirm = $state(false);
   let showDisableBreakExtensionConfirm = $state(false);
 
   function handleIdleThresholdChange(value: string): void {
@@ -131,6 +132,23 @@
 
   function cancelDisableIdlePauseDefault(): void {
     showDisableIdlePauseConfirm = false;
+  }
+
+  function handleAdaptivePresetChange(checked: boolean): void {
+    if (!checked) {
+      preferences.setFocusAdaptivePresetEnabled(false);
+      return;
+    }
+    showEnableAdaptivePresetConfirm = true;
+  }
+
+  function confirmEnableAdaptivePreset(): void {
+    preferences.setFocusAdaptivePresetEnabled(true);
+    showEnableAdaptivePresetConfirm = false;
+  }
+
+  function cancelEnableAdaptivePreset(): void {
+    showEnableAdaptivePresetConfirm = false;
   }
 
   function confirmDisableBreakEnd(): void {
@@ -261,7 +279,7 @@
         label={t("settings.focus.adaptivePreset")}
         description={t("settings.focus.adaptivePresetDescription")}
         checked={preferences.focusAdaptivePresetEnabled}
-        onChange={(checked) => preferences.setFocusAdaptivePresetEnabled(checked)}
+        onChange={handleAdaptivePresetChange}
       />
     </div>
   </section>
@@ -275,6 +293,18 @@
     cancelLabel={t("settings.focus.keepOn")}
     onConfirm={confirmDisableIdlePauseDefault}
     onCancel={cancelDisableIdlePauseDefault}
+  />
+{/if}
+
+{#if showEnableAdaptivePresetConfirm}
+  <ConfirmDialog
+    title={t("settings.focus.adaptivePresetConfirmTitle")}
+    message={t("settings.focus.adaptivePresetConfirmMessage")}
+    confirmLabel={t("settings.focus.turnOn")}
+    cancelLabel={t("settings.focus.keepOff")}
+    danger={false}
+    onConfirm={confirmEnableAdaptivePreset}
+    onCancel={cancelEnableAdaptivePreset}
   />
 {/if}
 

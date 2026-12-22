@@ -46,7 +46,7 @@ export const focusAndShortcuts = {
       "Reproduce el mismo sonido una vez antes de que el descanso termine",
     blockSystemShortcuts: "Bloquear atajos del sistema",
     blockSystemShortcutsDescription:
-      "Desactiva atajos como la tecla Super o Windows y Alt+Tab mientras una pantalla completa de Enfoque está abierta",
+      "Evita que te saltes un descanso con teclas como Alt+Tab",
     idlePauseConfirmTitle: "¿Desactivar la pausa por inactividad predeterminada?",
     idlePauseConfirmMessage:
       "La pausa por inactividad es una función importante de productividad. Mantiene honesto el tiempo de enfoque cuando te alejas.",
@@ -63,6 +63,10 @@ export const focusAndShortcuts = {
     experimentalHeading: "Experimental",
     adaptivePreset: "Opción de Pomodoro adaptativo",
     adaptivePresetDescription: "Preajuste que ajusta la duración del enfoque y los descansos según cómo van tus sesiones",
+    adaptivePresetConfirmTitle: "¿Activar Pomodoro adaptativo?",
+    adaptivePresetConfirmMessage: "Todavía está en desarrollo y aún no se recomienda usarlo.",
+    turnOn: "Activar",
+    keepOff: "Mantener desactivado",
   },
   shortcuts: {
     search: "Buscar atajos",

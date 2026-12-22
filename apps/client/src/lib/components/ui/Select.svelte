@@ -7,7 +7,9 @@
   import { cn } from "$lib/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalKeyboardLayer } from "$lib/modal-focus";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { portal } from "$lib/utils/portal";
+  import { trackOutsideScroll } from "$lib/utils/outside-scroll";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import ResetButton from "./ResetButton.svelte";
   import ShortcutDescription from "./ShortcutDescription.svelte";
@@ -118,6 +120,7 @@
   } = $props();
 
   const { t } = getLocalization();
+  const viewport = getViewport();
   const textClass = $derived(textSize === "collection" ? "text-collection" : textSize === "inherit" ? "" : "text-[0.8rem]");
 
   const ESTIMATED_DROPDOWN_HEIGHT = 240;
@@ -281,6 +284,8 @@
   $effect(() => {
     if (!open) return;
     visibleOptions;
+    // The room around the trigger changes on every frame of the soft keyboard's slide.
+    viewport.visibleBottom;
     void tick().then(() => { if (open) computePosition(); });
   });
 
@@ -293,22 +298,22 @@
       if (popoverEl?.contains(target)) return;
       open = false;
     }
-    function handleScroll(e: Event) {
-      if (e.target instanceof Node && popoverEl?.contains(e.target)) return;
-      open = false;
-    }
     function handleResize() {
       computePosition();
     }
     // The open menu owns the keyboard as its own layer, so it keeps working inside modal dialogs.
     const deactivateKeyboard = activateModalKeyboardLayer(handleKeydown);
     window.addEventListener("mousedown", handleClickOutside, true);
-    window.addEventListener("scroll", handleScroll, true);
+    const stopScrollTracking = trackOutsideScroll({
+      isInside: (node) => popoverEl?.contains(node) ?? false,
+      onUserScroll: () => { open = false; },
+      onLayoutScroll: computePosition,
+    });
     window.addEventListener("resize", handleResize);
     return () => {
       deactivateKeyboard();
       window.removeEventListener("mousedown", handleClickOutside, true);
-      window.removeEventListener("scroll", handleScroll, true);
+      stopScrollTracking();
       window.removeEventListener("resize", handleResize);
     };
   });

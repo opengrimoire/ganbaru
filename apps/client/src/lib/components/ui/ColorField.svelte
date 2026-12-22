@@ -9,6 +9,7 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
+  import { trackOutsideScroll } from "$lib/utils/outside-scroll";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import {
     COLOR_PICKER_EDGE_MARGIN,
@@ -386,24 +387,21 @@
       if (popoverEl?.contains(target)) return;
       close();
     }
-    // Close on scroll instead of repositioning: cheaper, and the popover is
-    // tied to a specific anchor, so letting it drift with the layout looks
-    // broken. Resize gets a reposition since users expect the panel to track
-    // the trigger across window resizes.
-    function handleScroll(e: Event) {
-      const target = e.target;
-      if (target instanceof Node && popoverEl?.contains(target)) return;
-      close();
-    }
     function handleResize() {
       computePosition();
     }
     window.addEventListener("mousedown", handleClickOutside, true);
-    window.addEventListener("scroll", handleScroll, true);
+    // A person's scroll closes the popover, since it is tied to its anchor and drifting with the page looks broken.
+    // Resizes and scrolls the layout causes keep it open beside the trigger.
+    const stopScrollTracking = trackOutsideScroll({
+      isInside: (node) => popoverEl?.contains(node) ?? false,
+      onUserScroll: close,
+      onLayoutScroll: computePosition,
+    });
     window.addEventListener("resize", handleResize);
     return () => {
       window.removeEventListener("mousedown", handleClickOutside, true);
-      window.removeEventListener("scroll", handleScroll, true);
+      stopScrollTracking();
       window.removeEventListener("resize", handleResize);
       chromeObserver.disconnect();
     };

@@ -20,6 +20,7 @@
   } from "$lib/projects/types";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
+  import { trackOutsideScroll } from "$lib/utils/outside-scroll";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
   let {
@@ -135,27 +136,27 @@
       if (panelElement?.contains(target)) return;
       pickerOpen = false;
     }
-    function handleScroll(event: Event): void {
-      if (event.target instanceof Node && panelElement?.contains(event.target)) return;
-      pickerOpen = false;
-    }
     function handleResize(): void {
       computePickerPosition();
     }
     function handleKeydown(event: KeyboardEvent): void {
-  if (!paneShown()) return;
+      if (!paneShown()) return;
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       pickerOpen = false;
     }
     window.addEventListener("mousedown", handleClickOutside, true);
-    window.addEventListener("scroll", handleScroll, true);
+    const stopScrollTracking = trackOutsideScroll({
+      isInside: (node) => panelElement?.contains(node) ?? false,
+      onUserScroll: () => { pickerOpen = false; },
+      onLayoutScroll: computePickerPosition,
+    });
     window.addEventListener("resize", handleResize);
     window.addEventListener("keydown", handleKeydown, true);
     return () => {
       window.removeEventListener("mousedown", handleClickOutside, true);
-      window.removeEventListener("scroll", handleScroll, true);
+      stopScrollTracking();
       window.removeEventListener("resize", handleResize);
       window.removeEventListener("keydown", handleKeydown, true);
     };

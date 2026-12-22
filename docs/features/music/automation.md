@@ -15,7 +15,7 @@ Focus, short break, long break, and the no-Pomodoro context of a timed event eac
 
 Assignments store playlist and soundscape intent only. Start, end, skip, rate, volume, weighting, and enabled state remain playlist-membership behavior.
 
-Project settings show a playlist and, where soundscapes are supported, a soundscape for Focus, Short break, and Long break under Event defaults. A chosen playlist plays automatically, and an empty choice means silence. Each phase boundary starts a fresh track and avoids the previous one when alternatives exist. The soundscape choice is None (the default) or a soundscape, so a phase can play music or a soundscape alone.
+The event defaults of a project show a playlist and, where soundscapes are supported, a soundscape for Focus, Short break, and Long break. A chosen playlist plays automatically, and an empty choice means silence. Each phase boundary starts a fresh track and avoids the previous one when alternatives exist. The soundscape choice is None (the default) or a soundscape, so a phase can play music or a soundscape alone.
 
 The Calendar event panel uses the same choices for event overrides: one Playlist and one Soundscape row without Pomodoro, or a pair per phase with Pomodoro.
 

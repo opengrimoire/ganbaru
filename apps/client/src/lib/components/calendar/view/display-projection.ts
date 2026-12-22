@@ -1,4 +1,5 @@
 import type { CalendarEvent, EventSurfaceStatus } from "$lib/calendar/types";
+import { calendarProjectShown, type HiddenCalendarProjects } from "$lib/calendar/project-visibility";
 import type { CalendarEditPreview } from "$lib/api/calendar-edit";
 import type { EditSessionState } from "$lib/components/calendar/edit-session.svelte";
 import type { CreatePreview } from "$lib/components/calendar/edit-session.svelte";
@@ -12,14 +13,23 @@ import type { computeViewWindow } from "$lib/calendar/utils";
 
 type ViewWindow = ReturnType<typeof computeViewWindow>;
 
-/** Apply route and calendar visibility to already projected occurrences. */
+/**
+ * Apply route, calendar, and project visibility to already projected occurrences. An occurrence in `editedIds` stays in
+ * view while its project is hidden, so an open draft never vanishes under its panel.
+ */
 export function visibleCalendarEvents(input: {
   events: CalendarEvent[];
   visibleCalendarIds: ReadonlySet<string>;
+  /** Projects left out, or null for a view already scoped to one project. */
+  hiddenProjects: HiddenCalendarProjects | null;
+  editedIds?: ReadonlySet<string>;
   filter?: (event: CalendarEvent) => boolean;
 }): CalendarEvent[] {
-  const visible = input.events.filter((event) => input.visibleCalendarIds.has(event.calendarId));
-  return input.filter ? visible.filter(input.filter) : visible;
+  const { hiddenProjects, editedIds, filter } = input;
+  return input.events.filter((event) =>
+    input.visibleCalendarIds.has(event.calendarId)
+    && (!hiddenProjects || calendarProjectShown(hiddenProjects, event.projectId) || editedIds?.has(event.id) === true)
+    && (!filter || filter(event)));
 }
 
 /** Merge native source-family review with cached occurrences and immediate card feedback. */

@@ -97,6 +97,8 @@ export const configuration = {
       trustRevoke: "Revocar confianza",
     },
     defaults: "Predeterminados de eventos",
+    defaultsTitle: (project: string) => `Predeterminados de eventos de ${project}`,
+    defaultsClose: "Cerrar predeterminados de eventos",
     defaultEventName: "Nombre del evento",
     defaultDuration: "Duración",
     defaultDurationNone: "Ninguna",

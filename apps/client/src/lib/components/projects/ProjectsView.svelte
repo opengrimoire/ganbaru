@@ -624,6 +624,7 @@
             <div class="h-full min-h-112 overflow-hidden">
               <CalendarView
                 eventFilter={(event) => taskQuery.eventMatches(event)}
+                projectId={selectedProjectId}
                 createDefaults={projectCalendarCreateDefaults}
                 initialViewMode={projectCalendarViewMode}
                 onViewModeChange={(mode) => {

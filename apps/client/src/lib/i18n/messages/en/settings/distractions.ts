@@ -20,7 +20,7 @@ export const distractions = {
     blockDuringShortBreaks: "Block during short breaks",
     blockDuringLongBreaks: "Block during long breaks",
     pauseIfFocusPaused: "Pause while focus is paused",
-    pauseIfFocusPausedDescription: "Only when you pause it yourself, not when you go idle",
+    pauseIfFocusPausedDescription: "Blocking returns when you resume",
     websiteMode: "Website mode",
     websiteModeDescription: "Choose how listed websites are handled",
     blacklistDescription: "Blocks listed websites",

@@ -323,6 +323,8 @@ export const chat = {
       ? `No se puede compartir ${channel} aquí. ${names} y ${remaining} más no tienen acceso.`
       : `No se puede compartir ${channel} aquí. ${names} no tiene acceso.`,
     agentNeedsSetup: (name: string) => `${name} requiere configurar el proveedor o dispositivo antes de iniciar el trabajo.`,
+    deprecatedAgent: (name: string) => `${name} (descontinuado)`,
+    agentModelNotOffered: (name: string) => `El modelo de ${name} ya no se ofrece, así que menciona a otro agente.`,
     agentChannelAccessUnavailable: "Este agente ya no tiene acceso activo al canal de destino.",
     unavailableEnvironmentReferences: (names: string) => `Estos entornos de ejecución referenciados no están disponibles: ${names}.`,
     providerCannotUseHostTools: "Este proveedor no puede usar las herramientas mediadas por la aplicación que requieren estas referencias.",

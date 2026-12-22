@@ -38,6 +38,7 @@ export const chatErrors = {
     agentNotGranted: (name: string) => `Ask ${name} to allow their agent here.`,
     agentNotGrantedUnknownOwner: "Ask the agent's owner to allow their agent here.",
     ownerOnlyAgent: "Only its owner can prompt this agent.",
+    modelNotOffered: "The model this agent runs is no longer offered, so mention another agent.",
     partnerBlocked: "Unblock this person to write to them again.",
     partnerLeft: "This person is no longer in the project, so the conversation is read only.",
     channelShared: "A channel shared on its own can only stay archived.",

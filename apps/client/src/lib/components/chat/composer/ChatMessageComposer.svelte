@@ -45,6 +45,7 @@
     isModelCommandEntry,
     mergePromptCatalog,
     modelCommandEntries,
+    namesModel,
   } from "$lib/chat/composer/command-model";
   import { composerCollapsed } from "$lib/chat/composer/collapse";
   import { composerMeterRead, type ComposerStatusRead } from "$lib/chat/composer/composer-meter";
@@ -1960,6 +1961,8 @@
     const blockers: string[] = [];
     if (agent && agentNeedsSetupHere(agent.configurationState, localExecutionAvailable)) {
       blockers.push(t("chat.organization.agentNeedsSetup", agent.participant.displayName));
+    } else if (agent && chat.agentsWithoutModel.has(agentId) && !namesModel(draftPlainText)) {
+      blockers.push(t("chat.organization.agentModelNotOffered", agent.participant.displayName));
     }
     if (target && !target.eligible) {
       blockers.push(target.unavailableReason ?? t("chat.organization.targetUnavailable"));

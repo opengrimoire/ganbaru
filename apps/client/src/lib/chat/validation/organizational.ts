@@ -204,6 +204,7 @@ export function parseChatDeviceProviderStatus(
     deviceId: readIdentifier(record.deviceId, `${label}.deviceId`),
     available: readBoolean(record.available, `${label}.available`),
     models: readArray(record.models, `${label}.models`, parseProviderModel),
+    modelsPartial: readBoolean(record.modelsPartial, `${label}.modelsPartial`),
     usageLimits: readNullable(record.usageLimits, `${label}.usageLimits`, parseProviderUsageLimitsObservation),
   };
 }

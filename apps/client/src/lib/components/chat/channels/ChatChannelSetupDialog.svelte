@@ -11,6 +11,7 @@
   import type { ChatChannelRead, ChatChannelMembershipRemovalPreview } from "$lib/chat/contracts";
   import type { ChatSidebarSection } from "$lib/chat/channel-sections";
   import { MAX_CHANNEL_NAME_LENGTH, applyChannelNameDraft, channelName, channelNameTaken } from "$lib/chat/channel-name";
+  import { agentLabel } from "$lib/chat/agents/agent-model";
   import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
   import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import { peopleInTierOrder, projectMemberTier, type PersonTier, type TieredPerson } from "$lib/chat/channel-people";
@@ -646,7 +647,7 @@
           heading={t("chat.organization.agents")}
           rows={memberAgents}
           key={(agent) => agent.participant.id}
-          rowName={(agent) => agent.participant.displayName}
+          rowName={(agent) => agentLabel(t, agent.participant, chat.agentsWithoutModel)}
           others={(count) => t("chat.organization.otherAgents", count)}
           empty={t("chat.organization.noAgentsInChannel")}
           avatarSize={MEMBER_AVATAR_SIZE}
@@ -655,7 +656,7 @@
             <button bind:this={addAgentsButton} type="button" class="member-add-button" aria-haspopup="dialog" aria-expanded={picker === "agents"} data-add-agents onclick={() => { picker = "agents"; }}><Bot size={13} />{t("chat.organization.addAgents")}</button>
           {/snippet}
           {#snippet row(agent)}
-            <MemberRow name={agent.participant.displayName} detail={agentNeedsSetupHere(agent.configurationState) ? t("chat.organization.needsSetup") : null}>
+            <MemberRow name={agentLabel(t, agent.participant, chat.agentsWithoutModel)} detail={agentNeedsSetupHere(agent.configurationState) ? t("chat.organization.needsSetup") : null}>
               {#snippet avatar()}<ChatParticipantAvatar participant={agent.participant} {agent} size={MEMBER_AVATAR_SIZE} />{/snippet}
               {#snippet trailing()}
                 {#if currentAgentIds.has(agent.participant.id)}

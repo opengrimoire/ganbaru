@@ -334,6 +334,7 @@ describe("parseChatDeviceProviderStatus", () => {
       capabilities: [],
       options: [],
     }],
+    modelsPartial: true,
     usageLimits: null,
   };
 
@@ -341,6 +342,7 @@ describe("parseChatDeviceProviderStatus", () => {
     const status = parseChatDeviceProviderStatus(statusWire);
     expect(status.deviceId).toBe("device:desk");
     expect(status.available).toBe(true);
+    expect(status.modelsPartial).toBe(true);
     expect(status.models.map((model) => model.displayName)).toEqual(["GPT-5"]);
     expect(status.usageLimits).toBeNull();
   });

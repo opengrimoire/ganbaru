@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChatAgentResolvedAccessRead } from "$lib/chat/contracts";
+import type { ChatAgentKind, ChatAgentResolvedAccessRead, ProviderModel } from "$lib/chat/contracts";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
@@ -7,7 +7,8 @@ import {
   chatAccessOptions,
   chatAccessSourceLabel,
   chatAgentBehaviorLine,
-  chatAgentDefaultModelName,
+  chatAgentDefaultModelId,
+  chatAgentModelSentence,
   chatScopeSourceLine,
   effectiveAccessEditsFiles,
   ownAccessAvailable,
@@ -140,25 +141,69 @@ describe("chatAgentBehaviorLine", () => {
   });
 });
 
-describe("chatAgentDefaultModelName", () => {
-  const catalog = { models: [{ id: "gpt-5", displayName: "GPT-5" }], recommendedModelId: null };
+function model(id: string, displayName: string, options: ProviderModel["options"] = []): ProviderModel {
+  return { id, displayName, description: null, contextLimit: null, availability: "available", capabilities: [], options };
+}
 
-  it("uses the catalog name of the agent's model, or the recommended one when the catalog lacks it", () => {
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "gpt-5" }, catalog)).toBe("GPT-5");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "o9" }, catalog)).toBe("the model set in the provider");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "o9" }, { ...catalog, recommendedModelId: "gpt-5" })).toBe("GPT-5");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "gpt-5" }, null)).toBe("gpt-5");
+describe("chatAgentDefaultModelId", () => {
+  const catalog = { models: [model("claude-opus-5-5", "Opus 5.5")], recommendedModelId: "claude-opus-5-5" };
+
+  it("keeps the agent's own model when the catalog lacks it, so another model never stands in for it", () => {
+    expect(chatAgentDefaultModelId({ providerManagedModel: false, modelId: "claude-opus-4" }, catalog)).toBe("claude-opus-4");
   });
 
-  it("names the provider's configured model when the agent has no model and no catalog", () => {
-    expect(chatAgentDefaultModelName(tEn, null, null)).toBe("the model set in the provider");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: true, modelId: null }, null)).toBe("the model set in the provider");
+  it("uses the recommended model for an agent without one", () => {
+    expect(chatAgentDefaultModelId({ providerManagedModel: false, modelId: null }, catalog)).toBe("claude-opus-5-5");
+    expect(chatAgentDefaultModelId(null, null)).toBeNull();
+  });
+});
+
+describe("chatAgentModelSentence", () => {
+  const effort: ProviderModel["options"] = [{
+    kind: "choice",
+    key: "reasoning_effort",
+    label: "Reasoning effort",
+    description: null,
+    options: [{ value: "high", label: "High", description: null }],
+    defaultValue: null,
+  }];
+  const catalog = {
+    models: [model("claude-opus-5-5", "Claude Opus 5.5", effort), model("claude-sonnet-5-5", "Claude Sonnet 5.5")],
+    recommendedModelId: "claude-sonnet-5-5",
+  };
+  const running = (agentKind: ChatAgentKind, displayName: string, modelId: string | null, effortValue?: string) => ({
+    agentKind,
+    providerFamilyId: "claude",
+    participant: {
+      id: `agent:${displayName}`,
+      kind: "ai_agent" as const,
+      displayName,
+      avatar: { schemaVersion: 1, value: {} },
+      revision: 1,
+      archivedAt: null,
+    },
+    latestPolicy: {
+      providerManagedModel: false,
+      modelId,
+      modelOptions: effortValue ? [{ key: "reasoning_effort", value: { kind: "choice" as const, value: effortValue } }] : [],
+    },
   });
 
-  it("names the recommended model when the agent has no model of its own", () => {
-    const claude = { models: [{ id: "fable", displayName: "Fable 9" }, { id: "opus", displayName: "Opus 9" }], recommendedModelId: "opus" };
-    expect(chatAgentDefaultModelName(tEn, null, claude)).toBe("Opus 9");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: true, modelId: null }, claude)).toBe("Opus 9");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "fable" }, claude)).toBe("Fable 9");
+  it("says that an agent on a line always runs its newest model", () => {
+    expect(chatAgentModelSentence(tEn, running("line", "Opus", null), catalog)).toBe("Always the newest Opus");
+    expect(chatAgentModelSentence(tEn, running("custom", "Reviewer", "sonnet"), null)).toBe("Always the newest Sonnet");
+  });
+
+  it("names a fixed model by its short name, with the effort the agent chooses", () => {
+    expect(chatAgentModelSentence(tEn, running("custom", "Reviewer", "claude-opus-5-5", "high"), catalog)).toBe("Always Opus 5.5, High effort");
+    expect(chatAgentModelSentence(tEn, running("model", "Sonnet 5.5", "claude-sonnet-5-5"), catalog)).toBe("Always Sonnet 5.5");
+  });
+
+  it("still names a model the catalog lost", () => {
+    expect(chatAgentModelSentence(tEn, running("model", "Opus 4.7", "claude-opus-4-7"), catalog)).toBe("Always Opus 4.7");
+  });
+
+  it("names the provider's own choice when nothing else is known", () => {
+    expect(chatAgentModelSentence(tEn, running("custom", "Reviewer", null), null)).toBe("Always the model set in the provider");
   });
 });

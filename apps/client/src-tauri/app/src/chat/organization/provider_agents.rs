@@ -7,10 +7,9 @@
 //! agents. Which provider installation runs an agent is a device-local choice made
 //! here.
 
-use super::agent_kinds::{family_model_lines, line_display_name};
 use super::common::new_id;
 use super::reads::LocalProviderInstances;
-use super::workflow::insert_policy_revision;
+use super::workflow::{insert_policy_revision, parse_model_selection};
 use super::{identifier_error, now_timestamp, persistence_error};
 use crate::chat::device_state::read_active_device_scope;
 use crate::chat::settings::credential_shape;
@@ -18,10 +17,12 @@ use crate::chat::settings_commands::ProviderInstanceRead;
 use ganbaru_chat::coordination::contracts::ChatAgentPolicyInput;
 use ganbaru_chat::derived_keys::{catalog_agent_id, line_agent_id};
 use ganbaru_chat::provider_status::ProviderStatusContent;
-use ganbaru_chat_contracts::model_recommendation::{
-    is_gated_line, is_model_line, newest_model_of_line,
+use ganbaru_chat_contracts::model_lines::{
+    agent_model_name, is_line_alias, is_model_line, line_display_name, line_starts_off,
+    model_upstream, offered_lines, upstream_agent_model_name,
 };
 use ganbaru_chat_contracts::models::*;
+use ganbaru_chat_contracts::provider_names::provider_agent_suffix;
 use ganbaru_chat_providers::account_use::account_use;
 use ganbaru_chat_providers::{ProviderDriverFactory, ProviderDriverRegistry};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -267,7 +268,11 @@ pub(crate) async fn ensure_device_provider_agents(
         .by_family
         .keys()
         .map(|family| {
-            let catalog = providers.catalogs.get(family).cloned().unwrap_or_default();
+            let catalog = providers
+                .catalogs
+                .get(family)
+                .cloned()
+                .unwrap_or_else(|| family_catalog_of(family, &[]));
             (family.clone(), catalog)
         })
         .collect();
@@ -279,19 +284,15 @@ pub(crate) async fn ensure_device_provider_agents(
 pub(crate) struct FamilyCatalog {
     /// The agent of each model the catalog offers.
     pub(crate) agents: Vec<CatalogAgent>,
-    /// The gated model lines of the family, such as Mythos, that the catalog offers a model of.
-    pub(crate) gated_lines: Vec<&'static str>,
+    /// The model lines of the family that get a built-in agent.
+    pub(crate) lines: Vec<&'static str>,
 }
 
 /// What the catalog `models` of the provider family `family` offers its built-in agents.
 pub(crate) fn family_catalog_of(family: &str, models: &[ProviderModel]) -> FamilyCatalog {
     FamilyCatalog {
-        agents: catalog_agents_of(models),
-        gated_lines: family_model_lines(family)
-            .iter()
-            .copied()
-            .filter(|line| is_gated_line(line) && newest_model_of_line(line, models).is_some())
-            .collect(),
+        agents: catalog_agents_of(family, models),
+        lines: offered_lines(family, models),
     }
 }
 
@@ -306,22 +307,24 @@ pub(crate) struct CatalogAgent {
     pub(crate) archived: bool,
 }
 
-/// The agent of each model in `models` that can run: every model but a model line alias such as
-/// `opus`, which its line's agent already stands for, and those the provider reports
-/// unavailable. Each starts turned off, since the line agents, which follow the newest model,
-/// are the ones most channels want; a person turns on the versions they need.
-pub(crate) fn catalog_agents_of(models: &[ProviderModel]) -> Vec<CatalogAgent> {
-    models
+/// The agent of each model in `models`, the catalog of `family`, that can run: every model but
+/// those a line's agent already stands for, such as the `opus` alias, and those the provider
+/// reports unavailable. Each starts turned off, since the line agents, which follow the newest
+/// model, are the ones most channels want; a person turns on the versions they need. Models the
+/// provider serves itself come first, so they get the plain name when an upstream provider offers
+/// the same model.
+pub(crate) fn catalog_agents_of(family: &str, models: &[ProviderModel]) -> Vec<CatalogAgent> {
+    let mut agents: Vec<CatalogAgent> = models
         .iter()
         .filter(|model| {
-            !is_model_line(model.id.as_str())
+            !is_line_alias(family, model.id.as_str(), &model.display_name)
                 && !matches!(
                     model.availability,
                     ModelAvailability::Unavailable | ModelAvailability::Deprecated
                 )
         })
         .filter_map(|model| {
-            let display_name = agent_model_name(&model.display_name);
+            let display_name = agent_model_name(family, model.id.as_str(), &model.display_name);
             (!display_name.is_empty() && !display_name.contains('@')).then(|| CatalogAgent {
                 model_id: model.id.clone(),
                 display_name,
@@ -329,36 +332,11 @@ pub(crate) fn catalog_agents_of(models: &[ProviderModel]) -> Vec<CatalogAgent> {
                 archived: true,
             })
         })
-        .collect()
-}
-
-/// The name a model is tagged by, from the `display_name` its catalog gives it: hyphens become
-/// spaces, a name puts its line before its version, and an OpenAI name drops `GPT`, since every
-/// OpenAI model is a GPT, so `GPT-6-Luna` and `6 Luna` are tagged `Luna 6`. A bare `GPT-5` keeps
-/// `GPT` so it still names a model.
-pub(crate) fn agent_model_name(display_name: &str) -> String {
-    let spaced = display_name
-        .replace('-', " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let words: Vec<&str> = spaced.split(' ').collect();
-    let named = match words.as_slice() {
-        [first, rest @ ..] if first.eq_ignore_ascii_case("gpt") && rest.len() > 1 => rest,
-        all => all,
-    };
-    let [version, rest @ ..] = named else {
-        return spaced;
-    };
-    let is_version = version.starts_with(|character: char| character.is_ascii_digit())
-        && version
-            .chars()
-            .all(|character| character.is_ascii_digit() || character == '.');
-    if is_version && !rest.is_empty() {
-        format!("{} {version}", rest.join(" "))
-    } else {
-        spaced
-    }
+        .collect();
+    agents.sort_by_key(|agent| {
+        model_upstream(agent.model_id.as_str()).is_some_and(|upstream| upstream != family)
+    });
+    agents
 }
 
 /// The effort a new agent of a model starts with: `medium` when the model offers it, else its
@@ -389,13 +367,14 @@ pub(crate) fn default_effort(options: &[ModelOptionDefinition]) -> Option<ModelO
     })
 }
 
-/// Creates, for each family of `families`, the built-in agent of each model line the family
+/// Creates, for each family of `families`, the built-in agent of each model line its catalog
 /// offers, such as Opus or Sol, under the id derived from the family and line, and the agent of
 /// each of its catalog models, such as Opus 5.5, under the id derived from the family and model.
-/// A catalog agent always runs its model and starts with its effort, and it is skipped when
-/// another agent already holds its name, so each `@` mention names one agent. An existing agent,
-/// archived or not, is left as it is, so running it again changes nothing and two devices that
-/// detect one family write the same agents.
+/// A catalog agent always runs its model and starts with its effort. When another agent already
+/// holds its name it is named with its upstream provider, or skipped when that is taken too, so
+/// each `@` mention names one agent. An existing agent, archived or not, only takes the current
+/// form of its name, so running it again changes nothing and two devices that detect one family
+/// write the same agents.
 pub(crate) async fn ensure_provider_agents(
     pool: &SqlitePool,
     families: &BTreeMap<String, FamilyCatalog>,
@@ -404,49 +383,147 @@ pub(crate) async fn ensure_provider_agents(
         return Ok(());
     }
     let now = now_timestamp()?;
-    let invalid_family =
-        |_| ChatError::validation("providerFamilyId", "The provider family is not valid");
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     for (family, catalog) in families {
-        for line in family_model_lines(family) {
-            if is_gated_line(line) && !catalog.gated_lines.contains(line) {
-                continue;
-            }
-            let agent_id = line_agent_id(family, line).map_err(invalid_family)?;
-            let display_name = line_display_name(line);
-            insert_agent(&mut transaction, &agent_id, family, &display_name, &now).await?;
+        rename_catalog_agents(&mut transaction, family, &now).await?;
+        for line in &catalog.lines {
+            insert_line_agent(&mut transaction, family, line, &now).await?;
         }
         for agent in &catalog.agents {
-            let agent_id =
-                catalog_agent_id(family, agent.model_id.as_str()).map_err(invalid_family)?;
-            insert_catalog_agent(&mut transaction, &agent_id, family, agent, &now).await?;
+            insert_catalog_agent(&mut transaction, family, agent, &now).await?;
         }
     }
     transaction.commit().await.map_err(persistence_error)
 }
 
-/// Inserts the catalog agent `agent_id` of `family` with its model as policy, turned off when
-/// `agent` starts archived, unless the vault has it or another agent holds its name.
-async fn insert_catalog_agent(
+fn invalid_family<E>(_: E) -> ChatError {
+    ChatError::validation("providerFamilyId", "The provider family is not valid")
+}
+
+/// Whether an agent other than `agent_id` holds `name`, ignoring case.
+async fn agent_name_taken(
     transaction: &mut Transaction<'_, Sqlite>,
+    name: &str,
     agent_id: &str,
-    family: &str,
-    agent: &CatalogAgent,
-    now: &UtcTimestamp,
-) -> ChatResult<()> {
+) -> ChatResult<bool> {
     let taken: Option<i64> = sqlx::query_scalar(
         "SELECT 1 FROM chat_participants
          WHERE participant_kind = 'ai_agent' AND lower(display_name) = lower(?) AND id <> ?",
     )
-    .bind(&agent.display_name)
+    .bind(name)
     .bind(agent_id)
     .fetch_optional(&mut **transaction)
     .await
     .map_err(persistence_error)?;
-    if taken.is_some() {
-        return Ok(());
+    Ok(taken.is_some())
+}
+
+/// Gives each stored catalog agent of `family` the current form of its name, unless another agent
+/// holds it. The name comes only from the stored name and model, so every device writes the same
+/// one. Agents a person named are left alone.
+async fn rename_catalog_agents(
+    transaction: &mut Transaction<'_, Sqlite>,
+    family: &str,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    let agents: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT participant.id, participant.display_name, policy.model_selection_data
+         FROM chat_agents agent
+         JOIN chat_participants participant ON participant.id = agent.participant_id
+         JOIN chat_agent_policy_revisions policy
+           ON policy.id = agent.current_policy_revision_id
+          AND policy.agent_id = agent.participant_id
+         WHERE agent.provider_family_id = ?
+         ORDER BY participant.id",
+    )
+    .bind(family)
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    for (agent_id, stored, model_selection) in agents {
+        let Some(model_id) = parse_model_selection(model_selection)?.model_id else {
+            continue;
+        };
+        if catalog_agent_id(family, model_id.as_str()).map_err(invalid_family)? != agent_id {
+            continue;
+        }
+        let name = agent_model_name(family, model_id.as_str(), &stored);
+        if name == stored
+            || name.is_empty()
+            || agent_name_taken(transaction, &name, &agent_id).await?
+        {
+            continue;
+        }
+        sqlx::query("UPDATE chat_participants SET display_name = ?, updated_at = ? WHERE id = ?")
+            .bind(&name)
+            .bind(now.as_str())
+            .bind(&agent_id)
+            .execute(&mut **transaction)
+            .await
+            .map_err(persistence_error)?;
     }
-    if !insert_agent(transaction, agent_id, family, &agent.display_name, now).await? {
+    Ok(())
+}
+
+/// Inserts the agent of the model line `line` of `family` unless the vault has it, turned off when
+/// the line starts so. A line whose name a person's agent already holds is named with its provider.
+async fn insert_line_agent(
+    transaction: &mut Transaction<'_, Sqlite>,
+    family: &str,
+    line: &str,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    let agent_id = line_agent_id(family, line).map_err(invalid_family)?;
+    let mut display_name = line_display_name(line);
+    if agent_name_taken(transaction, &display_name, &agent_id).await?
+        && let Some(suffix) = provider_agent_suffix(family)
+    {
+        display_name = format!("{display_name} {suffix}");
+    }
+    if insert_agent(transaction, &agent_id, family, &display_name, now).await?
+        && line_starts_off(family, line)
+    {
+        archive_agent(transaction, &agent_id, now).await?;
+    }
+    Ok(())
+}
+
+async fn archive_agent(
+    transaction: &mut Transaction<'_, Sqlite>,
+    agent_id: &str,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    sqlx::query("UPDATE chat_participants SET archived_at = ?, updated_at = ? WHERE id = ?")
+        .bind(now.as_str())
+        .bind(now.as_str())
+        .bind(agent_id)
+        .execute(&mut **transaction)
+        .await
+        .map_err(persistence_error)?;
+    Ok(())
+}
+
+/// Inserts the agent of the catalog model `agent` of `family` with its model as policy, turned off
+/// when `agent` starts archived, unless the vault has it or no name is free for it.
+async fn insert_catalog_agent(
+    transaction: &mut Transaction<'_, Sqlite>,
+    family: &str,
+    agent: &CatalogAgent,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    let model_id = agent.model_id.as_str();
+    let agent_id = &catalog_agent_id(family, model_id).map_err(invalid_family)?;
+    let mut display_name = agent.display_name.clone();
+    if agent_name_taken(transaction, &display_name, agent_id).await? {
+        let Some(name) = upstream_agent_model_name(family, model_id, &display_name) else {
+            return Ok(());
+        };
+        if agent_name_taken(transaction, &name, agent_id).await? {
+            return Ok(());
+        }
+        display_name = name;
+    }
+    if !insert_agent(transaction, agent_id, family, &display_name, now).await? {
         return Ok(());
     }
     let participant_id = ChatParticipantId::new(agent_id).map_err(identifier_error)?;
@@ -462,13 +539,7 @@ async fn insert_catalog_agent(
     };
     insert_policy_revision(transaction, &participant_id, &policy, now).await?;
     if agent.archived {
-        sqlx::query("UPDATE chat_participants SET archived_at = ?, updated_at = ? WHERE id = ?")
-            .bind(now.as_str())
-            .bind(now.as_str())
-            .bind(agent_id)
-            .execute(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
+        archive_agent(transaction, agent_id, now).await?;
     }
     Ok(())
 }
@@ -770,41 +841,182 @@ mod tests {
             name.to_string(),
             FamilyCatalog {
                 agents,
-                gated_lines: Vec::new(),
+                lines: offered_lines(name, &[]),
             },
         )])
     }
 
     #[test]
-    fn a_gated_line_gets_its_agent_only_where_the_catalog_offers_it() {
+    fn a_line_gets_its_agent_where_the_catalog_offers_it() {
         tauri::async_runtime::block_on(async {
             let pool = super::super::tests::migrated_pool().await;
-            let mythos = line_agent_id("claude", "mythos").unwrap();
-            let exists = |pool: SqlitePool, id: String| async move {
-                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM chat_participants WHERE id = ?")
-                    .bind(id)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap()
-                    == 1
-            };
+            ensure(&pool, "claude", &[]).await;
+            assert_eq!(
+                agent_names(&pool, "claude").await,
+                ["Fable", "Haiku", "Opus", "Sonnet"],
+                "before a catalog loads, only what every account can run"
+            );
 
-            let without = family_catalog_of("claude", &[catalog_model("opus", "Opus")]);
-            assert!(without.gated_lines.is_empty());
-            ensure_provider_agents(&pool, &BTreeMap::from([("claude".to_string(), without)]))
-                .await
-                .unwrap();
-            assert!(!exists(pool.clone(), mythos.clone()).await);
-            assert!(exists(pool.clone(), line_agent_id("claude", "fable").unwrap()).await);
+            let with = [catalog_model("claude-mythos-1", "Mythos 1")];
+            ensure(&pool, "claude", &with).await;
+            assert_eq!(
+                agent_names(&pool, "claude").await,
+                [
+                    "Fable",
+                    "Haiku",
+                    "Mythos",
+                    "Mythos 1 (off)",
+                    "Opus",
+                    "Sonnet"
+                ]
+            );
 
-            let with = family_catalog_of("claude", &[catalog_model("mythos", "Mythos")]);
-            assert_eq!(with.gated_lines, vec!["mythos"]);
-            assert!(with.agents.is_empty());
-            ensure_provider_agents(&pool, &BTreeMap::from([("claude".to_string(), with)]))
-                .await
-                .unwrap();
-            assert!(exists(pool.clone(), mythos).await);
+            ensure(&pool, "google", &[]).await;
+            assert!(agent_names(&pool, "google").await.is_empty());
+            let google = [
+                catalog_model("gemini-4-neon", "Gemini 4 Neon"),
+                catalog_model("gemini-helium", "Gemini Helium"),
+                catalog_model("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+                catalog_model("gemini-5-krypton", "Gemini 5 Krypton"),
+                catalog_model("gemini-3.8-flash", "Gemini 3.8 Flash"),
+            ];
+            ensure(&pool, "google", &google).await;
+            assert_eq!(
+                agent_names(&pool, "google").await,
+                [
+                    "Gemini 3.8 Flash (off)",
+                    "Helium",
+                    "Hydrogen (off)",
+                    "Hydrogen 4 (off)",
+                    "Krypton",
+                    "Krypton 5 (off)",
+                    "Neon",
+                    "Neon 4 (off)",
+                ]
+            );
         });
+    }
+
+    #[test]
+    fn a_model_several_providers_offer_gets_one_name_in_each() {
+        tauri::async_runtime::block_on(async {
+            let pool = super::super::tests::migrated_pool().await;
+            let opus = "Claude Opus 5.5";
+            ensure(&pool, "claude", &[catalog_model("claude-opus-5-5", opus)]).await;
+            ensure(&pool, "github", &[catalog_model("claude-opus-5.5", opus)]).await;
+            let models = [
+                catalog_model("anthropic/claude-opus-5.5", opus),
+                catalog_model("opencode/claude-opus-5.5", opus),
+                catalog_model("openrouter/anthropic/claude-opus-5.5", opus),
+            ];
+            for _ in 0..2 {
+                ensure(&pool, "opencode", &models).await;
+            }
+            assert_eq!(
+                agent_names(&pool, "claude").await,
+                ["Opus", "Opus 5.5 (off)"]
+            );
+            assert_eq!(
+                agent_names(&pool, "github").await,
+                ["Opus 5.5 Copilot (off)"]
+            );
+            assert_eq!(
+                agent_names(&pool, "opencode").await,
+                [
+                    "Opus 5.5 OpenCode (off)",
+                    "Opus 5.5 anthropic OpenCode (off)",
+                    "Opus 5.5 openrouter OpenCode (off)",
+                ]
+            );
+            let own = catalog_agent_id("opencode", "opencode/claude-opus-5.5").unwrap();
+            assert_eq!(name_of(&pool, &own).await, "Opus 5.5 OpenCode");
+        });
+    }
+
+    #[test]
+    fn stored_model_agents_take_the_current_name_and_named_agents_keep_theirs() {
+        tauri::async_runtime::block_on(async {
+            let pool = super::super::tests::migrated_pool().await;
+            let stored = |model: &str, name: &str| CatalogAgent {
+                model_id: ModelId::new(model).unwrap(),
+                display_name: name.to_string(),
+                model_options: Vec::new(),
+                archived: true,
+            };
+            let nano = stored("gpt-5.4-nano", "nano 5.4");
+            ensure_provider_agents(&pool, &family("codex", vec![nano]))
+                .await
+                .unwrap();
+            let kimi = stored("kimi-k3", "Kimi K3");
+            ensure_provider_agents(&pool, &family("github", vec![kimi]))
+                .await
+                .unwrap();
+            let github = ProviderFamilyId::new("github").unwrap();
+            create_custom_agent(&pool, &github, "Claude-opus", &policy("claude-opus-5.5"))
+                .await
+                .unwrap();
+
+            ensure(&pool, "codex", &[]).await;
+            ensure(&pool, "github", &[]).await;
+            assert_eq!(
+                name_of(&pool, &catalog_agent_id("codex", "gpt-5.4-nano").unwrap()).await,
+                "GPT 5.4 nano"
+            );
+            assert_eq!(
+                agent_names(&pool, "github").await,
+                ["Claude-opus", "Kimi K3 Copilot (off)"]
+            );
+        });
+    }
+
+    #[test]
+    fn a_line_named_like_a_persons_agent_adds_its_provider() {
+        tauri::async_runtime::block_on(async {
+            let pool = super::super::tests::migrated_pool().await;
+            let claude = ProviderFamilyId::new("claude").unwrap();
+            create_custom_agent(&pool, &claude, "krypton", &policy("sonnet"))
+                .await
+                .unwrap();
+            ensure(
+                &pool,
+                "google",
+                &[catalog_model("gemini-krypton", "Gemini Krypton")],
+            )
+            .await;
+            assert_eq!(agent_names(&pool, "google").await, ["Krypton Google"]);
+        });
+    }
+
+    /// Ensures the agents of `family` for a device whose catalog holds `models`.
+    async fn ensure(pool: &SqlitePool, family: &str, models: &[ProviderModel]) {
+        let catalog = family_catalog_of(family, models);
+        ensure_provider_agents(pool, &BTreeMap::from([(family.to_string(), catalog)]))
+            .await
+            .unwrap();
+    }
+
+    /// The names of the agents of `family` in order, with the ones turned off marked.
+    async fn agent_names(pool: &SqlitePool, family: &str) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT participant.display_name
+                    || CASE WHEN participant.archived_at IS NULL THEN '' ELSE ' (off)' END
+             FROM chat_agents agent
+             JOIN chat_participants participant ON participant.id = agent.participant_id
+             WHERE agent.provider_family_id = ?
+             ORDER BY participant.display_name",
+        )
+        .bind(family)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn name_of(pool: &SqlitePool, agent_id: &str) -> String {
+        sqlx::query_scalar("SELECT display_name FROM chat_participants WHERE id = ?")
+            .bind(agent_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
     }
 
     fn catalog_model(id: &str, display_name: &str) -> ProviderModel {
@@ -844,18 +1056,6 @@ mod tests {
     }
 
     #[test]
-    fn an_openai_model_is_named_by_its_line_and_then_its_version() {
-        assert_eq!(agent_model_name("GPT-6-Luna"), "Luna 6");
-        assert_eq!(agent_model_name("GPT-5.6-Terra"), "Terra 5.6");
-        assert_eq!(agent_model_name("gpt-5.5-codex-mini"), "codex mini 5.5");
-        assert_eq!(agent_model_name("GPT-5"), "GPT 5");
-        assert_eq!(agent_model_name("  Opus   5.5 "), "Opus 5.5");
-        assert_eq!(agent_model_name("Fable-5"), "Fable 5");
-        assert_eq!(agent_model_name("5.6 Sol"), "Sol 5.6");
-        assert_eq!(agent_model_name("GPT Image 1"), "GPT Image 1");
-    }
-
-    #[test]
     fn a_new_model_agent_starts_at_medium_else_the_highest_effort() {
         assert_eq!(
             default_effort(&[effort(&["low", "medium", "high"])]),
@@ -887,7 +1087,7 @@ mod tests {
             gone,
         ];
 
-        let all = catalog_agents_of(&models);
+        let all = catalog_agents_of("claude", &models);
         assert_eq!(
             all.iter()
                 .map(|agent| (agent.display_name.as_str(), agent.archived))
@@ -928,7 +1128,7 @@ mod tests {
                 .await
                 .unwrap();
             let mut renamed = agents.clone();
-            renamed[0].display_name = "Luna 6 on another device".to_string();
+            renamed[0].display_name = "Luna 6 elsewhere".to_string();
             renamed[1].archived = false;
             ensure_provider_agents(&pool, &family("codex", renamed))
                 .await

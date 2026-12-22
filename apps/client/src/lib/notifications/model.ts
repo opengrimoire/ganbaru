@@ -17,7 +17,8 @@ import { invitationProgress, openReceivedTransfers } from "$lib/components/invit
 import { isolateText } from "$lib/i18n/formatters";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { syncDeviceGivenName, type SyncConflictLine } from "$lib/sync/status";
-import type { ChatProjectPictureRead } from "$lib/chat/contracts";
+import type { WithdrawnAgent } from "$lib/chat/agents/agent-model";
+import type { ChatParticipantId, ChatProjectPictureRead } from "$lib/chat/contracts";
 import type { PictureIcon } from "$lib/profile/picture-icon";
 import { projectIconFromRow, projectImageFromRow } from "$lib/projects/image";
 import type { ProjectImage } from "$lib/projects/types";
@@ -29,6 +30,7 @@ export const NOTIFICATION_SOURCES = [
   "transfer",
   "contactRequest",
   "assignment",
+  "agentModel",
   "message",
   "note",
   "conflict",
@@ -45,7 +47,7 @@ export type NotificationTarget =
   | { kind: "contacts" }
   | { kind: "chat"; target: ChatNotificationTarget }
   | { kind: "notes"; pageId: string; blockId: string | null }
-  | { kind: "settings"; section: "data" | "about" };
+  | { kind: "settings"; section: "data" | "about" | "agents" };
 
 /** The person a notification is about, drawn as their avatar. */
 export interface NotificationPerson {
@@ -288,6 +290,30 @@ export function assignmentItems(
           assignmentId: signal.assignmentId,
         },
       },
+      keys: [key],
+    };
+  });
+}
+
+/** The key of the row that says the model of an agent is gone. */
+export function agentModelKey(agentId: ChatParticipantId): string {
+  return fitKey(`agentModel:${agentId}`);
+}
+
+/** Reports the agents of the person's channels whose provider stopped offering their model. */
+export function agentModelItems(t: Translate, agents: readonly WithdrawnAgent[]): NotificationItem[] {
+  return agents.map(({ agentId, name, iconFamilyId }) => {
+    const key = agentModelKey(agentId);
+    return {
+      key,
+      source: "agentModel",
+      title: t("notifications.agentModel", isolateText(name)),
+      detail: t("notifications.agentModelDetail"),
+      person: null,
+      agent: { name, iconFamilyId },
+      project: null,
+      atMs: null,
+      target: { kind: "settings", section: "agents" },
       keys: [key],
     };
   });

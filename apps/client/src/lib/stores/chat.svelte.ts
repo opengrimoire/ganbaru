@@ -60,6 +60,7 @@ import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { registerWindowCloseFlusher } from "$lib/windows/close-flush";
 import { AsyncFrameKeyedCoalescer } from "$lib/chat/timeline/frame-coalescer";
+import { agentsWithoutModel } from "$lib/chat/agents/agent-model";
 import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
 import { providerBecameReady, readyProviderInstances } from "$lib/chat/agents/agent-setup";
 import { getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
@@ -257,6 +258,8 @@ export class ChatStore {
   /** The channel or direct conversation this pane shows, the one owner of which of them is shown. */
   private selectedTarget = $state.raw<ChatPaneTarget | null>(null);
   agentIdentities = $derived([...this.agents, ...this.archivedAgents]);
+  /** The agents whose provider stopped offering their model, whose names say so where they are listed or picked. */
+  agentsWithoutModel = $derived(agentsWithoutModel(this.agentIdentities, this.settings));
   openReplyThreadId = $state<ChatReplyThreadId | null>(null);
   /**
    * The reply thread this pane shows on its own, as a workspace tab of its own, or null while it shows a channel.

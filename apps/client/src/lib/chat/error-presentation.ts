@@ -5,6 +5,9 @@ import { CHAT_ERROR_CODES, type ChatErrorCode, type ProbeState } from "./contrac
 /** The `details.reason` of work refused because the agent's provider account works only for its owner. */
 export const OWNER_ONLY_AGENT_REASON = "owner_only_agent";
 
+/** The `details.reason` of work refused because the provider no longer offers the model the agent runs. */
+export const MODEL_NOT_OFFERED_REASON = "model_not_offered";
+
 /**
  * `details.reason` values the backend attaches to Chat failures a person can trigger, and the
  * catalog message that explains each. Push request refusals are explained by their own card.
@@ -25,6 +28,7 @@ export const CHAT_ERROR_REASON_MESSAGES = {
   channel_shared: "chatErrors.reasons.channelShared",
   unattended_start_refused: "chatErrors.reasons.unattendedStartRefused",
   [OWNER_ONLY_AGENT_REASON]: "chatErrors.reasons.ownerOnlyAgent",
+  [MODEL_NOT_OFFERED_REASON]: "chatErrors.reasons.modelNotOffered",
 } as const satisfies Record<string, TranslationKey>;
 
 export type ChatErrorReason = keyof typeof CHAT_ERROR_REASON_MESSAGES;

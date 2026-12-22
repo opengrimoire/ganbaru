@@ -14,6 +14,7 @@ export const ANNOUNCED_SOURCES = [
   "approval",
   "transfer",
   "contactRequest",
+  "agentModel",
   "conflict",
   "authority",
   "backup",
@@ -64,12 +65,14 @@ export interface AnnouncementPass {
  * @param items Every listed notification, preview rows excluded.
  * @param readySources Sources whose list is complete now.
  * @param isUnread Whether the person has not read a row yet.
+ * @param heldKeys Keys a ready source cannot judge now, which stay recorded.
  */
 export function announcementPass(
   announced: Announced,
   items: readonly NotificationItem[],
   readySources: ReadonlySet<NotificationSource>,
   isUnread: (item: NotificationItem) => boolean,
+  heldKeys: ReadonlySet<string> = new Set(),
 ): AnnouncementPass {
   const ready = ANNOUNCED_SOURCES.filter((source) => readySources.has(source));
   const listed = items.filter(
@@ -84,7 +87,9 @@ export function announcementPass(
   const listedKeys = listed.flatMap((item) => item.keys).filter((key) => key.length <= MAX_NOTIFICATION_KEY_LENGTH);
   const readySet: ReadonlySet<string> = new Set(ready);
   const listedSet = new Set(listedKeys);
-  const kept = [...announced.keys].filter((key) => !readySet.has(sourceOfKey(key)) || listedSet.has(key));
+  const kept = [...announced.keys].filter((key) => (
+    !readySet.has(sourceOfKey(key)) || listedSet.has(key) || heldKeys.has(key)
+  ));
   const keys = [...new Set([...kept, ...listedKeys])];
   const sources = new Set([...announced.sources, ...ready]);
   const unchanged = keys.length === announced.keys.size

@@ -1,30 +1,23 @@
-//! The model a provider catalog recommends when nothing names one: a new agent, a composer
-//! without a remembered model, or a dispatch whose model this device's provider does not offer.
+//! The model a provider catalog recommends when nothing names one: a new agent or a composer
+//! without a remembered model.
 //!
 //! Provider defaults follow whatever was last chosen in the provider's own tool, so they are never
-//! recommended. Anthropic catalogs prefer Opus, then Mythos, Fable, Sonnet, and Haiku; OpenAI catalogs
-//! prefer Sol, then Astra, Terra, and Luna. Each tier takes its newest version, and plain
-//! variants win over fast, low-effort, or maximum-effort ones because they balance cost and
-//! capability.
+//! recommended. Each company's lines are preferred in the order the model line table gives, with
+//! the balanced flagship first: Opus, then Mythos, Fable, Sonnet, and Haiku for Anthropic; Sol,
+//! then Astra, Terra, and Luna for OpenAI; Neon, then Carbon and Helium for Google; Spark, then
+//! Wonder and Ember for Meta; and the newest numbered Grok for xAI. Each line takes its newest
+//! version, and plain variants win over fast, low-effort, or maximum-effort ones because they
+//! balance cost and capability.
 
+use crate::model_lines::{
+    ModelCompany, company_by_id, company_index, company_version, model_company,
+    recommended_line_rank, variant_counts,
+};
 use crate::models::{ModelAvailability, ModelId, ProviderModel};
 use std::cmp::Reverse;
 
-/// Anthropic tiers in recommendation order: the balanced flagship first, then by capability.
-const ANTHROPIC_TIERS: &[&str] = &["opus", "mythos", "fable", "sonnet", "haiku"];
-/// OpenAI tiers in recommendation order: the balanced flagship first, then by capability.
-const OPENAI_TIERS: &[&str] = &["sol", "astra", "terra", "luna"];
-/// Words that name a company's models without naming a tier.
-const ANTHROPIC_MARKERS: &[&str] = &["anthropic", "claude"];
-const OPENAI_MARKERS: &[&str] = &["openai", "gpt", "chatgpt", "codex", "o1", "o3", "o4"];
-const GOOGLE_MARKERS: &[&str] = &["google", "gemini"];
-const XAI_MARKERS: &[&str] = &["xai", "grok"];
 /// Model ids that route to whatever the provider decides instead of naming a model.
 const ROUTE_IDS: &[&str] = &["default", "auto"];
-/// Variant words that trade the balanced setting for speed, price, or maximum effort.
-const VARIANT_WORDS: &[&str] = &[
-    "fast", "max", "xhigh", "low", "thinking", "mini", "nano", "lite", "flash", "spark",
-];
 
 /// The company a provider family runs natively, whose models a mixed catalog prefers first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,17 +26,22 @@ pub enum NativeCompany {
     OpenAi,
     Google,
     Xai,
+    Meta,
     /// A provider that serves several companies without one of its own to prefer.
     None,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Company {
-    Anthropic,
-    OpenAi,
-    Google,
-    Xai,
-    Other,
+impl NativeCompany {
+    fn company(self) -> Option<&'static ModelCompany> {
+        company_by_id(match self {
+            Self::Anthropic => "anthropic",
+            Self::OpenAi => "openai",
+            Self::Google => "google",
+            Self::Xai => "xai",
+            Self::Meta => "meta",
+            Self::None => return None,
+        })
+    }
 }
 
 /// The id of the model `models` recommends for a provider that natively runs `native` models,
@@ -64,199 +62,29 @@ pub fn recommended_model_id(native: NativeCompany, models: &[ProviderModel]) -> 
         .map(|(_, model)| model.id.clone())
 }
 
-/// The model lines a provider that natively runs `native` models offers as built-in agents, in
-/// order of strength: Mythos, Fable, Opus, Sonnet, and Haiku for Anthropic, and Astra, Sol,
-/// Terra, and Luna for OpenAI. Other providers offer none, since their catalogs name no lines of
-/// their own. A line in [`is_gated_line`] gets its agent only where the catalog offers it.
-pub fn model_lines(native: NativeCompany) -> &'static [&'static str] {
-    match native {
-        NativeCompany::Anthropic => &["mythos", "fable", "opus", "sonnet", "haiku"],
-        NativeCompany::OpenAi => &["astra", "sol", "terra", "luna"],
-        NativeCompany::Google | NativeCompany::Xai | NativeCompany::None => &[],
-    }
-}
-
-/// Whether only some accounts can run `line`, such as Mythos, so its built-in agent is created
-/// only once a device's catalog offers a model of the line instead of for every account.
-pub fn is_gated_line(line: &str) -> bool {
-    line.eq_ignore_ascii_case("mythos")
-}
-
-/// The company the provider family `family_id` runs natively.
-pub fn family_native_company(family_id: &str) -> NativeCompany {
-    match family_id {
-        "claude" => NativeCompany::Anthropic,
-        "codex" => NativeCompany::OpenAi,
-        "google" => NativeCompany::Google,
-        "grok" => NativeCompany::Xai,
-        _ => NativeCompany::None,
-    }
-}
-
-/// Whether `model_id` names a model line, such as `opus` or `sol`, instead of one model.
-pub fn is_model_line(model_id: &str) -> bool {
-    let model_id = model_id.to_ascii_lowercase();
-    ANTHROPIC_TIERS.contains(&model_id.as_str()) || OPENAI_TIERS.contains(&model_id.as_str())
-}
-
-/// The id of the newest model of `line`, such as `gpt-5.6-sol` for `sol`, or `None` when
-/// `models` offers nothing selectable of that line. Plain variants win over fast, low-effort, or
-/// maximum-effort ones, as in [`recommended_model_id`].
-pub fn newest_model_of_line(line: &str, models: &[ProviderModel]) -> Option<ModelId> {
-    let line = line.to_ascii_lowercase();
-    models
-        .iter()
-        .filter(|model| {
-            matches!(
-                model.availability,
-                ModelAvailability::Available
-                    | ModelAvailability::Stale
-                    | ModelAvailability::Unknown
-            ) && words(model).contains(&line)
-        })
-        .enumerate()
-        .min_by_key(|(index, model)| {
-            let words = words(model);
-            (
-                Reverse(version(model)),
-                words
-                    .iter()
-                    .filter(|word| VARIANT_WORDS.contains(&word.as_str()))
-                    .count(),
-                words.iter().filter(|word| !is_identity_word(word)).count(),
-                *index,
-            )
-        })
-        .map(|(_, model)| model.id.clone())
-}
-
 type Rank = (usize, usize, Reverse<Vec<u64>>, usize, usize, usize);
 
 fn rank(native: NativeCompany, model: &ProviderModel, index: usize) -> Rank {
-    let words = words(model);
-    let company = company(&words);
-    let tier = match company {
-        Company::Anthropic => tier_rank(&words, ANTHROPIC_TIERS),
-        Company::OpenAi => tier_rank(&words, OPENAI_TIERS),
-        Company::Google | Company::Xai | Company::Other => 0,
-    };
-    // Unknown companies keep the provider's order, since their versions say nothing comparable.
-    let version = if company == Company::Other {
-        Vec::new()
-    } else {
-        version(model)
-    };
-    let variants = words
-        .iter()
-        .filter(|word| VARIANT_WORDS.contains(&word.as_str()))
-        .count();
-    let extra = words.iter().filter(|word| !is_identity_word(word)).count();
-    (
-        company_rank(native, company),
-        tier,
-        Reverse(version),
-        variants,
-        extra,
-        index,
-    )
-}
-
-fn company_rank(native: NativeCompany, company: Company) -> usize {
-    let native = match native {
-        NativeCompany::Anthropic => Some(Company::Anthropic),
-        NativeCompany::OpenAi => Some(Company::OpenAi),
-        NativeCompany::Google => Some(Company::Google),
-        NativeCompany::Xai => Some(Company::Xai),
-        NativeCompany::None => None,
-    };
-    if native == Some(company) {
-        return 0;
-    }
+    let native = native.company();
+    let company = model_company(native, model.id.as_str(), &model.display_name)
+        .filter(|company| company.has_lines());
+    let (variants, extra) = variant_counts(model);
     match company {
-        Company::Anthropic => 1,
-        Company::OpenAi => 2,
-        Company::Google => 3,
-        Company::Xai => 4,
-        Company::Other => 5,
+        Some(company) => (
+            if native.is_some_and(|native| native.id == company.id) {
+                0
+            } else {
+                company_index(company) + 1
+            },
+            recommended_line_rank(company, model),
+            Reverse(company_version(company, model)),
+            variants,
+            extra,
+            index,
+        ),
+        // Unknown companies keep the provider's order, since their versions say nothing comparable.
+        None => (usize::MAX, 0, Reverse(Vec::new()), variants, extra, index),
     }
-}
-
-fn tier_rank(words: &[String], tiers: &[&str]) -> usize {
-    tiers
-        .iter()
-        .position(|tier| words.iter().any(|word| word == tier))
-        .unwrap_or(tiers.len())
-}
-
-fn company(words: &[String]) -> Company {
-    let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
-    if has(ANTHROPIC_MARKERS) || has(ANTHROPIC_TIERS) {
-        Company::Anthropic
-    } else if has(OPENAI_MARKERS) {
-        Company::OpenAi
-    } else if has(GOOGLE_MARKERS) {
-        Company::Google
-    } else if has(XAI_MARKERS) {
-        Company::Xai
-    } else {
-        Company::Other
-    }
-}
-
-fn is_identity_word(word: &str) -> bool {
-    word.chars().all(|character| character.is_ascii_digit())
-        || [
-            ANTHROPIC_MARKERS,
-            ANTHROPIC_TIERS,
-            OPENAI_MARKERS,
-            OPENAI_TIERS,
-            GOOGLE_MARKERS,
-            XAI_MARKERS,
-        ]
-        .iter()
-        .any(|list| list.contains(&word))
-}
-
-/// The lowercase alphanumeric words of a model's id and display name.
-fn words(model: &ProviderModel) -> Vec<String> {
-    format!("{} {}", model.id.as_str(), model.display_name)
-        .to_ascii_lowercase()
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// The first version in a model's id or display name, such as `[5, 5]` for `claude-opus-5-5`
-/// or for an `opus` alias named `Opus 5.5`.
-fn version(model: &ProviderModel) -> Vec<u64> {
-    let identity = format!("{} {}", model.id.as_str(), model.display_name);
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut previous_separator = true;
-    for character in identity.chars() {
-        if character.is_ascii_digit() && (previous_separator || !current.is_empty()) {
-            current.push(character);
-            continue;
-        }
-        if !current.is_empty() {
-            parts.push(current.parse().unwrap_or(u64::MAX));
-            current.clear();
-            if (character == '.' || character == '-') && parts.len() < 3 {
-                previous_separator = true;
-                continue;
-            }
-            return parts;
-        }
-        if !parts.is_empty() {
-            return parts;
-        }
-        previous_separator = !character.is_ascii_alphanumeric();
-    }
-    if !current.is_empty() {
-        parts.push(current.parse().unwrap_or(u64::MAX));
-    }
-    parts
 }
 
 #[cfg(test)]
@@ -294,22 +122,6 @@ mod tests {
             recommended(NativeCompany::Anthropic, &models).as_deref(),
             Some("opus")
         );
-    }
-
-    #[test]
-    fn a_line_resolves_to_its_newest_plain_model() {
-        let models = [
-            model("gpt-5.5-sol", "GPT-5.5-Sol"),
-            model("gpt-5.6-sol-fast", "GPT-5.6-Sol-Fast"),
-            model("gpt-5.6-sol", "GPT-5.6-Sol"),
-            model("gpt-5.6-astra", "GPT-5.6-Astra"),
-        ];
-        let newest =
-            |line: &str| newest_model_of_line(line, &models).map(|id| id.as_str().to_string());
-        assert_eq!(newest("sol").as_deref(), Some("gpt-5.6-sol"));
-        assert_eq!(newest("Astra").as_deref(), Some("gpt-5.6-astra"));
-        assert_eq!(newest("luna"), None);
-        assert!(is_model_line("Opus") && is_model_line("sol") && !is_model_line("gpt-5.6-sol"));
     }
 
     #[test]
@@ -393,6 +205,34 @@ mod tests {
     }
 
     #[test]
+    fn google_and_meta_prefer_their_balanced_line_over_the_catalog_order() {
+        let google = [
+            model("gemini-3.8-flash", "Gemini 3.8 Flash"),
+            model("gemini-helium", "Gemini Helium"),
+            model("gemini-4-carbon", "Gemini 4 Carbon"),
+            model("gemini-4-neon", "Gemini 4 Neon"),
+            model("claude-opus-5-5", "Claude Opus 5.5"),
+        ];
+        assert_eq!(
+            recommended(NativeCompany::Google, &google).as_deref(),
+            Some("gemini-4-neon")
+        );
+        assert_eq!(
+            recommended(NativeCompany::Google, &google[..1]).as_deref(),
+            Some("gemini-3.8-flash")
+        );
+        let meta = [
+            model("muse-wonder-1.0", "Muse Wonder"),
+            model("muse-ember-1.1", "Muse Ember 1.1"),
+            model("muse-spark-1.3", "Muse Spark 1.3"),
+        ];
+        assert_eq!(
+            recommended(NativeCompany::Meta, &meta).as_deref(),
+            Some("muse-spark-1.3")
+        );
+    }
+
+    #[test]
     fn skips_unusable_models() {
         let mut unavailable = model("opus", "Opus 5.5");
         unavailable.availability = ModelAvailability::Unavailable;
@@ -405,20 +245,5 @@ mod tests {
             recommended(NativeCompany::Anthropic, &[model("default", "Default")]),
             None
         );
-    }
-
-    #[test]
-    fn reads_the_first_version_of_an_id_or_name() {
-        assert_eq!(
-            version(&model("claude-opus-5-5-medium", "Claude Opus 5.5 1M")),
-            [5, 5]
-        );
-        assert_eq!(version(&model("opus", "Opus 5.5")), [5, 5]);
-        assert_eq!(version(&model("gpt-5.6-sol", "GPT-5.6-Sol")), [5, 6]);
-        assert_eq!(
-            version(&model("claude-haiku-4-5-20251001", "Haiku 4.5")),
-            [4, 5, 20251001]
-        );
-        assert_eq!(version(&model("composer", "Composer")), Vec::<u64>::new());
     }
 }

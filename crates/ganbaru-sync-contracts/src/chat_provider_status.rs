@@ -73,25 +73,30 @@ pub fn provider_status_key(device_id: &str, family_id: &str) -> Result<RowKey, D
 /// It keeps each model's id, display name, and availability, and its choice and on or off
 /// options with their keys, labels, defaults, and choice values and labels. Entries whose text
 /// is empty or too long are left out, lists are cut to their bounds, and models are dropped from
-/// the end until the payload fits [`MAX_CATALOG_DATA_CHARS`].
+/// the end until the payload fits [`MAX_CATALOG_DATA_CHARS`]. A payload that leaves a model out
+/// says so in `partial`, so a reader never takes a missing model for one its provider withdrew.
 pub fn canonical_catalog(catalog: &Value) -> Value {
-    let mut models: Vec<Value> = catalog
+    let listed = catalog
         .get("models")
         .and_then(Value::as_array)
-        .map(|models| {
-            models
-                .iter()
-                .filter_map(canonical_model)
-                .take(MAX_CATALOG_MODELS)
-                .collect()
-        })
-        .unwrap_or_default();
+        .map_or(&[][..], Vec::as_slice);
+    let mut models: Vec<Value> = listed
+        .iter()
+        .filter_map(canonical_model)
+        .take(MAX_CATALOG_MODELS)
+        .collect();
     loop {
-        let payload = catalog_payload(models.clone());
+        let partial = is_partial_catalog(catalog) || models.len() < listed.len();
+        let payload = catalog_payload(models.clone(), partial);
         if payload_chars(&payload) <= MAX_CATALOG_DATA_CHARS || models.pop().is_none() {
             return payload;
         }
     }
+}
+
+/// Whether a canonical catalog payload leaves out models the provider lists.
+pub fn is_partial_catalog(catalog: &Value) -> bool {
+    catalog.get("partial").and_then(Value::as_bool) == Some(true)
 }
 
 /// Whether `data` is a canonical catalog payload within its bound.
@@ -146,8 +151,15 @@ fn payload_chars(payload: &Value) -> usize {
     payload.to_string().chars().count()
 }
 
-fn catalog_payload(models: Vec<Value>) -> Value {
-    object([("models", Value::Array(models))])
+fn catalog_payload(models: Vec<Value>, partial: bool) -> Value {
+    if partial {
+        object([
+            ("models", Value::Array(models)),
+            ("partial", Value::Bool(true)),
+        ])
+    } else {
+        object([("models", Value::Array(models))])
+    }
 }
 
 fn limits_payload(limited: bool, resets_at: Value, provider_data: Value) -> Value {
@@ -476,6 +488,27 @@ mod tests {
     }
 
     #[test]
+    fn a_catalog_says_when_it_leaves_a_model_out() {
+        let model = |id: String| json!({ "id": id, "displayName": id, "availability": "available", "options": [] });
+        let whole: Vec<Value> = (0..MAX_CATALOG_MODELS)
+            .map(|index| model(index.to_string()))
+            .collect();
+        assert!(!is_partial_catalog(&canonical_catalog(
+            &json!({ "models": whole })
+        )));
+
+        let mut cut = whole;
+        cut.push(model("one-more".to_string()));
+        let canonical = canonical_catalog(&json!({ "models": cut }));
+        assert!(is_partial_catalog(&canonical));
+        assert_eq!(canonical_catalog(&canonical), canonical);
+        assert!(is_canonical_catalog(&canonical.to_string()));
+
+        let unnamed = json!({ "models": [model("a".to_string()), model(String::new())] });
+        assert!(is_partial_catalog(&canonical_catalog(&unnamed)));
+    }
+
+    #[test]
     fn canonical_catalog_is_idempotent_and_refuses_extra_fields() {
         let canonical = canonical_catalog(&json!({"models": [{
             "id": "m", "displayName": "M", "availability": "stale", "options": []
@@ -490,6 +523,7 @@ mod tests {
             r#"{"models":[],"path":"/home/user"}"#
         ));
         assert!(!is_canonical_catalog("[]"));
+        assert!(!is_canonical_catalog(r#"{"models":[],"partial":false}"#));
         assert!(!is_canonical_catalog("not json"));
     }
 

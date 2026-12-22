@@ -3,12 +3,12 @@
   import AtSign from "@lucide/svelte/icons/at-sign";
   import X from "@lucide/svelte/icons/x";
   import * as chatApi from "$lib/api/chat";
-  import { agentNameProblem, lineDisplayName, MAX_AGENT_NAME_CHARACTERS, type AgentNameProblem } from "$lib/chat/agents/agent-names";
+  import { agentNameProblem, MAX_AGENT_NAME_CHARACTERS, type AgentNameProblem } from "$lib/chat/agents/agent-names";
   import { customAgentModelChoices, type CustomAgentModelChoice } from "$lib/chat/agents/agent-roster";
   import { customAgentControls, selectedModelOption, withModelOption } from "$lib/chat/agents/custom-agent";
   import { defaultModelOptions, recommendedProviderModel } from "$lib/chat/composer/model";
-  import { formatModelDisplayName } from "$lib/chat/composer/model-company";
   import { compactModelOptionLabel } from "$lib/chat/composer/model-picker-model";
+  import { lineDisplayName, shortModelName } from "$lib/chat/models/model-lines";
   import type { ModelOptionSelection, ProviderInstanceRead, ProviderModel } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
@@ -54,7 +54,6 @@
   const choices = $derived(customAgentModelChoices(
     familyId,
     (provider.modelCatalog?.models ?? []).filter((model) => model.availability !== "deprecated"),
-    new Intl.Collator(localization.locale).compare,
   ));
   const recommendedId = $derived(recommendedProviderModel(provider, choices.map((entry) => entry.model))?.id ?? null);
   /** The chosen model, else the first choice that runs the recommended model, so a line wins over its version. */
@@ -69,7 +68,7 @@
   const controls = $derived(customAgentControls(model?.options ?? []));
   const modelChoices = $derived(choices.map((entry) => (entry.line
     ? { value: entry.modelId, label: t("settings.agents.roster.lineChoice", lineDisplayName(entry.line)) }
-    : { value: entry.modelId, label: formatModelDisplayName(entry.model.displayName) })));
+    : { value: entry.modelId, label: shortModelName(familyId, entry.model) })));
   const reasoningChoices = $derived((controls.reasoning?.options ?? []).map((option) => ({
     value: option.value,
     label: compactModelOptionLabel(option.label, familyId, t("chat.composer.light"), t("chat.composer.extraHigh")),

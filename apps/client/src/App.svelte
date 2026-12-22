@@ -420,6 +420,7 @@
           peopleEnabled: preferences.collaborationInvitationNotificationsEnabled,
           includeContent: preferences.collaborationNotificationIncludeContent,
           appUpdatesEnabled: updates.autoNotifications,
+          agentFailuresEnabled: chatBehavior()?.notifyFailures ?? true,
           syncEnabled: preferences.syncNotificationsEnabled,
         };
         const shown = announcedRows(getNotifications().stillUnread(items), choices);

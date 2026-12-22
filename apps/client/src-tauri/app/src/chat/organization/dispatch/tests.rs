@@ -60,7 +60,7 @@ fn catalog(models: &[(&str, &str)]) -> ProviderModelCatalog {
 fn a_model_the_catalog_offers_runs_under_its_display_name() {
     let catalog = catalog(&[("gpt-5", "GPT-5")]);
     assert_eq!(
-        dispatch_model(&named("gpt-5"), Some(&catalog)),
+        dispatch_model("codex", &named("gpt-5"), Some(&catalog)).unwrap(),
         DispatchModel {
             selection: named("gpt-5"),
             label: Some("GPT-5".to_string()),
@@ -69,17 +69,35 @@ fn a_model_the_catalog_offers_runs_under_its_display_name() {
 }
 
 #[test]
-fn an_unknown_model_without_a_recommendation_runs_the_provider_configured_model() {
-    let catalog = catalog(&[("gpt-5", "GPT-5")]);
-    let model = dispatch_model(&named("gpt-9"), Some(&catalog));
-    assert_eq!(model.selection, ChatModelSelection::provider_default());
-    assert_eq!(model.label, None);
+fn a_model_the_catalog_lacks_is_refused_instead_of_replaced() {
+    let mut catalog = catalog(&[("gpt-5", "GPT-5"), ("gpt-6-sol", "GPT-6 Sol")]);
+    catalog.recommended_model_id = Some(ModelId::new("gpt-6-sol").unwrap());
+    for gone in ["gpt-9", "luna"] {
+        let error = dispatch_model("codex", &named(gone), Some(&catalog)).unwrap_err();
+        assert_eq!(
+            error
+                .details
+                .and_then(|details| details.get("reason").cloned()),
+            Some(serde_json::json!("model_not_offered")),
+            "{gone}"
+        );
+    }
+}
+
+#[test]
+fn a_catalog_that_may_be_out_of_date_says_nothing_about_a_missing_model() {
+    let mut stale = catalog(&[("gpt-5", "GPT-5")]);
+    stale.stale = true;
+    for unsure in [stale, catalog(&[])] {
+        let model = dispatch_model("codex", &named("gpt-9"), Some(&unsure)).unwrap();
+        assert_eq!(model.selection, named("gpt-9"));
+    }
 }
 
 #[test]
 fn without_a_catalog_the_named_model_runs_as_frozen() {
     assert_eq!(
-        dispatch_model(&named("gpt-9"), None),
+        dispatch_model("codex", &named("gpt-9"), None).unwrap(),
         DispatchModel {
             selection: named("gpt-9"),
             label: Some("gpt-9".to_string()),
@@ -90,13 +108,13 @@ fn without_a_catalog_the_named_model_runs_as_frozen() {
 #[test]
 fn a_selection_without_a_model_stays_empty_when_nothing_is_recommended() {
     let default = ChatModelSelection::provider_default();
-    let model = dispatch_model(&default, Some(&catalog(&[])));
+    let model = dispatch_model("codex", &default, Some(&catalog(&[]))).unwrap();
     assert_eq!(model.selection, default);
     assert_eq!(model.label, None);
 }
 
 #[test]
-fn a_selection_without_a_known_model_runs_the_recommended_model() {
+fn a_selection_without_a_model_runs_the_recommended_model() {
     let mut catalog = catalog(&[("sonnet", "Sonnet 9"), ("opus", "Opus 9")]);
     catalog.recommended_model_id = Some(ModelId::new("opus").unwrap());
     let expected = DispatchModel {
@@ -104,10 +122,14 @@ fn a_selection_without_a_known_model_runs_the_recommended_model() {
         label: Some("Opus 9".to_string()),
     };
     assert_eq!(
-        dispatch_model(&ChatModelSelection::provider_default(), Some(&catalog)),
+        dispatch_model(
+            "codex",
+            &ChatModelSelection::provider_default(),
+            Some(&catalog)
+        )
+        .unwrap(),
         expected
     );
-    assert_eq!(dispatch_model(&named("gpt-9"), Some(&catalog)), expected);
 }
 
 #[test]
@@ -127,7 +149,7 @@ fn a_model_line_runs_its_newest_model_with_the_frozen_options() {
         ..named("sol")
     };
     assert_eq!(
-        dispatch_model(&frozen, Some(&catalog)),
+        dispatch_model("codex", &frozen, Some(&catalog)).unwrap(),
         DispatchModel {
             selection: ChatModelSelection {
                 model_options: effort,

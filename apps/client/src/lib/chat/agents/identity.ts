@@ -3,20 +3,21 @@ import type {
   ChatParticipantId,
   ChatSettingsRead,
 } from "$lib/chat/contracts";
-import { agentModelLine, newestModelOfLine } from "./agent-names";
+import { newestModelOfLine } from "$lib/chat/models/model-lines";
+import { agentFollowedLine } from "./agent-names";
 import { CHAT_LOCAL_EXECUTION } from "./agent-setup";
 import { modelCompanyForIdentity, type ModelCompanyIdentity } from "$lib/chat/composer/model-company";
 import { chatModelParticipant, type ChatModelParticipant } from "./participant-identity";
 
 /**
- * Resolves the current model identity used as an AI agent's shared avatar; a model line agent shows its line's newest
- * model. A device without local execution, such as a phone, reads the catalog the enrolled desktop that would run the
- * agent shares.
+ * Resolves the current model identity used as an AI agent's shared avatar; an agent that follows a model line shows the
+ * line's newest model. A device without local execution, such as a phone, reads the catalog shared by the enrolled
+ * desktop that would run the agent.
  */
 export function chatAgentModelParticipant(
   participantId: ChatParticipantId,
   agents: readonly ChatAiAgentRead[],
-  settings: ChatSettingsRead | null,
+  settings: Pick<ChatSettingsRead, "providerInstances"> | null,
   localExecution = CHAT_LOCAL_EXECUTION,
 ): ChatModelParticipant | null {
   const agent = agents.find((entry) => entry.participant.id === participantId);
@@ -31,10 +32,10 @@ export function chatAgentModelParticipant(
     ? provider.modelCatalog?.models ?? []
     : localExecution ? null : agent.deviceProviderStatus?.models ?? null;
   if (!models) return null;
-  const line = agentModelLine(agent);
-  const modelId = line
-    ? newestModelOfLine(familyId, line, models)?.id ?? null
-    : agent.latestPolicy?.modelId ?? null;
+  const storedId = agent.latestPolicy?.modelId ?? null;
+  const line = agentFollowedLine(agent);
+  const newest = line ? newestModelOfLine(familyId, line, models) : null;
+  const modelId = newest?.id ?? (agent.agentKind === "line" ? null : storedId);
   return chatModelParticipant(familyId, modelId, { models: [...models] });
 }
 
@@ -50,7 +51,7 @@ export function chatAgentModelParticipant(
 export function chatAgentCompany(
   participantId: ChatParticipantId,
   agents: readonly ChatAiAgentRead[],
-  settings: ChatSettingsRead | null,
+  settings: Pick<ChatSettingsRead, "providerInstances"> | null,
 ): ModelCompanyIdentity | null {
   const local = chatAgentModelParticipant(participantId, agents, settings);
   if (local) return local.company;

@@ -629,6 +629,7 @@ pub enum ListNotificationTarget {
 pub enum ListNotificationSettingsSection {
     Data,
     About,
+    Agents,
 }
 
 impl ListNotificationTarget {
@@ -1190,6 +1191,12 @@ mod notification_bounds_tests {
             parse(serde_json::json!({ "kind": "settings", "section": "about" })),
             ListNotificationTarget::Settings {
                 section: ListNotificationSettingsSection::About
+            }
+        );
+        assert_eq!(
+            parse(serde_json::json!({ "kind": "settings", "section": "agents" })),
+            ListNotificationTarget::Settings {
+                section: ListNotificationSettingsSection::Agents
             }
         );
         let invitation = parse(serde_json::json!({

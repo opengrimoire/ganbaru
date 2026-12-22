@@ -3,20 +3,26 @@
 //! every device reads it alike.
 
 use ganbaru_chat::derived_keys::{catalog_agent_id, line_agent_id};
-use ganbaru_chat_contracts::model_recommendation::{family_native_company, model_lines};
+use ganbaru_chat_contracts::model_lines::{families_with_lines, family_model_lines};
 use ganbaru_chat_contracts::models::ChatAgentKind;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
-/// The model lines the provider family `family_id` offers as built-in agents.
-pub(super) fn family_model_lines(family_id: &str) -> &'static [&'static str] {
-    model_lines(family_native_company(family_id))
-}
+/// The family and line of every built-in line agent, by agent id. The ids are derived once,
+/// since agents are read often and Google alone can name over a hundred lines.
+static LINE_AGENTS: LazyLock<HashMap<String, (&'static str, &'static str)>> = LazyLock::new(|| {
+    families_with_lines()
+        .flat_map(|family| family_model_lines(family).map(move |line| (family, line)))
+        .filter_map(|(family, line)| Some((line_agent_id(family, line).ok()?, (family, line))))
+        .collect()
+});
 
 /// The model line `agent_id` runs when it is the built-in agent of a line of `family_id`.
 pub(super) fn model_agent_line(family_id: &str, agent_id: &str) -> Option<&'static str> {
-    family_model_lines(family_id)
-        .iter()
-        .copied()
-        .find(|line| line_agent_id(family_id, line).is_ok_and(|id| id == agent_id))
+    LINE_AGENTS
+        .get(agent_id)
+        .filter(|(family, _)| *family == family_id)
+        .map(|(_, line)| *line)
 }
 
 /// The kind of the agent `agent_id` of the provider family `family_id`, whose policy names
@@ -32,16 +38,6 @@ pub(super) fn agent_kind(family_id: &str, agent_id: &str, model_id: Option<&str>
     } else {
         ChatAgentKind::Custom
     }
-}
-
-/// The name a built-in model line agent shows, such as `Opus` for `opus`.
-#[cfg(desktop)]
-pub(super) fn line_display_name(line: &str) -> String {
-    let mut characters = line.chars();
-    characters
-        .next()
-        .map(|first| first.to_uppercase().chain(characters).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -70,7 +66,11 @@ mod tests {
             agent_kind("claude", "agent:custom", Some("opus")),
             ChatAgentKind::Custom
         );
-        assert_eq!(family_model_lines("grok"), &[] as &[&str]);
-        assert_eq!(line_display_name("sol"), "Sol");
+        let krypton = line_agent_id("google", "krypton").unwrap();
+        assert_eq!(
+            agent_kind("google", &krypton, None),
+            ChatAgentKind::Line,
+            "a line its company has yet to release"
+        );
     }
 }

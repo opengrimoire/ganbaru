@@ -12,7 +12,7 @@ import {
   type ChatWorkAssignmentState,
   type VersionedJson,
 } from "$lib/chat/contracts";
-import { OWNER_ONLY_AGENT_REASON } from "$lib/chat/error-presentation";
+import { MODEL_NOT_OFFERED_REASON, OWNER_ONLY_AGENT_REASON } from "$lib/chat/error-presentation";
 import { parseApprovalSubject, parseChatPushRequest, parseChatScheduleProposal } from "$lib/chat/validation";
 import { compareOrderKeyThenId } from "$lib/utils/order-key";
 
@@ -72,6 +72,7 @@ export type ChatAgentFailureCause =
   | { kind: "error"; code: ChatErrorCode }
   | { kind: "provider_limit" }
   | { kind: "owner_only" }
+  | { kind: "model_not_offered" }
   | { kind: "launch" }
   | { kind: "unknown" };
 
@@ -173,6 +174,7 @@ function approvalSubject(value: unknown): ApprovalSubject | null {
 
 function failureCause(code: string | null, payload: Record<string, unknown>): ChatAgentFailureCause {
   if (payload.reason === OWNER_ONLY_AGENT_REASON) return { kind: "owner_only" };
+  if (payload.reason === MODEL_NOT_OFFERED_REASON) return { kind: "model_not_offered" };
   if (payload.launchFailure === true) return { kind: "launch" };
   if (code === "provider_usage_limit") return { kind: "provider_limit" };
   const errorCode = CHAT_ERROR_CODES.find((candidate) => candidate === code);

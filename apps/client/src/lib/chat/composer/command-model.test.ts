@@ -6,6 +6,7 @@ import {
   isModelCommandEntry,
   mergePromptCatalog,
   modelCommandEntries,
+  namesModel,
 } from "./command-model";
 
 const models = [
@@ -74,5 +75,19 @@ describe("channelModelChoices", () => {
   it("returns nothing without catalogs", () => {
     expect(channelModelChoices([])).toEqual([]);
     expect(channelModelChoices([[], []])).toEqual([]);
+  });
+});
+
+describe("namesModel", () => {
+  it("finds a model named anywhere in the message", () => {
+    expect(namesModel("/model opus fix this")).toBe(true);
+    expect(namesModel("@Argon /model opus")).toBe(true);
+  });
+
+  it("needs the whole command word and a model after it", () => {
+    expect(namesModel("/model")).toBe(false);
+    expect(namesModel("/model  ")).toBe(false);
+    expect(namesModel("/models opus")).toBe(false);
+    expect(namesModel("see src/model opus")).toBe(false);
   });
 });

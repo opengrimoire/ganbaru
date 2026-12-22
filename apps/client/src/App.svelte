@@ -152,6 +152,7 @@
   import { projectTaskReminderNotificationText } from "$lib/projects/task-reminder-notification";
   import type { ProjectChatIntegration, ProjectContentViewType } from "$lib/projects/types";
   import { projectContentViewTypes, projectPlaceShortcut } from "$lib/projects/places";
+  import { useReadyProjectPictures } from "$lib/projects/ready-pictures.svelte";
   import type { QuickNotesTrashPurgeRuntime } from "$lib/quick-notes/trash-purge-runtime";
 
   perfMark("boot.script-start");
@@ -169,6 +170,7 @@
   const notes = getNotes();
   const secondaryNotes = getNotesWorkspace("secondary");
   const projects = getProjects();
+  useReadyProjectPictures(() => projects.loaded ? [...projects.groups, ...projects.projects] : null);
   const secondaryProjects = getProjectsStore("secondary");
   const chat = getChat();
   const secondaryChat = getChatStore("secondary");

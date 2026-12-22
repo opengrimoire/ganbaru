@@ -21,6 +21,7 @@
     imagePath = null,
     icon = null,
     loadImageUrl,
+    readyImage,
     imageRevision = 0,
     crop = PROFILE_IMAGE_DEFAULT_CROP,
     color = null,
@@ -36,6 +37,8 @@
     icon?: string | null;
     /** Reads the image bytes as a URL the page can show. */
     loadImageUrl: (path: string) => Promise<string>;
+    /** The image of a path when its bytes and size are already known, which shows it in the first frame. */
+    readyImage?: (path: string) => { readonly url: string; readonly width: number; readonly height: number } | undefined;
     /** Changes when files behind unchanged paths arrive, so the image is read again. */
     imageRevision?: number;
     /** Square crop of the image; the default fills the avatar from the image center. */
@@ -59,10 +62,12 @@
   /** The image of `imagePath`: none is wanted, its bytes are on the way, they are here, or they could not be read. */
   type PictureImage = { status: "none" | "loading" | "failed" } | { status: "loaded"; url: string };
   let image = $state.raw<PictureImage>({ status: "none" });
-  const imageUrl = $derived(image.status === "loaded" ? image.url : null);
+  const ready = $derived(imagePath === null ? undefined : readyImage?.(imagePath));
+  const imageUrl = $derived(ready?.url ?? (image.status === "loaded" ? image.url : null));
   /** Before the effect below first runs, a wanted image counts as on the way. */
-  const imagePending = $derived(image.status === "loading" || (image.status === "none" && imagePath !== null));
-  let imageSize = $state({ width: 0, height: 0 });
+  const imagePending = $derived(!ready && (image.status === "loading" || (image.status === "none" && imagePath !== null)));
+  let measuredSize = $state({ width: 0, height: 0 });
+  const imageSize = $derived(ready ?? measuredSize);
   /** Whether a wanted image is still missing from the screen, which a surface that opens complete waits for. */
   const pictureMissing = $derived(imagePending || (imageUrl !== null && imageSize.width === 0));
   let imageRequestId = 0;
@@ -84,14 +89,14 @@
   const layout = $derived(profileImageCropLayout(crop, imageSize));
 
   $effect(() => {
-    const path = imagePath;
+    const path = ready ? null : imagePath;
     void imageRevision;
     const requestId = ++imageRequestId;
     // A picture read again keeps showing until the new bytes are ready.
     if (path !== requestedPath) {
       requestedPath = path;
       image = { status: path ? "loading" : "none" };
-      imageSize = { width: 0, height: 0 };
+      measuredSize = { width: 0, height: 0 };
     }
     if (!path) return;
     void loadImageUrl(path)
@@ -142,11 +147,12 @@
       style:top={layout ? `${layout.top * 100}%` : undefined}
       src={imageUrl}
       alt=""
+      decoding={ready ? "sync" : "auto"}
       draggable="false"
       onload={(event) => {
         const element = event.currentTarget;
         if (!(element instanceof HTMLImageElement)) return;
-        imageSize = { width: element.naturalWidth, height: element.naturalHeight };
+        measuredSize = { width: element.naturalWidth, height: element.naturalHeight };
       }}
     />
   {:else if imagePending}

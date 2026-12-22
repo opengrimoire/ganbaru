@@ -230,16 +230,28 @@ fn limit_entry_matches_host(entry: &UsageLimitEntry, host: &str) -> bool {
 
 fn category_matches_url(host: &str, url: Option<&str>, category: &BuiltInCategory) -> bool {
     if category
+        .allowed_hosts
+        .iter()
+        .any(|allowed_host| host_matches_rule(host, allowed_host))
+    {
+        return false;
+    }
+    if category
         .hosts
         .iter()
         .any(|category_host| host_matches_rule(host, category_host))
     {
         return true;
     }
+    // The space keeps the text around a removed word from joining into a new keyword.
+    let searched_host = category
+        .allowed_domain_words
+        .iter()
+        .fold(host.to_string(), |text, word| text.replace(word, " "));
     if category
         .domain_keywords
         .iter()
-        .any(|keyword| host.contains(keyword))
+        .any(|keyword| searched_host.contains(keyword))
     {
         return true;
     }
@@ -249,10 +261,14 @@ fn category_matches_url(host: &str, url: Option<&str>, category: &BuiltInCategor
     let Some(subreddit) = url.and_then(reddit_subreddit_from_url) else {
         return false;
     };
-    category
-        .reddit_subreddit_keywords
-        .iter()
-        .any(|keyword| subreddit.contains(keyword))
+    if category.allowed_reddit_subreddits.contains(&subreddit) {
+        return false;
+    }
+    category.reddit_subreddits.contains(&subreddit)
+        || category
+            .reddit_subreddit_keywords
+            .iter()
+            .any(|keyword| subreddit.contains(keyword))
 }
 
 pub(super) fn feed_fingerprint(hash: &mut u64, value: &str) {

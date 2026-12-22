@@ -858,8 +858,8 @@ fn blocks_built_in_category_keyword_matches_in_domains() {
             "category: News",
         ),
         (
-            "live-scores.example",
-            "https://live-scores.example/game",
+            "livescore.example",
+            "https://livescore.example/game",
             "sports",
             "category: Sports",
         ),
@@ -939,6 +939,47 @@ fn blocks_nsfw_category_keyword_matches_in_reddit_subreddits() {
         decision.matched_rule_name().as_deref(),
         Some("category: NSFW")
     );
+}
+
+#[test]
+fn leaves_harmless_lookalikes_of_category_keywords_open() {
+    let cases = [
+        ("betterhelp.com", "/", "gambling"),
+        ("planningpoker.com", "/", "gambling"),
+        ("analytics.google.com", "/", "nsfw"),
+        ("javascript.info", "/", "nsfw"),
+        ("www.xxxlutz.de", "/", "nsfw"),
+        ("reddit.com", "/r/unixporn/", "nsfw"),
+        ("reddit.com", "/r/dataanalysis/", "nsfw"),
+        ("www.pygame.org", "/", "gaming"),
+        ("console.aws.amazon.com", "/", "shopping"),
+    ];
+    for (host, path, category_id) in cases {
+        let mut config = config();
+        config.blocked_hosts.clear();
+        config.blocked_category_ids = vec![category_id.to_string()];
+        let decision = decide_url(host, Some(&format!("https://{host}{path}")), &config);
+        assert_eq!(decision.matched_rule_name(), None, "{host}{path}");
+        assert!(!decision.is_blocked(), "{host}{path}");
+    }
+}
+
+#[test]
+fn blocks_category_domain_endings_and_whole_subreddit_names() {
+    let cases = [
+        ("betano.bet.br", "/", "gambling"),
+        ("example.sex", "/", "nsfw"),
+        ("jav.guru", "/", "nsfw"),
+        ("reddit.com", "/r/anal/", "nsfw"),
+        ("gamedev-games.example", "/", "gaming"),
+    ];
+    for (host, path, category_id) in cases {
+        let mut config = config();
+        config.blocked_hosts.clear();
+        config.blocked_category_ids = vec![category_id.to_string()];
+        let decision = decide_url(host, Some(&format!("https://{host}{path}")), &config);
+        assert!(decision.is_blocked(), "{host}{path}");
+    }
 }
 
 #[test]

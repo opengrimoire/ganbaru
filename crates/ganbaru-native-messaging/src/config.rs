@@ -16,10 +16,22 @@ pub(super) struct BuiltInCategory {
     pub(super) label: String,
     #[serde(default)]
     pub(super) hosts: Vec<String>,
+    /// Hosts, with their subdomains, that the category never blocks.
+    #[serde(default)]
+    pub(super) allowed_hosts: Vec<String>,
     #[serde(default)]
     pub(super) domain_keywords: Vec<String>,
+    /// Harmless words that contain a domain keyword; they are ignored in the keyword search.
+    #[serde(default)]
+    pub(super) allowed_domain_words: Vec<String>,
+    /// Complete subreddit names, for words too common to search inside other names.
+    #[serde(default)]
+    pub(super) reddit_subreddits: Vec<String>,
     #[serde(default)]
     pub(super) reddit_subreddit_keywords: Vec<String>,
+    /// Complete subreddit names that the category never blocks.
+    #[serde(default)]
+    pub(super) allowed_reddit_subreddits: Vec<String>,
     /// Whether the category blocks before the vault records a choice.
     #[serde(default = "enabled_by_default")]
     pub(super) default_enabled: bool,

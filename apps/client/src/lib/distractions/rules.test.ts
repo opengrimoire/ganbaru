@@ -538,7 +538,7 @@ describe("evaluateDistractionsUrl", () => {
 
   it.each([
     ["https://local-news.example/story", "news", "category: News"],
-    ["https://live-scores.example/game", "sports", "category: Sports"],
+    ["https://livescore.example/game", "sports", "category: Sports"],
     ["https://online-casino.example/table", "gambling", "category: Gambling"],
     ["https://mini-game.example/play", "gaming", "category: Gaming"],
     ["https://shopee.example/deals", "shopping", "category: Shopping"],
@@ -573,6 +573,61 @@ describe("evaluateDistractionsUrl", () => {
     expect(decision.blocked).toBe(true);
     expect(decision.matchedRule).toBe("category: NSFW");
   });
+
+  it.each([
+    ["https://betterhelp.com/", "gambling"],
+    ["https://beta.example.com/", "gambling"],
+    ["https://planningpoker.com/", "gambling"],
+    ["https://analytics.google.com/", "nsfw"],
+    ["https://javascript.info/", "nsfw"],
+    ["https://www.essex.ac.uk/", "nsfw"],
+    ["https://www.jeuxvideo.com/", "nsfw"],
+    ["https://www.peacocktv.com/", "nsfw"],
+    ["https://www.adultswim.com/", "nsfw"],
+    ["https://www.xxxlutz.de/", "nsfw"],
+    ["https://reddit.com/r/unixporn/", "nsfw"],
+    ["https://reddit.com/r/dataanalysis/", "nsfw"],
+    ["https://reddit.com/r/hogwartslegacy/", "nsfw"],
+    ["https://reddit.com/r/documentaries/", "nsfw"],
+    ["https://reddit.com/r/buttcoin/", "nsfw"],
+    ["https://reddit.com/r/college/", "nsfw"],
+    ["https://www.goodmorningamerica.com/", "gaming"],
+    ["https://www.pygame.org/", "gaming"],
+    ["https://passports.example.gov/", "sports"],
+    ["https://newsletter.example.com/", "news"],
+    ["https://console.aws.amazon.com/", "shopping"],
+    ["https://cryptography.io/", "trading"],
+  ] satisfies Array<[string, DistractionsCategoryId]>)(
+    "leaves %s open when only the %s category blocks",
+    (url, categoryId) => {
+      const decision = evaluateDistractionsUrl(url, config({
+        mode: "blacklist",
+        blockedCategories: categoryRulesWith(categoryId),
+      }));
+      expect(decision.matchedRule).toBeNull();
+      expect(decision.blocked).toBe(false);
+    },
+  );
+
+  it.each([
+    ["https://www.bet365.com/", "gambling"],
+    ["https://betano.bet.br/", "gambling"],
+    ["https://jav.guru/", "nsfw"],
+    ["https://example.sex/", "nsfw"],
+    ["https://reddit.com/r/anal/", "nsfw"],
+    ["https://reddit.com/r/asiansgonewild/", "nsfw"],
+    ["https://www.amazon.com.mx/", "shopping"],
+    ["https://gamedev-games.example/", "gaming"],
+  ] satisfies Array<[string, DistractionsCategoryId]>)(
+    "blocks %s through the %s category",
+    (url, categoryId) => {
+      const decision = evaluateDistractionsUrl(url, config({
+        mode: "blacklist",
+        blockedCategories: categoryRulesWith(categoryId),
+      }));
+      expect(decision.blocked).toBe(true);
+    },
+  );
 
   it("ignores reddit post titles for NSFW category keyword matching", () => {
     const decision = evaluateDistractionsUrl("https://reddit.com/r/productivity/comments/123/nsfw_post_title", config({

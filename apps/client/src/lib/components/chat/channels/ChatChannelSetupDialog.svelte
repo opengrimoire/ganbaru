@@ -36,6 +36,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { CollaborationError, MAX_PRIVATE_START_MEMBERS, startPrivateChannel } from "$lib/api/collaboration";
   import { getContacts } from "$lib/stores/contacts.svelte";
+  import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { getProjectRoster } from "$lib/stores/project-roster.svelte";
   import { activeConfirmation } from "$lib/components/ui/confirmation.svelte";
@@ -52,7 +53,8 @@
   /**
    * The channel dialog: it creates a channel, edits an existing one, or, with `membersOnly`, shows just the people and
    * agents of an existing one. A new channel saves everything at once; an existing channel's members change in place, so
-   * its Save covers only the name, topic, and section.
+   * its Save covers only the name, topic, and section. Each view shows once its content is read, so nothing moves in
+   * after it.
    */
   let {
     channel = null,
@@ -75,6 +77,8 @@
   } = $props();
 
   const MEMBER_AVATAR_SIZE = 26;
+  /** How long a view may wait for its content before it shows with loaders in the missing places. */
+  const VIEW_WAIT_LIMIT_MS = 500;
 
   const chat = useChat();
   const paneEvents = useChatPaneEvents();
@@ -83,6 +87,7 @@
   const contacts = getContacts();
   const projectPeople = getProjectPeople();
   const projectRoster = getProjectRoster();
+  const privateConversations = getPrivateConversations();
   const settingsLauncher = getSettingsLauncher();
   const mobileBackStack = getMobileBackStack();
   const localization = getLocalization();
@@ -98,8 +103,15 @@
 
   let dialog = $state<HTMLDivElement | null>(null);
   let members = $state<ReturnType<typeof ChatChannelMembers> | null>(null);
-  /** Whether the agent settings of an existing channel stand in for the rest of the dialog. */
-  let agentSettingsOpen = $state(false);
+  let agentSettings = $state<ReturnType<typeof ChatChannelAgentSettings> | null>(null);
+  /** The channel's details and members, or the agent settings of an existing channel, which stand in for them. */
+  type DialogView = "details" | "agentSettings";
+  /** The view on screen, or the one that loads out of sight while `from` stays, null for a dialog not shown yet. */
+  type ViewState = { phase: "opening"; from: DialogView | null; to: DialogView } | { phase: "shown"; view: DialogView };
+  let view = $state.raw<ViewState>({ phase: "opening", from: null, to: "details" });
+  const shownView = $derived(view.phase === "shown" ? view.view : view.from);
+  const agentSettingsShown = $derived(shownView === "agentSettings");
+  const agentSettingsMounted = $derived(agentSettingsShown || (view.phase === "opening" && view.to === "agentSettings"));
   let addPeopleButton = $state<HTMLButtonElement | null>(null);
   let addAgentsButton = $state<HTMLButtonElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
@@ -206,6 +218,45 @@
       name: member.name ?? unknownPersonName,
     }));
     return { phase: "loaded", rows: peopleInTierOrder([selfRow(self ? projectMemberTier(self) : "owner"), ...others], compareNames) };
+  });
+
+  /** Whether the reads behind the details view have an answer or an error to show. */
+  const detailsComplete = $derived.by(() => {
+    if (openedChannel) return members?.isComplete() ?? false;
+    if (!projectId) return true;
+    const privateRead = privateConversations.read(projectId);
+    return peopleSection.phase !== "loading" && projectMembersRead?.phase !== "idle"
+      && (privateRead.phase === "failed" || privateConversationsView(privateRead) !== null);
+  });
+  const openingComplete = $derived(
+    view.phase === "opening" && (view.to === "details" ? detailsComplete : (agentSettings?.isComplete() ?? false)),
+  );
+
+  /** Shows the view that was loading, unless another step replaced it meanwhile. */
+  function show(opening: ViewState): void {
+    if (view !== opening || opening.phase !== "opening") return;
+    view = { phase: "shown", view: opening.to };
+    if (opening.from === null && initialPicker === "agents") members?.openAgentPicker();
+  }
+
+  $effect(() => {
+    const opening = view;
+    if (opening.phase !== "opening") return;
+    const limit = setTimeout(() => show(opening), VIEW_WAIT_LIMIT_MS);
+    return () => clearTimeout(limit);
+  });
+
+  // Pictures are read once their rows exist, so a complete view still waits for the ones it draws.
+  $effect(() => {
+    const opening = view;
+    if (!openingComplete) return;
+    let frame = 0;
+    const showWithPictures = (): void => {
+      if (dialog?.querySelector("[data-picture-missing]")) frame = requestAnimationFrame(showWithPictures);
+      else show(opening);
+    };
+    untrack(showWithPictures);
+    return () => cancelAnimationFrame(frame);
   });
 
   /** Who a new private channel may admit, for the people picker. */
@@ -336,7 +387,7 @@
 
   function handleKeydown(event: KeyboardEvent): void {
     if (activeConfirmation() !== null) return;
-    if (!agentSettingsOpen && members?.handleKeydown(event)) return;
+    if (!agentSettingsShown && members?.handleKeydown(event)) return;
     if (event.key === "Tab" && dialog) {
       trapModalTabKey(dialog, event);
       return;
@@ -346,9 +397,17 @@
     goBack();
   }
 
+  function openAgentSettings(): void {
+    if (view.phase === "shown") view = { phase: "opening", from: view.view, to: "agentSettings" };
+  }
+
+  function showDetails(): void {
+    view = { phase: "shown", view: "details" };
+  }
+
   /** Leaves the agent settings for the rest of the dialog, else closes it. */
   function goBack(): void {
-    if (agentSettingsOpen) agentSettingsOpen = false;
+    if (agentSettingsMounted) showDetails();
     else dismiss();
   }
 
@@ -394,7 +453,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="fixed inset-0 z-90 flex items-center justify-center p-4" onclick={dismiss}>
+<div class={cn("fixed inset-0 z-90 flex items-center justify-center p-4", shownView === null && "pointer-events-none opacity-0")} onclick={dismiss}>
   <div class="surface-backdrop absolute inset-0"></div>
   <div
     bind:this={dialog}
@@ -408,18 +467,20 @@
     data-chat-members-panel={membersOnly ? "" : undefined}
     onclick={(event) => event.stopPropagation()}
   >
-  <form class="contents" onsubmit={(event) => { event.preventDefault(); if (!membersOnly && !agentSettingsOpen) void save(); }}>
+  <form class="contents" onsubmit={(event) => { event.preventDefault(); if (!membersOnly && !agentSettingsShown) void save(); }}>
     <header class={cn("flex items-center justify-between gap-3 px-5 pt-4", !membersOnly && "pb-1")}>
       <div class="flex min-w-0 items-center gap-1">
-        {#if agentSettingsOpen}<button type="button" class="dialog-icon-button -ml-1.5" aria-label={t("common.back")} onclick={() => { agentSettingsOpen = false; }}><ArrowLeft size={16} /></button>{/if}
-        <h2 id="channel-dialog-title" class="truncate text-[1rem] font-semibold">{agentSettingsOpen ? t("chat.agentAccess.title") : currentChannel ? `#${currentChannel.name}` : t("chat.channels.createTitle")}</h2>
+        {#if agentSettingsShown}<button type="button" class="dialog-icon-button -ml-1.5" aria-label={t("common.back")} onclick={showDetails}><ArrowLeft size={16} /></button>{/if}
+        <h2 id="channel-dialog-title" class="truncate text-[1rem] font-semibold">{agentSettingsShown ? t("chat.agentAccess.title") : currentChannel ? `#${currentChannel.name}` : t("chat.channels.createTitle")}</h2>
       </div>
       <button type="button" class="dialog-icon-button" aria-label={t("common.close")} disabled={saving} onclick={dismiss}><X size={16} /></button>
     </header>
 
-    <div class={cn("dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto px-5 text-panel", membersOnly || agentSettingsOpen ? "pt-1 pb-5" : "py-3")}>
-      {#if currentChannel && agentSettingsOpen}<ChatChannelAgentSettings channel={currentChannel} />{/if}
-      <div class={agentSettingsOpen ? "hidden" : "contents"}>
+    <div class={cn("dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto px-5 text-panel", membersOnly || agentSettingsShown ? "pt-1 pb-5" : "py-3")}>
+      {#if currentChannel && agentSettingsMounted}
+        <div class={agentSettingsShown ? "contents" : "hidden"}><ChatChannelAgentSettings bind:this={agentSettings} channel={currentChannel} /></div>
+      {/if}
+      <div class={agentSettingsShown ? "hidden" : "contents"}>
         {#if !membersOnly}
           {#key nameFlash}
             <label class={cn("-mx-1.5 -my-1 grid gap-1.5 rounded-md px-1.5 py-1", nameFlash > 0 && "attention-flash")} data-channel-name-area>
@@ -440,7 +501,7 @@
           {/if}
         {/if}
         {#if currentChannel}
-          <ChatChannelMembers bind:this={members} channel={currentChannel} {initialPicker} onOpenAgentSettings={() => { agentSettingsOpen = true; }} onNewAgent={setUpProvider} onClose={onCancel} />
+          <ChatChannelMembers bind:this={members} channel={currentChannel} onOpenAgentSettings={openAgentSettings} onNewAgent={setUpProvider} onClose={onCancel} />
         {:else}
           {#if projectId}
             <ChatPrivateChannelOption {projectId} bind:enabled={privateChannel} bind:viaEnrolledDesktop={privateViaEnrolledDesktop} disabled={saving || createdChannel !== null} />
@@ -496,7 +557,7 @@
       </div>
     </div>
 
-    {#if !membersOnly && !agentSettingsOpen}
+    {#if !membersOnly && !agentSettingsShown}
       <footer class="flex justify-end gap-2 px-5 pt-2 pb-4">
         <button type="button" class="chat-secondary-button" disabled={saving} onclick={dismiss}>{t("common.cancel")}</button>
         <button type="submit" class="chat-primary-button" disabled={saving}>{#if saving}<LoaderCircle size={14} class="animate-spin" />{/if}{currentChannel ? t("common.save") : t("chat.channels.create")}</button>

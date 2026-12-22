@@ -63,6 +63,8 @@
   /** Before the effect below first runs, a wanted image counts as on the way. */
   const imagePending = $derived(image.status === "loading" || (image.status === "none" && imagePath !== null));
   let imageSize = $state({ width: 0, height: 0 });
+  /** Whether a wanted image is still missing from the screen, which a surface that opens complete waits for. */
+  const pictureMissing = $derived(imagePending || (imageUrl !== null && imageSize.width === 0));
   let imageRequestId = 0;
   let requestedPath: string | null = null;
   const initials = $derived.by(() => {
@@ -126,6 +128,7 @@
   style:--picture-avatar-font-size={`${fontSize}px`}
   style:--picture-avatar-bg={colorEntry?.bg}
   style:--picture-avatar-text={colorEntry?.text}
+  data-picture-missing={pictureMissing || undefined}
   role={decorative ? undefined : "img"}
   aria-label={decorative ? undefined : name}
   aria-hidden={decorative || undefined}

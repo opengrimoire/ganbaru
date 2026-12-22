@@ -117,6 +117,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 
 - Pending content inside a surface whose purpose is already clear never shows visible "Loading" text.
 - Prefer a purpose-built skeleton where the layout is known, such as Notes pages. Otherwise use `ui/Loading`, which waits briefly before it appears so fast loads never flash.
+- A dialog that reads its content shows once that content is ready, so nothing moves in after it opens. The wait is short and bounded. After the limit, the dialog shows with loaders in the missing places.
 - `ui/Loading` uses `rows` inside lists, menus, and pickers, `fill` for a pending view or pane, and `inline` inside a line of text.
 - A standalone status line, such as a connection check, uses `inline` with `showLabel` and a specific label. A `fill` pane with nothing else to explain it does the same.
 - A pending button keeps its label, shows a spinner in place of its icon, and sets `aria-busy`.

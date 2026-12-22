@@ -89,6 +89,11 @@
     description: t(`chat.agentAccess.descriptions.${ceiling}`),
   })));
 
+  /** Whether the panel shows its first answer, for a host that waits to show everything at once. */
+  export function isComplete(): boolean {
+    return settled;
+  }
+
   function samePlace(left: AgentAccessPlace, right: AgentAccessPlace): boolean {
     if (left.kind === "channel") return right.kind === "channel" && left.channelId === right.channelId;
     return right.kind === "scope" && left.scope.kind === right.scope.kind && left.scope.rootKey === right.scope.rootKey;

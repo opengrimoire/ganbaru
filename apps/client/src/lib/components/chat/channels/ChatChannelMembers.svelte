@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { untrack } from "svelte";
   import Bot from "@lucide/svelte/icons/bot";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Settings2 from "@lucide/svelte/icons/settings-2";
@@ -44,6 +43,7 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { getProjectRoster } from "$lib/stores/project-roster.svelte";
+  import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { moveMenuFocus } from "$lib/utils/menu-keyboard";
   import { escapeMenuSubmenu, forwardMenuSubmenuKey } from "$lib/utils/menu-submenu";
   import ChatMemberSection from "./ChatMemberSection.svelte";
@@ -54,14 +54,11 @@
    */
   let {
     channel,
-    initialPicker = null,
     onOpenAgentSettings,
     onNewAgent,
     onClose,
   }: {
     channel: ChatChannelRead;
-    /** Opens the agent picker at once, for a dialog restored after a detour through Settings. */
-    initialPicker?: "agents" | null;
     onOpenAgentSettings: () => void;
     /** Sets up a provider for a new agent, which leaves the dialog for Settings. */
     onNewAgent: () => void;
@@ -74,6 +71,7 @@
   const preferences = getPreferences();
   const projectPeople = getProjectPeople();
   const projectRoster = getProjectRoster();
+  const syncAuthority = getSyncAuthorityState();
   const localization = getLocalization();
   const { t } = localization;
 
@@ -86,7 +84,7 @@
 
   let addPeopleButton = $state<HTMLButtonElement | null>(null);
   let addAgentsButton = $state<HTMLButtonElement | null>(null);
-  let picker = $state<"people" | "agents" | null>(untrack(() => initialPicker));
+  let picker = $state<"people" | "agents" | null>(null);
   /** What waits for the first share's confirmation: the people picked, or an invite code. */
   let firstShare = $state.raw<{ kind: "none" } | { kind: "people"; selection: ParticipantSelection } | { kind: "code" }>({ kind: "none" });
   /** The agent or admin change that runs, one at a time. */
@@ -161,6 +159,23 @@
     }));
     return { phase: "loaded", rows: peopleInTierOrder([selfRow(self ? projectMemberTier(self) : "owner"), ...others], compareNames) };
   });
+
+  /**
+   * Whether every read behind the first view has an answer or an error to show: the access, what sharing would share,
+   * the open codes, the project's people, and, for a shared channel, the devices its delivery line depends on.
+   */
+  export function isComplete(): boolean {
+    const { phase } = share.flow;
+    if (phase === "closed" || phase === "loading") return false;
+    if (share.summaryRead?.status === "loading" || share.codesState?.list.kind === "loading") return false;
+    if (peopleSection.phase === "loading" || projectRead?.phase === "idle") return false;
+    return share.access?.delivery === undefined || !share.access.isOwner || syncAuthority.settled;
+  }
+
+  /** Opens the agent picker, for a dialog restored after a detour through Settings. */
+  export function openAgentPicker(): void {
+    picker = "agents";
+  }
 
   /** In a private channel its admins decide who is removed, and leaving goes through the step that names the next admin. */
   function rowWithAdminActions(row: AccessRow): AccessRow {

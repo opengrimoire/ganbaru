@@ -36,6 +36,14 @@
   let loadError = $state<string | null>(null);
   let request = 0;
   let grantsPanel = $state.raw<GrantsPanelLoad>({ phase: "loading" });
+  let shownGrants = $state<ReturnType<GrantsPanel> | null>(null);
+
+  /** Whether every section shows its first answer, so the dialog can show them all at once. */
+  export function isComplete(): boolean {
+    if (loadError !== null) return true;
+    if (settings === null) return false;
+    return grantsPanel.phase === "failed" || (shownGrants?.isComplete() ?? false);
+  }
 
   function loadGrantsPanel(): void {
     grantsPanel = { phase: "loading" };
@@ -133,7 +141,7 @@
     {/if}
 
     {#if grantsPanel.phase === "ready"}
-      <grantsPanel.component place={{ kind: "channel", channelId: channel.id }} {channelAgentIds} {agentAvatar} quietWhileLoading />
+      <grantsPanel.component bind:this={shownGrants} place={{ kind: "channel", channelId: channel.id }} {channelAgentIds} {agentAvatar} quietWhileLoading />
     {:else if grantsPanel.phase === "failed"}
       <Notice class="text-panel-detail" message={t("collaboration.agentGrants.loadFailed")} onRetry={loadGrantsPanel} copy={false} />
     {/if}

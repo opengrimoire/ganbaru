@@ -48,6 +48,15 @@ vi.mock("$lib/stores/private-conversations.svelte", async (importOriginal) => ({
   getPrivateConversations: () => privateReads,
 }));
 
+const agentReads = vi.hoisted(() => ({
+  readChatChannelAgentSettings: vi.fn<(channelId: string) => Promise<unknown>>(),
+  listChatRememberedApprovals: vi.fn<(channelId: string) => Promise<unknown[]>>(),
+}));
+vi.mock("$lib/api/chat", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api/chat")>()),
+  ...agentReads,
+}));
+
 const timestamp = "2026-11-12T12:00:00.000Z";
 const created: ChatChannelRead = {
   id: "channel:design",
@@ -130,6 +139,8 @@ describe("ChatChannelSetupDialog", () => {
     privateReads.read.mockReset().mockReturnValue({ phase: "loaded", view: { ...openView, projectShared: false } });
     privateReads.ensure.mockReset();
     privateReads.reload.mockReset();
+    agentReads.readChatChannelAgentSettings.mockReset().mockRejectedValue(new Error("unavailable"));
+    agentReads.listChatRememberedApprovals.mockReset().mockResolvedValue([]);
   });
 
   afterEach(async () => {
@@ -314,6 +325,53 @@ describe("ChatChannelSetupDialog", () => {
     expect(host.querySelector('button[type="submit"]')).toBeNull();
     expect(rowNames(section(host, "People"))).toEqual(["You"]);
     expect(section(host, "Agents").querySelector("[data-add-agents]")).not.toBeNull();
+  });
+
+  function isShown(host: HTMLElement): boolean {
+    return !host.querySelector(".fixed.inset-0")?.classList.contains("opacity-0");
+  }
+
+  it("stays out of sight until the channel's access is read, then shows with every row in place", async () => {
+    let answer: (access: ScopeAccess) => void = () => undefined;
+    loadScopeAccess.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const host = await mountDialog({ ...created, audience: "private" }, true);
+    expect(isShown(host)).toBe(false);
+
+    answer({ ...privateAccess, sharing: "shared", isChild: true, members: [member("Me", { isSelf: true, channelAdmin: true }), member("Bea")] });
+    await vi.waitFor(() => expect(isShown(host)).toBe(true));
+    expect(rowNames(section(host, "People"))).toHaveLength(2);
+  });
+
+  it("shows after a short wait when the access read does not answer", async () => {
+    loadScopeAccess.mockReturnValue(new Promise(() => undefined));
+    const host = await mountDialog(created, true);
+    expect(isShown(host)).toBe(false);
+    await vi.waitFor(() => expect(isShown(host)).toBe(true), { timeout: 2_000 });
+    expect(section(host, "People")).toBeDefined();
+  });
+
+  it("shows a failed access read at once", async () => {
+    loadScopeAccess.mockRejectedValue(new Error("offline"));
+    const host = await mountDialog(created, true);
+    expect(isShown(host)).toBe(true);
+    expect(section(host, "People").querySelector('[aria-label="Try again"]')).not.toBeNull();
+  });
+
+  it("keeps the members on screen until the agent settings are read, and returns to them with Back", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    agentReads.readChatChannelAgentSettings.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    const host = await mountDialog(created, true);
+    const title = (): string | null | undefined => host.querySelector("#channel-dialog-title")?.textContent;
+    host.querySelector<HTMLButtonElement>("[data-agent-settings]")?.click();
+    await settle();
+    expect(agentReads.readChatChannelAgentSettings).toHaveBeenCalledWith("channel:design");
+    expect(title()).toBe("#design");
+
+    fail(new Error("offline"));
+    await vi.waitFor(() => expect(title()).toBe("Agent settings"));
+    host.querySelector<HTMLButtonElement>('[aria-label="Back"]')?.click();
+    flushSync();
+    expect(title()).toBe("#design");
   });
 
   it("edits the name and topic of an existing channel next to its live people and agents", async () => {

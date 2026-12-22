@@ -210,7 +210,9 @@
       "minecraft.net",
       "callofduty.com",
       "riotgames.com",
-      "nintendo.com"
+      "nintendo.com",
+      "chess.com",
+      "lichess.org"
     ],
     "domainKeywords": [
       "game"

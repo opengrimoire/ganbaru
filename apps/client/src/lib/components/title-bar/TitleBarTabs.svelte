@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-  import { flushSync, tick, untrack } from "svelte";
+  import { flushSync, untrack } from "svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
   import { getEventColor } from "$lib/calendar/utils";
@@ -142,6 +142,8 @@
   /** The place of a tab that lands in a strip showing no other tab: the end, in no group. */
   const STRIP_END: WorkspaceTabsPlace = { anchorIds: [], placement: "after", pinned: false, groupId: null };
   const ICON_SIZE = 14;
+  /** The most room the gaps between tabs take together, so with very many tabs they shrink too and the last still show. */
+  const MAX_GAPS_WIDTH = "20vw";
   const ICON_STROKE_WIDTH = 1.5;
   /** Events whose target tells where the pointer is. */
   const pointerTrackingEvents = ["pointermove", "pointerdown", "wheel"] as const;
@@ -156,7 +158,6 @@
   /** Icon-only tabs, chosen in the title bar settings. */
   const compact = $derived(preferences.titleBarVisibility.compactTabs);
   /** Tabs shrink like browser tabs; only when they no longer fit at their narrowest does the strip keep just the shown ones. */
-  let activeOnly = $state(false);
   const canOpenTabs = $derived(tabs.canOpenTabs);
   /** The tab shown beside the active one, which reads as shown but not focused. */
   const partnerId = $derived(tabs.partnerTab?.id ?? null);
@@ -320,72 +321,25 @@
   });
   /** Document drag entries minus exits while a tab or group is dragged, which reaches zero once the drag leaves the window. */
   let dragDepth = 0;
-  let measureSequence = 0;
-  /** The latest density measurement, which the resizing of tabs waits for. */
-  let densityMeasured: Promise<void> = Promise.resolve();
-
-  /**
-   * Whether the labels and tabs are wider than the strip. Only they count: the active indicator is absolutely positioned and
-   * can still sit where a closed tab was until the next frame, which would read as overflow on a short strip.
-   */
-  function stripOverflows(): boolean {
-    if (!strip) return false;
-    let contentRight = 0;
-    for (const element of strip.querySelectorAll<HTMLElement>("[data-strip-key]")) {
-      contentRight = Math.max(contentRight, element.offsetLeft + element.offsetWidth);
-    }
-    return contentRight > strip.clientWidth + 1;
-  }
-
-  /** Show every tab unless they overflow at their minimum width, measuring before the browser paints. */
-  async function measureDensity(): Promise<void> {
-    const sequence = ++measureSequence;
-    activeOnly = false;
-    await tick();
-    if (sequence !== measureSequence) return;
-    if (stripOverflows()) {
-      activeOnly = true;
-      await tick();
-    }
-    if (sequence === measureSequence) scheduleIndicatorUpdate();
-  }
-
-  $effect(() => {
-    void tabs.tabs.length;
-    void tabs.groups;
-    void addressTabId;
-    void compact;
-    void preferences.fontFamilyId;
-    void preferences.fontScale;
-    untrack(() => { densityMeasured = measureDensity(); });
-  });
-
   $effect.pre(() => {
     void layoutKey;
     untrack(() => {
       if (!strip || reducedMotion) return;
-      if (slidingChange || stripDragActive || activeOnly) resize.stop();
+      if (slidingChange || stripDragActive) resize.stop();
       else resize.capture(strip);
     });
   });
 
   $effect(() => {
     void layoutKey;
-    untrack(() => { void easeLayout(); });
+    untrack(easeLayout);
   });
 
-  /** Ease the strip into the layout it just took, once it is known whether every tab fits, before the browser paints. */
-  async function easeLayout(): Promise<void> {
-    if (!resize.pending) return;
-    resize.pause();
-    let measured: Promise<void>;
-    do {
-      measured = densityMeasured;
-      await measured;
-    } while (measured !== densityMeasured);
+  /** Ease the strip into the layout it just took, before the browser paints. */
+  function easeLayout(): void {
     if (!strip || !resize.pending) return;
-    if (activeOnly) resize.stop();
-    else resize.play(visibleItems(), stripGap(), { duration: TAB_SLIDE_MS, easing: TAB_EASE });
+    resize.pause();
+    resize.play(visibleItems(), stripGap(), { duration: TAB_SLIDE_MS, easing: TAB_EASE });
     watchSlides();
   }
 
@@ -399,7 +353,7 @@
 
   /** Close a tab with the pointer, keeping the width of the others until the pointer leaves the title bar. */
   function closeWithPointer(tab: WorkspaceTab): void {
-    const flexible = activeOnly || compact
+    const flexible = compact
       ? []
       : shownItems.flatMap((item) =>
         item.kind === "tab" && !item.tab.pinned ? [item.key] : [],
@@ -414,21 +368,6 @@
     tabHold = width ? { width, tabCount: tabs.tabs.length } : null;
     tabs.close(tab.id);
   }
-
-  $effect(() => {
-    // The title bar width depends only on the window, so density changes cannot feed back into this observer.
-    const element = strip?.closest<HTMLElement>(".app-title-bar");
-    if (!element || typeof ResizeObserver === "undefined") return;
-    let lastWidth = element.getBoundingClientRect().width;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry?.contentRect.width ?? lastWidth;
-      if (Math.abs(width - lastWidth) < 1) return;
-      lastWidth = width;
-      densityMeasured = measureDensity();
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  });
 
   /**
    * The side of its split a tab shows on, or null when it is in none. A split's tabs sit next to each other in the
@@ -464,7 +403,6 @@
   $effect(() => {
     void tabs.activeTabId;
     void shownItems;
-    void activeOnly;
     void departures.ids;
     // The indicator comes back once tabs stop moving, already under the active tab.
     if (!tabsDrawHighlight) updateIndicator();
@@ -513,7 +451,6 @@
   }
 
   $effect(() => {
-    void activeOnly;
     void addressTabId;
     void compact;
     measureGroupLines();
@@ -525,6 +462,7 @@
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       measureGroupLines();
+      if (!tabsDrawHighlight) updateIndicator();
       if (slidingLayout) refreshHover();
     });
     observer.observe(element);
@@ -1557,15 +1495,17 @@
 {/snippet}
 
 <div
-  class="flex h-full min-w-0 shrink items-center gap-(--tab-gap) pl-1.5"
+  class="flex h-full min-w-0 shrink items-center gap-(--strip-gap) pl-1.5"
   style:--tab-slide={`${TAB_SLIDE_MS}ms`}
   style:--tab-ease={TAB_EASE}
+  style:--tab-icon={`${ICON_SIZE}px`}
+  style:--strip-gap={`min(var(--tab-gap), calc(${MAX_GAPS_WIDTH} / ${Math.max(1, shownItems.length)}))`}
 >
   <div
     bind:this={strip}
     class={cn(
       // As tall as the bar, so each group's line runs below its tabs, right on the content's top edge.
-      "relative flex h-full min-w-0 items-center gap-(--tab-gap)",
+      "relative flex h-full min-w-0 items-center gap-(--strip-gap)",
       // A dragged tab may slide past the last slot, and stays drawn there until it settles.
       stripInMotion ? "overflow-visible" : "overflow-clip",
     )}
@@ -1606,9 +1546,8 @@
           data-strip-key={item.key}
           data-highlighted={hoveredKey === item.key ? "" : undefined}
           class={cn(
-            "titlebar-group-label relative z-1 flex shrink-0 rounded-md text-sm font-medium",
+            "titlebar-group-label relative z-1 flex overflow-clip rounded-md text-sm font-medium",
             group.title && "max-w-40",
-            activeOnly && !moving && "hidden",
             moving && "titlebar-tab-moving",
             group.id === liftedGroupId && "titlebar-tab-lifted",
             settlingKey === item.key && "titlebar-settling",
@@ -1626,7 +1565,7 @@
           <button
             type="button"
             class={cn(
-              "titlebar-group-toggle flex min-w-0 flex-1 items-center justify-center rounded-md",
+              "titlebar-group-toggle flex min-w-7 flex-1 items-center justify-center rounded-md",
               group.title && "px-2.5",
             )}
             aria-expanded={!group.collapsed}
@@ -1661,11 +1600,10 @@
           "titlebar-tab relative z-1 flex items-center rounded-md text-sm font-medium",
           iconOnly && !address && "titlebar-tab-compact",
           address && "titlebar-tab-address",
-          address && iconOnly && "titlebar-tab-widened",
-          activeOnly && !active && !moving && !partner ? "hidden" : "",
+          tab.pinned && "titlebar-tab-pinned",
           // A split's tabs join into one piece, closing the strip's gap and squaring their inner corners.
           side === 0 && "rounded-r-none",
-          side === 1 && cn("rounded-l-none", !lifted && "-ml-(--tab-gap)"),
+          side === 1 && cn("rounded-l-none", !lifted && "-ml-(--strip-gap)"),
           // Highlights change at once, like a browser's, so none lingers on a tab the pointer or the focus left.
           active || moving
             ? "text-foreground dark:text-white"
@@ -1691,7 +1629,7 @@
         onauxclick={(event) => handleAuxClick(event, tab)}
       >
         {#if address}
-          <WorkspaceSearchTab focusRequest={address.focusRequest} listOpenTabs={activeOnly} />
+          <WorkspaceSearchTab focusRequest={address.focusRequest} />
         {:else}
         <button
           type="button"
@@ -1699,8 +1637,8 @@
           aria-selected={active}
           aria-labelledby={`titlebar-tab-name-${tab.id}`}
           class={cn(
-            "titlebar-tab-button flex h-full min-w-0 flex-1 items-center rounded-md",
-            iconOnly ? "justify-center" : "gap-1.5 pr-1 pl-3",
+            "titlebar-tab-button flex h-full min-w-0 flex-1 items-center overflow-clip rounded-md pl-(--tab-inset)",
+            !iconOnly && "gap-1.5 pr-1",
           )}
           onclick={() => tabs.activate(tab.id)}
         >
@@ -1814,36 +1752,32 @@
 <style>
   /*
    * Browser-like sizing: every tab starts at the same width and all of them shrink evenly when the bar runs out
-   * of room. Each tab is a size container, so its own width decides what it can still show.
+   * of room, with no least width, so the strip always shows every tab. Its right edge cuts off more and more of what a
+   * tab shows: the name, then the icon. Each tab is a size container, so its own width decides what it can still show.
    */
   .titlebar-tab {
+    /* Room before the icon. It gives way once the name is gone, keeping the icon centered until the tab cuts it. */
+    --tab-inset: max(0px, min(0.75rem, calc((100cqw - var(--tab-icon)) / 2)));
     container-type: inline-size;
-    flex: 0 1 auto;
+    flex: 0 1000 auto;
     width: min(var(--tab-held-width, 12.5rem), 12.5rem);
-    min-width: 2.25rem;
+    min-width: 0;
     height: var(--tab-height);
-  }
-
-  /* As wide as the tabs around it, down to the least room to type in. */
-  .titlebar-tab.titlebar-tab-address {
-    min-width: 4.5rem;
-  }
-
-  /* A tab that shows only its icon, and has no room to type in, takes a full tab's width. */
-  .titlebar-tab.titlebar-tab-widened {
-    width: 12.5rem;
-    flex-shrink: 0.25;
-    min-width: 7.5rem;
   }
 
   .titlebar-tab.titlebar-tab-compact {
     width: 28px;
-    min-width: 28px;
+  }
+
+  /* Pinned tabs and group labels keep their width until the other tabs have none left to give. */
+  .titlebar-tab.titlebar-tab-pinned.titlebar-tab-compact,
+  .titlebar-group-label {
+    flex-shrink: 1;
   }
 
   /* A group's label, tinted with its color. Its text leans toward the foreground so pale colors stay readable. */
   .titlebar-group-label {
-    min-width: 28px;
+    min-width: 0;
     height: var(--tab-height);
     background-color: color-mix(in srgb, var(--group-color) 24%, transparent);
     color: color-mix(in srgb, var(--group-color) 65%, var(--foreground));
@@ -1864,44 +1798,17 @@
     mask-image: linear-gradient(to right, black calc(100% - min(1.25rem, 100%)), transparent);
   }
 
-  /* The name leaves where its room runs out: at that width the centered icon stays where it was. The active tab gets
-     there sooner, since it keeps its close button. */
-  @container (width < 2.5rem) {
-    .titlebar-tab-label {
-      display: none;
-    }
-
-    .titlebar-tab-button {
-      justify-content: center;
-      padding-left: 0;
-    }
-  }
-
-  @container (width < 4.25rem) {
-    .titlebar-tab[data-active] .titlebar-tab-label {
-      display: none;
-    }
-
-    .titlebar-tab[data-active] .titlebar-tab-button {
-      justify-content: center;
-      padding-left: 0;
-    }
-  }
-
-  /* The field needs the room more than the close button does. */
-  @container (width < 5.5rem) {
-    .titlebar-tab-address .titlebar-tab-close {
-      display: none;
-    }
-  }
-
-  @container (width < 3.5rem) {
+  /* The active tab's name needs the room more than its close button does. */
+  @container (width < 4.5rem) {
     .titlebar-tab-close {
       display: none;
     }
+  }
 
-    .titlebar-tab-button {
-      padding-right: 0;
+  /* So does the text typed in the address field. */
+  @container (width < 5.5rem) {
+    .titlebar-tab-address .titlebar-tab-close {
+      display: none;
     }
   }
 
@@ -1911,7 +1818,7 @@
     content: "";
     position: absolute;
     top: 50%;
-    left: calc(var(--tab-gap) / -2 - 0.25px);
+    left: calc(var(--strip-gap) / -2 - 0.25px);
     height: 1rem;
     translate: 0 -50%;
     border-left: 0.5px solid color-mix(in oklab, var(--sidebar-foreground) 9%, transparent);
@@ -1963,7 +1870,7 @@
   [data-strip-key].titlebar-tab-lifted {
     width: 0;
     min-width: 0;
-    margin-right: calc(-1 * var(--tab-gap));
+    margin-right: calc(-1 * var(--strip-gap));
     overflow: hidden;
     visibility: hidden;
   }

@@ -38,7 +38,7 @@ The + and Ctrl+T add a tab titled "New tab" with the address field open on it. C
 
 F6 opens the address field on the current tab. The field works like a browser address bar:
 
-- Before anything is typed, it lists the places last opened from the search, newest first. The open tabs follow when the strip cannot show them all. No row is highlighted, so Enter does nothing until the user picks one.
+- Before anything is typed, it lists the places last opened from the search, newest first. No row is highlighted, so Enter does nothing until the user picks one.
 - Typing searches every concrete place: Calendar, project views, Notes pages and databases, and Chat channels at any depth. It lists the 10 best matches.
 - Words match in any order, and accents are ignored. Notes without a title match the name the app shows for them, such as "Untitled". Channels match with or without the "#" before their name, and "#" alone lists them. Places used often and recently rank first.
 - Each result starts with its project's picture. A place outside a project, such as Calendar, shows its icon.
@@ -49,7 +49,7 @@ F6 opens the address field on the current tab. The field works like a browser ad
 
 Ctrl+Shift+T or the tab menu reopens closed tabs. Dragging a tab along the bar reorders it. Dragging it off the bar moves it as described in [Windows](#windows).
 
-Tabs size like browser tabs: equal widths that shrink evenly only when the bar runs out of room. A tab that shows the address field keeps the same width as the others, down to the least room to type in. A pinned or compact tab widens to show the field. An opened tab grows into the strip, and a closed tab disappears at once while the others ease into its room. The highlight and the content change at once. After the user closes a tab with the mouse, the other tabs keep their width until the pointer leaves the bar. The next close button then stays under the pointer. A name that does not fit fades out at its end instead of leaving the tab. When they no longer fit, the strip shows only the active tab, and the address field lists every tab. The compact tabs setting shows icons only. A strip of empty title bar always stays free for moving the window.
+Tabs size like browser tabs: equal widths that shrink evenly only when the bar runs out of room. There is no least width, so the bar always shows every tab. A narrower tab cuts off more of its name, and then of its icon. A tab that shows the address field keeps the same width as the others. A pinned or compact tab widens to show the field. Pinned tabs and group labels shrink only after the other tabs have no width left. An opened tab grows into the strip, and a closed tab disappears at once while the others ease into its room. The highlight and the content change at once. After the user closes a tab with the mouse, the other tabs keep their width until the pointer leaves the bar. The next close button then stays under the pointer. A name that does not fit fades out at its end instead of leaving the tab. The compact tabs setting shows icons only. A strip of empty title bar always stays free for moving the window.
 
 The user can reorder the icons between the tabs and the window controls, and hide them from the bar's context menu. The order and hidden icons persist per device.
 

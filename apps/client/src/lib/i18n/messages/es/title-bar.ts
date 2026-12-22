@@ -23,7 +23,6 @@ export const titleBar = {
     unpin: "Dejar de fijar",
     closeOtherTabs: "Cerrar las demás pestañas",
     closeTabsToRight: "Cerrar las pestañas de la derecha",
-    openTabs: "Pestañas abiertas",
     recentlyClosed: "Cerradas recientemente",
     openInNewTab: "Abrir en una pestaña nueva",
     tabs: "Pestañas",

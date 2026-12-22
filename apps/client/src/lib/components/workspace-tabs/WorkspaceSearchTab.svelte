@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import Check from "@lucide/svelte/icons/check";
   import Database from "@lucide/svelte/icons/database";
   import FileText from "@lucide/svelte/icons/file-text";
   import Hash from "@lucide/svelte/icons/hash";
@@ -22,7 +21,7 @@
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
   import type { ProjectViewType } from "$lib/projects/types";
   import { SearchDraftController } from "$lib/search-tab/draft.svelte";
-  import { draftFoundNothing, highlightSegments, type HighlightSegment, type SearchTabRow } from "$lib/search-tab/draft";
+  import { draftFoundNothing, highlightSegments, type HighlightSegment } from "$lib/search-tab/draft";
   import { emptyFrecency, inputBoosts, placeWeights, recentPlaceKeys } from "$lib/search-tab/frecency";
   import { readFrecency, recordPlaceUse } from "$lib/search-tab/frecency-storage";
   import { resolveSearchPick } from "$lib/search-tab/pick";
@@ -45,18 +44,14 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { cn } from "$lib/utils";
   import { activeVaultIdentity } from "$lib/vault/active-vault";
-  import { workspaceTabFullLabel, workspaceTabIconProjectId, workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
-  import WorkspaceTabIcon from "$lib/components/workspace-tabs/WorkspaceTabIcon.svelte";
+  import { workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
 
   let {
     focusRequest,
-    listOpenTabs,
     phone = false,
   }: {
     /** Grows each time the person asks for the address field, so it takes the keyboard again. */
     focusRequest: number;
-    /** List the open tabs below the places, for when the strip cannot show them all. */
-    listOpenTabs: boolean;
     /**
      * Draw the field at the phone top bar scale, and the results as a page over the view, with two lines per place, as
      * a phone browser does.
@@ -154,12 +149,7 @@
     search: (request) => session.search(request),
     boosts: (query) => inputBoosts(frecency, query, Date.now()),
     recents: () => recentPlaceKeys(frecency),
-    listedTabIds: () => (listOpenTabs ? tabs.tabs.map((tab) => tab.id) : []),
     open: openResult,
-    activateTab: (tabId) => {
-      navigated = true;
-      tabs.activate(tabId);
-    },
     close: dismiss,
   });
 
@@ -192,7 +182,6 @@
   let waitShown = $state(false);
   /** The phone page covers the view for as long as the field is open, and the desktop list shows only with something to say. */
   const listShown = $derived(phone || (focused && !emptyList && (!waiting || waitShown)));
-  const firstTabRow = $derived(draft.rows.findIndex((row) => row.type === "tab"));
   const failedRow = $derived(
     opening.type === "failed" ? (draft.rows.find((candidate) => candidate.key === opening.key) ?? null) : null,
   );
@@ -208,12 +197,6 @@
     navigated = true;
   }
 
-  function rowLabel(row: SearchTabRow): string {
-    if (row.type === "place") return row.result.title;
-    const tab = tabs.tabs.find((candidate) => candidate.id === row.tabId);
-    return tab ? workspaceTabFullLabel(tab, t) : "";
-  }
-
   function rowId(index: number): string {
     return `${listId}-row-${index}`;
   }
@@ -222,10 +205,8 @@
     overflowing = input !== undefined && input.scrollWidth > input.clientWidth;
   }
 
-  function rowProject(row: SearchTabRow) {
-    const tab = row.type === "tab" ? tabs.tabs.find((candidate) => candidate.id === row.tabId) : undefined;
-    const projectId = row.type === "place" ? row.result.projectId : tab ? workspaceTabIconProjectId(tab) : null;
-    return projectId === null ? undefined : projects.projectById(projectId);
+  function rowProject(row: SearchResult) {
+    return row.projectId === null ? undefined : projects.projectById(row.projectId);
   }
 
   function clearQuery(): void {
@@ -353,25 +334,20 @@
   });
 </script>
 
-{#snippet rowIcon(row: SearchTabRow, size: number)}
-  {#if row.type === "tab"}
-    {@const tab = tabs.tabs.find((candidate) => candidate.id === row.tabId)}
-    {#if tab}
-      <WorkspaceTabIcon {tab} {size} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
-    {/if}
-  {:else if row.result.kind === "app"}
-    {@const Icon = isView(row.result.id) ? workspaceTabKindIcon(row.result.id) : FileText}
+{#snippet rowIcon(row: SearchResult, size: number)}
+  {#if row.kind === "app"}
+    {@const Icon = isView(row.id) ? workspaceTabKindIcon(row.id) : FileText}
     <Icon {size} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
-  {:else if row.result.kind === "view"}
-    {@const viewType = viewTypes.get(row.result.id)}
+  {:else if row.kind === "view"}
+    {@const viewType = viewTypes.get(row.id)}
     {@const Icon = viewType ? PROJECT_VIEW_TYPE_ICONS[viewType] : FileText}
     <Icon {size} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
-  {:else if row.result.kind === "channel"}
+  {:else if row.kind === "channel"}
     <Hash {size} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
-  {:else if row.result.kind === "database"}
+  {:else if row.kind === "database"}
     <Database {size} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
   {:else}
-    {@const icon = pageIcons.get(row.result.id)}
+    {@const icon = pageIcons.get(row.id)}
     {#if icon}
       <NotesPageIcon {icon} {size} strokeWidth={ICON_STROKE_WIDTH} emojiScale={NOTES_PAGE_CHROME_EMOJI_SCALE} class="shrink-0" />
     {:else}
@@ -386,7 +362,7 @@
 {/snippet}
 
 <!-- The picture of the project a row is inside, else the icon of its kind, in a box that lines both up. -->
-{#snippet rowPicture(row: SearchTabRow, avatarSize: number, iconSize: number)}
+{#snippet rowPicture(row: SearchResult, avatarSize: number, iconSize: number)}
   {@const project = rowProject(row)}
   <span class="grid shrink-0 place-items-center" style:width={`${avatarSize}px`}>
     {#if project}
@@ -397,43 +373,31 @@
   </span>
 {/snippet}
 
-{#snippet rowState(row: SearchTabRow)}
+{#snippet rowState(row: SearchResult)}
   {#if opening.type === "opening" && opening.key === row.key}
     <Loading layout="inline" label={t("common.loading")} />
   {/if}
-  {#if row.type === "tab" && row.tabId === tabs.activeTabId}
-    <Check class="size-3.5 shrink-0" aria-hidden="true" />
-  {/if}
 {/snippet}
 
-{#snippet desktopRow(row: SearchTabRow)}
+{#snippet desktopRow(row: SearchResult)}
   {@render rowPicture(row, COMPACT_IDENTITY_AVATAR_SIZE, ICON_SIZE)}
-  {#if row.type === "place"}
-    {@const route = searchRouteSegments(row.result)}
-    <span class="max-w-3/5 shrink-0 truncate font-normal">{@render marked(highlightSegments(row.result.title, row.result.highlights))}</span>
-    {#if route.length > 0}
-      <span class="shrink-0" aria-hidden="true">-</span>
-    {/if}
-    <span class="min-w-0 flex-1 truncate font-normal">{@render marked(route)}</span>
-  {:else}
-    <span class="min-w-0 flex-1 truncate">{rowLabel(row)}</span>
+  {@const route = searchRouteSegments(row)}
+  <span class="max-w-3/5 shrink-0 truncate font-normal">{@render marked(highlightSegments(row.title, row.highlights))}</span>
+  {#if route.length > 0}
+    <span class="shrink-0" aria-hidden="true">-</span>
   {/if}
+  <span class="min-w-0 flex-1 truncate font-normal">{@render marked(route)}</span>
   {@render rowState(row)}
 {/snippet}
 
 <!-- The place's name over its route, beside its project's picture, as a phone browser shows a page and its address. -->
-{#snippet phoneRow(row: SearchTabRow)}
-  {@const place = row.type === "place" ? row.result : null}
+{#snippet phoneRow(row: SearchResult)}
+  {@const route = searchRouteSegments(row)}
   {@render rowPicture(row, MOBILE_CHROME_AVATAR_SIZE, MOBILE_CHROME_ICON_SIZE)}
   <span class="flex min-w-0 flex-1 flex-col">
-    {#if place}
-      {@const route = searchRouteSegments(place)}
-      <span class="truncate">{@render marked(highlightSegments(place.title, place.highlights))}</span>
-      {#if route.length > 0}
-        <span class="truncate text-panel-detail text-muted-foreground">{@render marked(route)}</span>
-      {/if}
-    {:else}
-      <span class="truncate">{rowLabel(row)}</span>
+    <span class="truncate">{@render marked(highlightSegments(row.title, row.highlights))}</span>
+    {#if route.length > 0}
+      <span class="truncate text-panel-detail text-muted-foreground">{@render marked(route)}</span>
     {/if}
   </span>
   {@render rowState(row)}
@@ -450,7 +414,7 @@
     {#if opening.type === "failed"}
       <Notice
         class={cn("py-2", phone ? "px-4" : "px-3")}
-        message={userErrorMessage(opening.error, t("titleBar.search.openFailed", failedRow ? rowLabel(failedRow) : ""))}
+        message={userErrorMessage(opening.error, t("titleBar.search.openFailed", failedRow?.title ?? ""))}
         copy={technicalErrorDetail(opening.error) ?? undefined}
         onRetry={failedRow === null ? undefined : () => controller.retryOpen()}
         onDismiss={() => controller.dismissOpenFailure()}
@@ -471,11 +435,6 @@
     {/if}
     {#if draft.answeredQuery !== null && !draft.failure}
       {#each draft.rows as row, index (row.key)}
-        {#if index === firstTabRow}
-          {#if index > 0}<div role="separator" class="menu-separator"></div>{/if}
-          <p class="menu-label">{t("titleBar.tab.openTabs")}</p>
-        {/if}
-        {@const dimmed = row.type === "place" && row.result.dimmed}
         <!-- The field owns the keys and points at the highlighted option, as a combobox does. A phone marks only a row
              the keys moved to, since the top one is what its Go key opens anyway. -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -488,7 +447,7 @@
             phone
               ? "flex min-h-14 shrink-0 items-center gap-3 border-b border-border/50 px-4 py-2 last:border-b-0 active:bg-accent/55 data-highlighted:bg-accent/55"
               : "menu-item",
-            dimmed && "opacity-60",
+            row.dimmed && "opacity-60",
           )}
           data-highlighted={(index === draft.highlight && (!phone || index > 0)) || undefined}
           onpointermove={phone ? undefined : () => controller.highlight(index)}
@@ -504,7 +463,7 @@
 
 <div
   bind:this={draftElement}
-  class={cn("flex h-full min-w-0 flex-1 items-center pr-1", phone ? "gap-2 pl-3.5" : "gap-1.5 pl-3")}
+  class={cn("flex h-full min-w-0 flex-1 items-center pr-1", phone ? "gap-2 pl-3.5" : "gap-1.5 overflow-clip pl-(--tab-inset)")}
   role="presentation"
   onwheel={(event) => event.stopPropagation()}
   onfocusin={() => (focused = true)}

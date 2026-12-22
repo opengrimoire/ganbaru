@@ -2,7 +2,7 @@
   import type { Component } from "svelte";
 
   /** The address field, loaded once the database is ready because it reads the Projects, Notes, and Chat stores. */
-  export type MobileSearchFieldComponent = Component<{ focusRequest: number; listOpenTabs: boolean; phone?: boolean }>;
+  export type MobileSearchFieldComponent = Component<{ focusRequest: number; phone?: boolean }>;
 </script>
 
 <script lang="ts">
@@ -106,7 +106,7 @@
   {#if showsLeading}<MobileTopBarLeading tab={activeTab} {project} />{/if}
   <div class="flex h-10 min-w-0 flex-1 items-center rounded-full bg-accent/55" data-mobile-address>
     {#if editing && SearchFieldSurface && address}
-      <SearchFieldSurface focusRequest={address.focusRequest} listOpenTabs={false} phone />
+      <SearchFieldSurface focusRequest={address.focusRequest} phone />
     {:else if editing && searchFieldFailure}
       <Notice class="min-w-0 flex-1 px-3 text-xs" message={searchFieldFailure} onRetry={onRetrySearchField} />
     {:else}

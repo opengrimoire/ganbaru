@@ -1,10 +1,5 @@
 import type { SearchResult } from "$lib/api/navigation-search";
 
-/** A row the search tab lists: a place it found, or an open tab, listed when the strip has no room to show them all. */
-export type SearchTabRow =
-  | { type: "place"; key: string; result: SearchResult }
-  | { type: "tab"; key: string; tabId: string };
-
 /** A search the draft waits on. `token` tells its answer apart from those of earlier searches. */
 export interface SearchDraftRequest {
   token: number;
@@ -25,8 +20,8 @@ export interface SearchDraftState {
    * as a browser's address bar does, so Backspace removes what the person typed instead of the completion.
    */
   completes: boolean;
-  /** Rows of the latest answered search. */
-  rows: readonly SearchTabRow[];
+  /** Places the latest answered search found. */
+  rows: readonly SearchResult[];
   /** The text whose answer `rows` holds, or null until a search answers. */
   answeredQuery: string | null;
   /** The search still waiting for its answer; the rows stay those of the previous search until it answers. */
@@ -103,7 +98,7 @@ function resolvePick(state: SearchDraftState, index: number | null): number | un
 export function answerDraftSearch(
   state: SearchDraftState,
   token: number,
-  rows: readonly SearchTabRow[],
+  rows: readonly SearchResult[],
 ): SearchDraftStep {
   if (state.pending?.token !== token) return { state };
   const queued = state.queuedPick;
@@ -174,9 +169,8 @@ const LEADING_MARKS = /^[^\p{L}\p{N}]+(?=[\p{L}\p{N}])/u;
  */
 export function draftCompletion(state: SearchDraftState): string {
   if (!state.completes || state.highlight !== 0 || state.query.trim() === "") return "";
-  const row = state.rows[0];
-  if (row?.type !== "place") return "";
-  const { title } = row.result;
+  const title = state.rows[0]?.title;
+  if (title === undefined) return "";
   const name = [title, title.replace(LEADING_MARKS, "")].find((candidate) => startsLike(candidate, state.query));
   return name?.slice(state.query.length) ?? "";
 }
@@ -211,14 +205,4 @@ export function highlightSegments(title: string, ranges: readonly (readonly [num
   }
   if (cursor < title.length || segments.length === 0) segments.push({ text: title.slice(cursor), match: false });
   return segments;
-}
-
-/** Rows for the open tabs `tabIds` names, listed before anything is typed while the strip cannot show every tab. */
-export function tabRows(tabIds: readonly string[]): SearchTabRow[] {
-  return tabIds.map((tabId): SearchTabRow => ({ type: "tab", key: `tab:${tabId}`, tabId }));
-}
-
-/** A row for a search result. */
-export function placeRow(result: SearchResult): SearchTabRow {
-  return { type: "place", key: result.key, result };
 }

@@ -20,7 +20,6 @@ export const titleBar = {
     unpin: "Unpin",
     closeOtherTabs: "Close other tabs",
     closeTabsToRight: "Close tabs to the right",
-    openTabs: "Open tabs",
     recentlyClosed: "Recently closed",
     openInNewTab: "Open in new tab",
     tabs: "Tabs",

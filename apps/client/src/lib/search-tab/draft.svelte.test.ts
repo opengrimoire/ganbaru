@@ -19,8 +19,6 @@ function fakeHost() {
     })),
     boosts: vi.fn(() => [{ key: "page:n1", weight: 3 }]),
     recents: (): readonly string[] => [],
-    listedTabIds: (): readonly string[] => [],
-    activateTab: vi.fn(),
     open: vi.fn<SearchDraftHost["open"]>(() => new Promise<void>((resolve, reject) => {
       finishOpen = (error) => (error ? reject(error) : resolve());
     })),
@@ -47,14 +45,13 @@ describe("search draft controller", () => {
     expect(draft.state).toMatchObject({ rows: [], answeredQuery: "", pending: null });
   });
 
-  it("lists the recent places, then the open tabs, before anything is typed", async () => {
+  it("lists the recent places before anything is typed", async () => {
     const { host, searches, answer } = fakeHost();
     host.recents = () => ["page:n2", "page:n1"];
-    host.listedTabIds = () => ["t1"];
     const draft = new SearchDraftController(host);
     expect(searches[0]?.request).toEqual({ query: "", boosts: [], recents: ["page:n2", "page:n1"], limit: 8 });
     await answer(0, [result("page", "n2"), result("page", "n1")]);
-    expect(draft.state.rows.map((row) => row.key)).toEqual(["page:n2", "page:n1", "tab:t1"]);
+    expect(draft.state.rows.map((row) => row.key)).toEqual(["page:n2", "page:n1"]);
   });
 
   it("opens no recent place with Enter until a key highlights one", async () => {
@@ -165,16 +162,6 @@ describe("search draft controller", () => {
     expect(isCurrent?.()).toBe(false);
     await settleOpen();
     expect(host.close).not.toHaveBeenCalled();
-  });
-
-  it("switches to an open tab listed before anything is typed", () => {
-    const { host } = fakeHost();
-    host.listedTabIds = () => ["t1"];
-    const draft = new SearchDraftController(host);
-    draft.pick(0);
-    expect(host.activateTab).toHaveBeenCalledWith("t1");
-    expect(host.close).toHaveBeenCalledTimes(1);
-    expect(host.open).not.toHaveBeenCalled();
   });
 
   it("clears the text with Escape, then closes", () => {

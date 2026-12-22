@@ -7,16 +7,13 @@ import {
   moveDraftHighlight,
   openSearchDraft,
   pickDraftRow,
-  placeRow,
   refreshDraftSearch,
   retryDraftSearch,
   setDraftHighlight,
   setDraftQuery,
-  tabRows,
   type SearchDraftRequest,
   type SearchDraftState,
   type SearchDraftStep,
-  type SearchTabRow,
 } from "./draft";
 import { searchTabKeyAction, type SearchTabFieldState, type SearchTabKey } from "./keys";
 
@@ -32,14 +29,11 @@ export interface SearchDraftHost {
   boosts(query: string): readonly SearchPlaceWeight[];
   /** Keys of the places picked before, newest first. The first ones that still exist show before anything is typed. */
   recents(): readonly string[];
-  /** Open tabs to list before anything is typed, or none while the strip shows every tab. */
-  listedTabIds(): readonly string[];
   /**
    * Open a picked place, with the text typed before picking it. It rejects when the place could not be opened, and it
    * opens nothing once `isCurrent` turns false, which happens when the draft closes or another pick takes over.
    */
   open(result: SearchResult, typed: string, isCurrent: () => boolean): Promise<void>;
-  activateTab(tabId: string): void;
   /** Close the search tab. */
   close(): void;
 }
@@ -74,35 +68,27 @@ export class SearchDraftController {
   async #search(request: SearchDraftRequest): Promise<void> {
     const browsing = request.query.trim() === "";
     const recents = browsing ? this.#host.recents() : [];
-    const openTabRows = (): SearchTabRow[] => (browsing ? tabRows(this.#host.listedTabIds()) : []);
     if (browsing && recents.length === 0) {
-      this.#apply(answerDraftSearch(this.state, request.token, openTabRows()));
+      this.#apply(answerDraftSearch(this.state, request.token, []));
       return;
     }
     try {
       const answer = await this.#host.search(browsing
         ? { query: "", boosts: [], recents, limit: SEARCH_DRAFT_RECENT_LIMIT }
         : { query: request.query, boosts: this.#host.boosts(request.query), limit: SEARCH_DRAFT_RESULT_LIMIT });
-      const rows = [...answer.results.map(placeRow), ...openTabRows()];
-      this.#apply(answerDraftSearch(this.state, request.token, rows));
+      this.#apply(answerDraftSearch(this.state, request.token, answer.results));
     } catch (error) {
       this.#apply(failDraftSearch(this.state, request.token, error));
     }
   }
 
   #pick(index: number): void {
-    const row = this.state.rows[index];
-    if (!row || this.opening.type === "opening") return;
-    if (row.type === "tab") {
-      this.#host.activateTab(row.tabId);
-      this.#host.close();
-      return;
-    }
-    const { result } = row;
+    const result = this.state.rows[index];
+    if (!result || this.opening.type === "opening") return;
     const typed = this.state.query;
-    const token = Symbol(row.key);
+    const token = Symbol(result.key);
     const isCurrent = () => !this.#disposed && this.opening.type === "opening" && this.opening.token === token;
-    this.opening = { type: "opening", key: row.key, token };
+    this.opening = { type: "opening", key: result.key, token };
     this.#host.open(result, typed, isCurrent).then(
       () => {
         if (!isCurrent()) return;
@@ -111,7 +97,7 @@ export class SearchDraftController {
       },
       (error: unknown) => {
         if (!isCurrent()) return;
-        this.opening = { type: "failed", key: row.key, error };
+        this.opening = { type: "failed", key: result.key, error };
       },
     );
   }

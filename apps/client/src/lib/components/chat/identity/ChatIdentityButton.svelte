@@ -187,7 +187,7 @@
       return;
     }
     if (participant?.kind === "ai_agent") {
-      settings.open("agents", { agentsSubsection: "providers" });
+      settings.open("agents");
     }
   }
 </script>

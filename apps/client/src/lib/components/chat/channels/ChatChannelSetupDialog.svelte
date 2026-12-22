@@ -314,7 +314,6 @@
     const channelId = currentChannel?.id;
     if (!dismiss()) return;
     settingsLauncher.open("agents", {
-      agentsSubsection: "providers",
       onClosed: () => {
         if (channelId) paneEvents.dispatchEvent(new CustomEvent("ganbaru:chat-edit-channel", { detail: { channelId } }));
         else paneEvents.dispatchEvent(new Event("ganbaru:chat-new-channel"));

@@ -13,7 +13,6 @@ const family: ProviderFamilyMetadataRead = {
   installGuide: null,
   defaultExecutableCandidates: ["claude"],
   home: null,
-  filtersPreferences: false,
   automaticSetup: true,
   implementationStatus: "available",
   maturity: "stable",

@@ -32,7 +32,6 @@ function family(familyId: string): ProviderFamilyMetadataRead {
     installGuide: installGuide(familyId),
     defaultExecutableCandidates: [familyId],
     home: null,
-    filtersPreferences: false,
     automaticSetup: true,
     implementationStatus: "available",
     maturity: "stable",

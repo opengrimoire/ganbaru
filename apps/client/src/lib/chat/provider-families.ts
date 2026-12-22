@@ -2,7 +2,7 @@ import type { ModelCompanyId } from "./composer/model-company";
 import type { KnownProviderFamily, ProviderFamilyId, VersionedJson } from "./contracts";
 
 /** Kinds of provider documentation Settings links to. */
-export type ProviderDocKind = "settings" | "variables" | "instructions";
+export type ProviderDocKind = "settings" | "instructions";
 
 export interface ProviderDocLink {
   kind: ProviderDocKind;
@@ -31,14 +31,16 @@ export interface ProviderFamilyPresentation {
 export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFamilyPresentation>> = {
   codex: {
     company: "openai",
-    docLinks: [{ kind: "settings", url: "https://developers.openai.com/codex/config-reference" }],
+    docLinks: [
+      { kind: "settings", url: "https://developers.openai.com/codex/config-reference" },
+      { kind: "instructions", url: "https://learn.chatgpt.com/docs/agent-configuration/agents-md" },
+    ],
     defaultConfiguration: { refreshMcpBeforeTurn: false },
   },
   claude: {
     company: "anthropic",
     docLinks: [
       { kind: "settings", url: "https://code.claude.com/docs/en/settings" },
-      { kind: "variables", url: "https://code.claude.com/docs/en/env-vars" },
       { kind: "instructions", url: "https://code.claude.com/docs/en/memory" },
     ],
     defaultConfiguration: {},
@@ -53,7 +55,10 @@ export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFam
   },
   grok: {
     company: "xai",
-    docLinks: [{ kind: "settings", url: "https://docs.grok.com/build/settings/reference" }],
+    docLinks: [
+      { kind: "settings", url: "https://docs.grok.com/build/settings/reference" },
+      { kind: "instructions", url: "https://docs.grok.com/build/features/project-rules" },
+    ],
     signInNote: "cursorAccounts",
     defaultConfiguration: {},
   },
@@ -70,7 +75,10 @@ export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFam
   },
   opencode: {
     company: "opencode",
-    docLinks: [{ kind: "settings", url: "https://opencode.ai/docs/config" }],
+    docLinks: [
+      { kind: "settings", url: "https://opencode.ai/docs/config" },
+      { kind: "instructions", url: "https://opencode.ai/docs/rules/" },
+    ],
     defaultConfiguration: { mode: "local" },
   },
   kiro: {
@@ -103,9 +111,9 @@ export function providerFamilyPresentation(familyId: ProviderFamilyId): Provider
   return isKnownProviderFamily(familyId) ? PROVIDER_FAMILIES[familyId] : null;
 }
 
-/** The official documentation of a family's user configuration. */
-export function providerDocLinks(familyId: ProviderFamilyId): readonly ProviderDocLink[] {
-  return providerFamilyPresentation(familyId)?.docLinks ?? [];
+/** The official documentation of one kind of a family's user files, or null when Settings links to none. */
+export function providerDocLink(familyId: ProviderFamilyId, kind: ProviderDocKind): string | null {
+  return providerFamilyPresentation(familyId)?.docLinks.find((link) => link.kind === kind)?.url ?? null;
 }
 
 /** The connection settings a new configuration of `familyId` starts with. */

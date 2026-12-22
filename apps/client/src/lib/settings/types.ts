@@ -26,7 +26,6 @@ export const SETTINGS_SECTION_IDS = [
 export type SectionId = (typeof SETTINGS_SECTION_IDS)[number];
 
 export type DistractionsSettingsTab = "limits" | "browser" | "mobile" | "desktop";
-export type AgentsSettingsSubsection = "providers" | "files";
 export type ContactsSettingsTab = "contacts" | "invitations" | "blocked";
 
 export type DistractionsLimitEditorTarget =

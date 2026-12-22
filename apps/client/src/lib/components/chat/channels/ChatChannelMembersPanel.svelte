@@ -115,7 +115,6 @@
     const channelId = channel.id;
     onClose();
     settingsLauncher.open("agents", {
-      agentsSubsection: "providers",
       onClosed: () => paneEvents.dispatchEvent(new CustomEvent(CHAT_OPEN_MEMBERS_EVENT, { detail: { channelId, addMembers: true } satisfies ChatOpenMembersDetail })),
     });
   }

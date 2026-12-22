@@ -1,14 +1,12 @@
 //! Bounded access to documented coding-agent configuration and instruction files.
 
 mod notes;
-mod preferences;
 
 use super::settings_commands::read_provider;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProviderInstanceConfig, ProviderInstanceId,
 };
 pub use notes::ProviderFileNote;
-pub use preferences::ProviderPreferencesRead;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -22,6 +20,10 @@ use std::sync::{
 const MAX_PROVIDER_FILE_BYTES: u64 = 1024 * 1024;
 /// Extensions OpenCode accepts for a configuration file named by `OPENCODE_CONFIG`.
 const OPENCODE_CONFIG_EXTENSIONS: &[&str] = &["json", "jsonc"];
+/// The CLI rejects settings without a schema version. Sessions keep Contributor mode off while
+/// the file is missing, and a file that does not name it can turn it on.
+const META_STARTING_CONFIGURATION: &str =
+    "{\n  \"schema_version\": 1,\n  \"contributor_mode_enabled\": false\n}\n";
 static PROVIDER_FILE_WRITE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -56,8 +58,6 @@ pub struct ProviderFileRead {
     pub exists: bool,
     pub contents: String,
     pub revision: String,
-    /// Agent preferences of a configuration file whose provider keeps an allowlist.
-    pub preferences: Option<ProviderPreferencesRead>,
 }
 
 /// The files of one provider instance and notes about the instruction sources they do not cover.
@@ -74,23 +74,8 @@ pub struct ProviderFilesRead {
 pub struct SaveProviderFileRequest {
     pub instance_id: ProviderInstanceId,
     pub file_id: String,
-    /// The edited text, or none to keep the current text.
-    #[serde(default)]
-    pub contents: Option<String>,
-    /// Agent preference edits applied, in order, on top of the text.
-    #[serde(default)]
-    pub preferences: Vec<ProviderPreferenceEdit>,
+    pub contents: String,
     pub expected_revision: String,
-}
-
-/// An edit of one agent preference in a provider configuration file.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderPreferenceEdit {
-    pub preference_id: String,
-    /// The new value, or null to remove the entry.
-    #[serde(default)]
-    pub value: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -101,8 +86,8 @@ struct ProviderFileSpec {
     path: PathBuf,
     /// Whether saving may create missing parent folders. Only paths in the provider home may.
     create_parent: bool,
-    /// Preferences this file holds that the page edits, when its provider has a catalog.
-    preferences: Option<preferences::PreferenceCatalog>,
+    /// The text the editor shows while the file is missing.
+    starting_text: &'static str,
 }
 
 #[tauri::command]
@@ -148,86 +133,36 @@ fn read_provider_files(
     Ok(ProviderFilesRead { files, notes })
 }
 
-/// Writes the edited text of a provider file and sets or removes its allowlisted agent
-/// preferences on top, keeping every other key of the document, in one write.
+/// Writes the edited text of a provider file, after checking that the file still has the
+/// revision the edit started from.
 #[tauri::command]
 pub fn chat_save_provider_file(
     app: tauri::AppHandle,
     state: tauri::State<'_, ProviderFileState>,
     request: SaveProviderFileRequest,
 ) -> ChatResult<ProviderFileRead> {
-    save_provider_file(
-        &app,
-        &state,
-        &request.instance_id,
-        &request.file_id,
-        &request.expected_revision,
-        |target| edited_contents(target, request.contents.as_deref(), &request.preferences),
-    )
-}
-
-/// The text a save writes: `contents`, or the current text when it is none, with each
-/// preference edit applied in order.
-fn edited_contents(
-    target: SaveTarget<'_>,
-    contents: Option<&str>,
-    edits: &[ProviderPreferenceEdit],
-) -> ChatResult<String> {
-    let mut edited = contents.unwrap_or(target.contents).to_string();
-    if !edits.is_empty() {
-        let catalog = target.preferences.ok_or_else(|| {
-            ChatError::validation("fileId", "This file has no preferences to change here")
-        })?;
-        for edit in edits {
-            edited =
-                preferences::apply_preference(&edited, catalog, &edit.preference_id, &edit.value)?;
-        }
-    }
-    validate_contents(&edited)?;
-    Ok(edited)
-}
-
-/// The current text and preferences of the file a save edits.
-struct SaveTarget<'a> {
-    contents: &'a str,
-    preferences: Option<preferences::PreferenceCatalog>,
-}
-
-/// Writes the contents `edit` derives from the current file, after checking that the file still
-/// has `expected_revision`.
-fn save_provider_file(
-    app: &tauri::AppHandle,
-    state: &ProviderFileState,
-    instance_id: &ProviderInstanceId,
-    file_id: &str,
-    expected_revision: &str,
-    edit: impl FnOnce(SaveTarget<'_>) -> ChatResult<String>,
-) -> ChatResult<ProviderFileRead> {
+    validate_contents(&request.contents)?;
     let _guard = state
         .mutation_lock
         .lock()
         .map_err(|_| provider_file_error())?;
-    let provider = read_provider(app, instance_id)?;
-    crate::chat::settings::require_runtime_approved_on_device(app, &provider.configuration)?;
+    let provider = read_provider(&app, &request.instance_id)?;
+    crate::chat::settings::require_runtime_approved_on_device(&app, &provider.configuration)?;
     let private_home =
-        crate::chat::settings::configured_private_home(app, &provider.configuration)?;
+        crate::chat::settings::configured_private_home(&app, &provider.configuration)?;
     let spec = provider_file_specs(&provider.configuration, private_home.as_deref())?
         .into_iter()
-        .find(|spec| spec.file_id == file_id)
+        .find(|spec| spec.file_id == request.file_id)
         .ok_or_else(|| ChatError::validation("fileId", "Provider file is not supported"))?;
     let current = read_provider_file(spec.clone())?;
-    if current.revision != expected_revision {
+    if current.revision != request.expected_revision {
         return Err(ChatError::new(
             ChatErrorCode::Conflict,
             "The provider file changed outside Ganbaru. Reload it before saving.",
             true,
         ));
     }
-    let contents = edit(SaveTarget {
-        contents: &current.contents,
-        preferences: spec.preferences,
-    })?;
-    write_text_file_atomically(&spec.path, &contents, spec.create_parent)?;
+    write_text_file_atomically(&spec.path, &request.contents, spec.create_parent)?;
     read_provider_file(spec)
 }
 
@@ -293,12 +228,17 @@ fn provider_file_specs(
             ProviderFileFormat::Json,
             "steering/AGENTS.md",
         ),
-        "meta" => standard_pair(
-            &home,
-            "settings.json",
-            ProviderFileFormat::Json,
-            "AGENTS.md",
-        ),
+        "meta" => vec![
+            ProviderFileSpec {
+                starting_text: META_STARTING_CONFIGURATION,
+                ..configuration_spec(
+                    "configuration",
+                    home.join("settings.json"),
+                    ProviderFileFormat::Json,
+                )
+            },
+            instructions_spec(home.join("AGENTS.md")),
+        ],
         "pi" => standard_pair(
             &home,
             "settings.json",
@@ -312,11 +252,6 @@ fn provider_file_specs(
             ));
         }
     };
-    for spec in &mut specs {
-        if spec.kind == ProviderFileKind::Configuration {
-            spec.preferences = preferences::file_preferences(family, spec.format);
-        }
-    }
     specs.sort_by(|left, right| left.file_id.cmp(&right.file_id));
     Ok(specs)
 }
@@ -348,7 +283,7 @@ fn configuration_spec(
         format,
         path,
         create_parent: true,
-        preferences: None,
+        starting_text: "",
     }
 }
 
@@ -359,7 +294,7 @@ fn instructions_spec(path: PathBuf) -> ProviderFileSpec {
         format: ProviderFileFormat::Markdown,
         path,
         create_parent: true,
-        preferences: None,
+        starting_text: "",
     }
 }
 
@@ -559,11 +494,8 @@ fn read_provider_file(spec: ProviderFileSpec) -> ChatResult<ProviderFileRead> {
     let contents = if exists {
         read_bounded_utf8(&spec.path)?
     } else {
-        String::new()
+        spec.starting_text.to_string()
     };
-    let preferences = spec
-        .preferences
-        .map(|catalog| preferences::read_preferences(&contents, catalog));
     Ok(ProviderFileRead {
         file_id: spec.file_id,
         name: spec
@@ -577,7 +509,6 @@ fn read_provider_file(spec: ProviderFileSpec) -> ChatResult<ProviderFileRead> {
         exists,
         revision: revision(&contents, exists),
         contents,
-        preferences,
     })
 }
 
@@ -865,54 +796,28 @@ mod tests {
     }
 
     #[test]
-    fn a_save_applies_preference_edits_on_top_of_the_edited_text() {
-        let catalog = preferences::file_preferences("claude", ProviderFileFormat::Json);
-        let target = || SaveTarget {
-            contents: "{\"model\": \"old\"}",
-            preferences: catalog,
-        };
-        let edits = [
-            ProviderPreferenceEdit {
-                preference_id: "language".to_string(),
-                value: serde_json::json!("Japanese"),
-            },
-            ProviderPreferenceEdit {
-                preference_id: "language".to_string(),
-                value: serde_json::json!("Spanish"),
-            },
-        ];
-        let edited = edited_contents(target(), Some("{\"model\": \"new\"}"), &edits).unwrap();
-        let document: serde_json::Value = serde_json::from_str(&edited).unwrap();
+    fn a_missing_meta_configuration_starts_with_contributor_mode_off() {
+        let root = TestDirectory::new("meta-starting-text");
+        let mut meta = configuration("meta", root.path());
+        meta.environment.insert(
+            "XDG_CONFIG_HOME".into(),
+            root.path().to_string_lossy().into_owned(),
+        );
+        let spec = provider_file_specs(&meta, None)
+            .unwrap()
+            .into_iter()
+            .find(|spec| spec.kind == ProviderFileKind::Configuration)
+            .unwrap();
+        let missing = read_provider_file(spec.clone()).unwrap();
+        assert!(!missing.exists);
+        let document: serde_json::Value = serde_json::from_str(&missing.contents).unwrap();
         assert_eq!(
             document,
-            serde_json::json!({ "model": "new", "language": "Spanish" })
+            serde_json::json!({ "schema_version": 1, "contributor_mode_enabled": false })
         );
 
-        let kept = edited_contents(target(), None, &edits[..1]).unwrap();
-        let document: serde_json::Value = serde_json::from_str(&kept).unwrap();
-        assert_eq!(
-            document,
-            serde_json::json!({ "model": "old", "language": "Japanese" })
-        );
-
-        assert!(edited_contents(target(), Some("{"), &edits).is_err());
-        let markdown = SaveTarget {
-            contents: "",
-            preferences: None,
-        };
-        assert!(edited_contents(markdown, Some("Notes"), &edits).is_err());
-        assert!(
-            edited_contents(
-                SaveTarget {
-                    contents: "",
-                    preferences: None,
-                },
-                Some("Be brief"),
-                &[]
-            )
-            .is_ok()
-        );
-        assert!(edited_contents(target(), Some("\0"), &[]).is_err());
+        write_text_file_atomically(&spec.path, "", true).unwrap();
+        assert_eq!(read_provider_file(spec).unwrap().contents, "");
     }
 
     #[test]
@@ -953,24 +858,6 @@ mod tests {
                 .iter()
                 .all(|spec| !spec.file_id.starts_with("global_"))
         );
-    }
-
-    #[test]
-    fn configuration_files_carry_preferences_and_instructions_do_not() {
-        let root = PathBuf::from("/provider-home");
-        for family in [
-            "claude", "codex", "google", "grok", "github", "opencode", "kiro", "meta", "pi",
-        ] {
-            let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
-            for spec in &specs {
-                assert_eq!(
-                    spec.preferences.is_some(),
-                    spec.kind == ProviderFileKind::Configuration,
-                    "{family} {}",
-                    spec.file_id
-                );
-            }
-        }
     }
 
     #[test]

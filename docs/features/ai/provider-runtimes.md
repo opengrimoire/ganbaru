@@ -42,15 +42,13 @@ Discovery sets up an installed Anthropic, OpenAI, Google, xAI, or OpenCode progr
 
 A family can have several configurations, but each must launch something different on this device. Settings rejects a configuration that matches another in what it runs and how it connects; labels and model lists do not count. Settings marks a synced duplicate and never removes it automatically.
 
-### Preferences page
+### Global instructions
 
-Settings > Agents > Preferences lists each provider instance beside the user files it reads, under the full path of their folder. For each, it shows the global instructions file, typed controls for common preferences, the raw configuration file, and documentation links.
+The brain button beside a provider's edit button in Settings > Agents opens the Global instructions dialog. It edits the user files that the provider's CLI reads in every folder: the global instructions file and the global settings file. Each file is plain text, with a button that opens the provider's documentation where one exists.
 
-- The typed controls cover display, compaction, output limits, update, sharing, and telemetry switches. For Claude, they are the preferences that agents keep.
-- The controls leave out models and effort, approvals, sandboxes and permissions, MCP servers, providers, credentials, and hooks. These stay in the raw editor or in Ganbaru's own provider settings.
-- Edits stay drafts until one Save writes them. A preference edit changes only that entry and keeps other keys, their order, and comments. A file that does not parse must be fixed in the raw editor first.
-
-Files follow the folders the CLI reads, such as the private home of a Grok instance with an API key. Sources that the page cannot show, or that agents skip, get a short notice with the path and a documentation link. An example is Claude's home rules folder.
+- Edits stay drafts until one Save writes them. Closing the dialog with unsaved edits asks first.
+- Files follow the folders the CLI reads, such as the private home of a Grok instance with an API key.
+- Sources that the dialog cannot show, or that agents skip, get a short notice with the path and a documentation link. An example is Claude's home rules folder.
 
 ## Vendor rules
 
@@ -177,7 +175,7 @@ Kiro runs through the person's own Kiro CLI and its ACP server, `kiro-cli acp`. 
 
 ### ACP registry picker
 
-Settings > Agents > Providers lists the agents of the [public ACP registry](https://agentclientprotocol.com/registry), so a person can add one without typing its command. The picker shows only where local agents can run.
+Settings > Agents lists the agents of the [public ACP registry](https://agentclientprotocol.com/registry), so a person can add one without typing its command. The picker shows only where local agents can run.
 
 - The list shows agents that have a build or a package for this platform, and searches by name. An agent with a provider family of its own appears only in a search, and leads to that family.
 - Picking an agent fills in an ordinary ACP configuration. The person reviews, tests, and saves it. Its command, arguments, and environment need the same [native confirmation](#launch-configuration) as typed ones. Reason: a public list is not proof that a program is safe.
@@ -194,7 +192,7 @@ Meta runs through the person's own Muse Code CLI and its ACP server, `muse acp`.
 - A configuration with `META_API_KEY` uses that key. Ganbaru passes the key on only when the person sets it on this configuration. Reason: the CLI prefers the key over the account.
 - A direct thread offers full access or custom permissions only. Reason: the CLI edits files of the folder without asking in every mode, so Ganbaru cannot promise to ask before an edit.
 - The CLI ignores the host tools in a folder that the person did not trust in Muse.
-- A subscription starts in Contributor mode, which lets Meta train on the content. It stays the person's own setting. Settings > Agents > Agent files shows it, and a settings file that Ganbaru creates starts with it off. Reason: without a file, the CLI keeps it off for these sessions.
+- A subscription starts in Contributor mode, which lets Meta train on the content. It stays the person's own setting. The Global instructions dialog shows it, and a settings file that Ganbaru creates starts with it off. Reason: without a file, the CLI keeps it off for these sessions.
 - A message cannot steer the running turn. It goes out with the next one.
 
 ## OpenCode
@@ -236,7 +234,7 @@ Agent runs can need a newer version than direct threads:
 - Claude agents need 2.1.314, or 2.1.325 where the sandbox helper confines their commands.
 - OpenCode agents need 1.19.5.
 
-The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, `copilot update`, `opencode upgrade`, `kiro-cli update`, or `pi update self`. Meta's CLI updates itself, so its notice has no command.
+The status probe reports that minimum, so a run does not fail later. Settings > Agents names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, `copilot update`, `opencode upgrade`, `kiro-cli update`, or `pi update self`. Meta's CLI updates itself, so its notice has no command.
 
 ### CLI updates
 
@@ -251,7 +249,7 @@ Where automatic update notifications are on, the app checks each enabled provide
 | Grok | Runs `grok update --check --json`. |
 | An agent from the ACP registry | Compares its version with the saved registry list while that list is under a day old. The check sends no request and shows no Update button. |
 
-Ganbaru never offers a release at or past the family ceiling. Settings > Agents > Providers names the new version with the update command. An Update button runs that command, unless a package manager owns the install. After an update, open conversations keep their running work and restart onto the new program once they are idle for a minute.
+Ganbaru never offers a release at or past the family ceiling. Settings > Agents names the new version with the update command. An Update button runs that command, unless a package manager owns the install. After an update, open conversations keep their running work and restart onto the new program once they are idle for a minute.
 
 While the app or a configured provider CLI has an update, the desktop title bar shows an updates indicator. Its panel lists this app first, then each of the person's devices on an older version, then each CLI update, with release notes links where the provider publishes them.
 
@@ -259,7 +257,7 @@ The app names each provider by its company: Anthropic, OpenAI, Google, xAI, GitH
 
 ### Setup steps
 
-Setup steps show when a provider has no configuration, its probe cannot find the program, or it reports a signed-out account. They show in Settings > Agents > Providers and Preferences, and in the desktop welcome tour's coding agents setup. They first show where this device found the default command, if it found one, then these steps:
+Setup steps show when a provider has no configuration, its probe cannot find the program, or it reports a signed-out account. They show in Settings > Agents, and in the desktop welcome tour's coding agents setup. They first show where this device found the default command, if it found one, then these steps:
 
 1. Open a terminal or PowerShell.
 2. When discovery cannot find a tool the installer needs, install it and reopen the terminal. On Windows this is Node.js through `winget`, for OpenCode's npm package.

@@ -68,8 +68,7 @@ export async function readChatProviderFiles(instanceId: ProviderInstanceId): Pro
 }
 
 /**
- * Writes the edited text of one provider file with its agent preference edits applied on top,
- * in one write, and returns the saved file.
+ * Writes the edited text of one provider file and returns the saved file.
  */
 export async function saveChatProviderFile(
   instanceId: ProviderInstanceId,

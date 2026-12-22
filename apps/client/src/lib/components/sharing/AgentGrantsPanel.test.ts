@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({
   loadAgentAccess: vi.fn<(place: AgentAccessPlace) => Promise<AgentAccess>>(),
   listChatAgents: vi.fn<(archived: boolean) => Promise<ChatAiAgentRead[]>>(),
   readChatSettings: vi.fn<() => Promise<unknown>>(),
-  openSettings: vi.fn<(section: string, options?: { agentsSubsection?: string; onClosed?: () => void }) => void>(),
+  openSettings: vi.fn<(section: string, options?: { onClosed?: () => void }) => void>(),
 }));
 vi.mock("$lib/api/agent-grants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/api/agent-grants")>()),
@@ -170,7 +170,6 @@ describe("AgentGrantsPanel", () => {
     const link = [...target.querySelectorAll("button")].find((button) => button.textContent?.includes("Open provider settings"));
     link?.click();
     const options = api.openSettings.mock.calls[0]?.[1];
-    expect(options?.agentsSubsection).toBe("providers");
     api.readChatSettings.mockResolvedValue({ providerFamilies: [], ownerOnlyFamilies: [] });
     options?.onClosed?.();
     await settle();

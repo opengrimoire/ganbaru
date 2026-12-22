@@ -6,7 +6,6 @@
 
 use crate::ProviderDriver;
 use crate::account_use::AccountRule;
-use crate::agent_preferences::agent_preferences;
 use crate::cli_changelog::Changelog;
 use crate::cli_install::Installer;
 use crate::cli_updates::CliUpdates;
@@ -101,7 +100,6 @@ impl ProviderFamily {
                 variable: home.variable.to_string(),
                 reserved: home.reserved,
             }),
-            filters_preferences: !agent_preferences(self.id).is_empty(),
             automatic_setup: self.automatic_setup,
             implementation_status: ProviderImplementationStatus::Available,
             maturity: self.maturity,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Brain from "@lucide/svelte/icons/brain";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
@@ -28,6 +29,7 @@
   import type { Component, ComponentProps } from "svelte";
   import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
   import CustomAgentDialog from "./CustomAgentDialog.svelte";
+  import GlobalInstructionsDialog from "./GlobalInstructionsDialog.svelte";
   import ProviderHeading, { type ProviderDisplayState } from "./ProviderHeading.svelte";
   import ProviderInstallSteps from "./ProviderInstallSteps.svelte";
   import UnconfiguredProviderFamily from "./UnconfiguredProviderFamily.svelte";
@@ -67,6 +69,8 @@
   let refreshResult = $state<ProviderRefreshResult | null>(null);
   let refreshedOnOpen = $state(false);
   let customAgentOpen = $state(false);
+  /** The instance whose user files the Global instructions dialog shows. */
+  let globalInstructionsId = $state<string | null>(null);
   let registryOpen = $state(false);
   /** The registry dialog loads on first use, because few people browse the registry. */
   let AcpRegistryDialog = $state<Component<ComponentProps<typeof AcpRegistryDialogComponent>> | null>(null);
@@ -93,6 +97,9 @@
     familyProviders.find((entry) => entry.configuration.instanceId === selectedProviderId)
       ?? familyProviders[0]
       ?? null,
+  );
+  const globalInstructionsProvider = $derived(
+    providers.find((entry) => entry.configuration.instanceId === globalInstructionsId) ?? null,
   );
   const removeProvider = $derived(
     providers.find((entry) => entry.configuration.instanceId === removeId) ?? null,
@@ -411,7 +418,7 @@
 
 </script>
 
-<section class="provider-settings" data-agents-settings-subsection="providers">
+<section class="provider-settings">
   {#if chat.loading}
     <Loading layout="rows" rows={3} />
   {:else if families.length === 0}
@@ -503,6 +510,17 @@
                       >
                         <Pencil size={14} />
                       </button>
+                      {#if canCreateAgents && selectedProvider.configuration.familyId !== GENERIC_ACP_FAMILY_ID}
+                        <button
+                          type="button"
+                          class="icon-action"
+                          aria-label={t("settings.agents.files.globalInstructions")}
+                          data-app-tooltip={t("settings.agents.files.globalInstructions")}
+                          onclick={() => { globalInstructionsId = headerInstanceId; }}
+                        >
+                          <Brain size={14} />
+                        </button>
+                      {/if}
                       <button
                         type="button"
                         class="icon-action"
@@ -820,6 +838,10 @@
 
 {#if customAgentOpen && selectedProvider}
   <CustomAgentDialog provider={selectedProvider} onClose={() => { customAgentOpen = false; }} />
+{/if}
+
+{#if globalInstructionsProvider}
+  <GlobalInstructionsDialog provider={globalInstructionsProvider} onClose={() => { globalInstructionsId = null; }} />
 {/if}
 
 <style>

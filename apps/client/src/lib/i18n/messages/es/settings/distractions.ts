@@ -83,7 +83,7 @@ export const distractions = {
     usageAccess: "Acceso de uso",
     appBlocking: "Bloqueo de apps",
     missingPermissions: "Permisos pendientes",
-    showPermissionGuide: (name: string) => `Ver cómo activar ${name}`,
+    showPermissionGuide: "Ver cómo activarlo",
     permissionStatusError: "No se pudieron comprobar los permisos de Android",
     browserReadOnly: "Las reglas del navegador se aplican en escritorio y son de solo lectura en Android",
     desktopReadOnly: "Las reglas de apps de escritorio son de solo lectura en Android",

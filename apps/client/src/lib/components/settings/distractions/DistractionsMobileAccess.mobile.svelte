@@ -1,8 +1,7 @@
 <script lang="ts">
-  import Eye from "@lucide/svelte/icons/eye";
   import { onMount } from "svelte";
   import FocusAccessGuideDialog from "$lib/components/mobile/focus-access/FocusAccessGuideDialog.svelte";
-  import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_ICON_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
+  import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { focusAccessBody, focusAccessDisclosure } from "$lib/mobile/focus-access-copy";
@@ -104,13 +103,12 @@
         <div class="text-[0.866667rem] text-foreground">{stepTitle(step)}</div>
         <p class="text-[0.8rem] text-muted-foreground">{focusAccessBody(t, step, appLabel)}</p>
         <p class="text-[0.8rem] text-muted-foreground">{focusAccessDisclosure(t, step).join(" ")}</p>
-        <div class="flex items-center justify-end gap-2">
+        <div class="flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
-            class={SETTINGS_SECONDARY_ICON_BUTTON_CLASS}
-            aria-label={t("settings.distractions.mobile.showPermissionGuide", stepTitle(step))}
+            class={SETTINGS_SECONDARY_BUTTON_CLASS}
             onclick={() => { guideStep = step; }}
-          ><Eye size={15} /></button>
+          >{t("settings.distractions.mobile.showPermissionGuide")}</button>
           <button type="button" class={SETTINGS_PRIMARY_BUTTON_CLASS} onclick={() => void openSettings(step)}>
             {t("mobile.focusOnboarding.openSettings")}
           </button>

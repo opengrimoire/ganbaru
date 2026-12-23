@@ -39,6 +39,9 @@ const NICENESS: i32 = 10;
 /// The score that makes the kernel end the companion first when memory runs out.
 const OOM_SCORE: &str = "1000";
 
+/// The directory that lists the open descriptors of this process.
+const OWN_DESCRIPTORS: &str = "/proc/self/fd";
+
 /// Which Landlock rights the companion asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rights {
@@ -114,7 +117,7 @@ pub fn enter(handles: &Handles, rights: Rights) -> Result<(), ConfineError> {
 
 /// Refuses any descriptor besides `expected`. An inherited one could reach anything.
 fn require_only(expected: &[RawFd]) -> Result<(), ConfineError> {
-    let directory = Path::new("/proc/self/fd");
+    let directory = Path::new(OWN_DESCRIPTORS);
     let failed = setup("list descriptors");
     let mut unexpected = Vec::new();
     for entry in std::fs::read_dir(directory).map_err(|error| failed(&error))? {
@@ -253,7 +256,9 @@ fn file_rights(rights: Rights) -> BitFlags<AccessFs> {
 
 /// Tries one thing each layer refuses. A container profile can answer a call without doing it.
 fn require_confinement() -> Result<(), ConfineError> {
-    match std::fs::read_dir("/") {
+    // This process read the same directory a moment ago, so only its own rules refuse it now.
+    // Any other path may be out of reach for a reason that proves nothing.
+    match std::fs::read_dir(OWN_DESCRIPTORS) {
         Err(error) if error.raw_os_error() == Some(libc::EACCES) => {}
         _ => return Err(unsupported("Landlock", "the file rules have no effect")),
     }

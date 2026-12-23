@@ -41,10 +41,11 @@
       <div class="mt-0.5 text-[0.8rem] leading-5 text-muted-foreground">{@render children()}</div>
     </div>
     {#if texts.length > 0}
+      <!-- Rotation paints the icon above the button that covers the row, so the icon lets presses through. -->
       <ChevronDown
         size={16}
         strokeWidth={1.8}
-        class={["shrink-0 text-muted-foreground group-hover:text-foreground", isOpen && "rotate-180"]}
+        class={["pointer-events-none shrink-0 text-muted-foreground group-hover:text-foreground", isOpen && "rotate-180"]}
         aria-hidden="true"
       />
     {/if}

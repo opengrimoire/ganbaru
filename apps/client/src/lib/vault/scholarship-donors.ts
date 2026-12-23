@@ -4,7 +4,7 @@ export const SCHOLARSHIP_URL = "https://lideresdelmanana.tec.mx/";
 /** The official page with the ways to support the scholarship, which links the current donation form. */
 export const SCHOLARSHIP_DONATE_URL = "https://lideresdelmanana.tec.mx/sumate-y-trasciende";
 
-/** The QS ranking of Latin American universities, whose positions the scholarship text quotes. */
+/** The QS ranking of Latin American universities, which the scholarship text cites. */
 export const UNIVERSITY_RANKING_URL = "https://www.topuniversities.com/latin-america-caribbean-overall";
 
 /** The public wall where Tecnológico de Monterrey names the donors of the Líderes del Mañana scholarship. */

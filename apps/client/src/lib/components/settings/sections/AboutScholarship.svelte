@@ -29,7 +29,7 @@
       {t("settings.about.scholarship.storyLead")}
       <AboutLink url={SCHOLARSHIP_URL} label={SCHOLARSHIP_NAME} />
       {t("settings.about.scholarship.storyUniversity")}
-      <AboutLink url={UNIVERSITY_RANKING_URL} label={t("settings.about.scholarship.ranking")} />.
+      (<AboutLink url={UNIVERSITY_RANKING_URL} label={t("settings.about.scholarship.ranking")} />).
     </p>
     <p>{t("settings.about.scholarship.program")}</p>
     <p>{t("settings.about.scholarship.support")}</p>

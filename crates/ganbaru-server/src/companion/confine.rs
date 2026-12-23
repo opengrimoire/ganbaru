@@ -29,7 +29,7 @@ const FLOOR_ABI: ABI = ABI::V1;
 const NEWEST_ABI: ABI = ABI::V9;
 /// Largest private writable memory, which holds the relay's 32 MiB of frames in flight, its
 /// store cache, and the thread stacks several times over.
-const DATA_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
+pub const DATA_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
 /// Most open descriptors: every admitted and pending connection, the store, and some room.
 const DESCRIPTOR_LIMIT: u64 = 512;
 /// Threads the companion may add to those its user already runs.

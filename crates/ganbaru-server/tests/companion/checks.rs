@@ -2,7 +2,7 @@
 
 use crate::probe::{self, Reach};
 use crate::scene::{Scene, Target, TargetDetails, run_target};
-use crate::{refused, relay, syscall};
+use crate::{refused, relay, supervised, syscall};
 use ganbaru_server::companion::spawn::own_program;
 use ganbaru_server::companion::{self, Handles, Refusal, Rights, confine};
 use seccompiler::{SeccompAction, SeccompFilter};
@@ -30,6 +30,8 @@ const ROLE_REFUSED: &str = "role:refused";
 const ROLE_DESCRIPTORS: &str = "role:descriptors";
 const ROLE_COMPANION: &str = "role:companion";
 const ROLE_BLOCKED: &str = "role:blocked";
+const ROLE_MEMORY: &str = "role:memory";
+const ROLE_SERVER: &str = "role:server";
 
 /// Exit codes above every error number: the probe went wrong by itself, and the process was not
 /// confined.
@@ -107,7 +109,8 @@ fn run_role(role: &str, arguments: &[&str]) -> Result<ExitCode, Failure> {
             Confinement::None => Err("a companion is always confined".into()),
         },
         ROLE_BLOCKED => become_blocked_companion(arguments),
-        ROLE_PROBE | ROLE_REFUSED | ROLE_DESCRIPTORS => {
+        ROLE_SERVER => supervised::run_server(arguments),
+        ROLE_PROBE | ROLE_REFUSED | ROLE_DESCRIPTORS | ROLE_MEMORY => {
             let user = rustix::process::getuid();
             let confinement = confinement()?;
             let handles = match confinement.enter() {
@@ -120,6 +123,7 @@ fn run_role(role: &str, arguments: &[&str]) -> Result<ExitCode, Failure> {
             match role {
                 ROLE_REFUSED => Ok(refused::check(confinement != Confinement::None)),
                 ROLE_DESCRIPTORS => Ok(ExitCode::from(syscall::open_descriptors())),
+                ROLE_MEMORY => Ok(supervised::use_memory(confinement != Confinement::None)),
                 _ => run_probe(handles, user, &arguments[1..]),
             }
         }
@@ -214,6 +218,10 @@ fn run_checks() -> Result<ExitCode, Failure> {
             &format!("the companion serves, {rights} rights"),
             relay::serve(own_program(), &[ROLE_COMPANION, rights]),
         );
+        check(
+            &format!("its memory is limited, {rights} rights"),
+            memory(&scene, confinement),
+        );
     }
     check(
         "an inherited descriptor is refused",
@@ -228,10 +236,21 @@ fn run_checks() -> Result<ExitCode, Failure> {
         }
     }
     match server_binary() {
-        Some(binary) => check(
-            &format!("{} serves as a companion", binary.display()),
-            relay::serve(&binary, &[companion::COMMAND]),
-        ),
+        Some(binary) => {
+            let shown = binary.display();
+            check(
+                &format!("{shown} serves as a companion"),
+                relay::serve(&binary, &[companion::COMMAND]),
+            );
+            check(
+                &format!("{shown} withstands a flood and a kill"),
+                supervised::withstands(&binary, &[companion::COMMAND]),
+            );
+            check(
+                &format!("{shown} ends with its server"),
+                supervised::ends_with_its_server(ROLE_SERVER, &binary, companion::COMMAND),
+            );
+        }
         None => println!("skipped the server binary, which is not here"),
     }
     if failures.is_empty() {
@@ -325,6 +344,15 @@ const EXPECTED_DESCRIPTORS: i32 = 5;
 fn descriptors(scene: &Scene, confinement: Confinement) -> Result<(), Failure> {
     let output = output_of(scene, ROLE_DESCRIPTORS, &[confinement.name()])?;
     if output.status.code() == Some(EXPECTED_DESCRIPTORS) {
+        Ok(())
+    } else {
+        Err(describe(&output).into())
+    }
+}
+
+fn memory(scene: &Scene, confinement: Confinement) -> Result<(), Failure> {
+    let output = output_of(scene, ROLE_MEMORY, &[confinement.name()])?;
+    if output.status.success() {
         Ok(())
     } else {
         Err(describe(&output).into())

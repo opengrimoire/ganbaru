@@ -14,12 +14,14 @@ pub mod child;
 pub mod confine;
 pub mod control;
 pub mod spawn;
+pub mod supervisor;
 mod syscalls;
 
 pub use child::run;
 pub use confine::{Handles, Rights};
 pub use control::{FromCompanion, Refusal, ToCompanion, VaultClaimant};
 pub use spawn::{Started, start};
+pub use supervisor::{Followed, Reason, Settings, Supervision, Supervisor, supervise};
 
 /// The command line argument that starts the companion. It is not part of the documented usage,
 /// because only the anchor starts one.

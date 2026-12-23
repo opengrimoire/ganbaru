@@ -20,6 +20,8 @@ mod relay;
 #[cfg(target_os = "linux")]
 mod scene;
 #[cfg(target_os = "linux")]
+mod supervised;
+#[cfg(target_os = "linux")]
 mod syscall;
 
 #[cfg(target_os = "linux")]

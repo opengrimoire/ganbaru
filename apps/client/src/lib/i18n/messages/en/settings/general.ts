@@ -348,7 +348,7 @@ export const general = {
       support: "It gave me much more than tuition: it also helped me pay for food and books, and even gave me a place to live with other incredible people when I had to move from Campus Laguna to Campus Monterrey.",
       education: "The education was excellent too. In every grading period we worked directly with companies that brought us their real problems and challenged us to solve them, which even led me to an internship at Grupo Financiero Banorte.",
       thanks: "All of this was possible because people and organizations choose to donate. Thank you to all of them.",
-      donorWallLead: "The names below come from the",
+      donorWallLead: "The names below come from our",
       donorWall: "donor wall",
       donorWallThanks: ", but I also want to thank the anonymous donors, everyone who has supported the program directly or indirectly, for example through the De Líder a Líder raffle, and the people who run the program every single year.",
       searchDonors: "Search donors",

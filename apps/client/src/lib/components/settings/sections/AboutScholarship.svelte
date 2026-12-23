@@ -1,7 +1,7 @@
 <!--
   @component
-  Thanks for the Líderes del Mañana scholarship: what it is and how to donate, then the donors its public wall names, by
-  first letter and with a search.
+  Thanks for the Líderes del Mañana scholarship: what it is and how to donate, then its donors and allies, by first letter
+  and with a search.
 -->
 <script lang="ts">
   import SearchField from "$lib/components/ui/SearchField.svelte";
@@ -10,6 +10,7 @@
   import {
     filterDonors,
     groupDonorsByLetter,
+    SCHOLARSHIP_ALLIES_URL,
     SCHOLARSHIP_DONATE_URL,
     SCHOLARSHIP_DONOR_WALL_URL,
     SCHOLARSHIP_DONORS,
@@ -39,7 +40,9 @@
     </p>
     <p>
       {t("settings.about.scholarship.donorWallLead")}
-      <AboutLink url={SCHOLARSHIP_DONOR_WALL_URL} label={t("settings.about.scholarship.donorWall")} />{t("settings.about.scholarship.donorWallThanks")}
+      <AboutLink url={SCHOLARSHIP_DONOR_WALL_URL} label={t("settings.about.scholarship.donorWall")} />
+      {t("settings.about.scholarship.alliesLead")}
+      <AboutLink url={SCHOLARSHIP_ALLIES_URL} label={t("settings.about.scholarship.allies")} />{t("settings.about.scholarship.donorWallThanks")}
     </p>
   </div>
   <!-- As tall as the scroll area, so a search with few results does not move the page. -->

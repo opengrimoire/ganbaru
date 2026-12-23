@@ -4,6 +4,7 @@ import desktopCapability from "../../../src-tauri/capabilities/desktop.json?raw"
 import {
   filterDonors,
   groupDonorsByLetter,
+  SCHOLARSHIP_ALLIES_URL,
   SCHOLARSHIP_DONATE_URL,
   SCHOLARSHIP_DONOR_WALL_URL,
   SCHOLARSHIP_DONORS,
@@ -42,7 +43,13 @@ describe("scholarship donors", () => {
   });
 
   it("keeps every link inside the desktop and Android opener scopes", () => {
-    for (const url of [SCHOLARSHIP_URL, SCHOLARSHIP_DONATE_URL, SCHOLARSHIP_DONOR_WALL_URL, UNIVERSITY_RANKING_URL]) {
+    for (const url of [
+      SCHOLARSHIP_URL,
+      SCHOLARSHIP_DONATE_URL,
+      SCHOLARSHIP_DONOR_WALL_URL,
+      SCHOLARSHIP_ALLIES_URL,
+      UNIVERSITY_RANKING_URL,
+    ]) {
       expect(desktopCapability).toContain(`"url": "${url}"`);
       expect(androidCapability).toContain(`"url": "${url}"`);
     }

@@ -28,7 +28,7 @@ Review:
 - License compatibility.
 - Whether a small local implementation is safer.
 
-Every shipped package must have a license that is compatible with AGPL-3.0. `pnpm -w run check` fails when a package has no compatible license, or when `third-party-notices/` does not match the shipped packages. To update the Rust and npm notices, run `pnpm --dir apps/client run generate:third-party-notices`. Edit `third-party-notices/other.txt` by hand for Android libraries and other software that these registries do not hold.
+Every shipped package must have a license that is compatible with AGPL-3.0. `pnpm -w run check` fails when a package has no compatible license, or when `third-party-notices/` does not match the shipped packages. To update the Rust and npm notices, run `pnpm --dir apps/client run generate:third-party-notices`. Edit `third-party-notices/other.txt` by hand for Android libraries and other software that these registries do not hold. Add each name with its license to the list at the top, and to the heading of each text that applies to it.
 
 Prefer an official package when it has clear governance and equal capability. Popularity alone is not evidence of safety. Remove unused packages and features. Do not keep broad optional dependencies for possible future work.
 

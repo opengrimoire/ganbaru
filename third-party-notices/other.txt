@@ -1,11 +1,5 @@
 Other software in Ganbaru and its licenses.
 
-Rust standard library ((MIT OR Apache-2.0) AND Unicode-3.0)
-Microsoft Edge WebView2 loader (BSD-3-Clause)
-System libraries in the AppImage (LGPL and others)
-musl (MIT)
-FastDoubleParser (MIT)
-bigint (BSD-2-Clause)
 androidx.activity:activity (Apache-2.0)
 androidx.activity:activity-ktx (Apache-2.0)
 androidx.annotation:annotation (Apache-2.0)
@@ -35,8 +29,8 @@ androidx.emoji2:emoji2 (Apache-2.0)
 androidx.emoji2:emoji2-views-helper (Apache-2.0)
 androidx.exifinterface:exifinterface (Apache-2.0)
 androidx.fragment:fragment (Apache-2.0)
-androidx.graphics:graphics-shapes (Apache-2.0)
 androidx.graphics:graphics-shapes-android (Apache-2.0)
+androidx.graphics:graphics-shapes (Apache-2.0)
 androidx.interpolator:interpolator (Apache-2.0)
 androidx.lifecycle:lifecycle-common (Apache-2.0)
 androidx.lifecycle:lifecycle-common-jvm (Apache-2.0)
@@ -44,16 +38,16 @@ androidx.lifecycle:lifecycle-livedata (Apache-2.0)
 androidx.lifecycle:lifecycle-livedata-core (Apache-2.0)
 androidx.lifecycle:lifecycle-livedata-core-ktx (Apache-2.0)
 androidx.lifecycle:lifecycle-process (Apache-2.0)
-androidx.lifecycle:lifecycle-runtime (Apache-2.0)
 androidx.lifecycle:lifecycle-runtime-android (Apache-2.0)
-androidx.lifecycle:lifecycle-runtime-ktx (Apache-2.0)
+androidx.lifecycle:lifecycle-runtime (Apache-2.0)
 androidx.lifecycle:lifecycle-runtime-ktx-android (Apache-2.0)
+androidx.lifecycle:lifecycle-runtime-ktx (Apache-2.0)
 androidx.lifecycle:lifecycle-service (Apache-2.0)
-androidx.lifecycle:lifecycle-viewmodel (Apache-2.0)
 androidx.lifecycle:lifecycle-viewmodel-android (Apache-2.0)
+androidx.lifecycle:lifecycle-viewmodel (Apache-2.0)
 androidx.lifecycle:lifecycle-viewmodel-ktx (Apache-2.0)
-androidx.lifecycle:lifecycle-viewmodel-savedstate (Apache-2.0)
 androidx.lifecycle:lifecycle-viewmodel-savedstate-android (Apache-2.0)
+androidx.lifecycle:lifecycle-viewmodel-savedstate (Apache-2.0)
 androidx.loader:loader (Apache-2.0)
 androidx.media3:media3-common (Apache-2.0)
 androidx.media3:media3-container (Apache-2.0)
@@ -69,26 +63,27 @@ androidx.recyclerview:recyclerview (Apache-2.0)
 androidx.resourceinspection:resourceinspection-annotation (Apache-2.0)
 androidx.room:room-common (Apache-2.0)
 androidx.room:room-common-jvm (Apache-2.0)
-androidx.room:room-runtime (Apache-2.0)
 androidx.room:room-runtime-android (Apache-2.0)
-androidx.savedstate:savedstate (Apache-2.0)
+androidx.room:room-runtime (Apache-2.0)
 androidx.savedstate:savedstate-android (Apache-2.0)
+androidx.savedstate:savedstate (Apache-2.0)
 androidx.savedstate:savedstate-ktx (Apache-2.0)
-androidx.sqlite:sqlite (Apache-2.0)
 androidx.sqlite:sqlite-android (Apache-2.0)
-androidx.sqlite:sqlite-framework (Apache-2.0)
+androidx.sqlite:sqlite (Apache-2.0)
 androidx.sqlite:sqlite-framework-android (Apache-2.0)
+androidx.sqlite:sqlite-framework (Apache-2.0)
 androidx.startup:startup-runtime (Apache-2.0)
 androidx.tracing:tracing (Apache-2.0)
 androidx.tracing:tracing-ktx (Apache-2.0)
 androidx.transition:transition (Apache-2.0)
-androidx.vectordrawable:vectordrawable (Apache-2.0)
 androidx.vectordrawable:vectordrawable-animated (Apache-2.0)
+androidx.vectordrawable:vectordrawable (Apache-2.0)
 androidx.versionedparcelable:versionedparcelable (Apache-2.0)
 androidx.viewpager2:viewpager2 (Apache-2.0)
 androidx.viewpager:viewpager (Apache-2.0)
 androidx.webkit:webkit (Apache-2.0)
 androidx.work:work-runtime (Apache-2.0)
+bigint in jackson-core (BSD-2-Clause)
 com.fasterxml.jackson.core:jackson-annotations (Apache-2.0)
 com.fasterxml.jackson.core:jackson-core (Apache-2.0)
 com.fasterxml.jackson.core:jackson-databind (Apache-2.0)
@@ -98,14 +93,19 @@ com.google.errorprone:error_prone_annotations (Apache-2.0)
 com.google.guava:failureaccess (Apache-2.0)
 com.google.guava:guava (Apache-2.0)
 com.google.guava:listenablefuture (Apache-2.0)
+FastDoubleParser in jackson-core (MIT)
+Microsoft Edge WebView2 loader (BSD-3-Clause)
+musl in the server for Linux (MIT)
+org.jetbrains:annotations (Apache-2.0)
 org.jetbrains.kotlin:kotlin-stdlib (Apache-2.0)
 org.jetbrains.kotlinx:kotlinx-coroutines-android (Apache-2.0)
 org.jetbrains.kotlinx:kotlinx-coroutines-core (Apache-2.0)
 org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm (Apache-2.0)
 org.jetbrains.kotlinx:kotlinx-serialization-core (Apache-2.0)
 org.jetbrains.kotlinx:kotlinx-serialization-core-jvm (Apache-2.0)
-org.jetbrains:annotations (Apache-2.0)
 org.jspecify:jspecify (Apache-2.0)
+Rust standard library ((MIT OR Apache-2.0) AND Unicode-3.0)
+System libraries in the AppImage (LGPL and others)
 
 ================================================================================
 System libraries in the AppImage
@@ -398,7 +398,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-musl
+musl in the server for Linux
 --------------------------------------------------------------------------------
 Copyright © 2005-2020 Rich Felker, et al.
 
@@ -457,7 +457,7 @@ See FastDoubleParser-NOTICE for details of other source code included in FastDou
 and the licenses and copyrights that apply to that code.
 
 ================================================================================
-FastDoubleParser
+FastDoubleParser in jackson-core
 --------------------------------------------------------------------------------
 # FastDoubleParser
 
@@ -495,7 +495,7 @@ https://github.com/wrandelshofer/FastDoubleParser/blob/39e123b15b71f29a38a087d16
 (The file 'bigint-LICENSE' is included in the sources and classes Jar files that are released by this project
 - as is required by that license.)
 ================================================================================
-FastDoubleParser
+FastDoubleParser in jackson-core
 --------------------------------------------------------------------------------
 MIT License
 
@@ -520,7 +520,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-bigint
+bigint in jackson-core
 --------------------------------------------------------------------------------
 Copyright 2022 Tim Buktu
 

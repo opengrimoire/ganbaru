@@ -384,9 +384,9 @@ export const general = {
     otherSoftwareDescription: "Bibliotecas de Android y otro software de código abierto que viene con Ganbaru",
     seeLicenses: "Ver licencias",
     dependencyAuthors: (authors: string) => `Por ${authors}`,
-    searchDependencies: "Buscar paquetes",
+    searchDependencies: "Buscar software",
     clearDependencySearch: "Borrar búsqueda",
-    noDependenciesFound: "No se encontraron paquetes",
+    noDependenciesFound: "No se encontró software",
     file: "Archivo",
     creditBy: "de",
     soundUse: {

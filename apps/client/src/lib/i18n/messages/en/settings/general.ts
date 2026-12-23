@@ -379,9 +379,9 @@ export const general = {
     otherSoftwareDescription: "Android libraries and other open source software that comes with Ganbaru",
     seeLicenses: "See licenses",
     dependencyAuthors: (authors: string) => `By ${authors}`,
-    searchDependencies: "Search packages",
+    searchDependencies: "Search software",
     clearDependencySearch: "Clear search",
-    noDependenciesFound: "No packages found",
+    noDependenciesFound: "No software found",
     file: "File",
     creditBy: "by",
     soundUse: {

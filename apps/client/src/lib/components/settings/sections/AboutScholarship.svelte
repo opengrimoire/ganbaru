@@ -22,6 +22,8 @@
 <div class="@container flex min-w-0 flex-col gap-4 px-1 text-[0.866667rem] leading-6 text-foreground">
   <div class="flex flex-col gap-3">
     <p>{t("settings.about.scholarship.story")}</p>
+    <p>{t("settings.about.scholarship.support")}</p>
+    <p>{t("settings.about.scholarship.education")}</p>
     <p>{t("settings.about.scholarship.thanks")}</p>
     <p>
       {t("settings.about.scholarship.donorWallLead")}

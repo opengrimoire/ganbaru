@@ -349,8 +349,10 @@ export const general = {
     scholarship: {
       description: "La beca del 100 % que me permitió estudiar en el Tecnológico de Monterrey",
       seeDonors: "Ver donantes",
-      story: "Yo creé Ganbaru, y Líderes del Mañana es la beca del 100 % que me permitió estudiar en el Tecnológico de Monterrey.",
-      thanks: "Existe porque hay personas y organizaciones que deciden donar. Gracias a todas ellas.",
+      story: "Yo creé Ganbaru, y Líderes del Mañana es la beca del 100 % que me permitió estudiar en el Tecnológico de Monterrey, la universidad privada n.º 1 de México en el QS World University Rankings.",
+      support: "Me dio mucho más que la colegiatura: también me apoyó con la alimentación y los libros, e incluso me dio un lugar donde vivir junto con otras personas increíbles cuando tuve que mudarme de Campus Laguna a Campus Monterrey.",
+      education: "La calidad educativa también fue excelente. En cada parcial tuvimos contacto directo con empresas que nos presentaban sus problemáticas reales y nos desafiaban a resolverlas, lo que incluso me llevó a una estancia profesional en Grupo Financiero Banorte.",
+      thanks: "Todo esto fue posible porque hay personas y organizaciones que deciden donar. Gracias a todas ellas.",
       donorWallLead: "Los nombres de abajo vienen del",
       donorWall: "mural de donantes",
       donorWallThanks: ", pero también quiero agradecer a quienes donaron de forma anónima, a quienes han apoyado el programa directa o indirectamente, por ejemplo con el Sorteo De Líder a Líder, y a las personas que lo gestionan cada año.",

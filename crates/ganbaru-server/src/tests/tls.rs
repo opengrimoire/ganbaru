@@ -139,8 +139,12 @@ struct Client {
 
 impl Client {
     async fn connect(relay: &Relay) -> Self {
+        Self::connect_to(relay.address, &relay.fingerprint).await
+    }
+
+    async fn connect_to(address: SocketAddr, fingerprint: &str) -> Self {
         let verifier = Arc::new(PinnedVerifier {
-            fingerprint: relay.fingerprint.clone(),
+            fingerprint: fingerprint.to_string(),
             algorithms: rustls::crypto::ring::default_provider().signature_verification_algorithms,
         });
         let config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -151,7 +155,7 @@ impl Client {
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
-        let socket = TcpStream::connect(relay.address).await.unwrap();
+        let socket = TcpStream::connect(address).await.unwrap();
         let stream = TlsConnector::from(Arc::new(config))
             .connect(ServerName::try_from("ganbaru-relay.local").unwrap(), socket)
             .await
@@ -1387,6 +1391,8 @@ mod authorization;
 mod checkpoint;
 mod claims;
 mod epoch;
+#[cfg(target_os = "linux")]
+mod footprint;
 mod head;
 mod mailbox;
 mod proposal;

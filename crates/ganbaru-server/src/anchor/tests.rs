@@ -37,6 +37,9 @@ use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
+#[cfg(target_os = "linux")]
+mod footprint;
+
 const VAULT_ID: &str = "vault-anchor-test";
 const FOUNDER: &str = "d-w0p3pbesfd4nctwagebxmh2mzmam4ztn";
 const RECOVERED: &str = "d-f4aybrnekj3asryjyxefpp6jh7ayg8zt";

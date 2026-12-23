@@ -15,7 +15,9 @@ use super::{
 };
 use crate::sync::SyncRuntime;
 use ganbaru_sync_replica::outbox::{Outbox, OutboxEntry, OutboxState};
-use ganbaru_sync_replica::relay::{MAX_RELAYED_PROPOSAL_AGE_MS, RelayProblem, RelayTarget};
+use ganbaru_sync_replica::relay::{
+    MAX_RELAYED_PROPOSAL_AGE_MS, RelayProblem, RelayTarget, relay_for_sharing,
+};
 #[cfg(desktop)]
 use ganbaru_sync_replica::service::RelayNamingProblem;
 #[cfg(desktop)]
@@ -47,7 +49,8 @@ pub struct ScopeDeliveryView {
 )]
 pub(super) enum ScopeRelayView {
     /// The scope's space names no relay, so its devices reach each other directly. `own_server`
-    /// when the caller's own vault has a server, so the interface offers no setup of one.
+    /// when the caller's own vault has a server that delivers to other people, so the interface
+    /// offers no setup of one.
     None { own_server: bool },
     /// The space could not name the sharer's relay and stays direct meanwhile.
     Unnamed { reason: RelayUnnamedReason },
@@ -174,7 +177,7 @@ fn unnamed_reason(status: &SpaceStatus) -> Option<RelayUnnamedReason> {
 
 /// Where the relay stands for a space whose log names one when `named`, by what the last pass
 /// moved over it, why the space could not name one, and whether the caller's own vault has a
-/// server.
+/// server that delivers to other people.
 fn relay_view(
     named: bool,
     pass: Option<&RelayDeliveryView>,
@@ -200,11 +203,15 @@ fn relay_view(
     }
 }
 
-/// Whether the vault itself has a server: one that its devices use, or one set up for it.
-async fn vault_has_server(pool: &SqlitePool, vault_id: &str) -> Result<bool, CollaborationError> {
+/// Whether the vault itself has a server that delivers to other people. A full copy that only
+/// serves the person's own devices does not, because nobody else dials it.
+async fn vault_delivers_to_people(
+    pool: &SqlitePool,
+    vault_id: &str,
+) -> Result<bool, CollaborationError> {
     let personal = SpaceId::personal(vault_id);
     match space_authorization(pool, vault_id, personal).await {
-        Ok((log, _)) => Ok(log.server.is_some()),
+        Ok((log, _)) => Ok(relay_for_sharing(&log).is_some()),
         // A vault without an authorization log has nowhere to name a server.
         Err(CollaborationError::NotShared(_)) => Ok(false),
         Err(error) => Err(error),
@@ -362,7 +369,7 @@ async fn read_delivery<R: Runtime>(
         RelayTarget::of(&log).is_some(),
         status.and_then(|status| status.relay.as_ref()),
         status.and_then(unnamed_reason),
-        vault_has_server(pool, &vault_id).await?,
+        vault_delivers_to_people(pool, &vault_id).await?,
     );
     let outbox = load_outbox(app, &vault_id, space).await?;
     let lapsed = lapsed_changes(outbox.entries(), members, invited, people, space, now_ms);

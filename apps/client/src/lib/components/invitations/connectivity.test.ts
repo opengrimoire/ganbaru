@@ -1,15 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { RELAY_UNNAMED_REASONS, type ScopeRelay } from "$lib/api/collaboration";
-import { SYNC_RELAY_PROBLEMS, type SyncAuthorityDevice } from "$lib/api/sync";
+import { SYNC_RELAY_PROBLEMS } from "$lib/api/sync";
 import { connectivityLine, connectivityRetries, retryOutcome, type ConnectivityViewer } from "./connectivity";
 
-function authority(...devices: Pick<SyncAuthorityDevice, "kind" | "removedRevision">[]) {
-  return { devices: devices as SyncAuthorityDevice[] };
-}
-
-const DESKTOP = { kind: "desktop", removedRevision: null } as const;
-const SERVER = { kind: "server", removedRevision: null } as const;
-const OWNER: ConnectivityViewer = { isOwner: true, authority: authority(DESKTOP), paused: false, desktop: true };
+const OWNER: ConnectivityViewer = { isOwner: true, paused: false, desktop: true };
 
 const NONE: ScopeRelay = { kind: "none", ownServer: false };
 const CARRIED: ScopeRelay = { kind: "carried", passAtMs: 1 };
@@ -44,20 +38,8 @@ describe("connectivityLine", () => {
     expect(line(NONE, { desktop: false })).toBeNull();
   });
 
-  it("never asks an owner whose devices already use a server", () => {
-    for (const devices of [null, authority(DESKTOP)]) {
-      expect(line({ kind: "none", ownServer: true }, { authority: devices })).toBeNull();
-    }
-  });
-
-  it("is hidden from an owner whose devices are unread or include an always-on server", () => {
-    expect(line(NONE, { authority: null })).toBeNull();
-    expect(line(NONE, { authority: authority(DESKTOP, SERVER) })).toBeNull();
-  });
-
-  it("ignores a removed server and the viewer's own server on another person's item", () => {
-    expect(line(NONE, { authority: authority(DESKTOP, { kind: "server", removedRevision: 7 }) })).toEqual({ kind: "setUp" });
-    expect(line(NONE, { isOwner: false, authority: authority(DESKTOP, SERVER) })).toBeNull();
+  it("never asks an owner whose server already delivers to other people", () => {
+    expect(line({ kind: "none", ownServer: true })).toBeNull();
   });
 
   it("says the exchange stopped only for a problem that always stops it", () => {

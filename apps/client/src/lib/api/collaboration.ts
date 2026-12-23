@@ -614,7 +614,7 @@ const SCOPE_RELAY_KINDS = ["none", "unnamed", "unknown", "carried", "failing"] a
 
 /** Where the relay of a shared scope stands. */
 export type ScopeRelay =
-  /** The space names no relay, so its devices reach each other directly. `ownServer` when the viewer's vault has a server. */
+  /** The space names no relay, so its devices reach each other directly. `ownServer` when the viewer's vault has a server that delivers to other people. */
   | { kind: "none"; ownServer: boolean }
   | { kind: "unnamed"; reason: RelayUnnamedReason }
   /** The space names a relay that no pass of this app run used yet, or the delivery could not be read. */

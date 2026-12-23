@@ -24,9 +24,6 @@ vi.mock("$lib/stores/sync.svelte", () => ({
     setPaused: sync.setPaused,
   }),
 }));
-vi.mock("$lib/stores/sync-authority.svelte", () => ({
-  getSyncAuthorityState: () => ({ authority: { devices: [] }, subscribe: () => () => undefined }),
-}));
 vi.mock("$lib/stores/settings-launcher.svelte", () => ({ getSettingsLauncher: () => ({ open: () => undefined }) }));
 
 const FAILING: ScopeRelay = { kind: "failing", problem: "unreachable", passAtMs: 1 };

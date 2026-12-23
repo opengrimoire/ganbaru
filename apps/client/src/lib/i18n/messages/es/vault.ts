@@ -435,6 +435,9 @@ export const syncDevices = {
   recoverMessage:
     "Usa esto solo si la computadora con la que se sincroniza este dispositivo ya no volverá a estar disponible. Este dispositivo deja de sincronizarse con tus otros dispositivos y conserva esta copia como su propia bóveda. Los cambios hechos en otros dispositivos ya no se sincronizarán con ella.",
   workingCopy: "Copiando la bóveda sincronizada a este dispositivo...",
+  waitingCopy: "Esperando a que tenga su copia de la bóveda...",
+  newCode: "Mostrar otro código",
+  continueWithoutWaiting: "Continuar sin esperar",
   addedTitle: (device: string) => `Se añadió ${device}`,
   addedDescription: "Tus dispositivos ya se sincronizan entre sí",
   syncedDetail: "Sincronizado",

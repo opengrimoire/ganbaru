@@ -80,6 +80,15 @@ pub(crate) struct EnrolledDeviceView {
     kind: protocol::DeviceKind,
 }
 
+/// The latest vault copy a device confirmed it opened after getting it from this coordinator.
+#[cfg(desktop)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompletedCopyView {
+    device_id: String,
+    transfer_id: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PairingStatus {
@@ -101,6 +110,8 @@ pub(crate) struct PairingStatus {
     /// A device waiting for this coordinator to approve its enrollment.
     #[cfg(desktop)]
     pending_enrollment: Option<enrollment_approval::PendingEnrollmentView>,
+    #[cfg(desktop)]
+    last_completed_copy: Option<CompletedCopyView>,
     #[cfg(target_os = "linux")]
     network_access: network_access::NetworkAccessStatus,
 }
@@ -867,6 +878,13 @@ pub(crate) fn sync_pairing_status<R: Runtime>(
         pending_enrollment: app
             .state::<enrollment_approval::EnrollmentApprovals>()
             .pending()?,
+        #[cfg(desktop)]
+        last_completed_copy: manager
+            .completed_activation()?
+            .map(|copy| CompletedCopyView {
+                device_id: copy.device_id,
+                transfer_id: copy.transfer_id,
+            }),
         #[cfg(target_os = "linux")]
         network_access,
     })

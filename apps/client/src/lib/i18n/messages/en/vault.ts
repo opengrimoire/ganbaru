@@ -427,6 +427,9 @@ export const syncDevices = {
   recoverMessage:
     "Use this only if the computer this device syncs through is gone for good. This device stops syncing with your other devices and keeps this copy as its own vault. Changes made elsewhere will no longer sync with it.",
   workingCopy: "Copying the synced vault to this device...",
+  waitingCopy: "Waiting for its copy of the vault...",
+  newCode: "Show a new code",
+  continueWithoutWaiting: "Continue without waiting",
   addedTitle: (device: string) => `${device} was added`,
   addedDescription: "Your devices now sync with each other",
   syncedDetail: "Synced",

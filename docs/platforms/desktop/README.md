@@ -53,7 +53,7 @@ Tour rules:
 ### Adding devices
 
 - The first desktop is the administration device and runs the embedded private-LAN coordinator.
-- Its add-device screen shows a short-lived phone pairing QR invitation. The primary action moves on without adding a device, and becomes **Continue** once a device enrolls. Closing the screen without a choice leaves onboarding unfinished.
+- Its add-device screen shows a short-lived phone pairing QR invitation. The primary action moves on without adding a device, and becomes **Continue** once a device enrolls. The screen reports a device as added only after that device opens its copy of the vault, because enrollment alone does not prove that the copy arrived. When the wait is long, the user can continue without waiting or show a new code. Closing the screen without a choice leaves onboarding unfinished.
 - Settings > Sync lists every device, including this one and the servers. Its one **Add device** button opens the connect dialog, with tabs for a phone, another computer, and a server while the vault has none.
 - Phones scan the QR code in Ganbaru.
 - Another desktop enters the pairing code from the computer tab in its own Settings. It then becomes a client and stops its own coordinator.

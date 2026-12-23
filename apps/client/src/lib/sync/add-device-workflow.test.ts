@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import type { PairingStatus } from "$lib/api/sync-devices";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import {
+  deviceJoinStage,
   formatSyncDeviceError,
   formatPairingCodeError,
   hasNewEnrolledDevice,
+  invitationBaseline,
 } from "./add-device-workflow";
 
 const t = ((key: string, value?: string) => value ? `${key}:${value}` : key) as Translate;
@@ -171,5 +174,86 @@ describe("hasNewEnrolledDevice", () => {
       new Set(["phone-1"]),
       [{ deviceId: "phone-1" }, { deviceId: "laptop-2" }],
     )).toBe(true);
+  });
+});
+
+describe("deviceJoinStage", () => {
+  const alone: PairingStatus = {
+    deviceId: "desktop-1",
+    enrolled: false,
+    serverSync: false,
+    devices: [],
+    peerDeviceId: null,
+    peerLabel: null,
+    coordinatorEndpoint: null,
+    vaultId: "vault-1",
+    revokedByCoordinator: false,
+    replicaReady: false,
+    canInvite: true,
+    untouchedStarterVault: false,
+    identityLost: false,
+    pendingEnrollment: null,
+    lastCompletedCopy: null,
+  };
+  const withPhone: PairingStatus = {
+    ...alone,
+    enrolled: true,
+    replicaReady: true,
+    devices: [{ deviceId: "phone-1", label: "Pixel", isCoordinator: false, kind: "phone" }],
+  };
+  const copied = (transferId: string): PairingStatus =>
+    ({ ...withPhone, lastCompletedCopy: { deviceId: "phone-1", transferId } });
+
+  describe("on the inviting computer", () => {
+    const stage = (status: PairingStatus, before: PairingStatus | null, approved = true) => deviceJoinStage({
+      status,
+      invited: before && invitationBaseline(before),
+      approved,
+      copiesOnEnroll: false,
+      copyError: null,
+    });
+
+    it("shows nothing until the user approves a device, then connects", () => {
+      expect(stage(alone, alone, false)).toBeNull();
+      expect(stage(alone, alone)).toEqual({ kind: "connecting" });
+    });
+
+    it("waits for an enrolled device until that device opened its copy", () => {
+      expect(stage(withPhone, alone)).toEqual({ kind: "waiting" });
+      expect(stage(copied("transfer-1"), alone)).toEqual({ kind: "added", deviceId: "phone-1" });
+    });
+
+    it("does not take the copy of an earlier join for the new one", () => {
+      const before = { ...alone, lastCompletedCopy: { deviceId: "phone-1", transferId: "transfer-1" } };
+      expect(stage(copied("transfer-1"), before)).toEqual({ kind: "waiting" });
+      expect(stage(copied("transfer-2"), before)).toEqual({ kind: "added", deviceId: "phone-1" });
+    });
+
+    it("ignores the copy of a device that is not enrolled", () => {
+      const other = { ...withPhone, lastCompletedCopy: { deviceId: "laptop-2", transferId: "transfer-2" } };
+      expect(stage(other, alone)).toEqual({ kind: "waiting" });
+    });
+
+    it("lets a new code take the screen after a device enrolled, and follows that device again", () => {
+      expect(stage(withPhone, withPhone, false)).toBeNull();
+      expect(stage(withPhone, withPhone)).toEqual({ kind: "waiting" });
+      expect(stage(copied("transfer-1"), withPhone, false)).toEqual({ kind: "added", deviceId: "phone-1" });
+    });
+
+    it("picks a join up again after a restart, when it showed no code", () => {
+      expect(stage(alone, null, false)).toBeNull();
+      expect(stage(withPhone, null, false)).toEqual({ kind: "waiting" });
+      expect(stage(copied("transfer-1"), null, false)).toEqual({ kind: "added", deviceId: "phone-1" });
+    });
+  });
+
+  it("follows the copy on the joining phone and shows its failure", () => {
+    const joined = { ...withPhone, coordinatorEndpoint: "192.0.2.1:43822", replicaReady: false };
+    const stage = (status: PairingStatus, copyError: string | null) => deviceJoinStage({
+      status, invited: null, approved: false, copiesOnEnroll: true, copyError,
+    });
+    expect(stage(joined, null)).toEqual({ kind: "copying" });
+    expect(stage(joined, "unreachable")).toEqual({ kind: "failed", error: "unreachable" });
+    expect(stage({ ...joined, replicaReady: true }, null)).toEqual({ kind: "added", deviceId: null });
   });
 });

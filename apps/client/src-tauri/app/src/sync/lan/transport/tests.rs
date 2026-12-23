@@ -339,7 +339,7 @@ impl LocalPair {
 
 /// Asks the coordinator `manager` syncs through for a vault copy, as an authenticated request
 /// that reaches coordinator dispatch.
-async fn prepare_copy(manager: &PairingManager) -> Result<BundleMetadata, String> {
+async fn prepare_copy(manager: &PairingManager) -> Result<BundleMetadata, TransferError> {
     request_bundle(
         manager,
         &BundleSource::Coordinator,
@@ -902,7 +902,8 @@ async fn invalid_device_identity_cannot_download_bundle() {
         &TransferCancellation::default(),
     )
     .await
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains("TLS")
             || error.contains("certificate")
@@ -967,7 +968,8 @@ async fn non_lan_dial_targets_are_refused_before_connecting() {
             },
         )
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             error.starts_with("refuse device connection"),
             "{endpoint}: {error}"
@@ -1000,7 +1002,8 @@ async fn invitation_replay_is_rejected_by_coordinator() {
         None,
     )
     .await
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains("already used") || error.contains("unknown"),
         "unexpected replay error: {error}"
@@ -1062,7 +1065,9 @@ async fn several_enrolled_devices_authenticate_with_distinct_certificates() {
         .await
         .expect_err("test server has no coordinator state");
     assert!(
-        error.contains("coordinator operations are unavailable"),
+        error
+            .to_string()
+            .contains("coordinator operations are unavailable"),
         "authenticated request failed before coordinator dispatch: {error}"
     );
 }
@@ -1135,7 +1140,8 @@ async fn interrupted_download_retries_same_transfer_from_partial_file() {
         Some(TRANSFER_CHUNK_BYTES as u64),
     )
     .await
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("interrupted"));
     let (partial, _, _) = pair
         .phone
@@ -1171,7 +1177,8 @@ async fn cancelled_download_keeps_a_retryable_transfer_identity() {
         &cancellation,
     )
     .await
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("cancelled"));
 
     let staged = download_bundle(
@@ -1204,7 +1211,8 @@ async fn digest_mismatch_removes_corrupt_staging() {
         &TransferCancellation::default(),
     )
     .await
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("digest"), "unexpected digest error: {error}");
     let (partial, metadata_path, complete) = pair
         .phone
@@ -1445,7 +1453,9 @@ async fn connection_flood_is_closed_while_enrolled_devices_still_connect() {
         .await
         .expect_err("test server has no coordinator state");
     assert!(
-        error.contains("coordinator operations are unavailable"),
+        error
+            .to_string()
+            .contains("coordinator operations are unavailable"),
         "an enrolled device must still reach dispatch during a flood: {error}"
     );
     drop(flood);
@@ -1514,7 +1524,9 @@ async fn the_listener_refuses_a_quarantined_device_and_survives_an_unreadable_li
         let outcome = prepare_copy(&pair.phone).await;
         match outcome {
             Ok(_) => true,
-            Err(error) => error.contains("coordinator operations are unavailable"),
+            Err(error) => error
+                .to_string()
+                .contains("coordinator operations are unavailable"),
         }
     };
     assert!(served().await, "an enrolled device is served");
@@ -1544,5 +1556,6 @@ async fn the_listener_refuses_a_quarantined_device_and_survives_an_unreadable_li
 
 mod contact_requests;
 mod dial;
+mod fetch;
 #[cfg(desktop)]
 mod member;

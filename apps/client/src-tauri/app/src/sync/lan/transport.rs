@@ -1,6 +1,9 @@
 //! Pinned client transport and shared resumable archive streaming.
 
+mod fetch;
 mod server;
+pub(crate) use fetch::{FetchedBundle, acknowledge_new_copy, fetch_bundle};
+use fetch::{TRANSFER_CANCELLED, TransferError};
 #[cfg(all(test, desktop))]
 use ganbaru_sync_replica::serve::coordinator::QuarantinedDevices;
 pub(crate) use ganbaru_sync_replica::service::dial_report::CoordinatorDialReport;
@@ -138,18 +141,36 @@ pub(crate) async fn enroll(
     }
 }
 
+/// Runs one control frame read or write of a vault copy. A failure means the connection is gone.
+async fn control<T>(future: impl Future<Output = Result<T, String>>) -> Result<T, TransferError> {
+    timeout_control(future)
+        .await
+        .map_err(TransferError::Interrupted)
+}
+
+/// This device's TLS identity for a vault copy.
+async fn transfer_identity(manager: &PairingManager) -> Result<TlsIdentity, TransferError> {
+    let (_, identity) = load_tls_identity(manager)
+        .await
+        .map_err(TransferError::Refused)?;
+    Ok(identity)
+}
+
 /// An open connection to `source`, and the coordinator pin whose revocation answers on it are
 /// honored. A member cannot revoke this device's enrollment, so its answers are read plainly.
 async fn open_source(
     manager: &PairingManager,
     source: &BundleSource,
-) -> Result<(PinnedStream, Option<CoordinatorPin>), String> {
+) -> Result<(PinnedStream, Option<CoordinatorPin>), TransferError> {
     match source {
         BundleSource::Coordinator => {
             let coordinator = manager
-                .coordinator_pin()?
-                .ok_or_else(|| "this device is not enrolled with a coordinator".to_string())?;
-            let (_, identity) = load_tls_identity(manager).await?;
+                .coordinator_pin()
+                .map_err(TransferError::Refused)?
+                .ok_or_else(|| {
+                    TransferError::refused("this device is not enrolled with a coordinator")
+                })?;
+            let identity = transfer_identity(manager).await?;
             let stream = dial_coordinator(manager, &coordinator, identity).await?;
             Ok((stream, Some(coordinator)))
         }
@@ -157,18 +178,20 @@ async fn open_source(
             endpoints,
             fingerprint,
             ..
-        } => Ok((
-            connect_member_endpoints(manager, endpoints, fingerprint).await?,
-            None,
-        )),
+        } => {
+            let identity = transfer_identity(manager).await?;
+            let stream = connect_member_endpoints(identity, endpoints, fingerprint).await?;
+            Ok((stream, None))
+        }
         BundleSource::Server(target) | BundleSource::Recovery { target, .. } => {
-            let (_, identity) = load_tls_identity(manager).await?;
+            let identity = transfer_identity(manager).await?;
             let stream = ganbaru_sync_replica::anchor_link::dial_server(
                 target,
                 Some(identity),
                 ganbaru_sync_replica::service::RELAY_LOOPBACK,
             )
-            .await?;
+            .await
+            .map_err(|error| TransferError::Interrupted(error.to_string()))?;
             Ok((stream, None))
         }
     }
@@ -190,13 +213,13 @@ async fn read_source_response<R>(
     manager: &PairingManager,
     coordinator: Option<&CoordinatorPin>,
     reader: &mut R,
-) -> Result<ControlMessage, String>
+) -> Result<ControlMessage, TransferError>
 where
     R: tokio::io::AsyncRead + Unpin,
 {
     match coordinator {
         Some(coordinator) => read_authenticated_response(manager, coordinator, reader).await,
-        None => timeout_control(read_control(reader)).await,
+        None => control(read_control(reader)).await,
     }
 }
 
@@ -204,9 +227,9 @@ async fn source_exchange(
     manager: &PairingManager,
     source: &BundleSource,
     message: ControlMessage,
-) -> Result<ControlMessage, String> {
+) -> Result<ControlMessage, TransferError> {
     let (mut stream, coordinator) = open_source(manager, source).await?;
-    timeout_control(write_control(&mut stream, &message)).await?;
+    control(write_control(&mut stream, &message)).await?;
     read_source_response(manager, coordinator.as_ref(), &mut stream).await
 }
 
@@ -217,13 +240,13 @@ pub(crate) async fn request_bundle(
     source: &BundleSource,
     compatibility: super::protocol::SyncCompatibility,
     cancellation: &TransferCancellation,
-) -> Result<BundleMetadata, String> {
-    let vault_id = bundle_vault_id(manager, source)?;
-    let device_id = manager.device_id()?;
+) -> Result<BundleMetadata, TransferError> {
+    let vault_id = bundle_vault_id(manager, source).map_err(TransferError::Refused)?;
+    let device_id = manager.device_id().map_err(TransferError::Refused)?;
     let started = tokio::time::Instant::now();
     loop {
         if cancellation.is_cancelled() {
-            return Err("transfer was cancelled".to_string());
+            return Err(TransferError::refused(TRANSFER_CANCELLED));
         }
         match source_exchange(
             manager,
@@ -249,12 +272,12 @@ pub(crate) async fn request_bundle(
             } if code == BUNDLE_BUSY_CODE && started.elapsed() < BUNDLE_COORDINATION_WAIT => {
                 tokio::time::sleep(BUNDLE_COORDINATION_POLL_INTERVAL).await;
             }
-            ControlMessage::Error { message, .. } => return Err(message),
+            ControlMessage::Error { message, .. } => return Err(TransferError::Refused(message)),
             _ => {
-                return Err(format!(
+                return Err(TransferError::Refused(format!(
                     "{} returned an invalid prepared bundle",
                     source.describe()
-                ));
+                )));
             }
         }
     }
@@ -285,11 +308,12 @@ pub(crate) async fn cancel_prepared_transfer(
     }
 }
 
+/// Tells `source` that the copy `pending` names is active. Repeating it is answered the same way.
 pub(crate) async fn acknowledge_activation(
     manager: &PairingManager,
     source: &BundleSource,
     pending: &super::pairing::PendingAcknowledgement,
-) -> Result<(), String> {
+) -> Result<(), TransferError> {
     match source_exchange(
         manager,
         source,
@@ -307,11 +331,11 @@ pub(crate) async fn acknowledge_activation(
         {
             Ok(())
         }
-        ControlMessage::Error { message, .. } => Err(message),
-        _ => Err(format!(
+        ControlMessage::Error { message, .. } => Err(TransferError::Refused(message)),
+        _ => Err(TransferError::Refused(format!(
             "{} returned an invalid activation acknowledgement",
             source.describe()
-        )),
+        ))),
     }
 }
 
@@ -370,7 +394,8 @@ pub(crate) async fn member_sync_request(
     fingerprint: &str,
     message: ControlMessage,
 ) -> Result<ControlMessage, String> {
-    let mut stream = connect_member_endpoints(manager, endpoints, fingerprint).await?;
+    let (_, identity) = load_tls_identity(manager).await?;
+    let mut stream = connect_member_endpoints(identity, endpoints, fingerprint).await?;
     timeout_control(write_control(&mut stream, &message)).await?;
     timeout_control(read_control(&mut stream)).await
 }
@@ -378,11 +403,10 @@ pub(crate) async fn member_sync_request(
 /// Connects to the member listener whose certificate has `fingerprint`, trying `endpoints` in
 /// order until one completes the handshake.
 async fn connect_member_endpoints(
-    manager: &PairingManager,
+    identity: TlsIdentity,
     endpoints: &[String],
     fingerprint: &str,
-) -> Result<PinnedStream, String> {
-    let (_, identity) = load_tls_identity(manager).await?;
+) -> Result<PinnedStream, TransferError> {
     let mut failures = Vec::new();
     for endpoint in endpoints {
         let address = match endpoint.parse::<SocketAddr>() {
@@ -398,9 +422,9 @@ async fn connect_member_endpoints(
         }
     }
     Err(if failures.is_empty() {
-        "no endpoint is known for this member".to_string()
+        TransferError::refused("no endpoint is known for this member")
     } else {
-        format!("reach member: {}", failures.join("; "))
+        TransferError::Interrupted(format!("reach member: {}", failures.join("; ")))
     })
 }
 
@@ -450,97 +474,38 @@ async fn authenticated_exchange(
     let (_, identity) = load_tls_identity(manager).await?;
     let mut stream = dial_coordinator(manager, &coordinator, identity).await?;
     timeout_control(write_control(&mut stream, &message)).await?;
-    read_authenticated_response(manager, &coordinator, &mut stream).await
+    Ok(read_authenticated_response(manager, &coordinator, &mut stream).await?)
 }
 
 async fn read_authenticated_response<R>(
     manager: &PairingManager,
     coordinator: &CoordinatorPin,
     reader: &mut R,
-) -> Result<ControlMessage, String>
+) -> Result<ControlMessage, TransferError>
 where
     R: tokio::io::AsyncRead + Unpin,
 {
-    let response = timeout_control(read_control(reader)).await?;
+    let response = control(read_control(reader)).await?;
     if matches!(
         &response,
         ControlMessage::Error { code, .. } if code == MEMBERSHIP_REVOKED_CODE
     ) {
-        manager.accept_coordinator_revocation(coordinator)?;
+        manager
+            .accept_coordinator_revocation(coordinator)
+            .map_err(TransferError::Refused)?;
     }
     Ok(response)
 }
 
+/// Downloads the prepared copy `metadata` names from `source`, resuming where an earlier download
+/// of the same copy stopped.
 pub(crate) async fn download_bundle(
     manager: &PairingManager,
     source: &BundleSource,
     metadata: BundleMetadata,
     cancellation: &TransferCancellation,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, TransferError> {
     download_bundle_inner(manager, source, metadata, cancellation, None).await
-}
-
-/// A vault copy downloaded from one source.
-#[derive(Debug)]
-pub(crate) struct FetchedBundle {
-    pub source: BundleSource,
-    pub metadata: BundleMetadata,
-    pub archive: PathBuf,
-}
-
-/// Fetches a vault copy from the first of `sources` that serves one, trying them in order. A
-/// member that prepared a copy it could not deliver is asked to release it. When every source
-/// fails, the first source's error is returned, since the device this one enrolled with comes
-/// first. A cancelled transfer tries no further source.
-pub(crate) async fn fetch_bundle(
-    manager: &PairingManager,
-    sources: &[BundleSource],
-    compatibility: super::protocol::SyncCompatibility,
-    cancellation: &TransferCancellation,
-) -> Result<FetchedBundle, String> {
-    let mut first_error = None;
-    for source in sources {
-        if cancellation.is_cancelled() {
-            break;
-        }
-        match fetch_from(manager, source, compatibility.clone(), cancellation).await {
-            Ok(fetched) => return Ok(fetched),
-            Err(error) => {
-                eprintln!("vault copy from {} failed: {error}", source.describe());
-                first_error.get_or_insert(error);
-            }
-        }
-    }
-    Err(first_error.unwrap_or_else(|| "transfer was cancelled".to_string()))
-}
-
-async fn fetch_from(
-    manager: &PairingManager,
-    source: &BundleSource,
-    compatibility: super::protocol::SyncCompatibility,
-    cancellation: &TransferCancellation,
-) -> Result<FetchedBundle, String> {
-    let metadata = request_bundle(manager, source, compatibility.clone(), cancellation).await?;
-    if let Err(error) = super::protocol::ensure_compatible(&compatibility, &metadata.compatibility)
-    {
-        let _ = cancel_prepared_transfer(manager, source, &metadata.transfer_id).await;
-        return Err(error);
-    }
-    match download_bundle(manager, source, metadata.clone(), cancellation).await {
-        Ok(archive) => Ok(FetchedBundle {
-            source: source.clone(),
-            metadata,
-            archive,
-        }),
-        Err(error) => {
-            // The coordinator keeps a copy it prepared so the download can resume; a member or
-            // server holds one copy at a time and is released for the next device.
-            if !matches!(source, BundleSource::Coordinator) {
-                let _ = cancel_prepared_transfer(manager, source, &metadata.transfer_id).await;
-            }
-            Err(error)
-        }
-    }
 }
 
 #[cfg(all(test, desktop))]
@@ -552,13 +517,15 @@ async fn download_bundle_inner(
     metadata: BundleMetadata,
     cancellation: &TransferCancellation,
     stop_after_bytes: Option<u64>,
-) -> Result<PathBuf, String> {
-    metadata.validate()?;
-    if bundle_vault_id(manager, source)? != metadata.vault_id {
-        return Err("transfer belongs to a different vault".to_string());
+) -> Result<PathBuf, TransferError> {
+    metadata.validate().map_err(TransferError::Refused)?;
+    if bundle_vault_id(manager, source).map_err(TransferError::Refused)? != metadata.vault_id {
+        return Err(TransferError::refused(
+            "transfer belongs to a different vault",
+        ));
     }
     let (mut stream, coordinator) = open_source(manager, source).await?;
-    timeout_control(write_control(
+    control(write_control(
         &mut stream,
         &ControlMessage::DownloadBundle {
             metadata: metadata.clone(),
@@ -567,23 +534,26 @@ async fn download_bundle_inner(
     .await?;
     match read_source_response(manager, coordinator.as_ref(), &mut stream).await? {
         ControlMessage::BundleMetadata { metadata: offered } if offered == metadata => {}
-        ControlMessage::Error { message, .. } => return Err(message),
+        ControlMessage::Error { message, .. } => return Err(TransferError::Refused(message)),
         _ => {
-            return Err(format!(
+            return Err(TransferError::Refused(format!(
                 "{} returned inconsistent transfer metadata",
                 source.describe()
-            ));
+            )));
         }
     }
 
-    let (partial_path, metadata_path, complete_path) =
-        manager.staging_paths(&metadata.transfer_id)?;
+    let (partial_path, metadata_path, complete_path) = manager
+        .staging_paths(&metadata.transfer_id)
+        .map_err(TransferError::Refused)?;
     if complete_path.exists() {
-        super::protocol::validate_staging_file(&complete_path, &metadata)?;
+        super::protocol::validate_staging_file(&complete_path, &metadata)
+            .map_err(TransferError::Refused)?;
         return Ok(complete_path);
     }
-    let resume_offset = prepare_partial(manager, &partial_path, &metadata_path, &metadata)?;
-    timeout_control(write_control(
+    let resume_offset = prepare_partial(manager, &partial_path, &metadata_path, &metadata)
+        .map_err(TransferError::Refused)?;
+    control(write_control(
         &mut stream,
         &ControlMessage::ResumeAt {
             offset: resume_offset,
@@ -596,52 +566,81 @@ async fn download_bundle_inner(
         .append(true)
         .open(&partial_path)
         .await
-        .map_err(|error| format!("open partial transfer: {error}"))?;
-    let mut received = resume_offset;
-    let mut remaining = metadata.archive_bytes.saturating_sub(resume_offset);
-    let mut buffer = vec![0_u8; TRANSFER_CHUNK_BYTES];
-    while remaining > 0 {
-        if cancellation.is_cancelled() {
-            return Err("transfer was cancelled".to_string());
-        }
-        if stop_after_bytes.is_some_and(|limit| received >= limit) {
-            return Err("transfer was interrupted".to_string());
-        }
-        let chunk_bytes = usize::try_from(remaining.min(buffer.len() as u64))
-            .map_err(|_| "transfer chunk size overflow".to_string())?;
-        let read_bytes =
-            tokio::time::timeout(CHUNK_TIMEOUT, stream.read(&mut buffer[..chunk_bytes]))
-                .await
-                .map_err(|_| "receiving the transfer bundle timed out".to_string())?
-                .map_err(|error| format!("receive transfer bundle: {error}"))?;
-        if read_bytes == 0 {
-            return Err("transfer was interrupted".to_string());
-        }
-        file.write_all(&buffer[..read_bytes])
-            .await
-            .map_err(|error| format!("write partial transfer: {error}"))?;
-        received += read_bytes as u64;
-        remaining -= read_bytes as u64;
-    }
-    file.sync_all()
-        .await
-        .map_err(|error| format!("sync partial transfer: {error}"))?;
+        .map_err(|error| TransferError::Refused(format!("open partial transfer: {error}")))?;
+    let received = receive_rest(
+        &mut stream,
+        &mut file,
+        resume_offset,
+        metadata.archive_bytes,
+        cancellation,
+        stop_after_bytes,
+    )
+    .await;
+    // The next attempt resumes at the length of this file, so an interrupted one must not leave
+    // a write behind that lands later.
+    let flushed = file.sync_all().await;
     drop(file);
+    received?;
+    flushed.map_err(|error| TransferError::Refused(format!("sync partial transfer: {error}")))?;
 
     if let Err(error) = super::protocol::validate_staging_file(&partial_path, &metadata) {
         let _ = manager.remove_staging(&metadata.transfer_id);
-        return Err(error);
+        return Err(TransferError::Refused(error));
     }
-    fs_rename(&partial_path, &complete_path)?;
+    fs_rename(&partial_path, &complete_path).map_err(TransferError::Refused)?;
     let _ = std::fs::remove_file(&metadata_path);
-    timeout_control(write_control(
+    // The copy is complete here. The source only learns it sooner from this message.
+    if let Err(error) = control(write_control(
         &mut stream,
         &ControlMessage::BundleComplete {
             transfer_id: metadata.transfer_id.clone(),
         },
     ))
-    .await?;
+    .await
+    {
+        eprintln!("report a completed vault copy download: {error}");
+    }
     Ok(complete_path)
+}
+
+/// Appends the bytes of an archive of `total` bytes from `offset` on to `file`.
+async fn receive_rest(
+    stream: &mut PinnedStream,
+    file: &mut tokio::fs::File,
+    offset: u64,
+    total: u64,
+    cancellation: &TransferCancellation,
+    stop_after_bytes: Option<u64>,
+) -> Result<(), TransferError> {
+    let mut received = offset;
+    let mut remaining = total.saturating_sub(offset);
+    let mut buffer = vec![0_u8; TRANSFER_CHUNK_BYTES];
+    while remaining > 0 {
+        if cancellation.is_cancelled() {
+            return Err(TransferError::refused(TRANSFER_CANCELLED));
+        }
+        if stop_after_bytes.is_some_and(|limit| received >= limit) {
+            return Err(TransferError::interrupted("transfer was interrupted"));
+        }
+        let chunk_bytes = usize::try_from(remaining.min(buffer.len() as u64))
+            .map_err(|_| TransferError::refused("transfer chunk size overflow"))?;
+        let read_bytes =
+            tokio::time::timeout(CHUNK_TIMEOUT, stream.read(&mut buffer[..chunk_bytes]))
+                .await
+                .map_err(|_| TransferError::interrupted("receiving the transfer bundle timed out"))?
+                .map_err(|error| {
+                    TransferError::Interrupted(format!("receive transfer bundle: {error}"))
+                })?;
+        if read_bytes == 0 {
+            return Err(TransferError::interrupted("transfer was interrupted"));
+        }
+        file.write_all(&buffer[..read_bytes])
+            .await
+            .map_err(|error| TransferError::Refused(format!("write partial transfer: {error}")))?;
+        received += read_bytes as u64;
+        remaining -= read_bytes as u64;
+    }
+    Ok(())
 }
 
 fn prepare_partial(
@@ -818,10 +817,11 @@ async fn connect_coordinator(
     identity: TlsIdentity,
     discovered: &[SocketAddr],
     discover: impl std::future::Future<Output = Vec<SocketAddr>>,
-) -> Result<PinnedStream, String> {
+) -> Result<PinnedStream, TransferError> {
     let (candidates, mut failures) =
         coordinator_candidates(coordinator, discovered, authorize_endpoint);
-    let config = pinned_client_config(&coordinator.certificate_fingerprint, Some(identity))?;
+    let config = pinned_client_config(&coordinator.certificate_fingerprint, Some(identity))
+        .map_err(TransferError::Refused)?;
     let mut reached =
         race_coordinator_candidates(candidates.clone(), config.clone(), &mut failures).await;
     let mut discovery_found_nothing = false;
@@ -855,7 +855,7 @@ async fn dial_coordinator(
     manager: &PairingManager,
     coordinator: &CoordinatorPin,
     identity: TlsIdentity,
-) -> Result<PinnedStream, String> {
+) -> Result<PinnedStream, TransferError> {
     let remembered = remembered_discovered_endpoints(coordinator).await;
     connect_coordinator(
         manager,
@@ -922,7 +922,7 @@ fn finish_coordinator_dial(
     coordinator: &CoordinatorPin,
     reached: Option<(PinnedStream, SocketAddr)>,
     failures: Vec<DialFailure>,
-) -> Result<PinnedStream, String> {
+) -> Result<PinnedStream, TransferError> {
     let (stream, endpoint) = reached.ok_or_else(|| coordinator_dial_error(failures))?;
     let contact = super::pairing::CoordinatorContact {
         last_endpoint: Some(endpoint.to_string()),
@@ -1040,10 +1040,14 @@ async fn race_coordinator_candidates(
 }
 
 /// The error for a coordinator no candidate reached. A single failure keeps its own message so
-/// callers can still recognize it; several are joined behind a summary.
-fn coordinator_dial_error(mut failures: Vec<DialFailure>) -> String {
-    match failures.len() {
-        0 => "the coordinator has no endpoint to connect to".to_string(),
+/// callers can still recognize it; several are joined behind a summary. Dialing again helps
+/// unless there is no endpoint or the system denies this app the local network.
+fn coordinator_dial_error(mut failures: Vec<DialFailure>) -> TransferError {
+    let denied = failures.iter().any(|failure| failure.local_network_denied);
+    let error = match failures.len() {
+        0 => {
+            return TransferError::refused("the coordinator has no endpoint to connect to");
+        }
         1 => failures.remove(0).error,
         _ => {
             let details = failures
@@ -1053,6 +1057,11 @@ fn coordinator_dial_error(mut failures: Vec<DialFailure>) -> String {
                 .join("; ");
             format!("could not connect to the coordinator at any known endpoint: {details}")
         }
+    };
+    if denied {
+        TransferError::Refused(error)
+    } else {
+        TransferError::Interrupted(error)
     }
 }
 

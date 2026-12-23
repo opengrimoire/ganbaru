@@ -59,12 +59,15 @@
   import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
   import {
+    deviceJoinStage,
     formatSyncDeviceError,
     formatPairingCodeError,
     hasNewEnrolledDevice,
+    invitationBaseline,
+    type InvitationBaseline,
   } from "$lib/sync/add-device-workflow";
   import EnrollmentApproval from "./EnrollmentApproval.svelte";
-  import DeviceJoinModal, { type DeviceJoinStage } from "./DeviceJoinModal.svelte";
+  import DeviceJoinModal from "./DeviceJoinModal.svelte";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
   import NumberedStep, { stepCenteredBlockClass } from "$lib/components/ui/NumberedStep.svelte";
   import ConnectSteps, { type ConnectSource } from "./ConnectSteps.svelte";
@@ -135,8 +138,9 @@
   let holdUnsynced = $state(false);
   const syncing = $derived(!holdUnsynced && status !== null && (status.enrolled || status.serverSync));
   let invitation = $state<PairingInvitation | null>(untrack(() => initialInvitation));
-  let deviceIdsAtInvitation = new Set(
-    untrack(() => status?.devices.map((device) => device.deviceId) ?? []),
+  /** What this computer knew when it showed its latest code, or null before the first one. */
+  let invited = $state.raw<InvitationBaseline | null>(
+    untrack(() => (initialInvitation ? invitationBaseline(status) : null)),
   );
   /**
    * The open Connect dialog of Settings and its first tab. `forRequest` marks a dialog opened only to answer a
@@ -169,15 +173,24 @@
    * Where the onboarding join modal stands once the other device answered, or null before. The modal covers the add device
    * screen from then on, so the screen never changes under the user.
    */
-  const joinStage = $derived.by<DeviceJoinStage | null>(() => {
-    if (presentation !== "onboarding" || !status) return null;
-    const added = status.enrolled
-      || (approvedDevice !== null && hasNewEnrolledDevice(deviceIdsAtInvitation, status.devices));
-    if (!added) return approvedDevice !== null && !status.pendingEnrollment ? { kind: "connecting" } : null;
-    if (bootstrapReplicaOnEnroll && !status.replicaReady) {
-      return error !== null && busy === null ? { kind: "failed", error } : { kind: "copying" };
-    }
-    return { kind: "added" };
+  const joinStage = $derived(
+    presentation === "onboarding" && status
+      ? deviceJoinStage({
+        status,
+        invited,
+        approved: approvedDevice !== null,
+        copiesOnEnroll: bootstrapReplicaOnEnroll,
+        copyError: busy === null ? error : null,
+      })
+      : null,
+  );
+  /** The device the join modal names: the one that finished, else the approved one, else the only other device. */
+  const joinDeviceLabel = $derived.by<string>(() => {
+    const addedId = joinStage?.kind === "added" ? joinStage.deviceId : null;
+    return status?.devices.find((device) => device.deviceId === addedId)?.label
+      ?? approvedDevice?.deviceLabel
+      ?? status?.peerLabel
+      ?? t(platform === "android" ? "syncDevices.desktopDevice" : "syncDevices.androidDevice");
   });
   let enrollmentCode = $state<string | null>(null);
   let confirmation = $state<DevicesPanelConfirmation | null>(null);
@@ -542,7 +555,7 @@
   /** Gives an approved device time to finish enrolling before onboarding offers a new code. */
   async function settleApprovedEnrollment(): Promise<void> {
     for (let attempt = 0; attempt < APPROVED_ENROLLMENT_SETTLE_ATTEMPTS; attempt += 1) {
-      if (status?.enrolled || (status && hasNewEnrolledDevice(deviceIdsAtInvitation, status.devices))) return;
+      if (status?.enrolled) return;
       await new Promise<void>((resolve) => window.setTimeout(resolve, APPROVED_ENROLLMENT_SETTLE_INTERVAL_MS));
       try {
         await loadStatus();
@@ -604,6 +617,19 @@
     }
   }
 
+  /** Gives up waiting for the approved device and shows a code it or another device can use. */
+  function replaceJoinWithNewCode(): void {
+    invited = invitationBaseline(status);
+    approvedDevice = null;
+    invitation = null;
+    void showInvitation();
+  }
+
+  /** Replaces an expired code, unless a join already spent it and still counts from what that code recorded. */
+  function renewInvitation(): void {
+    if (joinStage === null) void showInvitation();
+  }
+
   async function showInvitation(): Promise<void> {
     const started = startPanelInvite();
     error = null;
@@ -613,7 +639,7 @@
       const nextInvitation = await createPairingInvitation();
       // A new invitation cancels any request that used the previous one.
       if (status?.pendingEnrollment) status = { ...status, pendingEnrollment: null };
-      deviceIdsAtInvitation = new Set(status?.devices.map((device) => device.deviceId) ?? []);
+      invited = invitationBaseline(status);
       invitation = nextInvitation;
       if (invitation.networkAccess) applyNetworkAccess(invitation.networkAccess);
     } catch (cause) {
@@ -962,7 +988,8 @@
         if (
           invitationCode
           && invitation?.invitation === invitationCode
-          && hasNewEnrolledDevice(deviceIdsAtInvitation, next.devices)
+          && invited
+          && hasNewEnrolledDevice(invited.deviceIds, next.devices)
         ) {
           if (presentation !== "onboarding") invitation = null;
           if (presentation === "settings") addDialog = null;
@@ -1066,7 +1093,7 @@
                 {#if PairingQrCode}
                   <div class={cn("mt-4", stepCenteredBlockClass)}>
                     <div class="w-full max-w-72">
-                      <PairingQrCode {invitation} view="code" onExpired={() => void showInvitation()} />
+                      <PairingQrCode {invitation} view="code" onExpired={renewInvitation} />
                     </div>
                   </div>
                 {/if}
@@ -1097,11 +1124,11 @@
                   {#if welcomeScreen}
                     <!-- The welcome screen fits without scrolling, so the QR code takes what room is left, down to a size phones still scan. -->
                     <div class="w-full max-w-96" {@attach fitWidthToScroller(QR_FIT_BOUNDS)}>
-                      <PairingQrCode {invitation} view={phoneCodeView} onExpired={() => void showInvitation()} />
+                      <PairingQrCode {invitation} view={phoneCodeView} onExpired={renewInvitation} />
                     </div>
                   {:else}
                     <div class="w-full max-w-72">
-                      <PairingQrCode {invitation} view={phoneCodeView} onExpired={() => void showInvitation()} />
+                      <PairingQrCode {invitation} view={phoneCodeView} onExpired={renewInvitation} />
                     </div>
                   {/if}
                 </div>
@@ -1307,7 +1334,7 @@
       {/if}
     {/if}
 
-    {#if (!status.enrolled || joinStage !== null) && platform === "desktop" && presentation === "onboarding"}
+    {#if platform === "desktop" && presentation === "onboarding"}
       <ConnectSteps
         bind:this={onboardingSteps}
         bind:serverBusy={onboardingServerBusy}
@@ -1492,10 +1519,9 @@
     <DeviceJoinModal
       stage={joinStage}
       deviceKind={platform === "android" ? "computer" : approvedDevice?.deviceKind ?? "phone"}
-      deviceLabel={approvedDevice?.deviceLabel
-        ?? status?.peerLabel
-        ?? t(platform === "android" ? "syncDevices.desktopDevice" : "syncDevices.androidDevice")}
+      deviceLabel={joinDeviceLabel}
       onRetry={() => (busy !== null ? undefined : copySyncedVault())}
+      onNewCode={replaceJoinWithNewCode}
       onContinue={() => onContinue?.()}
     />
   {/if}

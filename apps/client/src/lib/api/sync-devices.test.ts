@@ -112,6 +112,18 @@ describe("pending enrollment status", () => {
     expect((await readPairingStatus()).pendingEnrollment).toBeUndefined();
   });
 
+  it("reports the latest copy a device opened and refuses one that names no transfer", async () => {
+    const copy = { deviceId: "phone-1", transferId: "transfer-1" };
+    invokeMock.mockResolvedValueOnce({ ...coordinatorStatus, lastCompletedCopy: copy });
+    invokeMock.mockResolvedValueOnce({ ...coordinatorStatus, lastCompletedCopy: null });
+    invokeMock.mockResolvedValueOnce({ ...coordinatorStatus, lastCompletedCopy: { deviceId: "phone-1" } });
+    const { readPairingStatus } = await import("./sync-devices");
+
+    expect((await readPairingStatus()).lastCompletedCopy).toEqual(copy);
+    expect((await readPairingStatus()).lastCompletedCopy).toBeNull();
+    await expect(readPairingStatus()).rejects.toThrow("Invalid completed copy response");
+  });
+
   it("refuses a waiting device without a code", async () => {
     invokeMock.mockResolvedValue({
       ...coordinatorStatus,

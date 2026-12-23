@@ -52,6 +52,8 @@
    - No device prompts or refuses an edit because another device is enrolled.
 6. **Interrupted copies.** Turn on airplane mode on P during a first copy. In a separate pass, interrupt a fresh copy.
    - The download resumes from the last offset.
+   - After a drop of a few seconds, the copy finishes without an error or a retry on P.
+   - During onboarding, the desktop waits and does not report P as added until P opens the copy.
    - Nothing replaces the vault in use before the copy is complete and validated.
    - A first copy comes only from the coordinator.
    - When the coordinator is busy, a fresh copy waits up to 90 seconds, then a live member desktop serves it.

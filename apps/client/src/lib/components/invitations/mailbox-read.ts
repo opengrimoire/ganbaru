@@ -24,8 +24,8 @@ export function latestMailboxRead(): MailboxSetupRead | null {
 }
 
 /**
- * The server of the vault this desktop can create the mailbox on. A failed read only hides that option, since the code
- * field still creates a mailbox.
+ * The server of the vault this desktop can use. A failed read only hides that option, since the code field still
+ * creates a mailbox.
  */
 async function readVaultServer(): Promise<VaultServerOffer | null> {
   try {
@@ -39,11 +39,11 @@ async function readVaultServer(): Promise<VaultServerOffer | null> {
   }
 }
 
-/** Reads the mailbox and, when there is none, the vault server that could hold it. */
+/** Reads the mailbox and the vault server that could hold it, or that could also deliver shared items. */
 export async function readMailboxSetup(): Promise<MailboxSetupRead> {
   const number = ++started;
-  const mailbox = await loadPersonMailbox();
-  const read: MailboxSetupRead = { mailbox, vaultServer: mailbox === null ? await readVaultServer() : null };
+  const [mailbox, vaultServer] = await Promise.all([loadPersonMailbox(), readVaultServer()]);
+  const read: MailboxSetupRead = { mailbox, vaultServer };
   if (number > kept) {
     kept = number;
     latest = read;

@@ -36,7 +36,7 @@ const stores = vi.hoisted(() => ({
       return this.activeContacts.filter((contact) => (contact as { displayName: string }).displayName.toLowerCase().includes(query.toLowerCase()));
     },
   },
-  server: { setup: { phase: "none" }, openDialog: vi.fn<() => void>(), refresh: vi.fn<() => Promise<void>>(), read: () => Promise.resolve(), follow: () => () => undefined },
+  server: { setup: { phase: "none" } as object, openDialog: vi.fn<() => void>(), refresh: vi.fn<() => Promise<void>>(), read: () => Promise.resolve(), follow: () => () => undefined },
 }));
 vi.mock("$lib/stores/contacts.svelte", () => ({ getContacts: () => stores.contacts }));
 vi.mock("$lib/stores/invitation-server.svelte", () => ({ getInvitationServer: () => stores.server }));
@@ -62,6 +62,7 @@ describe("ContactsSection", () => {
     stores.contacts.loadCard.mockReset().mockResolvedValue(undefined);
     stores.server.refresh.mockReset().mockResolvedValue(undefined);
     stores.server.openDialog.mockReset();
+    stores.server.setup = { phase: "none" };
     target = document.createElement("div");
     document.body.append(target);
   });
@@ -106,6 +107,20 @@ describe("ContactsSection", () => {
     expect(outline()).toEqual(EVERY_ROW);
     expect(target.querySelector("li")).toBeNull();
     expect([...target.querySelectorAll("button")].map((entry) => entry.textContent?.trim())).toEqual(["Show code", "Add contact", "Set up", "Ask every time", "Ask every time"]);
+    button("Set up").click();
+    expect(stores.server.openDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers to set up the server again once the vault's full copy stopped delivering", async () => {
+    const setup = { phase: "exists", relayAddress: "home.example.com:43824", created: null, vaultServer: null, refreshing: null };
+    stores.server.setup = setup;
+    await mountPage();
+    expect(target.textContent).toContain("home.example.com:43824");
+    expect(target.textContent).not.toContain("Set up");
+    if (component) await unmount(component);
+    stores.server.setup = { ...setup, vaultServer: { state: "off", host: "192.168.1.20" } };
+    await mountPage();
+    expect(target.textContent).not.toContain("home.example.com:43824");
     button("Set up").click();
     expect(stores.server.openDialog).toHaveBeenCalledTimes(1);
   });

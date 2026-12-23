@@ -3,6 +3,7 @@
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CollaborationError, type PersonMailboxStatus } from "$lib/api/collaboration";
+import { SyncCompanionError, type SyncCompanionOn } from "$lib/api/sync";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
 import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
 import InvitationServerDialog from "./InvitationServerDialog.svelte";
@@ -12,6 +13,8 @@ const api = vi.hoisted(() => ({
   createPersonMailbox: vi.fn<(code: string) => Promise<void>>(),
   loadVaultRelay: vi.fn<() => Promise<PersonMailboxStatus | null>>(),
   createPersonMailboxOnVaultRelay: vi.fn<() => Promise<void>>(),
+  getSyncCompanionHost: vi.fn<() => Promise<string | null>>(),
+  turnOnSyncCompanion: vi.fn<(address: string) => Promise<SyncCompanionOn>>(),
   changed: null as (() => void) | null,
 }));
 vi.mock("$lib/api/collaboration", async (importOriginal) => ({
@@ -26,6 +29,12 @@ vi.mock("$lib/api/collaboration", async (importOriginal) => ({
   },
 }));
 
+vi.mock("$lib/api/sync", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api/sync")>()),
+  getSyncCompanionHost: api.getSyncCompanionHost,
+  turnOnSyncCompanion: api.turnOnSyncCompanion,
+}));
+
 const RELAY = "relay.example:7443";
 const CODE = "ganbaru-relay:setup";
 const VAULT_RELAY = "vault-relay.example:7443";
@@ -33,7 +42,7 @@ const NETWORK_ADDRESS = "whose owner can see your network address";
 
 /** Settles the reads a mount or a click starts and renders what they resolved to. */
 async function settle(): Promise<void> {
-  for (let round = 0; round < 4; round += 1) {
+  for (let round = 0; round < 8; round += 1) {
     await tick();
     await Promise.resolve();
   }
@@ -53,6 +62,8 @@ describe("InvitationServerDialog", () => {
     api.createPersonMailbox.mockReset().mockResolvedValue(undefined);
     api.loadVaultRelay.mockReset().mockResolvedValue(null);
     api.createPersonMailboxOnVaultRelay.mockReset().mockResolvedValue(undefined);
+    api.getSyncCompanionHost.mockReset().mockResolvedValue(null);
+    api.turnOnSyncCompanion.mockReset().mockResolvedValue({ step: "done", addressAnswered: true });
     api.changed = null;
     target = document.createElement("div");
     document.body.append(target);
@@ -348,7 +359,7 @@ describe("InvitationServerDialog", () => {
     await mountSetup();
     vaultButton()?.click();
     await settle();
-    expect(dialog().textContent).toContain("This vault no longer uses an encrypted server");
+    expect(dialog().textContent).toContain("This vault's server can't be used anymore");
     expect(retryButton()?.getAttribute("aria-label")).toBe("Check again");
 
     api.loadVaultRelay.mockResolvedValue(null);
@@ -357,5 +368,140 @@ describe("InvitationServerDialog", () => {
     expect(api.createPersonMailboxOnVaultRelay).toHaveBeenCalledTimes(1);
     expect(vaultButton()).toBeNull();
     expect(dialog().querySelector("form")).not.toBeNull();
+  });
+
+  describe("with a full copy that does not deliver to other people yet", () => {
+    const HOST = "192.168.1.20";
+    const PUBLIC = "home.example.com";
+
+    function buttonNamed(name: string): HTMLButtonElement {
+      const button = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent?.trim() === name);
+      if (button === undefined) throw new Error(`the ${name} button is missing`);
+      return button;
+    }
+
+    beforeEach(() => {
+      // jsdom runs no animations, so the commands swap as with reduced motion.
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("prefers-reduced-motion"), media: query }));
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    async function openFullCopy(): Promise<void> {
+      api.getSyncCompanionHost.mockResolvedValue(HOST);
+      await mountSetup();
+      vaultButton()?.click();
+      await settle();
+    }
+
+    it("asks for the address first, with the server's own one filled in, and turns nothing on yet", async () => {
+      await openFullCopy();
+      expect(codeInput().value).toBe(HOST);
+      expect(document.activeElement).toBe(codeInput());
+      expect(dialog().textContent).toContain("Only people on the same network can reach this address");
+      expect(dialog().textContent).not.toContain("setup code");
+      expect(api.turnOnSyncCompanion).not.toHaveBeenCalled();
+      enterCode(PUBLIC);
+      expect(dialog().textContent).not.toContain("Only people on the same network");
+      enterCode(" ");
+      expect(createButton().disabled).toBe(true);
+    });
+
+    it("shows the port commands for the way the server was installed", async () => {
+      await openFullCopy();
+      expect(dialog().textContent).toContain("PublishPort=43824:43824");
+      buttonNamed("Docker").click();
+      await vi.waitFor(() => expect(dialog().textContent).toContain("-p 43824:43824"));
+      await vi.waitFor(() => expect(dialog().textContent).not.toContain("ufw"));
+    });
+
+    it("moves between the install kinds with the arrow keys", async () => {
+      await openFullCopy();
+      buttonNamed("Podman").focus();
+      buttonNamed("Podman").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      await settle();
+      expect(buttonNamed("Docker").getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("turns delivery on at the typed address, creates the mailbox there, and stays on its screen meanwhile", async () => {
+      let finish: (on: SyncCompanionOn) => void = () => undefined;
+      api.turnOnSyncCompanion.mockReturnValue(new Promise((done) => { finish = done; }));
+      await openFullCopy();
+      enterCode(PUBLIC);
+      submitForm();
+      expect(createButton().textContent).toContain("Setting up");
+      expect(buttonNamed("Back").disabled).toBe(true);
+      expect(codeInput().disabled).toBe(true);
+      api.loadPersonMailbox.mockResolvedValue({ relayAddress: `${PUBLIC}:43824` });
+      finish({ step: "done", addressAnswered: false });
+      await settle();
+      expect(api.turnOnSyncCompanion).toHaveBeenCalledWith(PUBLIC);
+      expect(api.createPersonMailboxOnVaultRelay).toHaveBeenCalledTimes(1);
+      expect(dialog().querySelector("[role=status]")?.textContent).toContain(`Invitations go through ${PUBLIC}:43824`);
+      expect(dialog().textContent).toContain("Couldn't check from here");
+    });
+
+    it.each([
+      ["addressClosed", "Nothing answers at that address", true],
+      ["unsupported", "Linux 5.13 or later with Landlock; a separate encrypted server works too", true],
+      ["portTaken", "uses port 43824", true],
+      ["noSpace", "enough free space", true],
+      ["invalidAddress", "Enter only the address", false],
+    ] as const)("shows %s below the address and keeps it", async (problem, message, retries) => {
+      api.turnOnSyncCompanion.mockRejectedValueOnce(new SyncCompanionError(problem));
+      await openFullCopy();
+      enterCode(PUBLIC);
+      submitForm();
+      await settle();
+      expect(dialog().querySelector("[role=alert]")?.textContent).toContain(message);
+      expect(codeInput().value).toBe(PUBLIC);
+      expect(retryButton() !== null).toBe(retries);
+      expect(api.createPersonMailboxOnVaultRelay).not.toHaveBeenCalled();
+    });
+
+    it("goes back to the choice without a trace of the failed try", async () => {
+      api.turnOnSyncCompanion.mockRejectedValueOnce(new SyncCompanionError("addressClosed"));
+      await openFullCopy();
+      submitForm();
+      await settle();
+      buttonNamed("Back").click();
+      await settle();
+      expect(dialog().querySelector("[role=alert]")).toBeNull();
+      expect(dialog().textContent).toContain("Or another server's setup code");
+      expect(document.activeElement).toBe(vaultButton());
+      enterCode(CODE);
+      submitForm();
+      expect(api.createPersonMailbox).toHaveBeenCalledWith(CODE);
+      expect(dialog().textContent).toContain("setup code");
+    });
+
+    it("turns the delivery of an existing mailbox on again at the address people had", async () => {
+      api.getSyncCompanionHost.mockResolvedValue(HOST);
+      api.loadPersonMailbox.mockResolvedValue({ relayAddress: `${PUBLIC}:43824` });
+      await mountSetup();
+      expect(codeInput().value).toBe(PUBLIC);
+      expect(dialog().textContent).not.toContain("setup code");
+      expect(buttonNamed("Cancel").disabled).toBe(false);
+      api.getSyncCompanionHost.mockResolvedValue(null);
+      submitForm();
+      await settle();
+      expect(api.turnOnSyncCompanion).toHaveBeenCalledWith(PUBLIC);
+      expect(dialog().querySelector("[role=status]")?.textContent).toContain(`Invitations go through ${PUBLIC}:43824`);
+      expect(dialog().textContent).not.toContain("Share your contact code again");
+    });
+
+    it("turns the delivery on for shared items and leaves a mailbox on another server where it is", async () => {
+      api.getSyncCompanionHost.mockResolvedValue(HOST);
+      api.loadPersonMailbox.mockResolvedValue({ relayAddress: RELAY });
+      api.createPersonMailboxOnVaultRelay.mockRejectedValue(new CollaborationError("mailbox_exists", "another server"));
+      await mountSetup();
+      expect(codeInput().value).toBe(HOST);
+      api.getSyncCompanionHost.mockResolvedValue(null);
+      enterCode(PUBLIC);
+      submitForm();
+      await settle();
+      expect(dialog().querySelector("[role=alert]")).toBeNull();
+      expect(dialog().querySelector("[role=status]")?.textContent).toContain(`Invitations go through ${RELAY}`);
+    });
   });
 });

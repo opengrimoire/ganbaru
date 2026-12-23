@@ -23,11 +23,14 @@
   let {
     role,
     version,
+    delivers,
     onClose,
   }: {
     role: ServerRole;
     /** The release the server should run, or null when no version is known. */
     version: string | null;
+    /** Whether a server with a full copy also delivers to other people, whose port its container keeps. */
+    delivers: boolean;
     onClose: () => void;
   } = $props();
 
@@ -53,7 +56,7 @@
   const architectures = $derived(
     SERVER_ARCHITECTURES.map((id) => ({ id, label: t(`sync.serverUpdate.architectures.${id}`) })),
   );
-  const steps = $derived(serverUpdateSteps(kind, { role, version, architecture }));
+  const steps = $derived(serverUpdateSteps(kind, { role, version, architecture, delivers }));
 
   // The modal layer captures keys before the controls see them, so it routes them here.
   function handleKeydown(event: KeyboardEvent): void {

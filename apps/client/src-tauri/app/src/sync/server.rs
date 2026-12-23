@@ -591,6 +591,16 @@ pub async fn sync_server_status<R: Runtime>(
     }))
 }
 
+/// Whether the active vault's server is a full copy that also delivers to other people. Reads
+/// only local state.
+#[tauri::command]
+pub async fn sync_server_delivers<R: Runtime>(app: AppHandle<R>) -> Result<bool, SyncServerError> {
+    let view = authorization(&app).await?;
+    Ok(view
+        .and_then(|view| view.server)
+        .is_some_and(|server| server.companion.is_some()))
+}
+
 /// Probes the companion `server` names. When it does not answer, an admin device asks the server
 /// for the reason, which also makes the server try again.
 async fn companion_view<R: Runtime>(

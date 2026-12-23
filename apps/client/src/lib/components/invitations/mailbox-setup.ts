@@ -1,5 +1,6 @@
 import type { CollaborationErrorCode, PersonMailboxStatus } from "$lib/api/collaboration";
 import type { SyncCompanionProblem } from "$lib/api/sync";
+import { SERVER_DELIVERY_PORT } from "$lib/sync/server-update";
 
 /**
  * How a mailbox is created: with a relay setup code, on the relay the vault already has, or on the vault's full copy
@@ -16,20 +17,27 @@ export type MailboxCreateRequest =
  */
 export type VaultServerOffer = { state: "ready"; address: string } | { state: "off"; host: string };
 
+/** Why the vault's full copy could not deliver to other people yet. */
+export type FullCopyProblem = SyncCompanionProblem | "waitingForMainDevice";
+
 /** Why a create failed: the mailbox itself, or turning on the delivery of the vault's full copy before it. */
 export type MailboxCreateError =
   | { from: "mailbox"; code: CollaborationErrorCode }
-  | { from: "fullCopy"; problem: SyncCompanionProblem | "waitingForMainDevice" };
+  | { from: "fullCopy"; problem: FullCopyProblem };
 
-/** What a finished create leaves to say. `addressChecked` is false when this desktop could not reach the address. */
+/**
+ * What a finished create leaves to say. `addressChecked` is false when this desktop could not reach the address, and
+ * `before` is the server the mailbox was already on, or null for a new mailbox.
+ */
 export interface MailboxCreated {
   addressChecked: boolean;
+  before: string | null;
 }
 
-/** What one read of the mailbox setup found: the mailbox this desktop polls, and the vault relay it could use instead. */
+/** What one read of the mailbox setup found: the mailbox this desktop polls, and the vault's server. */
 export interface MailboxSetupRead {
   mailbox: PersonMailboxStatus | null;
-  /** The vault's server when this desktop can create the mailbox there without a code, otherwise null. */
+  /** The vault's server when this desktop can use it without a code, otherwise null. */
   vaultServer: VaultServerOffer | null;
 }
 
@@ -40,20 +48,36 @@ export interface MailboxSetupRead {
  * so a change event checks the mailbox again without replacing what the person sees or types. `afterCreate` and
  * `created` mark a read that follows a create in this view, so only then does the mailbox ask the person to share
  * their contact code again. `vaultServer` is the server the last read offered, kept while a create runs.
+ *
+ * A mailbox outlives the delivery of the vault's full copy, so `exists` may offer to turn that on. Such a create keeps
+ * the server of that mailbox in `mailbox`, which is null while there is none.
  */
 export type MailboxSetupState =
   | { phase: "loading"; token: number; afterCreate: MailboxCreated | null }
   | { phase: "loadFailed"; error: CollaborationErrorCode }
   | { phase: "none"; vaultServer: VaultServerOffer | null; refreshing: number | null }
-  | { phase: "creating"; token: number; request: MailboxCreateRequest; vaultServer: VaultServerOffer | null }
+  | {
+    phase: "creating";
+    token: number;
+    request: MailboxCreateRequest;
+    vaultServer: VaultServerOffer | null;
+    mailbox: string | null;
+  }
   | {
     phase: "createFailed";
     request: MailboxCreateRequest;
     error: MailboxCreateError;
     vaultServer: VaultServerOffer | null;
+    mailbox: string | null;
     refreshing: number | null;
   }
-  | { phase: "exists"; relayAddress: string; created: MailboxCreated | null; refreshing: number | null };
+  | {
+    phase: "exists";
+    relayAddress: string;
+    created: MailboxCreated | null;
+    vaultServer: VaultServerOffer | null;
+    refreshing: number | null;
+  };
 
 export type MailboxSetupEvent =
   /** The person asked to read the mailbox again. Ignored while a create runs, whose own end reads again. */
@@ -64,9 +88,12 @@ export type MailboxSetupEvent =
   | { type: "refresh"; token: number }
   | { type: "refreshSucceeded"; token: number; read: MailboxSetupRead }
   | { type: "refreshFailed"; token: number }
-  /** The person changed the code field, so a failure about an earlier request no longer applies. */
+  /** The person changed a field or closed the view, so what it said about an earlier request no longer applies. */
   | { type: "edited" }
-  /** The person asked to create a mailbox; accepted only while none exists, nothing runs, and the request can be sent. */
+  /**
+   * The person asked to create a mailbox; accepted only while nothing runs and the request can be sent. A mailbox that
+   * exists only takes the delivery of the vault's full copy.
+   */
   | { type: "create"; token: number; request: MailboxCreateRequest }
   /** The create finished; the mailbox is read again under `readToken` because the command returns nothing. */
   | { type: "createSucceeded"; token: number; readToken: number; created: MailboxCreated }
@@ -89,9 +116,10 @@ export function openingMailboxSetup(latest: MailboxSetupRead | null): MailboxSet
 }
 
 function settledFromRead(read: MailboxSetupRead, created: MailboxCreated | null): MailboxSetupState {
-  return read.mailbox === null
-    ? { phase: "none", vaultServer: read.vaultServer, refreshing: null }
-    : { phase: "exists", relayAddress: read.mailbox.relayAddress, created, refreshing: null };
+  const { mailbox, vaultServer } = read;
+  return mailbox === null
+    ? { phase: "none", vaultServer, refreshing: null }
+    : { phase: "exists", relayAddress: mailbox.relayAddress, created, vaultServer, refreshing: null };
 }
 
 /**
@@ -101,10 +129,27 @@ function settledFromRead(read: MailboxSetupRead, created: MailboxCreated | null)
 function settledFromRefresh(state: SettledState, read: MailboxSetupRead): MailboxSetupState {
   const { mailbox, vaultServer } = read;
   if (mailbox === null) {
-    return state.phase === "exists" ? { phase: "none", vaultServer, refreshing: null } : { ...state, vaultServer, refreshing: null };
+    if (state.phase !== "createFailed") return settledFromRead(read, null);
+    return { ...state, vaultServer, mailbox: null, refreshing: null };
   }
-  if (state.phase === "exists") return { ...state, relayAddress: mailbox.relayAddress, refreshing: null };
-  return { phase: "exists", relayAddress: mailbox.relayAddress, created: null, refreshing: null };
+  if (state.phase === "exists") return settledFromRead(read, state.created);
+  if (state.phase === "createFailed" && state.mailbox !== null) {
+    return { ...state, vaultServer, mailbox: mailbox.relayAddress, refreshing: null };
+  }
+  return settledFromRead(read, null);
+}
+
+/** The server of the mailbox that exists in `state`, or null while there is none. */
+function existingMailbox(state: MailboxSetupState): string | null {
+  switch (state.phase) {
+    case "exists":
+      return state.relayAddress;
+    case "creating":
+    case "createFailed":
+      return state.mailbox;
+    default:
+      return null;
+  }
 }
 
 /** The request to send, with its text trimmed, or null when it cannot be sent while the vault offers `offer`. */
@@ -143,9 +188,14 @@ export function transitionMailboxSetup(state: MailboxSetupState, event: MailboxS
       if (state.phase === "loadFailed") return { phase: "loading", token: event.token, afterCreate: null };
       if (!isSettled(state)) return state;
       return { ...state, refreshing: event.token };
-    case "edited":
+    case "edited": {
+      if (state.phase === "exists") return state.created === null ? state : { ...state, created: null };
       if (state.phase !== "createFailed") return state;
-      return { phase: "none", vaultServer: state.vaultServer, refreshing: state.refreshing };
+      const { vaultServer, mailbox, refreshing } = state;
+      return mailbox === null
+        ? { phase: "none", vaultServer, refreshing }
+        : { phase: "exists", relayAddress: mailbox, created: null, vaultServer, refreshing };
+    }
     case "refreshSucceeded":
       if (!isSettled(state) || state.refreshing !== event.token) return state;
       return settledFromRefresh(state, event.read);
@@ -153,18 +203,49 @@ export function transitionMailboxSetup(state: MailboxSetupState, event: MailboxS
       if (!isSettled(state) || state.refreshing !== event.token) return state;
       return { ...state, refreshing: null };
     case "create": {
-      if (state.phase !== "none" && state.phase !== "createFailed") return state;
+      if (!isSettled(state)) return state;
+      const mailbox = existingMailbox(state);
       const request = sendable(event.request, state.vaultServer);
-      if (request === null) return state;
-      return { phase: "creating", token: event.token, request, vaultServer: state.vaultServer };
+      if (request === null || (mailbox !== null && request.kind !== "fullCopy")) return state;
+      return { phase: "creating", token: event.token, request, vaultServer: state.vaultServer, mailbox };
     }
     case "createSucceeded":
       if (state.phase !== "creating" || state.token !== event.token) return state;
       return { phase: "loading", token: event.readToken, afterCreate: event.created };
     case "createFailed":
       if (state.phase !== "creating" || state.token !== event.token) return state;
-      return { phase: "createFailed", request: state.request, error: event.error, vaultServer: state.vaultServer, refreshing: null };
+      return {
+        phase: "createFailed",
+        request: state.request,
+        error: event.error,
+        vaultServer: state.vaultServer,
+        mailbox: state.mailbox,
+        refreshing: null,
+      };
   }
+}
+
+/** The host of the vault's full copy while it does not deliver to other people and this desktop can turn that on. */
+export function deliveryOffHost(state: MailboxSetupState): string | null {
+  return "vaultServer" in state && state.vaultServer?.state === "off" ? state.vaultServer.host : null;
+}
+
+/** The end of the address of a full copy that delivers to other people, whose port no other server uses. */
+const DELIVERY_PORT_SUFFIX = `:${SERVER_DELIVERY_PORT}`;
+
+/**
+ * Where people reached the vault's full copy before its delivery was turned off, or null when `state` holds no
+ * mailbox there or it still delivers.
+ */
+export function stoppedDeliveryHost(state: MailboxSetupState): string | null {
+  const mailbox = existingMailbox(state);
+  if (mailbox === null || deliveryOffHost(state) === null || !mailbox.endsWith(DELIVERY_PORT_SUFFIX)) return null;
+  return mailbox.slice(0, -DELIVERY_PORT_SUFFIX.length);
+}
+
+/** Whether `state` holds a mailbox, so the only thing left to set up is the delivery of the vault's full copy. */
+export function mailboxKept(state: MailboxSetupState): boolean {
+  return existingMailbox(state) !== null;
 }
 
 /**
@@ -208,13 +289,44 @@ export const MAILBOX_ERROR_MESSAGES = [
   "no_vault_relay",
   "not_permitted",
   "key_unavailable",
+  "address_invalid",
+  "address_unknown",
+  "address_closed",
+  "address_of_another",
+  "server_unreachable",
+  "server_needs_update",
+  "device_needs_update",
+  "unsupported",
+  "port_taken",
+  "no_space",
+  "main_device_waiting",
   "failed",
 ] as const;
 export type MailboxErrorMessage = (typeof MAILBOX_ERROR_MESSAGES)[number];
 
+/** The message for each reason the vault's full copy does not deliver to other people. */
+const FULL_COPY_MESSAGES: Record<FullCopyProblem, MailboxErrorMessage> = {
+  invalidAddress: "address_invalid",
+  addressUnknown: "address_unknown",
+  addressClosed: "address_closed",
+  addressOfAnother: "address_of_another",
+  serverUnreachable: "server_unreachable",
+  serverNeedsUpdate: "server_needs_update",
+  deviceNeedsUpdate: "device_needs_update",
+  unsupported: "unsupported",
+  portTaken: "port_taken",
+  noSpace: "no_space",
+  waitingForMainDevice: "main_device_waiting",
+  notAdmin: "not_permitted",
+  noServer: "no_vault_relay",
+  notSyncing: "no_vault_relay",
+  wrongIdentity: "failed",
+  failed: "failed",
+};
+
 /** The message a create failure shows, chosen by its code and by whether it was sent to the vault's server. */
 export function mailboxErrorMessage(error: MailboxCreateError, request: MailboxCreateRequest): MailboxErrorMessage {
-  if (error.from === "fullCopy") return "failed";
+  if (error.from === "fullCopy") return FULL_COPY_MESSAGES[error.problem];
   if (error.code === "relay_unavailable" && request.kind !== "code") return "vault_relay_unavailable";
   return isMailboxErrorMessage(error.code) ? error.code : "failed";
 }

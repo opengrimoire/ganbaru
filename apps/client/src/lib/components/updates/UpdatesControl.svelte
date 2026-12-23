@@ -23,6 +23,7 @@
   import { getUpdateManager } from "$lib/stores/updates.svelte";
   import { syncDeviceName, syncVersionHeadline, syncVersionLines } from "$lib/sync/status";
   import type { ServerRole } from "$lib/sync/server-update";
+  import { loadServerUpdateRequest, type ServerUpdateRequest } from "$lib/sync/server-update-request";
   import { cn } from "$lib/utils";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -93,7 +94,7 @@
   const hasUpdates = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none" || otherDevices.length > 0);
   const triggerLabel = $derived(showApp || cliEntries.length > 0 ? t("updates.panel.trigger") : (syncHeadline ?? t("updates.panel.trigger")));
   /** The server whose update steps are open, with the release it should run. */
-  let serverUpdate = $state<{ role: ServerRole; version: string | null } | null>(null);
+  let serverUpdate = $state<ServerUpdateRequest | null>(null);
   /** The desktop or phone whose update steps are open, with the page of the release it should run. */
   let deviceUpdate = $state<{ kind: DeviceUpdateKind; name: string; releaseUrl: string | null } | null>(null);
   let seenSyncNeed: SyncUpdateNeed = "none";
@@ -135,9 +136,9 @@
    * @param role The server to update.
    * @param version The release it should run, or null when none is known.
    */
-  function showServerUpdate(role: ServerRole, version: string | null): void {
+  async function showServerUpdate(role: ServerRole, version: string | null): Promise<void> {
     open = false;
-    serverUpdate = { role, version };
+    serverUpdate = await loadServerUpdateRequest(role, version);
   }
 
   /**
@@ -336,7 +337,7 @@
                     <button
                       type="button"
                       class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "shrink-0")}
-                      onclick={() => showServerUpdate(role, entry.targetVersion)}
+                      onclick={() => void showServerUpdate(role, entry.targetVersion)}
                     >{t("sync.serverUpdate.open")}</button>
                   {:else if entry.kind === "desktop" || entry.kind === "phone"}
                     {@const kind = entry.kind}
@@ -429,7 +430,7 @@
                   <button
                     type="button"
                     class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "self-start")}
-                    onclick={() => showServerUpdate(role, updates.latestVersion ?? ownVersion)}
+                    onclick={() => void showServerUpdate(role, updates.latestVersion ?? ownVersion)}
                   >{t("sync.serverUpdate.open")}</button>
                 {/if}
               {/each}
@@ -463,7 +464,7 @@
 {/if}
 
 {#if serverUpdate}
-  <ServerUpdateDialog role={serverUpdate.role} version={serverUpdate.version} onClose={() => { serverUpdate = null; }} />
+  <ServerUpdateDialog {...serverUpdate} onClose={() => { serverUpdate = null; }} />
 {/if}
 
 {#if deviceUpdate}

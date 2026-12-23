@@ -1405,6 +1405,11 @@ async function invokeCompanionCommand(command: string, args?: Record<string, unk
   }
 }
 
+/** Whether the vault's server is a full copy that also delivers to other people. Reads only local state. */
+export async function syncServerDelivers(): Promise<boolean> {
+  return readBoolean(await invokeServerCommand("sync_server_delivers"), "sync server delivers");
+}
+
 /** The host of the vault's full copy when this desktop can turn on its delivery to other people, or null. */
 export async function getSyncCompanionHost(): Promise<string | null> {
   return readNullable(await invokeCompanionCommand("sync_companion_available"), "sync companion host", readString);

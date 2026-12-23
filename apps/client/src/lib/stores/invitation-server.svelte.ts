@@ -94,20 +94,30 @@ function createError(cause: unknown): MailboxCreateError {
     : { from: "mailbox", code: errorCode(cause) };
 }
 
-/** Runs what `request` asks. The mailbox on a full copy needs its delivery on first, which a repeat finds done. */
-async function runCreate(request: MailboxCreateRequest): Promise<{ created: MailboxCreated } | { error: MailboxCreateError }> {
+/**
+ * Runs what `request` asks. The mailbox on a full copy needs its delivery on first, which a repeat finds done. A
+ * mailbox that already exists on another server stays there, and the full copy delivers only shared items.
+ */
+async function runCreate(
+  request: MailboxCreateRequest,
+  before: string | null,
+): Promise<{ created: MailboxCreated } | { error: MailboxCreateError }> {
   let addressChecked = true;
   if (request.kind === "code") {
     await createPersonMailbox(request.code);
-    return { created: { addressChecked } };
+    return { created: { addressChecked, before } };
   }
   if (request.kind === "fullCopy") {
     const on = await turnOnSyncCompanion(request.address);
     if (on.step === "waitingForAnchor") return { error: { from: "fullCopy", problem: "waitingForMainDevice" } };
     addressChecked = on.addressAnswered;
   }
-  await createPersonMailboxOnVaultRelay();
-  return { created: { addressChecked } };
+  try {
+    await createPersonMailboxOnVaultRelay();
+  } catch (cause: unknown) {
+    if (before === null || errorCode(cause) !== "mailbox_exists") throw cause;
+  }
+  return { created: { addressChecked, before } };
 }
 
 /** Creates the mailbox as `request` asks, then reads it, since the command returns nothing. */
@@ -115,7 +125,7 @@ async function create(request: MailboxCreateRequest): Promise<void> {
   const token = ++tokens;
   const started = dispatch({ type: "create", token, request });
   if (started.phase !== "creating" || started.token !== token) return;
-  const outcome = await runCreate(started.request).catch((cause: unknown) => {
+  const outcome = await runCreate(started.request, started.mailbox).catch((cause: unknown) => {
     console.warn("[invitation server] setting up the server failed:", cause);
     return { error: createError(cause) };
   });

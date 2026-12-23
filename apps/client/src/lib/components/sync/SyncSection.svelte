@@ -39,6 +39,7 @@
   import SyncContestCard from "./SyncContestCard.svelte";
   import ServerUpdateDialog from "./ServerUpdateDialog.svelte";
   import type { ServerRole } from "$lib/sync/server-update";
+  import { loadServerUpdateRequest, type ServerUpdateRequest } from "$lib/sync/server-update-request";
   import { syncKitContested, syncStorageAlertLines } from "$lib/sync/contests";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { formatSyncDeviceError } from "$lib/sync/add-device-workflow";
@@ -116,7 +117,12 @@
   const stateLabel = $derived(syncHeadline(t, status));
   const versionLines = $derived(syncVersionLines(t, status));
   /** The server whose update steps are open. */
-  let serverUpdate = $state<ServerRole | null>(null);
+  let serverUpdate = $state<ServerUpdateRequest | null>(null);
+
+  async function showServerUpdate(role: ServerRole): Promise<void> {
+    serverUpdate = await loadServerUpdateRequest(role, status.builds.thisDevice?.appVersion ?? null);
+  }
+
   const connectionLabel = $derived(syncConnectionLabel(t, status));
   const relayLines = $derived(syncRelayLines(t, localization.locale, status, now));
   const deliveryLines = $derived(syncDeliveryLines(t, status));
@@ -295,7 +301,7 @@
           {@const role = line.server}
           <Notice tone="warning" role="status" copy={false} message={line.text}>
             {#snippet actions()}
-              <button type="button" class="notice-action-text" onclick={() => { serverUpdate = role; }}>
+              <button type="button" class="notice-action-text" onclick={() => void showServerUpdate(role)}>
                 {t("sync.serverUpdate.open")}
               </button>
             {/snippet}
@@ -477,8 +483,7 @@
 
 {#if serverUpdate}
   <ServerUpdateDialog
-    role={serverUpdate}
-    version={status.builds.thisDevice?.appVersion ?? null}
+    {...serverUpdate}
     onClose={() => { serverUpdate = null; }}
   />
 {/if}

@@ -25,7 +25,7 @@ const serverGuide = readFileSync(
   .replace(/\\\n/g, " ")
   .replace(/\s+/g, " ");
 
-const anchor: ServerUpdateTarget = { role: "anchor", version: "1.4.0", architecture: "x86_64" };
+const anchor: ServerUpdateTarget = { role: "anchor", version: "1.4.0", architecture: "x86_64", delivers: false };
 
 function commands(steps: ReturnType<typeof serverUpdateSteps>): string[] {
   return steps.flatMap((step) => (step.command === null ? [] : [step.command]));
@@ -44,6 +44,11 @@ describe("serverUpdateSteps", () => {
     expect(steps.map((step) => step.id)).toEqual(["dockerPull", "dockerRemove", "dockerRun", "checkVersion"]);
     expect(steps[2].command).toMatch(/ghcr\.io\/opengrimoire\/ganbaru-server:latest relay$/);
     expect(serverUpdateSteps("docker", anchor)[2].command).toMatch(/:latest anchor$/);
+  });
+
+  it("keeps the delivery port of a server that delivers to other people", () => {
+    expect(serverUpdateSteps("docker", { ...anchor, delivers: true })[2].command).toContain("-p 43823:43823 -p 43824:43824 ");
+    expect(serverUpdateSteps("docker", anchor)[2].command).not.toContain("43824");
   });
 
   it("downloads the binary of the target release for the chosen processor", () => {
@@ -68,11 +73,12 @@ describe("serverUpdateSteps", () => {
   });
 
   it("runs only commands the server guide documents", () => {
-    const documented: ServerUpdateTarget = { role: "anchor", version: null, architecture: "x86_64" };
-    for (const kind of SERVER_INSTALL_KINDS) {
-      for (const command of commands(serverUpdateSteps(kind, documented))) {
-        for (const part of command.split(" && ")) {
-          expect(serverGuide, `${kind}: ${part}`).toContain(part);
+    for (const delivers of [false, true]) {
+      for (const kind of SERVER_INSTALL_KINDS) {
+        for (const command of commands(serverUpdateSteps(kind, { ...anchor, version: null, delivers }))) {
+          for (const part of command.split(" && ")) {
+            expect(serverGuide, `${kind}: ${part}`).toContain(part);
+          }
         }
       }
     }

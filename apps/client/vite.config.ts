@@ -341,6 +341,18 @@ export default defineConfig({
           ? "src/lib/api/project-picture-picker.mobile.ts"
           : "src/lib/api/project-picture-picker.ts",
       ),
+      "$lib/i18n/messages/en/desktop-only": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/i18n/messages/en/desktop-only.mobile.ts"
+          : "src/lib/i18n/messages/en/desktop-only.ts",
+      ),
+      "$lib/i18n/messages/es/desktop-only": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/i18n/messages/es/desktop-only.mobile.ts"
+          : "src/lib/i18n/messages/es/desktop-only.ts",
+      ),
       "$lib/components/settings/SettingsSectionRenderer.svelte": path.resolve(
         configDir,
         isMobileBuild

@@ -3,11 +3,9 @@
   import type { ScopeDelivery } from "$lib/api/collaboration";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-  import { deliveryOffHost } from "./mailbox-setup";
   import { connectivityLine, connectivityRetries, DELIVERY_REFRESH_MS, RETRY_READ_MS, RETRY_WAIT_MS, retryOutcome } from "./connectivity";
 
   /**
@@ -89,11 +87,12 @@
 
   /** Turns on the delivery of the vault's full copy in place, or opens Settings, where a vault gets its server. */
   async function setUpServer(): Promise<void> {
-    const server = getInvitationServer();
-    await server.refresh();
+    // Loaded on use, so the routes that show this line do not hold the server setup.
+    const { stoppedDelivery } = await import("./stopped-delivery");
+    const turnOn = await stoppedDelivery();
     if (destroyed) return;
-    if (deliveryOffHost(server.setup) === null) openSettings();
-    else server.openDialog();
+    if (turnOn === null) openSettings();
+    else turnOn();
   }
 </script>
 

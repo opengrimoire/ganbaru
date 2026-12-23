@@ -94,6 +94,7 @@ describe("ConnectivityLine", () => {
     server.setup = { phase: "none", vaultServer, refreshing: null };
     show({ kind: "none", ownServer: false });
     [...document.querySelectorAll("button")].find((button) => button.textContent === "Set up a server")?.click();
+    await vi.dynamicImportSettled();
     await vi.advanceTimersByTimeAsync(0);
     expect(server.openDialog).toHaveBeenCalledTimes(dialogs);
     expect(launcher.open).toHaveBeenCalledTimes(settings);

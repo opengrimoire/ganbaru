@@ -79,6 +79,13 @@ describe("ContactsSection", () => {
     flushSync();
   }
 
+  /** Waits for a dialog the page loads on first open. */
+  async function openDialog(): Promise<void> {
+    flushSync();
+    await vi.dynamicImportSettled();
+    await settle();
+  }
+
   async function mountPage(platform = "linux"): Promise<void> {
     vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", platform);
     component = mount(ContactsSection, { target });
@@ -129,7 +136,7 @@ describe("ContactsSection", () => {
     await mountPage();
     expect(stores.contacts.loadCard).toHaveBeenCalledTimes(1);
     button("Show code").click();
-    flushSync();
+    await openDialog();
     expect(stores.contacts.loadCard).toHaveBeenCalledTimes(2);
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("Your code");
   });
@@ -138,7 +145,7 @@ describe("ContactsSection", () => {
     stores.contacts.card = { text: "code", verificationCode: "1234", endpointHint: "host", hasMailbox: false, qr: { width: 1, modules: [true] } };
     await mountPage();
     button("Show code").click();
-    flushSync();
+    await openDialog();
     expect(document.querySelector("[role=dialog] svg[role=img]")).not.toBeNull();
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("1234");
     button("Regenerate", document).click();

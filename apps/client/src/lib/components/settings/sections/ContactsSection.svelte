@@ -3,11 +3,9 @@
   import { onMount, tick } from "svelte";
   import { isRetryableCollaborationError } from "$lib/api/collaboration";
   import type { Contact } from "$lib/api/contacts";
-  import AddContactDialog from "$lib/components/contacts/AddContactDialog.svelte";
   import ContactTrustDialog from "$lib/components/contacts/ContactTrustDialog.svelte";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
-  import ContactCodeDialog from "$lib/components/settings/contacts/ContactCodeDialog.svelte";
   import ContactTrustDefaults from "$lib/components/settings/contacts/ContactTrustDefaults.svelte";
   import ContactsBlocked from "$lib/components/settings/contacts/ContactsBlocked.svelte";
   import ContactsPeople from "$lib/components/settings/contacts/ContactsPeople.svelte";
@@ -159,8 +157,16 @@
   </div>
 {/if}
 
-{#if codeShown}<ContactCodeDialog onClose={() => { codeShown = false; }} />{/if}
-{#if adding}<AddContactDialog onClose={() => { adding = false; }} />{/if}
+{#if codeShown}
+  {#await import("$lib/components/settings/contacts/ContactCodeDialog.svelte") then { default: ContactCodeDialog }}
+    <ContactCodeDialog onClose={() => { codeShown = false; }} />
+  {/await}
+{/if}
+{#if adding}
+  {#await import("$lib/components/contacts/AddContactDialog.svelte") then { default: AddContactDialog }}
+    <AddContactDialog onClose={() => { adding = false; }} />
+  {/await}
+{/if}
 {#if trustTarget}<ContactTrustDialog contact={trustTarget} onClose={() => { trustTarget = null; }} />{/if}
 
 {#if removeTarget}

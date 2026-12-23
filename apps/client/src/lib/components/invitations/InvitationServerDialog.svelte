@@ -7,6 +7,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
+  import { isLocalServerAddress } from "$lib/sync/server-delivery";
   import ServerSetupButton from "$lib/components/sync/ServerSetupButton.svelte";
   import FullCopyDelivery from "./FullCopyDelivery.svelte";
   import {
@@ -56,11 +57,18 @@
   });
   const formShown = $derived(settling || deliveryOnly || setup.phase === "none" || setup.phase === "createFailed");
   /** The address on the delivery screen: the typed one, or on its own the one people used before, else the vault's. */
-  const shownAddress = $derived(address ?? (deliveryOnly ? stoppedDeliveryHost(setup) ?? deliveryOffHost(setup) : null));
+  const shownAddress = $derived(
+    address ?? (deliveryOnly ? stoppedDeliveryHost(setup) ?? suggestedAddress(deliveryOffHost(setup) ?? "") : null),
+  );
   const turningOn = $derived(
     shownAddress !== null && formShown && (settling || failure?.request.kind === "fullCopy" || vaultServer?.state === "off"),
   );
   const canSubmit = $derived(!busy && ((turningOn ? shownAddress : code) ?? "").trim().length > 0);
+
+  /** `host`, the address the vault reaches its server at, or nothing when other people cannot reach it there. */
+  function suggestedAddress(host: string): string {
+    return isLocalServerAddress(host) ? "" : host;
+  }
 
   function submit(event?: SubmitEvent): void {
     event?.preventDefault();
@@ -81,7 +89,7 @@
       return;
     }
     server.edited();
-    address = offer.host;
+    address = suggestedAddress(offer.host);
     await tick();
     addressField?.focus();
   }

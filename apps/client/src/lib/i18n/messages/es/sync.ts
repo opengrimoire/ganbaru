@@ -240,7 +240,7 @@ export const sync = {
     removeShares: (names: string) => `Las personas en otras redes también dejan de recibir cambios de ${names}.`,
     removed: "Se quitó el servidor, junto con lo que guardaba de esta bóveda.",
     removedRelayKept: "Servidor quitado, pero no se le pudo pedir que borre lo que guarda. Solo tiene datos cifrados que no puede leer.",
-    removedAnchor: "Servidor quitado. Para terminar su acceso a la bóveda, quítalo también de la lista de dispositivos y borra su directorio de datos.",
+    removedAnchor: "Servidor quitado. Para terminar su acceso a la bóveda, quítalo también de la lista de dispositivos, detenlo y borra su directorio de datos.",
     errors: {
       invalidCode: "Eso no es un código de configuración de servidor. Copia el código completo del servidor e inténtalo de nuevo.",
       setupRefused: "El servidor rechazó este código. Puede ser incorrecto, estar usado o haber vencido. Ejecuta anchor setup en el servidor para obtener otro.",

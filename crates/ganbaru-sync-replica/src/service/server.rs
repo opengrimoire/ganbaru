@@ -5,6 +5,10 @@
 //! its coordinator desktop is off. The same link also carries the shared spaces the server holds,
 //! see [`ServerLink::space_link`].
 
+mod left;
+
+pub(super) use left::Deliveries;
+
 use super::space_pass::{LinkTransport, SpaceLink};
 use super::status::{SyncErrorCode, SyncPhase, SyncStatusView};
 use super::{ActiveWriter, RELAY_LOOPBACK, ServiceState, Session, SyncHost, acquire, blocking};
@@ -14,9 +18,11 @@ use crate::client::{ClientSession, Exchange, PeerIds};
 use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
 use crate::relay::InnerRoute;
+use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::{OlderSide, VersionVector};
 use ganbaru_sync_network::pairing::PairingManager;
 use ganbaru_sync_network::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The version this build reports when it asks a server which protocol it speaks.
@@ -108,6 +114,16 @@ impl ServiceState {
         let Some(authorization) = authorization else {
             return Ok(None);
         };
+        self.deliveries.follow(authorization.server.as_ref());
+        if let Some(target) = self.deliveries.next_to_tell() {
+            match self
+                .tell_left_server(session, manager, vault_id, target, &authorization)
+                .await
+            {
+                Ok(()) => self.deliveries.told(),
+                Err(error) => eprintln!("sync: tell a server that it left the vault: {error}"),
+            }
+        }
         let Some(target) = ServerTarget::of(&authorization) else {
             return Ok(None);
         };
@@ -236,6 +252,53 @@ impl ServiceState {
             partial: done.more,
             anchors,
         }))
+    }
+
+    /// Brings the full copy at `target`, which `view` does not name anymore, the log that says so,
+    /// and nothing else. One that was also removed from the devices is not dialed.
+    async fn tell_left_server<H: SyncHost>(
+        &self,
+        session: &Session<'_, H>,
+        manager: &PairingManager,
+        vault_id: &str,
+        target: ServerTarget,
+        view: &AuthorizationView,
+    ) -> Result<(), String> {
+        let Some(device_id) = target.device_id(view).map(str::to_string) else {
+            return Ok(());
+        };
+        let transport = ServerTransport {
+            manager: manager.clone(),
+            target,
+            loopback: RELAY_LOOPBACK,
+        };
+        let ids = PeerIds {
+            space_id: session.ctx.space.to_hex(),
+            vault_id: vault_id.to_string(),
+            device_id: manager.device_id()?,
+        };
+        let (own_writers, quarantined) = (BTreeSet::new(), BTreeSet::new());
+        ClientSession {
+            transport: &transport,
+            ids: &ids,
+            engine: &session.engine,
+            pool: &session.pool,
+            ctx: &session.ctx,
+            writer: None,
+            own_writers: &own_writers,
+            quarantined: &quarantined,
+            pull_skips: None,
+            max_bytes: crate::client::MAX_EXCHANGE_BYTES,
+            listening: &[],
+            records: Some(RecordLink {
+                state: &self.records,
+                peer: &device_id,
+            }),
+            build: None,
+        }
+        .exchange_records_only()
+        .await
+        .map(drop)
     }
 
     /// Finishes a server exchange once its operations were applied: hands proposals to the

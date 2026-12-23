@@ -99,6 +99,7 @@ An anchor server can run a relay beside itself for shared spaces and person mail
 - The companion takes the live admin keys from the anchor, so it needs no setup code and no admin pass. It never holds the personal space, and it refuses every claim of it.
 - Shared spaces and mailboxes name it as an ordinary relay. The personal pass never dials it, so a vault that shares nothing makes no additional request.
 - A device tries the address that worked last. It tries the other one of the public endpoint and the anchor's endpoint only after a failure. The anchor's endpoint is never written into a shared space's log.
+- When the log stops naming the server, each device that knew it brings it the newer log, in up to three passes. A server that nobody reaches then keeps its companion running until somebody stops it.
 - Turning it off, or removing the server, stops the process and keeps its storage and certificate. Turning it on again makes the existing shares work again, and the person mailbox follows a new address of the same server.
 - A shared space or person mailbox that already names another server stays there, also when the vault's server is replaced.
 

@@ -279,6 +279,14 @@ impl State {
                     },
                 }
             }
+            // The log named a companion and stopped, so a trial over it has nothing left to try.
+            (
+                Self::On {
+                    purpose: Purpose::Trial { named: Some(_), .. },
+                    ..
+                },
+                None,
+            ) => Self::Off,
             (
                 Self::On {
                     purpose: Purpose::Trial { until, .. },
@@ -590,6 +598,14 @@ mod tests {
         assert!(confirmed.has_process());
         assert_eq!(confirmed.deadline(), None);
         assert_eq!(reason(wait(trial, &mut now)), Some(Reason::WrongIdentity));
+    }
+
+    #[test]
+    fn a_trial_over_a_named_companion_ends_with_the_name() {
+        let now = Instant::now();
+        let named = run(State::Off, &[Event::Followed(Some(OURS))], now);
+        let trial = run(named, &[Event::TrialAsked, CONFINED, ready(OURS)], now);
+        assert_eq!(trial.step(Event::Followed(None), now), State::Off);
     }
 
     #[test]

@@ -394,10 +394,21 @@ describe("InvitationServerDialog", () => {
       await settle();
     }
 
-    it("asks for the address first, with the server's own one filled in, and turns nothing on yet", async () => {
+    it("fills in the server's own address only when other people can reach it", async () => {
+      api.getSyncCompanionHost.mockResolvedValue(PUBLIC);
+      await mountSetup();
+      vaultButton()?.click();
+      await settle();
+      expect(codeInput().value).toBe(PUBLIC);
+    });
+
+    it("asks for the address first and turns nothing on yet", async () => {
       await openFullCopy();
-      expect(codeInput().value).toBe(HOST);
+      expect(codeInput().value).toBe("");
+      expect(createButton().disabled).toBe(true);
       expect(document.activeElement).toBe(codeInput());
+      expect(dialog().textContent).not.toContain("Only people on the same network");
+      enterCode(HOST);
       expect(dialog().textContent).toContain("Only people on the same network can reach this address");
       expect(dialog().textContent).not.toContain("setup code");
       expect(api.turnOnSyncCompanion).not.toHaveBeenCalled();
@@ -495,7 +506,7 @@ describe("InvitationServerDialog", () => {
       api.loadPersonMailbox.mockResolvedValue({ relayAddress: RELAY });
       api.createPersonMailboxOnVaultRelay.mockRejectedValue(new CollaborationError("mailbox_exists", "another server"));
       await mountSetup();
-      expect(codeInput().value).toBe(HOST);
+      expect(codeInput().value).toBe("");
       api.getSyncCompanionHost.mockResolvedValue(null);
       enterCode(PUBLIC);
       submitForm();

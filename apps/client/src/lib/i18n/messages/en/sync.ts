@@ -235,7 +235,7 @@ export const sync = {
     removeShares: (names: string) => `People on other networks also stop getting changes to ${names}.`,
     removed: "Server removed, along with what it stored for this vault.",
     removedRelayKept: "Server removed, but it could not be asked to delete what it stores. It holds only encrypted data it cannot read.",
-    removedAnchor: "Server removed. To end its access to the vault, also remove it from the device list, then delete its data directory.",
+    removedAnchor: "Server removed. To end its access to the vault, also remove it from the device list, then stop it and delete its data directory.",
     errors: {
       invalidCode: "That is not a server setup code. Copy the whole code from the server and try again.",
       setupRefused: "The server refused this code. It may be wrong, used, or expired. Run anchor setup on the server for a new one.",

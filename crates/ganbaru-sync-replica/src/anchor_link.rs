@@ -7,7 +7,7 @@
 
 use crate::client::SyncTransport;
 use ganbaru_sync::AuthorizationView;
-use ganbaru_sync_contracts::ServerMode;
+use ganbaru_sync_contracts::{Server, ServerMode};
 use ganbaru_sync_network::dial::{LoopbackPolicy, authorize_server_dial_target};
 use ganbaru_sync_network::pairing::{PairingManager, TlsIdentity};
 use ganbaru_sync_network::protocol::{
@@ -47,7 +47,11 @@ impl ServerTarget {
     /// The anchor server the selected server configuration names, `None` when the space has no
     /// server or its server runs as a relay.
     pub fn of(view: &AuthorizationView) -> Option<Self> {
-        let server = view.server.as_ref()?;
+        Self::of_server(view.server.as_ref()?)
+    }
+
+    /// `server` when it is a full copy.
+    pub(crate) fn of_server(server: &Server) -> Option<Self> {
         (server.mode == ServerMode::Anchor).then(|| Self {
             endpoints: server.endpoints.clone(),
             certificate_fingerprint: server.certificate_fingerprint,

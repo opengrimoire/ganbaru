@@ -2,9 +2,10 @@
 //! confined companion, takes over as the main device of Alice's vault, and delivers for her.
 
 use super::*;
-use crate::anchor_link::local_compatibility;
+use crate::anchor_link::{ServerTarget, ServerTransport, local_compatibility};
 use crate::anchor_setup::open_setup;
 use crate::backup::{ArchiveGate, VAULT_MANIFEST_FILE, create_snapshot_archive};
+use crate::client::SyncTransport;
 use crate::companion_setup::{PublicAddress, try_companion};
 use crate::service::AuthorityAction;
 use ganbaru_server::config::AnchorSetupConfig;
@@ -136,9 +137,9 @@ where
     .await;
 }
 
-/// Adds `server` to the vault of `alice` as Settings does, and hands it the vault as the main
-/// device.
-async fn add_full_copy(alice: &Person, server: &FullCopy) {
+/// Adds `server` to the vault of `alice` as Settings does, and hands it the vault, as the main
+/// device when `takes_over`.
+async fn add_full_copy(alice: &Person, server: &FullCopy, takes_over: bool) {
     let personal = SpaceId::personal(alice.vault_id);
     let open = || {
         open_setup(
@@ -207,10 +208,29 @@ async fn add_full_copy(alice: &Person, server: &FullCopy) {
                 charter: encode_sync_charter(&charter),
                 person_key: alice.key().public_key().to_text(),
             },
-            true,
+            takes_over,
         )
         .await
         .expect("upload the vault");
+    if !takes_over {
+        // It lets devices in only once it runs the vault.
+        let transport = ServerTransport {
+            manager: device.host.pairing(),
+            target: ServerTarget::of(&alice.view(personal).await).expect("a full copy"),
+            loopback: LoopbackPolicy::Allow,
+        };
+        let hello = ControlMessage::AnchorHello {
+            protocol_version: protocol::PROTOCOL_VERSION,
+            compatibility: local_compatibility(APP_VERSION),
+            client_nonce: protocol::relay::encode_relay_bytes(
+                &protocol::anchor::anchor_nonce().expect("a nonce"),
+            ),
+        };
+        return until("the server running the vault", || async {
+            transport.request(hello.clone()).await.is_ok()
+        })
+        .await;
+    }
     passes_until(device, "the server becoming the main device", || async {
         alice.view(personal).await.anchor_device_id == enrollment.device_id
     })
@@ -267,6 +287,34 @@ async fn turn_on(alice: &Person, server: &FullCopy) -> (TestRelay, Door) {
     (relay, door)
 }
 
+/// A server Alice removes stops serving other people, although no device names or uses it anymore.
+#[test]
+#[ignore = "needs a built server binary"]
+fn the_built_companion_stops_once_its_server_is_removed() {
+    block_on(|| async {
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &start_relay().await).await;
+        let alice = &inviter.alice;
+        let server = FullCopy::start().await;
+        add_full_copy(alice, &server, false).await;
+        let (_relay, _door) = turn_on(alice, &server).await;
+        let serves = || async {
+            tokio::net::TcpStream::connect(&server.companion)
+                .await
+                .is_ok()
+        };
+        assert!(serves().await);
+
+        set_server(&alice.device, None).await;
+        passes_until(&alice.device, "the companion stopping", || async {
+            !serves().await
+        })
+        .await;
+        let named = alice.view(SpaceId::personal(alice.vault_id)).await.server;
+        assert_eq!(named, None);
+    });
+}
+
 /// One project is shared before the server takes over and one right after it was created with
 /// the server as the main device. Bob joins both, and the whole life of the first goes through
 /// the companion, while the full copy gets what he wrote from Alice's desktop.
@@ -277,7 +325,7 @@ fn a_share_lives_beside_the_built_full_copy() {
         let network = Network::default();
         let mut inviter = Inviter::new(&network, &start_relay().await).await;
         let server = FullCopy::start().await;
-        add_full_copy(&inviter.alice, &server).await;
+        add_full_copy(&inviter.alice, &server, true).await;
         let (relay, door) = turn_on(&inviter.alice, &server).await;
         let alice = &inviter.alice;
         let personal = SpaceId::personal(alice.vault_id);

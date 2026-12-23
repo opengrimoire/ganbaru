@@ -83,7 +83,7 @@ export const sync = {
     place: {
       question: "¿Dónde debe funcionar el servidor?",
       anchor: {
-        label: "Tu propio equipo",
+        label: "Tu propio servidor",
         machine: "Cualquier equipo con Linux que siempre esté encendido, como una PC vieja, un servidor en casa o un NAS",
         holds: "Guarda una copia completa de tu bóveda, que puede leer quien controle ese equipo",
         joining: "Otros dispositivos pueden unirse solo con un código, incluso con tus computadoras apagadas",

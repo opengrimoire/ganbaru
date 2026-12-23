@@ -404,7 +404,7 @@ describe("ConnectDialog adding a device", () => {
     open(false);
     target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
     flushSync();
-    expect(radioNamed(target, "Your own machine").checked).toBe(true);
+    expect(radioNamed(target, "Your own server").checked).toBe(true);
     expect(radioNamed(target, "Podman").checked).toBe(true);
     radioNamed(target, "A rented server").click();
     radioNamed(target, "Docker").click();

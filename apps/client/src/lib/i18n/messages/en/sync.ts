@@ -78,7 +78,7 @@ export const sync = {
     place: {
       question: "Where should the server run?",
       anchor: {
-        label: "Your own machine",
+        label: "Your own server",
         machine: "Any Linux machine that stays on, such as an old PC, a home server, or a NAS",
         holds: "Keeps a full copy of your vault, which anyone who controls that machine can read",
         joining: "New devices can join with only a code, even while your computers are off",

@@ -13,6 +13,7 @@ use crate::assets::{AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTE
 use crate::client::{ClientSession, Exchange, PeerIds};
 use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
+use crate::relay::InnerRoute;
 use ganbaru_sync_contracts::{OlderSide, VersionVector};
 use ganbaru_sync_network::pairing::PairingManager;
 use ganbaru_sync_network::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
@@ -97,6 +98,10 @@ impl ServiceState {
                 .await
                 .map_err(|error| format!("read sync authorization: {error}"))?
         };
+        InnerRoute::keep(
+            &mut self.companion_route,
+            authorization.as_ref().and_then(|log| log.server.as_ref()),
+        );
         let Some(authorization) = authorization else {
             return Ok(None);
         };

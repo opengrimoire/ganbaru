@@ -4,7 +4,7 @@
 //! relay session.
 
 use super::epoch::{RelayAdmins, RelayEpochState};
-use super::{RelayError, RelayProblem, RelayTarget, relay_ranges, unexpected};
+use super::{InnerRoute, RelayError, RelayProblem, RelayTarget, relay_ranges, unexpected};
 use ganbaru_sync_contracts::{
     AdminKeyPair, AdminPublicKey, RelayAccessKeyPair, SpaceId, VersionVector,
 };
@@ -21,6 +21,7 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
+use std::borrow::Cow;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -399,16 +400,21 @@ pub async fn remove_space(
 /// The TLS stream of a relay connection.
 pub(super) type RelayStream = TlsStream<TcpStream>;
 
-/// Dials the target's endpoints in order and returns the first pinned TLS stream with its
-/// exporter bytes. Each resolved address passes the configured server dial rule first, see
+/// Dials the target's endpoints in order, with the inner ones of the vault's own companion, and
+/// returns the first pinned TLS stream with its exporter bytes. Each resolved address passes the configured server dial rule first, see
 /// [`authorize_server_dial_target`].
 pub(super) async fn dial(
     target: &RelayTarget,
     loopback: LoopbackPolicy,
 ) -> Result<(RelayStream, Zeroizing<[u8; RELAY_EXPORTER_BYTES]>), RelayError> {
     let config = client_config(&target.certificate_fingerprint)?;
+    let route = InnerRoute::to(target);
+    let endpoints = match &route {
+        Some(route) => Cow::Owned(route.endpoints(target)),
+        None => Cow::Borrowed(&target.endpoints),
+    };
     let mut last = "the relay has no reachable address".to_string();
-    for endpoint in &target.endpoints {
+    for endpoint in endpoints.iter() {
         let addresses: Vec<SocketAddr> =
             match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host(endpoint)).await {
                 Ok(Ok(addresses)) => addresses.collect(),
@@ -427,7 +433,12 @@ pub(super) async fn dial(
                 continue;
             }
             match tokio::time::timeout(CONNECT_TIMEOUT, connect(&config, address)).await {
-                Ok(Ok(connected)) => return Ok(connected),
+                Ok(Ok(connected)) => {
+                    if let Some(route) = &route {
+                        route.answered(endpoint);
+                    }
+                    return Ok(connected);
+                }
                 Ok(Err(error)) => last = error,
                 Err(_) => last = format!("connecting to relay address {address} timed out"),
             }

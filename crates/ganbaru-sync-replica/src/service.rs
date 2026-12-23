@@ -1694,6 +1694,8 @@ struct ServiceState {
     server_assets: AssetMemory,
     /// Whether the anchor server's protocol was checked since it last failed to answer.
     server_version_checked: bool,
+    /// How this device reaches the companion of the anchor server from inside its network.
+    companion_route: Option<Arc<crate::relay::InnerRoute>>,
     /// The head of the active writer the hub last confirmed holding with the same hash, which
     /// bounds compaction of this installation's own writers.
     confirmed: Option<(WriterId, Seq)>,

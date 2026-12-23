@@ -106,6 +106,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "crate::sync::commands::sync_quarantine_device",
         "crate::sync::commands::sync_quarantine_lift",
         "crate::sync::commands::sync_authority",
+        "crate::sync::server::sync_server_delivers",
         "crate::sync::server::sync_server_status",
         "crate::sync::commands::sync_contests",
         "crate::sync::commands::sync_records_resume",
@@ -255,6 +256,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "crate::sync::commands::sync_late_change_discard",
         "crate::sync::server::sync_add_server",
         "crate::sync::server::sync_remove_server",
+        "crate::sync::companion::",
         "crate::sync::commands::sync_remove_device",
         "distractions::state_files::",
         "distractions::usage::",
@@ -301,7 +303,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
 
 #[test]
 fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_only_ones() {
-    const ON_MOBILE: [&str; 16] = [
+    const ON_MOBILE: [&str; 17] = [
         "crate::collaboration::commands::collaboration_mailbox",
         "crate::collaboration::commands::collaboration_invitations",
         "crate::collaboration::commands::collaboration_decline",
@@ -318,6 +320,7 @@ fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_on
         "crate::collaboration::agent_grants::collaboration_set_agent_grant",
         "crate::collaboration::agent_grants::collaboration_revoke_agent_grant",
         "crate::collaboration::shared::collaboration_shared_scopes",
+        "crate::collaboration::shared::collaboration_delivered_scopes",
     ];
     let desktop: Vec<&str> = DESKTOP_RUNTIME
         .lines()

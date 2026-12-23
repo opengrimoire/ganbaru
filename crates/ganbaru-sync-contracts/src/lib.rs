@@ -48,8 +48,8 @@ pub mod vector;
 mod tests;
 
 pub use authorization::{
-    AuthorizationError, AuthorizationRecord, ChildAnchor, ChildAnchorClaim, ChildSpace, DeviceKey,
-    DeviceKind, DeviceRole, Enroll, Entry, Handover, KeyEpoch, LateResolution, LateRow,
+    AuthorizationError, AuthorizationRecord, ChildAnchor, ChildAnchorClaim, ChildSpace, Companion,
+    DeviceKey, DeviceKind, DeviceRole, Enroll, Entry, Handover, KeyEpoch, LateResolution, LateRow,
     MAX_CLAIM_RECORDS, PersonAccess, PersonAdmit, PersonDevice, PersonDeviceRemove, PersonRemoval,
     PersonRemove, Proposal, ProposalRejection, RecoveryKey, Remove, ResolveLate, ScopeBind,
     Sequencing, Server, ServerConfig, ServerMode, SetRole, SignedProposal, SpaceParent, Yield,

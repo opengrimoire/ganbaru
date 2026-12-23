@@ -96,8 +96,10 @@ pub enum CollaborationError {
     /// polls none.
     NoMailbox(String),
     /// The active vault syncs through no relay a person mailbox can live on: it names no server,
-    /// or an anchor server, which holds no mailboxes.
+    /// or a full copy that does not deliver to other people.
     NoVaultRelay(String),
+    /// The main device, which is another device of the person, has not confirmed the share yet.
+    MainDeviceWaiting(String),
     /// Other shared spaces hang from the space, so its owner cannot change.
     HasChildSpaces(String),
     /// The scope is not, and cannot become, a child space: it is a top-level shared space or
@@ -494,9 +496,11 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
 }
 
 /// Creates the person mailbox on the relay the active vault syncs through, on the authority of
-/// this desktop's admin key of the vault, so no second setup code is needed. Refused with
-/// `no_vault_relay` when the vault names no relay a card can carry, and with `not_permitted` on
-/// a desktop that is not a live admin of the vault.
+/// this desktop's admin key of the vault, so no second setup code is needed. A mailbox already
+/// on that relay is kept and takes the address the relay is reached at now. Refused with
+/// `no_vault_relay` when the vault names no relay a card can carry, with `not_permitted` on a
+/// desktop that is not a live admin of the vault, and with `mailbox_exists` when the mailbox is
+/// on another relay.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_create_mailbox_on_vault_relay<R: Runtime>(
@@ -512,6 +516,12 @@ pub async fn collaboration_create_mailbox_on_vault_relay<R: Runtime>(
         )
     })?;
     let pin = vault.target.certificate_fingerprint;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    if mailbox::follow_relay(&pool, &relay, &pin).await? {
+        pass.wake();
+        emit_changed(&app);
+        return Ok(());
+    }
     create_person_mailbox(&app, &pass, relay, pin, MailboxAuthority::Vault(vault)).await
 }
 

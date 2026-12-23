@@ -1066,6 +1066,7 @@ mod tests {
             mode: ServerMode::Anchor,
             endpoints: vec!["server.example:43823".to_string()],
             certificate_fingerprint: [3; 32],
+            companion: None,
         };
         view.server = Some(server.clone());
         assert!(matches!(

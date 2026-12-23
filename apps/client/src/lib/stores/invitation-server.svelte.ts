@@ -5,11 +5,14 @@ import {
   onCollaborationChanged,
   type CollaborationErrorCode,
 } from "$lib/api/collaboration";
+import { SyncCompanionError, turnOnSyncCompanion } from "$lib/api/sync";
 import { latestMailboxRead, readMailboxSetup } from "$lib/components/invitations/mailbox-read";
 import {
   INITIAL_MAILBOX_SETUP,
   openingMailboxSetup,
   transitionMailboxSetup,
+  type MailboxCreated,
+  type MailboxCreateError,
   type MailboxCreateRequest,
   type MailboxSetupEvent,
   type MailboxSetupState,
@@ -85,21 +88,53 @@ async function refresh(): Promise<void> {
   await reading;
 }
 
+function createError(cause: unknown): MailboxCreateError {
+  return cause instanceof SyncCompanionError
+    ? { from: "fullCopy", problem: cause.problem }
+    : { from: "mailbox", code: errorCode(cause) };
+}
+
+/**
+ * Runs what `request` asks. The mailbox on a full copy needs its delivery on first, which a repeat finds done. A
+ * mailbox that already exists on another server stays there, and the full copy delivers only shared items.
+ */
+async function runCreate(
+  request: MailboxCreateRequest,
+  before: string | null,
+): Promise<{ created: MailboxCreated } | { error: MailboxCreateError }> {
+  let addressChecked = true;
+  if (request.kind === "code") {
+    await createPersonMailbox(request.code);
+    return { created: { addressChecked, before } };
+  }
+  if (request.kind === "fullCopy") {
+    const on = await turnOnSyncCompanion(request.address);
+    if (on.step === "waitingForAnchor") return { error: { from: "fullCopy", problem: "waitingForMainDevice" } };
+    addressChecked = on.addressAnswered;
+  }
+  try {
+    await createPersonMailboxOnVaultRelay();
+  } catch (cause: unknown) {
+    if (before === null || errorCode(cause) !== "mailbox_exists") throw cause;
+  }
+  return { created: { addressChecked, before } };
+}
+
 /** Creates the mailbox as `request` asks, then reads it, since the command returns nothing. */
 async function create(request: MailboxCreateRequest): Promise<void> {
   const token = ++tokens;
   const started = dispatch({ type: "create", token, request });
   if (started.phase !== "creating" || started.token !== token) return;
-  try {
-    if (started.request.kind === "code") await createPersonMailbox(started.request.code);
-    else await createPersonMailboxOnVaultRelay();
-  } catch (cause: unknown) {
+  const outcome = await runCreate(started.request, started.mailbox).catch((cause: unknown) => {
     console.warn("[invitation server] setting up the server failed:", cause);
-    dispatch({ type: "createFailed", token, error: errorCode(cause) });
+    return { error: createError(cause) };
+  });
+  if ("error" in outcome) {
+    dispatch({ type: "createFailed", token, error: outcome.error });
     return;
   }
   const readToken = ++tokens;
-  const created = dispatch({ type: "createSucceeded", token, readToken });
+  const created = dispatch({ type: "createSucceeded", token, readToken, created: outcome.created });
   if (created.phase === "loading" && created.token === readToken) reading = settleRead(readToken, false);
   await reading;
 }

@@ -231,6 +231,23 @@ Pending physical acceptance, not estimated:
 - An arm64 home server applying a 100,000-operation catch-up in under 5 minutes, and its idle memory with a full vault.
 - Android battery use.
 
+### Server with a full copy that also delivers
+
+Recorded 2026-12-23 at build ref 9baa58470 on the same mini PC, with no other build running. "Before" is build ref 6858b597d, without delivery, or 33f09ac54 for the shared space passes. The server rows use the static x86_64 release build and run as real processes on loopback. The app rows use the commands in `docs/testing/README.md`.
+
+| Measure | Budget | Result | Status |
+|---|---|---|---|
+| Resident memory of the full copy, delivery off | At most 1 MiB over before | 9.3 against 8.6 MiB without a vault, 37.7 against 36.8 MiB with a small vault, 38.8 against 38.0 MiB after exchanges | Met |
+| Resident memory of the delivery process, idle | At most 24 MiB | 8.5 MiB | Met |
+| Resident memory of the delivery process with 10 connections | At most 64 MiB | 11.2 MiB with 2,100 records and 10 waiting connections, 11.3 MiB after load | Met |
+| Sync with the full copy while the delivery process takes load | At most 10% slower at the median | Nothing to move: 25.7 ms at rest, 27.0 ms beside 66 stored records a second, 26.2 ms beside 129. 50 changed projects: 77.9 ms, 79.0 ms, and 82.2 ms | Met, 5.5% slower at most |
+| Service pass over spaces shared through the full copy | Time within 5% of a separate encrypted server, with no more connections | 1 space: 36.7 ms idle and 97.2 ms active, 1 connection. 10 spaces: 215 ms and 759 ms, 10 connections. A separate encrypted server before: 39.9, 99.9, 226, and 783 ms, with 2 and 11 connections | Met |
+| Idle hour and action costs of a vault that never shares | Same counts as before | All rows of the idle ledger and all 36 actions of the tiny vault are the same | Met |
+
+The full copy used 0.7 to 0.9 MiB more. All of it is program code that the kernel maps from the file and can drop again. Private memory did not change. The dynamically linked test build of the same source grew by 0.7 to 1.4 MiB for the same reason. That build is not shipped.
+
+The pass beside a full copy opens one connection less, because the vault itself stays with the full copy. In the load rows, 10 connections send records: ten a second each, or without a pause.
+
 ## Sync with many shared spaces
 
 Recorded 2026-11-29 at build ref b7e5598b6 (clean source tree) with release test builds, on the headless Linux x86_64 mini PC with 8 cores and 7 GB of memory. The build and test locks were held for the whole run, so no other build or test ran; the load average stayed between 1.0 and 1.6. The replica rows ran with debug assertions on for `ganbaru-collaboration` alone, which its test feature requires. Each time is the median of 5 runs, or of 11 passes for the service pass. No collaboration measurement existed before this step, so every row is the baseline. Commands are in `docs/testing/README.md`.

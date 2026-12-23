@@ -7,10 +7,11 @@
 
 use super::CollaborationError;
 use super::commands::capability_names;
-use super::scoped::{own_person, space_title};
+use super::scoped::{own_person, space_authorization, space_title};
 use ganbaru_collaboration::{GrantSource, MemberStatus, members_of_space};
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_sync_contracts::{ScopeKind, SpaceId};
+use ganbaru_sync_contracts::{ScopeKind, Server, SpaceId};
+use ganbaru_sync_replica::relay::relay_for_sharing;
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Runtime};
@@ -157,6 +158,68 @@ pub async fn collaboration_shared_scopes<R: Runtime>(
         Err(error) => return Err(error),
     };
     shared_scopes(&pool, &own, crate::vault::now_utc().timestamp_millis()).await
+}
+
+/// A shared root that other people reach through the server of this vault.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveredScopeView {
+    kind: &'static str,
+    root_key: String,
+    /// The root's title, `None` when it is empty, not held, or the root is a conversation.
+    title: Option<String>,
+}
+
+/// Whether a space that names `named` delivers through `own`. A server keeps its certificate when
+/// its address changes, so the certificate decides.
+fn delivers_through(named: Option<&Server>, own: &Server) -> bool {
+    named.is_some_and(|named| named.certificate_fingerprint == own.certificate_fingerprint)
+}
+
+/// The shared roots whose space names the server the vault `vault_id` delivers through.
+async fn delivered_scopes(
+    pool: &SqlitePool,
+    vault_id: &str,
+) -> Result<Vec<DeliveredScopeView>, CollaborationError> {
+    let own = match space_authorization(pool, vault_id, SpaceId::personal(vault_id)).await {
+        Ok((personal, _)) => relay_for_sharing(&personal),
+        Err(CollaborationError::NotShared(_)) => None,
+        Err(error) => return Err(error),
+    };
+    let Some(own) = own else {
+        return Ok(Vec::new());
+    };
+    let roots = shared_roots(pool)
+        .await
+        .map_err(CollaborationError::Failed)?;
+    let mut views = Vec::new();
+    for (kind, root_key, space, _) in roots {
+        match space_authorization(pool, vault_id, space).await {
+            Ok((log, _)) if delivers_through(log.server.as_ref(), &own) => {
+                let title = space_title(pool, &space)
+                    .await
+                    .map_err(CollaborationError::Failed)?;
+                views.push(DeliveredScopeView {
+                    kind: kind.as_str(),
+                    root_key,
+                    title,
+                });
+            }
+            Ok(_) | Err(CollaborationError::NotShared(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(views)
+}
+
+/// The shared roots that stop reaching people elsewhere when the vault's server stops delivering.
+#[tauri::command]
+pub async fn collaboration_delivered_scopes<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<DeliveredScopeView>, CollaborationError> {
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let vault_id = crate::vault::active_vault_id(&app)?;
+    delivered_scopes(&pool, &vault_id).await
 }
 
 #[cfg(test)]

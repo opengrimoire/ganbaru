@@ -42,11 +42,17 @@ export interface ServerUpdateStep {
 }
 
 /** What the commands need to know about the server and the release it should run. */
-export interface ServerUpdateTarget {
+export interface ServerInstallTarget {
   role: ServerRole;
   /** The release to install, or null when no version is known, which leaves the guide's placeholder. */
   version: string | null;
   architecture: ServerArchitecture;
+}
+
+/** What the update commands need to know about a server that runs already. */
+export interface ServerUpdateTarget extends ServerInstallTarget {
+  /** Whether a server with a full copy also delivers to other people, whose port its container must publish. */
+  delivers: boolean;
 }
 
 /** The placeholder the server guide writes in place of a release version. */
@@ -56,6 +62,8 @@ export const SERVER_VERSION_PLACEHOLDER = "<version>";
 export const SERVER_IMAGE = "ghcr.io/opengrimoire/ganbaru-server:latest";
 /** The port a server listens on unless it is configured otherwise. */
 export const SERVER_PORT = 43823;
+/** The port a server with a full copy delivers to other people on. */
+export const SERVER_DELIVERY_PORT = 43824;
 const RELEASE_DOWNLOADS = "https://github.com/opengrimoire/ganbaru/releases/download/app-v";
 /** The name of the server's container, service, and system user. */
 export const SERVER_SERVICE = "ganbaru-server";
@@ -68,7 +76,7 @@ function plainVersion(version: string | null): string {
 
 /** The commands that download and check a release binary and put it in place. */
 export function serverBinaryCommands(
-  target: Pick<ServerUpdateTarget, "version" | "architecture">,
+  target: Pick<ServerInstallTarget, "version" | "architecture">,
 ): { download: string; install: string } {
   const version = plainVersion(target.version);
   const file = `ganbaru-server_${version}_linux_${target.architecture}`;
@@ -78,9 +86,14 @@ export function serverBinaryCommands(
   };
 }
 
-/** The command that starts the server as a Docker container with its data folder. */
-export function serverDockerRunCommand(role: ServerRole): string {
-  return `sudo docker run -d --name ${SERVER_SERVICE} --restart unless-stopped -p ${SERVER_PORT}:${SERVER_PORT} -v /srv/ganbaru-server:/data ${SERVER_IMAGE} ${role}`;
+/** The command that stops and removes the server's Docker container, which keeps its data folder. */
+export const SERVER_DOCKER_REMOVE_COMMAND = `sudo docker stop ${SERVER_SERVICE} && sudo docker rm ${SERVER_SERVICE}`;
+
+/** The command that starts the server as a Docker container with its data folder, and with the delivery port if it `delivers`. */
+export function serverDockerRunCommand(role: ServerRole, delivers: boolean): string {
+  const ports = delivers ? [SERVER_PORT, SERVER_DELIVERY_PORT] : [SERVER_PORT];
+  const published = ports.map((port) => `-p ${port}:${port}`).join(" ");
+  return `sudo docker run -d --name ${SERVER_SERVICE} --restart unless-stopped ${published} -v /srv/ganbaru-server:/data ${SERVER_IMAGE} ${role}`;
 }
 
 /**
@@ -99,8 +112,8 @@ export function serverUpdateSteps(kind: ServerInstallKind, target: ServerUpdateT
     case "docker":
       return [
         { id: "dockerPull", command: `sudo docker pull ${SERVER_IMAGE}` },
-        { id: "dockerRemove", command: `sudo docker stop ${SERVER_SERVICE} && sudo docker rm ${SERVER_SERVICE}` },
-        { id: "dockerRun", command: serverDockerRunCommand(target.role) },
+        { id: "dockerRemove", command: SERVER_DOCKER_REMOVE_COMMAND },
+        { id: "dockerRun", command: serverDockerRunCommand(target.role, target.delivers) },
         { id: "checkVersion", command: null },
       ];
     case "binary": {

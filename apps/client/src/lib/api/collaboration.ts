@@ -34,6 +34,7 @@ export const COLLABORATION_ERROR_CODES = [
   "not_permitted",
   "no_mailbox",
   "no_vault_relay",
+  "main_device_waiting",
   "has_child_spaces",
   "not_child_space",
   "membership_fixed",
@@ -46,7 +47,7 @@ export const COLLABORATION_ERROR_CODES = [
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];
 
 /** Codes for failures that can succeed when the same request runs again; every other code is final for that request. */
-const RETRYABLE_COLLABORATION_ERROR_CODES: ReadonlySet<CollaborationErrorCode> = new Set(["failed", "relay_unavailable", "key_unavailable"]);
+const RETRYABLE_COLLABORATION_ERROR_CODES: ReadonlySet<CollaborationErrorCode> = new Set(["failed", "relay_unavailable", "key_unavailable", "main_device_waiting"]);
 
 /**
  * Whether running the same request again can succeed, so the surface offers a retry.
@@ -614,7 +615,7 @@ const SCOPE_RELAY_KINDS = ["none", "unnamed", "unknown", "carried", "failing"] a
 
 /** Where the relay of a shared scope stands. */
 export type ScopeRelay =
-  /** The space names no relay, so its devices reach each other directly. `ownServer` when the viewer's vault has a server. */
+  /** The space names no relay, so its devices reach each other directly. `ownServer` when the viewer's vault has a server that delivers to other people. */
   | { kind: "none"; ownServer: boolean }
   | { kind: "unnamed"; reason: RelayUnnamedReason }
   /** The space names a relay that no pass of this app run used yet, or the delivery could not be read. */
@@ -893,6 +894,26 @@ function readSharedScope(value: unknown, label: string): SharedScope {
 /** Reads the shared roots list. */
 export function parseSharedScopes(value: unknown): SharedScope[] {
   return readArray(value, "shared scopes", readSharedScope);
+}
+
+/** A shared root that people elsewhere reach through this vault's server. */
+export interface DeliveredScope extends ScopeRef {
+  /** Null when it is empty, not held here, or the root is a conversation. */
+  title: string | null;
+}
+
+function readDeliveredScope(value: unknown, label: string): DeliveredScope {
+  const record = readRecord(value, label);
+  return {
+    kind: readEnum(record.kind, SHARED_SCOPE_KINDS, `${label}.kind`),
+    rootKey: readString(record.rootKey, `${label}.rootKey`),
+    title: readNullable(record.title, `${label}.title`, readString),
+  };
+}
+
+/** The shared roots that stop reaching people elsewhere when this vault's server stops delivering. */
+export function listDeliveredScopes(): Promise<DeliveredScope[]> {
+  return invokeCollaboration("collaboration_delivered_scopes", (value) => readArray(value, "delivered scopes", readDeliveredScope));
 }
 
 /** Every shared root this vault holds, with this person's standing in each; empty without a person identity. */

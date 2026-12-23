@@ -1,6 +1,7 @@
 import { loadPersonMailbox, loadVaultRelay } from "$lib/api/collaboration";
+import { getSyncCompanionHost } from "$lib/api/sync";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
-import type { MailboxSetupRead } from "./mailbox-setup";
+import type { MailboxSetupRead, VaultServerOffer } from "./mailbox-setup";
 
 /**
  * Reads what the invitation server setup shows and keeps the latest answer for the active vault, so it opens with it
@@ -23,23 +24,26 @@ export function latestMailboxRead(): MailboxSetupRead | null {
 }
 
 /**
- * The vault relay this desktop can create the mailbox on. A failed read only hides that option, since the code field
- * still creates a mailbox.
+ * The server of the vault this desktop can use. A failed read only hides that option, since the code field still
+ * creates a mailbox.
  */
-async function readVaultRelay(): Promise<string | null> {
+async function readVaultServer(): Promise<VaultServerOffer | null> {
   try {
-    return (await loadVaultRelay())?.relayAddress ?? null;
+    const relay = await loadVaultRelay();
+    if (relay !== null) return { state: "ready", address: relay.relayAddress };
+    const host = await getSyncCompanionHost();
+    return host === null ? null : { state: "off", host };
   } catch (cause: unknown) {
-    console.warn("the vault's relay could not be read", cause);
+    console.warn("the vault's server could not be read", cause);
     return null;
   }
 }
 
-/** Reads the mailbox and, when there is none, the vault relay that could hold it. */
+/** Reads the mailbox and the vault server that could hold it, or that could also deliver shared items. */
 export async function readMailboxSetup(): Promise<MailboxSetupRead> {
   const number = ++started;
-  const mailbox = await loadPersonMailbox();
-  const read: MailboxSetupRead = { mailbox, vaultRelay: mailbox === null ? await readVaultRelay() : null };
+  const [mailbox, vaultServer] = await Promise.all([loadPersonMailbox(), readVaultServer()]);
+  const read: MailboxSetupRead = { mailbox, vaultServer };
   if (number > kept) {
     kept = number;
     latest = read;

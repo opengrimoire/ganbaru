@@ -167,6 +167,8 @@ These measurements are recorded, never asserted:
 - Shared-space costs: seal and apply against a personal-space control, and checkpoint build and import for three project sizes. Run `cargo test -p ganbaru-sync --lib --release -j 1 checkpoint::budgets -- --ignored --nocapture --test-threads=1`. The `budgets` filter above runs them too.
 - The in-process checkpoint transfer: set `GANBARU_CHECKPOINT_DIR` on the checkpoint budgets run so that it writes its checkpoints there, then run `cargo test -p ganbaru-sync-replica --lib --release -j 1 --config 'profile.release.package.ganbaru-collaboration.debug-assertions=true' checkpoint_transfer -- --ignored --nocapture`.
 - The service pass with 1, 10, and 50 idle shared spaces and with 5 active ones, each in its own process: `cargo test -p ganbaru-sync-replica --lib --release -j 1 --config 'profile.release.package.ganbaru-collaboration.debug-assertions=true' service::space_pass::tests::budgets::<name> -- --ignored --exact --nocapture`.
+- The service pass with spaces shared through an encrypted server, or beside a full copy: the same command, with `--config 'profile.release.package.ganbaru-sync-replica.debug-assertions=true'` added.
+- The memory of both server types and of the delivery process, and sync time with the full copy at rest and under load: build the server, then run `GANBARU_SERVER_BINARY=<binary> cargo test --release -p ganbaru-server --lib -j 4 footprint -- --ignored --nocapture --test-threads=1`.
 
 Replica measurements carry the `--config` flag because the replica tests enable `test-shareable-scopes`, which needs debug assertions in `ganbaru-collaboration`.
 

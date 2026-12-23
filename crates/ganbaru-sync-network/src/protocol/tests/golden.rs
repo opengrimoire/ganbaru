@@ -56,6 +56,20 @@ fn golden_messages() -> Vec<ControlMessage> {
         },
         ControlMessage::ResumeAt { offset: 4096 },
         ControlMessage::ChatApprovalResolved,
+        ControlMessage::AnchorCompanionStart {
+            protocol_version: PROTOCOL_VERSION,
+        },
+        ControlMessage::AnchorCompanion {
+            outcome: anchor::CompanionOutcome::Serves {
+                port: 43_824,
+                certificate_fingerprint: "ab".repeat(32),
+            },
+        },
+        ControlMessage::AnchorCompanion {
+            outcome: anchor::CompanionOutcome::Refused {
+                reason: anchor::CompanionReason::PortTaken,
+            },
+        },
     ]
 }
 

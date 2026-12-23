@@ -13,6 +13,8 @@ pub(crate) mod backup_keys;
 #[cfg(any(mobile, test))]
 pub(crate) mod chat_live;
 pub(crate) mod commands;
+#[cfg(desktop)]
+pub(crate) mod companion;
 pub(crate) mod connectivity;
 mod contests;
 pub(crate) mod devices;

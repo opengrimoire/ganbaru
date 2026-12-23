@@ -187,7 +187,6 @@ async fn asks_bob(bob: &Person, person: &Person, child: SpaceId) -> OutgoingChil
 /// child, Bob's collaboration pass vouches for the request and his sync service answers with a
 /// grant, and the private rows reach the person.
 async fn bob_admits(
-    relay: &TestRelay,
     bob: &mut Person,
     person: &mut Person,
     target: (SpaceId, Digest32),
@@ -206,7 +205,7 @@ async fn bob_admits(
             .expect("check the request"),
         "Bob's collaboration pass lets the request through"
     );
-    let grant = through_mailboxes(relay, bob, person, &asked.request).await;
+    let grant = through_mailboxes(bob, person, &asked.request).await;
     assert!(grant.is_some(), "a listed member gets a grant");
     let channels = i64::from(rows.held == Held::Channel);
     settle_until(
@@ -242,7 +241,7 @@ fn a_member_founds_a_direct_conversation_without_a_relay() {
 fn a_member_founds_a_private_channel_that_reaches_only_its_members() {
     block_on(|| async {
         let Founded {
-            relay,
+            relay: _relay,
             network: _network,
             inviter,
             mut bob,
@@ -250,7 +249,7 @@ fn a_member_founds_a_private_channel_that_reaches_only_its_members() {
             rows,
             target,
         } = a_member_founds(Held::Channel, true).await;
-        bob_admits(&relay, &mut bob, &mut carol, target, &rows).await;
+        bob_admits(&mut bob, &mut carol, target, &rows).await;
         for _ in 0..SETTLE_ROUNDS {
             inviter.alice.device.pass().await;
             bob.device.pass().await;
@@ -266,7 +265,7 @@ fn a_member_founds_a_private_channel_that_reaches_only_its_members() {
 fn a_member_founds_a_direct_conversation_that_reaches_the_listed_owner() {
     block_on(|| async {
         let Founded {
-            relay,
+            relay: _relay,
             network: _network,
             mut inviter,
             mut bob,
@@ -274,7 +273,7 @@ fn a_member_founds_a_direct_conversation_that_reaches_the_listed_owner() {
             rows,
             target,
         } = a_member_founds(Held::Direct, true).await;
-        bob_admits(&relay, &mut bob, &mut inviter.alice, target, &rows).await;
+        bob_admits(&mut bob, &mut inviter.alice, target, &rows).await;
         for _ in 0..SETTLE_ROUNDS {
             carol.device.pass().await;
             bob.device.pass().await;

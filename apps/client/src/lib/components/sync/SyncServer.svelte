@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { listDeliveredScopes } from "$lib/api/collaboration";
   import {
     getSyncServerStatus,
     removeSyncServer,
+    SyncCompanionError,
     SyncServerError,
+    turnOffSyncCompanion,
+    type SyncCompanionStep,
     type SyncServerRemoval,
     type SyncServerView,
   } from "$lib/api/sync";
@@ -11,6 +15,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import UserX from "@lucide/svelte/icons/user-x";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
@@ -19,7 +24,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { syncServerErrorLabel, syncServerLines } from "$lib/sync/server";
+  import { deliveredShareNames, syncServerErrorLabel, syncServerLines } from "$lib/sync/server";
   import AddServerSteps from "./devices/AddServerSteps.svelte";
   import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
 
@@ -47,7 +52,14 @@
     onChanged?: (message: string) => void;
   } = $props();
 
-  const { t } = getLocalization();
+  /** A change that stops the server for other people, with the names of the shared items it stops, if any. */
+  interface ServerQuestion {
+    change: "remove" | "stopDelivery";
+    shares: string | null;
+  }
+
+  const localization = getLocalization();
+  const { t } = localization;
   let server = $state<SyncServerView | null>(null);
   let loading = $state(true);
   let loadFailed = $state(false);
@@ -59,7 +71,7 @@
   let addReady = $state(false);
   /** Whether the open dialog has started an add, which keeps its steps up to repeat it with the same code. */
   let addStarted = $state(false);
-  let removeConfirming = $state(false);
+  let question = $state<ServerQuestion | null>(null);
   /** Whether the dialog with the code form or the server details is open. */
   let open = $state(false);
 
@@ -68,6 +80,7 @@
     if (busy) return t("sync.server.changing");
     if (!server) return loading ? t("sync.server.checking") : t("sync.server.description");
     const mode = server.mode === "relay" ? t("sync.server.relay") : t("sync.server.anchor");
+    if (server.companion) return t(server.companion.probe.compatible ? "sync.server.delivers" : "sync.server.notDelivering", mode);
     if (!server.probe) return mode;
     if (server.probe.compatible) return t("sync.server.connected", mode);
     if (server.probe.problem === "deviceNeedsUpdate") return t("sync.versions.thisDevice");
@@ -101,6 +114,10 @@
   /** The message for a failed server change, which it also logs. */
   function errorMessage(cause: unknown): string {
     console.warn("sync server change failed", cause);
+    if (cause instanceof SyncCompanionError) {
+      const { problem } = cause;
+      return t(problem === "notAdmin" || problem === "noServer" || problem === "notSyncing" ? `sync.server.errors.${problem}` : "sync.server.errors.failed");
+    }
     return cause instanceof SyncServerError ? syncServerErrorLabel(t, cause) : t("sync.server.errors.failed");
   }
 
@@ -130,8 +147,33 @@
     return removal.problem === null ? t("sync.server.removedAnchor") : t("sync.server.removedRelayKept");
   }
 
+  /** Asks before `change`, once it is known which shared items it stops. */
+  async function ask(change: ServerQuestion["change"]): Promise<void> {
+    const found = await runSyncAction(actionAccess, "server", listDeliveredScopes, { failure: errorMessage, exclusive: true });
+    if (found.ok) question = { change, shares: deliveredShareNames(t, localization.locale, found.result) };
+  }
+
+  function questionMessage({ change, shares }: ServerQuestion): string {
+    if (change === "stopDelivery") return shares === null ? t("sync.server.stopDeliveryMessage") : t("sync.server.stopDeliveryShares", shares);
+    return shares === null ? t("sync.server.removeMessage") : `${t("sync.server.removeMessage")} ${t("sync.server.removeShares", shares)}`;
+  }
+
+  function stoppedMessage(step: SyncCompanionStep): string {
+    return step === "done" ? t("sync.server.deliveryStopped") : t("sync.server.deliveryStopWaiting");
+  }
+
+  async function stopDelivery(): Promise<void> {
+    question = null;
+    const outcome = await runSyncAction(actionAccess, "server", async () => {
+      const step = await turnOffSyncCompanion();
+      await refresh();
+      return step;
+    }, { success: stoppedMessage, failure: errorMessage, exclusive: true });
+    if (outcome.ok) onChanged?.(stoppedMessage(outcome.result));
+  }
+
   async function remove(): Promise<void> {
-    removeConfirming = false;
+    question = null;
     const outcome = await runSyncAction(actionAccess, "server", async () => {
       const removal = await removeSyncServer();
       open = false;
@@ -212,7 +254,7 @@
     <div class="flex min-w-0 flex-col gap-0.5 px-1 text-[0.8rem] leading-5" role="status">
       <div class="text-foreground">{server.mode === "relay" ? t("sync.server.relay") : t("sync.server.anchor")}</div>
       {#each lines as line (line)}
-        <div class="min-w-0 break-all text-muted-foreground">{line}</div>
+        <div class="min-w-0 wrap-anywhere text-muted-foreground">{line}</div>
       {/each}
       {#if loading}
         <div class="text-muted-foreground">{t("sync.server.checking")}</div>
@@ -224,7 +266,13 @@
         {t("sync.server.check")}
       </button>
       {#if canManage && server.canManage}
-        <button type="button" class={buttonClass} disabled={busy} onclick={() => { removeConfirming = true; }}>
+        {#if server.companion}
+          <button type="button" class={buttonClass} disabled={busy} onclick={() => void ask("stopDelivery")}>
+            <UserX size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+            {t("sync.server.stopDelivery")}
+          </button>
+        {/if}
+        <button type="button" class={buttonClass} disabled={busy} onclick={() => void ask("remove")}>
           <CircleMinus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {t("sync.server.remove")}
         </button>
@@ -243,13 +291,14 @@
   </SettingsDialog>
 {/if}
 
-{#if removeConfirming}
+{#if question}
+  {@const stops = question.change === "stopDelivery"}
   <ConfirmDialog
-    title={t("sync.server.removeTitle")}
-    message={t("sync.server.removeMessage")}
-    confirmLabel={t("sync.server.remove")}
+    title={t(stops ? "sync.server.stopDeliveryTitle" : "sync.server.removeTitle")}
+    message={questionMessage(question)}
+    confirmLabel={t(stops ? "sync.server.stop" : "sync.server.remove")}
     cancelLabel={t("common.cancel")}
-    onConfirm={() => void remove()}
-    onCancel={() => { removeConfirming = false; }}
+    onConfirm={() => void (stops ? stopDelivery() : remove())}
+    onCancel={() => { question = null; }}
   />
 {/if}

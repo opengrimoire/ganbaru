@@ -13,8 +13,8 @@ import {
   serverDockerRunCommand,
   type ServerArchitecture,
   type ServerInstallKind,
+  type ServerInstallTarget,
   type ServerRole,
-  type ServerUpdateTarget,
 } from "./server-update";
 
 /** What one step asks for, which names its localized sentence. */
@@ -49,7 +49,7 @@ export function defaultServerSetupChoice(role: ServerRole): ServerSetupChoice {
 }
 
 /** What the commands need to know about the server. */
-export interface ServerSetupTarget extends ServerUpdateTarget {
+export interface ServerSetupTarget extends ServerInstallTarget {
   /** The address devices reach the server at, as the user typed it. */
   address: string;
 }
@@ -118,6 +118,7 @@ function systemdUnit(role: ServerRole): string[] {
     "Environment=GANBARU_SERVER_DATA_DIR=/var/lib/ganbaru-server",
     `ExecStart=/usr/local/bin/ganbaru-server ${role}`,
     "Restart=on-failure",
+    "OOMPolicy=continue",
     "NoNewPrivileges=true",
     "PrivateTmp=true",
     "ProtectHome=true",
@@ -150,7 +151,7 @@ export function serverSetupCodeStep(
  * Lists the steps that install a server as `kind` and start it. Docker opens its published port by itself, so only
  * the other kinds have a firewall step.
  */
-export function serverInstallSteps(kind: ServerInstallKind, target: ServerUpdateTarget): ServerSetupStep[] {
+export function serverInstallSteps(kind: ServerInstallKind, target: ServerInstallTarget): ServerSetupStep[] {
   const openPort: ServerSetupStep = { id: "openPort", command: `sudo ufw allow ${SERVER_PORT}/tcp` };
   switch (kind) {
     case "podman":
@@ -176,7 +177,7 @@ export function serverInstallSteps(kind: ServerInstallKind, target: ServerUpdate
     case "docker":
       return [
         { id: "dockerFolder", command: "sudo install -d -o 65532 -g 65532 -m 700 /srv/ganbaru-server" },
-        { id: "dockerRun", command: serverDockerRunCommand(target.role) },
+        { id: "dockerRun", command: serverDockerRunCommand(target.role, false) },
       ];
     case "binary": {
       const binary = serverBinaryCommands(target);

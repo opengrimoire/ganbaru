@@ -1,11 +1,10 @@
-import { benchmark } from "./benchmark";
 import { calendar } from "./calendar";
 import { chat } from "./chat";
 import { chatErrors } from "./chat-errors";
 import { collaboration } from "./collaboration";
 import { collections } from "./collections";
 import { common } from "./common";
-import { diagnostics } from "./diagnostics";
+import { desktopOnly } from "$lib/i18n/messages/en/desktop-only";
 import { focusDialog, pomodoroNotification, pomodoroOverlay } from "./focus";
 import { format } from "./format";
 import { music } from "./music";
@@ -40,8 +39,7 @@ export const en = {
   collections,
   settings,
   updates,
-  diagnostics,
-  benchmark,
+  ...desktopOnly,
   notes,
   notifications,
   contacts,

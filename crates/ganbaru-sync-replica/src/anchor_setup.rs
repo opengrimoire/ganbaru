@@ -72,7 +72,9 @@ impl From<String> for AnchorSetupError {
 impl From<DialError> for AnchorSetupError {
     fn from(error: DialError) -> Self {
         match error {
-            DialError::Unreachable(detail) => Self::Unreachable(detail),
+            DialError::Unresolved(detail) | DialError::Unreachable(detail) => {
+                Self::Unreachable(detail)
+            }
             DialError::Failed(detail) => Self::Other(detail),
         }
     }
@@ -218,6 +220,7 @@ pub async fn open_setup(
             mode: ServerMode::Anchor,
             endpoints: target.endpoints,
             certificate_fingerprint: target.certificate_fingerprint,
+            companion: None,
         },
     };
     Ok(SetupConnection {

@@ -36,7 +36,7 @@ const stores = vi.hoisted(() => ({
       return this.activeContacts.filter((contact) => (contact as { displayName: string }).displayName.toLowerCase().includes(query.toLowerCase()));
     },
   },
-  server: { setup: { phase: "none" }, openDialog: vi.fn<() => void>(), refresh: vi.fn<() => Promise<void>>(), read: () => Promise.resolve(), follow: () => () => undefined },
+  server: { setup: { phase: "none" } as object, openDialog: vi.fn<() => void>(), refresh: vi.fn<() => Promise<void>>(), read: () => Promise.resolve(), follow: () => () => undefined },
 }));
 vi.mock("$lib/stores/contacts.svelte", () => ({ getContacts: () => stores.contacts }));
 vi.mock("$lib/stores/invitation-server.svelte", () => ({ getInvitationServer: () => stores.server }));
@@ -62,6 +62,7 @@ describe("ContactsSection", () => {
     stores.contacts.loadCard.mockReset().mockResolvedValue(undefined);
     stores.server.refresh.mockReset().mockResolvedValue(undefined);
     stores.server.openDialog.mockReset();
+    stores.server.setup = { phase: "none" };
     target = document.createElement("div");
     document.body.append(target);
   });
@@ -76,6 +77,13 @@ describe("ContactsSection", () => {
   async function settle(): Promise<void> {
     for (let round = 0; round < 12; round += 1) await tick();
     flushSync();
+  }
+
+  /** Waits for a dialog the page loads on first open. */
+  async function openDialog(): Promise<void> {
+    flushSync();
+    await vi.dynamicImportSettled();
+    await settle();
   }
 
   async function mountPage(platform = "linux"): Promise<void> {
@@ -110,11 +118,25 @@ describe("ContactsSection", () => {
     expect(stores.server.openDialog).toHaveBeenCalledTimes(1);
   });
 
+  it("offers to set up the server again once the vault's full copy stopped delivering", async () => {
+    const setup = { phase: "exists", relayAddress: "home.example.com:43824", created: null, vaultServer: null, refreshing: null };
+    stores.server.setup = setup;
+    await mountPage();
+    expect(target.textContent).toContain("home.example.com:43824");
+    expect(target.textContent).not.toContain("Set up");
+    if (component) await unmount(component);
+    stores.server.setup = { ...setup, vaultServer: { state: "off", host: "192.168.1.20" } };
+    await mountPage();
+    expect(target.textContent).not.toContain("home.example.com:43824");
+    button("Set up").click();
+    expect(stores.server.openDialog).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the person's own code from its row and reads it again only when it is missing", async () => {
     await mountPage();
     expect(stores.contacts.loadCard).toHaveBeenCalledTimes(1);
     button("Show code").click();
-    flushSync();
+    await openDialog();
     expect(stores.contacts.loadCard).toHaveBeenCalledTimes(2);
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("Your code");
   });
@@ -123,7 +145,7 @@ describe("ContactsSection", () => {
     stores.contacts.card = { text: "code", verificationCode: "1234", endpointHint: "host", hasMailbox: false, qr: { width: 1, modules: [true] } };
     await mountPage();
     button("Show code").click();
-    flushSync();
+    await openDialog();
     expect(document.querySelector("[role=dialog] svg[role=img]")).not.toBeNull();
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("1234");
     button("Regenerate", document).click();

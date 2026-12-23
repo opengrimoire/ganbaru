@@ -16,6 +16,7 @@ pub mod backup;
 pub mod carry_forward;
 pub mod checkpoint;
 pub mod client;
+pub mod companion_setup;
 pub mod hub;
 pub mod keys;
 pub mod outbox;

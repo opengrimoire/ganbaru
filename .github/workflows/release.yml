@@ -310,6 +310,16 @@ jobs:
           mkdir -p dist/relay-assets
           cp "$binary" "dist/relay-assets/ganbaru-server_${RELEASE_VERSION}_linux_${RELAY_ASSET_ARCH}"
 
+      - name: check the separation of the companion
+        env:
+          RELAY_TARGET: ${{ matrix.target }}
+        run: |
+          # The allowed system calls differ per architecture, so each one is checked on its own
+          # hardware, in the static build that ships.
+          target_env="$(printf '%s' "$RELAY_TARGET" | tr '-' '_')"
+          export "CC_${target_env}=musl-gcc"
+          cargo test --release --locked -p ganbaru-server --test companion --target "$RELAY_TARGET"
+
       - name: record asset digest
         id: digest
         run: node apps/client/scripts/release/release-asset-digests.mjs record dist/relay-assets ${{ matrix.artifact }}

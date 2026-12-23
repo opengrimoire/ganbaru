@@ -1331,7 +1331,10 @@ pub async fn collaboration_share<R: Runtime>(
 /// The pass publishes the carried agents once it founds the space, before its baseline, see
 /// [`super::agent_grants::publish_founded_project_agents`], which the command repeats in case that
 /// failed. Once founded, the command asks each earlier share inside the project to follow it,
-/// see [`adopt_earlier_shares`]. A founding the pass refuses afterwards leaves the agents carried
+/// see [`adopt_earlier_shares`]. While another device is the main one, the share finishes only
+/// once that device confirms it: a share it has not confirmed within [`BIND_WAIT`] fails as
+/// [`CollaborationError::MainDeviceWaiting`], finishes on its own later, and can be asked for
+/// again meanwhile. A founding the pass refuses afterwards leaves the agents carried
 /// under their published ids, which a later share keeps and publishes, the activity forgotten,
 /// and the history adopted.
 #[cfg(desktop)]
@@ -1357,7 +1360,11 @@ pub(super) async fn share(
             let founded = runtime.request_shared_space(root)?;
             let charter = pass_answer(founded, "found the shared space").await?;
             publish_context(pool, &charter).await;
-            await_bound(pool, target).await?;
+            if !await_bound(pool, target).await? {
+                return Err(CollaborationError::MainDeviceWaiting(
+                    "the main device has not confirmed the shared space".to_string(),
+                ));
+            }
             let Some(project) = project else {
                 return Ok(ShareOutcomeView::default());
             };
@@ -1389,7 +1396,7 @@ pub(super) async fn share(
                 child_spaces,
             )
             .await?;
-            await_bound(pool, target).await?;
+            let _ = await_bound(pool, target).await?;
             Ok(ShareOutcomeView::default())
         }
     }
@@ -1966,9 +1973,10 @@ pub(super) async fn found_child(
 /// Waits until the bind of a scope just founded applied here, so a command that follows the
 /// share, such as its first invitation, finds the scope shared. The pass that founds a space
 /// only reserves its root, and a later pass applies the bind. A scope still pending after
-/// [`BIND_WAIT`] is left to finish on its own, and its access view says so.
+/// [`BIND_WAIT`] is left to finish on its own, and its access view says so. Returns whether the
+/// scope is bound.
 #[cfg(desktop)]
-async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<(), CollaborationError> {
+async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<bool, CollaborationError> {
     let deadline = tokio::time::Instant::now() + BIND_WAIT;
     loop {
         let pending = space_of_scope(pool, target.kind, &target.root_key)
@@ -1976,7 +1984,7 @@ async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<(), Coll
             .map_err(|error| CollaborationError::Failed(error.to_string()))?
             .is_none_or(|found| found.state == ScopeState::Pending);
         if !pending || tokio::time::Instant::now() >= deadline {
-            return Ok(());
+            return Ok(!pending);
         }
         tokio::time::sleep(BIND_POLL).await;
     }
@@ -2112,7 +2120,8 @@ pub(super) async fn set_restricted(
         )),
         Ok(Some(parent)) => {
             found_child(pool, runtime, root, &parent, wanted, child_spaces).await?;
-            await_bound(pool, target).await
+            let _ = await_bound(pool, target).await?;
+            Ok(())
         }
     }
 }

@@ -138,6 +138,7 @@ fn code(error: CollaborationError) -> &'static str {
         CollaborationError::NotShared(_) => "not_shared",
         CollaborationError::NotPermitted(_) => "not_permitted",
         CollaborationError::NoMailbox(_) => "no_mailbox",
+        CollaborationError::MainDeviceWaiting(_) => "main_device_waiting",
         CollaborationError::HasChildSpaces(_) => "has_child_spaces",
         CollaborationError::NotChildSpace(_) => "not_child_space",
         CollaborationError::MembershipFixed(_) => "membership_fixed",

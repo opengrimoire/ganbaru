@@ -7,7 +7,7 @@ This document owns the shared model for human collaboration: identity, contacts,
 The current state is:
 
 - **Implemented:** the person identity, the signed contact card, contact requests over the LAN or through the recipient's mailbox, contacts with trust scopes, and blocking.
-- **Implemented in source:** the person mailbox on a self-hosted relay, sharing, invitations and invitation codes, accepting, declining, and leaving, member access changes and removal, stopping sharing, ownership transfer, and delivery through the sharer's relay. Private channels and direct conversations of a shared project are also implemented in source ([Conversations](../chat/conversations.md)). [Collaboration security](../../data/security/collaboration.md) owns what sharing protects.
+- **Implemented in source:** the person mailbox on a self-hosted server, sharing, invitations and invitation codes, accepting, declining, and leaving, member access changes and removal, stopping sharing, ownership transfer, and delivery through the sharer's server of either type. Private channels and direct conversations of a shared project are also implemented in source ([Conversations](../chat/conversations.md)). [Collaboration security](../../data/security/collaboration.md) owns what sharing protects.
 - **Shareable kinds:** Notes pages, projects, Chat channels, and Chat conversations. Notes folders are not shareable yet.
 - **Planned:** the history boundary that starts at acceptance. Every invitation shares the full current content today.
 - **Not implemented:** groups, direct conversations outside a shared project, contact pictures, consumption of once permissions, Calendar invitations, and a surface whose picker lists contacts.
@@ -194,7 +194,7 @@ Invitations:
 
 - **Waiting for you:** contact requests, invitations, people who used a code, and ownership offers, each with its answer.
 - **Shared with you:** joined items with their join progress, redeemed codes that wait for approval, and ownership offers the person made. A code that was revoked or expired says so instead of waiting.
-- **Invitation server (desktop):** the person mailbox. **Set up** opens one dialog, and sharing without a server opens the same dialog over the current one. A desktop with a vault admin key can use the vault's own relay. Any other relay takes a relay setup code. The dialog says that the server's owner can see the network address.
+- **Invitation server (desktop):** the person mailbox. **Set up** opens one dialog, and sharing without a server opens the same dialog over the current one. A desktop with a vault admin key can use the vault's own server, of either type. For a server with a full copy, the dialog first asks for the address that other people reach it at, and shows how to open its port. Any other relay takes a relay setup code. A failure shows its reason and a retry in the same dialog. Settings > Sync shows whether a server with a full copy delivers to other people, and turns it off after it names the shared items that stop. The dialog says that the server's owner can see the network address.
 
 Permissions for new contacts holds the default [trust scope](#contacts-and-trust): one choice for **Can invite me** and one for **Can message me directly**.
 

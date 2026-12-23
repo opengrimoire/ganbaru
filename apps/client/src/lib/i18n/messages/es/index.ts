@@ -1,13 +1,12 @@
 import type { MessageCatalog } from "../en";
 import type { MessageShape } from "../types";
-import { benchmark } from "./benchmark";
 import { calendar } from "./calendar";
 import { chat } from "./chat";
 import { chatErrors } from "./chat-errors";
 import { collaboration } from "./collaboration";
 import { collections } from "./collections";
 import { common } from "./common";
-import { diagnostics } from "./diagnostics";
+import { desktopOnly } from "$lib/i18n/messages/es/desktop-only";
 import { focusDialog, pomodoroNotification, pomodoroOverlay } from "./focus";
 import { format } from "./format";
 import { music } from "./music";
@@ -42,8 +41,7 @@ export const es = {
   collections,
   settings,
   updates,
-  diagnostics,
-  benchmark,
+  ...desktopOnly,
   notes,
   notifications,
   contacts,

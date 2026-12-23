@@ -9,6 +9,7 @@ import {
   getSyncAuthority,
   getSyncContests,
   getSyncRecoveryKitState,
+  getSyncCompanionHost,
   getSyncServerStatus,
   listenSyncApplied,
   listenSyncCollaboration,
@@ -25,6 +26,7 @@ import {
   mapSyncOutboxEntry,
   mapSyncPendingRecoveryKit,
   mapSyncRecoveryKitState,
+  mapSyncCompanionError,
   mapSyncServerError,
   mapSyncServerRemoval,
   mapSyncServerView,
@@ -41,6 +43,8 @@ import {
   resumeSyncRecords,
   saveSyncRecoveryKitFile,
   takeSyncAnchor,
+  turnOffSyncCompanion,
+  turnOnSyncCompanion,
   yieldSyncContest,
 } from "./sync";
 
@@ -175,6 +179,7 @@ describe("sync API boundary", () => {
       certificateFingerprint: "ab".repeat(32),
       canManage: true,
       probe: { protocolVersion: 1, compatible: true, problem: null },
+      companion: null,
     };
     vi.mocked(invoke).mockResolvedValueOnce(server);
     await expect(getSyncServerStatus()).resolves.toEqual(server);
@@ -213,6 +218,36 @@ describe("sync API boundary", () => {
     expect(mapSyncServerError("socket closed").code).toBe("failed");
     expect(mapSyncServerError({ code: "relay", problem: "melted" }).code).toBe("failed");
     expect(mapSyncServerError({ code: "teapot" }).code).toBe("failed");
+  });
+
+  it("maps the delivery of a full copy to other people", async () => {
+    const probe = { protocolVersion: null, compatible: false, problem: "unreachable" };
+    const companion = { endpoints: ["home.example.net:43824"], probe, reason: "portTaken" };
+    const server = {
+      mode: "anchor",
+      endpoints: ["home.example.net:43823"],
+      certificateFingerprint: "ab".repeat(32),
+      canManage: true,
+      probe: null,
+      companion,
+    };
+    expect(mapSyncServerView(server)).toEqual(server);
+    expect(() => mapSyncServerView({ ...server, companion: { ...companion, reason: "bored" } })).toThrow();
+    expect(() => mapSyncServerView({ ...server, companion: { ...companion, probe: null } })).toThrow();
+
+    vi.mocked(invoke).mockResolvedValueOnce("home.example.net");
+    await expect(getSyncCompanionHost()).resolves.toBe("home.example.net");
+    vi.mocked(invoke).mockResolvedValueOnce({ step: "done", addressAnswered: false });
+    await expect(turnOnSyncCompanion("home.example.net")).resolves.toEqual({ step: "done", addressAnswered: false });
+    expect(invoke).toHaveBeenLastCalledWith("sync_turn_on_companion", { address: "home.example.net" });
+    vi.mocked(invoke).mockResolvedValueOnce("waitingForAnchor");
+    await expect(turnOffSyncCompanion()).resolves.toBe("waitingForAnchor");
+
+    vi.mocked(invoke).mockRejectedValueOnce({ code: "refused", reason: "noSpace" });
+    await expect(turnOnSyncCompanion("home.example.net")).rejects.toMatchObject({ problem: "noSpace" });
+    expect(mapSyncCompanionError({ code: "addressClosed" }).problem).toBe("addressClosed");
+    expect(mapSyncCompanionError({ code: "refused", reason: "bored" }).problem).toBe("failed");
+    expect(mapSyncCompanionError("socket closed").problem).toBe("failed");
   });
 
   it("maps the off status of a vault that does not sync", () => {

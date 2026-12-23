@@ -592,6 +592,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_quarantine_device,
             crate::sync::commands::sync_quarantine_lift,
             crate::sync::commands::sync_authority,
+            crate::sync::server::sync_server_delivers,
             crate::sync::server::sync_server_status,
             crate::sync::server_join::sync_decode_server_qr,
             crate::sync::server_join::sync_join_through_server,
@@ -635,6 +636,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::agent_grants::collaboration_set_agent_grant,
             crate::collaboration::agent_grants::collaboration_revoke_agent_grant,
             crate::collaboration::shared::collaboration_shared_scopes,
+            crate::collaboration::shared::collaboration_delivered_scopes,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_create_mailbox,
             #[cfg(mobile)]

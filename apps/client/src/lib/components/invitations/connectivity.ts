@@ -1,5 +1,5 @@
 import type { RelayUnnamedReason, ScopeDelivery, ScopeRelay } from "$lib/api/collaboration";
-import type { SyncAuthorityView, SyncRelayProblem } from "$lib/api/sync";
+import type { SyncRelayProblem } from "$lib/api/sync";
 
 /**
  * How a server that carries an item falls short, by what the line can claim: `relayNeedsUpdate` or `deviceNeedsUpdate` when the server and
@@ -53,8 +53,6 @@ export interface DeliverySubject {
 /** What the line depends on besides the item. */
 export interface ConnectivityViewer {
   isOwner: boolean;
-  /** The viewer's own devices; null until read. */
-  authority: Pick<SyncAuthorityView, "devices"> | null;
   /** Whether sync is paused; null until read. */
   paused: boolean | null;
   /** Whether servers are set up on this device, which only a computer does. */
@@ -94,20 +92,20 @@ function serverProblem(problem: SyncRelayProblem): ServerProblem {
 /**
  * What a shared item's sharing surfaces say about how its changes travel: only a problem the viewer can act on.
  *
- * An item with no relay needs nothing more when its owner enrolled an always-on server device, so the notice stays
- * hidden then. It also stays hidden while that is unknown, so the setup never flashes for a vault that has a server.
+ * An item with no relay needs nothing more when its owner's vault already has a server that delivers to other people:
+ * the next pass names it.
  *
  * @param delivery How the item's changes travel; undefined for an item that is not shared.
  * @returns The problem, or null when delivery needs nothing from the viewer.
  */
 export function connectivityLine(
   delivery: ScopeDelivery | undefined,
-  { isOwner, authority, paused, desktop }: ConnectivityViewer,
+  { isOwner, paused, desktop }: ConnectivityViewer,
 ): ConnectivityLine | null {
   if (delivery === undefined) return null;
   const { relay } = delivery;
   if (relay.kind === "none") {
-    if (!isOwner || relay.ownServer || !desktop || authority === null || hasAlwaysOnServer(authority)) return null;
+    if (!isOwner || relay.ownServer || !desktop) return null;
     return { kind: "setUp" };
   }
   if (relay.kind === "unnamed" && !isOwner) return null;
@@ -142,10 +140,6 @@ export function connectivityRetries(line: ConnectivityLine): boolean {
     case "refused":
       return true;
   }
-}
-
-function hasAlwaysOnServer(authority: Pick<SyncAuthorityView, "devices">): boolean {
-  return authority.devices.some((entry) => entry.kind === "server" && entry.removedRevision === null);
 }
 
 /** How often an open dialog reads the delivery again: a pass that changes only one item emits no status event. */

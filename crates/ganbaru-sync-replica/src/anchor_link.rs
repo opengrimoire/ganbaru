@@ -7,11 +7,12 @@
 
 use crate::client::SyncTransport;
 use ganbaru_sync::AuthorizationView;
-use ganbaru_sync_contracts::ServerMode;
+use ganbaru_sync_contracts::{Server, ServerMode};
 use ganbaru_sync_network::dial::{LoopbackPolicy, authorize_server_dial_target};
 use ganbaru_sync_network::pairing::{PairingManager, TlsIdentity};
 use ganbaru_sync_network::protocol::{
-    self, ControlMessage, SyncCompatibility, anchor, read_control, relay, write_control,
+    self, ControlMessage, SyncCompatibility, anchor, read_control, relay, send_at_once,
+    write_control,
 };
 use ganbaru_sync_network::tls::PinnedServerVerifier;
 use rustls::pki_types::ServerName;
@@ -46,7 +47,11 @@ impl ServerTarget {
     /// The anchor server the selected server configuration names, `None` when the space has no
     /// server or its server runs as a relay.
     pub fn of(view: &AuthorizationView) -> Option<Self> {
-        let server = view.server.as_ref()?;
+        Self::of_server(view.server.as_ref()?)
+    }
+
+    /// `server` when it is a full copy.
+    pub(crate) fn of_server(server: &Server) -> Option<Self> {
         (server.mode == ServerMode::Anchor).then(|| Self {
             endpoints: server.endpoints.clone(),
             certificate_fingerprint: server.certificate_fingerprint,
@@ -107,6 +112,9 @@ fn client_config(
 /// Why a dial to a server failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DialError {
+    /// The name in the last address could not be resolved: it does not exist, or this device is
+    /// offline.
+    Unresolved(String),
     /// No address accepted a TCP connection: the server is down, the address is wrong, or a
     /// firewall drops the port.
     Unreachable(String),
@@ -122,7 +130,9 @@ impl DialError {
 impl std::fmt::Display for DialError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unreachable(detail) => write!(formatter, "{}: {detail}", Self::UNREACHABLE),
+            Self::Unresolved(detail) | Self::Unreachable(detail) => {
+                write!(formatter, "{}: {detail}", Self::UNREACHABLE)
+            }
             Self::Failed(detail) => formatter.write_str(detail),
         }
     }
@@ -157,6 +167,7 @@ async fn handshake(
             )));
         }
     };
+    send_at_once(&socket);
     let name = ServerName::try_from(SERVER_NAME)
         .map_err(|_| AttemptError::Handshake("server TLS name is invalid".to_string()))?;
     let connecting = TlsConnector::from(config.clone()).connect(name, socket);
@@ -172,8 +183,8 @@ async fn handshake(
 }
 
 /// Dials `target`'s endpoints in order. Each resolved address passes the configured server dial
-/// rule first, see [`authorize_server_dial_target`]. The error is [`DialError::Unreachable`]
-/// only when no address accepted a connection.
+/// rule first, see [`authorize_server_dial_target`]. The error is [`DialError::Unresolved`] or
+/// [`DialError::Unreachable`] only when no address accepted a connection.
 pub async fn dial_server(
     target: &ServerTarget,
     identity: Option<TlsIdentity>,
@@ -188,13 +199,13 @@ pub async fn dial_server(
                 Ok(Ok(addresses)) => addresses.collect(),
                 Ok(Err(error)) => {
                     if !reached {
-                        last = DialError::Unreachable(format!("resolve {endpoint}: {error}"));
+                        last = DialError::Unresolved(format!("resolve {endpoint}: {error}"));
                     }
                     continue;
                 }
                 Err(_) => {
                     if !reached {
-                        last = DialError::Unreachable(format!("resolving {endpoint} timed out"));
+                        last = DialError::Unresolved(format!("resolving {endpoint} timed out"));
                     }
                     continue;
                 }

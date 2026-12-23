@@ -192,6 +192,7 @@ export const collaboration = {
       not_permitted: "No tienes permiso para hacer esto",
       no_mailbox: "Primero configura un servidor de invitaciones",
       no_vault_relay: "Esta bóveda no usa un servidor cifrado",
+      main_device_waiting: "Tu dispositivo principal aún no confirma esto, así que inténtalo de nuevo en un minuto",
       has_child_spaces: "Contiene elementos compartidos por separado",
       not_child_space: "Solo un elemento dentro de algo compartido puede seguir a sus personas",
       child_spaces_closed: "Esto ya está compartido con todos en el elemento superior",

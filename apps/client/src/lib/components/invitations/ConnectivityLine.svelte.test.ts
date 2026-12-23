@@ -24,10 +24,10 @@ vi.mock("$lib/stores/sync.svelte", () => ({
     setPaused: sync.setPaused,
   }),
 }));
-vi.mock("$lib/stores/sync-authority.svelte", () => ({
-  getSyncAuthorityState: () => ({ authority: { devices: [] }, subscribe: () => () => undefined }),
-}));
-vi.mock("$lib/stores/settings-launcher.svelte", () => ({ getSettingsLauncher: () => ({ open: () => undefined }) }));
+const launcher = vi.hoisted(() => ({ open: vi.fn<(section: string) => void>() }));
+vi.mock("$lib/stores/settings-launcher.svelte", () => ({ getSettingsLauncher: () => launcher }));
+const server = vi.hoisted(() => ({ setup: {} as object, refresh: () => Promise.resolve(), openDialog: vi.fn<() => void>() }));
+vi.mock("$lib/stores/invitation-server.svelte", () => ({ getInvitationServer: () => server }));
 
 const FAILING: ScopeRelay = { kind: "failing", problem: "unreachable", passAtMs: 1 };
 
@@ -83,6 +83,21 @@ describe("ConnectivityLine", () => {
     await vi.advanceTimersByTimeAsync(DELIVERY_REFRESH_MS);
     expect(document.body.textContent).not.toContain("Server unreachable");
     expect(document.body.querySelector("[role='status']")).toBeNull();
+  });
+
+  it.each([
+    ["in place when the vault's full copy does not deliver yet", { state: "off", host: "192.168.1.20" }, 1, 0],
+    ["in Settings when the vault has no server", null, 0, 1],
+  ] as const)("sets the server up %s", async (_where, vaultServer, dialogs, settings) => {
+    launcher.open.mockReset();
+    server.openDialog.mockReset();
+    server.setup = { phase: "none", vaultServer, refreshing: null };
+    show({ kind: "none", ownServer: false });
+    [...document.querySelectorAll("button")].find((button) => button.textContent === "Set up a server")?.click();
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.openDialog).toHaveBeenCalledTimes(dialogs);
+    expect(launcher.open).toHaveBeenCalledTimes(settings);
   });
 
   it("shows the fallback line until a problem takes its place", async () => {

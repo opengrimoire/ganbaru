@@ -21,6 +21,7 @@ Pick one mode per server, and one server per vault.
 - It is a full, always-on copy of the vault.
 - It keeps every device syncing while your computers are off, and it takes the anchor role.
 - A new computer or phone can [join through it](#adding-a-device-through-the-server).
+- It can also [deliver to other people](#deliver-to-other-people), so you need no second server for Contacts.
 - It holds the vault keys and can read the whole vault. Encryption does not protect the vault from that machine.
 
 **Relay.** Use it on a rented server.
@@ -148,6 +149,7 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
    Environment=GANBARU_SERVER_DATA_DIR=/var/lib/ganbaru-server
    ExecStart=/usr/local/bin/ganbaru-server anchor
    Restart=on-failure
+   OOMPolicy=continue
    NoNewPrivileges=true
    PrivateTmp=true
    ProtectHome=true
@@ -206,6 +208,53 @@ An anchor server takes the anchor role only when you add it. If a desktop holds 
 
 You cannot regenerate the recovery kit while a server is the anchor. Take the anchor to a desktop first.
 
+## Deliver to other people
+
+An anchor can also deliver invitations and shared items between you and other people. This is off until you turn it on. A relay does this without any of these steps.
+
+The server then starts a relay beside the anchor, as a separate process. That process has its own port, certificate, and storage in the `companion` folder of the data folder. The operating system keeps it away from the vault and its keys, and it can only accept connections and use its own folder. [Collaboration security](../../data/security/collaboration.md) owns the boundary.
+
+It needs Linux 5.13 or later with Landlock turned on. Raspberry Pi OS, Unraid, and some NAS systems do not have it. There, the server refuses to start this process and keeps the full copy, and a separate relay can deliver instead.
+
+1. Open TCP port 43824 for the way you installed the server. A server on a home network also needs this port forwarded on the router.
+
+   With Podman, publish the port and restart the server:
+
+   ```sh
+   sed -i -e '/^PublishPort=43824:/d' -e 's/^PublishPort=43823:.*/&\nPublishPort=43824:43824/' ~/.config/containers/systemd/ganbaru-server.container
+   systemctl --user daemon-reload
+   systemctl --user restart ganbaru-server
+   ```
+
+   With Docker, create the container again with both ports. The data folder keeps your data:
+
+   ```sh
+   sudo docker stop ganbaru-server
+   sudo docker rm ganbaru-server
+   sudo docker run -d --name ganbaru-server --restart unless-stopped \
+     -p 43823:43823 -p 43824:43824 -v /srv/ganbaru-server:/data \
+     ghcr.io/opengrimoire/ganbaru-server:latest anchor
+   ```
+
+   With Podman or the binary, also allow the port when the server has a firewall:
+
+   ```sh
+   sudo ufw allow 43824/tcp
+   ```
+
+2. On an admin desktop, open the **Invitation server** row in Settings > Contacts.
+3. Choose **Use this vault's server**.
+4. Enter the address that other people reach the server at, and choose **Set up**. A local or VPN address works only for people on that network.
+
+The app checks that the address reaches your server. A home router can block this check from inside the network. The app then says that it could not check the address.
+
+To turn it off, open the server in Settings > Sync. The server stops the process and closes its port, but it keeps the `companion` folder. When you turn it on again, existing shares work again.
+
+- People who share with you learn this address, as with any relay.
+- A shared space that already uses another server stays there.
+- The shared spaces use the relay limits below. An anchor uses the default limits.
+- The separation depends on the Linux kernel. A relay on another machine does not depend on it.
+
 ## Contact mailboxes
 
 A relay can also hold person mailboxes. People who are never online together can then exchange contact requests, invitations, and acceptances. Mailboxes are on by default.
@@ -213,9 +262,9 @@ A relay can also hold person mailboxes. People who are never online together can
 - Each mailbox needs its own setup code from `relay setup`. An admin of a vault that the relay holds through a setup code can create one without a code, by signing the mailbox owner key. It counts against the vault's `--max-claims` limit.
 - Each mailbox holds at most 128 sealed messages that the relay cannot read, each for at most 9 days.
 - A relay holds 1024 mailboxes unless `--max-mailboxes` sets another number. `--max-mailboxes 0` turns them off, existing ones included.
-- An anchor holds no mailboxes.
+- An anchor holds no mailboxes itself. The relay beside it does, once you [turn it on](#deliver-to-other-people).
 
-Each person needs a mailbox to send and receive invitations. A desktop creates one from the **Invitation server** row in Settings > Contacts. It uses the vault's own relay when the desktop holds a vault admin key, or else a separate relay setup code.
+Each person needs a mailbox to send and receive invitations. A desktop creates one from the **Invitation server** row in Settings > Contacts. It uses the vault's own server when the desktop holds a vault admin key, or else a separate relay setup code.
 
 ## Shared spaces
 
@@ -224,7 +273,7 @@ An admin of a vault that was added with a setup code can add further spaces to t
 - An admin of the vault signs each claim, and so does an admin of the new space.
 - A vault adds at most 64 spaces unless `--max-claims` sets another number. `--max-claims 0` turns this off and keeps the spaces already added.
 - A space added this way cannot add other spaces.
-- A desktop whose vault is on a relay adds each shared space it anchors by itself. When the relay refuses or cannot be reached, the space stays direct and the desktop tries again later.
+- A desktop whose vault is on a relay, or on an anchor that delivers to other people, adds each shared space it anchors by itself. When the relay refuses or cannot be reached, the space stays direct and the desktop tries again later.
 
 While the vault has added at least one space, the vault keeps half of the quota, and its spaces share the other half. Neither half trims the other, so space members cannot push out personal data.
 
@@ -301,7 +350,7 @@ The code alone is enough, because printing it takes a shell on the server, which
 The app updates itself. A server that falls behind stops working with the app once the sync format changes, so keep the server updating too:
 
 - **Podman** with the file above checks `latest` every day. It returns to the previous image if the new one does not start. To update at once, run `podman auto-update`.
-- **Docker:** Run `sudo docker pull ghcr.io/opengrimoire/ganbaru-server:latest`, then `sudo docker stop ganbaru-server`, `sudo docker rm ganbaru-server`, and the same `docker run`.
+- **Docker:** Run `sudo docker pull ghcr.io/opengrimoire/ganbaru-server:latest`, then `sudo docker stop ganbaru-server`, `sudo docker rm ganbaru-server`, and the same `docker run`. Keep port 43824 if the server [delivers to other people](#deliver-to-other-people).
 - **Binary:** Download, check, and install the new release with steps 1 and 2 of [Run the binary with systemd](#run-the-binary-with-systemd). Then run `sudo systemctl restart ganbaru-server`.
 
 When the server needs an update, the app shows these steps with the commands filled in for your server.

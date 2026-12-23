@@ -23,6 +23,7 @@ use super::protocol::{
     read_control, unix_time_ms, write_control,
 };
 use ganbaru_sync_network::dial::{LoopbackPolicy, authorize_dial_target};
+use ganbaru_sync_network::protocol::send_at_once;
 use ganbaru_sync_network::tls::PinnedServerVerifier;
 pub(crate) use ganbaru_sync_replica::serve::load_tls_identity;
 use ganbaru_sync_replica::serve::{
@@ -757,6 +758,7 @@ async fn pinned_handshake(
             local_network_denied: error.kind() == std::io::ErrorKind::PermissionDenied,
             error: format!("connect to coordinator: {error}"),
         })?;
+    send_at_once(&socket);
     let server_name = ServerName::try_from("ganbaru-coordinator.local")
         .map_err(|_| HandshakeFailure::other("coordinator TLS name is invalid"))?;
     tokio::time::timeout(

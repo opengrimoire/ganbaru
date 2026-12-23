@@ -112,6 +112,25 @@ pub(crate) async fn insert(pool: &SqlitePool, mailbox: &PersonMailbox) -> Result
     Ok(result.rows_affected() == 1)
 }
 
+/// Gives the mailbox on the relay with the certificate `pin` the address `relay`. Returns whether
+/// this device polls a mailbox there.
+#[cfg(any(desktop, test))]
+pub(crate) async fn follow_relay(
+    pool: &SqlitePool,
+    relay: &RelayAddress,
+    pin: &[u8; RELAY_PIN_BYTES],
+) -> Result<bool, String> {
+    let result = sqlx::query(
+        "UPDATE collaboration_mailbox SET relay_address = ? WHERE singleton = 1 AND relay_pin = ?",
+    )
+    .bind(relay.as_str())
+    .bind(pin.as_slice())
+    .execute(pool)
+    .await
+    .map_err(|error| format!("update the person mailbox address: {error}"))?;
+    Ok(result.rows_affected() == 1)
+}
+
 /// Records that this device acknowledged `id` through `through` and had admitted the message
 /// ids `seen` by then. The stored sequence only rises, and a row for another mailbox is left
 /// alone.

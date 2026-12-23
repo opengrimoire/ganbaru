@@ -24,6 +24,7 @@
 Run the matrix twice, and fill one result column per pass. Start each pass from fresh vaults and fresh setup codes, because mailboxes, contacts, shares, and blocks persist.
 
 - **Same network:** every device is on one private LAN. Skip NW3, NW4, and NW6.
+- **Server with a full copy (optional third pass):** run the across networks pass again with S in anchor mode. It needs only the setup code for B's mailbox, from a separate relay. Do SV1 after NW2, and SV2 at the end.
 - **Across networks:** A and B are on different networks, with no VPN and no forwarded port. S is the only path between them. P stays on B's network and A2 on A's. A's vault uses S as its relay. Each change takes up to one relay or mailbox pass to arrive.
 
 Run the sections in order. Later rows build on the state of earlier rows.
@@ -32,7 +33,7 @@ Run the sections in order. Later rows build on the state of earlier rows.
 
 - A contact request goes to the recipient's card address, else to the mailbox on that card. The answer returns the same way, so an answer by mailbox needs a mailbox for both people.
 - Invitations, answers, and code redemptions travel only through person mailboxes on a relay, even on one network. Only the desktop that created a mailbox polls it. Only the anchor desktop of a space issues its invitations and codes.
-- A shared space uses a relay only when the sharer's vault is on one. Without one, shared data moves directly between devices, so across networks without a shared private network a join stays pending until it lapses. With one, a join confirms in a few minutes while the anchor desktop runs.
+- A shared space uses a relay only when the sharer's vault is on one, or on an anchor server that delivers to other people. Without one, shared data moves directly between devices, so across networks without a shared private network a join stays pending until it lapses. With one, a join confirms in a few minutes while the anchor desktop runs.
 - A removed device learns of its removal only over a direct link. Across networks, its copy stops updating and stays in place. In RM5 and RM6, expect the purge only in the same network pass.
 - A decline sends nothing, so the inviter sees the invitation lapse. The app refuses a second invitation to the same person and item until the first is withdrawn.
 - Android has no mailbox and no invitation notifications. It can only list and decline invitations, show access, and change agent grants.
@@ -55,6 +56,22 @@ Run NW1 and NW2 first, NW3 and NW4 after IN5, NW5 after CF1, and NW6 in place of
 | NW4 | On A, lower B to Can view in Project 1. Check it on B, then restore Can edit. | Each access change reaches B through the relay. | | |
 | NW5 | Stop S and open Share on Project 1 on A. Press retry. Start S and press retry. Pause sync on A. | The dialog names the problem, with a retry that stays pending until a pass reports. Then it returns to travelling through the server. Paused sync shows with a resume action. | | |
 | NW6 | On A, remove B from Project 1, wait for a relay pass, then edit a task on A. | B's copy stops updating and keeps what it had. The edit never arrives. | | |
+
+## Server with a full copy
+
+These rows need S in anchor mode, added to A's vault with an `anchor setup` code. [Deliver to other people](../platforms/server/README.md#deliver-to-other-people) has the server steps.
+
+| ID | Steps | Expected | Result |
+| --- | --- | --- | --- |
+| SV1 | On A, open Settings > Contacts and choose Set up in the Invitation server row. Choose Use this vault's server before port 43824 is open, then open it and retry. | The dialog says that nothing answers at the address. After the retry, the row names the server. Settings > Sync shows that the server delivers to other people. P and A2 keep syncing. | |
+| SV2 | On A, open the server in Settings > Sync and choose Stop delivering to other people. Edit Project 1 on A. Turn the delivery on again in Settings > Contacts. | The question names the shared items. The edit reaches A2 but not B. After the delivery is on again, the edit reaches B with no new invitation. | |
+
+`cargo test --locked -p ganbaru-server --test companion` runs the separation checks on Linux. Two people sharing beside a real server process is an ignored test, because it needs a built server binary:
+
+```sh
+cargo build --locked -p ganbaru-server
+GANBARU_SERVER_BINARY="$PWD/target/debug/ganbaru-server" cargo test --locked -p ganbaru-sync-replica --lib -- --test-threads=1 --ignored a_share_lives_beside
+```
 
 ## Mailbox and contacts
 

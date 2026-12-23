@@ -22,7 +22,6 @@
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import AddContactDialog from "./AddContactDialog.svelte";
   import { floatPanel } from "./float-panel";
   import {
     AGENT_PARTICIPANT,
@@ -348,7 +347,9 @@
 {/if}
 
 {#if addContactOpen}
-  <AddContactDialog onClose={() => { addContactOpen = false; }} />
+  {#await import("./AddContactDialog.svelte") then { default: AddContactDialog }}
+    <AddContactDialog onClose={() => { addContactOpen = false; }} />
+  {/await}
 {/if}
 
 <style>

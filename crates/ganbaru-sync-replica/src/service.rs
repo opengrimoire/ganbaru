@@ -79,8 +79,8 @@ use crate::writer::{
 use crate::writer::{RestorePhase, SequencedCheck, restore_phase};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::{
-    ChangeMark, ChangeNotice, ClockWarning, DomainChanges, Engine, SealReport, SpaceContext,
-    SyncStatus, compaction_limit, hold, local,
+    AuthorizationTotals, ChangeMark, ChangeNotice, ClockWarning, DomainChanges, Engine, SealReport,
+    SpaceContext, SyncStatus, compaction_limit, hold, local,
 };
 use ganbaru_sync_contracts::{
     DevicePublicKey, OlderSide, Seq, SpaceId, VersionVector, WriterId, hlc,
@@ -1694,6 +1694,12 @@ struct ServiceState {
     server_assets: AssetMemory,
     /// Whether the anchor server's protocol was checked since it last failed to answer.
     server_version_checked: bool,
+    /// How this device reaches the companion of the anchor server from inside its network.
+    companion_route: Option<Arc<crate::relay::InnerRoute>>,
+    /// The anchor server that delivers to other people, told when it leaves.
+    deliveries: server::Deliveries,
+    /// The authorization records the host last heard about.
+    announced_records: Option<AuthorizationTotals>,
     /// The head of the active writer the hub last confirmed holding with the same hash, which
     /// bounds compaction of this installation's own writers.
     confirmed: Option<(WriterId, Seq)>,
@@ -2955,21 +2961,26 @@ impl ServiceState {
     }
 
     async fn apply_if_due<H: SyncHost>(&mut self, session: &Session<'_, H>) -> Result<(), String> {
-        let (stored, records) = {
+        let (stored, totals) = {
             let mut conn = acquire(&session.pool).await?;
             let stored = session
                 .engine
                 .stored_vector(&mut conn, &session.ctx)
                 .await
                 .map_err(|error| format!("read sync log: {error}"))?;
-            let records = session
+            let totals = session
                 .engine
                 .authorization_totals(&mut conn, &session.ctx)
                 .await
-                .map_err(|error| format!("read authorization storage: {error}"))?
-                .envelopes;
-            (stored, records)
+                .map_err(|error| format!("read authorization storage: {error}"))?;
+            (stored, totals)
         };
+        // The log reads the records as soon as they are stored, whether or not an apply works.
+        if self.announced_records != Some(totals) {
+            session.host.authorization_moved();
+            self.announced_records = Some(totals);
+        }
+        let records = totals.envelopes;
         let pending = session.pending_captures().await?;
         if !self.applied.due(&stored, records, pending) {
             return Ok(());

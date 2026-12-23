@@ -35,7 +35,7 @@ use ganbaru_sync::RelayKeys;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::domains::projects::{icon_path, parse_icon_path};
 use ganbaru_sync::{Engine, SpaceContext};
-use ganbaru_sync_contracts::{AdminKeyPair, Entry, Server, ServerMode, SpaceKey};
+use ganbaru_sync_contracts::{AdminKeyPair, Companion, Entry, Server, ServerMode, SpaceKey};
 use ganbaru_sync_contracts::{
     OrderKey, SignedCharter, SpaceId, SpaceKind, SpaceMembership, device_id_for_fingerprint,
     sign_charter,
@@ -736,12 +736,13 @@ async fn relay_keys_of(device: &Device, space: SpaceId) -> RelayKeys {
     RelayKeys::open(space, &stored, holder.as_ref())
 }
 
-/// The relay server entry that names `relay`.
+/// The server a shared space names while `relay` is its sharer's relay.
 fn relay_server(relay: &TestRelay) -> Server {
     Server {
         mode: ServerMode::Relay,
         endpoints: relay.target.endpoints.clone(),
         certificate_fingerprint: relay.target.certificate_fingerprint,
+        companion: None,
     }
 }
 
@@ -768,33 +769,52 @@ async fn claim_with_token(relay: &TestRelay, space: SpaceId, key: &SpaceKey, adm
 }
 
 /// Puts `device`, which anchors its personal space, on `relay` as adding one in Settings does:
-/// claims the personal space with a setup token and names the relay in the personal log. The
-/// pass then names it on the shared spaces the device anchors.
+/// claims the personal space with a setup token and names the relay in the personal log. A relay
+/// beside a full copy is put there as turning it on does: it learns the admin of the vault, and
+/// the personal log names it as the companion. The pass then names it on the shared spaces the
+/// device anchors.
 async fn name_relay_on(device: &Device, relay: &TestRelay) {
-    let vault_id = device.host.0.vault_id.clone();
-    let space = SpaceId::personal(&vault_id);
-    let keys = relay_keys_of(device, space).await;
-    let newest = keys.newest_epoch().expect("a personal key epoch");
+    if relay.full_copy.is_some() {
+        relay.answer_vault_of(device).await;
+    } else {
+        let (space, admin) = personal_admin(device);
+        let keys = relay_keys_of(device, space).await;
+        let newest = keys.newest_epoch().expect("a personal key epoch");
+        claim_with_token(relay, space, keys.key(newest).expect("newest key"), &admin).await;
+    }
+    let server = relay
+        .full_copy
+        .clone()
+        .unwrap_or_else(|| relay_server(relay));
+    set_server(device, Some(server)).await;
+}
+
+/// The personal space of the vault on `device` and the admin key the device holds in it.
+fn personal_admin(device: &Device) -> (SpaceId, AdminKeyPair) {
+    let vault_id = &device.host.0.vault_id;
+    let space = SpaceId::personal(vault_id);
     let store = device.host.key_store().expect("key store");
-    let admin = read_admin_key(store.as_ref(), &vault_id, &space)
+    let admin = read_admin_key(store.as_ref(), vault_id, &space)
         .expect("read admin key")
         .expect("admin key");
-    claim_with_token(relay, space, keys.key(newest).expect("newest key"), &admin).await;
+    (space, admin)
+}
+
+/// Puts `server` in the personal log of `device`, which anchors it, and runs one more pass.
+async fn set_server(device: &Device, server: Option<Server>) {
     let mut named = device
         .runtime
-        .request_authority(crate::service::AuthorityAction::SetServer(Some(
-            relay_server(relay),
-        )))
+        .request_authority(crate::service::AuthorityAction::SetServer(server))
         .expect("request the server configuration");
     for _ in 0..SETTLE_ROUNDS {
         device.pass().await;
         if let Ok(answer) = named.try_recv() {
-            answer.expect("name the relay");
+            answer.expect("set the server");
             device.pass().await;
             return;
         }
     }
-    panic!("the personal space never named the relay");
+    panic!("the personal space never took the server configuration");
 }
 
 /// The spaces each space handshake in `dialed` named.
@@ -1964,11 +1984,52 @@ fn the_files_of_a_shared_space_move_between_its_devices() {
 struct TestRelay {
     root: PathBuf,
     store: RelayStore,
+    /// Where people reach it.
     target: RelayTarget,
+    /// The full copy it runs beside, as the personal log names that server, or `None` for a
+    /// relay of its own.
+    full_copy: Option<Server>,
+    /// The relay with the mailboxes of the people a vault with a full copy shares with, whom
+    /// the companion gives none.
+    guests: Option<Box<TestRelay>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl TestRelay {
+    /// Makes `address`, which leads here, the one place people reach this relay at.
+    fn people_come_through(&mut self, address: std::net::SocketAddr) {
+        self.target.endpoints = vec![address.to_string()];
+        if let Some(companion) = self
+            .full_copy
+            .as_mut()
+            .and_then(|server| server.companion.as_mut())
+        {
+            companion.endpoints.clone_from(&self.target.endpoints);
+            companion.port = address.port();
+        }
+    }
+
+    /// Tells a relay beside a full copy which vault it serves: the one on `device`.
+    async fn answer_vault_of(&self, device: &Device) {
+        let (space, admin) = personal_admin(device);
+        self.store
+            .set_vault_claimant(&space, &[admin.public_key()])
+            .await
+            .expect("set the vault the companion answers");
+    }
+
+    /// Moves the address people reach this companion at to one where nothing listens, as behind
+    /// a router that hides its public address from inside the network.
+    fn hide_public_address(&mut self) {
+        let hidden = vec!["127.0.0.1:1".to_string()];
+        self.target.endpoints.clone_from(&hidden);
+        self.full_copy
+            .as_mut()
+            .and_then(|server| server.companion.as_mut())
+            .expect("a relay beside a full copy")
+            .endpoints = hidden;
+    }
+
     /// Stops listening, so every new connection is refused.
     async fn stop(&mut self) {
         self.task.abort();
@@ -2013,7 +2074,34 @@ async fn start_relay() -> TestRelay {
             endpoints: vec![address.to_string()],
             certificate_fingerprint: identity.fingerprint_bytes(),
         },
+        full_copy: None,
+        guests: None,
     }
+}
+
+/// The address of the full copy in [`start_companion`], where nothing listens.
+const FULL_COPY_ENDPOINT: &str = "127.0.0.1:9";
+const FULL_COPY_FINGERPRINT: [u8; 32] = [0xfc; 32];
+
+/// A relay that runs beside a full copy of the vault.
+async fn start_companion() -> TestRelay {
+    let mut relay = start_relay().await;
+    relay.guests = Some(Box::new(start_relay().await));
+    let port = relay.target.endpoints[0]
+        .parse::<std::net::SocketAddr>()
+        .expect("relay address")
+        .port();
+    relay.full_copy = Some(Server {
+        mode: ServerMode::Anchor,
+        endpoints: vec![FULL_COPY_ENDPOINT.to_string()],
+        certificate_fingerprint: FULL_COPY_FINGERPRINT,
+        companion: Some(Companion {
+            endpoints: relay.target.endpoints.clone(),
+            certificate_fingerprint: relay.target.certificate_fingerprint,
+            port,
+        }),
+    });
+    relay
 }
 
 async fn relay_server_at(

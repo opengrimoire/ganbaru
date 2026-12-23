@@ -249,6 +249,15 @@ fn sync_messages() -> Vec<ControlMessage> {
         ControlMessage::SyncRecordFound {
             records: vec!["AAEC".to_string()],
         },
+        ControlMessage::AnchorCompanionStart {
+            protocol_version: PROTOCOL_VERSION,
+        },
+        ControlMessage::AnchorCompanion {
+            outcome: anchor::CompanionOutcome::Serves {
+                port: 43_824,
+                certificate_fingerprint: hash(),
+            },
+        },
     ]
 }
 

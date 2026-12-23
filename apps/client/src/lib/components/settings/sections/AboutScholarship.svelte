@@ -42,27 +42,30 @@
       <AboutLink url={SCHOLARSHIP_DONOR_WALL_URL} label={t("settings.about.scholarship.donorWall")} />{t("settings.about.scholarship.donorWallThanks")}
     </p>
   </div>
-  <div class="flex">
-    <SearchField
-      inline
-      focusOnMount={false}
-      bind:value={query}
-      label={t("settings.about.scholarship.searchDonors")}
-      clearLabel={t("settings.about.scholarship.clearSearch")}
-    />
-  </div>
-  <div class="flex flex-col gap-4" data-selectable-content>
-    {#each donorGroups as group (group.letter)}
-      <section class="flex flex-col gap-1">
-        <h4 class="font-semibold text-muted-foreground">{group.letter}</h4>
-        <ul class="gap-x-6 @md:columns-2" lang="es">
-          {#each group.donors as donor (donor)}
-            <li class="break-inside-avoid py-0.5 leading-5 wrap-anywhere">{donor}</li>
-          {/each}
-        </ul>
-      </section>
-    {:else}
-      <p class="text-muted-foreground">{t("settings.about.scholarship.noDonorsFound")}</p>
-    {/each}
+  <!-- As tall as the scroll area, so a search with few results does not move the page. -->
+  <div class="flex min-h-[100cqh] flex-col gap-4">
+    <div class="flex">
+      <SearchField
+        inline
+        focusOnMount={false}
+        bind:value={query}
+        label={t("settings.about.scholarship.searchDonors")}
+        clearLabel={t("settings.about.scholarship.clearSearch")}
+      />
+    </div>
+    <div class="flex flex-col gap-4" data-selectable-content>
+      {#each donorGroups as group (group.letter)}
+        <section class="flex flex-col gap-1">
+          <h4 class="font-semibold text-muted-foreground">{group.letter}</h4>
+          <ul class="gap-x-6 @md:columns-2" lang="es">
+            {#each group.donors as donor (donor)}
+              <li class="break-inside-avoid py-0.5 leading-5 wrap-anywhere">{donor}</li>
+            {/each}
+          </ul>
+        </section>
+      {:else}
+        <p class="text-muted-foreground">{t("settings.about.scholarship.noDonorsFound")}</p>
+      {/each}
+    </div>
   </div>
 </div>

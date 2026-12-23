@@ -347,7 +347,7 @@ export const general = {
       storyUniversity: "is the scholarship that covered 100% of my tuition at Tecnológico de Monterrey, Mexico's top university",
       ranking: "QS Latam",
       program: "Every year, the program selects outstanding students who want to improve their communities and could not afford to study there otherwise, with more than 2,500 supported since 2014.",
-      support: "The program gave me far more than tuition. It included financial support for food and books, and when I had to move from Campus Laguna to Campus Monterrey, it provided housing shared with incredible people, along with a paid part-time job as a data analyst. The education was just as remarkable: throughout every term, companies brought us their real problems and challenged us to solve them, and that experience led me to an internship at Grupo Financiero Banorte.",
+      support: "The program gave me far more than tuition. It included financial support for food and books, and when I had to move from Campus Laguna to Campus Monterrey, it provided housing shared with incredible people, along with a paid part-time job as a data analyst. The education was just as remarkable: throughout every term, companies (MSCI, FEMSA, 7-Eleven, L'Oréal, etc.) brought us their real data analytics problems and challenged us to solve them. I also spent a semester as a full-time intern at Grupo Financiero Banorte.",
       thanks: "All of this was possible thanks to people and organizations that believe in students like me. My open source research and projects are my way of thanking them and giving back, as the program inspires us to do.",
       donateLead: "If you want to help more students get the same opportunity, you can",
       donate: "donate to the program",

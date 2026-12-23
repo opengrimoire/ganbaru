@@ -147,6 +147,30 @@ pub async fn try_companion(
     })
 }
 
+/// Why the anchor `server` does not run the companion its log names, `None` when it runs or the
+/// server could not be asked.
+pub async fn refusal(
+    manager: &PairingManager,
+    server: &Server,
+    loopback: LoopbackPolicy,
+) -> Option<CompanionReason> {
+    let identity = match crate::serve::load_tls_identity(manager).await {
+        Ok((_, identity)) => identity,
+        Err(error) => {
+            eprintln!("sync companion: load the device certificate: {error}");
+            return None;
+        }
+    };
+    match start_trial(server, identity, loopback).await {
+        Ok(_) => None,
+        Err(CompanionSetupError::Refused(reason)) => Some(reason),
+        Err(error) => {
+            eprintln!("sync companion: ask why it does not run: {error:?}");
+            None
+        }
+    }
+}
+
 async fn start_trial(
     server: &Server,
     identity: TlsIdentity,

@@ -25,8 +25,9 @@
   const setup = $derived(server.setup);
   const busy = $derived(mailboxSetupBusy(setup));
   /** The form stays while a create runs and while the read after it does, so the dialog changes once. */
-  const settling = $derived(setup.phase === "creating" || (setup.phase === "loading" && setup.afterCreate));
-  const vaultRelay = $derived("vaultRelay" in setup ? setup.vaultRelay : null);
+  const settling = $derived(setup.phase === "creating" || (setup.phase === "loading" && setup.afterCreate !== null));
+  const vaultServer = $derived("vaultServer" in setup ? setup.vaultServer : null);
+  const vaultRelay = $derived(vaultServer?.state === "ready" ? vaultServer.address : null);
   const failure = $derived(setup.phase === "createFailed" ? setup : null);
   const formShown = $derived(settling || setup.phase === "none" || setup.phase === "createFailed");
   const canSubmit = $derived(!busy && code.trim().length > 0);
@@ -65,7 +66,7 @@
   {#if setup.phase === "exists"}
     <div class="flex min-w-0 flex-col gap-1" role="status">
       <p class="min-w-0 wrap-break-word text-foreground">{t("contacts.server.ready", setup.relayAddress)}</p>
-      {#if setup.created}<p class="text-muted-foreground">{t("contacts.server.shareAgain")}</p>{/if}
+      {#if setup.created !== null}<p class="text-muted-foreground">{t("contacts.server.shareAgain")}</p>{/if}
     </div>
   {:else if setup.phase === "loadFailed"}
     <Notice message={t("contacts.server.loadFailed")} onRetry={server.read} retryLabel={t("contacts.server.checkAgain")} copy={false} />

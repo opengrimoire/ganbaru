@@ -255,6 +255,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "crate::sync::commands::sync_late_change_discard",
         "crate::sync::server::sync_add_server",
         "crate::sync::server::sync_remove_server",
+        "crate::sync::companion::",
         "crate::sync::commands::sync_remove_device",
         "distractions::state_files::",
         "distractions::usage::",

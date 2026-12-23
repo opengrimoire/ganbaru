@@ -11,6 +11,7 @@ const relay: SyncServerView = {
   certificateFingerprint: "ab12cd34ef",
   canManage: true,
   probe: { protocolVersion: 1, compatible: true, problem: null },
+  companion: null,
 };
 
 describe("server lines", () => {

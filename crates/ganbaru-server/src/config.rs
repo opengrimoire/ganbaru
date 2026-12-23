@@ -37,7 +37,7 @@ Every command takes --data-dir <path>, or reads it from GANBARU_SERVER_DATA_DIR.
 Use one data directory per server and one mode per data directory.
 
 Anchor: an always-on copy of one vault. It can read the vault, so run it on hardware you own.
-  ganbaru-server anchor [--listen <address:port>]
+  ganbaru-server anchor [--listen <address:port>] [--companion-listen <address:port>]
   ganbaru-server anchor setup --endpoint <host:port> [--endpoint <host:port> ...]
   ganbaru-server anchor backup --out <file>
 
@@ -53,7 +53,9 @@ Relay: holds encrypted changes for devices that are not online together. It cann
   ganbaru-server version
   ganbaru-server help
 
-anchor               runs the anchor on 0.0.0.0:43823 unless --listen is given.
+anchor               runs the anchor on 0.0.0.0:43823 unless --listen is given. While the vault reaches other
+                     people through it, it also runs an encrypted relay for them on 0.0.0.0:43824, or on
+                     the address given as --companion-listen.
 anchor setup         prints a setup code, valid for 10 minutes and one vault, to paste in a desktop:
                      one that adds this server, or a new one that joins through it.
 anchor backup        writes an encrypted backup that opens with the recovery kit. Stop the anchor first.
@@ -122,6 +124,8 @@ pub struct AnchorConfig {
     pub data_dir: PathBuf,
     /// Address the anchor listens on.
     pub listen: SocketAddr,
+    /// Address the relay beside it listens on, bound only while that relay runs.
+    pub companion_listen: SocketAddr,
 }
 
 /// Settings of the `anchor setup` command.
@@ -167,9 +171,16 @@ pub enum Command {
     Help,
 }
 
+/// Default port of the relay an anchor runs beside itself.
+pub const COMPANION_PORT: u16 = RELAY_PORT + 1;
+
 /// The default listen address: every IPv4 interface on [`RELAY_PORT`].
 pub fn default_listen() -> SocketAddr {
-    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), RELAY_PORT)
+    every_interface(RELAY_PORT)
+}
+
+fn every_interface(port: u16) -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
 }
 
 /// Options of one command, with the data directory a missing `--data-dir` falls back to.
@@ -269,20 +280,25 @@ fn parse_count(name: &str, value: &str) -> Result<u64, String> {
         .map_err(|_| format!("{name} must be a whole number"))
 }
 
-fn parse_listen(flags: &Flags) -> Result<SocketAddr, String> {
-    match single(flags, "--listen")? {
+fn parse_listen(flags: &Flags, name: &str, default: SocketAddr) -> Result<SocketAddr, String> {
+    match single(flags, name)? {
         Some(value) => value
             .parse::<SocketAddr>()
-            .map_err(|_| "--listen must be an address and port, such as 0.0.0.0:43823".to_string()),
-        None => Ok(default_listen()),
+            .map_err(|_| format!("{name} must be an address and port, such as {default}")),
+        None => Ok(default),
     }
 }
 
 fn parse_anchor(flags: Flags) -> Result<AnchorConfig, String> {
-    reject_unknown(&flags, &["--data-dir", "--listen"])?;
+    reject_unknown(&flags, &["--data-dir", "--listen", "--companion-listen"])?;
     Ok(AnchorConfig {
         data_dir: data_dir(&flags)?,
-        listen: parse_listen(&flags)?,
+        listen: parse_listen(&flags, "--listen", default_listen())?,
+        companion_listen: parse_listen(
+            &flags,
+            "--companion-listen",
+            every_interface(COMPANION_PORT),
+        )?,
     })
 }
 
@@ -311,7 +327,7 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
             "--catch-up-days",
         ],
     )?;
-    let listen = parse_listen(&flags)?;
+    let listen = parse_listen(&flags, "--listen", default_listen())?;
     let quota_bytes = match single(&flags, "--quota-mib")? {
         Some(value) => parse_count("--quota-mib", &value)?
             .checked_mul(MIB)
@@ -586,6 +602,17 @@ mod tests {
             panic!("expected anchor");
         };
         assert_eq!(config.listen, default_listen());
+        assert_eq!(config.companion_listen, "0.0.0.0:43824".parse().unwrap());
+        assert!(USAGE.contains(&config.companion_listen.to_string()));
+        let Command::Anchor(config) =
+            parse_text("anchor --data-dir d --companion-listen 127.0.0.1:9001").unwrap()
+        else {
+            panic!("expected anchor");
+        };
+        assert_eq!(config.listen, default_listen());
+        assert_eq!(config.companion_listen, "127.0.0.1:9001".parse().unwrap());
+        assert!(parse_text("anchor --data-dir d --companion-listen 9001").is_err());
+        assert!(parse_text("relay --data-dir d --companion-listen 127.0.0.1:9001").is_err());
         assert!(matches!(
             parse_text("anchor setup --data-dir d --endpoint a.example:1").unwrap(),
             Command::AnchorSetup(_)

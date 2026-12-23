@@ -133,6 +133,11 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         Ok(())
     }
 
+    /// Tells the host that the authorization log of the personal space may read differently: at
+    /// the first pass over a vault, and after each one that found something new in its store. It
+    /// must return at once.
+    fn authorization_moved(&self) {}
+
     /// Keeps this device's member sync listener running for a pass and returns the endpoints
     /// it is reachable at, which the pass reports to the hubs it dials. A host that serves no
     /// listener reports none.

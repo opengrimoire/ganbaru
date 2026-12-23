@@ -5,9 +5,9 @@
 use super::space::MAX_FOLDER_ENTRIES;
 use super::*;
 use crate::companion::control::{FromCompanion, Message};
-use crate::tests::TempDir;
+use crate::tests::{TempDir, free_address};
 use ganbaru_sync_contracts::{AdminPublicKey, SpaceId};
-use std::net::{Ipv4Addr, TcpStream};
+use std::net::TcpStream;
 use std::path::Path;
 
 const FINGERPRINT: Fingerprint = [7; 32];
@@ -36,8 +36,8 @@ fn starts_and(then: &str) -> String {
     )
 }
 
-/// Waits until the server closes the control socket, whatever it says.
-const IDLE: &str = "exec cat <&1 > /dev/null";
+/// Holds the port and waits until the server closes the control socket, whatever it says.
+const IDLE: &str = "exec cat 3<&0 <&1 > /dev/null";
 
 struct Bench {
     dir: TempDir,
@@ -46,10 +46,9 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        let free = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         Self {
             dir: TempDir::new(),
-            listen: free.local_addr().unwrap(),
+            listen: free_address(),
         }
     }
 
@@ -118,7 +117,7 @@ async fn nothing_runs_until_somebody_asks_and_nothing_is_left_after() {
     assert_eq!(supervisor.try_out().await, Ok(FINGERPRINT));
     let starts = bench.wait_for_starts(1).await;
     assert_eq!(starts.len(), 1);
-    assert!(TcpStream::connect(bench.listen).is_ok());
+    TcpStream::connect(bench.listen).unwrap();
 
     // Naming it keeps the process, and no longer naming it ends it and closes the port.
     supervisor.follow(followed(&[1], Some(FINGERPRINT))).await;

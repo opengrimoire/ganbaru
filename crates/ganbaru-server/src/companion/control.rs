@@ -7,6 +7,7 @@
 
 use ganbaru_sync_contracts::{AdminPublicKey, SpaceId};
 use ganbaru_sync_network::protocol::relay::MAX_RELAY_ADMIN_KEYS;
+use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -74,6 +75,14 @@ impl VaultClaimant {
     pub fn new(space: SpaceId, admins: Vec<AdminPublicKey>) -> Option<Self> {
         let repeats = (1..admins.len()).any(|index| admins[..index].contains(&admins[index]));
         (admins.len() <= MAX_RELAY_ADMIN_KEYS && !repeats).then_some(Self { space, admins })
+    }
+
+    /// The vault `space` with the keys in `admins`, up to the number a companion accepts.
+    pub fn within_limit(space: SpaceId, admins: BTreeSet<AdminPublicKey>) -> Self {
+        Self {
+            space,
+            admins: admins.into_iter().take(MAX_RELAY_ADMIN_KEYS).collect(),
+        }
     }
 
     pub fn space(&self) -> SpaceId {

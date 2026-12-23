@@ -23,7 +23,11 @@ fn median(mut runs: Vec<Duration>) -> Duration {
 }
 
 /// Exchanges the founder's personal space with the server through `transport`, as `device_id`.
-async fn exchange(founder: &Founder, transport: &ServerTransport, device_id: &str) -> usize {
+pub(super) async fn exchange(
+    founder: &Founder,
+    transport: &ServerTransport,
+    device_id: &str,
+) -> usize {
     let engine = Engine::vault();
     let result = ClientSession {
         transport,

@@ -2974,7 +2974,10 @@ impl ServiceState {
         if !self.applied.due(&stored, records, pending) {
             return Ok(());
         }
-        let applied = session.apply_ready(&mut self.writer).await?;
+        let applied = session.apply_ready(&mut self.writer).await;
+        // The log reads the records as soon as they are stored, whether or not this apply worked.
+        session.host.authorization_moved();
+        let applied = applied?;
         session.report(applied.tables, &applied.notices).await;
         self.applied = ApplyMark {
             stored: Some(stored),

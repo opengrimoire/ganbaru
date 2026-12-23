@@ -38,6 +38,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
 #[cfg(target_os = "linux")]
+mod companion;
+#[cfg(target_os = "linux")]
 mod footprint;
 
 const VAULT_ID: &str = "vault-anchor-test";
@@ -366,7 +368,13 @@ where
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = listener.local_addr().unwrap().to_string();
     let (_stop, shutdown) = oneshot::channel();
-    let server = super::serve_with(listener, data_dir, shutdown, limits, policy);
+    let options = super::ServeOptions {
+        limits,
+        policy,
+        #[cfg(target_os = "linux")]
+        companion: companion::never(),
+    };
+    let server = super::serve_with(listener, data_dir, shutdown, options);
     let scenario = scenario(endpoint);
     tokio::pin!(server);
     tokio::pin!(scenario);

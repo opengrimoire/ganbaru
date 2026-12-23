@@ -353,7 +353,7 @@ export const general = {
       ranking: "QS Latam",
       program: "Está dirigida a estudiantes con talento académico sobresaliente y liderazgo social que de otra forma no podrían estudiar ahí, y les da mentorías y una comunidad durante toda la carrera. Más de 2500 estudiantes se han sumado desde 2014.",
       support: "El programa me dio mucho más que la colegiatura. Me apoyó con alimentación y libros, y cuando me mudé de Campus Laguna a Campus Monterrey, me dio un hogar que compartí con personas increíbles. La formación estuvo a la misma altura: en cada parcial, distintas empresas nos presentaban sus problemas reales y nos desafiaban a resolverlos, y esa experiencia me llevó a una estancia profesional en Grupo Financiero Banorte.",
-      thanks: "Todo esto fue posible porque hay personas y organizaciones que deciden donar. Gracias a todas ellas.",
+      thanks: "Todo esto fue posible porque hubo personas y organizaciones que decidieron creer en estudiantes como yo, y les tendré siempre una profunda gratitud. No quiero que se quede en palabras, así que mi investigación y mis proyectos de código abierto, incluido Ganbaru, son mi forma de devolver lo que recibí.",
       donateLead: "Si quieres ayudar a que más estudiantes tengan la misma oportunidad, puedes",
       donate: "donar al programa",
       donorWallLead: "Los nombres de abajo vienen de nuestro",

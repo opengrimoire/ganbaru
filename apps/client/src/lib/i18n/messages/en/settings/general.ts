@@ -348,7 +348,7 @@ export const general = {
       ranking: "QS Latam",
       program: "It is for students with outstanding academic talent and social leadership who could not afford to study there otherwise, and it supports them with mentoring and a community throughout their degree. More than 2,500 students have joined since 2014.",
       support: "The program gave me far more than tuition. It helped me with food and books, and when I moved from Campus Laguna to Campus Monterrey, it gave me a home that I shared with incredible people. The education was just as remarkable: throughout every term, companies brought us their real problems and challenged us to solve them, and that experience led me to an internship at Grupo Financiero Banorte.",
-      thanks: "All of this was possible because people and organizations choose to donate. Thank you to all of them.",
+      thanks: "All of this was possible because people and organizations chose to believe in students like me, and I will always be grateful to them. I don't want my thanks to stay in words, so my open source research and projects, Ganbaru included, are my way of giving back what I received.",
       donateLead: "If you want to help more students get the same opportunity, you can",
       donate: "donate to the program",
       donorWallLead: "The names below come from our",

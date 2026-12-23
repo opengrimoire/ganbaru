@@ -26,14 +26,12 @@
 <div class="@container flex min-w-0 flex-col gap-4 px-1 text-[0.866667rem] leading-6 text-foreground">
   <div class="flex flex-col gap-3">
     <p>
-      {t("settings.about.scholarship.storyLead")}
       <AboutLink url={SCHOLARSHIP_URL} label={SCHOLARSHIP_NAME} />
       {t("settings.about.scholarship.storyUniversity")}
       (<AboutLink url={UNIVERSITY_RANKING_URL} label={t("settings.about.scholarship.ranking")} />).
+      {t("settings.about.scholarship.program")}
     </p>
-    <p>{t("settings.about.scholarship.program")}</p>
     <p>{t("settings.about.scholarship.support")}</p>
-    <p>{t("settings.about.scholarship.education")}</p>
     <p>
       {t("settings.about.scholarship.thanks")}
       {t("settings.about.scholarship.donateLead")}

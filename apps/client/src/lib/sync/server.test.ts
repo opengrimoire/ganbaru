@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SYNC_SERVER_ERROR_CODES, SyncServerError, type SyncServerView } from "$lib/api/sync";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
-import { groupSyncFingerprint, syncServerErrorLabel, syncServerLines } from "./server";
+import { deliveredShareNames, groupSyncFingerprint, syncServerErrorLabel, syncServerLines } from "./server";
 
 const t: Translate = ((key, ...args) => translateFromPartialCatalog({}, key, ...args)) as Translate;
 
@@ -67,6 +67,34 @@ describe("server lines", () => {
     expect(syncServerLines(t, { ...relay, mode: "anchor", endpoints: [], probe: null })).toEqual([
       "Certificate: ab12 cd34 ef",
     ]);
+  });
+});
+
+describe("delivery to other people", () => {
+  const working = { protocolVersion: 1, compatible: true, problem: null };
+  const silent = { protocolVersion: null, compatible: false, problem: "unreachable" as const };
+  const fullCopy = (companion: SyncServerView["companion"]): SyncServerView => ({ ...relay, mode: "anchor", endpoints: [], probe: null, companion });
+
+  it("names where it delivers", () => {
+    const lines = syncServerLines(t, fullCopy({ endpoints: ["home.example.com:43824"], probe: working, reason: null }));
+    expect(lines.slice(1)).toEqual(["Delivers to other people at home.example.com:43824"]);
+  });
+
+  it("gives the server's reason before what the probe saw, and the closed address without one", () => {
+    const stopped = (reason: "portTaken" | null) =>
+      syncServerLines(t, fullCopy({ endpoints: ["home.example.com:43824"], probe: silent, reason })).slice(1);
+    expect(stopped("portTaken")).toEqual([
+      "Not delivering to other people at home.example.com:43824",
+      "Another program on your server uses port 43824",
+    ]);
+    expect(stopped(null)[1]).toContain("Nothing answers at that address");
+  });
+
+  it("names the shared items, counts the rest of a long list, and returns nothing for none", () => {
+    const page = (title: string | null) => ({ kind: "notes_page" as const, rootKey: "p", title });
+    expect(deliveredShareNames(t, "en", [])).toBeNull();
+    expect(deliveredShareNames(t, "en", [page("Garden"), page(null)])).toBe("Garden and Shared page");
+    expect(deliveredShareNames(t, "en", ["A", "B", "C", "D", "E", "F", "G"].map(page))).toBe("A, B, C, D, E, and 2 more");
   });
 });
 

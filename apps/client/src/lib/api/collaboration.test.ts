@@ -781,6 +781,19 @@ describe("shared scopes", () => {
     expect(roots[1].contextTitle).toBe("Garden");
   });
 
+  it("lists the roots the vault's server delivers, and refuses an unknown kind", async () => {
+    const rows = [
+      { kind: "project", rootKey: "p1", title: "Garden" },
+      { kind: "chat_conversation", rootKey: "s1", title: null },
+    ];
+    invokeMock.mockResolvedValue(rows);
+    const { listDeliveredScopes } = await import("./collaboration");
+    await expect(listDeliveredScopes()).resolves.toEqual(rows);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_delivered_scopes", undefined);
+    invokeMock.mockResolvedValue([{ ...rows[0], kind: "calendar" }]);
+    await expect(listDeliveredScopes()).rejects.toThrow();
+  });
+
   it("reads a pending root without standing", async () => {
     const { parseSharedScopes } = await import("./collaboration");
     const [root] = parseSharedScopes([{ ...owned, sharing: "pending", isOwner: false, ownStatus: null, ownCapabilities: [], otherPeople: 0 }]);

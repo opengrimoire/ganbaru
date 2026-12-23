@@ -347,9 +347,9 @@ export const general = {
     acknowledgmentsHeading: "Agradecimientos",
     seeAttribution: "Ver atribución",
     scholarship: {
-      description: "La beca del 100 % que me permitió estudiar en el Tecnológico de Monterrey",
+      description: "La beca del 100% que me permitió estudiar en el Tecnológico de Monterrey",
       seeDonors: "Ver donantes",
-      storyUniversity: "es la beca que cubrió el 100 % de mi colegiatura en el Tecnológico de Monterrey, la mejor universidad de México",
+      storyUniversity: "es la beca que cubrió el 100% de mi colegiatura en el Tecnológico de Monterrey, la mejor universidad de México",
       ranking: "QS Latam",
       program: "Cada año, el programa selecciona a estudiantes sobresalientes que quieren mejorar sus comunidades y que de otra forma no podrían estudiar ahí, con más de 2500 apoyados desde 2014.",
       support: "El programa me dio mucho más que la colegiatura. Incluyó apoyo económico para alimentación y libros, y cuando tuve que mudarme de Campus Laguna a Campus Monterrey, me proporcionó alojamiento compartido con personas increíbles, además de un empleo remunerado de medio tiempo como analista de datos. La formación estuvo a la misma altura: en cada parcial, distintas empresas nos presentaban sus problemas reales y nos desafiaban a resolverlos, y esa experiencia me llevó a una estancia profesional en Grupo Financiero Banorte.",

@@ -742,6 +742,7 @@ fn relay_server(relay: &TestRelay) -> Server {
         mode: ServerMode::Relay,
         endpoints: relay.target.endpoints.clone(),
         certificate_fingerprint: relay.target.certificate_fingerprint,
+        companion: None,
     }
 }
 

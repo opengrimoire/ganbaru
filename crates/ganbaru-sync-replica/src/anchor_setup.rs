@@ -218,6 +218,7 @@ pub async fn open_setup(
             mode: ServerMode::Anchor,
             endpoints: target.endpoints,
             certificate_fingerprint: target.certificate_fingerprint,
+            companion: None,
         },
     };
     Ok(SetupConnection {

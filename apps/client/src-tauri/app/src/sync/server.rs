@@ -477,6 +477,7 @@ async fn add_relay<R: Runtime>(
         mode: ServerMode::Relay,
         endpoints: code.endpoints,
         certificate_fingerprint: code.certificate_fingerprint,
+        companion: None,
     };
     if let Err(error) = run_authority(runtime, AuthorityAction::SetServer(Some(server))).await {
         if let Err(cleanup) =

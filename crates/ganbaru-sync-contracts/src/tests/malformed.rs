@@ -448,6 +448,30 @@ fn oversized_entry_counts_are_refused_before_any_element_is_read() {
 }
 
 #[test]
+fn a_malformed_companion_is_refused() {
+    let companion_entry = |entry: &Entry| {
+        matches!(entry, Entry::ServerConfig(config)
+            if config.server.as_ref().is_some_and(|server| server.companion.is_some()))
+    };
+    let (entry, _) = record_parts(&record_where(companion_entry));
+    // The presence byte precedes the companion's one endpoint and its fingerprint.
+    let presence = entry.len() - 32 - (2 + "share.example.org:43824".len()) - 1;
+    assert_eq!(entry[presence], 1);
+    let mut unknown = entry.clone();
+    unknown[presence] = 2;
+    assert!(decode_with_entry(companion_entry, &unknown).is_err());
+    let mut crowded = entry[..=presence].to_vec();
+    crowded.push(u8::MAX);
+    assert_eq!(
+        bounds(decode_with_entry(companion_entry, &crowded)),
+        "server endpoints"
+    );
+    let mut relay = entry.clone();
+    relay[0] = 0;
+    assert!(decode_with_entry(companion_entry, &relay).is_err());
+}
+
+#[test]
 fn oversized_sequencing_counts_are_refused_before_any_cutoff_is_read() {
     let count = u16::MAX.to_be_bytes();
     assert_eq!(

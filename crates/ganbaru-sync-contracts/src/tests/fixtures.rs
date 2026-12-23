@@ -6,14 +6,14 @@ use crate::{
 };
 use crate::{
     AdminKeyPair, AdminPublicKey, AuthorizationRecord, Cause, ChainLink, Change, ChangeAction,
-    Charter, Content, DeviceKey, DeviceKeyPair, DeviceKind, DeviceRole, EncryptionKeyPair,
-    EncryptionPublicKey, Enroll, Entry, Envelope, Field, GroupId, GroupValue, Handover, Header,
-    Hlc, KeyEnvelope, KeyEpoch, LateResolution, LateRow, Operation, OperationKind, Proposal,
-    RecoveryKey, RecoverySeed, RelayAccessKeyPair, Remove, ResolveLate, RowKey, ScopeKind,
-    ScopeRoot, Sequencing, Server, ServerConfig, ServerMode, SetRole, SignedCertificate,
-    SignedCharter, SignedProposal, SpaceId, SpaceKind, TableId, Value, WriterCertificate, WriterId,
-    WriterKeyPair, WriterPublicKey, sign_certificate, sign_charter, sign_device_proposal,
-    sign_proposal,
+    Charter, Companion, Content, DeviceKey, DeviceKeyPair, DeviceKind, DeviceRole,
+    EncryptionKeyPair, EncryptionPublicKey, Enroll, Entry, Envelope, Field, GroupId, GroupValue,
+    Handover, Header, Hlc, KeyEnvelope, KeyEpoch, LateResolution, LateRow, Operation,
+    OperationKind, Proposal, RecoveryKey, RecoverySeed, RelayAccessKeyPair, Remove, ResolveLate,
+    RowKey, ScopeKind, ScopeRoot, Sequencing, Server, ServerConfig, ServerMode, SetRole,
+    SignedCertificate, SignedCharter, SignedProposal, SpaceId, SpaceKind, TableId, Value,
+    WriterCertificate, WriterId, WriterKeyPair, WriterPublicKey, sign_certificate, sign_charter,
+    sign_device_proposal, sign_proposal,
 };
 use ganbaru_contacts::PersonKeyPair;
 use zeroize::Zeroizing;
@@ -393,7 +393,15 @@ pub fn golden_key_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                         "[2001:db8::1]:7443".to_string(),
                     ],
                     certificate_fingerprint: [0x78; 32],
+                    companion: None,
                 }),
+            }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-server-companion",
+            Entry::ServerConfig(ServerConfig {
+                server: Some(companion_server()),
             }),
             Sequencing::Empty,
         ),
@@ -403,6 +411,19 @@ pub fn golden_key_entries() -> Vec<(&'static str, Entry, Sequencing)> {
             Sequencing::Empty,
         ),
     ]
+}
+
+/// An anchor that runs a companion under another address and certificate.
+pub fn companion_server() -> Server {
+    Server {
+        mode: ServerMode::Anchor,
+        endpoints: vec!["192.0.2.10:43823".to_string()],
+        certificate_fingerprint: [0x79; 32],
+        companion: Some(Companion {
+            endpoints: vec!["share.example.org:43824".to_string()],
+            certificate_fingerprint: [0x7a; 32],
+        }),
+    }
 }
 
 pub fn enroll_entry() -> Entry {

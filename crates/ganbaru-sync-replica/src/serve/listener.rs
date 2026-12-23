@@ -7,8 +7,8 @@
 //! policy and admission, keyed by the address each connection arrived on. A phone's member
 //! listener binds the IPv4 socket alone.
 
-#[cfg(desktop)]
 use ganbaru_sync_network::protocol::send_at_once;
+#[cfg(desktop)]
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};

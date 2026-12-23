@@ -16,6 +16,7 @@ use ganbaru_sync_contracts::{
 use ganbaru_sync_network::protocol::encode_sync_proposal;
 
 mod adopted;
+#[cfg(desktop)]
 mod companion;
 #[cfg(desktop)]
 mod private_channel;
@@ -28,8 +29,14 @@ const FOLDER: &str = "folder-child";
 async fn joined_with_folder(network: &Network, relay: &TestRelay) -> (Inviter, Person, Issued) {
     let inviter = Inviter::new(network, relay).await;
     let mut bob = Person::new(network, relay, BOB, BOB_SEED, BOB_VAULT).await;
+    let issued = join_with_folder(&inviter, &mut bob, relay).await;
+    (inviter, bob, issued)
+}
+
+/// Bob joins Alice's shared project, and a notes folder of the project reaches his device.
+async fn join_with_folder(inviter: &Inviter, bob: &mut Person, relay: &TestRelay) -> Issued {
     let editing = capabilities(&[Capabilities::EDIT_NOTES, Capabilities::COMMENT]);
-    let issued = join(&inviter, &mut bob, relay, editing).await;
+    let issued = join(inviter, bob, relay, editing).await;
     sqlx::query(
         "INSERT INTO notes_folders (id, project_id, name, created_time, last_edited_time)
          VALUES (?1, 'shared', ?1, ?2, ?2)",
@@ -39,11 +46,11 @@ async fn joined_with_folder(network: &Network, relay: &TestRelay) -> (Inviter, P
     .execute(&inviter.alice.device.pool)
     .await
     .expect("insert a notes folder");
-    settle_until(&inviter.alice, &bob, "the folder reaching Bob", || async {
+    settle_until(&inviter.alice, bob, "the folder reaching Bob", || async {
         bob.device.count("notes_folders", FOLDER).await == 1
     })
     .await;
-    (inviter, bob, issued)
+    issued
 }
 
 /// Alice founds a child of her shared project rooted at [`FOLDER`] with `membership` and

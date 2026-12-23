@@ -10,6 +10,8 @@ use super::relay::{bob_asks, joined_over_relay, through_mailboxes};
 use super::*;
 use std::sync::atomic::AtomicUsize;
 
+mod server_process;
+
 /// Passes each desktop runs while nothing changes.
 const IDLE_PASSES: usize = 5;
 
@@ -76,21 +78,32 @@ struct Idle {
     relay_connections: usize,
 }
 
-/// Bob joins the project, both exchange pages, he joins a private channel, both write in it, and
-/// Alice removes him, with neither desktop in reach of the other from the join on. Returns what
-/// the two reach for once everything arrived.
+/// Bob joins the project through `relay`, and the share lives as [`the_project_lives`] says.
 async fn a_share_lives(mut relay: TestRelay) -> Idle {
     let door = Door::before(&mut relay).await;
     let network = Network::default();
     let (mut inviter, mut bob, issued) = joined_over_relay(&network, &relay).await;
+    assert_eq!(relay.target.endpoints, [door.address.to_string()]);
+    the_project_lives(&network, &door, &mut inviter, &mut bob, &issued).await
+}
+
+/// Alice and Bob, who joined the project and share the relay behind `door`, exchange pages, he
+/// joins a private channel, both write in it, and Alice removes him, with neither desktop in
+/// reach of the other. Returns what the two reach for once everything arrived.
+async fn the_project_lives(
+    network: &Network,
+    door: &Door,
+    inviter: &mut Inviter,
+    bob: &mut Person,
+    issued: &Issued,
+) -> Idle {
     network.set_offline(bob.id(), true);
     let apart = network.dials().len();
-    assert_eq!(relay.target.endpoints, [door.address.to_string()]);
 
     add_page(&inviter.alice, "page-alice").await;
-    add_page(&bob, "page-bob").await;
+    add_page(bob, "page-bob").await;
     let alice = &inviter.alice;
-    settle_until(alice, &bob, "the pages crossing", || async {
+    settle_until(alice, bob, "the pages crossing", || async {
         bob.device.count("notes_pages", "page-alice").await == 1
             && alice.device.count("notes_pages", "page-bob").await == 1
     })
@@ -98,26 +111,26 @@ async fn a_share_lives(mut relay: TestRelay) -> Idle {
 
     let rows = PrivateRows::of(alice, Held::Channel);
     create_held(alice, &rows).await;
-    let private = found_private(&inviter, &rows).await;
+    let private = found_private(inviter, &rows).await;
     let writing = capabilities(&[Capabilities::EDIT_NOTES, Capabilities::COMMENT]);
-    admit_bob(alice, &bob, private, writing).await;
-    let asked = bob_asks(alice, &bob, private.0).await;
-    let granted = through_mailboxes(&mut inviter.alice, &mut bob, &asked.request).await;
+    admit_bob(alice, bob, private, writing).await;
+    let asked = bob_asks(alice, bob, private.0).await;
+    let granted = through_mailboxes(&mut inviter.alice, bob, &asked.request).await;
     assert!(granted.is_some(), "a listed person gets into the channel");
     let alice = &inviter.alice;
-    settle_until(alice, &bob, "the channel reaching Bob", || async {
+    settle_until(alice, bob, "the channel reaching Bob", || async {
         bob.device.count("chat_channels", &rows.channel).await == 1
             && bob
                 .device
                 .count("chat_conversation_items", &rows.item)
                 .await
                 == 1
-            && !joining(&bob, private.0).await
+            && !joining(bob, private.0).await
     })
     .await;
     let from_alice = post(alice, &rows.conversation, "alice-writes").await;
-    let from_bob = post(&bob, &rows.conversation, "bob-writes").await;
-    settle_until(alice, &bob, "the messages crossing", || async {
+    let from_bob = post(bob, &rows.conversation, "bob-writes").await;
+    settle_until(alice, bob, "the messages crossing", || async {
         bob.device
             .count("chat_conversation_items", &from_alice)
             .await
@@ -147,7 +160,7 @@ async fn a_share_lives(mut relay: TestRelay) -> Idle {
 
     let charter = issued.invitation.invitation.charter_digest();
     let epoch = alice.view(inviter.space()).await.key_epoch;
-    remove_bob(alice, &bob, (inviter.space(), charter)).await;
+    remove_bob(alice, bob, (inviter.space(), charter)).await;
     for _ in 0..SETTLE_ROUNDS {
         alice.device.pass().await;
         if alice.view(inviter.space()).await.key_epoch > epoch {

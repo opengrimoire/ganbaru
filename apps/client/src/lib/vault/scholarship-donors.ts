@@ -1,3 +1,5 @@
+import { filterByWords } from "$lib/utils/word-search";
+
 /** The official site of the Líderes del Mañana scholarship. */
 export const SCHOLARSHIP_URL = "https://lideresdelmanana.tec.mx/";
 
@@ -500,16 +502,7 @@ export function groupDonorsByLetter(donors: readonly string[]): ScholarshipDonor
   return groups;
 }
 
-function foldName(text: string): string {
-  return text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-}
-
-/** Donors whose name holds every word of `query`, in any order and whatever the case or accents. */
+/** Donors whose name holds every word of `query`. */
 export function filterDonors(donors: readonly string[], query: string): readonly string[] {
-  const words = foldName(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return donors;
-  return donors.filter((donor) => {
-    const name = foldName(donor);
-    return words.every((word) => name.includes(word));
-  });
+  return filterByWords(donors, query, (donor) => donor);
 }

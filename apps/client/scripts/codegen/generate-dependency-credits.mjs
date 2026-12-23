@@ -19,10 +19,14 @@ const OBJC2_AUTHORS = ["Mads Marquart"];
 const TAILWIND_AUTHORS = ["Tailwind Labs, Inc."];
 const WINDOWS_AUTHORS = ["Microsoft Corporation"];
 
-/** Authors of the crates whose manifest names none, from their license files, repositories, or crates.io owners. */
+/**
+ * Authors of the crates whose manifest names none: the copyright holders in their license files, or, without one, the
+ * authors an earlier version of the crate or its sibling crates name. They are not the crates.io publishers, who are often
+ * release maintainers or bots.
+ */
 const crateAuthors = new Map([
   ["axum", ["axum Contributors"]],
-  ["chrono", ["Kang Seonghoon"]],
+  ["chrono", ["Kang Seonghoon and contributors"]],
   ["landlock", ["Mickaël Salaün"]],
   ["objc2-app-kit", OBJC2_AUTHORS],
   ["objc2-core-foundation", OBJC2_AUTHORS],
@@ -51,7 +55,7 @@ const npmAuthors = new Map([
   ["@tauri-apps/api", TAURI_AUTHORS],
   ["@tauri-apps/cli", TAURI_AUTHORS],
   ["@tauri-apps/plugin-opener", TAURI_AUTHORS],
-  ["@types/node", ["Microsoft Corporation"]],
+  ["@types/node", ["DefinitelyTyped contributors"]],
   ["@xterm/xterm", ["The xterm.js authors"]],
   ["jsdom", ["Elijah Insua"]],
   ["svelte", ["Svelte Contributors"]],

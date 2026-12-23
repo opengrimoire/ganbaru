@@ -374,7 +374,10 @@ export const general = {
     rustDependenciesDescription: "Open source Rust crates that Ganbaru uses directly",
     npmDependencies: "npm dependencies",
     npmDependenciesDescription: "Open source npm packages that Ganbaru uses directly",
-    dependencyAuthors: (authors: string) => `Created by ${authors}`,
+    dependencyAuthors: (authors: string) => `By ${authors}`,
+    searchDependencies: "Search packages",
+    clearDependencySearch: "Clear search",
+    noDependenciesFound: "No packages found",
     file: "File",
     creditBy: "by",
     soundUse: {

@@ -15,7 +15,7 @@
   const FREESOUND_URL = "https://freesound.org/";
   const { t } = getLocalization();
 
-  type CreditsKind = Extract<AboutInformationKind, "sounds" | "icons" | "rust" | "npm" | "scholarship">;
+  type CreditsKind = Extract<AboutInformationKind, "rust" | "npm" | "sounds" | "icons" | "scholarship">;
 
   let openCredits = $state<CreditsKind | null>(null);
 </script>
@@ -30,6 +30,12 @@
 <section class="flex flex-col gap-4">
   <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.acknowledgmentsHeading")}</h2>
   <div class="flex flex-col gap-3">
+    <SettingsActionRow label={t("settings.about.rustDependencies")} description={t("settings.about.rustDependenciesDescription")}>
+      {#snippet actions()}{@render creditsButton("rust", t("settings.about.seeAttribution"))}{/snippet}
+    </SettingsActionRow>
+    <SettingsActionRow label={t("settings.about.npmDependencies")} description={t("settings.about.npmDependenciesDescription")}>
+      {#snippet actions()}{@render creditsButton("npm", t("settings.about.seeAttribution"))}{/snippet}
+    </SettingsActionRow>
     <SettingsActionRow label={t("settings.about.soundEffects")}>
       {#snippet description()}
         {t("settings.about.soundEffectsDescriptionPrefix")}
@@ -39,12 +45,6 @@
     </SettingsActionRow>
     <SettingsActionRow label={t("settings.about.icons")} description={t("settings.about.iconsDescription")}>
       {#snippet actions()}{@render creditsButton("icons", t("settings.about.seeAttribution"))}{/snippet}
-    </SettingsActionRow>
-    <SettingsActionRow label={t("settings.about.rustDependencies")} description={t("settings.about.rustDependenciesDescription")}>
-      {#snippet actions()}{@render creditsButton("rust", t("settings.about.seeAttribution"))}{/snippet}
-    </SettingsActionRow>
-    <SettingsActionRow label={t("settings.about.npmDependencies")} description={t("settings.about.npmDependenciesDescription")}>
-      {#snippet actions()}{@render creditsButton("npm", t("settings.about.seeAttribution"))}{/snippet}
     </SettingsActionRow>
     <SettingsActionRow label={SCHOLARSHIP_NAME} description={t("settings.about.scholarship.description")}>
       {#snippet actions()}{@render creditsButton("scholarship", t("settings.about.scholarship.seeDonors"))}{/snippet}

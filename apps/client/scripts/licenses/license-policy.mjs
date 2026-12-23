@@ -76,6 +76,19 @@ export function licenseAlternatives(expression) {
 }
 
 /**
+ * Writes older and informal license fields as the SPDX expression they mean.
+ *
+ * @param {string} license
+ * @returns {string}
+ */
+export function licenseExpression(license) {
+  return license
+    .replace(/^\(([^()]*)\)$/u, "$1")
+    .replaceAll(/\s*\/\s*/gu, " OR ")
+    .replace(/^apache-2\.0$/u, "Apache-2.0");
+}
+
+/**
  * Picks the licenses under which the app uses a package.
  *
  * @param {string} packageName

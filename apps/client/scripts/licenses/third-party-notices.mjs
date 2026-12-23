@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { comparePackageNames } from "../codegen/dependency-manifests.mjs";
-import { chooseLicenses } from "./license-policy.mjs";
+import { chooseLicenses, licenseExpression } from "./license-policy.mjs";
 
 /** Separates the packages of one notice from the notice before it. The app splits the files on these lines too. */
 export const NOTICE_SEPARATOR = "=".repeat(80);
@@ -87,7 +87,7 @@ async function readPackageTexts(entry, licenses, packagesByName) {
 }
 
 /**
- * Writes the notices of a set of packages as plain text, with one copy of each license text.
+ * Writes the notices of a set of packages as plain text: a list of the packages with their licenses, then one copy of each license text.
  *
  * Versions stay out, so an update changes the notices only when a package or a license changes.
  *
@@ -119,8 +119,17 @@ export async function renderNotices({ introduction, packages }) {
       notices.set(key, notice);
     }
   }
+  /** The licenses that each package declares. Two versions of one package can declare different ones. */
+  const declared = new Map();
+  for (const { name, license } of packages) {
+    const licenses = declared.get(name) ?? new Set();
+    declared.set(name, licenses.add(licenseExpression(license)));
+  }
+  const list = [...declared]
+    .sort(([left], [right]) => comparePackageNames(left, right))
+    .map(([name, licenses]) => `${name} (${[...licenses].sort(comparePackageNames).join(", ")})`);
   const blocks = [...notices.values()]
     .map(({ names, layout }) => ({ names: [...names].sort(comparePackageNames), layout }))
     .sort((left, right) => comparePackageNames(left.names[0], right.names[0]) || comparePackageNames(left.layout, right.layout));
-  return `${[introduction, ...blocks.map(({ names, layout }) => `${NOTICE_SEPARATOR}\n${names.join(", ")}\n${TEXT_SEPARATOR}\n${layout}`)].join("\n\n")}\n`;
+  return `${[introduction, list.join("\n"), ...blocks.map(({ names, layout }) => `${NOTICE_SEPARATOR}\n${names.join(", ")}\n${TEXT_SEPARATOR}\n${layout}`)].join("\n\n")}\n`;
 }

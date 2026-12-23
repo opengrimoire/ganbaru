@@ -7,11 +7,12 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { AboutInformationKind } from "$lib/vault/about-information";
+  import { loadShippedSoftware, type ShippedSoftware } from "$lib/vault/third-party-notices";
 
   type DialogState =
     | { phase: "loading" }
     | { phase: "failed" }
-    | { phase: "ready"; Dialog: typeof import("./AboutInformationDialog.svelte").default };
+    | { phase: "ready"; Dialog: typeof import("./AboutInformationDialog.svelte").default; shipped: readonly ShippedSoftware[] };
 
   let { kind, onClose }: { kind: AboutInformationKind; onClose: () => void } = $props();
 
@@ -20,8 +21,11 @@
 
   async function loadDialog(): Promise<void> {
     try {
-      const module = await import("./AboutInformationDialog.svelte");
-      dialog = { phase: "ready", Dialog: module.default };
+      const [module, shipped] = await Promise.all([
+        import("./AboutInformationDialog.svelte"),
+        kind === "rust" || kind === "npm" || kind === "other" ? loadShippedSoftware(kind) : [],
+      ]);
+      dialog = { phase: "ready", Dialog: module.default, shipped };
     } catch (error: unknown) {
       console.error("load the about information dialog failed", error);
       dialog = { phase: "failed" };
@@ -32,7 +36,7 @@
 </script>
 
 {#if dialog.phase === "ready"}
-  <dialog.Dialog {kind} {onClose} />
+  <dialog.Dialog {kind} shipped={dialog.shipped} {onClose} />
 {:else if dialog.phase === "failed"}
   <Notice
     layout="floating"

@@ -15,7 +15,7 @@
   const FREESOUND_URL = "https://freesound.org/";
   const { t } = getLocalization();
 
-  type CreditsKind = Extract<AboutInformationKind, "rust" | "npm" | "sounds" | "icons" | "third-party" | "scholarship">;
+  type CreditsKind = Extract<AboutInformationKind, "rust" | "npm" | "sounds" | "icons" | "other" | "scholarship">;
 
   let openCredits = $state<CreditsKind | null>(null);
 </script>
@@ -36,8 +36,8 @@
     <SettingsActionRow label={t("settings.about.npmDependencies")} description={t("settings.about.npmDependenciesDescription")}>
       {#snippet actions()}{@render creditsButton("npm", t("settings.about.seeAttribution"))}{/snippet}
     </SettingsActionRow>
-    <SettingsActionRow label={t("settings.about.thirdPartyLicenses")} description={t("settings.about.thirdPartyLicensesDescription")}>
-      {#snippet actions()}{@render creditsButton("third-party", t("settings.about.seeLicenses"))}{/snippet}
+    <SettingsActionRow label={t("settings.about.otherSoftware")} description={t("settings.about.otherSoftwareDescription")}>
+      {#snippet actions()}{@render creditsButton("other", t("settings.about.seeLicenses"))}{/snippet}
     </SettingsActionRow>
     <SettingsActionRow label={t("settings.about.soundEffects")}>
       {#snippet description()}

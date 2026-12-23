@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { licenseExpression } from "../licenses/license-policy.mjs";
 import {
   comparePackageNames,
   npmPackageDirectories,
@@ -66,14 +67,6 @@ const npmAuthors = new Map([
 /** Removes the email and web addresses manifests put after an author's name. */
 function authorName(author) {
   return author.replace(/\s*(?:<[^>]*>|\([^)]*\))/gu, "").trim();
-}
-
-/** Writes older and informal license fields as the SPDX expression they mean. */
-function licenseExpression(license) {
-  return license
-    .replace(/^\((.*)\)$/u, "$1")
-    .replaceAll("/", " OR ")
-    .replace(/^apache-2\.0$/u, "Apache-2.0");
 }
 
 function credit(name, authors, license) {

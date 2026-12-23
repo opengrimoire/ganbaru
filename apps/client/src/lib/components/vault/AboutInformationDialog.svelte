@@ -11,17 +11,26 @@
   import { parseLicenseText } from "$lib/utils/license-text";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { SCHOLARSHIP_NAME, type AboutInformationKind } from "$lib/vault/about-information";
-  import AboutThirdPartyNotices from "./AboutThirdPartyNotices.svelte";
+  import type { ShippedSoftware } from "$lib/vault/third-party-notices";
   import licenseText from "../../../../../../LICENSE?raw";
 
   const licenseBlocks = parseLicenseText(licenseText);
   /** The tallest the dialog gets. */
   const DIALOG_HEIGHT = "min(80%, 48rem)";
 
-  let { kind, onClose }: { kind: AboutInformationKind; onClose: () => void } = $props();
+  let {
+    kind,
+    shipped,
+    onClose,
+  }: {
+    kind: AboutInformationKind;
+    /** The shipped software to list, for the kinds that show it. */
+    shipped: readonly ShippedSoftware[];
+    onClose: () => void;
+  } = $props();
   const { t } = getLocalization();
-  /** Whether the content changes while the dialog is open, by a search or by loading late. The dialog then keeps its full height. */
-  const isFullHeight = $derived(kind !== "license" && kind !== "sounds" && kind !== "icons");
+  /** Whether the content has a search. The dialog then keeps its full height, so results do not resize it. */
+  const hasSearch = $derived(kind !== "license" && kind !== "sounds" && kind !== "icons");
   const title = $derived.by(() => {
     switch (kind) {
       case "license": return t("vaultSetup.licenseButton");
@@ -30,7 +39,7 @@
       case "icons": return t("settings.about.icons");
       case "rust": return t("settings.about.rustDependencies");
       case "npm": return t("settings.about.npmDependencies");
-      case "third-party": return t("settings.about.thirdPartyLicenses");
+      case "other": return t("settings.about.otherSoftware");
       case "scholarship": return SCHOLARSHIP_NAME;
     }
   });
@@ -71,13 +80,13 @@
   <div class="surface-backdrop absolute inset-0"></div>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div bind:this={dialog} role="dialog" aria-modal="true" aria-label={title} tabindex="-1" class="surface-dialog relative z-10 flex w-full max-w-2xl flex-col overflow-hidden py-6 pr-2 pl-6 outline-none sm:py-8 sm:pr-3 sm:pl-8" style:max-height={DIALOG_HEIGHT} style:height={isFullHeight ? DIALOG_HEIGHT : undefined} onclick={(event) => event.stopPropagation()} onkeydown={handleKeydown}>
+  <div bind:this={dialog} role="dialog" aria-modal="true" aria-label={title} tabindex="-1" class="surface-dialog relative z-10 flex w-full max-w-2xl flex-col overflow-hidden py-6 pr-2 pl-6 outline-none sm:py-8 sm:pr-3 sm:pl-8" style:max-height={DIALOG_HEIGHT} style:height={hasSearch ? DIALOG_HEIGHT : undefined} onclick={(event) => event.stopPropagation()} onkeydown={handleKeydown}>
     <button type="button" aria-label={t("common.close")} class="absolute top-5 right-5 z-10 flex size-10 items-center justify-center rounded-full bg-card/90 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:top-6" onclick={onClose}>
       <X size={18} strokeWidth={1.8} aria-hidden="true" />
     </button>
     <!-- Focus the reading area so keyboard users can scroll long content. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div bind:this={content} use:scrollEdgeFadeAction role="document" aria-label={title} tabindex="0" class={["min-h-0 overflow-y-auto overscroll-contain pr-4 outline-none sm:pr-5", isFullHeight && "@container-size flex-1"]}>
+    <div bind:this={content} use:scrollEdgeFadeAction role="document" aria-label={title} tabindex="0" class={["min-h-0 overflow-y-auto overscroll-contain pr-4 outline-none sm:pr-5", hasSearch && "@container-size flex-1"]}>
       {#if kind === "license"}
         <div class="flex flex-col gap-3 text-sm leading-6 text-foreground wrap-break-word" lang="en" dir="ltr" data-selectable-content>
           {#each licenseBlocks as block, index (index)}
@@ -117,15 +126,13 @@
             <AboutScholarship />
             <!-- The packages come last here, because their long lists would hide the scholarship. -->
             <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.rustDependencies")}</h3>
-            <AboutDependencies registry="rust" />
+            <AboutDependencies source="rust" />
             <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.npmDependencies")}</h3>
-            <AboutDependencies registry="npm" />
-          {:else if kind === "third-party"}
-            <AboutThirdPartyNotices />
+            <AboutDependencies source="npm" />
           {:else if kind === "scholarship"}
             <AboutScholarship />
-          {:else if kind === "rust" || kind === "npm"}
-            <AboutDependencies registry={kind} />
+          {:else if kind === "rust" || kind === "npm" || kind === "other"}
+            <AboutDependencies source={kind} {shipped} />
           {:else}
             <AboutCredits {kind} />
           {/if}

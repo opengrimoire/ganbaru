@@ -11,7 +11,8 @@ use ganbaru_sync_contracts::ServerMode;
 use ganbaru_sync_network::dial::{LoopbackPolicy, authorize_server_dial_target};
 use ganbaru_sync_network::pairing::{PairingManager, TlsIdentity};
 use ganbaru_sync_network::protocol::{
-    self, ControlMessage, SyncCompatibility, anchor, read_control, relay, write_control,
+    self, ControlMessage, SyncCompatibility, anchor, read_control, relay, send_at_once,
+    write_control,
 };
 use ganbaru_sync_network::tls::PinnedServerVerifier;
 use rustls::pki_types::ServerName;
@@ -157,6 +158,7 @@ async fn handshake(
             )));
         }
     };
+    send_at_once(&socket);
     let name = ServerName::try_from(SERVER_NAME)
         .map_err(|_| AttemptError::Handshake("server TLS name is invalid".to_string()))?;
     let connecting = TlsConnector::from(config.clone()).connect(name, socket);

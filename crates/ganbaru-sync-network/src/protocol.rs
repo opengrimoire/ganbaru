@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::Path;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 pub mod anchor;
 pub mod relay;
@@ -1600,6 +1601,13 @@ impl Frame for ControlMessage {
     fn validate(&self) -> Result<(), String> {
         ControlMessage::validate(self)
     }
+}
+
+/// Makes `socket` send each packet at once. A frame leaves as its length and then its body, and by
+/// default the system holds the second packet until the peer acknowledges the first, which costs
+/// about 40 ms for every request. A socket that refuses the setting is slower and works the same.
+pub fn send_at_once(socket: &TcpStream) {
+    let _ = socket.set_nodelay(true);
 }
 
 /// Writes one frame: a big-endian u32 length, then the JSON encoding of a valid `message` no

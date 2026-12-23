@@ -8,6 +8,7 @@
 //! listener binds the IPv4 socket alone.
 
 #[cfg(desktop)]
+use ganbaru_sync_network::protocol::send_at_once;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -74,13 +75,15 @@ impl CoordinatorListener {
     /// Accepts the next connection from either socket. Both accept futures are cancel safe, so
     /// the one that loses the race drops nothing.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
-        let Some(ipv6) = &self.ipv6 else {
-            return self.ipv4.accept().await;
+        let (socket, source) = match &self.ipv6 {
+            None => self.ipv4.accept().await?,
+            Some(ipv6) => tokio::select! {
+                accepted = self.ipv4.accept() => accepted?,
+                accepted = ipv6.accept() => accepted?,
+            },
         };
-        tokio::select! {
-            accepted = self.ipv4.accept() => accepted,
-            accepted = ipv6.accept() => accepted,
-        }
+        send_at_once(&socket);
+        Ok((socket, source))
     }
 }
 

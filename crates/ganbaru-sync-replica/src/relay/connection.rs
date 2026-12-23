@@ -16,7 +16,7 @@ use ganbaru_sync_network::protocol::relay::{
     RelayAdminAction, RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayRefusalCode,
     RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_bytes,
 };
-use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
+use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame, send_at_once, write_frame};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -464,6 +464,7 @@ async fn connect(
     let socket = TcpStream::connect(address)
         .await
         .map_err(|error| format!("connect to relay address {address}: {error}"))?;
+    send_at_once(&socket);
     let name = ServerName::try_from(RELAY_SERVER_NAME)
         .map_err(|_| "relay server name is invalid".to_string())?;
     let stream = TlsConnector::from(Arc::clone(config))

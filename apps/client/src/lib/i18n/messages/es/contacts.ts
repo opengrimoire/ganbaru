@@ -141,7 +141,7 @@ export const contacts = {
       refused: "Ya se está configurando un servidor de invitaciones en esta computadora",
       relay_unavailable: "No se pudo configurar ese servidor; revisa que esté funcionando y que el código sea nuevo",
       vault_relay_unavailable: "No se pudo usar el servidor de esta bóveda; revisa que esté funcionando",
-      no_vault_relay: "Esta bóveda ya no se sincroniza a través de un servidor, así que usa un código de configuración",
+      no_vault_relay: "Esta bóveda ya no usa un servidor cifrado, así que usa un código de configuración",
       not_permitted: "Solo una computadora que administra esta bóveda puede usar su servidor para invitaciones",
       key_unavailable: "Esta computadora aún no está lista; inténtalo de nuevo en un minuto",
       failed: "No se pudo configurar el servidor de invitaciones",

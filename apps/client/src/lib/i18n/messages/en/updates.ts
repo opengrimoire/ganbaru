@@ -37,7 +37,7 @@ export const updates = {
     updateAll: "Update everything",
     syncHeading: "Sync",
     devicesHeading: "Devices",
-    relay: "Your relay",
+    relay: "Your server",
     newerPeer: (device: string, version: string) => `${device} runs ${version}, which is newer than this device.`,
   },
   deviceUpdate: {

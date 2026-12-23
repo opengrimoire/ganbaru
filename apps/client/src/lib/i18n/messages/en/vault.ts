@@ -267,7 +267,7 @@ export const dataFolderError = {
   enrolledAndroid:
     "This phone syncs with other devices. Remove it from sync first, then restore.",
   anchorRollback:
-    "This computer anchors your other devices and this copy would undo changes they already follow. Hand the anchor over or remove those devices, then restore.",
+    "This is the main device, and this copy would undo changes your other devices already follow. Make another device the main one or remove those devices, then restore.",
   lostDatabase:
     "This folder's data is missing, so it wasn't opened to avoid starting over empty. Choose another folder or import a copy.",
   lostDatabaseMobile:
@@ -306,8 +306,8 @@ export const syncDevices = {
   networkAccessManual:
     "Ganbaru cannot request network access automatically on this Linux system",
   noDevices: "No other devices",
-  anchorServer: "Anchor server",
-  relayServer: "Relay server",
+  anchorServer: "Server with a full copy",
+  relayServer: "Encrypted server",
   syncSettings: "Sync settings",
   desktopDevice: "Desktop",
   androidDevice: "Phone",
@@ -393,7 +393,7 @@ export const syncDevices = {
       kit: "This recovery kit code is mistyped. Check each group.",
       rejected: "The server refused this recovery kit. It may belong to another vault.",
       joinRejected: "The server refused to add this device. Try again with your recovery kit.",
-      waiting: "The server adds this device once the vault's anchor is online. Open Ganbaru on your other devices, then try again with the same code.",
+      waiting: "The server adds this device once the vault's main device is online. Open Ganbaru on your other devices, then try again with the same code.",
       notEnrolled: "The vault on this server has not added this device yet. Try again in a moment.",
       noVault: "This server runs no vault yet. Add it from a desktop that has the vault first.",
       alreadyOpen: "This vault is already open on this device.",

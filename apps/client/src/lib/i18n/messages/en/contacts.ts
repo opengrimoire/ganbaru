@@ -138,7 +138,7 @@ export const contacts = {
       refused: "An invitation server is already being set up on this computer",
       relay_unavailable: "Couldn't set up that server; check that it's running and the code is new",
       vault_relay_unavailable: "Couldn't use this vault's server; check that it's running",
-      no_vault_relay: "This vault no longer syncs through a server, so use a setup code instead",
+      no_vault_relay: "This vault no longer uses an encrypted server, so use a setup code instead",
       not_permitted: "Only a computer that manages this vault can use its server for invitations",
       key_unavailable: "This computer isn't ready yet; try again in a minute",
       failed: "Couldn't set up the invitation server",

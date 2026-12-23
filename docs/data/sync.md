@@ -97,7 +97,7 @@ Content merges without a leader, and any path may deliver signed operations. Onl
 | --- | --- |
 | Coordinator | The desktop that pairs devices, serves their first snapshot copies, and runs the main hub. It founds the space and is its first anchor. It stays coordinator after a handover moves the anchor. |
 | Hub | Any member installation that stores and serves operations. Every member desktop, and a phone while the app is in the foreground, serves its LAN peers over mutual TLS. |
-| Anchor | The one member desktop or always-on server per space that sequences the hash-chained authorization log. It never gates content. |
+| Anchor | The one member desktop or always-on server per space that sequences the hash-chained authorization log. It never gates content. The app calls it the main device. |
 | Relay | A self-hosted store-and-forward service for encrypted records. It holds no keys and reads no content, but it sees [some metadata](security/network-and-privacy.md#relay-encryption). It is never an anchor. |
 | Always-on anchor | A self-hosted server that runs as an enrolled admin with its own keys and the operation log. It is also a hub that every network reaches, and a backup. |
 

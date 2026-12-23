@@ -185,7 +185,7 @@ export const collaboration = {
       not_shared: "This item isn't shared",
       not_permitted: "You don't have permission to do this",
       no_mailbox: "Set up an invitation server first",
-      no_vault_relay: "This vault doesn't sync through a relay",
+      no_vault_relay: "This vault doesn't use an encrypted server",
       has_child_spaces: "Items inside it are shared on their own",
       not_child_space: "Only an item inside a shared item can follow its people",
       child_spaces_closed: "This is already shared with everyone in the parent",

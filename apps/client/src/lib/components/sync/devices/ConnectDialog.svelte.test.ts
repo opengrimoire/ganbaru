@@ -215,7 +215,7 @@ describe("ConnectDialog", () => {
     await submit();
     expect(onServerActivated).not.toHaveBeenCalled();
     expect(field("server-connect-code").value).toBe(CODE);
-    expect(target.querySelector('[role="alert"]')?.textContent).toContain("anchor is online");
+    expect(target.querySelector('[role="alert"]')?.textContent).toContain("main device is online");
   });
 
   it("does not report activation while another copy is running", async () => {

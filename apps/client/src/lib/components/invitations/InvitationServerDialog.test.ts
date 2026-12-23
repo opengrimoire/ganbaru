@@ -348,7 +348,7 @@ describe("InvitationServerDialog", () => {
     await mountSetup();
     vaultButton()?.click();
     await settle();
-    expect(dialog().textContent).toContain("This vault no longer syncs through a server");
+    expect(dialog().textContent).toContain("This vault no longer uses an encrypted server");
     expect(retryButton()?.getAttribute("aria-label")).toBe("Check again");
 
     api.loadVaultRelay.mockResolvedValue(null);

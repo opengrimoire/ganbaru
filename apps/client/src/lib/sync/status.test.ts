@@ -282,7 +282,7 @@ describe("relay delivery counts", () => {
   });
 
   it("shows only the pass time after a settled pass", () => {
-    expect(syncRelayLines(t, "en", status({ state: "idle", relay }), NOW)).toEqual(["Relay checked 2 min ago"]);
+    expect(syncRelayLines(t, "en", status({ state: "idle", relay }), NOW)).toEqual(["Server checked 2 min ago"]);
   });
 
   it("lists each nonzero count with plural wording", () => {
@@ -291,11 +291,11 @@ describe("relay delivery counts", () => {
       relay: { ...relay, sent: 1, received: 3, undelivered: 2, uploadedFiles: 1, downloadedFiles: 2, deferredFiles: 1 },
     }), NOW);
     expect(lines).toEqual([
-      "Relay checked 2 min ago",
-      "1 change sent through the relay",
-      "3 changes received through the relay",
-      "1 file uploaded to the relay",
-      "2 files downloaded from the relay",
+      "Server checked 2 min ago",
+      "1 change sent through the server",
+      "3 changes received through the server",
+      "1 file uploaded to the server",
+      "2 files downloaded from the server",
       "1 large file waits for a network without data limits",
     ]);
   });
@@ -312,9 +312,9 @@ describe("relay delivery counts", () => {
       },
     }), NOW);
     expect(lines.slice(1)).toEqual([
-      "Relay storage: 1.5 MB of 100 MB",
-      "Relay: The relay is busy. Sync tries again later.",
-      "Relay last answered 5 min ago",
+      "Server storage: 1.5 MB of 100 MB",
+      "Server: The server is busy. Sync tries again later.",
+      "Server last answered 5 min ago",
     ]);
     expect(syncRelayLines(t, "en", status({ state: "idle", relay: { ...relay, storedBytes: 9 } }), NOW)).toHaveLength(1);
   });
@@ -323,7 +323,7 @@ describe("relay delivery counts", () => {
     const lines = syncRelayLines(t, "en", status({ state: "error", relay: { ...relay, problem: "unreachable" } }), NOW);
     expect(lines.slice(1)).toEqual([
       t("sync.relay.problem", syncRelayProblemLabel(t, "unreachable")),
-      "The relay has not answered since the app started",
+      "The server has not answered since the app started",
     ]);
   });
 
@@ -357,24 +357,24 @@ describe("relay delivery stages", () => {
 
   it("splits unconfirmed changes into saved here and received by the relay", () => {
     expect(syncDeliveryLines(t, status({ state: "idle", unconfirmed: 5, relay: { ...relay, undelivered: 2 } }))).toEqual([
-      "2 changes are saved on this device and not on the relay yet",
-      "3 changes were received by the relay and wait for the anchor to confirm them",
+      "2 changes are saved on this device and not on the server yet",
+      "3 changes were received by the server and wait for the main device to confirm them",
     ]);
     expect(syncDeliveryLines(t, status({ state: "idle", unconfirmed: 1, relay }))).toEqual([
-      "1 change was received by the relay and waits for the anchor to confirm it",
+      "1 change was received by the server and waits for the main device to confirm it",
     ]);
   });
 
   it("never reports a negative relay count when undelivered changes are not counted as unconfirmed yet", () => {
     expect(syncDeliveryLines(t, status({ state: "idle", unconfirmed: 0, relay: { ...relay, undelivered: 1 } }))).toEqual([
-      "1 change is saved on this device and not on the relay yet",
+      "1 change is saved on this device and not on the server yet",
     ]);
   });
 
   it("never credits the relay after a pass that ended before it reported what it holds", () => {
     const failed = { ...relay, undelivered: null, problem: "unreachable" as const };
     expect(syncDeliveryLines(t, status({ state: "error", unconfirmed: 3, relay: failed }))).toEqual([
-      "3 changes are saved on this device and not on the relay yet",
+      "3 changes are saved on this device and not on the server yet",
     ]);
     expect(syncDeliveryLines(t, status({ state: "error", unconfirmed: 0, pendingLocalChanges: 1, relay: failed }))).toEqual([]);
   });
@@ -418,10 +418,10 @@ describe("sync version problems", () => {
       versions: { thisDevice: ["anchorServer", "heldOperations"], olderDevices: [desk], serverNeedsUpdate: false, relayNeedsUpdate: true },
     });
     expect(syncWarnings(t, view).map(({ title, detail }) => [title, detail])).toEqual([
-      ["Update needed", "Your anchor server runs a newer version"],
+      ["Update needed", "Your server runs a newer version"],
       ["Update needed", "44 changes come from a newer data layout"],
       ["Update needed on Desk", "It runs an older version than this device"],
-      ["Relay update needed", "It runs an older version than this device"],
+      ["Server update needed", "It runs an older version than this device"],
       ["Rejected changes", "1 change was rejected because it was invalid"],
     ]);
     expect(syncWarnings(t, status({}))).toEqual([]);
@@ -435,7 +435,7 @@ describe("sync version problems", () => {
     expect(syncHasVersionProblem(view)).toBe(true);
     expect(syncHeadline(t, view)).toBe("This device needs an update");
     expect(syncVersionLines(t, view).map((line) => line.text)).toEqual([
-      "This device needs an update to sync with your anchor server.",
+      "This device needs an update to sync with your server.",
       "Desk needs an update to sync with this device.",
     ]);
     expect(syncVersionLines(t, view).map((line) => line.server)).toEqual([null, null]);
@@ -461,8 +461,8 @@ describe("sync version problems", () => {
     });
     expect(syncHeadline(t, server)).toBe("Your server needs an update");
     expect(syncVersionLines(t, server)).toEqual([
-      { text: "Your anchor server needs an update to sync with this device.", server: "anchor" },
-      { text: "Your relay needs an update to sync with this device.", server: "relay" },
+      { text: "Your server needs an update to sync with this device.", server: "anchor" },
+      { text: "Your server needs an update to sync with this device.", server: "relay" },
     ]);
   });
 

@@ -275,7 +275,7 @@ export const dataFolderError = {
   enrolledAndroid:
     "Este teléfono se sincroniza con otros dispositivos. Quítalo primero de la sincronización y luego restaura.",
   anchorRollback:
-    "Esta computadora es el ancla de tus otros dispositivos y esta copia desharía cambios que ellos ya siguen. Traspasa el ancla o quita esos dispositivos y luego restaura.",
+    "Este es el dispositivo principal, y esta copia desharía cambios que tus otros dispositivos ya siguen. Haz principal a otro dispositivo o quita esos dispositivos y luego restaura.",
   lostDatabase:
     "Faltan los datos de esta carpeta, así que no se abrió para no empezar de cero. Elige otra carpeta o importa una copia.",
   lostDatabaseMobile:
@@ -314,8 +314,8 @@ export const syncDevices = {
   networkAccessManual:
     "Ganbaru no puede solicitar acceso a la red automáticamente en este sistema Linux",
   noDevices: "No hay otros dispositivos",
-  anchorServer: "Servidor ancla",
-  relayServer: "Servidor relé",
+  anchorServer: "Servidor con copia completa",
+  relayServer: "Servidor cifrado",
   syncSettings: "Ajustes de sincronización",
   desktopDevice: "Computadora",
   androidDevice: "Teléfono",
@@ -401,7 +401,7 @@ export const syncDevices = {
       kit: "Este código del kit de recuperación está mal escrito. Revisa cada grupo.",
       rejected: "El servidor rechazó este kit de recuperación. Puede pertenecer a otra bóveda.",
       joinRejected: "El servidor se negó a agregar este dispositivo. Inténtalo de nuevo con tu kit de recuperación.",
-      waiting: "El servidor agrega este dispositivo cuando el ancla de la bóveda esté en línea. Abre Ganbaru en tus otros dispositivos e inténtalo de nuevo con el mismo código.",
+      waiting: "El servidor agrega este dispositivo cuando el dispositivo principal de la bóveda esté en línea. Abre Ganbaru en tus otros dispositivos e inténtalo de nuevo con el mismo código.",
       notEnrolled: "La bóveda de este servidor aún no agregó este dispositivo. Inténtalo de nuevo en un momento.",
       noVault: "Este servidor aún no ejecuta ninguna bóveda. Agrégalo primero desde una computadora que tenga la bóveda.",
       alreadyOpen: "Esta bóveda ya está abierta en este dispositivo.",

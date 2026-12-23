@@ -27,7 +27,7 @@ export const notifications = {
   agentModelDetail: "Sus canales necesitan otro agente",
   syncConflicts: "Tus dispositivos hicieron cambios distintos",
   lateChanges: (count: number) => (count === 1 ? "1 cambio tardío por revisar" : `${count} cambios tardíos por revisar`),
-  contest: "Dos dispositivos quieren ser el ancla",
+  contest: "Dos dispositivos quieren ser el principal",
   contestDetail: "Los cambios de dispositivos esperan hasta resolverlo",
   lateChangesFrom: (device: string) => `Hechos por ${device} después de quitarlo`,
   lateChangesFromRemoved: "Hechos por dispositivos quitados",

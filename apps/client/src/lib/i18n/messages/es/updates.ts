@@ -40,7 +40,7 @@ export const updates = {
     updateAll: "Actualizar todo",
     syncHeading: "Sincronización",
     devicesHeading: "Dispositivos",
-    relay: "Tu relé",
+    relay: "Tu servidor",
     newerPeer: (device: string, version: string) => `${device} usa la versión ${version}, más reciente que la de este dispositivo.`,
   },
   deviceUpdate: {

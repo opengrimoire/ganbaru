@@ -24,7 +24,7 @@ export const notifications = {
   agentModelDetail: "Its channels need another agent",
   syncConflicts: "Devices made different changes",
   lateChanges: (count: number) => (count === 1 ? "1 late change to review" : `${count} late changes to review`),
-  contest: "Two devices want to be the anchor",
+  contest: "Two devices want to be the main one",
   contestDetail: "Device changes wait until it's settled",
   lateChangesFrom: (device: string) => `Made by ${device} after it was removed`,
   lateChangesFromRemoved: "Made by removed devices",

@@ -2,7 +2,7 @@
 
 **Status: Implemented in source.** The optional `ganbaru-server` program runs on a machine you control. Relay mode, anchor mode, and their Settings exist; physical acceptance is pending.
 
-This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. There, "your own machine" is an anchor and "a rented one" is a relay. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
+This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. There, "your own machine" is an anchor and "a rented one" is a relay. The app calls them **Server with a full copy** and **Encrypted server**, and it calls the device with the anchor role the **main device**. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
 
 ## Do you need a server?
 
@@ -198,7 +198,7 @@ A setup code works for 10 minutes and for one vault. Print a new one when it exp
 2. Choose **Add device**.
 3. Switch the dialog title to **a server**.
 4. Paste the code and choose **Add server**.
-5. For an anchor, keep **Make this server the anchor** checked. If the current anchor device is off, the desktop waits for it. Once it is on, enter the same code again, or a new one if it expired.
+5. For an anchor, keep **Make this server the main device** checked. If the current anchor device is off, the desktop waits for it. Once it is on, enter the same code again, or a new one if it expired.
 
 Every device then learns the server and dials it from any network.
 

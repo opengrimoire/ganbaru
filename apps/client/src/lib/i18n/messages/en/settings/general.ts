@@ -370,6 +370,11 @@ export const general = {
     vscodeIconsLicense: "CC BY-SA for icons; branded icons retain separate rights",
     lucideAuthor: "Lucide contributors",
     vscodeIconsAuthor: "vscode-icons contributors",
+    rustDependencies: "Rust dependencies",
+    rustDependenciesDescription: "Open source Rust crates that Ganbaru uses directly",
+    npmDependencies: "npm dependencies",
+    npmDependenciesDescription: "Open source npm packages that Ganbaru uses directly",
+    dependencyAuthors: (authors: string) => `Created by ${authors}`,
     file: "File",
     creditBy: "by",
     soundUse: {

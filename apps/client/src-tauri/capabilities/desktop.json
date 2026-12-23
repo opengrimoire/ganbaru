@@ -232,6 +232,12 @@
         },
         {
           "url": "https://www.topuniversities.com/latin-america-caribbean-overall"
+        },
+        {
+          "url": "https://crates.io/crates/*"
+        },
+        {
+          "url": "https://www.npmjs.com/package/*"
         }
       ]
     }

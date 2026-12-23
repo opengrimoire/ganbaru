@@ -2,6 +2,7 @@
   import X from "@lucide/svelte/icons/x";
   import { onMount, tick } from "svelte";
   import AboutCredits from "$lib/components/settings/sections/AboutCredits.svelte";
+  import AboutDependencies from "$lib/components/settings/sections/AboutDependencies.svelte";
   import AboutScholarship from "$lib/components/settings/sections/AboutScholarship.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
@@ -26,6 +27,8 @@
       case "acknowledgments": return t("settings.about.acknowledgmentsHeading");
       case "sounds": return t("settings.about.soundEffects");
       case "icons": return t("settings.about.icons");
+      case "rust": return t("settings.about.rustDependencies");
+      case "npm": return t("settings.about.npmDependencies");
       case "scholarship": return SCHOLARSHIP_NAME;
     }
   });
@@ -110,8 +113,15 @@
             <AboutCredits kind="icons" />
             <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{SCHOLARSHIP_NAME}</h3>
             <AboutScholarship />
+            <!-- The packages come last here, because their long lists would hide the scholarship. -->
+            <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.rustDependencies")}</h3>
+            <AboutDependencies registry="rust" />
+            <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.npmDependencies")}</h3>
+            <AboutDependencies registry="npm" />
           {:else if kind === "scholarship"}
             <AboutScholarship />
+          {:else if kind === "rust" || kind === "npm"}
+            <AboutDependencies registry={kind} />
           {:else}
             <AboutCredits {kind} />
           {/if}

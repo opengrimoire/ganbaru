@@ -15,7 +15,7 @@
   const FREESOUND_URL = "https://freesound.org/";
   const { t } = getLocalization();
 
-  type CreditsKind = Extract<AboutInformationKind, "sounds" | "icons" | "scholarship">;
+  type CreditsKind = Extract<AboutInformationKind, "sounds" | "icons" | "rust" | "npm" | "scholarship">;
 
   let openCredits = $state<CreditsKind | null>(null);
 </script>
@@ -39,6 +39,12 @@
     </SettingsActionRow>
     <SettingsActionRow label={t("settings.about.icons")} description={t("settings.about.iconsDescription")}>
       {#snippet actions()}{@render creditsButton("icons", t("settings.about.seeAttribution"))}{/snippet}
+    </SettingsActionRow>
+    <SettingsActionRow label={t("settings.about.rustDependencies")} description={t("settings.about.rustDependenciesDescription")}>
+      {#snippet actions()}{@render creditsButton("rust", t("settings.about.seeAttribution"))}{/snippet}
+    </SettingsActionRow>
+    <SettingsActionRow label={t("settings.about.npmDependencies")} description={t("settings.about.npmDependenciesDescription")}>
+      {#snippet actions()}{@render creditsButton("npm", t("settings.about.seeAttribution"))}{/snippet}
     </SettingsActionRow>
     <SettingsActionRow label={SCHOLARSHIP_NAME} description={t("settings.about.scholarship.description")}>
       {#snippet actions()}{@render creditsButton("scholarship", t("settings.about.scholarship.seeDonors"))}{/snippet}

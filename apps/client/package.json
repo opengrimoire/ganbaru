@@ -17,6 +17,7 @@
     "editor-check": "node scripts/checks/check-tailwind-diagnostics.mjs",
     "generate:chat-file-icons": "node scripts/codegen/generate-chat-file-icons.mjs",
     "generate:codex-protocol": "node scripts/provider-protocols/codex-app-server.mjs --write",
+    "generate:dependency-credits": "node scripts/codegen/generate-dependency-credits.mjs",
     "generate:icons": "node scripts/codegen/generate-icons.mjs",
     "generate:opencode-protocol": "node scripts/provider-protocols/opencode-openapi.mjs --write",
     "generate:project-emoji-catalog": "node scripts/codegen/generate-project-emoji-catalog.mjs",

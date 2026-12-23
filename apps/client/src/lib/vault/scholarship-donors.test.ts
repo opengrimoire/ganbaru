@@ -4,7 +4,6 @@ import desktopCapability from "../../../src-tauri/capabilities/desktop.json?raw"
 import {
   filterDonors,
   groupDonorsByLetter,
-  SCHOLARSHIP_ALLIES_URL,
   SCHOLARSHIP_DONATE_URL,
   SCHOLARSHIP_DONOR_WALL_URL,
   SCHOLARSHIP_DONORS,
@@ -47,7 +46,6 @@ describe("scholarship donors", () => {
       SCHOLARSHIP_URL,
       SCHOLARSHIP_DONATE_URL,
       SCHOLARSHIP_DONOR_WALL_URL,
-      SCHOLARSHIP_ALLIES_URL,
       UNIVERSITY_RANKING_URL,
     ]) {
       expect(desktopCapability).toContain(`"url": "${url}"`);

@@ -10,13 +10,10 @@ export const UNIVERSITY_RANKING_URL = "https://www.topuniversities.com/latin-ame
 /** The public wall where Tecnológico de Monterrey names the donors of the Líderes del Mañana scholarship. */
 export const SCHOLARSHIP_DONOR_WALL_URL = "https://muraldonantesldm.tec.mx/";
 
-/** The official page that names the allies of the scholarship. */
-export const SCHOLARSHIP_ALLIES_URL = "https://lideresdelmanana.tec.mx/nuestros-aliados";
-
 /**
- * Donors and allies of the Líderes del Mañana scholarship, in Spanish alphabetical order, as the donor wall and the
- * allies page named them on 2026-12-22. Spellings of the same name are merged, and a plaque that names only a
- * distinction is listed by it. Anonymous donors are thanked in the text above the list instead.
+ * Donors and allies of the Líderes del Mañana scholarship, in Spanish alphabetical order, as the donor wall and
+ * https://lideresdelmanana.tec.mx/nuestros-aliados named them on 2026-12-22. Spellings of the same name are merged, and
+ * a plaque that names only a distinction is listed by it. Anonymous donors are thanked in the text above the list instead.
  */
 export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Abelardo Javier Jiménez Flores",

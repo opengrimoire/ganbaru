@@ -132,7 +132,7 @@ async fn start_relay_on(dir: TempDir, store: RelayStore, limits: ConnectionLimit
     }
 }
 
-struct Client {
+pub(crate) struct Client {
     stream: TlsStream<TcpStream>,
     exporter: [u8; RELAY_EXPORTER_BYTES],
 }
@@ -1392,7 +1392,7 @@ mod checkpoint;
 mod claims;
 mod epoch;
 #[cfg(target_os = "linux")]
-mod footprint;
+pub(crate) mod footprint;
 mod head;
 mod mailbox;
 mod proposal;

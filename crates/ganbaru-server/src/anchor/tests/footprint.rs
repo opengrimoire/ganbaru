@@ -15,9 +15,9 @@ const SETTLE: Duration = Duration::from_secs(10);
 /// Measured exchanges of each kind; the median is reported.
 const ROUNDS: usize = 21;
 /// Projects each active exchange sends.
-const PROJECTS: usize = 50;
+pub(super) const PROJECTS: usize = 50;
 
-fn median(mut runs: Vec<Duration>) -> Duration {
+pub(super) fn median(mut runs: Vec<Duration>) -> Duration {
     runs.sort();
     runs[runs.len() / 2]
 }

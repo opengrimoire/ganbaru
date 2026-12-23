@@ -124,11 +124,17 @@ fn listening_ports() -> BTreeSet<u16> {
 impl ServerProcess {
     /// Starts `mode` over `data_dir` and waits until it listens.
     pub(crate) async fn start(mode: &str, data_dir: &Path) -> Self {
+        Self::start_with(mode, data_dir, &[]).await
+    }
+
+    /// The same, with `options` after the ones every server gets.
+    pub(crate) async fn start_with(mode: &str, data_dir: &Path, options: &[&str]) -> Self {
         let endpoint = format!("127.0.0.1:{}", free_port());
         let listening_before = listening_ports();
         let child = Command::new(binary())
             .args([mode, "--listen", &endpoint, "--data-dir"])
             .arg(data_dir)
+            .args(options)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

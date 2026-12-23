@@ -231,7 +231,8 @@ async fn count_traffic(relay: &mut TestRelay) -> Arc<RelayTraffic> {
         .await
         .expect("bind forwarder");
     let front = listener.local_addr().expect("forwarder address");
-    let behind = std::mem::replace(&mut relay.target.endpoints[0], front.to_string());
+    let behind = relay.target.endpoints[0].clone();
+    relay.people_come_through(front);
     let counted = Arc::clone(&traffic);
     tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
@@ -268,11 +269,16 @@ async fn count_traffic(relay: &mut TestRelay) -> Arc<RelayTraffic> {
 }
 
 /// Times the sharer's passes over `spaces` shared spaces delivered through a relay: idle ones,
-/// and ones after which every space gained a task.
-fn relayed_passes(spaces: u32) {
+/// and ones after which every space gained a task. The relay runs beside a full copy of the vault
+/// when `beside_full_copy`, and as a server of its own otherwise.
+fn relayed_passes(spaces: u32, beside_full_copy: bool) {
     block_on(move || async move {
         let (pair, before) = pair_with_spaces(spaces).await;
-        let mut relay = start_relay().await;
+        let mut relay = if beside_full_copy {
+            start_companion().await
+        } else {
+            start_relay().await
+        };
         let traffic = count_traffic(&mut relay).await;
         name_relay_on(&pair.coordinator, &relay).await;
         settle_many(&pair).await;
@@ -304,7 +310,12 @@ fn relayed_passes(spaces: u32) {
         }
         println!("(connections, bytes sent) of idle passes: {idle_traffic:?}");
         println!("(connections, bytes sent) of active passes: {active_traffic:?}");
-        let label = format!("{spaces} spaces through a relay");
+        let place = if beside_full_copy {
+            "beside a full copy"
+        } else {
+            "of its own"
+        };
+        let label = format!("{spaces} spaces through a relay {place}");
         println!(
             "{label}: idle pass median {:?} of {idle:?}; active pass median {:?} of {active:?}; \
              resident {} MiB ({} MiB before sharing), relay included",
@@ -349,11 +360,23 @@ fn pass_with_five_active_of_fifty_spaces_is_recorded() {
 #[test]
 #[ignore = "timings are meaningful only in the release profile"]
 fn pass_with_one_relayed_space_is_recorded() {
-    relayed_passes(1);
+    relayed_passes(1, false);
+}
+
+#[test]
+#[ignore = "timings are meaningful only in the release profile"]
+fn pass_with_one_space_beside_a_full_copy_is_recorded() {
+    relayed_passes(1, true);
 }
 
 #[test]
 #[ignore = "timings are meaningful only in the release profile"]
 fn pass_with_ten_relayed_spaces_is_recorded() {
-    relayed_passes(10);
+    relayed_passes(10, false);
+}
+
+#[test]
+#[ignore = "timings are meaningful only in the release profile"]
+fn pass_with_ten_spaces_beside_a_full_copy_is_recorded() {
+    relayed_passes(10, true);
 }

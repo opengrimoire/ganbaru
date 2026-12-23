@@ -1996,6 +1996,19 @@ struct TestRelay {
 }
 
 impl TestRelay {
+    /// Makes `address`, which leads here, the one place people reach this relay at.
+    fn people_come_through(&mut self, address: std::net::SocketAddr) {
+        self.target.endpoints = vec![address.to_string()];
+        if let Some(companion) = self
+            .full_copy
+            .as_mut()
+            .and_then(|server| server.companion.as_mut())
+        {
+            companion.endpoints.clone_from(&self.target.endpoints);
+            companion.port = address.port();
+        }
+    }
+
     /// Tells a relay beside a full copy which vault it serves: the one on `device`.
     async fn answer_vault_of(&self, device: &Device) {
         let (space, admin) = personal_admin(device);

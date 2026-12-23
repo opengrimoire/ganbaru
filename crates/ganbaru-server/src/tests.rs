@@ -854,4 +854,4 @@ mod mailbox;
 #[cfg(target_os = "linux")]
 pub(crate) mod process;
 mod proposal;
-mod tls;
+pub(crate) mod tls;

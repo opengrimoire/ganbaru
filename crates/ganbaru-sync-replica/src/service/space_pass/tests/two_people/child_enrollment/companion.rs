@@ -42,16 +42,7 @@ impl Door {
                 });
             }
         });
-        let endpoints = vec![address.to_string()];
-        relay.target.endpoints.clone_from(&endpoints);
-        if let Some(companion) = relay
-            .full_copy
-            .as_mut()
-            .and_then(|server| server.companion.as_mut())
-        {
-            companion.endpoints = endpoints;
-            companion.port = address.port();
-        }
+        relay.people_come_through(address);
         Self {
             address,
             connections,

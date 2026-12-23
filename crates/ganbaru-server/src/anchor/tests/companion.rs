@@ -24,6 +24,8 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 
+mod footprint;
+
 const FINGERPRINT: [u8; 32] = [7; 32];
 const SECOND_ADMIN: &str = JOINED;
 /// Longest an exchange may take while a companion misbehaves.

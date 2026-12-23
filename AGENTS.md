@@ -36,6 +36,7 @@ Docs describe what the app is meant to be and why, not a transcript of the code.
 ```
 .github/: issue forms, PR and release-notes templates, security policy, code of conduct, Actions workflows and their helper scripts, release notes config
 docs/: documentation (see above); assets/ holds documentation images
+third-party-notices/: license texts of the shipped packages, shown in Settings > About: rust.txt and npm.txt are generated, other.txt is written by hand
 apps/
   client/: Tauri app (Svelte frontend + Rust backend)
     src/: Svelte frontend
@@ -69,7 +70,7 @@ apps/
         utils/, vault/, windows/: shared helpers, vault state, and detached window and cross-window sync helpers
         workspace-tabs/: workspace tab model, location mapping, opening places inside their project views, and presentation helpers
     static/: static assets
-    scripts/: repo-owned scripts grouped by purpose (release/, bundle-contracts/, checks/, provider-protocols/, codegen/, browser-extension/, validation/); tauri-cli.mjs wraps the Tauri CLI
+    scripts/: repo-owned scripts grouped by purpose (release/, bundle-contracts/, checks/, provider-protocols/, codegen/, licenses/, browser-extension/, validation/); tauri-cli.mjs wraps the Tauri CLI
     test-fixtures/: shared test fixtures such as sample .ics files
     src-tauri/: Tauri package (crate ganbaru), configuration, and platform entries
       src/main.rs, src/lib.rs: thin desktop entry and mobile library entry
@@ -209,7 +210,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 
 **Commands (always use `-w` for root scripts):**
 
-- `pnpm -w run check`: Rust formatting and clippy, then the workflow signing-isolation, unsafe inventory, and native confirmation checks, provider protocol snapshot checks, and Svelte and TypeScript checks through Turbo.
+- `pnpm -w run check`: Rust formatting, license notices, and clippy, then the workflow signing-isolation, unsafe inventory, native confirmation, and npm license notice checks, provider protocol snapshot checks, and Svelte and TypeScript checks through Turbo.
 - `pnpm --dir apps/client run check`: client-only Svelte and TypeScript checks.
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.

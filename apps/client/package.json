@@ -22,6 +22,7 @@
     "generate:opencode-protocol": "node scripts/provider-protocols/opencode-openapi.mjs --write",
     "generate:project-emoji-catalog": "node scripts/codegen/generate-project-emoji-catalog.mjs",
     "generate:project-lucide-search-tags": "node scripts/codegen/generate-project-lucide-search-tags.mjs",
+    "generate:third-party-notices": "node scripts/licenses/generate-third-party-notices.mjs",
     "tauri": "node scripts/tauri-cli.mjs",
     "test": "vitest run",
     "test:watch": "vitest",

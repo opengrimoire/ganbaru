@@ -2,12 +2,14 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { comparePackageNames } from "../codegen/dependency-manifests.mjs";
-import { chooseLicenses } from "./license-policy.mjs";
+import { chooseLicenses, licenseExpression } from "./license-policy.mjs";
 
 /** Separates the packages of one notice from the notice before it. The app splits the files on these lines too. */
 export const NOTICE_SEPARATOR = "=".repeat(80);
 /** Separates the packages of a notice from their license text. */
 export const TEXT_SEPARATOR = "-".repeat(80);
+/** Separates authors, whose names can hold commas. The app splits on it too. */
+const AUTHOR_SEPARATOR = "; ";
 
 const TEXTS_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), "texts");
 const LICENSE_FILE = /^(?:licen[sc]e|copying|copyright|notice|unlicense|third[-_]?party)/iu;
@@ -87,7 +89,32 @@ async function readPackageTexts(entry, licenses, packagesByName) {
 }
 
 /**
- * Writes the notices of a set of packages as plain text, with one copy of each license text.
+ * Lists each package once, as `name (license) by author; author`. Two versions of one package can declare different
+ * licenses and authors, so its line joins them.
+ *
+ * @param {readonly import("./shipped-packages.mjs").ShippedPackage[]} packages
+ * @returns {string[]}
+ */
+export function listPackages(packages) {
+  const declared = new Map();
+  // Packages arrive in any order, and the order of the joined authors must not depend on it.
+  const ordered = packages.toSorted((left, right) => comparePackageNames(left.authors.join(), right.authors.join()));
+  for (const { name, authors, license } of ordered) {
+    const entry = declared.get(name) ?? { authors: new Set(), licenses: new Set() };
+    for (const author of authors) entry.authors.add(author);
+    entry.licenses.add(licenseExpression(license));
+    declared.set(name, entry);
+  }
+  return [...declared]
+    .sort(([left], [right]) => comparePackageNames(left, right))
+    .map(([name, { authors, licenses }]) => {
+      const credit = authors.size > 0 ? ` by ${[...authors].join(AUTHOR_SEPARATOR)}` : "";
+      return `${name} (${[...licenses].sort(comparePackageNames).join(", ")})${credit}`;
+    });
+}
+
+/**
+ * Writes the notices of a set of packages as plain text: a list of the packages with their licenses and authors, then one copy of each license text.
  *
  * Versions stay out, so an update changes the notices only when a package or a license changes.
  *
@@ -119,8 +146,9 @@ export async function renderNotices({ introduction, packages }) {
       notices.set(key, notice);
     }
   }
+  const list = listPackages(packages);
   const blocks = [...notices.values()]
     .map(({ names, layout }) => ({ names: [...names].sort(comparePackageNames), layout }))
     .sort((left, right) => comparePackageNames(left.names[0], right.names[0]) || comparePackageNames(left.layout, right.layout));
-  return `${[introduction, ...blocks.map(({ names, layout }) => `${NOTICE_SEPARATOR}\n${names.join(", ")}\n${TEXT_SEPARATOR}\n${layout}`)].join("\n\n")}\n`;
+  return `${[introduction, list.join("\n"), ...blocks.map(({ names, layout }) => `${NOTICE_SEPARATOR}\n${names.join(", ")}\n${TEXT_SEPARATOR}\n${layout}`)].join("\n\n")}\n`;
 }

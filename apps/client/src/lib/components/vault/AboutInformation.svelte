@@ -7,21 +7,31 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { AboutInformationKind } from "$lib/vault/about-information";
+  import type { ShippedSoftware, SoftwareSource } from "$lib/vault/third-party-notices";
 
   type DialogState =
     | { phase: "loading" }
     | { phase: "failed" }
-    | { phase: "ready"; Dialog: typeof import("./AboutInformationDialog.svelte").default };
+    | { phase: "ready"; Dialog: typeof import("./AboutInformationDialog.svelte").default; shipped: readonly ShippedSoftware[] };
 
   let { kind, onClose }: { kind: AboutInformationKind; onClose: () => void } = $props();
 
   const { t } = getLocalization();
   let dialog = $state.raw<DialogState>({ phase: "loading" });
 
+  /** Loads the software that the dialog lists, with its license texts. The other kinds list none. */
+  async function loadSoftware(source: SoftwareSource): Promise<readonly ShippedSoftware[]> {
+    const { loadShippedSoftware } = await import("$lib/vault/third-party-notices");
+    return loadShippedSoftware(source);
+  }
+
   async function loadDialog(): Promise<void> {
     try {
-      const module = await import("./AboutInformationDialog.svelte");
-      dialog = { phase: "ready", Dialog: module.default };
+      const [module, shipped] = await Promise.all([
+        import("./AboutInformationDialog.svelte"),
+        kind === "rust" || kind === "npm" || kind === "other" ? loadSoftware(kind) : [],
+      ]);
+      dialog = { phase: "ready", Dialog: module.default, shipped };
     } catch (error: unknown) {
       console.error("load the about information dialog failed", error);
       dialog = { phase: "failed" };
@@ -32,7 +42,7 @@
 </script>
 
 {#if dialog.phase === "ready"}
-  <dialog.Dialog {kind} {onClose} />
+  <dialog.Dialog {kind} shipped={dialog.shipped} {onClose} />
 {:else if dialog.phase === "failed"}
   <Notice
     layout="floating"

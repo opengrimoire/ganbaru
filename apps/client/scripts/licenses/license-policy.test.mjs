@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chooseLicenses, licenseAlternatives } from "./license-policy.mjs";
+import { chooseLicenses, licenseAlternatives, licenseExpression } from "./license-policy.mjs";
 
 describe("licenseAlternatives", () => {
   it("reads every form that packages declare", () => {
@@ -33,5 +33,13 @@ describe("chooseLicenses", () => {
   it("accepts a package-specific license only for its package", () => {
     expect(chooseLicenses("webpki-root-certs", "CDLA-Permissive-2.0")).toEqual(["CDLA-Permissive-2.0"]);
     expect(chooseLicenses("a", "CDLA-Permissive-2.0")).toBeNull();
+  });
+});
+
+describe("licenseExpression", () => {
+  it("writes older forms as SPDX and keeps parentheses that group", () => {
+    expect(licenseExpression("MIT/Apache-2.0")).toBe("MIT OR Apache-2.0");
+    expect(licenseExpression("(MPL-2.0 OR Apache-2.0)")).toBe("MPL-2.0 OR Apache-2.0");
+    expect(licenseExpression("(MIT OR ISC) AND (Zlib OR MIT)")).toBe("(MIT OR ISC) AND (Zlib OR MIT)");
   });
 });

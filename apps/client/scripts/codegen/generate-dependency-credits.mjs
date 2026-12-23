@@ -2,8 +2,11 @@ import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { licenseExpression } from "../licenses/license-policy.mjs";
 import {
+  authorNames,
   comparePackageNames,
+  npmManifestAuthors,
   npmPackageDirectories,
   readNpmDependencyNames,
   repositoryDirectory,
@@ -63,21 +66,8 @@ const npmAuthors = new Map([
   ["turbo", ["Vercel, Inc."]],
 ]);
 
-/** Removes the email and web addresses manifests put after an author's name. */
-function authorName(author) {
-  return author.replace(/\s*(?:<[^>]*>|\([^)]*\))/gu, "").trim();
-}
-
-/** Writes older and informal license fields as the SPDX expression they mean. */
-function licenseExpression(license) {
-  return license
-    .replace(/^\((.*)\)$/u, "$1")
-    .replaceAll("/", " OR ")
-    .replace(/^apache-2\.0$/u, "Apache-2.0");
-}
-
 function credit(name, authors, license) {
-  const names = authors.map(authorName).filter(Boolean);
+  const names = authorNames(authors);
   if (names.length === 0) throw new Error(`${name} names no author. Add it to the authors in this script.`);
   if (typeof license !== "string" || !license) throw new Error(`${name} names no license.`);
   return { name, authors: names, license: licenseExpression(license) };
@@ -108,8 +98,7 @@ async function readNpmCredits() {
   for (const directory of npmPackageDirectories) {
     for (const name of await readNpmDependencyNames(directory)) {
       const manifest = JSON.parse(await readFile(path.join(directory, "node_modules", name, "package.json"), "utf8"));
-      const author = typeof manifest.author === "string" ? manifest.author : manifest.author?.name;
-      credits.set(name, credit(name, npmAuthors.get(name) ?? (author ? [author] : []), manifest.license));
+      credits.set(name, credit(name, npmAuthors.get(name) ?? npmManifestAuthors(manifest), manifest.license));
     }
   }
   return [...credits.values()];

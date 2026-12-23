@@ -1,5 +1,537 @@
 Rust crates in Ganbaru and their licenses. The source code of each crate is at https://crates.io/crates/ followed by its name.
 
+adler2 (0BSD OR MIT OR Apache-2.0) by Jonas Schievink; oyvindln
+aead (MIT OR Apache-2.0) by RustCrypto Developers
+aes (MIT OR Apache-2.0) by RustCrypto Developers
+agent-client-protocol (Apache-2.0) by Zed
+agent-client-protocol-derive (Apache-2.0) by Zed
+agent-client-protocol-schema (Apache-2.0) by Zed
+aho-corasick (Unlicense OR MIT) by Andrew Gallant
+alloc-no-stdlib (BSD-3-Clause) by Daniel Reiter Horn
+alloc-stdlib (BSD-3-Clause) by Daniel Reiter Horn
+allocator-api2 (MIT OR Apache-2.0) by Zakarum
+alsa (Apache-2.0 OR MIT) by David Henningsson
+alsa-sys (MIT) by Pierre Krieger; David Henningsson
+ammonia (MIT OR Apache-2.0) by Michael Howell
+android_system_properties (MIT OR Apache-2.0) by Nicolas Silva
+anyhow (MIT OR Apache-2.0) by David Tolnay
+anymap3 (BlueOak-1.0.0 OR MIT OR Apache-2.0) by Olivier 'reivilibre'; Chris Morgan
+array-init (MIT OR Apache-2.0) by Manish Goregaokar; Michal 'vorner' Vaner
+arrayvec (MIT OR Apache-2.0) by bluss
+asn1-rs (MIT OR Apache-2.0) by Pierre Chifflier
+asn1-rs-derive (MIT OR Apache-2.0) by Pierre Chifflier
+asn1-rs-impl (MIT OR Apache-2.0) by Pierre Chifflier
+async-broadcast (MIT OR Apache-2.0) by Stjepan Glavina; Yoshua Wuyts; Zeeshan Ali Khan
+async-channel (Apache-2.0 OR MIT) by Stjepan Glavina
+async-executor (Apache-2.0 OR MIT) by Stjepan Glavina; John Nunley
+async-io (Apache-2.0 OR MIT) by Stjepan Glavina
+async-lock (Apache-2.0 OR MIT) by Stjepan Glavina
+async-process (Apache-2.0 OR MIT) by Stjepan Glavina
+async-recursion (MIT OR Apache-2.0) by Robert Usher
+async-signal (Apache-2.0 OR MIT) by John Nunley
+async-task (Apache-2.0 OR MIT) by Stjepan Glavina
+async-trait (MIT OR Apache-2.0) by David Tolnay
+atk (MIT) by The gtk-rs Project Developers
+atk-sys (MIT) by The gtk-rs Project Developers
+atoi (MIT) by Markus Klein
+atomic-waker (Apache-2.0 OR MIT) by Stjepan Glavina; Contributors to futures-rs
+axum (MIT)
+axum-core (MIT)
+base64 (MIT OR Apache-2.0) by Marshall Pierce
+bit-set (Apache-2.0 OR MIT) by Alexis Beingessner
+bit-vec (Apache-2.0 OR MIT) by Alexis Beingessner
+bitflags (MIT OR Apache-2.0) by The Rust Project Developers
+block-buffer (MIT OR Apache-2.0) by RustCrypto Developers
+block-padding (MIT OR Apache-2.0) by RustCrypto Developers
+blocking (Apache-2.0 OR MIT) by Stjepan Glavina
+brotli (BSD-3-Clause AND MIT) by Daniel Reiter Horn; The Brotli Authors
+brotli-decompressor (BSD-3-Clause OR MIT) by Daniel Reiter Horn; The Brotli Authors
+bs58 (MIT OR Apache-2.0)
+bumpalo (MIT OR Apache-2.0) by Nick Fitzgerald
+bytemuck (Zlib OR Apache-2.0 OR MIT) by Lokathor
+byteorder (Unlicense OR MIT) by Andrew Gallant
+byteorder-lite (Unlicense OR MIT)
+bytes (MIT) by Carl Lerche; Sean McArthur
+cairo-rs (MIT) by The gtk-rs Project Developers
+cairo-sys-rs (MIT) by The gtk-rs Project Developers
+camino (MIT OR Apache-2.0) by Without Boats; Ashley Williams; Steve Klabnik; Rain
+cargo-platform (MIT OR Apache-2.0)
+cargo_metadata (MIT) by Oliver Schneider
+cbc (MIT OR Apache-2.0) by RustCrypto Developers
+cesu8 (Apache-2.0 OR MIT) by Eric Kidd
+cfb (MIT) by Matthew D. Steele
+cfg-if (MIT OR Apache-2.0) by Alex Crichton
+chacha20 (MIT OR Apache-2.0) by RustCrypto Developers
+chacha20poly1305 (Apache-2.0 OR MIT) by RustCrypto Developers
+chrono (MIT OR Apache-2.0)
+cipher (MIT OR Apache-2.0) by RustCrypto Developers
+cmov (Apache-2.0 OR MIT) by RustCrypto Developers
+combine (MIT) by Markus Westerlind
+concurrent-queue (Apache-2.0 OR MIT) by Stjepan Glavina; Taiki Endo; John Nunley
+const-oid (Apache-2.0 OR MIT) by RustCrypto Developers
+cookie (MIT OR Apache-2.0) by Sergio Benitez; Alex Crichton
+cpal (Apache-2.0)
+cpufeatures (MIT OR Apache-2.0) by RustCrypto Developers
+crc (MIT OR Apache-2.0) by Rui Hu; Akhil Velagapudi
+crc-catalog (MIT OR Apache-2.0) by Akhil Velagapudi
+crc32fast (MIT OR Apache-2.0) by Sam Rijs; Alex Crichton
+crossbeam-channel (MIT OR Apache-2.0)
+crossbeam-queue (MIT OR Apache-2.0)
+crossbeam-utils (MIT OR Apache-2.0)
+crypto-common (MIT OR Apache-2.0) by RustCrypto Developers
+cssparser (MPL-2.0) by Simon Sapin
+cssparser-macros (MPL-2.0) by Simon Sapin
+ctor (Apache-2.0 OR MIT) by Matt Mastracci
+ctutils (Apache-2.0 OR MIT) by RustCrypto Developers
+curve25519-dalek (BSD-3-Clause) by Isis Lovecruft; Henry de Valence
+curve25519-dalek-derive (MIT OR Apache-2.0)
+dasp_sample (MIT OR Apache-2.0) by mitchmindtree
+data-encoding (MIT)
+dbus (Apache-2.0 OR MIT) by David Henningsson
+defmt (MIT OR Apache-2.0) by The Knurling-rs developers
+defmt-macros (MIT OR Apache-2.0) by The Knurling-rs developers
+der-parser (MIT OR Apache-2.0) by Pierre Chifflier
+deranged (MIT OR Apache-2.0) by Jacob Pratt
+derive_more (MIT) by Jelte Fennema
+derive_more-impl (MIT) by Jelte Fennema
+digest (MIT OR Apache-2.0) by RustCrypto Developers
+dirs (MIT OR Apache-2.0) by Simon Ochsenreither
+dirs-sys (MIT OR Apache-2.0) by Simon Ochsenreither
+displaydoc (MIT OR Apache-2.0) by Jane Lusby
+dlopen2 (MIT) by Szymon Wieloch; Ahmed Masud; OpenByte
+dlopen2_derive (MIT) by Szymon Wieloch; OpenByte
+dom_query (MIT) by niklak; importcjj
+dotenvy (MIT) by Noemi Lapresta; Craig Hills; Mike Piccolo; Alice Maz; Sean Griffin; Adam Sharp; Arpad Borsos; Allan Zhang
+downcast-rs (MIT OR Apache-2.0) by Ashish Myles; Runji Wang
+dpi (Apache-2.0 AND MIT)
+dtoa (MIT OR Apache-2.0) by David Tolnay
+dtoa-short (MPL-2.0) by Xidorn Quan
+dunce (CC0-1.0 OR MIT-0 OR Apache-2.0) by Kornel
+dyn-clone (MIT OR Apache-2.0) by David Tolnay
+easyfft (MIT OR Apache-2.0) by Walter Smuts
+either (MIT OR Apache-2.0)
+encoding_rs ((Apache-2.0 OR MIT) AND BSD-3-Clause) by Henri Sivonen
+endi (MIT) by Zeeshan Ali Khan
+enumflags2 (MIT OR Apache-2.0) by maik klein; Maja Kądziołka
+enumflags2_derive (MIT OR Apache-2.0) by maik klein; Maja Kądziołka
+equivalent (Apache-2.0 OR MIT)
+erased-serde (MIT OR Apache-2.0) by David Tolnay
+errno (MIT OR Apache-2.0) by Chris Wong; Dan Gohman
+etcetera (MIT OR Apache-2.0)
+event-listener (Apache-2.0 OR MIT) by Stjepan Glavina; John Nunley
+event-listener-strategy (Apache-2.0 OR MIT) by John Nunley
+extended (MIT) by Dietrich Epp
+fastrand (Apache-2.0 OR MIT) by Stjepan Glavina
+fdeflate (MIT OR Apache-2.0) by The image-rs Developers
+field-offset (MIT OR Apache-2.0) by Diggory Blake
+filedescriptor (MIT) by Wez Furlong
+fixedbitset (MIT OR Apache-2.0) by bluss
+flate2 (MIT OR Apache-2.0) by Alex Crichton; Josh Triplett
+flume (Apache-2.0 OR MIT) by Joshua Barretto
+fnv (Apache-2.0 OR MIT) by Alex Crichton
+foldhash (Zlib) by Orson Peters
+form_urlencoded (MIT OR Apache-2.0) by The rust-url developers
+futures (MIT OR Apache-2.0)
+futures-channel (MIT OR Apache-2.0)
+futures-concurrency (MIT OR Apache-2.0) by Yoshua Wuyts
+futures-core (MIT OR Apache-2.0)
+futures-executor (MIT OR Apache-2.0)
+futures-intrusive (MIT OR Apache-2.0) by Matthias Einwag
+futures-io (MIT OR Apache-2.0)
+futures-lite (Apache-2.0 OR MIT) by Stjepan Glavina; Contributors to futures-rs
+futures-macro (MIT OR Apache-2.0)
+futures-sink (MIT OR Apache-2.0)
+futures-task (MIT OR Apache-2.0)
+futures-util (MIT OR Apache-2.0)
+gdk (MIT) by The gtk-rs Project Developers
+gdk-pixbuf (MIT) by The gtk-rs Project Developers
+gdk-pixbuf-sys (MIT) by The gtk-rs Project Developers
+gdk-sys (MIT) by The gtk-rs Project Developers
+gdkwayland-sys (MIT) by The gtk-rs Project Developers
+gdkx11 (MIT) by The gtk-rs Project Developers
+gdkx11-sys (MIT) by The gtk-rs Project Developers
+generic-array (MIT) by Bartłomiej Kamiński; Aaron Trent
+generic_singleton (MIT OR Apache-2.0) by Walter Smuts
+gethostname (Apache-2.0) by Sebastian Wiesner
+getrandom (MIT OR Apache-2.0) by The Rand Project Developers
+gio (MIT) by The gtk-rs Project Developers
+gio-sys (MIT) by The gtk-rs Project Developers
+glib (MIT) by The gtk-rs Project Developers
+glib-macros (MIT) by The gtk-rs Project Developers
+glib-sys (MIT) by The gtk-rs Project Developers
+glob (MIT OR Apache-2.0) by The Rust Project Developers
+gobject-sys (MIT) by The gtk-rs Project Developers
+gstreamer (MIT OR Apache-2.0) by Sebastian Dröge
+gstreamer-sys (MIT) by Sebastian Dröge
+gtk (MIT) by The gtk-rs Project Developers
+gtk-sys (MIT) by The gtk-rs Project Developers
+gtk3-macros (MIT) by The gtk-rs Project Developers
+hashbrown (MIT OR Apache-2.0) by Amanieu d'Antras
+hashlink (MIT OR Apache-2.0)
+heck (MIT OR Apache-2.0)
+hex (MIT OR Apache-2.0) by KokaKiwi
+hkdf (MIT OR Apache-2.0) by RustCrypto Developers
+hmac (MIT OR Apache-2.0) by RustCrypto Developers
+hpke (MIT OR Apache-2.0) by Michael Rosenberg
+html5ever (MIT OR Apache-2.0) by The html5ever Project Developers
+http (MIT OR Apache-2.0) by Alex Crichton; Carl Lerche; Sean McArthur
+http-body (MIT) by Carl Lerche; Lucio Franco; Sean McArthur
+http-body-util (MIT) by Carl Lerche; Lucio Franco; Sean McArthur
+httparse (MIT OR Apache-2.0) by Sean McArthur
+httpdate (MIT OR Apache-2.0) by Pyfisch
+hybrid-array (MIT OR Apache-2.0) by RustCrypto Developers
+hyper (MIT) by Sean McArthur
+hyper-rustls (Apache-2.0 OR ISC OR MIT)
+hyper-util (MIT) by Sean McArthur
+iana-time-zone (MIT OR Apache-2.0) by Andrew Straw; René Kijewski; Ryan Lopopolo
+icu_collections (Unicode-3.0) by The ICU4X Project Developers
+icu_locale_core (Unicode-3.0) by The ICU4X Project Developers
+icu_normalizer (Unicode-3.0) by The ICU4X Project Developers
+icu_normalizer_data (Unicode-3.0) by The ICU4X Project Developers
+icu_properties (Unicode-3.0) by The ICU4X Project Developers
+icu_properties_data (Unicode-3.0) by The ICU4X Project Developers
+icu_provider (Unicode-3.0) by The ICU4X Project Developers
+idna (MIT OR Apache-2.0) by The rust-url developers
+idna_adapter (Apache-2.0 OR MIT) by The rust-url developers
+if-addrs (MIT OR BSD-3-Clause) by MaidSafe Developers; Messense Lv
+image (MIT OR Apache-2.0) by The image-rs Developers
+indexmap (Apache-2.0 OR MIT)
+infer (MIT) by Bojan
+inotify (ISC)
+inotify-sys (ISC) by Hanno Braun
+inout (MIT OR Apache-2.0) by RustCrypto Developers
+ipnet (MIT OR Apache-2.0) by Kris Price
+is-docker (MIT) by Sean Larkin
+is-wsl (MIT) by Sean Larkin
+itertools (MIT OR Apache-2.0) by bluss
+itoa (MIT OR Apache-2.0) by David Tolnay
+javascriptcore-rs (MIT)
+javascriptcore-rs-sys (MIT) by The Gtk-rs Project Developers
+jiff (Unlicense OR MIT) by Andrew Gallant
+jiff-core (Unlicense OR MIT) by Andrew Gallant
+jiff-tzdb (Unlicense OR MIT) by Andrew Gallant
+jiff-tzdb-platform (Unlicense OR MIT) by Andrew Gallant
+jni (MIT OR Apache-2.0) by Josh Chase; jni team
+jni-macros (MIT OR Apache-2.0)
+jni-sys (MIT OR Apache-2.0) by Steven Fackler; Robert Bragg
+jni-sys-macros (MIT OR Apache-2.0) by Robert Bragg
+json-patch (MIT OR Apache-2.0) by Ivan Dubrov
+jsonptr (MIT OR Apache-2.0) by chance dinkins; André Sá de Mello; Oliver Wangler
+keyboard-types (MIT OR Apache-2.0) by Pyfisch
+keyring (MIT OR Apache-2.0) by Daniel Brotsky
+keyring-core (MIT OR Apache-2.0) by Daniel Brotsky
+kstring (MIT OR Apache-2.0)
+landlock (MIT OR Apache-2.0)
+lazy_static (MIT OR Apache-2.0) by Marvin Löbel
+libappindicator (Apache-2.0 OR MIT)
+libappindicator-sys (Apache-2.0 OR MIT)
+libc (MIT OR Apache-2.0) by The Rust Project Developers
+libdbus-sys (Apache-2.0 OR MIT) by David Henningsson
+libloading (ISC) by Simonas Kazlauskas
+libsqlite3-sys (MIT) by The rusqlite developers
+linux-raw-sys (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) by Dan Gohman
+litemap (Unicode-3.0) by The ICU4X Project Developers
+lock_api (MIT OR Apache-2.0) by Amanieu d'Antras
+log (MIT OR Apache-2.0) by The Rust Project Developers
+maplit (MIT OR Apache-2.0) by bluss
+markup5ever (MIT OR Apache-2.0) by The html5ever Project Developers
+matchit (MIT AND BSD-3-Clause) by Ibraheem Ahmed
+md-5 (MIT OR Apache-2.0) by RustCrypto Developers
+mdns-sd (Apache-2.0 OR MIT) by keepsimple
+memchr (Unlicense OR MIT) by Andrew Gallant; bluss
+memoffset (MIT) by Gilad Naaman
+mime (MIT OR Apache-2.0) by Sean McArthur
+minimal-lexical (MIT OR Apache-2.0) by Alex Huszagh
+minisign-verify (MIT) by Frank Denis
+miniz_oxide (MIT OR Zlib OR Apache-2.0) by Frommi; oyvindln; Rich Geldreich
+mio (MIT) by Carl Lerche; Thomas de Zeeuw; Tokio Contributors
+moxcms (BSD-3-Clause OR Apache-2.0) by Radzivon Bartoshyk
+muda (Apache-2.0 OR MIT)
+muldiv (MIT) by Sebastian Dröge
+ndk (MIT OR Apache-2.0) by The Rust Mobile contributors
+ndk-context (MIT OR Apache-2.0) by The Rust Windowing contributors
+ndk-sys (MIT OR Apache-2.0) by The Rust Windowing contributors
+new_debug_unreachable (MIT) by Matt Brubeck; Jonathan Reem
+nix (MIT) by The nix-rust Project Developers
+nnnoiseless (BSD-3-Clause) by Joe Neeman
+nom (MIT)
+notify (CC0-1.0) by Félix Saparelli; Daniel Faust; Aron Heinecke
+notify-rust (MIT OR Apache-2.0) by Hendrik Sollich
+notify-types (MIT OR Apache-2.0) by Daniel Faust
+num (MIT OR Apache-2.0) by The Rust Project Developers
+num-bigint (MIT OR Apache-2.0) by The Rust Project Developers
+num-complex (MIT OR Apache-2.0) by The Rust Project Developers
+num-conv (MIT OR Apache-2.0) by Jacob Pratt
+num-derive (MIT OR Apache-2.0) by The Rust Project Developers
+num-integer (MIT OR Apache-2.0) by The Rust Project Developers
+num-iter (MIT OR Apache-2.0) by The Rust Project Developers
+num-rational (MIT OR Apache-2.0) by The Rust Project Developers
+num-traits (MIT OR Apache-2.0) by The Rust Project Developers
+num_enum (BSD-3-Clause OR MIT OR Apache-2.0) by Daniel Wagner-Hall; Daniel Henry-Mantilla; Vincent Esche
+num_enum_derive (BSD-3-Clause OR MIT OR Apache-2.0) by Daniel Wagner-Hall; Daniel Henry-Mantilla; Vincent Esche
+oid-registry (MIT OR Apache-2.0) by Pierre Chifflier
+once_cell (MIT OR Apache-2.0) by Aleksey Kladov
+open (MIT) by Sebastian Thiel
+openssl-probe (MIT OR Apache-2.0) by Alex Crichton
+option-ext (MPL-2.0) by Simon Ochsenreither
+option-operations (MIT OR Apache-2.0) by François Laignel
+ordered-stream (MIT OR Apache-2.0) by Daniel De Graaf; Zeeshan Ali Khan
+pango (MIT) by The gtk-rs Project Developers
+pango-sys (MIT) by The gtk-rs Project Developers
+parking (Apache-2.0 OR MIT) by Stjepan Glavina; The Rust Project Developers
+parking_lot (MIT OR Apache-2.0) by Amanieu d'Antras
+parking_lot_core (MIT OR Apache-2.0) by Amanieu d'Antras
+pastey (MIT OR Apache-2.0) by Aditya Kumar; David Tolnay
+pathdiff (MIT OR Apache-2.0) by Manish Goregaokar
+percent-encoding (MIT OR Apache-2.0) by The rust-url developers
+phf (MIT) by Steven Fackler
+phf_macros (MIT) by Steven Fackler
+phf_shared (MIT) by Steven Fackler
+pin-project (Apache-2.0 OR MIT)
+pin-project-internal (Apache-2.0 OR MIT)
+pin-project-lite (Apache-2.0 OR MIT)
+piper (MIT OR Apache-2.0) by Stjepan Glavina; John Nunley
+plist (MIT) by Ed Barnard
+png (MIT OR Apache-2.0) by The image-rs Developers
+polling (Apache-2.0 OR MIT) by Stjepan Glavina; John Nunley
+poly1305 (Apache-2.0 OR MIT) by RustCrypto Developers
+portable-pty (MIT) by Wez Furlong
+potential_utf (Unicode-3.0) by The ICU4X Project Developers
+powerfmt (MIT OR Apache-2.0) by Jacob Pratt
+ppv-lite86 (MIT OR Apache-2.0) by The CryptoCorrosion Contributors
+precomputed-hash (MIT) by Emilio Cobos Álvarez
+primal-check (MIT OR Apache-2.0) by Huon Wilson
+proc-macro2 (MIT OR Apache-2.0) by David Tolnay; Alex Crichton
+pxfm (BSD-3-Clause OR Apache-2.0) by Radzivon Bartoshyk
+qrcode (MIT OR Apache-2.0) by kennytm
+quick-xml (MIT)
+quircs (MIT) by dignifiedquire
+quote (MIT OR Apache-2.0) by David Tolnay
+rand (MIT OR Apache-2.0) by The Rand Project Developers; The Rust Project Developers
+rand_chacha (MIT OR Apache-2.0) by The Rand Project Developers; The Rust Project Developers; The CryptoCorrosion Contributors
+rand_core (MIT OR Apache-2.0) by The Rand Project Developers; The Rust Project Developers
+raw-window-handle (MIT OR Apache-2.0 OR Zlib) by Osspial
+rcgen (MIT OR Apache-2.0)
+realfft (MIT) by HEnquist
+ref-cast (MIT OR Apache-2.0) by David Tolnay
+ref-cast-impl (MIT OR Apache-2.0) by David Tolnay
+regex (MIT OR Apache-2.0) by The Rust Project Developers; Andrew Gallant
+regex-automata (MIT OR Apache-2.0) by The Rust Project Developers; Andrew Gallant
+regex-syntax (MIT OR Apache-2.0) by The Rust Project Developers; Andrew Gallant
+reqwest (MIT OR Apache-2.0) by Sean McArthur
+rfd (MIT) by Poly
+ring (Apache-2.0 AND ISC)
+rmcp (Apache-2.0)
+rodio (MIT OR Apache-2.0)
+rustc-hash (Apache-2.0 OR MIT) by The Rust Project Developers
+rustfft (MIT OR Apache-2.0) by Allen Welkie; Elliott Mahler
+rusticata-macros (MIT OR Apache-2.0) by Pierre Chifflier
+rustix (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) by Dan Gohman; Jakub Konka
+rustls (Apache-2.0 OR ISC OR MIT)
+rustls-native-certs (Apache-2.0 OR ISC OR MIT)
+rustls-pki-types (MIT OR Apache-2.0)
+rustls-platform-verifier (MIT OR Apache-2.0)
+rustls-platform-verifier-android (MIT OR Apache-2.0)
+rustls-webpki (ISC)
+rustversion (MIT OR Apache-2.0) by David Tolnay
+ryu (Apache-2.0 OR BSL-1.0) by David Tolnay
+same-file (Unlicense OR MIT) by Andrew Gallant
+schemars (MIT) by Graham Esau
+schemars_derive (MIT) by Graham Esau
+scopeguard (MIT OR Apache-2.0) by bluss
+seccompiler (Apache-2.0 OR BSD-3-Clause) by Amazon Firecracker Team
+secret-service (MIT OR Apache-2.0) by Walther Chen
+selectors (MPL-2.0) by The Servo Project Developers
+semver (MIT OR Apache-2.0) by David Tolnay
+serde (MIT OR Apache-2.0) by Erick Tryzelaar; David Tolnay
+serde-untagged (MIT OR Apache-2.0) by David Tolnay
+serde_core (MIT OR Apache-2.0) by Erick Tryzelaar; David Tolnay
+serde_derive (MIT OR Apache-2.0) by Erick Tryzelaar; David Tolnay
+serde_json (MIT OR Apache-2.0)
+serde_path_to_error (MIT OR Apache-2.0) by David Tolnay
+serde_repr (MIT OR Apache-2.0) by David Tolnay
+serde_spanned (MIT OR Apache-2.0)
+serde_urlencoded (MIT OR Apache-2.0) by Anthony Ramine
+serde_with (MIT OR Apache-2.0) by Jonas Bushart; Marcin Kaźmierczak
+serde_with_macros (MIT OR Apache-2.0) by Jonas Bushart
+serial2 (BSD-2-Clause OR Apache-2.0)
+serialize-to-javascript (MIT OR Apache-2.0) by Chip Reed
+serialize-to-javascript-impl (MIT OR Apache-2.0) by Chip Reed
+servo_arc (MIT OR Apache-2.0) by The Servo Project Developers
+sha1 (MIT OR Apache-2.0) by RustCrypto Developers
+sha2 (MIT OR Apache-2.0) by RustCrypto Developers
+shared_library (Apache-2.0 OR MIT) by Pierre Krieger
+shell-words (MIT OR Apache-2.0) by Tomasz Miąsko
+signal-hook-registry (MIT OR Apache-2.0) by Michal 'vorner' Vaner; Masaki Hara
+simd-adler32 (MIT) by Marvin Countryman
+simd_cesu8 (Apache-2.0 OR MIT) by Sean C. Roach
+simdutf8 (MIT OR Apache-2.0) by Hans Kratz
+siphasher (MIT OR Apache-2.0) by Frank Denis
+slab (MIT) by Carl Lerche
+smallvec (MIT OR Apache-2.0) by The Servo Project Developers
+socket-pktinfo (MIT) by pixsperdavid
+socket2 (MIT OR Apache-2.0) by Alex Crichton; Thomas de Zeeuw
+softbuffer (MIT OR Apache-2.0)
+soup3 (MIT)
+soup3-sys (MIT) by The Gtk-rs Project Developers
+spin (MIT) by Mathijs van de Nes; John Ericson; Joshua Barretto
+sqlx (MIT OR Apache-2.0) by Ryan Leckey; Austin Bonander; Chloe Ross; Daniel Akhterov
+sqlx-core (MIT OR Apache-2.0) by Ryan Leckey; Austin Bonander; Chloe Ross; Daniel Akhterov
+sqlx-macros (MIT OR Apache-2.0) by Ryan Leckey; Austin Bonander; Chloe Ross; Daniel Akhterov
+sqlx-mysql (MIT OR Apache-2.0) by Ryan Leckey; Austin Bonander; Chloe Ross; Daniel Akhterov
+sqlx-postgres (MIT OR Apache-2.0) by Ryan Leckey; Austin Bonander; Chloe Ross; Daniel Akhterov
+sqlx-sqlite (MIT OR Apache-2.0) by Ryan Leckey; Austin Bonander; Chloe Ross; Daniel Akhterov
+sse-stream (MIT OR Apache-2.0) by 4t145
+stable_deref_trait (MIT OR Apache-2.0) by Robert Grosse
+static_assertions (MIT OR Apache-2.0) by Nikolai Vazquez
+strength_reduce (MIT OR Apache-2.0) by Elliott Mahler
+string_cache (MIT OR Apache-2.0) by The Servo Project Developers
+stringprep (MIT OR Apache-2.0) by Steven Fackler
+strum (MIT) by Peter Glotfelty
+strum_macros (MIT) by Peter Glotfelty
+subtle (BSD-3-Clause) by Isis Lovecruft; Henry de Valence
+symphonia (MPL-2.0) by Philip Deljanov
+symphonia-bundle-flac (MPL-2.0) by Philip Deljanov
+symphonia-bundle-mp3 (MPL-2.0) by Philip Deljanov
+symphonia-codec-aac (MPL-2.0) by Philip Deljanov; Kostya Shishkov
+symphonia-codec-alac (MPL-2.0) by Philip Deljanov
+symphonia-codec-pcm (MPL-2.0) by Philip Deljanov
+symphonia-codec-vorbis (MPL-2.0) by Philip Deljanov
+symphonia-core (MPL-2.0) by Philip Deljanov
+symphonia-format-isomp4 (MPL-2.0) by Philip Deljanov
+symphonia-format-ogg (MPL-2.0) by Philip Deljanov
+symphonia-format-riff (MPL-2.0) by Philip Deljanov; dedobbin
+symphonia-metadata (MPL-2.0) by Philip Deljanov
+symphonia-utils-xiph (MPL-2.0) by Philip Deljanov
+syn (MIT OR Apache-2.0) by David Tolnay
+sync_wrapper (Apache-2.0) by Actyx AG
+tao (Apache-2.0) by Tauri Programme within The Commons Conservancy; The winit contributors
+tao-macros (MIT OR Apache-2.0) by Tauri Programme within The Commons Conservancy
+tauri (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-macros (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-plugin-dialog (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-plugin-fs (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-plugin-notification (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-plugin-opener (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-plugin-single-instance (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-plugin-updater (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-runtime (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-runtime-wry (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-utils (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+tauri-winrt-notification (MIT OR Apache-2.0) by allenbenz; Tauri Programme within The Commons Conservancy
+tempfile (MIT OR Apache-2.0) by Steven Allen; The Rust Project Developers; Ashley Mannix; Jason White
+tendril (MIT OR Apache-2.0) by Keegan McAllister; Simon Sapin; Chris Morgan
+thiserror (MIT OR Apache-2.0) by David Tolnay
+thiserror-impl (MIT OR Apache-2.0) by David Tolnay
+time (MIT OR Apache-2.0) by Jacob Pratt; Time contributors
+time-core (MIT OR Apache-2.0) by Jacob Pratt; Time contributors
+time-macros (MIT OR Apache-2.0) by Jacob Pratt; Time contributors
+tinystr (Unicode-3.0) by The ICU4X Project Developers
+tinyvec (Zlib OR Apache-2.0 OR MIT) by Lokathor
+tinyvec_macros (MIT OR Apache-2.0 OR Zlib) by Soveu
+tokio (MIT) by Tokio Contributors
+tokio-macros (MIT) by Tokio Contributors
+tokio-rustls (MIT OR Apache-2.0)
+tokio-stream (MIT) by Tokio Contributors
+tokio-util (MIT) by Tokio Contributors
+toml (MIT OR Apache-2.0)
+toml_datetime (MIT OR Apache-2.0)
+toml_parser (MIT OR Apache-2.0)
+toml_writer (MIT OR Apache-2.0)
+tower (MIT) by Tower Maintainers
+tower-http (MIT) by Tower Maintainers
+tower-layer (MIT) by Tower Maintainers
+tower-service (MIT) by Tower Maintainers
+tracing (MIT) by Eliza Weisman; Tokio Contributors
+tracing-attributes (MIT) by Tokio Contributors; Eliza Weisman; David Barsky
+tracing-core (MIT) by Tokio Contributors
+transpose (MIT OR Apache-2.0) by Elliott Mahler
+tray-icon (MIT OR Apache-2.0)
+try-lock (MIT) by Sean McArthur
+typed-path (MIT OR Apache-2.0) by Chip Senkbeil
+typeid (MIT OR Apache-2.0) by David Tolnay
+typenum (MIT OR Apache-2.0)
+unicode-bidi (MIT OR Apache-2.0) by The Servo Project Developers
+unicode-ident ((MIT OR Apache-2.0) AND Unicode-3.0) by David Tolnay
+unicode-normalization (MIT OR Apache-2.0) by kwantam; Manish Goregaokar
+unicode-properties (MIT OR Apache-2.0) by Charles Lew; Manish Goregaokar
+unicode-segmentation (MIT OR Apache-2.0) by kwantam; Manish Goregaokar
+universal-hash (MIT OR Apache-2.0) by RustCrypto Developers
+untrusted (ISC) by Brian Smith
+url (MIT OR Apache-2.0) by The rust-url developers
+urlpattern (MIT) by the Deno authors; crowlKats
+utf-8 (MIT OR Apache-2.0) by Simon Sapin
+utf8_iter (Apache-2.0 OR MIT) by Henri Sivonen
+uuid (Apache-2.0 OR MIT) by Ashley; Dylan; Hunar Roop
+walkdir (Unlicense OR MIT) by Andrew Gallant
+want (MIT) by Sean McArthur
+wayland-backend (MIT) by Elinor Berger
+wayland-client (MIT) by Elinor Berger
+wayland-protocols (MIT) by Elinor Berger
+wayland-protocols-wlr (MIT) by Elinor Berger
+wayland-scanner (MIT) by Elinor Berger
+wayland-sys (MIT) by Elinor Berger
+web-time (MIT OR Apache-2.0)
+web_atoms (MIT OR Apache-2.0) by The html5ever Project Developers
+webkit2gtk (MIT)
+webkit2gtk-sys (MIT)
+webview2-com (MIT)
+webview2-com-macros (MIT)
+webview2-com-sys (MIT)
+whoami (Apache-2.0 OR BSL-1.0 OR MIT)
+winapi (MIT OR Apache-2.0) by Peter Atashian
+winapi-util (Unlicense OR MIT) by Andrew Gallant
+window-vibrancy (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+windows (MIT OR Apache-2.0)
+windows-collections (MIT OR Apache-2.0)
+windows-core (MIT OR Apache-2.0)
+windows-future (MIT OR Apache-2.0)
+windows-implement (MIT OR Apache-2.0)
+windows-interface (MIT OR Apache-2.0)
+windows-link (MIT OR Apache-2.0)
+windows-native-keyring-store (MIT OR Apache-2.0) by Daniel Brotsky
+windows-numerics (MIT OR Apache-2.0)
+windows-registry (MIT OR Apache-2.0)
+windows-result (MIT OR Apache-2.0)
+windows-strings (MIT OR Apache-2.0)
+windows-sys (MIT OR Apache-2.0) by Microsoft
+windows-targets (MIT OR Apache-2.0)
+windows-threading (MIT OR Apache-2.0)
+windows-version (MIT OR Apache-2.0)
+windows_x86_64_msvc (MIT OR Apache-2.0)
+winnow (MIT)
+winreg (MIT) by Igor Shaula
+writeable (Unicode-3.0) by The ICU4X Project Developers
+wry (Apache-2.0 OR MIT) by Tauri Programme within The Commons Conservancy
+x11 (MIT) by daggerbot; Erle Pereira; AltF02
+x11-dl (MIT) by daggerbot; Erle Pereira; AltF02
+x11rb (MIT OR Apache-2.0) by Uli Schlachter; Eduardo Sánchez Muñoz; notgull
+x11rb-protocol (MIT OR Apache-2.0) by Uli Schlachter; Eduardo Sánchez Muñoz; notgull
+x25519-dalek (BSD-3-Clause) by Isis Lovecruft; DebugSteven; Henry de Valence
+x509-parser (MIT OR Apache-2.0) by Pierre Chifflier
+yasna (MIT OR Apache-2.0) by Masaki Hara
+yoke (Unicode-3.0) by Manish Goregaokar
+yoke-derive (Unicode-3.0) by Manish Goregaokar
+zbus (MIT) by Zeeshan Ali Khan
+zbus-secret-service-keyring-store (MIT OR Apache-2.0) by Daniel Brotsky
+zbus_macros (MIT) by Marc-André Lureau; Zeeshan Ali Khan
+zbus_names (MIT) by Zeeshan Ali Khan
+zerocopy (BSD-2-Clause OR Apache-2.0 OR MIT)
+zerofrom (Unicode-3.0) by The ICU4X Project Developers
+zerofrom-derive (Unicode-3.0) by Manish Goregaokar
+zeroize (Apache-2.0 OR MIT) by The RustCrypto Project Developers
+zeroize_derive (Apache-2.0 OR MIT) by The RustCrypto Project Developers
+zerotrie (Unicode-3.0) by The ICU4X Project Developers
+zerovec (Unicode-3.0) by The ICU4X Project Developers
+zerovec-derive (Unicode-3.0) by Manish Goregaokar
+zip (MIT) by Mathijs van de Nes; Marli Frost; Ryan Levick; Chris Hennick
+zlib-rs (Zlib)
+zmij (MIT) by David Tolnay
+zopfli (Apache-2.0)
+zvariant (MIT) by Zeeshan Ali Khan
+zvariant_derive (MIT) by Zeeshan Ali Khan
+zvariant_utils (MIT) by Zeeshan Ali Khan; turbocooler
+
 ================================================================================
 adler2, aead, aes, agent-client-protocol, agent-client-protocol-derive, agent-client-protocol-schema, allocator-api2, alsa, ammonia, android_system_properties, anyhow, anymap3, array-init, arrayvec, asn1-rs, asn1-rs-derive, asn1-rs-impl, async-broadcast, async-channel, async-executor, async-io, async-lock, async-process, async-recursion, async-signal, async-task, async-trait, atomic-waker, base64, bit-set, bit-vec, bitflags, block-buffer, block-padding, blocking, bs58, bumpalo, bytemuck, camino, cargo-platform, cbc, cesu8, cfg-if, chacha20, chacha20poly1305, chrono, cipher, cmov, concurrent-queue, const-oid, cookie, cpal, cpufeatures, crc, crc-catalog, crc32fast, crossbeam-channel, crossbeam-queue, crossbeam-utils, crypto-common, ctor, ctutils, curve25519-dalek-derive, dasp_sample, dbus, defmt, defmt-macros, der-parser, deranged, digest, dirs, dirs-sys, displaydoc, downcast-rs, dtoa, dunce, dyn-clone, easyfft, either, encoding_rs, enumflags2, enumflags2_derive, equivalent, erased-serde, errno, etcetera, event-listener, event-listener-strategy, fastrand, fdeflate, field-offset, fixedbitset, flate2, flume, fnv, form_urlencoded, futures, futures-channel, futures-concurrency, futures-core, futures-executor, futures-intrusive, futures-io, futures-lite, futures-macro, futures-sink, futures-task, futures-util, generic_singleton, gethostname, getrandom, glob, gstreamer, hashbrown, hashlink, heck, hex, hkdf, hmac, hpke, html5ever, http, httparse, httpdate, hybrid-array, hyper-rustls, iana-time-zone, idna, idna_adapter, image, indexmap, inout, ipnet, itertools, itoa, jni, jni-macros, jni-sys, jni-sys-macros, json-patch, jsonptr, keyboard-types, keyring, keyring-core, kstring, landlock, lazy_static, libappindicator, libappindicator-sys, libc, libdbus-sys, linux-raw-sys, lock_api, log, maplit, markup5ever, md-5, mdns-sd, mime, minimal-lexical, miniz_oxide, moxcms, muda, ndk, ndk-context, ndk-sys, notify-rust, notify-types, num, num-bigint, num-complex, num-conv, num-derive, num-integer, num-iter, num-rational, num-traits, num_enum, num_enum_derive, oid-registry, once_cell, openssl-probe, option-operations, ordered-stream, parking, parking_lot, parking_lot_core, pastey, pathdiff, percent-encoding, pin-project, pin-project-internal, pin-project-lite, piper, png, polling, poly1305, powerfmt, ppv-lite86, primal-check, proc-macro2, pxfm, qrcode, quote, rand, rand_chacha, rand_core, raw-window-handle, rcgen, ref-cast, ref-cast-impl, regex, regex-automata, regex-syntax, reqwest, rmcp, rodio, rustc-hash, rustfft, rusticata-macros, rustix, rustls, rustls-native-certs, rustls-pki-types, rustls-platform-verifier, rustls-platform-verifier-android, rustversion, ryu, scopeguard, seccompiler, secret-service, semver, serde, serde-untagged, serde_core, serde_derive, serde_json, serde_path_to_error, serde_repr, serde_spanned, serde_urlencoded, serde_with, serde_with_macros, serial2, serialize-to-javascript, serialize-to-javascript-impl, servo_arc, sha1, sha2, shared_library, shell-words, signal-hook-registry, simd_cesu8, simdutf8, siphasher, smallvec, socket2, softbuffer, sqlx, sqlx-core, sqlx-macros, sqlx-mysql, sqlx-postgres, sqlx-sqlite, sse-stream, stable_deref_trait, static_assertions, strength_reduce, string_cache, stringprep, syn, sync_wrapper, tao, tao-macros, tauri, tauri-macros, tauri-plugin-dialog, tauri-plugin-fs, tauri-plugin-notification, tauri-plugin-opener, tauri-plugin-single-instance, tauri-plugin-updater, tauri-runtime, tauri-runtime-wry, tauri-utils, tauri-winrt-notification, tempfile, tendril, thiserror, thiserror-impl, time, time-core, time-macros, tinyvec, tinyvec_macros, tokio-rustls, toml, toml_datetime, toml_parser, toml_writer, transpose, tray-icon, typed-path, typeid, typenum, unicode-bidi, unicode-normalization, unicode-properties, unicode-segmentation, universal-hash, url, utf-8, utf8_iter, uuid, web-time, web_atoms, whoami, winapi, window-vibrancy, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface, windows-link, windows-native-keyring-store, windows-numerics, windows-registry, windows-result, windows-strings, windows-sys, windows-targets, windows-threading, windows-version, windows_x86_64_msvc, wry, x11rb, x11rb-protocol, x509-parser, yasna, zbus-secret-service-keyring-store, zerocopy, zeroize, zeroize_derive, zopfli
 --------------------------------------------------------------------------------

@@ -1,10 +1,19 @@
+/** The official site of the Líderes del Mañana scholarship. */
+export const SCHOLARSHIP_URL = "https://lideresdelmanana.tec.mx/";
+
+/** The official page with the ways to support the scholarship, which links the current donation form. */
+export const SCHOLARSHIP_DONATE_URL = "https://lideresdelmanana.tec.mx/sumate-y-trasciende";
+
+/** The QS ranking of Latin American universities, whose positions the scholarship text quotes. */
+export const UNIVERSITY_RANKING_URL = "https://www.topuniversities.com/latin-america-caribbean-overall";
+
 /** The public wall where Tecnológico de Monterrey names the donors of the Líderes del Mañana scholarship. */
 export const SCHOLARSHIP_DONOR_WALL_URL = "https://muraldonantesldm.tec.mx/";
 
 /**
  * Donors of the Líderes del Mañana scholarship, in Spanish alphabetical order, as the donor wall named them on
- * 2026-12-22. Spellings of the same donor are merged, and a plaque that names
- * only a distinction is listed by it. Anonymous donors are thanked in the text above the list instead.
+ * 2026-12-22. Spellings of the same donor are merged, and a plaque that names only a distinction is listed by it.
+ * Anonymous donors are thanked in the text above the list instead.
  */
 export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Abelardo Javier Jiménez Flores",

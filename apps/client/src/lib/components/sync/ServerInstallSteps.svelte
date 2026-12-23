@@ -1,13 +1,24 @@
+<script lang="ts" module>
+  import type { ServerRole } from "$lib/sync/server-update";
+
+  /** How many steps come before the setup code is entered. The place is asked only when there is more than one. */
+  export function serverInstallStepCount(roles: readonly ServerRole[]): number {
+    return roles.length > 1 ? 4 : 3;
+  }
+</script>
+
 <script lang="ts">
+  import { untrack } from "svelte";
   import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { defaultServerSetupChoice } from "$lib/sync/server-setup";
-  import type { ServerRole } from "$lib/sync/server-update";
+  import ServerKindChoice from "./ServerKindChoice.svelte";
+  import ServerPlaceChoice from "./ServerPlaceChoice.svelte";
   import ServerSetupButton from "./ServerSetupButton.svelte";
 
   /**
-   * The first two of three steps toward a server: install it, and print the setup code the third step asks for. Both
-   * screens keep the same choices, so the code's command fits the server just installed.
+   * The steps toward a server before its setup code is entered: say where it runs and with what, install it, and print
+   * the code. The answers fill in the commands of the last two. A server that already runs needs only the last one.
    */
   let {
     roles,
@@ -19,18 +30,27 @@
   } = $props();
 
   const { t } = getLocalization();
-  let choice = $derived(defaultServerSetupChoice(roles[0] ?? "anchor"));
+  let choice = $state(defaultServerSetupChoice(untrack(() => roles[0]) ?? "anchor"));
+  const count = $derived(serverInstallStepCount(roles));
 </script>
 
-<NumberedStep number={1} total={3}>
+{#if roles.length > 1}
+  <NumberedStep number={1} total={count + 1}>
+    <div class="min-w-0 flex-1 pt-0.5 pb-5"><ServerPlaceChoice {roles} {disabled} bind:value={choice.role} /></div>
+  </NumberedStep>
+{/if}
+<NumberedStep number={count - 2} total={count + 1}>
+  <div class="min-w-0 flex-1 pt-0.5 pb-5"><ServerKindChoice {disabled} bind:value={choice.kind} /></div>
+</NumberedStep>
+<NumberedStep number={count - 1} total={count + 1}>
   <p class="min-w-0 flex-1 pt-0.5 pb-4 text-sm leading-5 text-foreground">
-    <ServerSetupButton inline label={t("sync.server.steps.install")} mode="install" {roles} {disabled} bind:choice />
-    {t("sync.server.steps.installWhere")}
+    <ServerSetupButton inline label={t("sync.server.steps.install")} mode="install" {disabled} bind:choice />
+    {roles.length > 1 ? t("sync.server.steps.installThere") : t("sync.server.steps.installWhere")}
   </p>
 </NumberedStep>
-<NumberedStep number={2} total={3}>
+<NumberedStep number={count} total={count + 1}>
   <p class="min-w-0 flex-1 pt-0.5 pb-4 text-sm leading-5 text-foreground">
-    <ServerSetupButton inline label={t("sync.server.steps.printCode")} mode="code" {roles} {disabled} bind:choice />
+    <ServerSetupButton inline label={t("sync.server.steps.printCode")} mode="code" {disabled} bind:choice />
     {t("sync.server.steps.printCodeWhere")}
   </p>
 </NumberedStep>

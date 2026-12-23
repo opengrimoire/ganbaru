@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { flushSync, mount, tick, unmount } from "svelte";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CollaborationError, type PersonMailboxStatus } from "$lib/api/collaboration";
 import { SyncCompanionError, type SyncCompanionOn } from "$lib/api/sync";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
@@ -48,6 +48,17 @@ async function settle(): Promise<void> {
   }
   flushSync();
 }
+
+/** jsdom has no Web Animations API, so transitions get an animation that finishes on the next microtask. */
+function finishedAnimation(): Animation {
+  const animation = { onfinish: null, cancel: () => undefined, currentTime: 0, playState: "finished", effect: null } as unknown as Animation;
+  queueMicrotask(() => animation.onfinish?.(new Event("finish") as AnimationPlaybackEvent));
+  return animation;
+}
+
+beforeAll(() => {
+  Element.prototype.animate = finishedAnimation;
+});
 
 describe("InvitationServerDialog", () => {
   let target: HTMLDivElement;
@@ -133,6 +144,10 @@ describe("InvitationServerDialog", () => {
     guide?.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain(" relay setup --endpoint "));
     expect(document.body.textContent).not.toContain(" anchor setup ");
+    const docker = [...document.querySelectorAll<HTMLInputElement>("input[type=radio]")]
+      .find((radio) => radio.closest("label")?.textContent?.trim() === "Docker");
+    docker?.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("sudo docker exec ganbaru-server /usr/local/bin/ganbaru-server relay setup "));
   });
 
   it("names the relay of an existing mailbox without asking to share the contact code again", async () => {

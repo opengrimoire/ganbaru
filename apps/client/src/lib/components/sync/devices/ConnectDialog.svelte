@@ -139,7 +139,7 @@
       close();
       return;
     }
-    if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type !== "checkbox") {
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement && !["checkbox", "radio"].includes(event.target.type)) {
       event.preventDefault();
       if (stepsSource === null) void serverSteps?.submit();
       else steps?.submit();

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { addSyncServer, SyncServerError } from "$lib/api/sync";
-  import ServerInstallSteps from "$lib/components/sync/ServerInstallSteps.svelte";
+  import ServerInstallSteps, { serverInstallStepCount } from "$lib/components/sync/ServerInstallSteps.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -44,6 +44,8 @@
   /** The text every anchor server setup code starts with. */
   const ANCHOR_CODE_PREFIX = "ganbaru-anchor:";
   const SERVER_ROLES = ["anchor", "relay"] as const;
+  /** The step that takes the setup code, the last one. */
+  const CODE_STEP = serverInstallStepCount(SERVER_ROLES) + 1;
 
   const { t } = getLocalization();
   let request = $state<AddState>({ phase: "idle" });
@@ -93,7 +95,7 @@
 
 <ol class="flex min-w-0 flex-col">
   <ServerInstallSteps roles={SERVER_ROLES} />
-  <NumberedStep number={3} total={3} beside="field">
+  <NumberedStep number={CODE_STEP} total={CODE_STEP} beside="field">
     <div class="min-w-0 flex-1">
       <MaskedCodeInput
         bind:input

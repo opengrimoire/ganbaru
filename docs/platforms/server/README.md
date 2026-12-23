@@ -2,7 +2,7 @@
 
 **Status: Implemented in source.** The optional `ganbaru-server` program runs on a machine you control. Relay mode, anchor mode, and their Settings exist; physical acceptance is pending.
 
-This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. There, "your own machine" is an anchor and "a rented one" is a relay. The app calls them **Server with a full copy** and **Encrypted server**, and it calls the device with the anchor role the **main device**. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
+This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. It first asks where the server runs: **Your own machine** is an anchor and **A rented server** is a relay. Then it asks what the server runs with, and it shows the commands for your answers. The app calls them **Server with a full copy** and **Encrypted server**, and it calls the device with the anchor role the **main device**. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
 
 ## Do you need a server?
 

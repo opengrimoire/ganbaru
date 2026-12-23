@@ -1,8 +1,7 @@
 <script lang="ts">
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import { getSync } from "$lib/stores/sync.svelte";
-  import { defaultServerSetupChoice, type ServerSetupChoice } from "$lib/sync/server-setup";
-  import type { ServerRole } from "$lib/sync/server-update";
+  import type { ServerSetupChoice } from "$lib/sync/server-setup";
   import type { ServerSetupMode } from "./ServerSetupDialog.svelte";
 
   /**
@@ -11,18 +10,15 @@
    */
   let {
     label,
-    roles,
     mode = "setup",
-    choice = $bindable(defaultServerSetupChoice(roles[0] ?? "anchor")),
+    choice = $bindable(),
     inline = false,
     disabled = false,
   }: {
     label: string;
-    /** The roles the opener can use, the recommended one first. */
-    roles: readonly ServerRole[];
     mode?: ServerSetupMode;
     /** What the user said about the server, which openers of the same server share. */
-    choice?: ServerSetupChoice;
+    choice: ServerSetupChoice;
     inline?: boolean;
     disabled?: boolean;
   } = $props();
@@ -43,6 +39,6 @@
 >{label}</button>
 {#if open}
   {#await import("./ServerSetupDialog.svelte") then { default: ServerSetupDialog }}
-    <ServerSetupDialog {roles} {mode} bind:choice version={sync.status.builds.thisDevice?.appVersion ?? null} onClose={() => { open = false; }} />
+    <ServerSetupDialog {mode} bind:choice version={sync.status.builds.thisDevice?.appVersion ?? null} onClose={() => { open = false; }} />
   {/await}
 {/if}

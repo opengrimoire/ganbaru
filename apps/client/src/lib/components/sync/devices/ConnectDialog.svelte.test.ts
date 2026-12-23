@@ -132,6 +132,13 @@ describe("ConnectDialog", () => {
     expect(field("pairing-code")).toBeTruthy();
   });
 
+  it("asks only what the server runs with when joining, because only the user's own server can admit a device", async () => {
+    await chooseServer();
+    expect(target.querySelectorAll("ol > li")).toHaveLength(4);
+    expect(target.textContent).toContain("What should the server run with?");
+    expect(target.textContent).not.toContain("Where should the server run?");
+  });
+
   it("opens the server's setup steps above the join steps and copies a command from them", async () => {
     writeTextToClipboard.mockResolvedValue(undefined);
     await chooseServer();
@@ -313,7 +320,7 @@ describe("ConnectDialog adding a device", () => {
   it("shows the server steps whole at once and adds the entered relay", async () => {
     addSyncServer.mockResolvedValue("proposed");
     enterServerCode("ganbaru-relay:abc");
-    expect(target.querySelectorAll("ol > li")).toHaveLength(3);
+    expect(target.querySelectorAll("ol > li")).toHaveLength(5);
     expect(target.querySelector("[role=checkbox], input[type=checkbox]")).toBeNull();
     buttonNamed(target, "Add server").click();
     await vi.waitFor(() => expect(addServer.onAdded).toHaveBeenCalledOnce());
@@ -385,27 +392,52 @@ describe("ConnectDialog adding a device", () => {
     expect(target.querySelector("#connect-computer-code-enter")).toBeNull();
   });
 
-  it("prints the setup code for the server chosen while installing it", async () => {
+  /** The radio button in `root` whose label is `name`. */
+  function radioNamed(root: ParentNode, name: string): HTMLInputElement {
+    const radio = Array.from(root.querySelectorAll<HTMLInputElement>("input[type=radio]"))
+      .find((candidate) => candidate.closest("label")?.textContent?.trim() === name);
+    if (!radio) throw new Error(`missing radio ${name}`);
+    return radio;
+  }
+
+  it("fills in the commands with where the server runs and what it runs with", async () => {
     open(false);
     target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
     flushSync();
+    expect(radioNamed(target, "Your own machine").checked).toBe(true);
+    expect(radioNamed(target, "Podman").checked).toBe(true);
+    radioNamed(target, "A rented server").click();
+    radioNamed(target, "Docker").click();
+    flushSync();
     buttonNamed(target, "Install Ganbaru server").click();
-    const choose = async (id: string): Promise<void> => {
-      const tab = await vi.waitFor(() => {
-        const found = document.querySelector<HTMLButtonElement>(id);
-        if (!found) throw new Error(`missing ${id}`);
-        return found;
-      });
-      tab.click();
-      flushSync();
-    };
-    await choose("#server-setup-role-relay");
-    await choose("#server-setup-kind-docker");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Install Ganbaru server with Docker"));
     expect(document.body.textContent).not.toContain(" setup --endpoint ");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await vi.waitFor(() => expect(document.querySelector("#server-setup-role-relay")).toBeNull());
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Install Ganbaru server with Docker"));
     buttonNamed(target, "Print a setup code").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("sudo docker exec ganbaru-server /usr/local/bin/ganbaru-server relay setup --endpoint "));
+  });
+
+  it("explains the places a server can run in and takes the one picked there", async () => {
+    open(false);
+    target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
+    flushSync();
+    buttonNamed(target, "What's the difference?").click();
+    flushSync();
+    const rented = Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"))
+      .find((button) => button.textContent?.includes("A rented server"));
+    if (!rented) throw new Error("missing rented server");
+    expect(rented.getAttribute("aria-pressed")).toBe("false");
+    rented.click();
+    await vi.waitFor(() => expect(document.querySelector("button[aria-pressed]")).toBeNull());
+    expect(radioNamed(target, "A rented server").checked).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not add the server when Enter is pressed on a choice", () => {
+    enterServerCode(CODE);
+    radioNamed(target, "Docker").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(addSyncServer).not.toHaveBeenCalled();
   });
 
   it("closes from its own footer while a device panel shows", () => {

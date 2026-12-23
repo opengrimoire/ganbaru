@@ -8,6 +8,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
   import { isLocalServerAddress } from "$lib/sync/server-delivery";
+  import { defaultServerSetupChoice } from "$lib/sync/server-setup";
   import ServerSetupButton from "$lib/components/sync/ServerSetupButton.svelte";
   import FullCopyDelivery from "./FullCopyDelivery.svelte";
   import {
@@ -30,6 +31,8 @@
   const { t } = getLocalization();
   const server = getInvitationServer();
   const fieldId = $props.id();
+  /** A server only for invitations runs as a relay, wherever it is. */
+  let newServer = $state(defaultServerSetupChoice("relay"));
   let code = $state("");
   let codeField = $state<HTMLInputElement | null>(null);
   let vaultButton = $state<HTMLButtonElement | null>(null);
@@ -167,7 +170,7 @@
         <label class="text-panel-detail text-muted-foreground" for={fieldId}>
           {vaultServer === null ? t("contacts.server.codeLabel") : t("contacts.server.otherCodeLabel")}
         </label>
-        <ServerSetupButton label={t("contacts.server.guide")} roles={["relay"]} />
+        <ServerSetupButton label={t("contacts.server.guide")} bind:choice={newServer} />
       </div>
       <MaskedCodeInput
         id={fieldId}

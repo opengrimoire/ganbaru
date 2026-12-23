@@ -14,7 +14,7 @@
     recoverVaultThroughServer,
     releaseStarterVault,
   } from "$lib/api/sync-devices";
-  import ServerInstallSteps from "$lib/components/sync/ServerInstallSteps.svelte";
+  import ServerInstallSteps, { serverInstallStepCount } from "$lib/components/sync/ServerInstallSteps.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { syncServerErrorLabel } from "$lib/sync/server";
@@ -81,7 +81,10 @@
     children?: Snippet;
   } = $props();
 
-  /** The command an anchor server operator runs to print a setup code. */
+  /** Only a server with a full copy can hand the vault to a new device. */
+  const SERVER_ROLES = ["anchor"] as const;
+  /** The step that takes the server's setup code, the last one. */
+  const SERVER_CODE_STEP = serverInstallStepCount(SERVER_ROLES) + 1;
 
   const { t } = getLocalization();
   const mobile = untrack(() => platform === "android");
@@ -129,7 +132,7 @@
   }
 
   function submitOnEnter(event: KeyboardEvent): void {
-    if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement)) return;
+    if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement) || event.target.type === "radio") return;
     event.preventDefault();
     submit();
   }
@@ -367,8 +370,8 @@
     {:else if source === "server"}
       <div class="mx-auto w-full max-w-md min-w-0">
         <ol class="flex flex-col">
-          <ServerInstallSteps roles={["anchor"]} disabled={serverBusy} />
-          <NumberedStep number={3} total={3} beside={mobile ? "text" : "field"}>
+          <ServerInstallSteps roles={SERVER_ROLES} disabled={serverBusy} />
+          <NumberedStep number={SERVER_CODE_STEP} total={SERVER_CODE_STEP} beside={mobile ? "text" : "field"}>
             <div class="min-w-0 flex-1">
               {#if mobile}{@render codeMode("server")}{/if}
               <div {...codeInputPanel("server")}>

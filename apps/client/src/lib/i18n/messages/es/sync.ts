@@ -79,16 +79,44 @@ export const sync = {
   serverSetup: {
     title: "Instala el servidor de Ganbaru",
     codeTitle: "Obtén un código de configuración del servidor de Ganbaru",
-    on: "en",
-    with: "con",
-    machines: {
-      anchor: "tu propio equipo",
-      relay: "rentado",
-      relayLead: "uno",
+    compare: "¿En qué se diferencian?",
+    place: {
+      question: "¿Dónde debe funcionar el servidor?",
+      anchor: {
+        label: "Tu propio equipo",
+        machine: "Cualquier equipo con Linux que siempre esté encendido, como una PC vieja, un servidor en casa o un NAS",
+        holds: "Guarda una copia completa de tu bóveda, que puede leer quien controle ese equipo",
+        joining: "Otros dispositivos pueden unirse solo con un código, incluso con tus computadoras apagadas",
+        reach: "Fuera de casa, tus dispositivos necesitan una VPN o un puerto abierto en tu router para llegar a él",
+      },
+      relay: {
+        label: "Un servidor rentado",
+        machine: "Un servidor pequeño con Linux por el que pagas a una empresa de hosting",
+        holds: "Guarda los cambios hasta que tus dispositivos los recogen, cifrados para que la empresa no pueda leerlos",
+        joining: "Para unirse, un dispositivo nuevo necesita otro de tus dispositivos",
+        reach: "Tus dispositivos pueden llegar a él desde cualquier lugar",
+      },
     },
-    about: {
-      anchor: "Guarda una copia completa de tu bóveda, así que tus dispositivos se sincronizan y otros pueden unirse con tus computadoras apagadas",
-      relay: "Guarda los cambios hasta que tus dispositivos los recogen, cifrados para que quien te renta el equipo no pueda leerlos",
+    kind: {
+      question: "¿Con qué debe funcionar el servidor?",
+      podman: {
+        label: "Podman",
+        installTitle: "Instala el servidor de Ganbaru con Podman",
+        updates: "Recomendado, porque se actualiza solo cada día y funciona sin acceso de administrador",
+        needs: "El equipo necesita Podman 5 o posterior",
+      },
+      docker: {
+        label: "Docker",
+        installTitle: "Instala el servidor de Ganbaru con Docker",
+        updates: "Lo actualizas a mano",
+        needs: "Ideal si el equipo ya tiene Docker, como muchos NAS",
+      },
+      binary: {
+        label: "Binario",
+        installTitle: "Instala el servidor de Ganbaru con el binario",
+        updates: "Lo actualizas a mano",
+        needs: "Funciona en Linux con systemd, sin Podman ni Docker",
+      },
     },
     steps: {
       podmanFiles: "En el servidor, crea la carpeta de datos y el archivo del servicio",
@@ -199,6 +227,7 @@ export const sync = {
     steps: {
       install: "Instala el servidor de Ganbaru",
       installWhere: "en un equipo que siempre esté encendido",
+      installThere: "en ese equipo",
       printCode: "Imprime un código de configuración",
       printCodeWhere: "en ese equipo",
     },

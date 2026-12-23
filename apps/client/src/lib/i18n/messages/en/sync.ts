@@ -74,16 +74,44 @@ export const sync = {
   serverSetup: {
     title: "Install Ganbaru server",
     codeTitle: "Get a setup code from the Ganbaru server",
-    on: "on",
-    with: "with",
-    machines: {
-      anchor: "your own machine",
-      relay: "rented one",
-      relayLead: "a",
+    compare: "What's the difference?",
+    place: {
+      question: "Where should the server run?",
+      anchor: {
+        label: "Your own machine",
+        machine: "Any Linux machine that stays on, such as an old PC, a home server, or a NAS",
+        holds: "Keeps a full copy of your vault, which anyone who controls that machine can read",
+        joining: "New devices can join with only a code, even while your computers are off",
+        reach: "Away from home, your devices need a VPN or an open port on your router to reach it",
+      },
+      relay: {
+        label: "A rented server",
+        machine: "A small Linux server that you pay a hosting company for",
+        holds: "Holds changes until your devices pick them up, encrypted so that the company can't read them",
+        joining: "New devices need one of your other devices to join",
+        reach: "Your devices can reach it from anywhere",
+      },
     },
-    about: {
-      anchor: "It keeps a full copy of your vault, so your devices sync and new ones can join while your computers are off",
-      relay: "It holds changes until your devices pick them up, encrypted so that whoever rents you the machine can't read them",
+    kind: {
+      question: "What should the server run with?",
+      podman: {
+        label: "Podman",
+        installTitle: "Install Ganbaru server with Podman",
+        updates: "Recommended, because it updates itself every day and runs without administrator access",
+        needs: "The machine needs Podman 5 or later",
+      },
+      docker: {
+        label: "Docker",
+        installTitle: "Install Ganbaru server with Docker",
+        updates: "You update it by hand",
+        needs: "Best when the machine already has Docker, like many NAS do",
+      },
+      binary: {
+        label: "Binary",
+        installTitle: "Install Ganbaru server with the binary",
+        updates: "You update it by hand",
+        needs: "Works on Linux with systemd, without Podman or Docker",
+      },
     },
     steps: {
       podmanFiles: "On the server, create the data folder and the service file",
@@ -194,6 +222,7 @@ export const sync = {
     steps: {
       install: "Install Ganbaru server",
       installWhere: "on a machine that is always on",
+      installThere: "on that machine",
       printCode: "Print a setup code",
       printCodeWhere: "on that machine",
     },

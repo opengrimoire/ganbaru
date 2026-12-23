@@ -10,6 +10,7 @@ Status: Partial. The invitation, acceptance, invitation code, and mailbox contac
 | Member with Can view or Can comment | Write beyond their level with a modified client | Invariant 3 on every replica: the operation is invalid and their writer stops being accepted |
 | Removed person | Keep reading, keep writing, rejoin with an old invitation | Invariant 8, key rotation, cutoffs and late changes, and single-use invitations; what they already hold cannot be recalled |
 | Relay operator or thief of its disk | Read, forge, replay, or drop records and mailbox messages | Records, assets, and mailbox messages are sealed and signed; the relay sees the metadata [Network and privacy](network-and-privacy.md#relay-encryption) lists and can withhold delivery |
+| Stranger who breaks into the relay beside an anchor server | Reach the vault, its keys, or the home network from there | The relay runs as a separate confined process that starts only with its [confinement](network-and-privacy.md#companion-process); it then has the powers of a relay operator |
 | Attacker on the same LAN | Impersonate a peer, probe listeners | Pinned mutual TLS, hourly discovery tags, and bounded, rate-limited frames before authentication |
 | Stranger with a leaked invitation code | Join | Invariant 9: the inviter sees the redeemer's name and verification code and must approve |
 | Contact who spams or phishes with invitations | Flood the inbox, pose as someone else | Invite trust enforced on receipt, caps, expiry, and the sender's verification code beside each invitation |
@@ -260,7 +261,8 @@ These hold in the current build and keep every invariant above unless a line say
 - A relay join can stall until a direct link, for example when a key epoch predates the new device's published key.
 - A removed person reads nothing new through the relay once the next key epoch is registered there. Before that, they can read what an unaware device pushes. [Network and privacy](network-and-privacy.md#relay-encryption) owns the details.
 - A relay restored from a backup accepts an older key epoch, and its credential, until an up-to-date device registers the newer one.
-- A removed or demoted admin keeps relay authority until a live admin completes a relay pass. A malicious current admin can lock the others out of the relay.
+- A removed or demoted admin keeps relay authority until a live admin completes a relay pass. On a companion relay, this ends when the server learns of the removal. A malicious current admin can lock the others out of the relay.
+- The relay beside an anchor server shows that server's public address to everyone who shares with the person. [Companion process](network-and-privacy.md#companion-process) lists what its confinement leaves open.
 - Another user of the same relay who knows a space id can claim it first, which leaves that space on direct links only.
 - Answering a contact request that arrived by mailbox shows this device's IP address to the requester's relay.
 - The mailbox caps messages per unknown sender key, not per source. One source with many keys can block new contact requests for up to 8 days. A new mailbox and card is the mitigation.

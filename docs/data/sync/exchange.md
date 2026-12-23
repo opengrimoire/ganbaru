@@ -208,7 +208,7 @@ Checks:
 - The operations of a shared space wait for its bind in the parent log.
 - Sync status is kept per shared space and summed into the one sync status the interface shows.
 
-**Relay of a shared space.** While the personal log names a relay, the desktop that anchors a shared space with no server claims that relay for it. A failed claim leaves the space direct, with its reason in the space's status. The desktop adopts an existing claim only when the relay accepts the space's access key and names this desktop's admin key. A space keeps its server when the personal relay changes.
+**Relay of a shared space.** While the personal log names a relay, or an anchor server with a [companion relay](../sync.md#companion-relay), the desktop that anchors a shared space with no server claims that relay for it. A failed claim leaves the space direct, with its reason in the space's status. The desktop adopts an existing claim only when the relay accepts the space's access key and names this desktop's admin key. A space keeps its server when the personal relay changes.
 
 **Keys and proposals.** Each shared space keeps its own key epochs, which its anchor seals.
 

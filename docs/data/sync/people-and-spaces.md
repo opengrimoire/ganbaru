@@ -85,7 +85,7 @@ A device live in a shared parent joins each child space that the parent binds, w
 
 The device then fetches the child's checkpoint from that anchor and imports it against the charter digest of the bind. The anchor refuses the checkpoint to a device that the parent removed or is removing.
 
-A device that cannot reach the child's anchor on the LAN asks through the parent's relay. This needs a desktop anchor, and the requester must be a contact of the person whose device anchors the child. The anchor applies the same gate, and grants a one-time checkpoint download only when both spaces name the same relay. It drops replayed requests and answers no refusal. A space whose sharer has no relay moves changes between people only over direct links to its anchor.
+A device that cannot reach the child's anchor on the LAN asks through the parent's relay. This needs a desktop anchor, and the requester must be a contact of the person whose device anchors the child. The anchor applies the same gate, and grants a one-time checkpoint download only when both spaces name the same relay. It drops replayed requests and answers no refusal. A space whose sharer has no relay moves changes between people only over direct links to its anchor. An anchor server counts as a relay here only while its [companion relay](../sync.md#companion-relay) is on.
 
 A device without the person key, or one the parent's anchor enrolled, does not ask on its own. It reaches a child through the personal enrollments, once another device of its person that holds the key is live there.
 

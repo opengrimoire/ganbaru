@@ -2,7 +2,7 @@
 //! directory until the anchor ends it.
 
 use super::confine::{self, ConfineError, Handles, Rights};
-use super::control::{self, FromCompanion, Message, Refusal, ToCompanion};
+use super::control::{self, FromCompanion, Message, Refusal, ToCompanion, VaultClaimant};
 use crate::config::DATABASE_FILE;
 use crate::identity::RelayIdentity;
 use crate::lock_data_dir;
@@ -16,6 +16,10 @@ use tokio::io::AsyncWriteExt;
 
 /// Most threads for blocking work. The relay does its own on the store's thread.
 const MAX_BLOCKING_THREADS: usize = 4;
+/// Largest the companion's database file grows. The limits of its lanes add up to about 4.2 GiB:
+/// 1 GiB of records and assets in shared spaces, 1 GiB of checkpoints, 1 GiB each of
+/// authorization records and proposals over 64 spaces, and the mailboxes.
+pub const MAX_DATABASE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 /// Longest the store may take to close.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -73,12 +77,21 @@ async fn serve(handles: Handles) -> Result<(), String> {
     let mut control = tokio::net::UnixStream::from_std(handles.control).map_err(adopt)?;
     let listener = tokio::net::TcpListener::from_std(handles.listener).map_err(adopt)?;
 
+    // The anchor answers the confinement with who may claim, so the relay never serves with the
+    // admins of an earlier run.
+    let claimant = match control::receive(&mut control).await? {
+        Some(ToCompanion::Claimant(claimant)) => claimant,
+        Some(ToCompanion::Stop) | None => return Ok(()),
+    };
     let directory = Path::new(".");
     let opened = async {
         let lock = lock_data_dir(directory)?;
         let identity = RelayIdentity::load_or_create(directory)?;
+        let database = directory.join(DATABASE_FILE);
         let store =
-            RelayStore::open(&directory.join(DATABASE_FILE), RetentionPolicy::default()).await?;
+            RelayStore::open_within(&database, RetentionPolicy::default(), MAX_DATABASE_BYTES)
+                .await?;
+        give_claimant(&store, &claimant).await?;
         Ok::<_, String>((lock, identity, store))
     }
     .await;
@@ -106,16 +119,30 @@ async fn serve(handles: Handles) -> Result<(), String> {
         .map_err(|error| format!("report readiness: {error}"))?;
     let ended = tokio::select! {
         () = server.run() => Ok(()),
-        ended = control_end(&mut control) => ended,
+        ended = follow_anchor(&mut control, &store) => ended,
     };
     // A connection that still holds the store ends with the process.
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, store.close()).await;
     ended
 }
 
-/// Waits until the anchor says stop or is gone. Anything else on the socket is an error.
-async fn control_end(control: &mut tokio::net::UnixStream) -> Result<(), String> {
-    match control::receive(control).await? {
-        Some(ToCompanion::Stop) | None => Ok(()),
+/// Applies each change of who may claim until the anchor says stop or is gone. A change that
+/// cannot be stored is an error, because the relay would go on with admins that were removed.
+async fn follow_anchor(
+    control: &mut tokio::net::UnixStream,
+    store: &RelayStore,
+) -> Result<(), String> {
+    loop {
+        match control::receive(control).await? {
+            Some(ToCompanion::Claimant(claimant)) => give_claimant(store, &claimant).await?,
+            Some(ToCompanion::Stop) | None => return Ok(()),
+        }
     }
+}
+
+async fn give_claimant(store: &RelayStore, claimant: &VaultClaimant) -> Result<(), String> {
+    store
+        .set_vault_claimant(&claimant.space(), claimant.admins())
+        .await
+        .map_err(|error| format!("store who may claim: {error}"))
 }

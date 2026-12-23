@@ -18,7 +18,7 @@ mod syscalls;
 
 pub use child::run;
 pub use confine::{Handles, Rights};
-pub use control::{FromCompanion, Refusal, ToCompanion};
+pub use control::{FromCompanion, Refusal, ToCompanion, VaultClaimant};
 pub use spawn::{Started, start};
 
 /// The command line argument that starts the companion. It is not part of the documented usage,

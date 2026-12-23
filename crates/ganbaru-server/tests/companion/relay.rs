@@ -4,12 +4,11 @@ use crate::scene::Scene;
 use crate::{Failure, bind};
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_server::companion::control;
-use ganbaru_server::companion::{FromCompanion, Refusal, Started, ToCompanion, control::Message};
-use ganbaru_server::config::DATABASE_FILE;
+use ganbaru_server::companion::{
+    FromCompanion, Refusal, Started, ToCompanion, VaultClaimant, control::Message,
+};
 use ganbaru_server::identity::RelayIdentity;
 use ganbaru_server::server::unix_time_ms;
-use ganbaru_server::setup;
-use ganbaru_server::store::{RelayStore, RetentionPolicy};
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::relay::RELAY_NONCE_BYTES;
 use ganbaru_sync_contracts::{
@@ -18,11 +17,12 @@ use ganbaru_sync_contracts::{
 use ganbaru_sync_network::dial::LoopbackPolicy;
 use ganbaru_sync_network::protocol::relay::{
     RELAY_AUTH_DOMAIN, RELAY_CHECKPOINT_CHUNK_BYTES, RelayAssetOutcome, RelayCheckpointLocator,
-    RelayCheckpointSecret, RelayPushOutcome, RelayRequest, RelayResponse, RelaySetupToken,
-    encode_relay_asset, encode_relay_bytes,
+    RelayCheckpointSecret, RelayPushOutcome, RelayRequest, RelayResponse, encode_relay_asset,
+    encode_relay_bytes,
 };
 use ganbaru_sync_replica::relay::{
-    Connection, RelayCheckpoint, RelayTarget, claim_space, fetch_relay_checkpoint, mailbox,
+    Claimant, Connection, RelayCheckpoint, RelayError, RelayProblem, RelayTarget,
+    claim_space_authorized, fetch_relay_checkpoint, mailbox,
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -33,6 +33,8 @@ use tokio::net::UnixStream;
 /// Longest any step of a companion may take.
 const STEP_LIMIT: Duration = Duration::from_secs(30);
 const EPOCH: u32 = 1;
+/// The space of the vault the companion serves.
+const VAULT: SpaceId = SpaceId::from_bytes([9; 16]);
 
 /// A companion with the runtime's view of its control socket.
 struct Companion {
@@ -57,6 +59,29 @@ impl Companion {
         match self.next().await? {
             Some(message) if message == expected => Ok(()),
             other => Err(format!("{other:?} instead of {expected:?}: {}", self.errors()).into()),
+        }
+    }
+
+    /// Tells the companion that `admins` may claim.
+    async fn follow(&mut self, admins: &[&AdminKeyPair]) -> Result<(), Failure> {
+        let admins = admins.iter().map(|admin| admin.public_key()).collect();
+        let claimant = VaultClaimant::new(VAULT, admins).ok_or("too many admins")?;
+        let message = ToCompanion::Claimant(claimant).encode();
+        Ok(self.control.write_all(&message).await?)
+    }
+
+    /// Expects the confinement, answers it with `admin`, and returns what the companion says next.
+    async fn begin(&mut self, admin: &AdminKeyPair) -> Result<Option<FromCompanion>, Failure> {
+        self.expect(FromCompanion::Confined).await?;
+        self.follow(&[admin]).await?;
+        self.next().await
+    }
+
+    /// Expects a start that ends in `ready`.
+    async fn resume(&mut self, admin: &AdminKeyPair, ready: FromCompanion) -> Result<(), Failure> {
+        match self.begin(admin).await? {
+            Some(message) if message == ready => Ok(()),
+            other => Err(format!("{other:?} instead of {ready:?}: {}", self.errors()).into()),
         }
     }
 
@@ -111,10 +136,11 @@ pub fn serve(program: &Path, arguments: &[&str]) -> Result<(), Failure> {
             Companion::adopt(started)
         };
 
+        let admin = new_admin()?;
         // The first start finds an empty folder and makes the identity and the store.
         let mut companion = start()?;
-        companion.expect(FromCompanion::Confined).await?;
-        let Some(ready @ FromCompanion::Ready { fingerprint }) = companion.next().await? else {
+        let Some(ready @ FromCompanion::Ready { fingerprint }) = companion.begin(&admin).await?
+        else {
             return Err(format!("the first start failed: {}", companion.errors()).into());
         };
         companion.stop().await?;
@@ -123,23 +149,25 @@ pub fn serve(program: &Path, arguments: &[&str]) -> Result<(), Failure> {
             return Err("it reported the fingerprint of another identity".into());
         }
 
-        let tokens = issue_tokens(&directory, &identity, &endpoint).await?;
         let target = RelayTarget {
             endpoints: vec![endpoint],
             certificate_fingerprint: fingerprint,
         };
 
         let mut companion = start()?;
-        companion.expect(FromCompanion::Confined).await?;
-        companion.expect(ready).await?;
-        let space = SharedSpace::new()?;
+        companion.resume(&admin, ready).await?;
+        let space = SharedSpace::new(1)?;
         let used = async {
-            space.claim(&target, &tokens.space).await?;
+            space.claim(&target, &admin).await?;
             space.push(&target).await?;
             space.pull(&target).await?;
             space.exchange_asset(&target).await?;
             space.exchange_checkpoint(&target).await?;
-            exchange_message(&target, &tokens.mailbox).await
+            exchange_message(&target, &admin).await?;
+            // A stranger claims nothing, and neither does an admin that was removed.
+            refuses_claims(&target, &new_admin()?).await?;
+            companion.follow(&[]).await?;
+            refuses_claims(&target, &admin).await
         };
         if let Err(error) = used.await {
             return Err(format!("{error}; the companion said: {}", companion.errors()).into());
@@ -152,16 +180,14 @@ pub fn serve(program: &Path, arguments: &[&str]) -> Result<(), Failure> {
             return Err("a killed companion still spoke".into());
         }
         let mut companion = start()?;
-        companion.expect(FromCompanion::Confined).await?;
-        companion.expect(ready).await?;
+        companion.resume(&admin, ready).await?;
         space.pull(&target).await?;
 
         companion.stop().await?;
 
         // A companion whose anchor is gone ends by itself.
         let mut companion = start()?;
-        companion.expect(FromCompanion::Confined).await?;
-        companion.expect(ready).await?;
+        companion.resume(&admin, ready).await?;
         companion.control.shutdown().await?;
         let ended = companion.process.wait()?;
         if !ended.success() {
@@ -195,31 +221,30 @@ pub fn refuses(started: Started, endpoint: &str, refusal: Refusal) -> Result<(),
     })
 }
 
-struct Tokens {
-    space: RelaySetupToken,
-    mailbox: RelaySetupToken,
+/// Expects that `admin` can neither claim a space nor create a mailbox.
+async fn refuses_claims(target: &RelayTarget, admin: &AdminKeyPair) -> Result<(), Failure> {
+    let refused = |outcome: Result<(), RelayError>| match outcome {
+        Err(error) if error.problem == RelayProblem::AdminRefused => Ok(()),
+        other => Err(Failure::from(format!(
+            "a claim without the right ended with {other:?}"
+        ))),
+    };
+    let space = SharedSpace::new(4)?;
+    refused(space.try_claim(target, admin).await)?;
+    let (_, owner) = PersonKeyPair::generate().map_err(|error| format!("{error:?}"))?;
+    let id = MailboxId::generate().map_err(|error| format!("{error:?}"))?;
+    let owner_key = mailbox::person_owner_key(&owner, &id).map_err(failed("owner key"))?;
+    let claimant = Claimant {
+        space: VAULT,
+        admin,
+    };
+    let loopback = LoopbackPolicy::Allow;
+    refused(mailbox::create_mailbox_authorized(target, id, loopback, &claimant, &owner_key).await)
 }
 
-async fn issue_tokens(
-    directory: &Path,
-    identity: &RelayIdentity,
-    endpoint: &str,
-) -> Result<Tokens, Failure> {
-    let store =
-        RelayStore::open(&directory.join(DATABASE_FILE), RetentionPolicy::default()).await?;
-    let mut issued = Vec::new();
-    for _ in 0..2 {
-        let endpoints = vec![endpoint.to_string()];
-        let code = setup::issue(&store, identity, endpoints, unix_time_ms()).await?;
-        issued.push(code.code.token);
-    }
-    store.close().await;
-    let mut issued = issued.into_iter();
-    let mut next = || issued.next().ok_or("a token is missing");
-    Ok(Tokens {
-        space: next()?,
-        mailbox: next()?,
-    })
+fn new_admin() -> Result<AdminKeyPair, Failure> {
+    let (_, admin) = AdminKeyPair::generate().map_err(|error| format!("{error:?}"))?;
+    Ok(admin)
 }
 
 /// A space with one writer, as its devices know it.
@@ -239,30 +264,39 @@ fn expect_response(response: &RelayResponse, expected: &RelayResponse) -> Result
 }
 
 impl SharedSpace {
-    fn new() -> Result<Self, Failure> {
-        let (_, admin) = AdminKeyPair::generate().map_err(|error| format!("{error:?}"))?;
+    fn new(id: u8) -> Result<Self, Failure> {
         Ok(Self {
-            id: SpaceId::from_bytes([1; 16]),
+            id: SpaceId::from_bytes([id; 16]),
             key: SpaceKey::generate(EPOCH).map_err(|error| format!("{error:?}"))?,
-            admin,
+            admin: new_admin()?,
             writer: WriterId::from_bytes([2; 16]),
         })
     }
 
-    async fn claim(&self, target: &RelayTarget, token: &RelaySetupToken) -> Result<(), Failure> {
-        let admins = [self.admin.public_key()];
-        claim_space(
+    async fn claim(&self, target: &RelayTarget, vault_admin: &AdminKeyPair) -> Result<(), Failure> {
+        self.try_claim(target, vault_admin)
+            .await
+            .map_err(failed("claim"))
+    }
+
+    async fn try_claim(
+        &self,
+        target: &RelayTarget,
+        vault_admin: &AdminKeyPair,
+    ) -> Result<(), RelayError> {
+        claim_space_authorized(
             target,
             self.id,
             LoopbackPolicy::Allow,
-            token,
+            &Claimant {
+                space: VAULT,
+                admin: vault_admin,
+            },
             &self.key,
             &self.admin,
-            &admins,
+            &[self.admin.public_key()],
         )
         .await
-        .map_err(|error| format!("claim: {error}"))?;
-        Ok(())
     }
 
     async fn connect(&self, target: &RelayTarget) -> Result<Connection, Failure> {
@@ -410,13 +444,17 @@ impl SharedSpace {
 }
 
 /// Leaves a message in a new mailbox as one person and takes it as the other.
-async fn exchange_message(target: &RelayTarget, token: &RelaySetupToken) -> Result<(), Failure> {
+async fn exchange_message(target: &RelayTarget, admin: &AdminKeyPair) -> Result<(), Failure> {
     let person = || PersonKeyPair::generate().map_err(|error| format!("{error:?}"));
     let ((_, sender), (_, owner)) = (person()?, person()?);
     let id = MailboxId::generate().map_err(|error| format!("{error:?}"))?;
     let owner_key = mailbox::person_owner_key(&owner, &id).map_err(failed("owner key"))?;
     let loopback = LoopbackPolicy::Allow;
-    mailbox::create_mailbox(target, id, loopback, token, &owner_key)
+    let claimant = Claimant {
+        space: VAULT,
+        admin,
+    };
+    mailbox::create_mailbox_authorized(target, id, loopback, &claimant, &owner_key)
         .await
         .map_err(failed("create mailbox"))?;
     let message = MailboxMessage::new(

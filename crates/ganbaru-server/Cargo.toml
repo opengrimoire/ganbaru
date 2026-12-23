@@ -35,5 +35,21 @@ sqlx = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { workspace = true }
+libc = { workspace = true }
+rustix = { workspace = true, features = ["stdio"] }
+seccompiler = { workspace = true }
+
 [dev-dependencies]
 ganbaru-db = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { workspace = true, features = ["net", "thread"] }
+
+# The escape checks start themselves again as the processes they need.
+[[test]]
+name = "companion"
+path = "tests/companion/main.rs"
+harness = false

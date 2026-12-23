@@ -1,10 +1,16 @@
 //! Command line entry of the Ganbaru self-hosted server.
 
+#[cfg(target_os = "linux")]
+use ganbaru_server::companion;
 use ganbaru_server::config::{self, Command, DATA_DIR_ENV, USAGE, VERSION};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(companion::COMMAND.as_ref()) {
+        return companion::run(companion::Rights::Newest);
+    }
     let default_data_dir = std::env::var_os(DATA_DIR_ENV).map(PathBuf::from);
     let command = match config::parse(std::env::args().skip(1), default_data_dir) {
         Ok(command) => command,

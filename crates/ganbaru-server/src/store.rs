@@ -424,7 +424,9 @@ impl RelayStore {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Full)
             .pragma("trusted_schema", "OFF")
-            .pragma("cell_size_check", "ON");
+            .pragma("cell_size_check", "ON")
+            // A confined relay reaches no directory for temporary files.
+            .pragma("temp_store", "MEMORY");
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)

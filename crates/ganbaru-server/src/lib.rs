@@ -11,6 +11,8 @@
 //! In [`anchor`] mode the same binary instead runs a headless enrolled replica of one vault.
 
 pub mod anchor;
+#[cfg(target_os = "linux")]
+pub mod companion;
 pub mod config;
 pub mod identity;
 pub mod limits;

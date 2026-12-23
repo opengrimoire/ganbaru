@@ -27,8 +27,8 @@
     disabled?: boolean;
   } = $props();
 
-  /** The padding only enlarges the touch target: inline padding leaves the line height as it is. */
-  const INLINE_CLASS = "rounded-sm text-start font-medium text-foreground underline decoration-primary decoration-2 underline-offset-4 hover:text-primary disabled:pointer-events-none disabled:opacity-55 pointer-coarse:py-3";
+  /** The padding enlarges the touch target. A button is laid out as an inline block, so the matching negative margin keeps the line height. */
+  const INLINE_CLASS = "rounded-sm text-start font-medium text-foreground underline decoration-primary decoration-2 underline-offset-4 hover:text-primary disabled:pointer-events-none disabled:opacity-55 pointer-coarse:-my-2 pointer-coarse:py-2";
 
   const sync = getSync();
   let open = $state(false);

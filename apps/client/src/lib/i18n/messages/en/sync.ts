@@ -193,7 +193,7 @@ export const sync = {
     codePlaceholder: "ganbaru-relay:… or ganbaru-anchor:…",
     steps: {
       install: "Install Ganbaru server",
-      installWhere: "on a machine that's always on",
+      installWhere: "on a machine that is always on",
       printCode: "Print a setup code",
       printCodeWhere: "on that machine",
     },

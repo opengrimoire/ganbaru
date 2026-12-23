@@ -37,7 +37,7 @@ Pick one mode per server, and one server per vault.
 - An open port in the machine's firewall, if it has one. Run `sudo ufw allow 43823/tcp`, or `sudo firewall-cmd --permanent --add-port=43823/tcp && sudo firewall-cmd --reload`. Docker usually opens published ports by itself.
 - The same version as your app. Ganbaru updates itself, so let the server update too ([Updates](#updates)).
 
-Below, `<address>` is an address your devices can reach. You can replace `anchor` with `relay`. `ganbaru-server help` lists every command.
+Below, `<address>` is an address your devices can reach. You can replace `anchor` with `relay`. `ganbaru-server help` lists every command. `ganbaru-server licenses` prints the licenses of the server and of the software in it.
 
 ## Run it with Podman
 

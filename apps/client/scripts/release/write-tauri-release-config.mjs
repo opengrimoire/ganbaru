@@ -3,6 +3,7 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { appImageSystemLicenseFiles } from "./appimage-system-licenses.mjs";
 import { packageRepoPublicKey, updaterPublicKey } from "./release-public-keys.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -79,6 +80,7 @@ const config = {
     linux: {
       appimage: {
         files: {
+          ...(process.platform === "linux" && appImageSystemLicenseFiles()),
           [NATIVE_HOST_INSTALL_PATH]: NATIVE_HOST_BUNDLE_SOURCE,
         },
       },

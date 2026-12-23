@@ -457,7 +457,7 @@ describe("replaced vault backups", () => {
         "restore",
       ),
     ).toBe(
-      "This computer anchors your other devices and this copy would undo changes they already follow. Hand the anchor over or remove those devices, then restore.",
+      "This is the main device, and this copy would undo changes your other devices already follow. Make another device the main one or remove those devices, then restore.",
     );
   });
 });

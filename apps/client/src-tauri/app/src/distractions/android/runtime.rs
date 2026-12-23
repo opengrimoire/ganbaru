@@ -3,9 +3,9 @@
 use super::{
     GUARDIAN_SYNC, MAX_DRAIN_BATCHES,
     projection::{GuardianCapture, LastGoodUsage, NotificationCopy, fallback_sources},
-    synchronize_locked,
+    retry_until, synchronize_locked,
 };
-use crate::{distractions::limits, vault};
+use crate::{distractions::limits, vault, vault::quiescence::RUNTIME_PAUSE_LIMIT};
 use ganbaru_distractions::device_apps::{self, PublishSchedule};
 use ganbaru_mobile_distractions::MobileDistractionsExt;
 use ganbaru_sync::domains::distractions::DeviceApp;
@@ -21,7 +21,10 @@ use tauri::{Manager, Runtime};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_VIEW_AGE: Duration = Duration::from_secs(10);
-const DRAIN_WAIT: Duration = Duration::from_secs(5);
+/// Pause between attempts to take the publication frame or reach Guardian during a vault change.
+const PAUSE_RETRY_INTERVAL: Duration = Duration::from_millis(250);
+/// How long reactivation waits for a configuration edit that still holds the publication frame.
+const RESUME_WAIT: Duration = Duration::from_secs(2);
 
 struct Frame {
     generation: u64,
@@ -240,16 +243,19 @@ pub(crate) fn commit_configuration<R: Runtime>(
     result
 }
 
-/// Freeze native publication and revoke Guardian rules before a vault pointer change.
-pub(crate) fn freeze_for_selection<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
+/// Freeze native publication and revoke Guardian rules before a vault pointer change. Publication
+/// stays frozen between attempts, so the refresh loop cannot compete with a slow Guardian start.
+fn freeze_until<R: Runtime>(app: &tauri::AppHandle<R>, deadline: Instant) -> Result<(), String> {
     let Some(control) = control(app) else {
         return Ok(());
     };
-    let mut frame = current_frame(&control)?;
+    let mut frame = retry_until(deadline, PAUSE_RETRY_INTERVAL, || current_frame(&control))?;
     revise(&mut frame)?;
     let previously_active = frame.active;
     frame.active = false;
-    let result = app.mobile_distractions().invalidate_rules();
+    let result = retry_until(deadline, PAUSE_RETRY_INTERVAL, || {
+        app.mobile_distractions().invalidate_rules()
+    });
     if result.is_err() {
         frame.active = previously_active;
         drop(frame);
@@ -262,11 +268,12 @@ pub(crate) fn freeze_for_selection<R: Runtime>(app: &tauri::AppHandle<R>) -> Res
 pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
+    let deadline = Instant::now() + RUNTIME_PAUSE_LIMIT;
     let freeze_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || freeze_for_selection(&freeze_app))
+    tauri::async_runtime::spawn_blocking(move || freeze_until(&freeze_app, deadline))
         .await
         .map_err(|error| format!("Guardian vault replacement invalidation worker: {error}"))??;
-    let guard = tokio::time::timeout(DRAIN_WAIT, GUARDIAN_SYNC.lock())
+    let guard = tokio::time::timeout_at(deadline.into(), GUARDIAN_SYNC.lock())
         .await
         .map_err(|_| "Guardian accounting did not drain before vault replacement")?;
     drop(guard);
@@ -280,7 +287,9 @@ pub(crate) fn resume_after_vault_replacement<R: Runtime>(
     let Some(control) = control(app) else {
         return Ok(());
     };
-    let mut frame = current_frame(&control)?;
+    let mut frame = retry_until(Instant::now() + RESUME_WAIT, PAUSE_RETRY_INTERVAL, || {
+        current_frame(&control)
+    })?;
     if !control.stopped.load(Ordering::Acquire) {
         revise(&mut frame)?;
         frame.active = true;

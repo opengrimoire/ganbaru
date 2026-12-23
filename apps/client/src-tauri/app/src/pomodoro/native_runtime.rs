@@ -50,7 +50,9 @@ pub(crate) const ACTIVITY_RETRY_INTERVAL_MS: i64 = 15_000;
 const ACTIVE_TICK_INTERVAL_MS: i64 = 1000;
 const PAUSED_PRESENTATION_INTERVAL_MS: i64 = 180;
 const ERROR_RETRY_INTERVAL_MS: i64 = 5000;
-const FREEZE_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Outlasts the platform delivery's own limit, so its more specific error is the one reported.
+const FREEZE_REQUEST_TIMEOUT: Duration =
+    crate::vault::quiescence::RUNTIME_PAUSE_LIMIT.saturating_add(Duration::from_secs(5));
 /// The Android ongoing notification action that resumes a manual pause.
 #[cfg(target_os = "android")]
 const NOTIFICATION_RESUME_ACTION: &str = "resume";

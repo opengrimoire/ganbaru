@@ -72,6 +72,21 @@ describe("formatSyncDeviceError", () => {
     );
   });
 
+  it("explains a slow Android background service instead of a busy or unreachable coordinator", () => {
+    for (const cause of [
+      "invalidate Guardian rules: Distractions guardian is unavailable",
+      "Guardian publication is busy; retry this operation",
+      "Native Focus platform delivery has not quiesced",
+    ]) {
+      const message = `Android background service did not pause for the vault change: ${cause}`;
+      expect(formatSyncDeviceError(message, t)).toBe("syncDevices.androidServiceSlow");
+    }
+  });
+
+  it("explains a dropped vault copy as a connectivity failure", () => {
+    expect(formatSyncDeviceError("transfer was interrupted", t)).toBe("syncDevices.unreachable");
+  });
+
   it("explains a busy coordinator instead of a connectivity failure", () => {
     const message = "the coordinator is handling too many connections; retry shortly";
     expect(formatSyncDeviceError(message, t)).toBe("syncDevices.coordinatorBusy");

@@ -27,7 +27,7 @@ Also run the distraction blocker cases in [Android acceptance](android.md#distra
 - Suspend the WebView while the process and Guardian are available. Shared usage refreshes, and exhausted limits enforce.
 - Usage recorded between native capture and rule application counts exactly once.
 - During publication, disable or replace a rule, switch vaults, or complete or abort a snapshot bootstrap. An old capture never reinstalls the earlier rule snapshot.
-- Delay Guardian IPC during configuration changes, vault selection, and exit. Busy changes return a retry error. Shutdown does not wait on the publisher.
+- Delay Guardian IPC during configuration changes, vault replacement, and exit. Busy changes return a retry error. Vault replacement waits up to 30 seconds, then fails without replacing anything. Shutdown does not wait on the publisher.
 - Remove the application process while Guardian remains. Local counting and retained enforcement continue.
 - Interrupt an enrolled device's acknowledgement after the accepted cache commits. Totals stay consistent across retries and restart.
 - Cross local midnight during a capture, and change the timezone. Old-window totals never authorize a new-window block.

@@ -9,8 +9,6 @@ use super::{FocusProjection, error};
 
 mod worker;
 
-const QUIESCENCE_TIMEOUT: Duration = Duration::from_secs(5);
-
 #[derive(Clone)]
 struct AcceptedDelivery {
     projection: FocusProjection,
@@ -101,23 +99,24 @@ impl DeliveryHandle {
         Ok(())
     }
 
-    /// A timeout stops the handoff; it never cancels a blocking platform operation.
+    /// A timeout stops the handoff; it never cancels a blocking platform operation. The worker
+    /// repeats a failed revocation, so its error is reported only when the limit passes.
     pub async fn freeze(&mut self) -> Result<(), FocusExecutionError> {
-        self.freeze_with_timeout(QUIESCENCE_TIMEOUT).await
+        self.freeze_with_timeout(crate::vault::quiescence::RUNTIME_PAUSE_LIMIT)
+            .await
     }
 
     async fn freeze_with_timeout(&mut self, timeout: Duration) -> Result<(), FocusExecutionError> {
         let sequence = self.begin_freeze()?;
+        let mut failure = None;
         let wait = async {
             loop {
                 if self.quiescent(sequence) {
                     return Ok(());
                 }
                 let status = self.feedback.borrow().clone();
-                if status.sequence == sequence
-                    && let Some(message) = status.message
-                {
-                    return Err(error(FocusErrorCode::Unavailable, message));
+                if status.sequence == sequence && status.message.is_some() {
+                    failure = status.message;
                 }
                 self.feedback.changed().await.map_err(|_| {
                     error(
@@ -127,12 +126,16 @@ impl DeliveryHandle {
                 })?;
             }
         };
-        tokio::time::timeout(timeout, wait).await.map_err(|_| {
-            error(
+        if let Ok(result) = tokio::time::timeout(timeout, wait).await {
+            return result;
+        }
+        Err(match failure {
+            Some(message) => error(FocusErrorCode::Unavailable, message),
+            None => error(
                 FocusErrorCode::Busy,
                 "Native Focus platform delivery has not quiesced",
-            )
-        })?
+            ),
+        })
     }
 
     /// Request revocation without blocking semantic resume processing.

@@ -56,6 +56,24 @@ pub fn distractions_mobile_load_usage_projection<R: Runtime>(
 #[cfg(target_os = "android")]
 static GUARDIAN_SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Repeats a blocking Guardian step until it succeeds, or returns its last error once `deadline`
+/// passes. The step always runs at least once.
+#[cfg(any(target_os = "android", test))]
+fn retry_until<T>(
+    deadline: std::time::Instant,
+    interval: std::time::Duration,
+    mut step: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    loop {
+        let result = step();
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if result.is_ok() || remaining.is_zero() {
+            return result;
+        }
+        std::thread::sleep(interval.min(remaining));
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -279,6 +297,39 @@ mod tests {
             phase: None,
             vault_id: "vault".into(),
         }
+    }
+
+    #[test]
+    fn a_guardian_step_repeats_until_it_succeeds_or_the_deadline_passes() {
+        use std::time::{Duration, Instant};
+        let interval = Duration::from_millis(1);
+        let mut attempts = 0;
+        let settled = retry_until(Instant::now() + Duration::from_secs(30), interval, || {
+            attempts += 1;
+            if attempts < 3 {
+                Err("Guardian is starting".to_string())
+            } else {
+                Ok(attempts)
+            }
+        });
+        assert_eq!(settled, Ok(3));
+
+        let mut late_attempts = 0;
+        let expired = retry_until(Instant::now(), interval, || {
+            late_attempts += 1;
+            Err::<(), _>(format!("attempt {late_attempts} failed"))
+        });
+        assert_eq!(expired, Err("attempt 1 failed".to_string()));
+
+        let started = Instant::now();
+        let limit = Duration::from_millis(20);
+        assert!(
+            retry_until(started + limit, interval, || Err::<(), _>(
+                "busy".to_string()
+            ))
+            .is_err()
+        );
+        assert!(started.elapsed() >= limit);
     }
 
     #[test]

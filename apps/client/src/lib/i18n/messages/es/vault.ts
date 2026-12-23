@@ -481,6 +481,8 @@ export const syncDevices = {
     "No se pudo leer la clave de sincronización de este dispositivo desde el llavero del sistema. Desbloquea el llavero o vuelve a iniciar sesión y reintenta.",
   pairingDisabled:
     "Añadir dispositivos está desactivado en este dispositivo porque no se pudieron leer sus datos de dispositivos de sincronización guardados. Tu bóveda sigue funcionando aquí; reinicia la aplicación y, si continúa, vuelve a añadir el dispositivo.",
+  androidServiceSlow:
+    "Android está tardando demasiado en responder en este dispositivo. Espera un momento y reintenta.",
   coordinatorBusy:
     "La computadora con la que se sincroniza este dispositivo está atendiendo demasiadas conexiones en este momento. Espera un momento y reintenta.",
   unreachable:

@@ -466,6 +466,7 @@
   );
 
   function fail(cause: unknown): void {
+    console.warn("sync device action failed", cause);
     error = formatSyncDeviceError(cause, t);
   }
 

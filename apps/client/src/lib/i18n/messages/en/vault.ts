@@ -473,6 +473,8 @@ export const syncDevices = {
     "This device's sync key could not be read from the system keyring. Unlock the keyring or sign in again, then retry.",
   pairingDisabled:
     "Adding devices is off on this device because its saved sync device data could not be read. Your vault still works here; restart the app, and if this persists, add the device again.",
+  androidServiceSlow:
+    "Android is taking too long to respond on this device. Wait a moment, then retry.",
   coordinatorBusy:
     "The computer this device syncs through is handling too many connections right now. Wait a moment, then retry.",
   unreachable:

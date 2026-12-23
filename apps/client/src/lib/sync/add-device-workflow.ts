@@ -16,6 +16,7 @@ function isConnectivityFailure(message: string): boolean {
     || message.includes("unavailable")
     || message.includes("unreachable")
     || message.includes("timed out")
+    || message.includes("transfer was interrupted")
     || message.includes("network");
 }
 
@@ -96,6 +97,9 @@ export function formatSyncDeviceError(cause: unknown, t: Translate): string {
   const localized = localizedErrorText(cause);
   if (localized) return localized;
   const lower = errorText(cause).toLowerCase();
+  if (lower.includes("android background service did not pause")) {
+    return t("syncDevices.androidServiceSlow");
+  }
   if (isPairingDisabled(lower)) {
     return t("syncDevices.pairingDisabled");
   }

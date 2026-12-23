@@ -1065,6 +1065,7 @@ mod tests {
             companion: Some(Companion {
                 endpoints: vec!["share.example.org:43824".to_string()],
                 certificate_fingerprint: [2; 32],
+                port: 43824,
             }),
             ..entered.clone()
         };

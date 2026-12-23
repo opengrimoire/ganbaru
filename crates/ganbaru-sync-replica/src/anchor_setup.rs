@@ -72,7 +72,9 @@ impl From<String> for AnchorSetupError {
 impl From<DialError> for AnchorSetupError {
     fn from(error: DialError) -> Self {
         match error {
-            DialError::Unreachable(detail) => Self::Unreachable(detail),
+            DialError::Unresolved(detail) | DialError::Unreachable(detail) => {
+                Self::Unreachable(detail)
+            }
             DialError::Failed(detail) => Self::Other(detail),
         }
     }

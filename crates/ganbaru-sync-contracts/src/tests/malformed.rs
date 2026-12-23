@@ -454,8 +454,8 @@ fn a_malformed_companion_is_refused() {
             if config.server.as_ref().is_some_and(|server| server.companion.is_some()))
     };
     let (entry, _) = record_parts(&record_where(companion_entry));
-    // The presence byte precedes the companion's one endpoint and its fingerprint.
-    let presence = entry.len() - 32 - (2 + "share.example.org:43824".len()) - 1;
+    // The presence byte precedes the companion's one endpoint, its fingerprint, and its port.
+    let presence = entry.len() - 2 - 32 - (2 + "share.example.org:43824".len()) - 1;
     assert_eq!(entry[presence], 1);
     let mut unknown = entry.clone();
     unknown[presence] = 2;
@@ -466,6 +466,10 @@ fn a_malformed_companion_is_refused() {
         bounds(decode_with_entry(companion_entry, &crowded)),
         "server endpoints"
     );
+    let mut portless = entry.clone();
+    let port = portless.len() - 2;
+    portless[port..].fill(0);
+    assert!(decode_with_entry(companion_entry, &portless).is_err());
     let mut relay = entry.clone();
     relay[0] = 0;
     assert!(decode_with_entry(companion_entry, &relay).is_err());

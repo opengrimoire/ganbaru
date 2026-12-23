@@ -108,6 +108,9 @@ fn client_config(
 /// Why a dial to a server failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DialError {
+    /// The name in the last address could not be resolved: it does not exist, or this device is
+    /// offline.
+    Unresolved(String),
     /// No address accepted a TCP connection: the server is down, the address is wrong, or a
     /// firewall drops the port.
     Unreachable(String),
@@ -123,7 +126,9 @@ impl DialError {
 impl std::fmt::Display for DialError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unreachable(detail) => write!(formatter, "{}: {detail}", Self::UNREACHABLE),
+            Self::Unresolved(detail) | Self::Unreachable(detail) => {
+                write!(formatter, "{}: {detail}", Self::UNREACHABLE)
+            }
             Self::Failed(detail) => formatter.write_str(detail),
         }
     }
@@ -174,8 +179,8 @@ async fn handshake(
 }
 
 /// Dials `target`'s endpoints in order. Each resolved address passes the configured server dial
-/// rule first, see [`authorize_server_dial_target`]. The error is [`DialError::Unreachable`]
-/// only when no address accepted a connection.
+/// rule first, see [`authorize_server_dial_target`]. The error is [`DialError::Unresolved`] or
+/// [`DialError::Unreachable`] only when no address accepted a connection.
 pub async fn dial_server(
     target: &ServerTarget,
     identity: Option<TlsIdentity>,
@@ -190,13 +195,13 @@ pub async fn dial_server(
                 Ok(Ok(addresses)) => addresses.collect(),
                 Ok(Err(error)) => {
                     if !reached {
-                        last = DialError::Unreachable(format!("resolve {endpoint}: {error}"));
+                        last = DialError::Unresolved(format!("resolve {endpoint}: {error}"));
                     }
                     continue;
                 }
                 Err(_) => {
                     if !reached {
-                        last = DialError::Unreachable(format!("resolving {endpoint} timed out"));
+                        last = DialError::Unresolved(format!("resolving {endpoint} timed out"));
                     }
                     continue;
                 }

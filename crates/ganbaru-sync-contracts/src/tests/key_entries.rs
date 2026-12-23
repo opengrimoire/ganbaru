@@ -335,6 +335,14 @@ fn only_an_anchor_names_a_companion_and_its_endpoints_are_checked() {
         signed_server(with_endpoints(vec!["no-port".to_string()])),
         malformed("server endpoint")
     );
+    let portless = Server {
+        companion: server.companion.clone().map(|companion| Companion {
+            port: 0,
+            ..companion
+        }),
+        ..server.clone()
+    };
+    assert_eq!(signed_server(portless), malformed("server companion"));
     for count in [0, MAX_SERVER_ENDPOINTS + 1] {
         assert_eq!(
             signed_server(with_endpoints(vec!["host:80".to_string(); count])),

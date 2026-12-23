@@ -422,6 +422,7 @@ pub fn companion_server() -> Server {
         companion: Some(Companion {
             endpoints: vec!["share.example.org:43824".to_string()],
             certificate_fingerprint: [0x7a; 32],
+            port: 43824,
         }),
     }
 }

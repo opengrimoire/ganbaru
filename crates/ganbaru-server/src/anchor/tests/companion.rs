@@ -14,6 +14,9 @@ use ganbaru_sync_network::protocol::anchor::{CompanionOutcome, CompanionReason, 
 use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync_replica::anchor_link::{ServerTransport, dial_server, request_on};
 use ganbaru_sync_replica::client::{PeerIds, SyncTransport, propose};
+use ganbaru_sync_replica::companion_setup::{
+    CompanionOffer, CompanionSetupError, PublicAddress, try_companion,
+};
 use ganbaru_sync_replica::peers::admission::fingerprint_hex;
 use ganbaru_sync_replica::serve::server::AUTHENTICATION_REQUIRED_CODE;
 use sha2::{Digest, Sha256};
@@ -189,6 +192,19 @@ impl Vault {
         served.unwrap();
     }
 
+    /// Makes the connecting device an admin, or a member again.
+    fn role(&self, admin: bool) -> Entry {
+        let key = AdminKeyPair::from_seed(&[62; 32]).unwrap().public_key();
+        Entry::SetRole(SetRole::Device {
+            device_id: self.device_id.clone(),
+            role: if admin {
+                DeviceRole::Admin(key)
+            } else {
+                DeviceRole::Member
+            },
+        })
+    }
+
     /// Asks the anchor for `entry`, signed by the founder's admin key.
     async fn ask(&self, transport: &ServerTransport, entry: Entry) {
         let charter = {
@@ -214,6 +230,7 @@ impl Vault {
         let companion = companion.map(|certificate_fingerprint| Companion {
             endpoints: vec!["share.example.org:43824".to_string()],
             certificate_fingerprint,
+            port: 43824,
         });
         let server = Server {
             mode: ServerMode::Anchor,
@@ -392,13 +409,6 @@ fn only_an_admin_device_starts_a_trial() {
     let vault = Vault::new();
     let listen = free_address();
     let launch = || script(listen, &starts_and(LISTEN_ONLY));
-    let role = |role| {
-        Entry::SetRole(SetRole::Device {
-            device_id: vault.device_id.clone(),
-            role,
-        })
-    };
-    let device_admin = AdminKeyPair::from_seed(&[62; 32]).unwrap().public_key();
     vault.serve(launch(), |transport| {
         let vault = &vault;
         async move {
@@ -426,9 +436,7 @@ fn only_an_admin_device_starts_a_trial() {
                 .expect_err("a device the vault does not know has no connection");
             assert!(!vault.folder().exists(), "nobody turned it on");
 
-            vault
-                .ask(&transport, role(DeviceRole::Admin(device_admin)))
-                .await;
+            vault.ask(&transport, vault.role(true)).await;
             let started = ControlMessage::AnchorCompanion {
                 outcome: CompanionOutcome::Serves {
                     port: listen.port(),
@@ -439,13 +447,11 @@ fn only_an_admin_device_starts_a_trial() {
             assert_eq!(start_trial(&transport).await.unwrap(), started);
             assert_eq!(vault.starts().len(), 1, "it runs once");
 
-            vault.ask(&transport, role(DeviceRole::Member)).await;
+            vault.ask(&transport, vault.role(false)).await;
             let demoted = start_trial(&transport).await.unwrap();
             assert_eq!(refusal_code(demoted), NOT_ADMIN_CODE);
 
-            vault
-                .ask(&transport, role(DeviceRole::Admin(device_admin)))
-                .await;
+            vault.ask(&transport, vault.role(true)).await;
             let removed = Entry::Remove(Remove {
                 device_id: vault.device_id.clone(),
             });
@@ -472,14 +478,7 @@ fn a_trial_that_cannot_run_answers_with_the_reason() {
     vault.serve(companion, |transport| {
         let vault = &vault;
         async move {
-            let role = DeviceRole::Admin(AdminKeyPair::from_seed(&[62; 32]).unwrap().public_key());
-            let device_id = vault.device_id.clone();
-            vault
-                .ask(
-                    &transport,
-                    Entry::SetRole(SetRole::Device { device_id, role }),
-                )
-                .await;
+            vault.ask(&transport, vault.role(true)).await;
             let refused = ControlMessage::AnchorCompanion {
                 outcome: CompanionOutcome::Refused {
                     reason: CompanionReason::PortTaken,
@@ -488,4 +487,98 @@ fn a_trial_that_cannot_run_answers_with_the_reason() {
             assert_eq!(start_trial(&transport).await.unwrap(), refused);
         }
     });
+}
+
+#[test]
+fn a_device_turns_the_companion_on_only_at_an_address_that_leads_to_it() {
+    let vault = Vault::new();
+    let listen = free_address();
+    let launch = script(listen, &starts_and(LISTEN_ONLY));
+    vault.serve(launch, |transport| {
+        let vault = &vault;
+        async move {
+            // The full copy has the address, with its own certificate.
+            let anchor: SocketAddr = transport.target.endpoints[0].parse().unwrap();
+            let address = PublicAddress {
+                host: "127.0.0.1".to_string(),
+                port: Some(anchor.port()),
+            };
+            let refused = turn_on(vault, &transport, &address).await;
+            assert_eq!(refused, Err(CompanionSetupError::NotAdmin));
+            assert!(!vault.folder().exists(), "nobody turned it on");
+
+            vault.ask(&transport, vault.role(true)).await;
+            let other = turn_on(vault, &transport, &address).await;
+            assert!(
+                matches!(other, Err(CompanionSetupError::AddressOfAnother(_))),
+                "{other:?}"
+            );
+            assert_eq!(vault.starts().len(), 1, "the trial goes on by itself");
+        }
+    });
+    vault.serve(script(listen, &starts_and(LISTEN_ONLY)), |_| async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    });
+    assert_eq!(vault.starts().len(), 1, "a failed check turns nothing on");
+}
+
+/// The confined companion of the built server, turned on, restarted, turned off, and on again.
+#[test]
+#[ignore = "needs a built server binary"]
+fn the_built_companion_keeps_its_certificate() {
+    let vault = Vault::new();
+    let listen = free_address();
+    let launch = || Launch {
+        listen,
+        program: crate::tests::process::binary(),
+        arguments: vec![crate::companion::COMMAND.to_string()],
+    };
+    let is_open = || std::net::TcpStream::connect(listen).is_ok();
+    let address = PublicAddress {
+        host: "127.0.0.1".to_string(),
+        port: None,
+    };
+    let certificate = Cell::new(None);
+    vault.serve(launch(), |transport| {
+        let (vault, address, certificate) = (&vault, &address, &certificate);
+        async move {
+            vault.ask(&transport, vault.role(true)).await;
+            let offer = turn_on(vault, &transport, address).await.unwrap();
+            assert!(offer.address_answered);
+            let companion = offer.server.companion.unwrap();
+            assert_eq!(companion.port, listen.port());
+            assert_eq!(companion.endpoints, [listen.to_string()]);
+            certificate.set(Some(companion.certificate_fingerprint));
+            vault
+                .name(&transport, Some(companion.certificate_fingerprint))
+                .await;
+        }
+    });
+    assert!(!is_open(), "it ends with the server");
+    vault.serve(launch(), |transport| {
+        let (vault, address, certificate) = (&vault, &address, &certificate);
+        async move {
+            until("it runs again", is_open).await;
+            vault.name(&transport, None).await;
+            until("it ended", || !is_open()).await;
+            let offer = turn_on(vault, &transport, address).await.unwrap();
+            let again = offer.server.companion.unwrap().certificate_fingerprint;
+            assert_eq!(Some(again), certificate.get(), "it is the same server");
+        }
+    });
+}
+
+/// Turns the companion on at `address`, up to the entry in the log.
+async fn turn_on(
+    vault: &Vault,
+    transport: &ServerTransport,
+    address: &PublicAddress,
+) -> Result<CompanionOffer, CompanionSetupError> {
+    let named = Server {
+        mode: ServerMode::Anchor,
+        endpoints: transport.target.endpoints.clone(),
+        certificate_fingerprint: transport.target.certificate_fingerprint,
+        companion: None,
+    };
+    try_companion(&vault.manager, &named, address, transport.loopback).await
 }

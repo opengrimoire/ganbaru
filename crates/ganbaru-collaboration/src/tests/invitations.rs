@@ -98,6 +98,7 @@ fn an_invitation_with_a_relay_claim_round_trips() {
         companion: Some(Companion {
             endpoints: vec!["relay.example.org:443".to_string()],
             certificate_fingerprint: [5u8; 32],
+            port: 43824,
         }),
     });
     assert_eq!(

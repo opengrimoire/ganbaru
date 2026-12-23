@@ -509,10 +509,14 @@ impl Server {
 /// The relay that an anchor runs beside itself, with its own addresses and certificate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Companion {
-    /// Addresses as `host:port`, from 1 to [`MAX_SERVER_ENDPOINTS`].
+    /// Addresses as `host:port` where other people reach it, from 1 to
+    /// [`MAX_SERVER_ENDPOINTS`].
     pub endpoints: Vec<String>,
     /// SHA-256 of the companion's DER certificate.
     pub certificate_fingerprint: [u8; TLS_FINGERPRINT_BYTES],
+    /// The port it listens on, never 0. The vault's own devices also reach it at the hosts of
+    /// the anchor on this port.
+    pub port: u16,
 }
 
 /// Sets or removes the space's server configuration.
@@ -989,6 +993,9 @@ impl Entry {
                             return Err(CodecError::Malformed("server companion").into());
                         }
                         validate_server_endpoints(&companion.endpoints)?;
+                        if companion.port == 0 {
+                            return Err(CodecError::Malformed("server companion").into());
+                        }
                     }
                 }
             }
@@ -1112,6 +1119,7 @@ impl Entry {
                             writer.u8(COMPANION_PRESENT);
                             write_server_endpoints(&mut writer, &companion.endpoints);
                             writer.raw(&companion.certificate_fingerprint);
+                            writer.u16(companion.port);
                         }
                         None => writer.u8(COMPANION_ABSENT),
                     }
@@ -1311,6 +1319,7 @@ impl Entry {
                             COMPANION_PRESENT => Some(Companion {
                                 endpoints: read_server_endpoints(&mut reader)?,
                                 certificate_fingerprint: reader.array()?,
+                                port: reader.u16()?,
                             }),
                             _ => return Err(CodecError::Malformed("server companion").into()),
                         },

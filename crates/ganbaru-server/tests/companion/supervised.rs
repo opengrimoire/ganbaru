@@ -70,6 +70,20 @@ fn only_child() -> Result<u32, Failure> {
     }
 }
 
+/// Collects what earlier checks left behind. As the first process of a container, this program
+/// inherits every process whose parent ended, such as the second program an unconfined probe
+/// starts, and [`only_child`] would count it.
+fn collect_inherited() -> Result<(), Failure> {
+    use rustix::process::{WaitOptions, waitpid};
+    loop {
+        match waitpid(None, WaitOptions::NOHANG) {
+            Ok(Some(_)) => {}
+            Ok(None) | Err(rustix::io::Errno::CHILD) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 fn is_running(pid: u32) -> bool {
     // A process that nobody collected yet has ended all the same.
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
@@ -89,6 +103,7 @@ fn wait_until(what: &str, done: impl Fn() -> bool) -> Result<(), Failure> {
 
 /// Runs the companion of `program` under the supervisor, floods and kills it, and ends it.
 pub fn withstands(program: &Path, arguments: &[&str]) -> Result<(), Failure> {
+    collect_inherited()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

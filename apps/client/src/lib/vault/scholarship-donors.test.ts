@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { groupDonorsByLetter, SCHOLARSHIP_DONORS } from "./scholarship-donors";
+
+describe("scholarship donors", () => {
+  it("lists every donor once whatever the case, accents, or punctuation", () => {
+    const keys = SCHOLARSHIP_DONORS.map((donor) => (
+      donor.normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase()
+    ));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("gives each letter one group and keeps every donor", () => {
+    const groups = groupDonorsByLetter(SCHOLARSHIP_DONORS);
+    const letters = groups.map((group) => group.letter);
+    expect(new Set(letters).size).toBe(letters.length);
+    expect(groups.flatMap((group) => group.donors)).toEqual(SCHOLARSHIP_DONORS);
+  });
+
+  it("groups accented initials with their base letter", () => {
+    expect(groupDonorsByLetter(["Edna", "Érica", "Franser"])).toEqual([
+      { letter: "E", donors: ["Edna", "Érica"] },
+      { letter: "F", donors: ["Franser"] },
+    ]);
+  });
+});

@@ -2,13 +2,14 @@
   import X from "@lucide/svelte/icons/x";
   import { onMount, tick } from "svelte";
   import AboutCredits from "$lib/components/settings/sections/AboutCredits.svelte";
+  import AboutScholarship from "$lib/components/settings/sections/AboutScholarship.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { parseLicenseText } from "$lib/utils/license-text";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import type { AboutInformationKind } from "$lib/vault/about-information";
+  import { SCHOLARSHIP_NAME, type AboutInformationKind } from "$lib/vault/about-information";
   import licenseText from "../../../../../../LICENSE?raw";
 
   const licenseBlocks = parseLicenseText(licenseText);
@@ -21,6 +22,7 @@
       case "acknowledgments": return t("settings.about.acknowledgmentsHeading");
       case "sounds": return t("settings.about.soundEffects");
       case "icons": return t("settings.about.icons");
+      case "scholarship": return SCHOLARSHIP_NAME;
     }
   });
   let dialog = $state<HTMLDivElement | null>(null);
@@ -102,6 +104,10 @@
             <AboutCredits kind="sounds" />
             <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.icons")}</h3>
             <AboutCredits kind="icons" />
+            <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{SCHOLARSHIP_NAME}</h3>
+            <AboutScholarship />
+          {:else if kind === "scholarship"}
+            <AboutScholarship />
           {:else}
             <AboutCredits {kind} />
           {/if}

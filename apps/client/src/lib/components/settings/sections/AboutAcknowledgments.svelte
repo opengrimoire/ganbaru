@@ -1,11 +1,13 @@
 <!--
   @component
-  The Acknowledgments part of Settings > About: one row per kind of borrowed work, whose button opens its credits.
+  The Acknowledgments part of Settings > About: one row per kind of borrowed work and one for the scholarship
+  behind the app's creator, whose buttons open their credits.
 -->
 <script lang="ts">
   import Eye from "@lucide/svelte/icons/eye";
   import AboutInformation from "$lib/components/vault/AboutInformation.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { SCHOLARSHIP_NAME, type AboutInformationKind } from "$lib/vault/about-information";
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "../action-buttons";
   import SettingsActionRow from "../SettingsActionRow.svelte";
   import AboutLink from "./AboutLink.svelte";
@@ -13,13 +15,15 @@
   const FREESOUND_URL = "https://freesound.org/";
   const { t } = getLocalization();
 
-  let openCredits = $state<"sounds" | "icons" | null>(null);
+  type CreditsKind = Extract<AboutInformationKind, "sounds" | "icons" | "scholarship">;
+
+  let openCredits = $state<CreditsKind | null>(null);
 </script>
 
-{#snippet creditsButton(kind: "sounds" | "icons")}
+{#snippet creditsButton(kind: CreditsKind, label: string)}
   <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} onclick={() => { openCredits = kind; }}>
     <Eye size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-    <span>{t("settings.about.seeAttribution")}</span>
+    <span>{label}</span>
   </button>
 {/snippet}
 
@@ -31,10 +35,13 @@
         {t("settings.about.soundEffectsDescriptionPrefix")}
         <AboutLink url={FREESOUND_URL} label="Freesound" />
       {/snippet}
-      {#snippet actions()}{@render creditsButton("sounds")}{/snippet}
+      {#snippet actions()}{@render creditsButton("sounds", t("settings.about.seeAttribution"))}{/snippet}
     </SettingsActionRow>
     <SettingsActionRow label={t("settings.about.icons")} description={t("settings.about.iconsDescription")}>
-      {#snippet actions()}{@render creditsButton("icons")}{/snippet}
+      {#snippet actions()}{@render creditsButton("icons", t("settings.about.seeAttribution"))}{/snippet}
+    </SettingsActionRow>
+    <SettingsActionRow label={SCHOLARSHIP_NAME} description={t("settings.about.scholarship.description")}>
+      {#snippet actions()}{@render creditsButton("scholarship", t("settings.about.scholarship.seeDonors"))}{/snippet}
     </SettingsActionRow>
   </div>
 </section>

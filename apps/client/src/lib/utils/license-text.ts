@@ -16,7 +16,7 @@ const CENTERED_INDENT = 8;
 /** Leading spaces at which a block counts as an indented clause or sample. */
 const NESTED_INDENT = 4;
 const SECTION_TITLE = /^\d+\.\s+\S/;
-const LETTERED_ITEM = /^\(?[a-z]\)\s+\S/;
+const LETTERED_ITEM = /^[a-z]\)\s+\S/;
 
 function leadingSpaces(line: string): number {
   return line.length - line.trimStart().length;

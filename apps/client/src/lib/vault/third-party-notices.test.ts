@@ -15,8 +15,8 @@ describe("parseThirdPartyNotices", () => {
   it("separates the software from its license text and keeps shorter rules inside the text", () => {
     const source = `Introduction.\n\n${rule("=")}\na, b\n${rule("-")}\nFirst\n=====\n\nSecond\n\n${rule("=")}\r\nc\r\n${rule("-")}\r\nThird\r\n`;
     expect(parseThirdPartyNotices(source)).toEqual([
-      { names: "a, b", blocks: [{ kind: "paragraph", text: "First =====" }, { kind: "paragraph", text: "Second" }] },
-      { names: "c", blocks: [{ kind: "paragraph", text: "Third" }] },
+      { names: "a, b", paragraphs: ["First\n=====", "Second"] },
+      { names: "c", paragraphs: ["Third"] },
     ]);
   });
 
@@ -24,10 +24,38 @@ describe("parseThirdPartyNotices", () => {
     expect(() => parseThirdPartyNotices(`${rule("=")}\na\n`)).toThrow("no license text");
   });
 
+  it("joins hard-wrapped lines at any indentation and keeps the lines that stand on their own", () => {
+    const text = [
+      "                                 Apache License",
+      "                           Version 2.0, January 2004",
+      "",
+      "Copyright (c) 2020 A person with a name that is long enough to fill a line",
+      "Copyright (c) 2021 Another person",
+      "",
+      "      \"License\" shall mean the terms and conditions for use, reproduction,",
+      "      and distribution as defined by this document.",
+      "",
+      "    * Redistributions of source code must retain the above copyright notice,",
+      "      this list of conditions.",
+      "    * Redistributions in binary form must reproduce the above notice.",
+    ].join("\n");
+    expect(parseThirdPartyNotices(`${rule("=")}\na\n${rule("-")}\n${text}`)[0].paragraphs).toEqual([
+      "Apache License\nVersion 2.0, January 2004",
+      "Copyright (c) 2020 A person with a name that is long enough to fill a line\nCopyright (c) 2021 Another person",
+      "\"License\" shall mean the terms and conditions for use, reproduction, and distribution as defined by this document.",
+      "* Redistributions of source code must retain the above copyright notice, this list of conditions.\n* Redistributions in binary form must reproduce the above notice.",
+    ]);
+  });
+
   it.each([["rust", rust], ["npm", npm], ["other", other]])("reads every notice of the shipped %s file", (_name, source) => {
     const notices = parseThirdPartyNotices(source);
     expect(notices.length).toBeGreaterThan(5);
-    expect(notices.filter((notice) => !notice.names || notice.blocks.length === 0)).toEqual([]);
+    expect(notices.filter((notice) => !notice.names || notice.paragraphs.length === 0)).toEqual([]);
+    const words = (text: string): string[] => text.split(/\s+/u).filter(Boolean);
+    const shown = notices.flatMap((notice) => [notice.names, ...notice.paragraphs]).flatMap(words);
+    const rules = [rule("="), rule("-")];
+    const written = words(source.slice(source.indexOf(rule("=")))).filter((word) => !rules.includes(word));
+    expect(shown).toEqual(written);
   });
 
   it("names every Android library that the Gradle projects ask for", () => {

@@ -8,7 +8,6 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { parseThirdPartyNotices, type ThirdPartyNotice } from "$lib/vault/third-party-notices";
-  import LicenseText from "./LicenseText.svelte";
 
   type NoticesState =
     | { phase: "loading" }
@@ -38,9 +37,16 @@
 {#if content.phase === "ready"}
   {#each content.notices as notice, index (index)}
     <!-- Only the notices near the scroll position are laid out, so the long list opens at once. -->
-    <section class="flex flex-col gap-3 px-1 pb-6 [contain-intrinsic-size:auto_30rem] [content-visibility:auto]">
-      <h3 class="text-sm leading-6 font-semibold text-foreground" data-selectable-content>{notice.names}</h3>
-      <LicenseText blocks={notice.blocks} />
+    <section
+      class="flex flex-col gap-3 px-1 pb-6 text-sm leading-6 [contain-intrinsic-size:auto_30rem] [content-visibility:auto]"
+      lang="en"
+      dir="ltr"
+      data-selectable-content
+    >
+      <h3 class="text-foreground">{notice.names}</h3>
+      {#each notice.paragraphs as paragraph, paragraphIndex (paragraphIndex)}
+        <p class="whitespace-pre-line text-muted-foreground">{paragraph}</p>
+      {/each}
     </section>
   {/each}
 {:else if content.phase === "failed"}

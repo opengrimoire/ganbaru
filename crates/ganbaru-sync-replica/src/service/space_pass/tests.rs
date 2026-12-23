@@ -2651,6 +2651,52 @@ fn space_status(device: &Device, space: SpaceId) -> super::SpaceStatus {
         .expect("space status")
 }
 
+/// Runs a pass on `device` while `writes` tasks are inserted into the project `one` one after
+/// another. The vault has one connection that waiting callers get in turn, so an insert lands
+/// in each gap between the transactions of the pass, and each count of writes ends in another
+/// gap.
+async fn pass_during_writes(device: &Device, round: usize, writes: usize) {
+    let writer = device.clone();
+    let writing = tokio::spawn(async move {
+        for write in 0..writes {
+            writer
+                .add_task("one", &format!("task-{round}-{write}"), 0)
+                .await;
+        }
+    });
+    device.pass().await;
+    writing.await.expect("write tasks");
+}
+
+#[test]
+fn a_change_committed_while_a_seal_ends_seals_on_the_next_pass() {
+    block_on(|| async {
+        let pair = Pair::enrolled().await;
+        let device = &pair.coordinator;
+        device.add_project("one", 0).await;
+        pair.settle().await;
+        for writes in 1..=15 {
+            pass_during_writes(device, writes, writes).await;
+            device.pass().await;
+            assert_eq!(pending_captures(device).await, 0, "after {writes} writes");
+        }
+    });
+}
+
+#[test]
+fn a_change_committed_between_the_seals_of_two_spaces_seals_on_a_later_pass() {
+    block_on(|| async {
+        let (pair, _one, _two) = pair_with_three_spaces().await;
+        let device = &pair.coordinator;
+        for writes in 1..=30 {
+            pass_during_writes(device, writes, writes).await;
+            // The first pass seals what arrived, and the second whatever that one left open.
+            device.pass().await;
+            device.pass().await;
+            assert_eq!(pending_captures(device).await, 0, "after {writes} writes");
+        }
+    });
+}
 #[test]
 fn a_joining_space_keeps_its_captures_until_the_join_is_confirmed() {
     block_on(|| async {

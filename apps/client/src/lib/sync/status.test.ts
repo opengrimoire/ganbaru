@@ -26,6 +26,7 @@ import {
   syncRelayLines,
   syncRelayProblemLabel,
   syncRoleLabel,
+  syncStatusDescription,
   syncStateLabel,
   syncHasVersionProblem,
   syncHeadline,
@@ -58,6 +59,21 @@ describe("sync status presentation", () => {
     expect(syncLastExchangeLabel(t, "en", status({ state: "idle" }), NOW)).toBe("Not synced yet");
     expect(syncLastExchangeLabel(t, "en", status({ state: "idle", lastExchangeAtMs: NOW - 60_000 }), NOW))
       .toBe("Last synced: 1 min ago");
+  });
+
+  it("says what a hub does while it has no exchange of its own", () => {
+    expect(syncLastExchangeLabel(t, "en", status({ state: "idle", role: "hub" }), NOW))
+      .toBe("Your other devices sync through this device");
+  });
+
+  it("does not call a device with waiting changes up to date", () => {
+    const waiting = status({ state: "idle", pendingLocalChanges: 444, lastExchangeAtMs: NOW });
+    expect(syncHeadline(t, waiting)).toBe("444 changes waiting to sync");
+    expect(syncStatusDescription(t, "en", waiting, NOW)).toBe("Last synced: Now");
+    const offline = { ...waiting, state: "offline" as const };
+    expect(syncHeadline(t, offline)).toBe(syncStateLabel(t, "offline"));
+    expect(syncStatusDescription(t, "en", offline, NOW)).toBe("444 changes waiting to sync");
+    expect(syncStatusDescription(t, "en", status({ state: "idle", lastExchangeAtMs: NOW }), NOW)).toBe("Last synced: Now");
   });
 
   it("lists only nonzero held reasons with plural wording", () => {

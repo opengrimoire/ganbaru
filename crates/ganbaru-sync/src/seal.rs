@@ -108,6 +108,13 @@ pub struct SealReport {
     /// The space was imported from a checkpoint and its anchor has not confirmed the join, so
     /// nothing sealed and every capture stays, see [`Engine::joining_head`].
     pub joining: bool,
+    /// Captures the call consumed, sealed or not.
+    pub consumed_captures: usize,
+    /// Captures of the vault that [`Engine::seal`] looked at and left in place, held ones
+    /// included. It is counted inside the transaction of the seal, so a capture committed right
+    /// after the seal is never taken for one the seal left. `None` while [`Self::more`] asks for
+    /// another call.
+    pub captures_left: Option<u64>,
 }
 
 impl SealReport {
@@ -133,6 +140,8 @@ impl SealReport {
         self.removed_space_rows += other.removed_space_rows;
         self.denied_changes += other.denied_changes;
         self.baseline_rows += other.baseline_rows;
+        self.consumed_captures += other.consumed_captures;
+        self.captures_left = other.captures_left.or(self.captures_left);
         for table in other.changed_tables {
             if !self.changed_tables.contains(&table) {
                 self.changed_tables.push(table);
@@ -1110,6 +1119,7 @@ impl Sealer {
             engine, conn, ctx, batch, writer, changes, together, None, now_ms, report,
         )
         .await?;
+        report.consumed_captures += planned.consumed.len();
         delete_captures(conn, &planned.consumed).await
     }
 }
@@ -1912,12 +1922,14 @@ impl Engine {
         if crate::bind::suspended(&mut tx, ctx.space).await? {
             return Ok(SealReport {
                 suspended: true,
+                captures_left: Some(crate::local::pending_captures(&mut tx).await?),
                 ..SealReport::default()
             });
         }
         if crate::joining::joining(&mut tx, ctx.space).await? {
             return Ok(SealReport {
                 joining: true,
+                captures_left: Some(crate::local::pending_captures(&mut tx).await?),
                 ..SealReport::default()
             });
         }
@@ -1946,6 +1958,9 @@ impl Engine {
         )
         .await?;
         report.record(materialized);
+        if !report.more {
+            report.captures_left = Some(crate::local::pending_captures(&mut tx).await?);
+        }
         failpoint!("seal.before_commit");
         sql::set_applying(&mut tx, false).await?;
         tx.commit().await?;

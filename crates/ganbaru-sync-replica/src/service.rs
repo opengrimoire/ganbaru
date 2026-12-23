@@ -2217,10 +2217,16 @@ impl ServiceState {
             self.started = true;
         }
         let captures = session.pending_captures().await?;
-        session
+        let sealed = session
             .seal_pending(&mut self.writer, &mut self.stalled_captures)
             .await?;
-        self.spaces.seal(&session, &self.records, captures).await?;
+        let settled = self
+            .spaces
+            .seal(&session, &self.records, captures, sealed.left)
+            .await?;
+        if !settled {
+            self.stalled_captures = None;
+        }
         self.hold_expiry = session.next_hold_expiry().await?;
         view.set_phase(SyncPhase::Idle);
         if !session.ensure_writer(&mut self.writer).await? {
@@ -3199,7 +3205,8 @@ async fn seal_quiesced_with<H: SyncHost>(
             .await
             .map_err(|error| format!("end sync delete holds: {error}"))?;
     }
-    session.seal_pending(&mut writer, &mut None).await
+    session.seal_pending(&mut writer, &mut None).await?;
+    Ok(())
 }
 
 /// Whether a missing person key may be requested from the coordinator.

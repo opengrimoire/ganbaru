@@ -23,6 +23,7 @@
     syncErrorMessage,
     syncRelayLines,
     syncRoleLabel,
+    syncStatusDescription,
     isSyncVersionErrorCode,
     syncHeadline,
     syncUncountedDeviceLines,
@@ -161,19 +162,17 @@
   const actionClass = $derived(mobileLayout ? `${buttonClass} min-h-12` : buttonClass);
   /** Whether the dialog with the connection details is open. */
   let detailsOpen = $state(false);
-  const lastExchange = $derived(syncLastExchangeLabel(t, localization.locale, status, now));
-  const pendingLine = $derived(status.pendingLocalChanges > 0 ? t("sync.pending", status.pendingLocalChanges) : null);
-  const statusDescription = $derived(pendingLine ?? lastExchange);
-  const detailLines = $derived([
+  const statusDescription = $derived(syncStatusDescription(t, localization.locale, status, now));
+  const detailLines = $derived([...new Set([
     status.role ? syncRoleLabel(t, status.role) : null,
     connectionLabel,
-    lastExchange,
-    pendingLine,
+    syncLastExchangeLabel(t, localization.locale, status, now),
+    statusDescription,
     status.waiting > 0 ? t("sync.waiting", status.waiting) : null,
     ...deliveryLines,
     ...relayLines,
     ...acknowledgementLines.map((entry) => entry.line),
-  ].filter((line): line is string => Boolean(line)));
+  ])].filter((line): line is string => Boolean(line)));
   /** A held change already took effect and only awaits housekeeping, so it needs nobody's attention. */
   const waitingChanges = $derived(authorityState.outbox.filter((entry) => entry.state !== "held"));
 
@@ -234,7 +233,7 @@
         return t("sync.syncNowFailed");
       },
     });
-    if (!outcome.ok || outcome.result !== "idle") return;
+    if (!outcome.ok || outcome.result !== "idle" || status.pendingLocalChanges > 0) return;
     syncNowDone = true;
     syncNowDoneTimer = setTimeout(() => {
       syncNowDone = false;

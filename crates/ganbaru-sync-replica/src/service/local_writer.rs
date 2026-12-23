@@ -18,6 +18,16 @@ use ganbaru_sync::{ChangeNotice, SealReport, SyncError, hold, local};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+/// What the seals of one space did to the captures of the vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SealedCaptures {
+    /// Captures the seals looked at and left in place. A capture committed after them is not
+    /// among these.
+    pub(super) left: u64,
+    /// Captures the seals consumed.
+    pub(super) consumed: usize,
+}
+
 impl<H: SyncHost> Session<'_, H> {
     /// Seals pending captures in bounded transactions until none is ready. A seal that leaves
     /// captures in place is not repeated until the number of captures changes or a delete
@@ -26,41 +36,52 @@ impl<H: SyncHost> Session<'_, H> {
         &self,
         writer: &mut Option<ActiveWriter>,
         stalled: &mut Option<u64>,
-    ) -> Result<(), String> {
+    ) -> Result<SealedCaptures, String> {
         let pending = self.pending_captures().await?;
+        let untouched = SealedCaptures {
+            left: pending,
+            consumed: 0,
+        };
         let now = now_ms()?;
         let hold_expired = self.next_hold_expiry().await?.is_some_and(|at| at <= now);
         // The device that emits a bound space's baseline seals it without any capture.
         if self.baseline_due().await? {
             if !self.ensure_writer(writer).await? {
-                return Ok(());
+                return Ok(untouched);
             }
-            self.seal_batches(writer).await?;
-            let remaining = self.pending_captures().await?;
-            *stalled = (remaining > 0).then_some(remaining);
-            return Ok(());
+            let sealed = self.seal_batches(writer, pending).await?;
+            *stalled = (sealed.left > 0).then_some(sealed.left);
+            return Ok(sealed);
         }
         if pending == 0 || (*stalled == Some(pending) && !hold_expired) {
             if pending == 0 {
                 *stalled = None;
             }
-            return Ok(());
+            return Ok(untouched);
         }
         if !self.ensure_writer(writer).await? {
-            return Ok(());
+            return Ok(untouched);
         }
-        self.seal_batches(writer).await?;
-        let remaining = self.pending_captures().await?;
-        *stalled = (remaining > 0).then_some(remaining);
-        Ok(())
+        let sealed = self.seal_batches(writer, pending).await?;
+        *stalled = (sealed.left > 0).then_some(sealed.left);
+        Ok(sealed)
     }
 
-    /// Seals pending captures in bounded transactions until no more is ready.
-    async fn seal_batches(&self, writer: &mut Option<ActiveWriter>) -> Result<(), String> {
+    /// Seals pending captures in bounded transactions until no more is ready. `pending` captures
+    /// were waiting before, and count as left when no seal finished.
+    async fn seal_batches(
+        &self,
+        writer: &mut Option<ActiveWriter>,
+        pending: u64,
+    ) -> Result<SealedCaptures, String> {
         let mut invalid = 0;
+        let mut left = None;
+        let mut consumed = 0;
         for _ in 0..MAX_SEAL_ROUNDS {
             let report = self.seal(writer).await?;
             invalid = report.invalid_rows.len();
+            left = report.captures_left;
+            consumed += report.consumed_captures;
             if !report.more {
                 break;
             }
@@ -68,7 +89,10 @@ impl<H: SyncHost> Session<'_, H> {
         if invalid > 0 {
             eprintln!("sync: {invalid} local rows cannot be sealed");
         }
-        Ok(())
+        Ok(SealedCaptures {
+            left: left.unwrap_or(pending),
+            consumed,
+        })
     }
 
     /// Whether this device owes the baseline of the session's space.
@@ -531,8 +555,7 @@ impl<H: SyncHost> Session<'_, H> {
                 }
             } else if report.pending_captures {
                 let before = self.pending_captures().await?;
-                self.seal_batches(writer).await?;
-                let after = self.pending_captures().await?;
+                let after = self.seal_batches(writer, before).await?.left;
                 if after >= before {
                     return Ok(done(tables, notices, Some(after)));
                 }

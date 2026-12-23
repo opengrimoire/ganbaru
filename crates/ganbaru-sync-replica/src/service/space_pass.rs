@@ -523,8 +523,9 @@ struct SpaceHead {
 #[derive(Default)]
 pub(super) struct Spaces {
     states: BTreeMap<SpaceId, SpaceState>,
-    /// Captures the seals of the last pass left in the vault.
-    leftover: u64,
+    /// Captures the seals of the last pass left in the vault, or `None` when captures may have
+    /// arrived between them, so the next pass seals again.
+    leftover: Option<u64>,
     /// The held roots and settled binds the last seal saw.
     bind_mark: Option<BindMark>,
     /// When each child space this device asks to enroll in may be asked again.
@@ -657,8 +658,8 @@ impl Spaces {
         !self.states.is_empty()
     }
 
-    /// Captures the seals of the last pass left in the vault.
-    pub(super) fn leftover(&self) -> u64 {
+    /// Captures the seals of the last pass left in the vault, or `None` when unknown.
+    pub(super) fn leftover(&self) -> Option<u64> {
         self.leftover
     }
 
@@ -707,18 +708,24 @@ impl Spaces {
     /// seals even if the personal seal brought the count back to where it was. A bind that
     /// settled or a hold that was taken or released since the last seal also lets every space
     /// seal, since it moves captures between spaces without changing their count.
+    ///
+    /// `left_by_personal` counts the captures the personal seal left. The spaces seal in separate
+    /// transactions, so a capture can arrive between two of them after the seal of its own space.
+    /// Returns whether what is left is known to be refused by every space: the last seal left
+    /// nothing, or no shared space consumed or saw anything the personal seal did not leave.
     pub(super) async fn seal<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
         records: &RecordExchange,
         before_personal: u64,
-    ) -> Result<(), String> {
+        left_by_personal: u64,
+    ) -> Result<bool, String> {
         let contexts = self
             .contexts(&personal.pool, &personal.files.vault_id, records)
             .await?;
         let bind_mark = BindMark::read(&personal.pool).await?;
         let binds_moved = self.bind_mark.replace(bind_mark) != Some(bind_mark);
-        if binds_moved || before_personal != self.leftover {
+        if binds_moved || self.leftover != Some(before_personal) {
             for state in self.states.values_mut() {
                 state.stalled_captures = None;
             }
@@ -726,6 +733,8 @@ impl Spaces {
         let ended =
             super::join::load_ended_spaces(&personal.pool, &personal.host.device_id()?).await?;
         let mut held_back = BTreeSet::new();
+        let mut left = left_by_personal;
+        let mut settled = true;
         for ctx in contexts {
             let Some(state) = self.states.get_mut(&ctx.space) else {
                 continue;
@@ -750,24 +759,33 @@ impl Spaces {
                     continue;
                 }
             }
-            if let Err(error) = session
+            match session
                 .seal_pending(&mut state.writer, &mut state.stalled_captures)
                 .await
             {
-                eprintln!("sync: seal space {}: {error}", session.ctx.space.to_hex());
-                state.status.problem = Some(error);
+                Ok(sealed) => {
+                    settled &= sealed.consumed == 0 && sealed.left == left_by_personal;
+                    left = sealed.left;
+                }
+                Err(error) => {
+                    eprintln!("sync: seal space {}: {error}", session.ctx.space.to_hex());
+                    state.status.problem = Some(error);
+                }
             }
         }
         // Captures are not attributed to a space before they seal, so what every seal left
         // behind counts against each space that sealed.
-        let remaining = personal.pending_captures().await?;
-        self.leftover = remaining;
+        let settled = settled || left == 0;
+        self.leftover = settled.then_some(left);
+        if !settled {
+            return Ok(false);
+        }
         for (space, state) in &mut self.states {
             if !held_back.contains(space) {
-                state.stalled_captures = (remaining > 0).then_some(remaining);
+                state.stalled_captures = (left > 0).then_some(left);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Runs the per-space stages after the personal space finished its own: for each peer in

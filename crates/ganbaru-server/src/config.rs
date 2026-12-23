@@ -29,6 +29,13 @@ pub const VERSION: &str = match RELEASE_VERSION {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// The license of the server and the notices of the third-party software compiled into it.
+pub const LICENSES: [&str; 3] = [
+    include_str!("../../../LICENSE"),
+    include_str!("../../../third-party-notices/other.txt"),
+    include_str!("../../../third-party-notices/rust.txt"),
+];
+
 /// Usage text printed for `help` and after a parse error.
 pub const USAGE: &str = "\
 usage: ganbaru-server <anchor | relay> [action] [options]
@@ -51,6 +58,7 @@ Relay: holds encrypted changes for devices that are not online together. It cann
   ganbaru-server relay revoke-setup [--code <setup code>]
 
   ganbaru-server version
+  ganbaru-server licenses
   ganbaru-server help
 
 anchor               runs the anchor on 0.0.0.0:43823 unless --listen is given.
@@ -163,6 +171,8 @@ pub enum Command {
     RelayRevokeSetup(RevokeSetupConfig),
     /// Prints the version.
     Version,
+    /// Prints the license of the server and of the software in it.
+    Licenses,
     /// Prints usage.
     Help,
 }
@@ -212,6 +222,7 @@ where
         ("relay", Some("revoke-setup")) => parse_revoke_setup(flags).map(Command::RelayRevokeSetup),
         ("anchor" | "relay", Some(other)) => Err(format!("unknown {mode} action {other:?}")),
         ("version" | "--version" | "-V", None) if flags.values.is_empty() => Ok(Command::Version),
+        ("licenses", None) if flags.values.is_empty() => Ok(Command::Licenses),
         ("help" | "--help" | "-h", None) if flags.values.is_empty() => Ok(Command::Help),
         _ => Err(format!("unknown command {mode:?}")),
     }
@@ -624,6 +635,7 @@ mod tests {
         assert_eq!(parse_text("help").unwrap(), Command::Help);
         assert_eq!(parse_text("version").unwrap(), Command::Version);
         assert_eq!(parse_text("--version").unwrap(), Command::Version);
+        assert_eq!(parse_text("licenses").unwrap(), Command::Licenses);
         assert!(parse_text("version --data-dir d").is_err());
         assert!(parse_text("launch").is_err());
         assert!(parse_text("serve --data-dir d").is_err());

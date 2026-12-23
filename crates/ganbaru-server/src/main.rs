@@ -1,8 +1,20 @@
 //! Command line entry of the Ganbaru self-hosted server.
 
-use ganbaru_server::config::{self, Command, DATA_DIR_ENV, USAGE, VERSION};
+use ganbaru_server::config::{self, Command, DATA_DIR_ENV, LICENSES, USAGE, VERSION};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+/// Prints the license texts. They are long, so a pager that closes before the end is not a failure.
+fn print_licenses() -> ExitCode {
+    match std::io::stdout().write_all(LICENSES.join("\n").as_bytes()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("print the licenses: {error}");
+            ExitCode::FAILURE
+        }
+        _ => ExitCode::SUCCESS,
+    }
+}
 
 fn main() -> ExitCode {
     let default_data_dir = std::env::var_os(DATA_DIR_ENV).map(PathBuf::from);
@@ -22,6 +34,7 @@ fn main() -> ExitCode {
             println!("ganbaru-server {VERSION}");
             return ExitCode::SUCCESS;
         }
+        Command::Licenses => return print_licenses(),
         _ => {}
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -56,7 +69,7 @@ fn main() -> ExitCode {
             Command::AnchorBackup(config) => ganbaru_server::anchor::backup(config)
                 .await
                 .map(|text| print!("{text}")),
-            Command::Help | Command::Version => Ok(()),
+            Command::Help | Command::Version | Command::Licenses => Ok(()),
         }
     });
     match result {

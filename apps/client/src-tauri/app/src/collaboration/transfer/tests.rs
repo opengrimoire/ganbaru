@@ -43,6 +43,7 @@ fn code(error: CollaborationError) -> &'static str {
         CollaborationError::NotPermitted(_) => "not_permitted",
         CollaborationError::Refused(_) => "refused",
         CollaborationError::InvalidRequest(_) => "invalid_request",
+        CollaborationError::MainDeviceWaiting(_) => "main_device_waiting",
         CollaborationError::HasChildSpaces(_) => "has_child_spaces",
         _ => "other",
     }

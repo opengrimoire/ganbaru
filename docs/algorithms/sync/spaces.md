@@ -80,6 +80,8 @@ The anchor of a space sequences a bind with cutoffs: the applied sequence of eve
 - Another bind already names its space or root.
 - Its space is four levels below the personal space.
 
+The coordinator desktop founds and anchors every space under the personal space, also while another device anchors the personal space, such as a server with a full copy. The signed bind then waits in the outbox until that anchor sequences it. The desktop sends it only after the anchor stored the desktop's operations, so the anchor holds the root. The founding finishes when the bind lands, and a repeated request resumes it.
+
 Every replica settles a bind the same way, once it has applied the log's operations through the cutoffs:
 
 1. It rolls back row changes it applied past the cutoffs, so the bind is judged on the state at the cutoffs.

@@ -34,6 +34,7 @@ export const COLLABORATION_ERROR_CODES = [
   "not_permitted",
   "no_mailbox",
   "no_vault_relay",
+  "main_device_waiting",
   "has_child_spaces",
   "not_child_space",
   "membership_fixed",
@@ -46,7 +47,7 @@ export const COLLABORATION_ERROR_CODES = [
 export type CollaborationErrorCode = (typeof COLLABORATION_ERROR_CODES)[number];
 
 /** Codes for failures that can succeed when the same request runs again; every other code is final for that request. */
-const RETRYABLE_COLLABORATION_ERROR_CODES: ReadonlySet<CollaborationErrorCode> = new Set(["failed", "relay_unavailable", "key_unavailable"]);
+const RETRYABLE_COLLABORATION_ERROR_CODES: ReadonlySet<CollaborationErrorCode> = new Set(["failed", "relay_unavailable", "key_unavailable", "main_device_waiting"]);
 
 /**
  * Whether running the same request again can succeed, so the surface offers a retry.

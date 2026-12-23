@@ -33,8 +33,11 @@ pub(super) struct ServerLink {
     /// What the server reported storing, which covers removal cutoffs an anchor here seals.
     #[cfg_attr(mobile, allow(dead_code))]
     pub(super) stored: VersionVector,
-    /// An exchange stopped at its byte bound.
+    /// An exchange stopped at its byte bound, or brought operations in.
     pub(super) more: bool,
+    /// The exchange stopped at its byte bound, so the server may lack operations of this device
+    /// that a waiting proposal builds on, such as the rows of a scope a bind names.
+    partial: bool,
     /// The selected log names the server as the anchor.
     pub(super) anchors: bool,
 }
@@ -230,6 +233,7 @@ impl ServiceState {
             transfer,
             stored: done.hub.clone(),
             more: done.more || done.pulled > 0,
+            partial: done.more,
             anchors,
         }))
     }
@@ -246,9 +250,12 @@ impl ServiceState {
         #[cfg_attr(mobile, allow(unused_mut))]
         let mut more = false;
         if link.anchors {
-            session
-                .replay_outbox(&link.transport, &link.ids, &link.device_id)
-                .await;
+            // The next pass follows a partial exchange at once and hands the proposals over.
+            if !link.partial {
+                session
+                    .replay_outbox(&link.transport, &link.ids, &link.device_id)
+                    .await;
+            }
         } else {
             #[cfg(desktop)]
             if session.anchors_here(manager).await?

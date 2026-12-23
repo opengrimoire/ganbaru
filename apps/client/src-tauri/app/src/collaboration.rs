@@ -98,6 +98,8 @@ pub enum CollaborationError {
     /// The active vault syncs through no relay a person mailbox can live on: it names no server,
     /// or an anchor server, which holds no mailboxes.
     NoVaultRelay(String),
+    /// The main device, which is another device of the person, has not confirmed the share yet.
+    MainDeviceWaiting(String),
     /// Other shared spaces hang from the space, so its owner cannot change.
     HasChildSpaces(String),
     /// The scope is not, and cannot become, a child space: it is a top-level shared space or

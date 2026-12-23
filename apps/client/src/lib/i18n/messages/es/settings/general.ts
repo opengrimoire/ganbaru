@@ -351,7 +351,7 @@ export const general = {
       seeDonors: "Ver donantes",
       storyUniversity: "es la beca que cubrió el 100 % de mi colegiatura en el Tecnológico de Monterrey, la mejor universidad de México",
       ranking: "QS Latam",
-      program: "Cada año, el programa selecciona a jóvenes que quieren mejorar sus comunidades y que de otra forma no podrían estudiar ahí. Desde 2014 ha apoyado a más de 2500 estudiantes.",
+      program: "Cada año, el programa selecciona a estudiantes que quieren mejorar sus comunidades y que de otra forma no podrían estudiar ahí, con más de 2500 apoyados desde 2014.",
       support: "El programa me dio mucho más que la colegiatura. Me apoyó con alimentación y libros, y cuando me mudé de Campus Laguna a Campus Monterrey, me dio un hogar que compartí con personas increíbles. La formación estuvo a la misma altura: en cada parcial, distintas empresas nos presentaban sus problemas reales y nos desafiaban a resolverlos, y esa experiencia me llevó a una estancia profesional en Grupo Financiero Banorte.",
       thanks: "Todo esto fue posible gracias a personas y organizaciones que creen en estudiantes como yo. Mi investigación y mis proyectos de código abierto son mi forma de agradecerles y retribuir, como el programa nos inspira a hacer.",
       donateLead: "Si quieres ayudar a que más estudiantes tengan la misma oportunidad, puedes",

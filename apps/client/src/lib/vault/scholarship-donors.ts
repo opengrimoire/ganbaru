@@ -3,8 +3,8 @@ export const SCHOLARSHIP_DONOR_WALL_URL = "https://muraldonantesldm.tec.mx/";
 
 /**
  * Donors of the Líderes del Mañana scholarship, in Spanish alphabetical order, as the donor wall named them on
- * 2026-12-22. Spellings of the same donor are merged, and a plaque
- * that names only a distinction is listed by it. Anonymous donors share one line in the view instead.
+ * 2026-12-22. Spellings of the same donor are merged, and a plaque that names
+ * only a distinction is listed by it. Anonymous donors are thanked in the text above the list instead.
  */
 export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Abelardo Javier Jiménez Flores",
@@ -432,4 +432,18 @@ export function groupDonorsByLetter(donors: readonly string[]): ScholarshipDonor
     else groups.push({ letter, donors: [donor] });
   }
   return groups;
+}
+
+function foldName(text: string): string {
+  return text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+}
+
+/** Donors whose name holds every word of `query`, in any order and whatever the case or accents. */
+export function filterDonors(donors: readonly string[], query: string): readonly string[] {
+  const words = foldName(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return donors;
+  return donors.filter((donor) => {
+    const name = foldName(donor);
+    return words.every((word) => name.includes(word));
+  });
 }

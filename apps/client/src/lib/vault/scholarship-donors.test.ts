@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupDonorsByLetter, SCHOLARSHIP_DONORS } from "./scholarship-donors";
+import { filterDonors, groupDonorsByLetter, SCHOLARSHIP_DONORS } from "./scholarship-donors";
 
 describe("scholarship donors", () => {
   it("lists every donor once whatever the case, accents, or punctuation", () => {
@@ -21,5 +21,13 @@ describe("scholarship donors", () => {
       { letter: "E", donors: ["Edna", "Érica"] },
       { letter: "F", donors: ["Franser"] },
     ]);
+  });
+
+  it("finds donors by any words of the name without accents or case", () => {
+    const donors = ["Eric Hágsater Gartenberg", "Familia Terrazas Seyffert", "Federico Terrazas"];
+    expect(filterDonors(donors, "HAGSATER")).toEqual(["Eric Hágsater Gartenberg"]);
+    expect(filterDonors(donors, " terrazas  fed ")).toEqual(["Federico Terrazas"]);
+    expect(filterDonors(donors, "nobody")).toEqual([]);
+    expect(filterDonors(donors, "  ")).toEqual(donors);
   });
 });

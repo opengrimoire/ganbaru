@@ -14,7 +14,8 @@ const QUICK_RETRY: RetryWindow = RetryWindow {
     pause: Duration::from_millis(20),
 };
 
-/// A TCP relay in front of the coordinator that can drop connections.
+/// A TCP relay in front of the coordinator that can drop connections. Only the phone notices a
+/// drop: the coordinator's side stays open and silent, as when a phone leaves its Wi-Fi network.
 #[derive(Clone, Default)]
 struct FlakyLink {
     /// How many coordinator bytes each next connection delivers before it drops. Connections
@@ -22,6 +23,8 @@ struct FlakyLink {
     drops: Arc<Mutex<VecDeque<u64>>>,
     /// Coordinator bytes each connection delivered since the drops were set, in order.
     delivered: Arc<Mutex<Vec<u64>>>,
+    /// Drops every connection open at the time.
+    severed: Arc<tokio::sync::Notify>,
 }
 
 impl FlakyLink {
@@ -40,6 +43,9 @@ impl FlakyLink {
     }
 
     async fn carry(self, phone: TcpStream, target: String) {
+        let severed = self.severed.notified();
+        tokio::pin!(severed);
+        severed.as_mut().enable();
         let limit = self.drops.lock().expect("drops").pop_front();
         let connection = {
             let mut delivered = self.delivered.lock().expect("delivered");
@@ -49,12 +55,19 @@ impl FlakyLink {
         let desktop = TcpStream::connect(target).await.expect("reach desktop");
         let (mut from_desktop, mut to_desktop) = desktop.into_split();
         let (mut from_phone, mut to_phone) = phone.into_split();
-        let upstream =
-            tokio::spawn(async move { tokio::io::copy(&mut from_phone, &mut to_desktop).await });
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut from_phone, &mut to_desktop).await;
+            // Holds the coordinator's side open after the phone is gone.
+            std::future::pending::<()>().await;
+        });
         let mut buffer = vec![0_u8; 4096];
         let mut sent = 0;
         while limit.is_none_or(|limit| sent < limit) {
-            let Ok(read @ 1..) = from_desktop.read(&mut buffer).await else {
+            let read = tokio::select! {
+                read = from_desktop.read(&mut buffer) => read,
+                () = &mut severed => break,
+            };
+            let Ok(read @ 1..) = read else {
                 break;
             };
             if to_phone.write_all(&buffer[..read]).await.is_err() {
@@ -70,7 +83,11 @@ impl FlakyLink {
                 *delivered = sent;
             }
         }
-        upstream.abort();
+    }
+
+    /// Drops the connections that are open now.
+    fn sever(&self) {
+        self.severed.notify_waiters();
     }
 
     fn drop_next(&self, limits: impl IntoIterator<Item = u64>) {
@@ -138,6 +155,47 @@ async fn a_dropped_link_resumes_the_copy_without_the_user() {
         delivered[4] < bytes.len() as u64,
         "the last download continues instead of starting over: {delivered:?}"
     );
+}
+
+#[tokio::test]
+async fn a_link_that_drops_after_a_long_preparation_is_retried() {
+    let (pair, link, mut requests) = phone_behind_a_link().await;
+    let bytes = vec![7_u8; TRANSFER_CHUNK_BYTES];
+    let metadata = pair.register_bundle(&bytes, "transfer-slow");
+    link.drop_next([]);
+    let retry = RetryWindow {
+        window: Duration::from_millis(100),
+        pause: Duration::from_millis(20),
+    };
+    tokio::spawn({
+        let (link, metadata) = (link.clone(), metadata.clone());
+        async move {
+            let first = requests.recv().await.expect("first request");
+            tokio::time::sleep(retry.window * 3).await;
+            link.sever();
+            // The coordinator finishes the copy for a phone that is gone, then answers the
+            // request the phone repeated meanwhile.
+            tokio::time::sleep(retry.pause * 3).await;
+            let _ = first.response.send(Ok(CoordinatorResponse::Prepared {
+                metadata: metadata.clone(),
+            }));
+            offer(requests, metadata);
+        }
+    });
+
+    let fetched = fetch_bundle_within(
+        &pair.phone,
+        &[BundleSource::Coordinator],
+        super::super::super::protocol::test_compatibility(),
+        &TransferCancellation::default(),
+        retry,
+    )
+    .await
+    .expect("the copy survives a drop after a long preparation");
+
+    assert_eq!(fetched.metadata, metadata);
+    assert_eq!(fs::read(&fetched.archive).expect("read copy"), bytes);
+    assert_eq!(link.delivered().len(), 3);
 }
 
 #[tokio::test]

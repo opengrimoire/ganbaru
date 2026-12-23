@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// How long a copy is retried without progress. A phone needs a few seconds to rejoin a Wi-Fi
-/// network that dropped it, and longer when it has to look for the network again.
+/// How long a copy is retried after an interruption without progress. A phone needs a few seconds
+/// to rejoin a Wi-Fi network that dropped it, and longer when it has to look for it again.
 const COPY_RETRY: RetryWindow = RetryWindow {
     window: Duration::from_secs(45),
     pause: Duration::from_secs(1),
@@ -70,9 +70,10 @@ pub(crate) struct FetchedBundle {
 /// Fetches a vault copy from the first of `sources` that serves one, trying them in order.
 ///
 /// While a source was only interrupted, as a short Wi-Fi drop does, the sources are tried again
-/// and a download continues where it stopped. The retries end once [`COPY_RETRY`] passes without
-/// progress. A source that refused is not asked again. When no source serves a copy, the first
-/// source's error is returned, since the device this one enrolled with comes first.
+/// and a download continues where it stopped. The retries end once [`COPY_RETRY`] passes after an
+/// interruption without progress. A source that refused is not asked again. When no source serves
+/// a copy, the first source's error is returned, since the device this one enrolled with comes
+/// first.
 pub(crate) async fn fetch_bundle(
     manager: &PairingManager,
     sources: &[BundleSource],
@@ -149,7 +150,9 @@ pub(super) async fn fetch_bundle_within(
             received: None,
         })
         .collect();
-    let mut last_progress = tokio::time::Instant::now();
+    // Counted from the first failure since the last progress, so a source that takes long to
+    // prepare a copy does not use up the retries before the link drops.
+    let mut interrupted_since = None;
     let mut fetched = None;
     'passes: loop {
         for attempt in attempts.iter_mut().filter(|attempt| !attempt.refused()) {
@@ -163,14 +166,16 @@ pub(super) async fn fetch_bundle_within(
                     break 'passes;
                 }
                 Err(failure) => {
+                    let now = tokio::time::Instant::now();
                     if attempt.record(manager, failure) {
-                        last_progress = tokio::time::Instant::now();
+                        interrupted_since = Some(now);
                     }
+                    interrupted_since.get_or_insert(now);
                 }
             }
         }
         if attempts.iter().all(SourceAttempts::refused)
-            || last_progress.elapsed() >= retry.window
+            || interrupted_since.is_some_and(|since| since.elapsed() >= retry.window)
             || !pause(retry.pause, cancellation).await
         {
             break;

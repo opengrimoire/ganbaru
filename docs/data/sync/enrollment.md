@@ -65,7 +65,7 @@ A whole-vault copy only gives a device a starting point, and the replication eng
 3. The receiver validates identities, bounds, archive size and hash, paths, required files, the migration set, the schema, and SQLite integrity. The hash catches corruption, not tampering. Authenticity comes from the pinned mutual TLS connection, and the content checks apply whichever device sent the copy.
 4. The receiver fences its own vault, carries forward its undelivered changes (see [Carry-forward across replacement](#carry-forward-across-replacement)), and atomically activates staging.
 
-The receiver records the activation before it moves any folder, so the next pass can finish or undo an interrupted activation from disk. A failure or cancellation before activation leaves the vault in use untouched. A dropped connection is not a failure at once: the receiver asks again for the same copy and resumes it until 45 seconds pass without progress. A refusal ends the copy at once. Running Chat terminals block a replacement, a backup restore, and a database rollback, and no new terminal starts while a vault operation holds the vault.
+The receiver records the activation before it moves any folder, so the next pass can finish or undo an interrupted activation from disk. A failure or cancellation before activation leaves the vault in use untouched. A dropped connection is not a failure at once: the receiver asks again for the same copy and resumes it until 45 seconds pass after a drop without progress. A refusal ends the copy at once. Running Chat terminals block a replacement, a backup restore, and a database rollback, and no new terminal starts while a vault operation holds the vault.
 
 Copy limits:
 

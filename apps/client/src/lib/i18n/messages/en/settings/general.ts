@@ -353,7 +353,7 @@ export const general = {
       donate: "donate to the program",
       donorWallLead: "The names below come from our",
       donorWall: "donor wall",
-      donorWallThanks: ", but I also want to thank the anonymous donors, everyone who has supported the program directly or indirectly, for example through the De Líder a Líder raffle, and the people who run the program every single year.",
+      donorWallThanks: ", but I also want to thank the more than 13,000 donors who have supported the program through different means, including the anonymous ones, and the people who run it every single year.",
       searchDonors: "Search donors",
       clearSearch: "Clear search",
       noDonorsFound: "No donors found",

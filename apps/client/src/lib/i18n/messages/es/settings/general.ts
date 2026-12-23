@@ -358,7 +358,7 @@ export const general = {
       donate: "donar al programa",
       donorWallLead: "Los nombres de abajo vienen de nuestro",
       donorWall: "mural de donantes",
-      donorWallThanks: ", pero también quiero agradecer a quienes donaron de forma anónima, a quienes han apoyado el programa directa o indirectamente, por ejemplo con el Sorteo De Líder a Líder, y a las personas que lo gestionan cada año.",
+      donorWallThanks: ", pero también quiero agradecer a los más de 13,000 donantes que han apoyado el programa por distintos medios, incluidos los anónimos, y a las personas que lo gestionan cada año.",
       searchDonors: "Buscar donantes",
       clearSearch: "Borrar búsqueda",
       noDonorsFound: "No se encontraron donantes",

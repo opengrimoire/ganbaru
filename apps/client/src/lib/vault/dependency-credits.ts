@@ -1,11 +1,11 @@
 import { filterByWords } from "$lib/utils/word-search";
 
-/** An open source package Ganbaru depends on directly. */
+/** An open source package that Ganbaru uses. */
 export interface DependencyCredit {
   name: string;
   /** Whom the package names as its authors, or its license as copyright holders. */
   authors: readonly string[];
-  /** The package's license as an SPDX expression. */
+  /** Its license as an SPDX expression, or in words where one expression cannot say it. */
   license: string;
 }
 
@@ -23,9 +23,9 @@ export function dependencyPageUrl(registry: DependencyRegistry, name: string): s
 }
 
 /** Credits whose name, authors, and license together hold every word of `query`. */
-export function filterDependencyCredits(
-  credits: readonly DependencyCredit[],
+export function filterDependencyCredits<Credit extends DependencyCredit>(
+  credits: readonly Credit[],
   query: string,
-): readonly DependencyCredit[] {
+): readonly Credit[] {
   return filterByWords(credits, query, ({ name, authors, license }) => [name, ...authors, license].join(" "));
 }

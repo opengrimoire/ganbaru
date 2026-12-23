@@ -3,7 +3,7 @@ import npm from "../../../../../third-party-notices/npm.txt?raw";
 import other from "../../../../../third-party-notices/other.txt?raw";
 import rust from "../../../../../third-party-notices/rust.txt?raw";
 import { NPM_DEPENDENCY_CREDITS, RUST_DEPENDENCY_CREDITS } from "./dependency-credits.generated";
-import { filterShippedSoftware, parseThirdPartyNotices, readLicenseParagraphs } from "./third-party-notices";
+import { parseThirdPartyNotices, readLicenseParagraphs } from "./third-party-notices";
 
 const gradleFiles = import.meta.glob<string>([
   "../../../src-tauri/gen/android/app/build.gradle.kts",
@@ -14,10 +14,10 @@ const rule = (character: string): string => character.repeat(80);
 
 describe("parseThirdPartyNotices", () => {
   it("gives each listed package every text that names it and keeps shorter rules inside the text", () => {
-    const source = `Introduction.\n\na (MIT)\nb ((MIT OR ISC) AND Zlib)\n\n${rule("=")}\na, b\n${rule("-")}\nFirst\n=====\n\n${rule("=")}\r\nb\r\n${rule("-")}\r\nSecond\r\n`;
+    const source = `Introduction.\n\na (MIT)\nb ((MIT OR ISC) AND Zlib) by One, Inc.; Two\n\n${rule("=")}\na, b\n${rule("-")}\nFirst\n=====\n\n${rule("=")}\r\nb\r\n${rule("-")}\r\nSecond\r\n`;
     expect(parseThirdPartyNotices(source).map(({ texts, ...entry }) => ({ ...entry, texts: texts.map((text) => text.trim()) }))).toEqual([
-      { name: "a", license: "MIT", texts: ["First\n====="] },
-      { name: "b", license: "(MIT OR ISC) AND Zlib", texts: ["First\n=====", "Second"] },
+      { name: "a", authors: [], license: "MIT", texts: ["First\n====="] },
+      { name: "b", authors: ["One, Inc.", "Two"], license: "(MIT OR ISC) AND Zlib", texts: ["First\n=====", "Second"] },
     ]);
   });
 
@@ -55,15 +55,6 @@ describe("parseThirdPartyNotices", () => {
     const named = new Set(parseThirdPartyNotices(other).map(({ name }) => name));
     expect(libraries.length).toBeGreaterThan(5);
     expect(libraries.filter((library) => !named.has(library))).toEqual([]);
-  });
-});
-
-describe("filterShippedSoftware", () => {
-  it("finds software by words of the name and the license", () => {
-    const adler = { name: "adler2", license: "0BSD OR MIT", texts: [] };
-    const aead = { name: "aead", license: "Apache-2.0", texts: [] };
-    expect(filterShippedSoftware([adler, aead], "mit ADLER")).toEqual([adler]);
-    expect(filterShippedSoftware([adler, aead], "apache")).toEqual([aead]);
   });
 });
 

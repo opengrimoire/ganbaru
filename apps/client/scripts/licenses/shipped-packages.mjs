@@ -3,12 +3,12 @@ import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { npmPackageDirectories, repositoryDirectory } from "../codegen/dependency-manifests.mjs";
+import { authorNames, npmManifestAuthors, npmPackageDirectories, repositoryDirectory } from "../codegen/dependency-manifests.mjs";
 
 /**
- * A package whose code reaches users.
+ * A package whose code reaches users, with the authors its manifest names, if any.
  *
- * @typedef {{ name: string, license: string, directory: string }} ShippedPackage
+ * @typedef {{ name: string, authors: readonly string[], license: string, directory: string }} ShippedPackage
  */
 
 /** The Rust targets of the desktop app, the Android app, and the server binaries. */
@@ -65,6 +65,7 @@ export async function readShippedCrates() {
   const crates = (await Promise.all(RELEASE_TARGETS.map(readTargetCrates))).flat();
   return [...new Map(crates.map((entry) => [entry.id, entry])).values()].map((entry) => ({
     name: entry.name,
+    authors: authorNames(entry.authors),
     license: entry.license ?? "",
     directory: path.dirname(entry.manifest_path),
   }));
@@ -92,7 +93,12 @@ export async function readShippedNpmPackages() {
     const directory = await findNpmPackage(name, from);
     if (shipped.has(directory)) continue;
     const manifest = await readManifest(directory);
-    shipped.set(directory, { name: manifest.name, license: manifest.license ?? "", directory });
+    shipped.set(directory, {
+      name: manifest.name,
+      authors: authorNames(npmManifestAuthors(manifest)),
+      license: manifest.license ?? "",
+      directory,
+    });
     for (const dependency of Object.keys(manifest.dependencies ?? {})) pending.push({ name: dependency, from: directory });
   }
   return [...shipped.values()];

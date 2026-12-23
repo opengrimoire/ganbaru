@@ -1,75 +1,75 @@
 npm packages in Ganbaru and their licenses. The source code of each package is at https://www.npmjs.com/package/ followed by its name.
 
-@codemirror/autocomplete (MIT)
-@codemirror/commands (MIT)
-@codemirror/lang-angular (MIT)
-@codemirror/lang-cpp (MIT)
-@codemirror/lang-css (MIT)
-@codemirror/lang-go (MIT)
-@codemirror/lang-html (MIT)
-@codemirror/lang-java (MIT)
-@codemirror/lang-javascript (MIT)
-@codemirror/lang-jinja (MIT)
-@codemirror/lang-json (MIT)
-@codemirror/lang-less (MIT)
-@codemirror/lang-liquid (MIT)
-@codemirror/lang-markdown (MIT)
-@codemirror/lang-php (MIT)
-@codemirror/lang-python (MIT)
-@codemirror/lang-rust (MIT)
-@codemirror/lang-sass (MIT)
-@codemirror/lang-sql (MIT)
-@codemirror/lang-vue (MIT)
-@codemirror/lang-wast (MIT)
-@codemirror/lang-xml (MIT)
-@codemirror/lang-yaml (MIT)
-@codemirror/language (MIT)
-@codemirror/language-data (MIT)
-@codemirror/legacy-modes (MIT)
-@codemirror/lint (MIT)
-@codemirror/search (MIT)
-@codemirror/state (MIT)
-@codemirror/view (MIT)
-@fontsource-variable/inter (OFL-1.1)
-@jridgewell/gen-mapping (MIT)
-@jridgewell/remapping (MIT)
-@jridgewell/resolve-uri (MIT)
-@jridgewell/sourcemap-codec (MIT)
-@jridgewell/trace-mapping (MIT)
-@js-temporal/polyfill (ISC)
-@lezer/common (MIT)
-@lezer/cpp (MIT)
-@lezer/css (MIT)
-@lezer/go (MIT)
-@lezer/highlight (MIT)
-@lezer/html (MIT)
-@lezer/java (MIT)
-@lezer/javascript (MIT)
-@lezer/json (MIT)
-@lezer/lr (MIT)
-@lezer/markdown (MIT)
-@lezer/php (MIT)
-@lezer/python (MIT)
-@lezer/rust (MIT)
-@lezer/sass (MIT)
-@lezer/xml (MIT)
-@lezer/yaml (MIT)
-@lucide/svelte (ISC)
-@marijn/find-cluster-break (MIT)
+@codemirror/autocomplete (MIT) by Marijn Haverbeke
+@codemirror/commands (MIT) by Marijn Haverbeke
+@codemirror/lang-angular (MIT) by Marijn Haverbeke
+@codemirror/lang-cpp (MIT) by Marijn Haverbeke
+@codemirror/lang-css (MIT) by Marijn Haverbeke
+@codemirror/lang-go (MIT) by Marijn Haverbeke
+@codemirror/lang-html (MIT) by Marijn Haverbeke
+@codemirror/lang-java (MIT) by Marijn Haverbeke
+@codemirror/lang-javascript (MIT) by Marijn Haverbeke
+@codemirror/lang-jinja (MIT) by Marijn Haverbeke
+@codemirror/lang-json (MIT) by Marijn Haverbeke
+@codemirror/lang-less (MIT) by Marijn Haverbeke
+@codemirror/lang-liquid (MIT) by Marijn Haverbeke
+@codemirror/lang-markdown (MIT) by Marijn Haverbeke
+@codemirror/lang-php (MIT) by Marijn Haverbeke
+@codemirror/lang-python (MIT) by Marijn Haverbeke
+@codemirror/lang-rust (MIT) by Marijn Haverbeke
+@codemirror/lang-sass (MIT) by Marijn Haverbeke
+@codemirror/lang-sql (MIT) by Marijn Haverbeke
+@codemirror/lang-vue (MIT) by Marijn Haverbeke
+@codemirror/lang-wast (MIT) by Marijn Haverbeke
+@codemirror/lang-xml (MIT) by Marijn Haverbeke
+@codemirror/lang-yaml (MIT) by Marijn Haverbeke
+@codemirror/language (MIT) by Marijn Haverbeke
+@codemirror/language-data (MIT) by Marijn Haverbeke
+@codemirror/legacy-modes (MIT) by Marijn Haverbeke
+@codemirror/lint (MIT) by Marijn Haverbeke
+@codemirror/search (MIT) by Marijn Haverbeke
+@codemirror/state (MIT) by Marijn Haverbeke
+@codemirror/view (MIT) by Marijn Haverbeke
+@fontsource-variable/inter (OFL-1.1) by Google Inc.
+@jridgewell/gen-mapping (MIT) by Justin Ridgewell
+@jridgewell/remapping (MIT) by Justin Ridgewell
+@jridgewell/resolve-uri (MIT) by Justin Ridgewell
+@jridgewell/sourcemap-codec (MIT) by Justin Ridgewell
+@jridgewell/trace-mapping (MIT) by Justin Ridgewell
+@js-temporal/polyfill (ISC) by Philipp Dunkel
+@lezer/common (MIT) by Marijn Haverbeke
+@lezer/cpp (MIT) by Marijn Haverbeke
+@lezer/css (MIT) by Marijn Haverbeke
+@lezer/go (MIT) by Marijn Haverbeke
+@lezer/highlight (MIT) by Marijn Haverbeke
+@lezer/html (MIT) by Marijn Haverbeke
+@lezer/java (MIT) by Marijn Haverbeke
+@lezer/javascript (MIT) by Marijn Haverbeke
+@lezer/json (MIT) by Arun Srinivasan
+@lezer/lr (MIT) by Marijn Haverbeke
+@lezer/markdown (MIT) by Marijn Haverbeke
+@lezer/php (MIT) by Marijn Haverbeke
+@lezer/python (MIT) by Marijn Haverbeke
+@lezer/rust (MIT) by Marijn Haverbeke
+@lezer/sass (MIT) by Marijn Haverbeke
+@lezer/xml (MIT) by Marijn Haverbeke
+@lezer/yaml (MIT) by Marijn Haverbeke
+@lucide/svelte (ISC) by Eric Fennis
+@marijn/find-cluster-break (MIT) by Marijn Haverbeke
 @pierre/diffs (Apache-2.0)
-@pierre/theme (MIT)
+@pierre/theme (MIT) by Pierre Computer
 @pierre/theming (Apache-2.0)
-@replit/codemirror-lang-svelte (MIT)
-@shikijs/core (MIT)
-@shikijs/engine-javascript (MIT)
-@shikijs/engine-oniguruma (MIT)
-@shikijs/langs (MIT)
-@shikijs/primitive (MIT)
-@shikijs/themes (MIT)
-@shikijs/transformers (MIT)
-@shikijs/types (MIT)
-@shikijs/vscode-textmate (MIT)
-@sveltejs/acorn-typescript (MIT)
+@replit/codemirror-lang-svelte (MIT) by Brian Pool
+@shikijs/core (MIT) by Pine Wu; Anthony Fu
+@shikijs/engine-javascript (MIT) by Anthony Fu
+@shikijs/engine-oniguruma (MIT) by Anthony Fu
+@shikijs/langs (MIT) by Anthony Fu
+@shikijs/primitive (MIT) by Anthony Fu
+@shikijs/themes (MIT) by Anthony Fu
+@shikijs/transformers (MIT) by Anthony Fu
+@shikijs/types (MIT) by Anthony Fu
+@shikijs/vscode-textmate (MIT) by Microsoft Corporation
+@sveltejs/acorn-typescript (MIT) by tyrealhu and the Svelte team
 @tauri-apps/api (Apache-2.0 OR MIT)
 @tauri-apps/plugin-opener (MIT OR Apache-2.0)
 @types/estree (MIT)
@@ -77,66 +77,66 @@ npm packages in Ganbaru and their licenses. The source code of each package is a
 @types/mdast (MIT)
 @types/trusted-types (MIT)
 @types/unist (MIT)
-@ungap/structured-clone (ISC)
-@xterm/addon-fit (MIT)
+@ungap/structured-clone (ISC) by Andrea Giammarchi
+@xterm/addon-fit (MIT) by The xterm.js authors
 @xterm/xterm (MIT)
 acorn (MIT)
-aria-query (Apache-2.0)
-axobject-query (Apache-2.0)
-ccount (MIT)
-character-entities-html4 (MIT)
-character-entities-legacy (MIT)
-clsx (MIT)
-codemirror (MIT)
-comma-separated-tokens (MIT)
-crelt (MIT)
-dequal (MIT)
+aria-query (Apache-2.0) by Jesse Beach
+axobject-query (Apache-2.0) by Jesse Beach
+ccount (MIT) by Titus Wormer
+character-entities-html4 (MIT) by Titus Wormer
+character-entities-legacy (MIT) by Titus Wormer
+clsx (MIT) by Luke Edwards
+codemirror (MIT) by Marijn Haverbeke
+comma-separated-tokens (MIT) by Titus Wormer
+crelt (MIT) by Marijn Haverbeke
+dequal (MIT) by Luke Edwards
 devalue (MIT)
-devlop (MIT)
+devlop (MIT) by Titus Wormer
 diff (BSD-3-Clause)
-dompurify (MPL-2.0 OR Apache-2.0)
-esm-env (MIT)
+dompurify (MPL-2.0 OR Apache-2.0) by Dr.-Ing. Mario Heiderich, Cure53
+esm-env (MIT) by Ben McCann
 esrap (MIT)
-hast-util-to-html (MIT)
-hast-util-whitespace (MIT)
-html-void-elements (MIT)
-ical.js (MPL-2.0)
-is-reference (MIT)
+hast-util-to-html (MIT) by Titus Wormer
+hast-util-whitespace (MIT) by Titus Wormer
+html-void-elements (MIT) by Titus Wormer
+ical.js (MPL-2.0) by Philipp Kewisch
+is-reference (MIT) by Rich Harris
 jsbi (Apache-2.0)
-locate-character (MIT)
-lru_map (MIT)
-magic-string (MIT)
-marked (MIT)
-mdast-util-to-hast (MIT)
-micromark-util-character (MIT)
-micromark-util-encode (MIT)
-micromark-util-sanitize-uri (MIT)
-micromark-util-symbol (MIT)
-micromark-util-types (MIT)
-oniguruma-parser (MIT)
-oniguruma-to-es (MIT)
-property-information (MIT)
-regex (MIT)
-regex-recursion (MIT)
-regex-utilities (MIT)
-shiki (MIT)
-space-separated-tokens (MIT)
-stringify-entities (MIT)
-style-mod (MIT)
+locate-character (MIT) by Rich Harris
+lru_map (MIT) by Rasmus Andersson
+magic-string (MIT) by Rich Harris
+marked (MIT) by Christopher Jeffrey
+mdast-util-to-hast (MIT) by Titus Wormer
+micromark-util-character (MIT) by Titus Wormer
+micromark-util-encode (MIT) by Titus Wormer
+micromark-util-sanitize-uri (MIT) by Titus Wormer
+micromark-util-symbol (MIT) by Titus Wormer
+micromark-util-types (MIT) by Titus Wormer
+oniguruma-parser (MIT) by Steven Levithan
+oniguruma-to-es (MIT) by Steven Levithan
+property-information (MIT) by Titus Wormer
+regex (MIT) by Steven Levithan
+regex-recursion (MIT) by Steven Levithan
+regex-utilities (MIT) by Steven Levithan
+shiki (MIT) by Pine Wu; Anthony Fu
+space-separated-tokens (MIT) by Titus Wormer
+stringify-entities (MIT) by Titus Wormer
+style-mod (MIT) by Marijn Haverbeke
 svelte (MIT)
-tailwind-merge (MIT)
+tailwind-merge (MIT) by Dany Castillo
 tailwindcss (MIT)
-trim-lines (MIT)
-unist-util-is (MIT)
-unist-util-position (MIT)
-unist-util-stringify-position (MIT)
-unist-util-visit (MIT)
-unist-util-visit-parents (MIT)
-vfile (MIT)
-vfile-message (MIT)
-w3c-keyname (MIT)
+trim-lines (MIT) by Titus Wormer
+unist-util-is (MIT) by Titus Wormer
+unist-util-position (MIT) by Titus Wormer
+unist-util-stringify-position (MIT) by Titus Wormer
+unist-util-visit (MIT) by Titus Wormer
+unist-util-visit-parents (MIT) by Titus Wormer
+vfile (MIT) by Titus Wormer
+vfile-message (MIT) by Titus Wormer
+w3c-keyname (MIT) by Marijn Haverbeke
 zimmerframe (MIT)
-zwitch (MIT)
+zwitch (MIT) by Titus Wormer
 
 ================================================================================
 @codemirror/autocomplete, @codemirror/commands, @codemirror/lang-angular, @codemirror/lang-cpp, @codemirror/lang-css, @codemirror/lang-html, @codemirror/lang-java, @codemirror/lang-javascript, @codemirror/lang-json, @codemirror/lang-less, @codemirror/lang-markdown, @codemirror/lang-php, @codemirror/lang-python, @codemirror/lang-rust, @codemirror/lang-sass, @codemirror/lang-sql, @codemirror/lang-vue, @codemirror/lang-wast, @codemirror/lang-xml, @codemirror/language, @codemirror/language-data, @codemirror/legacy-modes, @codemirror/lint, @codemirror/search, @codemirror/state, @codemirror/view, codemirror

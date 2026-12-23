@@ -47,3 +47,28 @@ export function directCrateNames(lockfile) {
   const names = new Set(workspaceCrates.flatMap((entry) => entry.dependencies));
   return [...names].filter((name) => !workspaceNames.has(name)).sort(comparePackageNames);
 }
+
+/**
+ * Reads the names in the authors of a manifest, without the email and web addresses that can follow each name.
+ * One author field can hold several names between semicolons.
+ *
+ * @param {readonly string[]} authors
+ * @returns {string[]}
+ */
+export function authorNames(authors) {
+  return authors
+    .flatMap((author) => author.split(";"))
+    .map((author) => author.replace(/\s*(?:<[^>]*>|\([^)]*\)|\S+@\S+)/gu, "").trim())
+    .filter(Boolean);
+}
+
+/**
+ * Reads the author of an npm manifest, which can be text or an object.
+ *
+ * @param {{ author?: string | { name?: string } }} manifest
+ * @returns {string[]}
+ */
+export function npmManifestAuthors({ author }) {
+  const name = typeof author === "string" ? author : author?.name;
+  return name ? [name] : [];
+}

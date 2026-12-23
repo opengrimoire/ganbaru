@@ -5,3 +5,6 @@
 {"kind":"activationComplete","protocol_version":1,"vault_id":"vault-1","device_id":"device-phone","transfer_id":"transfer-1"}
 {"kind":"resumeAt","offset":4096}
 {"kind":"chatApprovalResolved"}
+{"kind":"anchorCompanionStart","protocol_version":1}
+{"kind":"anchorCompanion","outcome":{"state":"serves","port":43824,"certificateFingerprint":"abababababababababababababababababababababababababababababababab"}}
+{"kind":"anchorCompanion","outcome":{"state":"refused","reason":"portTaken"}}

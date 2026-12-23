@@ -5,11 +5,12 @@
 
 use super::host::AnchorHost;
 use crate::companion::supervisor::Fingerprint;
-use crate::companion::{Followed, Settings, Supervisor, VaultClaimant};
+use crate::companion::{Followed, Reason, Settings, Supervisor, VaultClaimant};
 use ganbaru_sync::{AuthorizationView, local};
 use ganbaru_sync_contracts::authorization::{Server, ServerMode};
-use ganbaru_sync_contracts::{DeviceRole, SpaceId};
-use ganbaru_sync_replica::relay::live_admin_keys;
+use ganbaru_sync_contracts::{AdminPublicKey, DeviceRole, SpaceId};
+use ganbaru_sync_network::protocol::anchor::{CompanionOutcome, CompanionReason};
+use ganbaru_sync_replica::peers::admission::fingerprint_hex;
 use ganbaru_sync_replica::service::SyncHost;
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -49,6 +50,47 @@ impl Launch {
     }
 }
 
+/// Runs the companion on trial for an admin device that wants to turn it on.
+#[derive(Clone)]
+pub(super) struct Trials {
+    pub host: AnchorHost,
+    pub supervisor: Supervisor,
+    pub port: u16,
+}
+
+impl Trials {
+    /// Starts a trial for the enrolled device `device_id`, or answers `None` when it is no admin
+    /// device that may act now.
+    pub(super) async fn start(&self, device_id: &str) -> Result<Option<CompanionOutcome>, String> {
+        let is_admin = read_authorization(&self.host, |_, view, leaving| {
+            acting_admins(view, leaving).any(|(admin, _)| admin == device_id)
+        })
+        .await?;
+        if is_admin != Some(true) {
+            return Ok(None);
+        }
+        Ok(Some(match self.supervisor.try_out().await {
+            Ok(fingerprint) => CompanionOutcome::Serves {
+                port: self.port,
+                certificate_fingerprint: fingerprint_hex(&fingerprint),
+            },
+            Err(reason) => CompanionOutcome::Refused {
+                reason: wire_reason(reason),
+            },
+        }))
+    }
+}
+
+fn wire_reason(reason: Reason) -> CompanionReason {
+    match reason {
+        Reason::Unsupported => CompanionReason::Unsupported,
+        Reason::PortTaken => CompanionReason::PortTaken,
+        Reason::NoSpace => CompanionReason::NoSpace,
+        Reason::WrongIdentity => CompanionReason::WrongIdentity,
+        Reason::Failed => CompanionReason::Failed,
+    }
+}
+
 /// Keeps the companion as the log of the vault says. `own` is the certificate of this server.
 pub(super) async fn follow_log(host: &AnchorHost, own: Fingerprint, supervisor: &Supervisor) {
     let mut last = None;
@@ -84,6 +126,18 @@ fn with_no_admins(followed: Followed) -> Followed {
 }
 
 async fn read_log(host: &AnchorHost, own: Fingerprint) -> Result<Option<Followed>, String> {
+    read_authorization(host, |space, view, leaving| {
+        followed(space, view, leaving, own)
+    })
+    .await
+}
+
+/// What `read` finds in the authorization log of the vault and the devices that wait for the new
+/// keys that complete their removal, or `None` before the server runs a vault.
+async fn read_authorization<T>(
+    host: &AnchorHost,
+    read: impl FnOnce(SpaceId, &AuthorizationView, &[String]) -> T,
+) -> Result<Option<T>, String> {
     let Some(active) = host.activation()? else {
         return Ok(None);
     };
@@ -93,7 +147,7 @@ async fn read_log(host: &AnchorHost, own: Fingerprint) -> Result<Option<Followed
         .acquire()
         .await
         .map_err(|error| format!("open the vault: {error}"))?;
-    let read = async {
+    let found = async {
         let Some(ctx) = local::initialized_space_context(&mut conn, &active.vault_id).await? else {
             return Ok(None);
         };
@@ -101,10 +155,28 @@ async fn read_log(host: &AnchorHost, own: Fingerprint) -> Result<Option<Followed
             return Ok(None);
         };
         let leaving = engine.pending_removal_devices(&mut conn, &ctx).await?;
-        Ok(Some(followed(ctx.space, &view, &leaving, own)))
+        Ok(Some(read(ctx.space, &view, &leaving)))
     };
-    let read: Result<_, ganbaru_sync::SyncError> = read.await;
-    read.map_err(|error| format!("read the authorization log: {error}"))
+    let found: Result<_, ganbaru_sync::SyncError> = found.await;
+    found.map_err(|error| format!("read the authorization log: {error}"))
+}
+
+/// The admin devices that may act for the vault now, with their keys: none while the log is
+/// frozen or closed, and never a device in `leaving`.
+fn acting_admins<'v>(
+    view: &'v AuthorizationView,
+    leaving: &'v [String],
+) -> impl Iterator<Item = (&'v str, AdminPublicKey)> {
+    let acts = view.frozen_at.is_none() && view.closed_revision.is_none();
+    view.devices
+        .iter()
+        .filter(move |device| {
+            acts && device.removed_revision.is_none() && !leaving.contains(&device.device_id)
+        })
+        .filter_map(|device| match device.role {
+            DeviceRole::Admin(key) => Some((device.device_id.as_str(), key)),
+            DeviceRole::Member => None,
+        })
 }
 
 /// What the log in `view` says about the companion of the server with the certificate `own`,
@@ -115,19 +187,9 @@ fn followed(
     leaving: &[String],
     own: Fingerprint,
 ) -> Followed {
-    let mut admins = BTreeSet::new();
-    if view.frozen_at.is_none() && view.closed_revision.is_none() {
-        admins = live_admin_keys(view);
-        for device in &view.devices {
-            if let DeviceRole::Admin(key) = device.role
-                && leaving.contains(&device.device_id)
-            {
-                admins.remove(&key);
-            }
-        }
-    }
+    let admins = acting_admins(view, leaving).map(|(_, key)| key);
     Followed {
-        claimant: VaultClaimant::within_limit(space, admins),
+        claimant: VaultClaimant::within_limit(space, admins.collect()),
         named: view.server.as_ref().and_then(|server| named(server, own)),
     }
 }

@@ -848,6 +848,16 @@ pub enum ControlMessage {
         /// SHA-256 of the certificate this desktop dials members with, as lowercase hex.
         tls_fingerprint: String,
     },
+    /// Asks an anchor server to run its companion relay on trial, so an admin device can check
+    /// its address before the log names it. [`Self::AnchorCompanion`] answers it. Only an admin
+    /// device of the vault may ask.
+    AnchorCompanionStart {
+        protocol_version: u16,
+    },
+    /// Whether the companion relay serves.
+    AnchorCompanion {
+        outcome: anchor::CompanionOutcome,
+    },
     Error {
         code: String,
         message: String,
@@ -1551,6 +1561,10 @@ impl ControlMessage {
                 decode_sync_admin_key(admin_key)?;
                 validate_certificate_fingerprint("device fingerprint", tls_fingerprint)?;
             }
+            Self::AnchorCompanionStart { protocol_version } => {
+                validate_protocol(*protocol_version)?;
+            }
+            Self::AnchorCompanion { outcome } => outcome.validate()?,
             Self::Error { code, message, .. } => {
                 validate_identifier("error code", code)?;
                 if message.is_empty() || message.len() > 1024 {

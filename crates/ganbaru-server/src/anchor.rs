@@ -151,10 +151,28 @@ async fn serve_with(
         pairing.clone(),
         VERSION,
     ));
+    #[cfg(target_os = "linux")]
+    let (trials, supervision) = {
+        let port = options.companion.listen.port();
+        let (supervisor, supervision) =
+            crate::companion::supervise(options.companion.settings(&host));
+        let host = host.clone();
+        let trials = companion::Trials {
+            host,
+            supervisor,
+            port,
+        };
+        (trials, supervision)
+    };
     let services = ServerServices {
         hub,
         admission: server_admission(&host),
-        routes: AnchorRoutes::new(Arc::new(route), bundles),
+        routes: AnchorRoutes {
+            setup: Arc::new(route),
+            bundles,
+            #[cfg(target_os = "linux")]
+            trials: trials.clone(),
+        },
     };
     let address = listener
         .local_addr()
@@ -171,11 +189,9 @@ async fn serve_with(
     #[cfg(target_os = "linux")]
     {
         let own = state::parse_fingerprint(fingerprint.as_bytes())?;
-        let (supervisor, supervision) =
-            crate::companion::supervise(options.companion.settings(&host));
         tokio::select! {
             () = serving => {}
-            () = companion::follow_log(&host, own, &supervisor) => {}
+            () = companion::follow_log(&host, own, &trials.supervisor) => {}
         }
         supervision.stop().await;
     }

@@ -6,10 +6,16 @@ use super::*;
 use crate::anchor::companion::Launch;
 use crate::companion::control::{FromCompanion, Message, ToCompanion, VaultClaimant};
 use crate::tests::free_address;
-use ganbaru_sync_contracts::authorization::{Companion, Remove, Server, ServerConfig, ServerMode};
+use ganbaru_sync_contracts::authorization::{
+    Companion, Remove, Server, ServerConfig, ServerMode, SetRole,
+};
 use ganbaru_sync_network::pairing::PairingManager;
-use ganbaru_sync_replica::anchor_link::ServerTransport;
-use ganbaru_sync_replica::client::{PeerIds, propose};
+use ganbaru_sync_network::protocol::anchor::{CompanionOutcome, CompanionReason, NOT_ADMIN_CODE};
+use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION};
+use ganbaru_sync_replica::anchor_link::{ServerTransport, dial_server, request_on};
+use ganbaru_sync_replica::client::{PeerIds, SyncTransport, propose};
+use ganbaru_sync_replica::peers::admission::fingerprint_hex;
+use ganbaru_sync_replica::serve::server::AUTHENTICATION_REQUIRED_CODE;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -234,6 +240,21 @@ impl Vault {
     }
 }
 
+/// Asks the anchor to run its companion on trial.
+async fn start_trial(transport: &ServerTransport) -> Result<ControlMessage, String> {
+    let request = ControlMessage::AnchorCompanionStart {
+        protocol_version: PROTOCOL_VERSION,
+    };
+    transport.request(request).await
+}
+
+fn refusal_code(answer: ControlMessage) -> String {
+    let ControlMessage::Error { code, .. } = answer else {
+        panic!("answered {answer:?}");
+    };
+    code
+}
+
 fn is_alive(pid: &str) -> bool {
     Path::new("/proc").join(pid).exists()
 }
@@ -364,4 +385,107 @@ fn a_device_syncs_whatever_the_companion_does() {
             assert!(!is_alive(&pid), "a process is left after {what}");
         }
     }
+}
+
+#[test]
+fn only_an_admin_device_starts_a_trial() {
+    let vault = Vault::new();
+    let listen = free_address();
+    let launch = || script(listen, &starts_and(LISTEN_ONLY));
+    let role = |role| {
+        Entry::SetRole(SetRole::Device {
+            device_id: vault.device_id.clone(),
+            role,
+        })
+    };
+    let device_admin = AdminKeyPair::from_seed(&[62; 32]).unwrap().public_key();
+    vault.serve(launch(), |transport| {
+        let vault = &vault;
+        async move {
+            let member = start_trial(&transport).await.unwrap();
+            assert_eq!(refusal_code(member), NOT_ADMIN_CODE);
+
+            let mut bare = dial_server(&transport.target, None, transport.loopback)
+                .await
+                .unwrap();
+            let request = ControlMessage::AnchorCompanionStart {
+                protocol_version: PROTOCOL_VERSION,
+            };
+            let bare = request_on(&mut bare, &request).await.unwrap();
+            assert_eq!(refusal_code(bare), AUTHENTICATION_REQUIRED_CODE);
+
+            let elsewhere = TempDir::new();
+            let stranger = PairingManager::default();
+            stranger.initialize(elsewhere.path().to_path_buf()).unwrap();
+            let stranger = ServerTransport {
+                manager: stranger,
+                ..transport.clone()
+            };
+            start_trial(&stranger)
+                .await
+                .expect_err("a device the vault does not know has no connection");
+            assert!(!vault.folder().exists(), "nobody turned it on");
+
+            vault
+                .ask(&transport, role(DeviceRole::Admin(device_admin)))
+                .await;
+            let started = ControlMessage::AnchorCompanion {
+                outcome: CompanionOutcome::Serves {
+                    port: listen.port(),
+                    certificate_fingerprint: fingerprint_hex(&FINGERPRINT),
+                },
+            };
+            assert_eq!(start_trial(&transport).await.unwrap(), started);
+            assert_eq!(start_trial(&transport).await.unwrap(), started);
+            assert_eq!(vault.starts().len(), 1, "it runs once");
+
+            vault.ask(&transport, role(DeviceRole::Member)).await;
+            let demoted = start_trial(&transport).await.unwrap();
+            assert_eq!(refusal_code(demoted), NOT_ADMIN_CODE);
+
+            vault
+                .ask(&transport, role(DeviceRole::Admin(device_admin)))
+                .await;
+            let removed = Entry::Remove(Remove {
+                device_id: vault.device_id.clone(),
+            });
+            vault.ask(&transport, removed).await;
+            let removed = start_trial(&transport).await;
+            if let Ok(answer) = removed {
+                assert_ne!(refusal_code(answer), NOT_ADMIN_CODE);
+            }
+        }
+    });
+    // The log never named it, so the server does not start it again.
+    vault.serve(launch(), |_| async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    });
+    assert_eq!(vault.starts().len(), 1);
+}
+
+#[test]
+fn a_trial_that_cannot_run_answers_with_the_reason() {
+    let vault = Vault::new();
+    let taken = std::net::TcpListener::bind(free_address()).unwrap();
+    let listen = taken.local_addr().unwrap();
+    let companion = script(listen, &starts_and(LISTEN_ONLY));
+    vault.serve(companion, |transport| {
+        let vault = &vault;
+        async move {
+            let role = DeviceRole::Admin(AdminKeyPair::from_seed(&[62; 32]).unwrap().public_key());
+            let device_id = vault.device_id.clone();
+            vault
+                .ask(
+                    &transport,
+                    Entry::SetRole(SetRole::Device { device_id, role }),
+                )
+                .await;
+            let refused = ControlMessage::AnchorCompanion {
+                outcome: CompanionOutcome::Refused {
+                    reason: CompanionReason::PortTaken,
+                },
+            };
+            assert_eq!(start_trial(&transport).await.unwrap(), refused);
+        }
+    });
 }

@@ -8,8 +8,11 @@
   import DeviceTitle from "./DeviceTitle.svelte";
   import PairingModal from "./PairingModal.svelte";
 
-  /** How long the other device may take before the user can stop waiting; most copies finish sooner. */
-  const LONG_WAIT_MS = 15_000;
+  /**
+   * How long the other device may take before the user can stop waiting. It is longer than the 45 seconds a device
+   * retries a dropped copy by itself, so the choices do not suggest a problem while it can still recover.
+   */
+  const LONG_WAIT_MS = 60_000;
 
   /**
    * The onboarding modal that follows an answered join until the user continues: it waits while the devices connect

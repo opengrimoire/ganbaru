@@ -30,7 +30,7 @@
 </script>
 
 <!-- As tall as the scroll area, so a search with few results does not move the page. -->
-<div class="flex min-h-[100cqh] min-w-0 flex-col gap-3">
+<div class="flex min-h-[100cqh] min-w-0 flex-col gap-3 text-[0.866667rem] leading-6">
   <div class="flex px-1">
     <SearchField
       inline
@@ -49,6 +49,6 @@
     {/snippet}
     <SettingsActionRow label={credit.name} {description} />
   {:else}
-    <p class="px-1 text-[0.866667rem] text-muted-foreground">{t("settings.about.noDependenciesFound")}</p>
+    <p class="px-1 text-muted-foreground">{t("settings.about.noDependenciesFound")}</p>
   {/each}
 </div>

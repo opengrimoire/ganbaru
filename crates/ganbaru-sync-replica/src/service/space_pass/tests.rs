@@ -774,21 +774,12 @@ async fn claim_with_token(relay: &TestRelay, space: SpaceId, key: &SpaceKey, adm
 /// the personal log names it as the companion. The pass then names it on the shared spaces the
 /// device anchors.
 async fn name_relay_on(device: &Device, relay: &TestRelay) {
-    let vault_id = device.host.0.vault_id.clone();
-    let space = SpaceId::personal(&vault_id);
-    let keys = relay_keys_of(device, space).await;
-    let newest = keys.newest_epoch().expect("a personal key epoch");
-    let store = device.host.key_store().expect("key store");
-    let admin = read_admin_key(store.as_ref(), &vault_id, &space)
-        .expect("read admin key")
-        .expect("admin key");
     if relay.full_copy.is_some() {
-        relay
-            .store
-            .set_vault_claimant(&space, &[admin.public_key()])
-            .await
-            .expect("set the vault the companion answers");
+        relay.answer_vault_of(device).await;
     } else {
+        let (space, admin) = personal_admin(device);
+        let keys = relay_keys_of(device, space).await;
+        let newest = keys.newest_epoch().expect("a personal key epoch");
         claim_with_token(relay, space, keys.key(newest).expect("newest key"), &admin).await;
     }
     let server = relay
@@ -796,6 +787,17 @@ async fn name_relay_on(device: &Device, relay: &TestRelay) {
         .clone()
         .unwrap_or_else(|| relay_server(relay));
     set_server(device, Some(server)).await;
+}
+
+/// The personal space of the vault on `device` and the admin key the device holds in it.
+fn personal_admin(device: &Device) -> (SpaceId, AdminKeyPair) {
+    let vault_id = &device.host.0.vault_id;
+    let space = SpaceId::personal(vault_id);
+    let store = device.host.key_store().expect("key store");
+    let admin = read_admin_key(store.as_ref(), vault_id, &space)
+        .expect("read admin key")
+        .expect("admin key");
+    (space, admin)
 }
 
 /// Puts `server` in the personal log of `device`, which anchors it, and runs one more pass.
@@ -1987,10 +1989,22 @@ struct TestRelay {
     /// The full copy it runs beside, as the personal log names that server, or `None` for a
     /// relay of its own.
     full_copy: Option<Server>,
+    /// The relay with the mailboxes of the people a vault with a full copy shares with, whom
+    /// the companion gives none.
+    guests: Option<Box<TestRelay>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl TestRelay {
+    /// Tells a relay beside a full copy which vault it serves: the one on `device`.
+    async fn answer_vault_of(&self, device: &Device) {
+        let (space, admin) = personal_admin(device);
+        self.store
+            .set_vault_claimant(&space, &[admin.public_key()])
+            .await
+            .expect("set the vault the companion answers");
+    }
+
     /// Moves the address people reach this companion at to one where nothing listens, as behind
     /// a router that hides its public address from inside the network.
     fn hide_public_address(&mut self) {
@@ -2048,6 +2062,7 @@ async fn start_relay() -> TestRelay {
             certificate_fingerprint: identity.fingerprint_bytes(),
         },
         full_copy: None,
+        guests: None,
     }
 }
 
@@ -2058,6 +2073,7 @@ const FULL_COPY_FINGERPRINT: [u8; 32] = [0xfc; 32];
 /// A relay that runs beside a full copy of the vault.
 async fn start_companion() -> TestRelay {
     let mut relay = start_relay().await;
+    relay.guests = Some(Box::new(start_relay().await));
     let port = relay.target.endpoints[0]
         .parse::<std::net::SocketAddr>()
         .expect("relay address")

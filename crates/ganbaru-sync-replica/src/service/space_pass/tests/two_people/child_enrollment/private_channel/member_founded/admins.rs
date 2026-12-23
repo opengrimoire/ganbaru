@@ -94,8 +94,8 @@ fn an_admin_takes_a_private_channel_once_its_founder_leaves_the_project() {
             target,
         } = a_member_founds(Held::Channel, true).await;
         let channel = target.0;
-        bob_admits(&relay, &mut bob, &mut carol, target, &rows).await;
-        bob_admits(&relay, &mut bob, &mut inviter.alice, target, &rows).await;
+        bob_admits(&mut bob, &mut carol, target, &rows).await;
+        bob_admits(&mut bob, &mut inviter.alice, target, &rows).await;
         let carol_key = carol.key().public_key();
         let bob_key = bob.key().public_key();
         let alice_key = inviter.alice.key().public_key();
@@ -247,7 +247,7 @@ fn an_admin_takes_a_private_channel_once_its_founder_leaves_the_project() {
             Some(carol.id())
         );
 
-        bob_admits(&relay, &mut carol, &mut dave, target, &rows).await;
+        bob_admits(&mut carol, &mut dave, target, &rows).await;
 
         // Carol, now its anchor, removes Alice with a key rotation; the project's owner, a
         // member without the grant, never anchors the channel.

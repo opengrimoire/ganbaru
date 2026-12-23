@@ -17,22 +17,22 @@ const UNIQUE: &str = "private";
 
 /// What the held root is: a private channel with its conversation, or a direct conversation.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Held {
+pub(super) enum Held {
     Channel,
     Direct,
 }
 
 /// The keys of the private rows, minted by Alice.
-struct PrivateRows {
+pub(super) struct PrivateRows {
     held: Held,
-    channel: String,
-    conversation: String,
-    item: String,
+    pub(super) channel: String,
+    pub(super) conversation: String,
+    pub(super) item: String,
     person: String,
 }
 
 impl PrivateRows {
-    fn of(alice: &Person, held: Held) -> Self {
+    pub(super) fn of(alice: &Person, held: Held) -> Self {
         let person = alice.key().public_key().contact_id();
         let minted = |prefix: &str| {
             creator_key(prefix, &person, UNIQUE)
@@ -78,7 +78,7 @@ const CHANNEL_ROW: &str = "INSERT INTO chat_channels
 
 /// Alice inserts the private rows (the channel when there is one, the conversation, her
 /// membership, and a message) and holds the root back in the same transaction.
-async fn create_held(alice: &Person, rows: &PrivateRows) {
+pub(super) async fn create_held(alice: &Person, rows: &PrivateRows) {
     let membership = derived_key(
         "conversation-membership",
         &[&rows.conversation, &rows.person],
@@ -146,7 +146,7 @@ async fn create_held(alice: &Person, rows: &PrivateRows) {
 
 /// Alice founds the child of her shared project rooted at the held root, with its own member
 /// list, through the founding path the app takes.
-async fn found_private(inviter: &Inviter, rows: &PrivateRows) -> (SpaceId, Digest32) {
+pub(super) async fn found_private(inviter: &Inviter, rows: &PrivateRows) -> (SpaceId, Digest32) {
     let alice = &inviter.alice;
     let answer = alice
         .device
@@ -547,7 +547,11 @@ impl SyncDialer for OwnDialer {
 
 /// A second computer of Alice enrolled with her desktop, which anchors the project, opening the
 /// person key when `holds_person_key`, as a server would not.
-async fn link_tower(network: &Network, alice: &Person, holds_person_key: bool) -> Device {
+pub(super) async fn link_tower(
+    network: &Network,
+    alice: &Person,
+    holds_person_key: bool,
+) -> Device {
     let dialer = Arc::new(OwnDialer {
         coordinator: Link::new().dialer(&alice.device),
         member: network.dialer(),
@@ -566,7 +570,7 @@ async fn link_tower(network: &Network, alice: &Person, holds_person_key: bool) -
 }
 
 /// Whether `device` holds a writer of its own in `space`, which it needs to seal there.
-async fn writes_in(device: &Device, space: SpaceId) -> bool {
+pub(super) async fn writes_in(device: &Device, space: SpaceId) -> bool {
     device
         .state
         .lock()

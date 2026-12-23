@@ -528,3 +528,134 @@ fn a_space_shared_before_turning_off_reports_it_and_works_again_after_turning_on
         assert_named(&device, two, &relay).await;
     });
 }
+
+#[test]
+fn removing_the_server_deletes_nothing_and_new_spaces_need_another() {
+    block_on(|| async {
+        let device = sharer().await;
+        device.add_project("two", 1).await;
+        let mut relay = start_companion().await;
+        name_relay_on(&device, &relay).await;
+        let one = found(&device, "one").await;
+        device.add_task("one", "early", 0).await;
+        device.pass().await;
+
+        relay.stop().await;
+        set_server(&device, None).await;
+        device.add_task("one", "late", 1).await;
+        device.pass().await;
+        assert_eq!(
+            view_of(&device, one).await.server,
+            Some(relay_server(&relay)),
+            "the space keeps the companion it names"
+        );
+        let delivery = space_status(&device, one)
+            .relay
+            .expect("the relay step ran");
+        assert_eq!(delivery.problem, Some(RelayProblem::Unreachable));
+        for task in ["early", "late"] {
+            assert_eq!(device.count("project_tasks", task).await, 1);
+        }
+        let two = found(&device, "two").await;
+        assert_eq!(view_of(&device, two).await.server, None);
+        assert_eq!(space_status(&device, two).relay_naming, None);
+
+        relay.restart().await;
+        set_server(&device, relay.full_copy.clone()).await;
+        for _ in 0..SETTLE_ROUNDS {
+            device.pass().await;
+        }
+        assert_named(&device, one, &relay).await;
+        assert_named(&device, two, &relay).await;
+    });
+}
+
+#[test]
+fn a_new_main_device_goes_on_sharing_through_the_companion() {
+    block_on(|| async {
+        let pair = Pair::enrolled().await;
+        pair.coordinator.add_project("one", 0).await;
+        pair.coordinator.add_project("two", 1).await;
+        let relay = start_companion().await;
+        name_relay_on(&pair.coordinator, &relay).await;
+        pair.settle().await;
+        let one = pair.share("one").await.charter.space;
+        assert_named(&pair.coordinator, one, &relay).await;
+
+        hand_personal_anchor_to_member(&pair).await;
+        let (personal, old_admin) = personal_admin(&pair.coordinator);
+        let (_, new_admin) = personal_admin(&pair.member);
+        relay
+            .store
+            .set_vault_claimant(&personal, &[old_admin.public_key(), new_admin.public_key()])
+            .await
+            .expect("tell the companion of both admins");
+        let mut followed = false;
+        for _ in 0..2 * SETTLE_ROUNDS {
+            pair.coordinator.pass().await;
+            pair.member.pass().await;
+            if view_of(&pair.member, one).await.anchor_device_id == pair.member.id() {
+                followed = true;
+                break;
+            }
+        }
+        assert!(followed, "the space follows the main device");
+        pair.member.add_task("one", "later", 0).await;
+        pair.member.pass().await;
+        assert_named(&pair.member, one, &relay).await;
+        let two = pair.share("two").await.charter.space;
+        for _ in 0..2 * SETTLE_ROUNDS {
+            pair.coordinator.pass().await;
+            pair.member.pass().await;
+        }
+        assert_named(&pair.member, two, &relay).await;
+    });
+}
+
+#[test]
+fn a_share_waits_for_the_main_device_and_finishes_once_it_answers() {
+    block_on(|| async {
+        let pair = Pair::enrolled().await;
+        pair.coordinator.add_project("one", 0).await;
+        pair.settle().await;
+        hand_personal_anchor_to_member(&pair).await;
+        pair.settle().await;
+
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            let answer = pair
+                .coordinator
+                .runtime
+                .request_shared_space(project_root("one"))
+                .expect("request shared space");
+            for _ in 0..3 {
+                pair.coordinator.pass().await;
+            }
+            asked.push(
+                answer
+                    .await
+                    .expect("founding answered")
+                    .expect("the bind waits"),
+            );
+        }
+        let space = asked[0].charter.space;
+        assert_eq!(asked[0].hash(), asked[1].hash(), "asking again resumes it");
+        assert_eq!(kept_foundings(&pair.coordinator), vec![space]);
+        assert!(!holds_space(&pair.coordinator, space).await);
+        assert_eq!(pair.coordinator.count("projects", "one").await, 1);
+
+        for _ in 0..SETTLE_ROUNDS {
+            pair.member.pass().await;
+            pair.coordinator.pass().await;
+        }
+        assert!(kept_foundings(&pair.coordinator).is_empty());
+        for device in [&pair.coordinator, &pair.member] {
+            assert!(holds_space(device, space).await);
+            assert_eq!(device.count("projects", "one").await, 1);
+        }
+        assert_eq!(
+            bound_child(&pair.member, SpaceId::personal(VAULT_ID), "one").await,
+            Some(space)
+        );
+    });
+}

@@ -16,6 +16,7 @@ use ganbaru_sync_contracts::{
 use ganbaru_sync_network::protocol::encode_sync_proposal;
 
 mod adopted;
+mod companion;
 #[cfg(desktop)]
 mod private_channel;
 mod relay;

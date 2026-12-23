@@ -36,4 +36,5 @@
       </section>
     {/each}
   </div>
+  <p class="font-semibold">{t("settings.about.scholarship.anonymousDonors")}</p>
 </div>

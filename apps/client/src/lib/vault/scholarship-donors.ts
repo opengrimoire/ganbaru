@@ -3,13 +3,15 @@ export const SCHOLARSHIP_DONOR_WALL_URL = "https://muraldonantesldm.tec.mx/";
 
 /**
  * Donors of the Líderes del Mañana scholarship, in Spanish alphabetical order, as the donor wall named them on
- * 2026-12-22. Spellings of the same donor are merged, and plaques without a named donor are left out.
+ * 2026-12-22. Spellings of the same donor are merged, and a plaque
+ * that names only a distinction is listed by it. Anonymous donors share one line in the view instead.
  */
 export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Abelardo Javier Jiménez Flores",
   "ADAS Servicios",
   "Aeronaves TSM SA de CV",
   "Agroexportadora del Noroeste S.A. de C.V.",
+  "Agustín Carstens",
   "Ah Kim Pech",
   "Alberto de la Garza Evia",
   "Alberto Santos Boesch",
@@ -51,6 +53,7 @@ export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Beck Internacional de México",
   "Benjamin Karcz",
   "Berel",
+  "Bill and Melinda Gates",
   "Boca Rosa",
   "Brochas y Productos",
   "Café El Marino S.A. de C.V.",
@@ -94,7 +97,9 @@ export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Corporación Zapata",
   "Corporativo Barda",
   "Creel, García-Cuéllar, Aiza y Enríquez",
+  "Daniel Rodríguez Cofré",
   "Daniel Servitje",
+  "David Noel Ramírez",
   "Diego Sinhue Rodríguez Vallejo",
   "Dr. René Martín Torres Fragoso",
   "Eduardo Garza T.",
@@ -239,6 +244,7 @@ export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Guillermo Murillo Padilla",
   "Gustavo Cárdenas",
   "Gustavo Felipe Tomé Velázquez",
+  "Hamdi Ulukaya",
   "HEB",
   "HEB en la Comunidad A.C.",
   "Héctor Rangel Domene",
@@ -309,6 +315,7 @@ export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Leopoldo Mares Delgado y Fam.",
   "LFMG Corporativo",
   "Lic. Luis Lara Armendáriz",
+  "LiFers GDL por los Líderes del Mañana",
   "Lomas de Angelópolis",
   "Lorenzo Servitje Montull",
   "Lucía Elizondo Jiménez",
@@ -348,6 +355,7 @@ export const SCHOLARSHIP_DONORS: readonly string[] = [
   "Rafael López",
   "Ramiro Cantú",
   "Ramón Ávila",
+  "Ramón de la Peña Manrique",
   "Raúl Guillermo Hernández Yañez",
   "Raul Revueltas",
   "Reacciones Químicas S.A. de C.V.",
@@ -397,6 +405,7 @@ export const SCHOLARSHIP_DONORS: readonly string[] = [
   "SYCSA",
   "Talento y Experiencia",
   "The Eric and Wendy Schmidt Fund of Strategic Innovation",
+  "The Hojel Schumacher Foundation",
   "Tláloc Seguros, S.A. de C.V.",
   "TRACUSA",
   "Transportes Mex Ameri K S.A.P.I. de C.V.",

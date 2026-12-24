@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { SERVER_INSTALL_KINDS, type ServerInstallKind } from "$lib/sync/server-update";
+  import { DEFAULT_SERVER_INSTALL_KIND, SERVER_INSTALL_KINDS, type ServerInstallKind } from "$lib/sync/server-update";
   import ServerChoice from "./ServerChoice.svelte";
 
   /** Asks how the server is installed, which decides the commands that install it and print its setup code. */
@@ -20,6 +20,7 @@
     SERVER_INSTALL_KINDS.map((id) => ({
       id,
       label: t(`sync.serverSetup.kind.${id}.label`),
+      remark: !installed && id === DEFAULT_SERVER_INSTALL_KIND ? t("sync.serverSetup.kind.recommended") : undefined,
       points: [t(`sync.serverSetup.kind.${id}.updates`), t(`sync.serverSetup.kind.${id}.needs`)],
     })),
   );

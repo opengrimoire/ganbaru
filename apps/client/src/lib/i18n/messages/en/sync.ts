@@ -94,9 +94,10 @@ export const sync = {
     kind: {
       question: "How do you want to install it?",
       installedQuestion: "How did you install the server?",
+      recommended: "(recommended)",
       podman: {
         label: "Podman",
-        updates: "Recommended, because it updates itself every day and runs without administrator access",
+        updates: "Updates itself every day and runs without administrator access",
         needs: "The machine needs Podman 5 or later",
       },
       docker: {

@@ -34,6 +34,16 @@ function buttonNamed(root: ParentNode, name: string): HTMLButtonElement {
   return button;
 }
 
+/** Opens the comparison of the ways to install a server, asked as `question`, and reads what it calls each one. */
+function comparedInstallKinds(root: ParentNode, question: string): (string | undefined)[] {
+  const asked = Array.from(root.querySelectorAll("p")).find((element) => element.textContent === question);
+  if (!asked?.parentElement) throw new Error(`missing question ${question}`);
+  buttonNamed(asked.parentElement, "What's the difference?").click();
+  flushSync();
+  return Array.from(document.querySelectorAll("button[aria-pressed] > span:first-child"))
+    .map((label) => label.textContent?.replace(/\s+/g, " ").trim());
+}
+
 beforeAll(() => {
   Element.prototype.animate = finishedAnimation;
   // jsdom does not lay out, so it has no scrollIntoView.
@@ -133,6 +143,11 @@ describe("ConnectDialog", () => {
     server.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     await vi.waitFor(() => expect(document.activeElement).toBe(computer));
     expect(field("pairing-code")).toBeTruthy();
+  });
+
+  it("recommends no way to install a server that already runs", async () => {
+    await chooseServer();
+    expect(comparedInstallKinds(target, "How did you install the server?")).toEqual(["Podman", "Docker", "Binary"]);
   });
 
   it("joins a server that already runs, so it asks what it runs with and skips where to run it and how to install it", async () => {
@@ -514,6 +529,13 @@ describe("ConnectDialog adding a device", () => {
   it("keeps the first steps in view when the server tab opens", async () => {
     const server = await openServerTab();
     expect(document.activeElement).toBe(server);
+  });
+
+  it("recommends Podman where the ways to install a server are compared, and not in the step", async () => {
+    await openServerTab();
+    expect(target.textContent).not.toContain("(recommended)");
+    expect(comparedInstallKinds(target, "How do you want to install it?"))
+      .toEqual(["Podman (recommended)", "Docker", "Binary"]);
   });
 
   it("explains the places a server can run in and takes the one picked there", async () => {

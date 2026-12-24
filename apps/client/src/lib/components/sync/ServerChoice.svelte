@@ -18,6 +18,8 @@
     options: readonly {
       id: Id;
       label: string;
+      /** A short remark beside the label where the answers are compared, which has room for it. */
+      remark?: string;
       /** What picking this answer means, one short line each. */
       points: readonly string[];
     }[];
@@ -67,7 +69,10 @@
           aria-pressed={option.id === value}
           onclick={() => pick(option.id)}
         >
-          <span class="block text-sm font-medium text-foreground">{option.label}</span>
+          <span class="block text-sm font-medium text-foreground">
+            {option.label}
+            {#if option.remark}<span class="font-normal text-muted-foreground">{option.remark}</span>{/if}
+          </span>
           {#each option.points as point (point)}
             <span class="mt-1.5 flex gap-2 text-[0.8rem] leading-5 text-muted-foreground">
               <span aria-hidden="true">•</span>

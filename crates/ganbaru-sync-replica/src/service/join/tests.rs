@@ -416,7 +416,8 @@ fn ended_without_logs(stored: &CollaborationRecords) -> BTreeSet<SpaceId> {
     EndedSpaces { lost, failed }.all()
 }
 
-/// The spaces a device holds, each with whether its log names the device and its parent.
+/// The confirmed spaces a device holds, each with whether its log names the device and its
+/// parent.
 fn held(spaces: &[(SpaceId, bool, Option<SpaceId>)]) -> BTreeMap<SpaceId, HeldSpace> {
     spaces
         .iter()
@@ -425,6 +426,7 @@ fn held(spaces: &[(SpaceId, bool, Option<SpaceId>)]) -> BTreeMap<SpaceId, HeldSp
                 *space,
                 HeldSpace {
                     live: *live,
+                    vouched: true,
                     parent: *parent,
                 },
             )
@@ -454,6 +456,10 @@ fn a_failed_join_ends_a_space_only_without_access_through_its_parent() {
         (child, false, Some(project)),
     ]);
     assert_eq!(ended_by_failure(failed(), &not_admitted, &none), failed());
+    // The copy waits for its confirmation and the project does not bind it.
+    let mut unconfirmed = through_project.clone();
+    unconfirmed.get_mut(&child).unwrap().vouched = false;
+    assert_eq!(ended_by_failure(failed(), &unconfirmed, &none), failed());
     // The space is held, but not its parent.
     let alone = held(&[(personal, true, None), (child, true, Some(project))]);
     assert_eq!(ended_by_failure(failed(), &alone, &none), failed());

@@ -357,6 +357,17 @@ async fn lapse_invitation(bob: &Person, (child, charter): (SpaceId, Digest32)) {
     bob.save(&records).await;
 }
 
+/// Sets the charter that the binds of `child` on Bob's device name.
+async fn name_bound_charter(bob: &Person, child: SpaceId, charter: Option<Digest32>) {
+    let updated = sqlx::query("UPDATE sync_binds SET charter_digest = ? WHERE child_space_id = ?")
+        .bind(charter.map(|digest| digest.to_vec()))
+        .bind(child.as_bytes().as_slice())
+        .execute(&bob.device.pool)
+        .await
+        .expect("update the bind");
+    assert_eq!(updated.rows_affected(), 1);
+}
+
 /// Whether Bob's device treats its join of `child` as ended.
 async fn join_ended(bob: &Person, child: SpaceId) -> bool {
     crate::service::join::load_ended_spaces(
@@ -391,6 +402,11 @@ fn a_lapsed_invitation_does_not_stop_an_enrollment_through_the_project() {
         .await;
         cut::AFTER_IMPORT.lock().expect("cut lock").remove(&child);
         assert!(joining(&bob, child).await);
+        assert!(!join_ended(&bob, child).await);
+        // Without the project's bind, the unconfirmed copy stays ended until it is purged.
+        name_bound_charter(&bob, child, None).await;
+        assert!(join_ended(&bob, child).await);
+        name_bound_charter(&bob, child, Some(target.1)).await;
         assert!(!join_ended(&bob, child).await);
 
         add_page(alice, "page-through-project").await;

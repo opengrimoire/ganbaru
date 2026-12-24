@@ -628,23 +628,7 @@ impl JoinSteps for AnchorJoinSteps<'_> {
             &BTreeSet::from([space]),
         )
         .await?;
-        if !through_parent(space, &held, &lost) {
-            return Ok(false);
-        }
-        let joining = self
-            .engine
-            .joining_head(&mut conn, space)
-            .await
-            .map_err(|error| format!("read the join of the space: {error}"))?
-            .is_some();
-        let Some(parent) = held.get(&space).and_then(|held| held.parent) else {
-            return Ok(!joining);
-        };
-        Ok(!joining
-            || !ganbaru_sync::local::bound_charter_digests(&mut conn, parent, space)
-                .await
-                .map_err(|error| format!("read the bind of the space: {error}"))?
-                .is_empty())
+        Ok(through_parent(space, &held, &lost))
     }
 
     async fn purge(&self, space: SpaceId) -> Result<(), String> {
@@ -892,6 +876,9 @@ fn failed_spaces(stored: &CollaborationRecords, device_id: &str) -> BTreeSet<Spa
 struct HeldSpace {
     /// Whether the space's own selected log names this device live.
     live: bool,
+    /// Whether the copy is confirmed or the parent's own log binds the space. A copy that still
+    /// waits for its confirmation proves nothing by itself.
+    vouched: bool,
     /// The space it follows; the personal space for a space this person founded, whatever
     /// project it was adopted into. `None` for the personal space itself.
     parent: Option<SpaceId>,
@@ -935,14 +922,36 @@ async fn held_spaces(
                 .await
                 .map_err(|error| format!("read the parent of a space: {error}"))?
         };
+        let joining = engine
+            .joining_head(conn, space)
+            .await
+            .map_err(|error| format!("read the join of a space: {error}"))?
+            .is_some();
+        let vouched = match parent {
+            Some(parent) if joining => {
+                !ganbaru_sync::local::bound_charter_digests(conn, parent, space)
+                    .await
+                    .map_err(|error| format!("read the bind of a space: {error}"))?
+                    .is_empty()
+            }
+            _ => !joining,
+        };
         pending.extend(parent);
-        held.insert(space, HeldSpace { live, parent });
+        held.insert(
+            space,
+            HeldSpace {
+                live,
+                vouched,
+                parent,
+            },
+        );
     }
     Ok(held)
 }
 
 /// Whether this device holds `space` through its parent: the space's own log names the device
-/// live, and the device holds the parent, which the person neither left nor was removed from.
+/// live, the copy is confirmed or bound by the parent, and the device holds the parent, which the
+/// person neither left nor was removed from.
 fn through_parent(
     space: SpaceId,
     held: &BTreeMap<SpaceId, HeldSpace>,
@@ -950,6 +959,7 @@ fn through_parent(
 ) -> bool {
     held.get(&space).is_some_and(|space| {
         space.live
+            && space.vouched
             && space
                 .parent
                 .is_some_and(|parent| held.contains_key(&parent) && !lost.contains(&parent))

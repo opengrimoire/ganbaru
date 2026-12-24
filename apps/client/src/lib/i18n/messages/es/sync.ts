@@ -104,17 +104,20 @@ export const sync = {
         label: "Podman",
         updates: "El servidor de Ganbaru se actualiza solo cada día",
         access: "Funciona sin acceso de administrador",
+        advantage: "Es más ligero que Docker, que mantiene su propio programa en segundo plano",
         needs: "El equipo necesita Podman 5 o posterior",
       },
       docker: {
         label: "Docker",
         updates: "Actualizas el servidor de Ganbaru a mano",
-        needs: "Ideal si el equipo ya tiene Docker, como muchos NAS",
+        advantage: "Te deja administrarlo junto con otras aplicaciones que usas en Docker",
+        needs: "Funciona en muchos NAS y en sistemas sin Podman 5, como Ubuntu 24.04",
       },
       binary: {
         label: "Binario",
         updates: "Actualizas el servidor de Ganbaru a mano",
-        needs: "Funciona en Linux con systemd, sin Podman ni Docker",
+        advantage: "Usa la menor cantidad de memoria y espacio, porque funciona sin Podman ni Docker",
+        needs: "Funciona en Linux con systemd, como Ubuntu, Debian o Fedora",
       },
     },
     reach: {

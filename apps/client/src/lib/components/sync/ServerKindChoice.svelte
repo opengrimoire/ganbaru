@@ -24,6 +24,7 @@
       points: [
         t(`sync.serverSetup.kind.${id}.updates`),
         ...(id === "podman" ? [t("sync.serverSetup.kind.podman.access")] : []),
+        t(`sync.serverSetup.kind.${id}.advantage`),
         t(`sync.serverSetup.kind.${id}.needs`),
       ],
     })),

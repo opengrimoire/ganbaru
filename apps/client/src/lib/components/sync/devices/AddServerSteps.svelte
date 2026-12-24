@@ -95,8 +95,9 @@
 
 <ol class="flex min-w-0 flex-col">
   <ServerInstallSteps roles={SERVER_ROLES} />
-  <NumberedStep number={CODE_STEP} total={CODE_STEP} beside="field">
+  <NumberedStep number={CODE_STEP} total={CODE_STEP}>
     <div class="min-w-0 flex-1">
+      <p class="pt-0.5 pb-2 text-sm leading-5 text-foreground">{t("sync.server.steps.pasteCode")}</p>
       <MaskedCodeInput
         bind:input
         bind:value={code}

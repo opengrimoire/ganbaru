@@ -127,9 +127,9 @@ export const sync = {
       binaryService: "Crea el servicio",
       binaryStart: "Inícialo, ahora y después de cada reinicio",
       openPort: "Si el servidor tiene un cortafuegos, abre su puerto",
+      address: "Escribe la dirección que usarán tus dispositivos para llegar al servidor",
       setupCode: "En el servidor, imprime un código de configuración, que funciona durante 10 minutos",
     },
-    address: "Dirección del servidor, como 192.168.1.20",
   },
   serverUpdate: {
     open: "Cómo actualizar",
@@ -227,6 +227,7 @@ export const sync = {
       install: "Instala el servidor de Ganbaru",
       installWhere: "en un equipo que siempre esté encendido",
       installThere: "en ese equipo",
+      pasteCode: "Pega el código que muestra",
     },
     takeAnchor: "Hacer de este servidor el dispositivo principal, para que los dispositivos sigan sincronizándose con todas las computadoras apagadas",
     anchorReadable: "Este servidor puede leer toda la bóveda, así que ejecútalo solo en hardware propio.",

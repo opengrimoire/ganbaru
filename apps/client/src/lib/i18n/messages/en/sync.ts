@@ -122,9 +122,9 @@ export const sync = {
       binaryService: "Create the service",
       binaryStart: "Start it, now and after every reboot",
       openPort: "If the server has a firewall, open its port",
+      address: "Enter the address your devices will use to reach the server",
       setupCode: "On the server, print a setup code, which works for 10 minutes",
     },
-    address: "Server address, such as 192.168.1.20",
   },
   serverUpdate: {
     open: "How to update",
@@ -222,6 +222,7 @@ export const sync = {
       install: "Install Ganbaru server",
       installWhere: "on a machine that is always on",
       installThere: "on that machine",
+      pasteCode: "Paste the code it shows",
     },
     takeAnchor: "Make this server the main device, so devices keep syncing while every computer is off",
     anchorReadable: "This server can read the whole vault, so run it only on hardware you own.",

@@ -134,18 +134,18 @@ describe("ConnectDialog", () => {
 
   it("asks only what the server runs with when joining, because only the user's own server can admit a device", async () => {
     await chooseServer();
-    expect(target.querySelectorAll("ol > li")).toHaveLength(4);
+    expect(target.querySelectorAll("ol > li")).toHaveLength(5);
     expect(target.textContent).toContain("What should the server run with?");
     expect(target.textContent).not.toContain("Where should the server run?");
   });
 
-  it("shows the command that prints a setup code in its step, for the entered address", async () => {
+  it("asks for the server's address before the command that prints its setup code and fills it in", async () => {
     writeTextToClipboard.mockResolvedValue(undefined);
     await chooseServer();
     const copy = target.querySelector<HTMLButtonElement>("[data-copy-command]");
     if (!copy) throw new Error("missing copy button");
     expect(target.textContent).toMatch(/ anchor setup --endpoint <address>:43823/);
-    const address = target.querySelector<HTMLInputElement>("input[aria-label^='Server address']");
+    const address = target.querySelector<HTMLInputElement>("[data-server-address]");
     if (!address) throw new Error("missing address field");
     enter(address, "192.168.1.20");
     const idleLabel = copy.getAttribute("aria-label");
@@ -325,7 +325,7 @@ describe("ConnectDialog adding a device", () => {
   it("shows the server steps whole at once and adds the entered relay", async () => {
     addSyncServer.mockResolvedValue("proposed");
     enterServerCode("ganbaru-relay:abc");
-    expect(target.querySelectorAll("ol > li")).toHaveLength(5);
+    expect(target.querySelectorAll("ol > li")).toHaveLength(6);
     expect(target.querySelector("[role=checkbox], input[type=checkbox]")).toBeNull();
     buttonNamed(target, "Add server").click();
     await vi.waitFor(() => expect(addServer.onAdded).toHaveBeenCalledOnce());
@@ -442,7 +442,7 @@ describe("ConnectDialog adding a device", () => {
 
   it("does not add the server when Enter is pressed on a choice or in the address", () => {
     enterServerCode(CODE);
-    const address = target.querySelector<HTMLInputElement>("input[aria-label^='Server address']");
+    const address = target.querySelector<HTMLInputElement>("[data-server-address]");
     if (!address) throw new Error("missing address field");
     for (const input of [radioNamed(target, "Docker"), address]) {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

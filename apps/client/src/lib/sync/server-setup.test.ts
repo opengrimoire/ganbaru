@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { SERVER_ADDRESS_PLACEHOLDER, serverSetupEndpoint, serverSetupSteps, type ServerSetupTarget } from "./server-setup";
-import { SERVER_INSTALL_KINDS } from "./server-update";
+import { SERVER_ADDRESS_PLACEHOLDER, serverInstallSteps, serverSetupCodeCommand, serverSetupEndpoint } from "./server-setup";
+import { SERVER_INSTALL_KINDS, type ServerInstallKind, type ServerInstallTarget } from "./server-update";
 
 // Load test-only Node APIs without introducing Node globals into the browser type environment.
 const { readFileSync } = await vi.importActual<{
@@ -20,37 +20,41 @@ const serverGuide = collapse(
   readFileSync(fileURLToPath(new NodeUrl("../../../../../docs/platforms/server/README.md", import.meta.url).href), "utf8"),
 );
 
-const documented: ServerSetupTarget = { role: "anchor", version: null, architecture: "x86_64", address: "" };
+const documented: ServerInstallTarget = { role: "anchor", version: null, architecture: "x86_64" };
 
-describe("serverSetupSteps", () => {
+/** Every command that sets up a server installed as `kind`, from installing it to printing its setup code. */
+function setupCommands(kind: ServerInstallKind, target: ServerInstallTarget): string[] {
+  return [...serverInstallSteps(kind, target).map((step) => step.command), serverSetupCodeCommand(kind, target.role, "")];
+}
+
+describe("server setup commands", () => {
   it("runs only commands the server guide documents", () => {
     for (const kind of SERVER_INSTALL_KINDS) {
-      for (const step of serverSetupSteps(kind, documented)) {
-        for (const part of collapse(step.command).split(" && ")) {
+      for (const command of setupCommands(kind, documented)) {
+        for (const part of collapse(command).split(" && ")) {
           expect(serverGuide, `${kind}: ${part}`).toContain(part);
         }
       }
     }
   });
 
-  it("ends every kind with the command that prints the setup code for the chosen role and address", () => {
+  it("prints the setup code for the chosen role and address on every kind of install", () => {
     for (const kind of SERVER_INSTALL_KINDS) {
-      const last = serverSetupSteps(kind, { ...documented, role: "relay", address: "home.example.org" }).at(-1);
-      expect(last?.id).toBe("setupCode");
-      expect(last?.command).toMatch(/ganbaru-server relay setup --endpoint home\.example\.org:43823$/);
+      expect(serverSetupCodeCommand(kind, "relay", "home.example.org"))
+        .toMatch(/ganbaru-server relay setup --endpoint home\.example\.org:43823$/);
     }
   });
 
   it("starts the chosen role from every kind of install", () => {
     for (const kind of SERVER_INSTALL_KINDS) {
-      const text = serverSetupSteps(kind, { ...documented, role: "relay" }).map((step) => step.command).join("\n");
+      const text = setupCommands(kind, { ...documented, role: "relay" }).join("\n");
       expect(text).not.toMatch(/\banchor\b/);
       expect(text).toMatch(/Exec=relay|:latest relay|ganbaru-server relay\n/);
     }
   });
 
   it("writes files whose closing marker stands alone on its line", () => {
-    const heredocs = [serverSetupSteps("podman", documented)[0], serverSetupSteps("binary", documented)[2]];
+    const heredocs = [serverInstallSteps("podman", documented)[0], serverInstallSteps("binary", documented)[2]];
     for (const step of heredocs) expect(step.command).toMatch(/<<'EOF'\n\[[\s\S]+\nEOF$/);
   });
 });

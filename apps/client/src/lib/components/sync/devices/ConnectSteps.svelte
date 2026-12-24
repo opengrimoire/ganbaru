@@ -372,9 +372,13 @@
       <div class="mx-auto w-full max-w-md min-w-0">
         <ol class="flex flex-col">
           <ServerInstallSteps roles={SERVER_ROLES} disabled={serverBusy} />
-          <NumberedStep number={SERVER_CODE_STEP} total={SERVER_CODE_STEP} beside={mobile ? "text" : "field"}>
+          <NumberedStep number={SERVER_CODE_STEP} total={SERVER_CODE_STEP}>
             <div class="min-w-0 flex-1">
-              {#if mobile}{@render codeMode("server")}{/if}
+              {#if mobile}
+                {@render codeMode("server")}
+              {:else}
+                <p class="pt-0.5 pb-2 text-sm leading-5 text-foreground">{t("sync.server.steps.pasteCode")}</p>
+              {/if}
               <div {...codeInputPanel("server")}>
                 {#if scanning.server}
                   {@render scanner("server")}

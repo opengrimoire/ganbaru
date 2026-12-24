@@ -27,8 +27,7 @@ export type ServerSetupStepId =
   | "binaryInstall"
   | "binaryService"
   | "binaryStart"
-  | "openPort"
-  | "setupCode";
+  | "openPort";
 
 /** One step of a server setup, with the command to run. */
 export interface ServerSetupStep {
@@ -46,12 +45,6 @@ export interface ServerSetupChoice {
 /** The choice a screen starts from, for a server that runs as `role`. */
 export function defaultServerSetupChoice(role: ServerRole): ServerSetupChoice {
   return { role, kind: DEFAULT_SERVER_INSTALL_KIND, architecture: SERVER_ARCHITECTURES[0] };
-}
-
-/** What the commands need to know about the server. */
-export interface ServerSetupTarget extends ServerInstallTarget {
-  /** The address devices reach the server at, as the user typed it. */
-  address: string;
 }
 
 /** The placeholder the server guide writes in place of the server's address. */
@@ -136,15 +129,13 @@ const SETUP_RUNNERS: Record<ServerInstallKind, string> = {
   binary: `sudo -u ${SERVER_SERVICE} GANBARU_SERVER_DATA_DIR=/var/lib/ganbaru-server ganbaru-server`,
 };
 
-/** The step that prints a setup code on a server installed as `kind`. */
-export function serverSetupCodeStep(
-  kind: ServerInstallKind,
-  target: Pick<ServerSetupTarget, "role" | "address">,
-): ServerSetupStep {
-  return {
-    id: "setupCode",
-    command: `${SETUP_RUNNERS[kind]} ${target.role} setup --endpoint ${serverSetupEndpoint(target.address)}`,
-  };
+/**
+ * The command that prints a setup code on a server installed as `kind`.
+ *
+ * @param address The address devices reach the server at, as the user typed it.
+ */
+export function serverSetupCodeCommand(kind: ServerInstallKind, role: ServerRole, address: string): string {
+  return `${SETUP_RUNNERS[kind]} ${role} setup --endpoint ${serverSetupEndpoint(address)}`;
 }
 
 /**
@@ -199,9 +190,4 @@ export function serverInstallSteps(kind: ServerInstallKind, target: ServerInstal
       ];
     }
   }
-}
-
-/** Lists the steps that install a server as `kind`, ending with its setup code. */
-export function serverSetupSteps(kind: ServerInstallKind, target: ServerSetupTarget): ServerSetupStep[] {
-  return [...serverInstallSteps(kind, target), serverSetupCodeStep(kind, target)];
 }

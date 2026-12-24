@@ -14,6 +14,8 @@ const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 /// Prefix of the authenticated comment line in a minisign signature.
 const TRUSTED_COMMENT_PREFIX: &str = "trusted comment: ";
+/// Position of the authenticated comment among the lines of a minisign signature.
+const TRUSTED_COMMENT_LINE: usize = 2;
 /// Field of the trusted comment that names the signed file.
 const SIGNED_FILE_FIELD: &str = "file:";
 
@@ -221,8 +223,10 @@ impl std::fmt::Display for UpdateInstallError {
     }
 }
 
-/// Requires the authenticated signature comment to name a file built for `version`. Release assets
-/// are named `<name>_<version>_<arch>`, so feed metadata cannot relabel an older signed package.
+/// Requires the authenticated signature comment to name a file built for `version`. Only the third
+/// line of a signature is that comment: a free comment and the signature come before it, and the
+/// signature that covers it comes after it. Release assets are named `<name>_<version>_<arch>`, so feed
+/// metadata cannot relabel an older signed package.
 fn verify_signed_version(signature: &str, version: &str) -> Result<(), UpdateInstallError> {
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(signature.trim())
@@ -230,7 +234,8 @@ fn verify_signed_version(signature: &str, version: &str) -> Result<(), UpdateIns
     let text = std::str::from_utf8(&decoded).map_err(|_| UpdateInstallError::SignatureEncoding)?;
     let file = text
         .lines()
-        .find_map(|line| line.strip_prefix(TRUSTED_COMMENT_PREFIX))
+        .nth(TRUSTED_COMMENT_LINE)
+        .and_then(|line| line.strip_prefix(TRUSTED_COMMENT_PREFIX))
         .and_then(|comment| {
             comment
                 .split('\t')
@@ -741,6 +746,29 @@ mod tests {
                     version: relabeled.to_owned(),
                     file: "ganbaru_0.1.12_amd64.AppImage".to_owned(),
                 })
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_third_line_names_the_signed_file() {
+        let signature = |lines: [&str; 4]| encode(&lines.join("\n"));
+        let offered = "trusted comment: timestamp:1\tfile:ganbaru_0.1.13_amd64.AppImage";
+        let signed = "trusted comment: timestamp:1\tfile:ganbaru_0.1.12_amd64.AppImage";
+        assert_eq!(
+            verify_signed_version(&signature([offered, "sig", signed, "global"]), "0.1.13"),
+            Err(UpdateInstallError::VersionNotSigned {
+                version: "0.1.13".to_owned(),
+                file: "ganbaru_0.1.12_amd64.AppImage".to_owned(),
+            })
+        );
+        for lines in [
+            [offered, "sig", "untrusted comment: x", "global"],
+            ["untrusted comment: x", "sig", "global", offered],
+        ] {
+            assert_eq!(
+                verify_signed_version(&signature(lines), "0.1.13"),
+                Err(UpdateInstallError::MissingSignedFile)
             );
         }
     }

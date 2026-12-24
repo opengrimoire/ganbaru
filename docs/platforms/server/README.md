@@ -40,6 +40,14 @@ Pick one mode per server, and one server per vault.
 
 Below, `<address>` is an address your devices can reach. You can replace `anchor` with `relay`. `ganbaru-server help` lists every command. `ganbaru-server licenses` prints the licenses of the server and of the software in it.
 
+On hardware you own, this command prints the server's address on your network. It reads the local routing table and sends nothing:
+
+```sh
+ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'
+```
+
+That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). For a rented server, use the public address that the hosting company shows.
+
 ## Run it with Podman
 
 Podman 5 or later is recommended. It runs the server without root and updates it automatically.

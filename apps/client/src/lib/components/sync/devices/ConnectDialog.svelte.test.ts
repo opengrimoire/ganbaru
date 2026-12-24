@@ -4,6 +4,7 @@ import { createRawSnippet, flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VaultBootstrapOutcome } from "$lib/api/sync-devices";
 import type { SyncServerAddStep } from "$lib/api/sync";
+import { SERVER_ADDRESS_COMMAND } from "$lib/sync/server-setup";
 import ConnectDialog from "./ConnectDialog.svelte";
 
 const joinVaultThroughServer = vi.hoisted(() => vi.fn<(code: string) => Promise<VaultBootstrapOutcome>>());
@@ -136,17 +137,19 @@ describe("ConnectDialog", () => {
 
   it("joins a server that already runs, so it asks what it runs with and skips where to run it and how to install it", async () => {
     await chooseServer();
-    expect(target.querySelectorAll("ol > li")).toHaveLength(4);
+    expect(target.querySelectorAll("ol > li")).toHaveLength(5);
     expect(target.textContent).toContain("What does the server run with?");
     expect(target.textContent).not.toContain("Where should the server run?");
     expect(target.textContent).not.toContain("create the data folder");
   });
 
-  it("asks for the server's address before the command that prints its setup code and fills it in", async () => {
+  it("shows how to find the server's address, asks for it, and fills it in the command that prints the setup code", async () => {
     writeTextToClipboard.mockResolvedValue(undefined);
     await chooseServer();
-    const copy = target.querySelector<HTMLButtonElement>("[data-copy-command]");
-    if (!copy) throw new Error("missing copy button");
+    const [find, copy] = target.querySelectorAll<HTMLButtonElement>("[data-copy-command]");
+    if (!find || !copy) throw new Error("missing copy button");
+    find.click();
+    await vi.waitFor(() => expect(writeTextToClipboard).toHaveBeenCalledWith(SERVER_ADDRESS_COMMAND));
     expect(target.textContent).toMatch(/ anchor setup --endpoint <address>:43823/);
     const address = target.querySelector<HTMLInputElement>("[data-server-address]");
     if (!address) throw new Error("missing address field");
@@ -319,7 +322,7 @@ describe("ConnectDialog adding a device", () => {
   it("shows the server steps whole at once and adds the entered relay", async () => {
     addSyncServer.mockResolvedValue("proposed");
     enterServerCode("ganbaru-relay:abc");
-    expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+    expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
     expect(target.querySelector("[role=checkbox], input[type=checkbox]")).toBeNull();
     buttonNamed(target, "Add server").click();
     await vi.waitFor(() => expect(addServer.onAdded).toHaveBeenCalledOnce());
@@ -459,10 +462,14 @@ describe("ConnectDialog adding a device", () => {
     expect(radioNamed(target, "Your own server").checked).toBe(true);
     expect(radioNamed(target, "Podman").checked).toBe(true);
     expect(target.textContent).toContain("Exec=anchor");
+    expect(target.textContent).toContain(SERVER_ADDRESS_COMMAND);
+    expect(target.querySelector<HTMLInputElement>("#sync-server-code")?.placeholder).toBe("ganbaru-anchor:…");
     radioNamed(target, "A rented server").click();
     radioNamed(target, "Docker").click();
     flushSync();
     expect(target.textContent).not.toContain("Exec=");
+    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMAND);
+    expect(target.querySelector<HTMLInputElement>("#sync-server-code")?.placeholder).toBe("ganbaru-relay:…");
     expect(target.textContent).toContain("sudo docker run");
     expect(target.textContent).toContain("sudo docker exec ganbaru-server /usr/local/bin/ganbaru-server relay setup --endpoint ");
     expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7"]);

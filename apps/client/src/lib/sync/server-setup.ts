@@ -47,6 +47,12 @@ export function defaultServerSetupChoice(role: ServerRole): ServerSetupChoice {
   return { role, kind: DEFAULT_SERVER_INSTALL_KIND, architecture: SERVER_ARCHITECTURES[0] };
 }
 
+/**
+ * The command that prints the address a server has on its own network, and nothing else. It reads the route toward a
+ * public address without sending anything, so addresses of containers and other virtual networks stay out.
+ */
+export const SERVER_ADDRESS_COMMAND = String.raw`ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'`;
+
 /** The placeholder the server guide writes in place of the server's address. */
 export const SERVER_ADDRESS_PLACEHOLDER = "<address>";
 

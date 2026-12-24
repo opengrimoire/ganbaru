@@ -105,7 +105,7 @@ describe("ConnectSteps inline with ConnectSourceTabs", () => {
     flushSync();
     expect(target.textContent).toContain("What should the server run with?");
     expect(target.textContent).toContain("Exec=anchor");
-    expect(target.querySelectorAll("ol > li")).toHaveLength(7);
+    expect(target.querySelectorAll("ol > li")).toHaveLength(8);
     expect(document.activeElement).not.toBe(target.querySelector("#server-connect-code"));
   });
 

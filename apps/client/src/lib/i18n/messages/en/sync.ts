@@ -120,7 +120,11 @@ export const sync = {
       binaryService: "Create the service",
       binaryStart: "Start it, now and after every reboot",
       openPort: "If the server has a firewall, open its port",
-      address: "Enter the address your devices will use to reach the server",
+      findAddress: "On the server, print its address on your network",
+      address: {
+        anchor: "Enter it, or the server's VPN or public address to sync away from home too",
+        relay: "Enter the server's public address, which your hosting company shows",
+      },
       setupCode: "On the server, print a setup code, which works for 10 minutes",
     },
   },
@@ -215,7 +219,6 @@ export const sync = {
     heading: "Server",
     description: "Keeps devices in sync while every computer is off",
     codeLabel: "Server setup code",
-    codePlaceholder: "ganbaru-relay:… or ganbaru-anchor:…",
     steps: {
       pasteCode: "Paste the code it shows",
     },

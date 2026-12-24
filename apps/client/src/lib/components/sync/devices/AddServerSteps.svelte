@@ -106,7 +106,7 @@
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
-        placeholder={t("sync.server.codePlaceholder")}
+        placeholder={`ganbaru-${choice.role}:…`}
         aria-label={t("sync.server.codeLabel")}
         aria-invalid={request.phase === "failed"}
         aria-describedby={request.phase === "failed" || request.phase === "waiting" ? "sync-server-outcome" : undefined}

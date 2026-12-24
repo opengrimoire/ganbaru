@@ -4,7 +4,7 @@
   import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
-  import { serverInstallSteps, serverSetupCodeCommand, type ServerSetupChoice } from "$lib/sync/server-setup";
+  import { SERVER_ADDRESS_COMMAND, serverInstallSteps, serverSetupCodeCommand, type ServerSetupChoice } from "$lib/sync/server-setup";
   import { SERVER_ARCHITECTURES, type ServerRole } from "$lib/sync/server-update";
   import ConnectSourceTabs from "./devices/ConnectSourceTabs.svelte";
   import ServerKindChoice from "./ServerKindChoice.svelte";
@@ -35,8 +35,8 @@
     enterCode?: Snippet;
   } = $props();
 
-  /** An address on a home network, which reads the same in every language. */
-  const EXAMPLE_ADDRESS = "192.168.1.20";
+  /** The kind of address each role usually has, on a home network or a public one, which reads the same in every language. */
+  const EXAMPLE_ADDRESSES: Record<ServerRole, string> = { anchor: "192.168.1.20", relay: "203.0.113.20" };
   const id = $props.id();
   const { t } = getLocalization();
   const sync = getSync();
@@ -56,7 +56,9 @@
         }),
   );
   const kindStep = $derived(roles.length > 1 ? 2 : 1);
-  const addressStep = $derived(kindStep + installSteps.length + 1);
+  /** Only a server at home has an address its owner may have to look up; a hosting company shows a rented one. */
+  const findsAddress = $derived(choice.role === "anchor");
+  const addressStep = $derived(kindStep + installSteps.length + (findsAddress ? 2 : 1));
   const total = $derived(addressStep + (enterCode ? 2 : 1));
 
   /** Moves between the architectures for a modal that captures keys, and answers whether it claimed the key. */
@@ -97,9 +99,17 @@
       </div>
     </NumberedStep>
   {/each}
+  {#if findsAddress}
+    <NumberedStep number={addressStep - 1} {total}>
+      <div class="min-w-0 flex-1 pt-0.5 pb-5">
+        <p class="text-sm leading-5 text-foreground">{t("sync.serverSetup.steps.findAddress")}</p>
+        <CommandBox class="mt-2" command={SERVER_ADDRESS_COMMAND} />
+      </div>
+    </NumberedStep>
+  {/if}
   <NumberedStep number={addressStep} {total}>
     <div class="min-w-0 flex-1 pt-0.5 pb-5">
-      <label class="block text-sm leading-5 text-foreground" for={`${id}-address`}>{t("sync.serverSetup.steps.address")}</label>
+      <label class="block text-sm leading-5 text-foreground" for={`${id}-address`}>{t(`sync.serverSetup.steps.address.${choice.role}`)}</label>
       <input
         id={`${id}-address`}
         class={["field mt-2 w-full px-3 font-mono text-sm", mobile ? "h-11" : "h-8"]}
@@ -108,7 +118,7 @@
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
-        placeholder={EXAMPLE_ADDRESS}
+        placeholder={EXAMPLE_ADDRESSES[choice.role]}
         data-server-address
         {disabled}
         bind:value={address}

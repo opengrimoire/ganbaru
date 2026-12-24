@@ -193,6 +193,21 @@ async fn child_enrolls(alice: &Person, child: SpaceId, device_id: &str) -> bool 
         .any(|device| device.device_id == device_id && device.removed_revision.is_none())
 }
 
+/// Runs passes of Alice until her log of the inheriting `child` lists Bob.
+async fn inherit_bob(alice: &Person, bob: &Person, child: SpaceId) {
+    let person = bob.key().public_key();
+    for _ in 0..SETTLE_ROUNDS {
+        if alice.access(child, &person).await.member {
+            return;
+        }
+        alice.device.pass().await;
+    }
+    panic!(
+        "the child never listed Bob: {:?}",
+        alice.device.runtime.space_statuses()
+    );
+}
+
 /// Whether Bob's import of `child` still waits for its confirmation.
 async fn joining(bob: &Person, child: SpaceId) -> bool {
     let mut conn = acquire(&bob.device.pool).await.expect("connection");
@@ -487,6 +502,7 @@ fn the_anchor_refuses_child_enrollments_the_parent_does_not_vouch_for() {
         let alice = &inviter.alice;
         let parent = inviter.space();
         let target = found_child(&inviter, SpaceMembership::Inherit).await;
+        inherit_bob(alice, &bob, target.0).await;
         // No pass of Bob runs, so the gate is driven by hand alone.
         let person = bob.key();
         let device = bob.device_key();
@@ -564,12 +580,10 @@ fn the_anchor_refuses_child_enrollments_the_parent_does_not_vouch_for() {
         let encoded = resigned.encode();
         let unsigned = &encoded[..encoded.len() - resigned.signature.len()];
         resigned.signature = device.sign(DEVICE_PROPOSAL_DOMAIN, unsigned);
+        let accepted = ask_enroll(&network, &bob.device, alice, parent, &resigned).await;
         assert!(
-            matches!(
-                ask_enroll(&network, &bob.device, alice, parent, &resigned).await,
-                Ok(Ok(_))
-            ),
-            "an unaltered proposal under the manual signature"
+            matches!(accepted, Ok(Ok(_))),
+            "an unaltered proposal under the manual signature: {accepted:?}"
         );
         assert!(child_enrolls(alice, target.0, bob.id()).await);
     });

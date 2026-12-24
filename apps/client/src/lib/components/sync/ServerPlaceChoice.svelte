@@ -4,7 +4,7 @@
   import ServerChoice from "./ServerChoice.svelte";
 
   /**
-   * Asks where the server runs. The place decides the role: a server the user owns runs as an anchor, and a rented one
+   * Asks who owns the server, which decides the role: a server the user owns runs as an anchor, and a rented one
    * as a relay, which cannot read the vault.
    */
   let {

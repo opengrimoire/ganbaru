@@ -75,25 +75,25 @@ export const sync = {
     title: "Install Ganbaru server",
     compare: "What's the difference?",
     place: {
-      question: "Where should the server run?",
+      question: "Who owns the server?",
       anchor: {
-        label: "Your own server",
+        label: "You",
         machine: "Any Linux machine that stays on, such as an old PC, a home server, or a NAS",
         holds: "Keeps a full copy of your vault, which anyone who controls that machine can read",
         joining: "New devices can join with only a code, even while your computers are off",
         reach: "Your devices can also reach it away from home, with an app such as Tailscale",
       },
       relay: {
-        label: "A rented server",
-        machine: "A small Linux server that you pay a hosting company for",
+        label: "A hosting company",
+        machine: "You rent a small Linux server from it",
         holds: "Holds changes until your devices pick them up, encrypted so that the company can't read them",
         joining: "New devices need one of your other devices to join",
         reach: "Your devices can reach it from anywhere",
       },
     },
     kind: {
-      question: "What should the server run with?",
-      installedQuestion: "What does the server run with?",
+      question: "How do you want to install it?",
+      installedQuestion: "How did you install the server?",
       podman: {
         label: "Podman",
         updates: "Recommended, because it updates itself every day and runs without administrator access",
@@ -111,7 +111,7 @@ export const sync = {
       },
     },
     reach: {
-      question: "Where will your devices sync?",
+      question: "Where do you need your devices to sync?",
       home: {
         label: "Only at home",
         when: "Your devices sync while they are on the same network as the server",

@@ -138,8 +138,8 @@ describe("ConnectDialog", () => {
   it("joins a server that already runs, so it asks what it runs with and skips where to run it and how to install it", async () => {
     await chooseServer();
     expect(target.querySelectorAll("ol > li")).toHaveLength(6);
-    expect(target.textContent).toContain("What does the server run with?");
-    expect(target.textContent).not.toContain("Where should the server run?");
+    expect(target.textContent).toContain("How did you install the server?");
+    expect(target.textContent).not.toContain("Who owns the server?");
     expect(target.textContent).not.toContain("create the data folder");
     expect(target.textContent?.match(/On the server,/g)).toHaveLength(1);
   });
@@ -460,13 +460,13 @@ describe("ConnectDialog adding a device", () => {
     open(false);
     target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
     flushSync();
-    expect(radioNamed(target, "Your own server").checked).toBe(true);
+    expect(radioNamed(target, "You").checked).toBe(true);
     expect(radioNamed(target, "Podman").checked).toBe(true);
     expect(target.textContent).toContain("Exec=anchor");
     expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.home);
     expect(target.textContent?.match(/On the server,/g)).toHaveLength(1);
     expect(target.querySelector<HTMLInputElement>("#sync-server-code")?.placeholder).toBe("ganbaru-anchor:…");
-    radioNamed(target, "A rented server").click();
+    radioNamed(target, "A hosting company").click();
     radioNamed(target, "Docker").click();
     flushSync();
     expect(target.textContent).not.toContain("Exec=");
@@ -491,10 +491,10 @@ describe("ConnectDialog adding a device", () => {
     expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.anywhere);
     expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.home);
     expect(stepNumbers()).toEqual(Array.from({ length: 11 }, (_, index) => String(index + 1)));
-    radioNamed(target, "A rented server").click();
+    radioNamed(target, "A hosting company").click();
     flushSync();
     expect(target.textContent).not.toContain("Install Tailscale");
-    expect(target.textContent).not.toContain("Where will your devices sync?");
+    expect(target.textContent).not.toContain("Where do you need your devices to sync?");
   });
 
   it("moves between the binary's architectures with the arrow keys", async () => {
@@ -523,12 +523,12 @@ describe("ConnectDialog adding a device", () => {
     buttonNamed(target, "What's the difference?").click();
     flushSync();
     const rented = Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"))
-      .find((button) => button.textContent?.includes("A rented server"));
+      .find((button) => button.textContent?.includes("A hosting company"));
     if (!rented) throw new Error("missing rented server");
     expect(rented.getAttribute("aria-pressed")).toBe("false");
     rented.click();
     await vi.waitFor(() => expect(document.querySelector("button[aria-pressed]")).toBeNull());
-    expect(radioNamed(target, "A rented server").checked).toBe(true);
+    expect(radioNamed(target, "A hosting company").checked).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
   });
 

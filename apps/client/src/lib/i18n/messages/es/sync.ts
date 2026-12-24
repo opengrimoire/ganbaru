@@ -80,25 +80,25 @@ export const sync = {
     title: "Instala el servidor de Ganbaru",
     compare: "¿En qué se diferencian?",
     place: {
-      question: "¿Dónde debe funcionar el servidor?",
+      question: "¿De quién es el servidor?",
       anchor: {
-        label: "Tu propio servidor",
+        label: "Tuyo",
         machine: "Cualquier equipo con Linux que siempre esté encendido, como una PC vieja, un servidor en casa o un NAS",
         holds: "Guarda una copia completa de tu bóveda, que puede leer quien controle ese equipo",
         joining: "Otros dispositivos pueden unirse solo con un código, incluso con tus computadoras apagadas",
         reach: "Tus dispositivos también pueden llegar a él fuera de casa, con una aplicación como Tailscale",
       },
       relay: {
-        label: "Un servidor rentado",
-        machine: "Un servidor pequeño con Linux por el que pagas a una empresa de hosting",
+        label: "De una empresa de hosting",
+        machine: "Le rentas un servidor pequeño con Linux",
         holds: "Guarda los cambios hasta que tus dispositivos los recogen, cifrados para que la empresa no pueda leerlos",
         joining: "Para unirse, un dispositivo nuevo necesita otro de tus dispositivos",
         reach: "Tus dispositivos pueden llegar a él desde cualquier lugar",
       },
     },
     kind: {
-      question: "¿Con qué debe funcionar el servidor?",
-      installedQuestion: "¿Con qué funciona el servidor?",
+      question: "¿Cómo quieres instalarlo?",
+      installedQuestion: "¿Cómo instalaste el servidor?",
       podman: {
         label: "Podman",
         updates: "Recomendado, porque se actualiza solo cada día y funciona sin acceso de administrador",
@@ -116,7 +116,7 @@ export const sync = {
       },
     },
     reach: {
-      question: "¿Dónde se sincronizarán tus dispositivos?",
+      question: "¿Dónde necesitas que se sincronicen tus dispositivos?",
       home: {
         label: "Solo en casa",
         when: "Tus dispositivos se sincronizan mientras están en la misma red que el servidor",

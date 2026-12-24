@@ -3,7 +3,7 @@
   import { SERVER_INSTALL_KINDS, type ServerInstallKind } from "$lib/sync/server-update";
   import ServerChoice from "./ServerChoice.svelte";
 
-  /** Asks what the server runs with, which decides the commands that install it and print its setup code. */
+  /** Asks how the server is installed, which decides the commands that install it and print its setup code. */
   let {
     value = $bindable(),
     installed = false,

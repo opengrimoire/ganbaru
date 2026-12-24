@@ -115,7 +115,7 @@ Messages from other people show your contact name for them, or else the name the
 
 Another person or a published agent opens an identity card with their names and contact state. A person's card offers a direct message and block or unblock. An agent's card names its owner.
 
-A shared channel takes people and published agents only. It refuses unpublished local agents, references to an execution environment or a channel outside the shared project, and agent instructions. Agent work, scheduled messages, and channel agent access stay on the person's own devices ([Agents and coordination](agents-and-coordination.md)).
+A shared channel takes people and published agents only. It refuses unpublished local agents, references to an execution environment or a channel outside the shared project, and agent instructions. Agent work and scheduled messages stay on the person's own devices. The channel's agent access syncs, but a level from another person can only narrow this person's own ([Agents and coordination](agents-and-coordination.md)).
 
 A person added to one channel of a shared project, without the project, receives that channel and its timeline. Removing them from the channel purges it from their devices. Planned: the guest's entry for such a channel. Until then, the channel appears in no project list or search.
 

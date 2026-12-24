@@ -1,4 +1,8 @@
 use super::*;
+use crate::coordination::access::effective_access_level_sql;
+use crate::coordination::access::test_support::{
+    AccessAuthor, record_personal_access, record_shared_access, seed_access_authors,
+};
 use crate::models::ChatAgentAccessSource;
 use crate::project_defaults::{default_channel_ids, ensure_project_chat_defaults};
 use sqlx::SqlitePool;
@@ -444,4 +448,236 @@ async fn push_approvals_list_the_unrevoked_ones_newest_first() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// Stores the level of each scope, null where the scope inherits.
+async fn store_levels(
+    pool: &SqlitePool,
+    channel: Option<ChatAgentAccess>,
+    project: Option<ChatAgentAccess>,
+    app: ChatAgentAccess,
+) {
+    sqlx::query("UPDATE chat_channels SET agent_access = ? WHERE id = ?")
+        .bind(channel.map(ChatAgentAccess::as_str))
+        .bind(channel_id())
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO chat_project_agent_settings (project_id, agent_access, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?3)
+         ON CONFLICT(project_id) DO UPDATE SET agent_access = excluded.agent_access",
+    )
+    .bind(PROJECT_ID)
+    .bind(project.map(ChatAgentAccess::as_str))
+    .bind(NOW)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE chat_agent_app_settings SET agent_access = ?")
+        .bind(app.as_str())
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// The channel's resolved level and source, which the SQL expression has to agree with.
+async fn channel_level(pool: &SqlitePool) -> (ChatAgentAccess, ChatAgentAccessSource) {
+    let mut connection = pool.acquire().await.unwrap();
+    let effective = read_channel_agent_settings(&mut connection, &conversation_id())
+        .await
+        .unwrap()
+        .effective;
+    let level: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {}",
+        effective_access_level_sql("?1")
+    )))
+    .bind(conversation_id())
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+    assert_eq!(level, effective.access.as_str());
+    (effective.access, effective.source)
+}
+
+#[tokio::test]
+async fn a_shared_channel_level_from_another_person_only_narrows() {
+    use AccessAuthor::{OtherPerson, RemovedDevice, SecondDevice};
+    use ChatAgentAccess::{Own, Read, Talk};
+    let pool = migrated_pool().await;
+    seed(&pool).await;
+    seed_access_authors(&pool).await;
+    let own_level = (Own, ChatAgentAccessSource::Channel);
+    let app_level = (Read, ChatAgentAccessSource::App);
+    store_levels(&pool, Some(Own), None, Read).await;
+    assert_eq!(channel_level(&pool).await, own_level, "not shared");
+
+    for (authors, expected) in [
+        (vec![SecondDevice], own_level),
+        (vec![RemovedDevice], own_level),
+        (vec![SecondDevice, RemovedDevice], own_level),
+        (vec![OtherPerson], app_level),
+        (vec![SecondDevice, OtherPerson], app_level),
+        (vec![], app_level),
+    ] {
+        record_shared_access(&pool, CHANNEL_ACCESS_SYNC_GROUP, &channel_id(), &authors).await;
+        assert_eq!(channel_level(&pool).await, expected, "{authors:?}");
+    }
+
+    store_levels(&pool, Some(Talk), None, Read).await;
+    record_shared_access(
+        &pool,
+        CHANNEL_ACCESS_SYNC_GROUP,
+        &channel_id(),
+        &[OtherPerson],
+    )
+    .await;
+    assert_eq!(
+        channel_level(&pool).await,
+        (Talk, ChatAgentAccessSource::Channel)
+    );
+}
+
+#[tokio::test]
+async fn a_level_chosen_here_applies_before_it_is_sent() {
+    let pool = migrated_pool().await;
+    seed(&pool).await;
+    seed_access_authors(&pool).await;
+    store_levels(
+        &pool,
+        Some(ChatAgentAccess::Ask),
+        None,
+        ChatAgentAccess::Read,
+    )
+    .await;
+    record_shared_access(
+        &pool,
+        CHANNEL_ACCESS_SYNC_GROUP,
+        &channel_id(),
+        &[AccessAuthor::OtherPerson],
+    )
+    .await;
+
+    // An edit of another field says nothing about the level.
+    execute(
+        &pool,
+        "UPDATE chat_channels SET agent_instructions = 'Be brief'",
+    )
+    .await;
+    assert_eq!(
+        channel_level(&pool).await,
+        (ChatAgentAccess::Read, ChatAgentAccessSource::App)
+    );
+
+    execute(&pool, "UPDATE chat_channels SET agent_access = 'own'").await;
+    assert_eq!(
+        channel_level(&pool).await,
+        (ChatAgentAccess::Own, ChatAgentAccessSource::Channel)
+    );
+}
+
+#[tokio::test]
+async fn a_level_in_the_personal_space_applies_in_full() {
+    let pool = migrated_pool().await;
+    seed(&pool).await;
+    seed_access_authors(&pool).await;
+    store_levels(
+        &pool,
+        Some(ChatAgentAccess::Own),
+        None,
+        ChatAgentAccess::Read,
+    )
+    .await;
+    record_personal_access(&pool, CHANNEL_ACCESS_SYNC_GROUP, &channel_id(), &[]).await;
+    assert_eq!(
+        channel_level(&pool).await,
+        (ChatAgentAccess::Own, ChatAgentAccessSource::Channel)
+    );
+}
+
+#[tokio::test]
+async fn a_shared_project_level_from_another_person_only_narrows() {
+    let pool = migrated_pool().await;
+    seed(&pool).await;
+    seed_access_authors(&pool).await;
+    for (project, expected) in [
+        (
+            ChatAgentAccess::Own,
+            (ChatAgentAccess::Read, ChatAgentAccessSource::App),
+        ),
+        (
+            ChatAgentAccess::Talk,
+            (ChatAgentAccess::Talk, ChatAgentAccessSource::Project),
+        ),
+    ] {
+        store_levels(&pool, None, Some(project), ChatAgentAccess::Read).await;
+        record_shared_access(
+            &pool,
+            PROJECT_ACCESS_SYNC_GROUP,
+            PROJECT_ID,
+            &[AccessAuthor::OtherPerson],
+        )
+        .await;
+        assert_eq!(channel_level(&pool).await, expected);
+        let mut connection = pool.acquire().await.unwrap();
+        let settings = read_project_agent_settings(&mut connection, PROJECT_ID)
+            .await
+            .unwrap();
+        assert_eq!(settings.access, Some(project));
+        assert_eq!(
+            (settings.effective.access, settings.effective.source),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_stored_and_the_queried_level_agree_for_every_combination() {
+    let pool = migrated_pool().await;
+    seed(&pool).await;
+    seed_access_authors(&pool).await;
+    let levels: Vec<Option<ChatAgentAccess>> = std::iter::once(None)
+        .chain(ChatAgentAccess::ALL.into_iter().map(Some))
+        .collect();
+    let authors = [AccessAuthor::SecondDevice, AccessAuthor::OtherPerson];
+    for channel in &levels {
+        for project in &levels {
+            for app in ChatAgentAccess::ALL {
+                store_levels(&pool, *channel, *project, app).await;
+                for channel_author in authors {
+                    for project_author in authors {
+                        record_shared_access(
+                            &pool,
+                            CHANNEL_ACCESS_SYNC_GROUP,
+                            &channel_id(),
+                            &[channel_author],
+                        )
+                        .await;
+                        record_shared_access(
+                            &pool,
+                            PROJECT_ACCESS_SYNC_GROUP,
+                            PROJECT_ID,
+                            &[project_author],
+                        )
+                        .await;
+                        let stored = |level: Option<ChatAgentAccess>, author| {
+                            level.map(|level| StoredAgentAccess {
+                                level,
+                                from_other_person: author == AccessAuthor::OtherPerson,
+                            })
+                        };
+                        assert_eq!(
+                            channel_level(&pool).await,
+                            effective_channel_access(
+                                stored(*channel, channel_author),
+                                stored(*project, project_author),
+                                app
+                            ),
+                            "{channel:?} {channel_author:?} {project:?} {project_author:?} {app:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

@@ -123,7 +123,7 @@ An agent that a person publishes in a shared space has an `agent-of:` id that em
 
 ### Access levels and memberships
 
-Conversations, channels, memberships, and the vault and project agent settings replicate too. The vault, each project, and each channel hold an agent access level (talk, read, ask, or own) and instructions. Effective access is the channel's level, else the project's, else the vault's, which defaults to own. A provider that cannot enforce that level narrows it further, as [Channel-centered agent configuration](../../features/chat/channel-configuration.md) defines.
+Conversations, channels, memberships, and the vault and project agent settings replicate too. The vault, each project, and each channel hold an agent access level (talk, read, ask, or own) and instructions. Effective access is the channel's level, else the project's, else the vault's, which defaults to own. A channel or project level that another person set applies only when it is not wider than this person's own project or vault level. A provider that cannot enforce that level narrows it further, as [Channel-centered agent configuration](../../features/chat/channel-configuration.md) defines.
 
 Concurrent edits merge toward less access:
 

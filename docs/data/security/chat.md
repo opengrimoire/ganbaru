@@ -558,7 +558,7 @@ The message's `Sent from` action shows which devices created it and its current 
 
 When membership, access level, profile, target, runtime, scratch, or audience authority is reduced, new native actions fail immediately. A continuation that already materialized restricted context is interrupted and discarded or quarantined before reuse.
 
-Sync keeps revocation ahead of widening. When concurrent edits change one membership or access level, a removal or the narrower level wins over any widening. [Chat schema](../schema/chat.md#authorization-revisions) owns this merge rule.
+Sync keeps revocation ahead of widening. When concurrent edits change one membership or access level, a removal or the narrower level wins over any widening. [Chat schema](../schema/chat.md#authorization-revisions) owns this merge rule. In a shared space, a level that another person set can only narrow what this person's own settings give. One limit remains: another manager can raise a narrow level that a person set on one shared channel, up to that person's own project or app level.
 
 Native work runs only on the device that executes it. After sync applies authority rows, that device revokes the active authorizations that the merged rows no longer cover:
 

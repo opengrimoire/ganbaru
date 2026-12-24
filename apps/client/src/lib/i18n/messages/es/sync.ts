@@ -450,6 +450,7 @@ export const sync = {
     removeTitle: "Quitar dispositivo",
     removeMessage: (device: string) =>
       `¿Quitar ${device} de esta bóveda? Deja de sincronizar para siempre cuando el dispositivo principal lo confirme. Las copias que ya tiene no se pueden borrar.`,
+    removeFromVpn: "Si está en tu VPN, quítalo también ahí.",
     removeFailed: "No se pudo quitar el dispositivo",
     quarantine: "Poner en cuarentena",
     quarantineTitle: "Poner dispositivo en cuarentena",

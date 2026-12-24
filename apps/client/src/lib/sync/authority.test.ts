@@ -21,6 +21,7 @@ import {
   type SyncAuthorityContext,
   syncDeviceActions,
   syncDeviceBadges,
+  syncDeviceRemovalMessage,
   syncKitCodeLines,
   syncKitFileName,
   syncKitFileText,
@@ -418,5 +419,13 @@ describe("sync device list", () => {
     const tablet = device("Aphone", { kind: "mobile" });
     const sorted = syncSortedDevices([server, phone, memberDesktop, tablet, anchor, own], (entry) => syncAuthorityDeviceName(t, entry), "en");
     expect(sorted.map((entry) => entry.device.deviceId)).toEqual(["own", "anchor", "laptop", "Aphone", "phone", "box"]);
+  });
+
+  it("says to remove a device from the VPN only when this device syncs through one", () => {
+    const message = (network: "lan" | "overlay" | null) =>
+      syncDeviceRemovalMessage(t, phone, { connection: network === null ? null : { network, address: "100.64.0.7:43821" } });
+    expect(message("overlay")).toMatch(/^Remove phone from this vault\?.* If it's in your VPN, remove it there too\.$/);
+    expect(message("lan")).not.toContain("VPN");
+    expect(message(null)).not.toContain("VPN");
   });
 });

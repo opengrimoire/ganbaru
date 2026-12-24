@@ -438,6 +438,7 @@ export const sync = {
     removeTitle: "Remove device",
     removeMessage: (device: string) =>
       `Remove ${device} from this vault? It stops syncing for good once the main device confirms it. Copies already on it cannot be erased.`,
+    removeFromVpn: "If it's in your VPN, remove it there too.",
     removeFailed: "The device could not be removed",
     quarantine: "Quarantine",
     quarantineTitle: "Quarantine device",

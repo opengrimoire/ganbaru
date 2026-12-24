@@ -61,7 +61,7 @@ The provider-file settings portal is a narrow exception for user configuration a
 
 Project provider configuration in a working folder can run commands as soon as a provider starts. So it follows the folder trust record described in [Git and hosted CLIs](#git-and-hosted-clis). Trusted folders load it exactly as the CLI does in the user's terminal. Only folders without trust are restricted.
 
-The provider digest of the trust record covers these paths. A path counts for every provider that loads it, including through compatibility loading. Instruction files such as `AGENTS.md` and `GEMINI.md` do not count. They run nothing, and every edit would ask for trust again.
+The provider digest of the trust record covers these paths. A path counts for every provider that loads it, including through compatibility loading. Instruction files such as `AGENTS.md` and `GEMINI.md` do not count. They run nothing, and every edit would ask for trust again. The paths apply to the folder and to each parent folder up to the repository root, because providers also load settings from there. The home directory and the folders above it never count. Outside a repository, only the folder counts.
 
 | Provider | Covered paths |
 | --- | --- |
@@ -97,7 +97,7 @@ User settings, `apiKeyHelper`, and settings `env` do not apply to organizational
 
 Agent launches need Claude Code 2.1.314 or newer. Ganbaru refuses an older CLI for agents and shows an update hint, while direct threads keep the family minimum. Confined commands need Claude Code 2.1.325 or newer. Below it, commands stay unconfined under Ask for approval, and other safety modes are refused for a scope that loads the shell.
 
-**Codex.** Codex loads project configuration, hooks, and rules only for folders that its own configuration trusts by path, worktrees included. So a restricted launch in a folder with a `.codex` entry marks the launch directory untrusted for that launch only. It never changes the user's Codex configuration. Folders without `.codex` keep Codex's own trust. MCP status reads without a live session start restricted rather than asking.
+**Codex.** Codex loads project configuration, hooks, and rules only for folders that its own configuration trusts by path, worktrees included. So when the folder or a covered parent holds a `.codex` entry, a restricted launch marks the launch directory and each such parent untrusted for that launch only. It never changes the user's Codex configuration. Launches without such an entry keep Codex's own trust. MCP status reads without a live session start restricted rather than asking.
 
 Organizational Codex runs follow these rules:
 

@@ -48,7 +48,7 @@ pub use ganbaru_chat_contracts::models::ProviderAuthoritySupport;
 pub use home_identity::provider_home_identity;
 pub use host_path::{host_variable, search_path};
 pub use registry::ProviderDriverRegistry;
-pub use repository_root::nearest_repository_directory;
+pub use repository_root::{nearest_repository_directory, repository_parents};
 pub use unsupported::*;
 
 #[cfg(test)]

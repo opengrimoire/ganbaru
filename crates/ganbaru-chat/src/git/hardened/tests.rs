@@ -1701,11 +1701,11 @@ fn provider_configuration_overflow_blocks_only_its_provider() {
     assert!(!entries.is_empty());
     assert_eq!(
         entries.exceeded_paths(OPENCODE).collect::<Vec<_>>(),
-        vec![Path::OpenCode]
+        vec![Path::OpenCode.relative_path()]
     );
     assert_eq!(
         entries.exceeded_paths(CURSOR).collect::<Vec<_>>(),
-        vec![Path::Cursor]
+        vec![Path::Cursor.relative_path()]
     );
     assert_eq!(entries.exceeded_paths(CLAUDE).count(), 0);
 
@@ -1719,7 +1719,7 @@ fn provider_configuration_overflow_blocks_only_its_provider() {
             .expect("entries should read")
             .exceeded_paths(OPENCODE)
             .collect::<Vec<_>>(),
-        vec![Path::OpenCode],
+        vec![Path::OpenCode.relative_path()],
         "a changed plugin stays refused for OpenCode"
     );
     write(".claude/settings.json", "{\"hooks\":{}}\n");

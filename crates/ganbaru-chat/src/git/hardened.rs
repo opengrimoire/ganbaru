@@ -29,6 +29,8 @@ mod submodules;
 
 pub(super) use submodules::path_from_bytes;
 
+#[cfg(test)]
+pub(crate) use digest::provider_configuration_entries_below;
 pub use digest::{
     FolderConfigDigest, FolderConfiguration, MAX_TRUST_DIGEST_FILE_BYTES,
     MAX_TRUST_DIGEST_HOOK_FILES, MAX_TRUST_DIGEST_PROVIDER_FILES, ProviderConfigurationEntries,

@@ -49,23 +49,42 @@ pub(crate) fn validated_app_server_arguments(arguments: &[String]) -> ChatResult
 /// Project configuration directory Codex reads from a trusted folder.
 const CODEX_PROJECT_DIRECTORY: &str = ".codex";
 
-/// Keeps a restricted launch from loading the folder's `.codex` project
-/// configuration. Codex loads it only for folders its own configuration marks
-/// trusted by path, including worktrees of a trusted repository, and an entry
-/// keyed on the exact launch directory takes precedence over both. Folders
-/// without a `.codex` entry keep Codex's own trust so its defaults do not
-/// change where there is nothing to hold back.
+/// Keeps a restricted launch from loading the `.codex` project configuration
+/// of the folder and of its parents in the repository. Codex loads it only for
+/// folders its own configuration marks trusted by path, including worktrees of
+/// a trusted repository. An entry keyed on the exact directory takes
+/// precedence, and it covers only that directory, so every parent that holds
+/// `.codex` gets its own. Launches without a `.codex` entry keep Codex's own
+/// trust so its defaults do not change where there is nothing to hold back.
 pub(crate) fn append_project_configuration_arguments(
     arguments: &mut Vec<String>,
     working_directory: &Path,
     project_configuration: ProjectConfigurationAccess,
 ) -> ChatResult<()> {
-    if project_configuration == ProjectConfigurationAccess::Trusted
-        || std::fs::symlink_metadata(working_directory.join(CODEX_PROJECT_DIRECTORY)).is_err()
-    {
+    if project_configuration == ProjectConfigurationAccess::Trusted {
         return Ok(());
     }
-    let key = working_directory
+    let holds_configuration = |directory: &Path| {
+        std::fs::symlink_metadata(directory.join(CODEX_PROJECT_DIRECTORY)).is_ok()
+    };
+    let home = crate::package_cli::user_home();
+    let mut parents = crate::repository_parents(working_directory, home.as_deref());
+    parents.retain(|parent| holds_configuration(parent));
+    if parents.is_empty() && !holds_configuration(working_directory) {
+        return Ok(());
+    }
+    let entries = std::iter::once(working_directory)
+        .chain(parents)
+        .map(untrusted_project_entry)
+        .collect::<ChatResult<Vec<_>>>()?;
+    arguments.push("-c".to_string());
+    arguments.push(format!("projects={{{}}}", entries.join(",")));
+    Ok(())
+}
+
+/// One entry of the Codex `projects` table that marks `directory` untrusted.
+fn untrusted_project_entry(directory: &Path) -> ChatResult<String> {
+    let key = directory
         .to_str()
         .and_then(|path| serde_json::to_string(path).ok())
         .ok_or_else(|| {
@@ -74,9 +93,7 @@ pub(crate) fn append_project_configuration_arguments(
                 "OpenAI workspace path cannot be expressed in OpenAI configuration",
             )
         })?;
-    arguments.push("-c".to_string());
-    arguments.push(format!("projects={{{key}={{trust_level=\"untrusted\"}}}}"));
-    Ok(())
+    Ok(format!("{key}={{trust_level=\"untrusted\"}}"))
 }
 
 /// Interrupts the running turn. A turn waiting out a capacity retry has no provider turn to

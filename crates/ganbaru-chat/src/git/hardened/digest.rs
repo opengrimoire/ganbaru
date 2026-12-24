@@ -14,15 +14,15 @@
 //! commands: Claude project settings, project MCP servers, and the skills,
 //! agents, and commands whose definitions can carry hooks or shell steps,
 //! Codex project configuration, and the OpenCode and Grok project files and
-//! folders, `.cursor` included because Grok reads it. Instructions such as `CLAUDE.md` are left out, and so
-//! are the instruction-only skills and commands OpenCode and Grok read from
-//! `.agents`, whose documented formats carry no hooks and run no shell
-//! steps. Providers also search the parents of the launch folder up to the
-//! repository root, or further outside a repository; those lie outside the
-//! folder, and bundles cannot place anything beside managed project folders.
-//! Entries are digested per file so a worktree can be checked against the
-//! folder decision. Each covered path has its own bounds, and one past them is
-//! digested as exceeded, so it blocks only the providers that load it.
+//! folders, `.cursor` included because Grok reads it. Providers also search
+//! the parents of the launch folder up to the repository root, so each parent
+//! counts too, except the home directory and anything above it. Instructions
+//! such as `CLAUDE.md` are left out, and so are the instruction-only skills and
+//! commands OpenCode and Grok read from `.agents`, whose documented formats
+//! carry no hooks and run no shell steps. Entries are digested per file so a
+//! worktree can be checked against the folder decision. Each covered path has
+//! its own bounds, and one past them is digested as exceeded, so it blocks
+//! only the providers that load it.
 
 use super::submodules::{Submodule, populated_submodules};
 use super::{
@@ -31,9 +31,9 @@ use super::{
     empty_hooks_directory, execute, hardening_for, read_effective_config,
 };
 use ganbaru_chat_contracts::models::ProviderConfigurationPath;
-use ganbaru_chat_providers::nearest_repository_directory;
+use ganbaru_chat_providers::{nearest_repository_directory, repository_parents};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -258,13 +258,14 @@ fn provider_configuration(root: &Path) -> Result<DigestOutcome, GitRunError> {
 }
 
 /// Content digests of a folder's project provider configuration, keyed by
-/// path relative to the folder root. A covered path whose tree passes the
-/// digest bounds is recorded as exceeded instead of read, so it blocks only
-/// the providers that load it.
+/// path relative to the folder root. Entries of a parent folder start with one
+/// `../` per level. A covered path whose tree passes the digest bounds is
+/// recorded as exceeded instead of read, so it blocks only the providers that
+/// load it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProviderConfigurationEntries {
     files: BTreeMap<String, [u8; 32]>,
-    exceeded: BTreeSet<ProviderConfigurationPath>,
+    exceeded: BTreeMap<String, ProviderConfigurationPath>,
 }
 
 impl ProviderConfigurationEntries {
@@ -276,24 +277,23 @@ impl ProviderConfigurationEntries {
     /// Relative paths of the entries in sorted order, then of exceeded paths.
     /// The folder controls the entry names, so they are untrusted text.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
-        let exceeded: Vec<&str> = self.exceeded_relative_paths().collect();
-        self.files.keys().map(String::as_str).chain(exceeded)
+        self.files
+            .keys()
+            .chain(self.exceeded.keys())
+            .map(String::as_str)
     }
 
-    /// Paths in `reads` whose content exceeded the digest bounds, so the
-    /// digest cannot vouch for them and a provider loading them cannot start.
+    /// Relative paths of the entries of `reads` whose content exceeded the
+    /// digest bounds, so the digest cannot vouch for them and a provider
+    /// loading them cannot start.
     pub fn exceeded_paths<'a>(
         &'a self,
         reads: &'a [ProviderConfigurationPath],
-    ) -> impl Iterator<Item = ProviderConfigurationPath> + 'a {
+    ) -> impl Iterator<Item = &'a str> {
         self.exceeded
             .iter()
-            .copied()
-            .filter(|path| reads.contains(path))
-    }
-
-    fn exceeded_relative_paths(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.exceeded.iter().map(|path| path.relative_path())
+            .filter(|(_, path)| reads.contains(path))
+            .map(|(relative, _)| relative.as_str())
     }
 
     /// True when every entry here exists in `other` with the same content, so
@@ -314,8 +314,9 @@ impl ProviderConfigurationEntries {
             .map(|(path, _)| path.as_str())
             .chain(
                 self.exceeded
-                    .difference(&other.exceeded)
-                    .map(|path| path.relative_path()),
+                    .keys()
+                    .filter(|path| !other.exceeded.contains_key(*path))
+                    .map(String::as_str),
             )
     }
 
@@ -326,7 +327,7 @@ impl ProviderConfigurationEntries {
             hasher.field(path.as_bytes());
             hasher.field(digest);
         }
-        for path in self.exceeded_relative_paths() {
+        for path in self.exceeded.keys() {
             hasher.field(b"exceeded");
             hasher.field(path.as_bytes());
         }
@@ -347,22 +348,55 @@ impl ProviderConfigurationEntries {
     }
 }
 
-/// Reads the project provider configuration of the folder at `root`.
+/// Reads the project provider configuration that applies to the folder at
+/// `root`: its own, and that of its parents up to the top of the repository.
 pub fn provider_configuration_entries_blocking(
     root: &Path,
 ) -> Result<ProviderConfigurationEntries, GitRunError> {
+    provider_configuration_entries_below(root, home_directory().as_deref())
+}
+
+/// Reads the entries of [`provider_configuration_entries_blocking`] with `home`
+/// as the user's home directory, whose own configuration never counts.
+pub(crate) fn provider_configuration_entries_below(
+    root: &Path,
+    home: Option<&Path>,
+) -> Result<ProviderConfigurationEntries, GitRunError> {
     let mut entries = ProviderConfigurationEntries::default();
+    read_provider_directory(root, "", &mut entries)?;
+    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut prefix = String::new();
+    for parent in repository_parents(&canonical, home) {
+        prefix.push_str("../");
+        read_provider_directory(parent, &prefix, &mut entries)?;
+    }
+    Ok(entries)
+}
+
+/// Adds the covered paths of one directory, each name after `prefix`.
+fn read_provider_directory(
+    directory: &Path,
+    prefix: &str,
+    entries: &mut ProviderConfigurationEntries,
+) -> Result<(), GitRunError> {
     for &path in ProviderConfigurationPath::ALL {
         let mut found = ProviderConfigurationEntries::default();
-        match read_provider_path(root, path, &mut found) {
-            Ok(()) => entries.files.append(&mut found.files),
+        match read_provider_path(directory, path, &mut found) {
+            Ok(()) => entries.files.extend(
+                found
+                    .files
+                    .into_iter()
+                    .map(|(name, digest)| (format!("{prefix}{name}"), digest)),
+            ),
             Err(WalkError::Exceeded(_)) => {
-                entries.exceeded.insert(path);
+                entries
+                    .exceeded
+                    .insert(format!("{prefix}{}", path.relative_path()), path);
             }
             Err(WalkError::Failed(error)) => return Err(error),
         }
     }
-    Ok(entries)
+    Ok(())
 }
 
 /// Reads one covered path, a single file or a whole tree with its own bounds,

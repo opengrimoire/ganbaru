@@ -124,13 +124,14 @@ export const sync = {
       },
       anywhere: {
         label: "Anywhere",
-        needs: "Needs a VPN, an app that connects the server and your devices privately",
+        needs: "Needs a mesh VPN, an app that connects the server and your devices privately",
         when: "Your devices sync wherever they have Internet and the VPN is on",
         phones: "Phones allow only one VPN at a time, so this one replaces any other while it's on",
       },
     },
     vpn: {
-      question: "Which VPN do you want to use?",
+      question: "Which mesh VPN do you want to use?",
+      help: "A mesh VPN connects your devices to each other, unlike VPNs for browsing, such as Proton VPN",
       tailscale: {
         label: "Tailscale",
         price: "Free for personal use, with no limit on your devices",
@@ -157,7 +158,7 @@ export const sync = {
       },
       other: {
         label: "Another one",
-        works: "Works if it connects your devices to each other, such as ZeroTier or NordVPN's Meshnet",
+        works: "Any mesh VPN works, such as ZeroTier or NordVPN's Meshnet",
         fails: "VPNs that only hide where you browse from, such as Proton VPN, don't work for this",
       },
     },

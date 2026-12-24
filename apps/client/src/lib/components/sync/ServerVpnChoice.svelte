@@ -48,4 +48,4 @@
   );
 </script>
 
-<ServerChoice question={t("sync.serverSetup.vpn.question")} {options} bind:value {disabled} />
+<ServerChoice question={t("sync.serverSetup.vpn.question")} help={t("sync.serverSetup.vpn.help")} {options} bind:value {disabled} />

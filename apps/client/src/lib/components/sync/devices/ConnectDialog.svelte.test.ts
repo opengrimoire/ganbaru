@@ -496,7 +496,7 @@ describe("ConnectDialog adding a device", () => {
   });
 
   it("asks which VPN to use when the devices sync anywhere, and asks nothing about it for a rented server", () => {
-    const question = "Which VPN do you want to use?";
+    const question = "Which mesh VPN do you want to use?";
     open(false);
     target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
     flushSync();
@@ -504,6 +504,7 @@ describe("ConnectDialog adding a device", () => {
     radioNamed(target, "Anywhere").click();
     flushSync();
     expect(target.textContent).toContain(question);
+    expect(target.querySelector("[data-app-tooltip^=\"A mesh VPN connects your devices\"]")).not.toBeNull();
     expect(target.textContent).toContain("Install NetBird");
     expect(target.textContent).toContain("turn off Peer Session Expiration");
     expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.netbird);
@@ -566,7 +567,7 @@ describe("ConnectDialog adding a device", () => {
     await openServerTab();
     radioNamed(target, "Anywhere").click();
     flushSync();
-    expect(comparedOptions(target, "Which VPN do you want to use?"))
+    expect(comparedOptions(target, "Which mesh VPN do you want to use?"))
       .toEqual(["NetBird (recommended)", "Tailscale", "Headscale", "WireGuard", "Another one"]);
   });
 

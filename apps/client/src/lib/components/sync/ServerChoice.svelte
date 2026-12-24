@@ -1,5 +1,6 @@
 <script lang="ts" generics="Id extends string">
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
+  import HelpMark from "$lib/components/ui/HelpMark.svelte";
   import StepsDialog from "$lib/components/ui/StepsDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
@@ -10,11 +11,14 @@
    */
   let {
     question,
+    help,
     options,
     value = $bindable(),
     disabled = false,
   }: {
     question: string;
+    /** Explains a term of the question that may be new. */
+    help?: string;
     options: readonly {
       id: Id;
       label: string;
@@ -38,7 +42,7 @@
 </script>
 
 <div class="min-w-0 flex-1">
-  <p id={`${id}-question`} class="text-sm leading-5 text-foreground">{question}</p>
+  <p class="text-sm leading-5 text-foreground"><span id={`${id}-question`}>{question}</span>{#if help}<HelpMark text={help} />{/if}</p>
   <div role="radiogroup" aria-labelledby={`${id}-question`} class="mt-1.5 flex flex-wrap gap-x-5">
     {#each options as option (option.id)}
       <label class={cn("flex min-h-7 items-center gap-2 text-sm text-foreground pointer-coarse:min-h-11", disabled ? "opacity-55" : "cursor-pointer")}>

@@ -10,15 +10,15 @@
   let {
     anchor,
     text,
+    visibleMs = 3000,
     onClose,
   }: {
     anchor: HTMLElement;
     text: string;
+    /** How long the tooltip stays when nothing else closes it. The default is enough to read a project and group name. */
+    visibleMs?: number;
     onClose: () => void;
   } = $props();
-
-  /** How long the tooltip stays when nothing else closes it, long enough to read a project and group name. */
-  const VISIBLE_MS = 3000;
 
   let tooltipEl: HTMLDivElement | undefined = $state();
   let style = $state("");
@@ -40,7 +40,7 @@
 
   onMount(() => {
     void position();
-    const timer = window.setTimeout(onClose, VISIBLE_MS);
+    const timer = window.setTimeout(onClose, visibleMs);
     // A later press closes it; the press that opened it has already passed.
     const close = () => onClose();
     document.addEventListener("pointerdown", close, true);

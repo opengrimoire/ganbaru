@@ -129,13 +129,14 @@ export const sync = {
       },
       anywhere: {
         label: "En cualquier lugar",
-        needs: "Necesita una VPN, una aplicación que conecta el servidor y tus dispositivos de forma privada",
+        needs: "Necesita una VPN mesh, una aplicación que conecta el servidor y tus dispositivos de forma privada",
         when: "Tus dispositivos se sincronizan donde tengan Internet y la VPN activada",
         phones: "Los teléfonos solo permiten una VPN a la vez, así que esta reemplaza a cualquier otra mientras esté activada",
       },
     },
     vpn: {
-      question: "¿Qué VPN quieres usar?",
+      question: "¿Qué VPN mesh quieres usar?",
+      help: "Una VPN mesh conecta tus dispositivos entre sí, a diferencia de las VPN para navegar, como Proton VPN",
       tailscale: {
         label: "Tailscale",
         price: "Gratis para uso personal, sin límite de dispositivos",
@@ -162,7 +163,7 @@ export const sync = {
       },
       other: {
         label: "Otra",
-        works: "Sirve si conecta tus dispositivos entre sí, como ZeroTier o Meshnet de NordVPN",
+        works: "Sirve cualquier VPN mesh, como ZeroTier o Meshnet de NordVPN",
         fails: "Las VPN que solo ocultan desde dónde navegas, como Proton VPN, no sirven para esto",
       },
     },

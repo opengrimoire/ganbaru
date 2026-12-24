@@ -105,9 +105,9 @@ export const sync = {
       docker: {
         label: "Docker",
         updates: "You update Ganbaru server by hand",
-        access: "Needs administrator access, unless you set up Docker to run without it",
+        access: "Needs administrator access",
         familiar: "Better if you already use Docker for everything else",
-        nas: "Many NAS offer Docker but not Podman",
+        nas: "Built into many NAS, unlike Podman",
       },
       binary: {
         label: "Binary",

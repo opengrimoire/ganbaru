@@ -63,6 +63,7 @@ Before releasing:
 11. Publish the draft GitHub Release.
 12. Verify the package-repository and AUR publication jobs.
 13. Verify the GitHub Pages apt and RPM metadata and the released AUR version.
+14. Verify that the `publish relay image` job passed. Then pull `ghcr.io/opengrimoire/ganbaru-server:latest` without a login. If the pull is refused, set the package to public in its settings on GitHub. This is necessary only once, and GitHub does not let you make it private again.
 
 Do not publish when required checks, signatures, expected artifacts, environment protection, or update metadata are missing.
 
@@ -82,7 +83,7 @@ Pull request titles become release entries, so keep them concise. Labels control
 
 ## After publication
 
-Publishing starts the package repository and AUR jobs. The signed draft artifacts exist before publication, but the apt, RPM, and AUR channels must not update from an unpublished draft.
+Publishing starts the package repository, AUR, and server image jobs. The signed draft artifacts exist before publication, but the apt, RPM, and AUR channels must not update from an unpublished draft.
 
 On the first day of each month, the `package repo refresh` workflow asks for `release` environment approval. Approve it, so the apt `Release` signature stays within its `Valid-Until` window. After 90 days without a release or an approved refresh, apt reports the repository as expired.
 

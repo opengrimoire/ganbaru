@@ -97,17 +97,18 @@ export const sync = {
       recommended: "(recommended)",
       podman: {
         label: "Podman",
-        updates: "Updates itself every day and runs without administrator access",
+        updates: "Ganbaru server updates itself every day",
+        access: "Runs without administrator access",
         needs: "The machine needs Podman 5 or later",
       },
       docker: {
         label: "Docker",
-        updates: "You update it by hand",
+        updates: "You update Ganbaru server by hand",
         needs: "Best when the machine already has Docker, like many NAS do",
       },
       binary: {
         label: "Binary",
-        updates: "You update it by hand",
+        updates: "You update Ganbaru server by hand",
         needs: "Works on Linux with systemd, without Podman or Docker",
       },
     },

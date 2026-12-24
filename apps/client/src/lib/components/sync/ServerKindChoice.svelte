@@ -21,7 +21,11 @@
       id,
       label: t(`sync.serverSetup.kind.${id}.label`),
       remark: !installed && id === DEFAULT_SERVER_INSTALL_KIND ? t("sync.serverSetup.kind.recommended") : undefined,
-      points: [t(`sync.serverSetup.kind.${id}.updates`), t(`sync.serverSetup.kind.${id}.needs`)],
+      points: [
+        t(`sync.serverSetup.kind.${id}.updates`),
+        ...(id === "podman" ? [t("sync.serverSetup.kind.podman.access")] : []),
+        t(`sync.serverSetup.kind.${id}.needs`),
+      ],
     })),
   );
 </script>

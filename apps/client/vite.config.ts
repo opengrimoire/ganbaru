@@ -170,6 +170,10 @@ function reviewCatalogChunkName(moduleId: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Compiles the entry and the main screens before Tauri opens the window. The screens load through dynamic imports, which
+ * Vite does not follow on its own, and a window that has to wait for them passes the native reveal timeout.
+ */
 async function warmTauriDevEntry(server: ViteDevServer): Promise<void> {
   const clientEnvironment = server.environments.client;
   const entry = await clientEnvironment.transformRequest("/src/main.ts");
@@ -180,17 +184,36 @@ async function warmTauriDevEntry(server: ViteDevServer): Promise<void> {
         "/src/MobileApp.svelte",
         "/src/lib/components/calendar/CalendarView.svelte",
       ]
-    : [];
+    : [
+        "/src/main-desktop.ts",
+        "/src/App.svelte",
+        "/src/lib/windows/desktop-workspace-readiness.ts",
+      ];
   await Promise.all(warmupUrls.map((url) => clientEnvironment.warmupRequest(url)));
   await server.waitForRequestsIdle();
 }
 
+/**
+ * Serves the page the Tauri window opens first, which answers once the main screens are compiled. The work starts with
+ * the server, while Cargo still builds: Tauri waits only for the port, so work that starts with the page would run
+ * against the native reveal timeout.
+ */
 function tauriDevReady(): Plugin {
   let readyPromise: Promise<void> | null = null;
   return {
     name: "ganbaru:tauri-dev-ready",
     apply: "serve",
     configureServer(server) {
+      const prepare = (): Promise<void> => {
+        readyPromise ??= warmTauriDevEntry(server).catch((error: unknown) => {
+          readyPromise = null;
+          throw error;
+        });
+        return readyPromise;
+      };
+      // A failure here is left to the page, which tries again and shows the error.
+      server.httpServer?.once("listening", () => void prepare().catch(() => undefined));
+
       server.middlewares.use((req, res, next) => {
         const requestUrl = req.url ? new URL(req.url, "http://localhost") : null;
         if (requestUrl?.pathname !== TAURI_DEV_READY_PATH) {
@@ -198,18 +221,14 @@ function tauriDevReady(): Plugin {
           return;
         }
 
-        readyPromise ??= warmTauriDevEntry(server);
-        readyPromise
+        prepare()
           .then(() => {
             res.statusCode = 302;
             res.setHeader("Location", "/");
             res.setHeader("Cache-Control", "no-store");
             res.end();
           })
-          .catch((error: unknown) => {
-            readyPromise = null;
-            next(error instanceof Error ? error : new Error(String(error)));
-          });
+          .catch((error: unknown) => next(error instanceof Error ? error : new Error(String(error))));
       });
     },
   };

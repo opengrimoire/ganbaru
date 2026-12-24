@@ -231,6 +231,214 @@ fn untrusted_user_runs_keep_only_the_users_own_configured_hooks() {
     );
 }
 
+fn untrusted_connection(
+    entries: &[GitConfigEntry],
+    inherited: &GitInheritedEnvironment,
+) -> GitHardening {
+    hardening_for(USER_UNTRUSTED, entries, inherited, hooks())
+}
+
+/// Every setting that chooses how Git connects, with one repository value.
+const CONNECTION_KEYS: &[&str] = &[
+    "credential.helper",
+    "credential.https://example.invalid.helper",
+    "core.sshCommand",
+    "core.askPass",
+    "core.gitProxy",
+    "http.proxy",
+    "http.https://example.invalid.proxy",
+    "remote.origin.proxy",
+    "http.sslVerify",
+    "http.https://example.invalid.sslVerify",
+    "http.curloptResolve",
+    "http.sslCAInfo",
+    "http.sslCAPath",
+    "http.pinnedPubkey",
+    "http.cookieFile",
+    "http.https://example.invalid.cookieFile",
+    "http.saveCookies",
+    "http.https://example.invalid.saveCookies",
+];
+
+#[test]
+fn connection_settings_share_one_classification_and_count_in_the_digest() {
+    let repository = TestRepository::new();
+    let digest = |entries: &[GitConfigEntry]| {
+        super::digest::git_configuration(&repository.root, entries, &[], TEST_DEADLINE, None)
+            .expect("digest should compute")
+    };
+    for key in CONNECTION_KEYS {
+        let entries = [entry(GitConfigScope::Local, key, Some("true"))];
+        assert!(
+            super::classify_key(key).is_some_and(super::CommandKey::chooses_connection),
+            "{key}"
+        );
+        assert!(
+            super::digest::requested_configuration_of(&entries).repository_connection,
+            "{key}"
+        );
+        let outcome = digest(&entries);
+        assert!(!outcome.is_empty, "{key}");
+        assert_ne!(outcome.digest, digest(&[]).digest, "{key}");
+        let trusted = hardening_for(
+            USER_TRUSTED,
+            &entries,
+            &GitInheritedEnvironment::default(),
+            hooks(),
+        );
+        assert_eq!(config_value(&trusted, key), None, "{key}");
+    }
+}
+
+#[test]
+fn repository_connection_settings_fall_back_to_neutral_values() {
+    const URL: &str = "https://example.invalid/Org";
+    for prefix in ["http".to_string(), format!("http.{URL}")] {
+        let key = |name: &str| format!("{prefix}.{name}");
+        let entries = [
+            entry(GitConfigScope::Local, &key("cookieFile"), Some("../jar")),
+            entry(GitConfigScope::Local, &key("saveCookies"), Some("true")),
+            entry(GitConfigScope::Local, &key("sslVerify"), Some("false")),
+            entry(GitConfigScope::Local, &key("proxy"), Some("http://p:1")),
+            entry(
+                GitConfigScope::Local,
+                &key("curloptResolve"),
+                Some("example.invalid:443:127.0.0.1"),
+            ),
+            entry(GitConfigScope::Local, &key("sslCAInfo"), Some("ca.pem")),
+            entry(
+                GitConfigScope::Local,
+                &key("pinnedPubkey"),
+                Some("sha256//x"),
+            ),
+        ];
+        let hardening = untrusted_connection(&entries, &GitInheritedEnvironment::default());
+        assert_eq!(config_values(&hardening, &key("cookieFile")), [""]);
+        assert_eq!(config_values(&hardening, &key("saveCookies")), ["false"]);
+        assert_eq!(config_values(&hardening, &key("sslVerify")), ["true"]);
+        assert_eq!(config_values(&hardening, &key("proxy")), [""]);
+        assert_eq!(config_values(&hardening, &key("curloptResolve")), [""]);
+        assert!(config_values(&hardening, &key("sslCAInfo")).is_empty());
+        assert!(config_values(&hardening, &key("pinnedPubkey")).is_empty());
+    }
+}
+
+#[test]
+fn repository_connection_settings_fall_back_to_the_users_value_for_the_same_url() {
+    let user = |key: &str, value: &str| entry(GitConfigScope::Global, key, Some(value));
+    let local = |key: &str| entry(GitConfigScope::Local, key, Some("other"));
+    let entries = [
+        user("http.cookieFile", "/home/u/jar"),
+        user(
+            "http.https://Example.invalid/.cookieFile",
+            "/home/u/example",
+        ),
+        user("http.saveCookies", "true"),
+        user("http.sslVerify", "false"),
+        user("http.sslCAInfo", "/etc/ca.pem"),
+        user("http.curloptResolve", "a.invalid:443:192.0.2.1"),
+        user(
+            "http.https://example.invalid.curloptResolve",
+            "example.invalid:443:192.0.2.2",
+        ),
+        local("http.cookieFile"),
+        local("http.https://example.invalid/org.cookieFile"),
+        local("http.https://example.invalid.org.cookieFile"),
+        local("http.https://example.invalid.saveCookies"),
+        local("http.https://example.invalid.sslVerify"),
+        local("http.https://example.invalid.sslCAInfo"),
+        local("http.curloptResolve"),
+        local("http.https://example.invalid/org.curloptResolve"),
+    ];
+    let hardening = untrusted_connection(&entries, &GitInheritedEnvironment::default());
+    for (key, values) in [
+        ("http.cookieFile", vec!["/home/u/jar"]),
+        (
+            "http.https://example.invalid/org.cookieFile",
+            vec!["/home/u/example"],
+        ),
+        (
+            "http.https://example.invalid.org.cookieFile",
+            vec!["/home/u/jar"],
+        ),
+        ("http.https://example.invalid.saveCookies", vec!["true"]),
+        ("http.https://example.invalid.sslVerify", vec!["false"]),
+        (
+            "http.https://example.invalid.sslCAInfo",
+            vec!["/etc/ca.pem"],
+        ),
+        ("http.curloptResolve", vec!["", "a.invalid:443:192.0.2.1"]),
+        (
+            "http.https://example.invalid/org.curloptResolve",
+            vec![
+                "",
+                "a.invalid:443:192.0.2.1",
+                "example.invalid:443:192.0.2.2",
+            ],
+        ),
+    ] {
+        assert_eq!(config_values(&hardening, key), values, "{key}");
+    }
+}
+
+#[test]
+fn repository_proxies_fall_back_to_the_users_proxy_and_then_the_environment() {
+    let inherited = GitInheritedEnvironment {
+        http_proxy: Some("http://plain:1".into()),
+        https_proxy: Some("http://secure:1".into()),
+        all_proxy: Some("http://all:1".into()),
+        ..GitInheritedEnvironment::default()
+    };
+    let local = |key: &str, value: &str| entry(GitConfigScope::Local, key, Some(value));
+    let mut entries = vec![
+        local("remote.origin.url", "https://example.invalid/repo.git"),
+        local("remote.old.url", "http://old.invalid/repo.git"),
+        local("http.proxy", "http://other:1"),
+        local("http.http://old.invalid.proxy", "http://other:1"),
+        local("remote.origin.proxy", "http://other:1"),
+        local("remote.old.proxy", "http://other:1"),
+    ];
+    let hardening = untrusted_connection(&entries, &inherited);
+    for (key, value) in [
+        ("http.proxy", "http://secure:1"),
+        ("http.http://old.invalid.proxy", "http://plain:1"),
+        ("remote.origin.proxy", "http://secure:1"),
+        ("remote.old.proxy", "http://plain:1"),
+    ] {
+        assert_eq!(config_value(&hardening, key), Some(value), "{key}");
+    }
+
+    let plain_only = untrusted_connection(&entries[1..3], &inherited);
+    assert_eq!(
+        config_value(&plain_only, "http.proxy"),
+        Some("http://plain:1")
+    );
+    let shared = untrusted_connection(
+        &entries,
+        &GitInheritedEnvironment {
+            all_proxy: Some("http://all:1".into()),
+            ..GitInheritedEnvironment::default()
+        },
+    );
+    assert_eq!(config_value(&shared, "http.proxy"), Some("http://all:1"));
+
+    let user = |key: &str, value: &str| entry(GitConfigScope::Global, key, Some(value));
+    entries.extend([
+        user("http.proxy", "http://mine:1"),
+        user("http.http://old.invalid.proxy", "http://mine:2"),
+        user("remote.origin.proxy", ""),
+    ]);
+    let hardening = untrusted_connection(&entries, &inherited);
+    for (key, value) in [
+        ("http.proxy", "http://mine:1"),
+        ("http.http://old.invalid.proxy", "http://mine:2"),
+        ("remote.old.proxy", "http://mine:2"),
+        ("remote.origin.proxy", ""),
+    ] {
+        assert_eq!(config_value(&hardening, key), Some(value), "{key}");
+    }
+}
+
 #[test]
 fn listings_reject_only_command_keys_that_are_not_utf8() {
     assert_eq!(

@@ -25,9 +25,9 @@
 
 use super::submodules::{Submodule, populated_submodules};
 use super::{
-    GIT_CONFIG_READ_DEADLINE, GitConfigEntry, GitConfigScope, GitFolderTrust, GitPolicy,
-    GitRunError, GitStdout, StdoutSink, base_command, classify_key, empty_hooks_directory, execute,
-    hardening_for, read_effective_config,
+    CommandKey, GIT_CONFIG_READ_DEADLINE, GitConfigEntry, GitConfigScope, GitFolderTrust,
+    GitPolicy, GitRunError, GitStdout, StdoutSink, base_command, classify_key,
+    empty_hooks_directory, execute, hardening_for, read_effective_config,
 };
 use ganbaru_chat_contracts::models::ProviderConfigurationPath;
 use sha2::{Digest, Sha256};
@@ -128,8 +128,8 @@ pub struct RequestedConfiguration {
     pub digest: FolderConfigDigest,
     /// True when repository configuration (including files it includes)
     /// chooses how Git connects or authenticates: a credential helper, an SSH
-    /// or proxy command, a proxy, or TLS trust. Such a folder is refused,
-    /// because an agent could have written it.
+    /// or proxy command, a proxy, a cookie file, or TLS trust. Such a folder is
+    /// refused, because an agent could have written it.
     pub repository_connection: bool,
 }
 
@@ -169,38 +169,11 @@ pub(super) fn requested_configuration_of(entries: &[GitConfigEntry]) -> Requeste
     }
     RequestedConfiguration {
         digest: hasher.finish(),
-        repository_connection: entries
-            .iter()
-            .any(|entry| entry.scope.is_repository() && is_connection_key(&entry.key)),
+        repository_connection: entries.iter().any(|entry| {
+            entry.scope.is_repository()
+                && classify_key(&entry.key).is_some_and(CommandKey::chooses_connection)
+        }),
     }
-}
-
-/// Keys that choose how Git connects to a remote or authenticates to it.
-fn is_connection_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    let Some((section, rest)) = lower.split_once('.') else {
-        return false;
-    };
-    let (subsection, name) = match rest.rsplit_once('.') {
-        Some((subsection, name)) => (Some(subsection), name),
-        None => (None, rest),
-    };
-    matches!(
-        (section, subsection, name),
-        ("credential", _, "helper")
-            | ("core", None, "sshcommand" | "gitproxy" | "askpass")
-            | ("remote", Some(_), "proxy")
-            | (
-                "http",
-                _,
-                "proxy"
-                    | "sslverify"
-                    | "sslcainfo"
-                    | "sslcapath"
-                    | "pinnedpubkey"
-                    | "curloptresolve"
-            )
-    )
 }
 
 pub(super) struct DigestOutcome {

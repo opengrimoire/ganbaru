@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod connection;
 mod digest;
 mod submodules;
 
@@ -307,24 +308,33 @@ pub struct GitInheritedEnvironment {
     pub git_askpass: Option<OsString>,
     pub ssh_askpass: Option<OsString>,
     pub git_proxy_command: Option<OsString>,
+    pub http_proxy: Option<OsString>,
+    pub https_proxy: Option<OsString>,
+    pub all_proxy: Option<OsString>,
 }
 
 impl GitInheritedEnvironment {
     /// Reads the variables of this process that `policy` keeps.
     pub fn current(policy: GitPolicy) -> Self {
         let read = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+        // Like curl, the lowercase name comes first, and plain HTTP has only
+        // that one.
+        let kept = Self {
+            ssh_askpass: read("SSH_ASKPASS"),
+            http_proxy: read("http_proxy"),
+            https_proxy: read("https_proxy").or_else(|| read("HTTPS_PROXY")),
+            all_proxy: read("all_proxy").or_else(|| read("ALL_PROXY")),
+            ..Self::default()
+        };
         if policy.is_internal() {
-            return Self {
-                ssh_askpass: read("SSH_ASKPASS"),
-                ..Self::default()
-            };
+            return kept;
         }
         Self {
             git_ssh_command: read("GIT_SSH_COMMAND"),
             git_ssh: read("GIT_SSH"),
             git_askpass: read("GIT_ASKPASS"),
-            ssh_askpass: read("SSH_ASKPASS"),
             git_proxy_command: std::env::var_os("GIT_PROXY_COMMAND"),
+            ..kept
         }
     }
 }
@@ -454,6 +464,33 @@ enum CommandKey {
     /// A program Git maintenance starts. No value clears the key, so automatic
     /// maintenance is turned off instead.
     MaintenanceProgram,
+    /// A proxy for HTTP connections.
+    HttpProxy,
+    /// The list of addresses that replace name resolution.
+    HttpResolve,
+    /// A boolean HTTP setting with its neutral value.
+    HttpFlag(&'static str),
+    /// Another HTTP setting. Without a neutral value, the repository value stays
+    /// when the user sets none.
+    HttpText(Option<&'static str>),
+}
+
+impl CommandKey {
+    /// Whether the key chooses how Git connects to a remote or authenticates
+    /// to it.
+    fn chooses_connection(self) -> bool {
+        matches!(
+            self,
+            Self::CredentialHelper
+                | Self::SshCommand
+                | Self::AskPass
+                | Self::GitProxy
+                | Self::HttpProxy
+                | Self::HttpResolve
+                | Self::HttpFlag(_)
+                | Self::HttpText(_)
+        )
+    }
 }
 
 fn classify_key(key: &str) -> Option<CommandKey> {
@@ -479,6 +516,12 @@ fn classify_key(key: &str) -> Option<CommandKey> {
         ("merge", Some(_), "driver") => CommandKey::Single(""),
         ("filter", Some(_), "clean" | "smudge" | "process") => CommandKey::Filter,
         ("credential", _, "helper") => CommandKey::CredentialHelper,
+        ("remote", Some(_), "proxy") | ("http", _, "proxy") => CommandKey::HttpProxy,
+        ("http", _, "curloptresolve") => CommandKey::HttpResolve,
+        ("http", _, "sslverify") => CommandKey::HttpFlag("true"),
+        ("http", _, "savecookies") => CommandKey::HttpFlag("false"),
+        ("http", _, "cookiefile") => CommandKey::HttpText(Some("")),
+        ("http", _, "sslcainfo" | "sslcapath" | "pinnedpubkey") => CommandKey::HttpText(None),
         ("gpg", None, "program") | ("gpg", Some("openpgp"), "program") => CommandKey::Single("gpg"),
         ("gpg", Some("x509"), "program") => CommandKey::Single("gpgsm"),
         ("gpg", Some("ssh"), "program") => CommandKey::Single("ssh-keygen"),
@@ -657,6 +700,7 @@ pub fn hardening_for(
         }
     }
 
+    let connection = connection::UserConnection { entries, inherited };
     let mut relaxed_filters = BTreeSet::new();
     let mut emitted = BTreeSet::new();
     for (canonical, kind, key) in &repository_keys {
@@ -728,6 +772,33 @@ pub fn hardening_for(
                     hardening
                         .environment
                         .push(("GIT_PROXY_COMMAND".to_string(), OsString::new()));
+                }
+            }
+            CommandKey::HttpProxy => {
+                let value = user_value
+                    .flatten()
+                    .map_or_else(|| connection.proxy(key), str::to_string);
+                hardening.config.push((key.clone(), value));
+            }
+            CommandKey::HttpResolve => {
+                // An empty value clears the entries read before it.
+                hardening.config.push((key.clone(), String::new()));
+                hardening.config.extend(
+                    connection
+                        .values(key)
+                        .into_iter()
+                        .map(|value| (key.clone(), value.to_string())),
+                );
+            }
+            CommandKey::HttpFlag(neutral) => {
+                let value = connection
+                    .value(key)
+                    .map_or(*neutral, |value| value.unwrap_or("true"));
+                hardening.config.push((key.clone(), value.to_string()));
+            }
+            CommandKey::HttpText(neutral) => {
+                if let Some(value) = connection.value(key).flatten().or(*neutral) {
+                    hardening.config.push((key.clone(), value.to_string()));
                 }
             }
             CommandKey::CredentialHelper => {}

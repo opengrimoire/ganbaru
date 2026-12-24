@@ -117,7 +117,9 @@ Organizational Codex runs follow these rules:
 **OpenCode.** No restriction is verified for direct runs, so OpenCode has no restricted launch. Restricted server starts still disable project configuration as defense in depth, but the gate below does not rely on it. Organizational runs follow these rules:
 
 - They need an owned local server with OpenCode 1.19.5 or newer, which then ignores project permission rules, MCP servers, plugins, and tools. Formatters and language servers are off. The user's own global plugins still load.
-- Session permission rules deny everything first. Reads stay allowed. An edit grant allows edits in the folder, asks under a hidden path, and denies `.git`. Internal host tools ask unless pre-approved. Other tools outside the scope stay denied, without asking and without session grants.
+- Session permission rules deny everything first and send every file request to Ganbaru, which answers after it resolves the path. Reads and searches in the folder are allowed. An edit grant allows edits in the folder. It asks for an edit under a hidden path or through a link that stays inside, and rejects one in `.git`. A path outside the folder is rejected.
+- The path is checked when Ganbaru answers, and OpenCode opens it a moment later, as with Claude. OpenCode can also load instruction files near a file that it reads.
+- Internal host tools ask unless pre-approved. Other tools outside the scope stay denied, without asking and without session grants.
 - Web searches and fetches follow the Claude rules above.
 - Only execute, publish, and scratch targets load the shell. Commands run as [Confined shell commands](#confined-shell-commands) describes, and without the sandbox they require Ask for approval.
 - Provider commands are sent as plain text, because their templates can run commands.
@@ -311,7 +313,7 @@ A confined command runs without asking only in a self-approving mode: Approve fo
 
 Work on their own needs no device trust record for full access. The access level of the channel is the person's decision, and the level is offered only where commands are confined. Without confinement, it narrows to Ask before commands. The device, not the safety mode, decides the sandbox, so an Ask for approval session is confined too.
 
-Known limits: output that a provider saves outside the folder stays unreadable to later commands, and commands lose the provider's shell aliases and environment.
+Known limits: output that a provider saves outside the folder stays unreadable to later commands, and commands lose the provider's shell aliases and environment. OpenCode asks only for commands that its parser recognizes, so some shell text runs without a request. The sandbox still confines that text in organizational runs, but not in direct runs.
 
 Real Claude 2.1.325 and OpenCode turns confirmed that commands read the folder, cannot read the home directory or write outside the folder, and have no network or policy variable. The app path end to end is not yet confirmed.
 

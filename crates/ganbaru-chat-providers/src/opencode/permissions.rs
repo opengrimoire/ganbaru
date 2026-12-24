@@ -1,22 +1,25 @@
 //! Canonical safety-mode mappings for OpenCode permission rules.
 
+use crate::event_values::text;
 use crate::models::{
     ApprovalDecisionKind, ChatError, ChatErrorCode, ChatResult, InteractionMode,
     ProviderFolderCapability, ProviderOrganizationalScope, SafetyMode, TurnModeSnapshot,
 };
+use crate::workspace_paths::{
+    normalize_as_text, ordinary_path_under, pattern_stays_inside, resolve_inside, slash_path,
+    written_below_root,
+};
 use ganbaru_chat_contracts::web_fetch::fetchable_url;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::VecDeque;
+use std::path::{Component, Path, PathBuf};
 
 /// Edit targets that keep asking while workspace edits are approved
 /// automatically. OpenCode applies the last matching rule, `*` spans path
 /// separators, and matching folds case on Windows. Edits to repository
 /// metadata can make later Git runs execute programs, so they stay reviewed.
 pub const REPOSITORY_METADATA_EDIT_PATTERNS: &[&str] = &[".git", ".git/*", "*/.git", "*/.git/*"];
-/// Edit paths that name a hidden file or folder at any depth. Organizational edits there ask,
-/// because hidden paths hold provider and tool configuration that can change what later runs
-/// execute.
-const HIDDEN_EDIT_PATTERNS: &[&str] = &[".*", "*/.*"];
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,11 +38,13 @@ pub enum OpenCodePermissionAction {
     Deny,
 }
 
-/// Native permissions an organizational run uses without asking: workspace reads and searches,
-/// its own task list, and questions to the person. Reads outside the working directory ask
-/// `external_directory` first, which organizational rules deny.
-const ORGANIZATIONAL_READ_PERMISSIONS: &[&str] =
-    &["read", "glob", "grep", "list", "todowrite", "question"];
+/// Native permissions that read and search files. OpenCode asks for each call, and
+/// [`OpenCodeOrganizationalPolicy`] answers without the person after it resolves the path.
+const ORGANIZATIONAL_READ_PERMISSIONS: &[&str] = &["read", "glob", "grep", "list"];
+
+/// Native permissions an organizational run uses without a request: its own task list and
+/// questions to the person.
+const ORGANIZATIONAL_FREE_PERMISSIONS: &[&str] = &["todowrite", "question"];
 
 /// Native permissions no organizational run uses: paths outside the working directory, code
 /// search, subagents, skills, language servers, and agent switches. Listed last so a later rule
@@ -58,13 +63,13 @@ const ORGANIZATIONAL_DENIED_PERMISSIONS: &[&str] = &[
 /// The session rules of an organizational run, which OpenCode evaluates after the agent and
 /// configuration rules so the last match here decides.
 ///
-/// Every permission starts denied. Reads stay inside the working directory. In Build in a
-/// scope that edits, edits inside it run without asking, edits of hidden files and folders
-/// (provider configuration and the like) ask, repository metadata edits are denied, and the
-/// shell acts as [`organizational_shell_action`] decides in a scope that runs commands. Web
-/// searches run without asking, and every web fetch asks, because OpenCode fetches from this
-/// device and can reach its local network. Internal host tools ask unless the launch pre-approves them; OpenCode names an MCP tool
-/// `<server>_<tool>`.
+/// Every permission starts denied. Reads and searches ask, and so do edits in Build in a scope
+/// that edits, because OpenCode compares paths as text while [`OpenCodeOrganizationalPolicy`]
+/// resolves them before it answers. Repository metadata edits are denied, and the shell acts as
+/// [`organizational_shell_action`] decides in a scope that runs commands. Web searches run
+/// without asking, and every web fetch asks, because OpenCode fetches from this device and can
+/// reach its local network. Internal host tools ask unless the launch pre-approves them; OpenCode
+/// names an MCP tool `<server>_<tool>`.
 pub fn organizational_rules(
     scope: ProviderOrganizationalScope,
     modes: TurnModeSnapshot,
@@ -84,19 +89,15 @@ pub fn organizational_rules(
     rules.extend(
         ORGANIZATIONAL_READ_PERMISSIONS
             .iter()
+            .map(|permission| rule(permission, OpenCodePermissionAction::Ask)),
+    );
+    rules.extend(
+        ORGANIZATIONAL_FREE_PERMISSIONS
+            .iter()
             .map(|permission| rule(permission, OpenCodePermissionAction::Allow)),
     );
     if organizational_edits(scope, modes) {
-        rules.push(rule("edit", OpenCodePermissionAction::Allow));
-        rules.extend(
-            HIDDEN_EDIT_PATTERNS
-                .iter()
-                .map(|pattern| OpenCodePermissionRule {
-                    permission: "edit".to_string(),
-                    pattern: (*pattern).to_string(),
-                    action: OpenCodePermissionAction::Ask,
-                }),
-        );
+        rules.push(rule("edit", OpenCodePermissionAction::Ask));
         rules.extend(REPOSITORY_METADATA_EDIT_PATTERNS.iter().map(|pattern| {
             OpenCodePermissionRule {
                 permission: "edit".to_string(),
@@ -199,64 +200,212 @@ pub fn organizational_permission_error() -> ChatError {
     )
 }
 
-/// Host-side routing of an organizational session's permission requests, as defense in depth
-/// behind the session rules: a request the scope cannot need is rejected before it reaches the
-/// person, and nothing grants a session-wide rule.
+/// A permission request of an organizational session with the fields that name its target.
+#[derive(Clone, Copy, Debug)]
+pub struct OpenCodePermissionRequest<'a> {
+    pub permission: &'a str,
+    pub patterns: &'a [String],
+    pub metadata: Option<&'a Map<String, Value>>,
+    /// The path in the input of the `read` call that asks, because the request itself names the
+    /// path only in a shortened form.
+    pub read_path: Option<&'a str>,
+}
+
+/// How the host answers a permission request of an organizational session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenCodePermissionRoute {
+    Reject,
+    /// Allow this one call without asking the person.
+    Allow,
+    Ask,
+}
+
+/// Host-side routing of an organizational session's permission requests.
+///
+/// The session rules make OpenCode ask for every file tool. The policy resolves the path of each
+/// call and decides whether it stays inside the working directory. A request the scope cannot need
+/// is rejected before it reaches the person, and nothing grants a session-wide rule.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OpenCodeOrganizationalPolicy {
     scope: ProviderOrganizationalScope,
     internal_prefix: String,
+    root: PathBuf,
 }
 
 impl OpenCodeOrganizationalPolicy {
-    pub fn new(scope: ProviderOrganizationalScope, internal_server: &str) -> Self {
+    /// Builds the policy of a session that works in `root`, which must be canonical.
+    pub fn new(scope: ProviderOrganizationalScope, internal_server: &str, root: PathBuf) -> Self {
         Self {
             scope,
             internal_prefix: format!("{}_", opencode_tool_key_part(internal_server)),
+            root,
         }
     }
 
-    /// Whether a permission request may reach the person: an internal host tool, a shell
-    /// command in a scope that runs commands, a web fetch of http or https URLs, or an edit of
-    /// relative workspace paths outside repository metadata in a scope and turn that edit.
-    pub fn admits(&self, permission: &str, patterns: &[String], modes: TurnModeSnapshot) -> bool {
+    /// The route of a request in a turn with `modes`.
+    ///
+    /// An internal host tool, a shell command in a scope that runs commands, and a web fetch of
+    /// http or https URLs ask the person. A read or search inside the working directory is
+    /// allowed. An edit follows [`Self::edit_route`]. Everything else is rejected, as is a file
+    /// tool without a path that can be checked.
+    pub fn route(
+        &self,
+        request: OpenCodePermissionRequest<'_>,
+        modes: TurnModeSnapshot,
+    ) -> OpenCodePermissionRoute {
+        let OpenCodePermissionRequest {
+            permission,
+            patterns,
+            metadata,
+            read_path,
+        } = request;
         if permission.len() > self.internal_prefix.len()
             && permission.starts_with(&self.internal_prefix)
         {
-            return true;
+            return OpenCodePermissionRoute::Ask;
         }
-        match permission {
-            "bash" => organizational_runs_commands(self.scope),
-            "webfetch" => !patterns.is_empty() && patterns.iter().all(|url| fetchable_url(url)),
-            "edit" => {
-                organizational_edits(self.scope, modes)
-                    && !patterns.is_empty()
-                    && patterns
-                        .iter()
-                        .all(|pattern| workspace_edit_pattern(pattern))
+        let path = metadata
+            .and_then(|metadata| metadata.get("path"))
+            .filter(|path| !path.is_null());
+        // An absent search path means the working directory.
+        let search_inside = || {
+            path.is_none_or(|path| {
+                path.as_str()
+                    .is_some_and(|path| self.resolve(path).is_some())
+            })
+        };
+        let inside = match permission {
+            "bash" if organizational_runs_commands(self.scope) => {
+                return OpenCodePermissionRoute::Ask;
             }
+            "webfetch" if !patterns.is_empty() && patterns.iter().all(|url| fetchable_url(url)) => {
+                return OpenCodePermissionRoute::Ask;
+            }
+            "edit" if organizational_edits(self.scope, modes) => {
+                return self.edit_route(patterns, metadata);
+            }
+            "read" => read_path.is_some_and(|path| self.resolve(path).is_some()),
+            "glob" => {
+                search_inside()
+                    && metadata
+                        .and_then(|metadata| text(metadata, "pattern"))
+                        .or_else(|| patterns.first().map(String::as_str))
+                        .is_some_and(|pattern| {
+                            let base = path.and_then(Value::as_str).unwrap_or(".");
+                            self.glob_stays_inside(base, pattern)
+                        })
+            }
+            "grep" => search_inside(),
+            "list" => path.is_some() && search_inside(),
             _ => false,
+        };
+        if inside {
+            OpenCodePermissionRoute::Allow
+        } else {
+            OpenCodePermissionRoute::Reject
         }
+    }
+
+    /// The route of an edit in a scope and turn that edit.
+    ///
+    /// Every target must resolve inside the working directory and outside repository metadata. An
+    /// edit whose targets are all plain, visible paths is allowed. A target under a hidden name or
+    /// through a link that stays inside asks the person, because hidden paths hold provider and
+    /// tool configuration that can change what later runs execute.
+    fn edit_route(
+        &self,
+        patterns: &[String],
+        metadata: Option<&Map<String, Value>>,
+    ) -> OpenCodePermissionRoute {
+        let Some(targets) = metadata.and_then(edit_targets) else {
+            return OpenCodePermissionRoute::Reject;
+        };
+        if patterns
+            .iter()
+            .any(|pattern| names_repository_metadata(pattern))
+        {
+            return OpenCodePermissionRoute::Reject;
+        }
+        let mut route = OpenCodePermissionRoute::Allow;
+        for target in targets {
+            let Some(resolved) = self.resolve(target) else {
+                return OpenCodePermissionRoute::Reject;
+            };
+            let written =
+                written_below_root(&self.root, &normalize_as_text(&self.root.join(target)));
+            let resolved = resolved.strip_prefix(&self.root).ok();
+            if [written.as_deref(), resolved]
+                .into_iter()
+                .flatten()
+                .any(|path| names_repository_metadata(&slash_path(path)))
+            {
+                return OpenCodePermissionRoute::Reject;
+            }
+            let ordinary = written
+                .as_deref()
+                .and_then(Path::to_str)
+                .is_some_and(|written| ordinary_path_under(&self.root, written));
+            if !ordinary {
+                route = OpenCodePermissionRoute::Ask;
+            }
+        }
+        route
+    }
+
+    /// The path a tool reaches through `raw`, or none when it can leave the working directory.
+    ///
+    /// OpenCode applies `..` as text and the operating system applies it after links, so both
+    /// readings must stay inside.
+    fn resolve(&self, raw: &str) -> Option<PathBuf> {
+        resolve_inside(&self.root, raw)?;
+        let normalized = normalize_as_text(&self.root.join(raw));
+        resolve_inside(&self.root, normalized.to_str()?)
+    }
+
+    /// Whether a file name pattern of a search in `base` stays inside the working directory. The
+    /// part before the first wildcard must resolve inside.
+    fn glob_stays_inside(&self, base: &str, pattern: &str) -> bool {
+        const WILDCARDS: [char; 4] = ['*', '?', '[', '{'];
+        let path = Path::new(pattern);
+        if path.is_relative() && !pattern_stays_inside(&self.root, pattern) {
+            return false;
+        }
+        let fixed = path
+            .components()
+            .take_while(|component| !component.as_os_str().to_string_lossy().contains(WILDCARDS))
+            .collect::<PathBuf>();
+        !path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+            && Path::new(base)
+                .join(fixed)
+                .to_str()
+                .is_some_and(|fixed| self.resolve(fixed).is_some())
     }
 }
 
-/// Whether an edit pattern names a path inside the working directory and outside repository
-/// metadata. OpenCode reports edit targets relative to the worktree.
-fn workspace_edit_pattern(pattern: &str) -> bool {
-    let path = std::path::Path::new(pattern);
-    !pattern.is_empty()
-        && !pattern.starts_with('~')
-        && !pattern.contains('\0')
-        && path.is_relative()
-        && path.components().all(|component| {
-            matches!(
-                component,
-                std::path::Component::Normal(_) | std::path::Component::CurDir
-            )
-        })
-        && !REPOSITORY_METADATA_EDIT_PATTERNS
-            .iter()
-            .any(|metadata| wildcard_matches(metadata, pattern))
+/// Every path an edit request writes or removes, or none when one of them is missing. A patch
+/// lists its files and their move targets, and the other edit tools name one path.
+fn edit_targets(metadata: &Map<String, Value>) -> Option<Vec<&str>> {
+    let Some(files) = metadata.get("files") else {
+        return text(metadata, "filepath").map(|path| vec![path]);
+    };
+    let mut targets = Vec::new();
+    for file in files.as_array()? {
+        let file = file.as_object()?;
+        targets.push(text(file, "filePath")?);
+        if let Some(moved) = file.get("movePath").filter(|path| !path.is_null()) {
+            targets.push(moved.as_str()?);
+        }
+    }
+    (!targets.is_empty()).then_some(targets)
+}
+
+/// Whether a path written with `/` names repository metadata at any depth.
+fn names_repository_metadata(path: &str) -> bool {
+    REPOSITORY_METADATA_EDIT_PATTERNS
+        .iter()
+        .any(|metadata| wildcard_matches(metadata, path))
 }
 
 pub fn permission_override(mode: SafetyMode) -> Option<Vec<OpenCodePermissionRule>> {

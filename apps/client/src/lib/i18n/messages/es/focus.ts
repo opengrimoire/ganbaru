@@ -6,10 +6,8 @@ import type {
 import type { MessageShape } from "../types";
 
 export const focusDialog = {
-  stopTitle: "¿Detener la sesión de enfoque?",
   stopMessage: "Todas las funciones de enfoque se detendrán",
   stopSession: "Detener sesión",
-  undoChanges: "Deshacer cambios",
   resumeTitle: "¿Reanudar sesión de enfoque?",
   awayMessage: (duration: string) => `Estuviste ausente durante ${duration}`,
   resume: "Reanudar",
@@ -22,7 +20,6 @@ export const focusDialog = {
 
 export const pomodoroOverlay = {
   focusPausedTitle: "Sesión de enfoque pausada",
-  focusPausedBody: "No se detectó actividad. Regresa para reanudar tu sesión.",
   focusFailedTitle: "La sesión de enfoque falló",
   breakCompleteTitle: "Listo para volver",
   eventFinishedTitle: "Evento terminado",
@@ -36,7 +33,6 @@ export const pomodoroOverlay = {
   endBreakNow: "terminar tu descanso ahora",
   press: "Pulsa",
   to: "para",
-  keyHint: (key: string, label: string) => `Pulsa ${key} para ${label}`,
   extendBreakHint: (shortcut: string) => `Pulsa ${shortcut} para extender el descanso`,
   endBreakHint: (shortcut: string) => `Pulsa ${shortcut} para terminar tu descanso ahora`,
 } as const satisfies MessageShape<typeof enPomodoroOverlay>;

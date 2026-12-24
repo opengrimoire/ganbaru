@@ -256,7 +256,6 @@ export const calendar = {
     },
     comingSoon: "Próximamente",
     readOnly: "Solo lectura",
-    readOnlyHyphen: "Solo lectura",
     actionEndEvent: "terminar evento",
     actionArchive: "archivar",
     actionDelete: "eliminar",

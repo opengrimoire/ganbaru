@@ -20,7 +20,6 @@ export const titleBar = {
     unpin: "Unpin",
     closeOtherTabs: "Close other tabs",
     closeTabsToRight: "Close tabs to the right",
-    recentlyClosed: "Recently closed",
     openInNewTab: "Open in new tab",
     tabs: "Tabs",
     showTabs: (count: number) => (count === 1 ? "Tabs, 1 open" : `Tabs, ${count} open`),

@@ -71,7 +71,6 @@ export const chatErrors = {
     notesAction: "The channel notes could not be updated.",
     settingsAction: "The Chat settings could not be updated.",
     scratchReclaim: "Private storage could not be reclaimed.",
-    accessAction: "The access settings could not be updated.",
     membersAction: "The channel members could not be updated.",
     scheduleAction: "The scheduled message could not be updated.",
     messageAction: "The message could not be updated.",

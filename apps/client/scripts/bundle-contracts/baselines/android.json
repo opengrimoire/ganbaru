@@ -55,8 +55,8 @@
       "maxSourceModules": 547
     }
   ],
-  "maxTotalSourceModules": 2000,
-  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the side drawers, the phone notification text, and the page copies for tab previews, and Calendar gained the bottom sheets of its pickers. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged. Calendar gained the project visibility that its first screen applies to events, and the build gained the Calendar options panel, the provider model lines, and the channel members and sharing surfaces, which load on demand. Calendar gained the calendar import of its options, Projects, Notes, and Music gained the pictures drawn in the first frame of a project, and Music gained selects that stay in place while the page scrolls. The build gained the Contacts page, the server setup steps, the software credits, the distraction categories with their website list, and the focus access guide, which load on demand. The server setup steps gained the questions about where the server runs and what it runs with.",
+  "maxTotalSourceModules": 2003,
+  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the side drawers, the phone notification text, and the page copies for tab previews, and Calendar gained the bottom sheets of its pickers. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged. Calendar gained the project visibility that its first screen applies to events, and the build gained the Calendar options panel, the provider model lines, and the channel members and sharing surfaces, which load on demand. Calendar gained the calendar import of its options, Projects, Notes, and Music gained the pictures drawn in the first frame of a project, and Music gained selects that stay in place while the page scrolls. The build gained the Contacts page, the server setup steps, the software credits, the distraction categories with their website list, and the focus access guide, which load on demand. The server setup steps gained the questions about where the server runs, what it runs with, where the devices sync, and which mesh VPN connects them, with a help mark.",
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",
@@ -215,8 +215,8 @@
     {
       "name": "entry",
       "roots": ["src/main.ts"],
-      "maxRawBytes": 757491,
-      "maxGzipBytes": 233701
+      "maxRawBytes": 743155,
+      "maxGzipBytes": 229274
     },
     {
       "name": "startup",
@@ -225,7 +225,7 @@
         "src/MobileApp.svelte",
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxRawBytes": 1650788,
+      "maxRawBytes": 1650070,
       "maxGzipBytes": 512134
     }
   ]

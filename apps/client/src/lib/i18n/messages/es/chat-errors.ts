@@ -71,7 +71,6 @@ export const chatErrors = {
     notesAction: "No se pudieron actualizar las notas del canal.",
     settingsAction: "No se pudo actualizar la configuración del chat.",
     scratchReclaim: "No se pudo recuperar el almacenamiento privado.",
-    accessAction: "No se pudo actualizar la configuración de acceso.",
     membersAction: "No se pudieron actualizar los miembros del canal.",
     scheduleAction: "No se pudo actualizar el mensaje programado.",
     messageAction: "No se pudo actualizar el mensaje.",

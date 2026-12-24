@@ -26,7 +26,7 @@ The tables fall into five groups. "Derived" means the engine rebuilds the table 
 | `sync_ops` | Every stored operation as its exact signed envelope, with its causal context and state (`waiting`, `applied`, or `held` with a reason). An operation that a removal excludes stays held. Each state change is a guarded move, so a stale writer changes no row and fails. |
 | `sync_stable` | On a client, the stable vector from the coordinator, which bounds compaction. |
 | `sync_fork_evidence` | Two signed operations of one writer at one sequence with different hashes. They drive the exclusion of both branches. |
-| `sync_late_changes` | Rows that a removed or narrowed writer changed past its cutoff, until an admin restores or discards them. |
+| `sync_late_changes` | Rows that a removed or narrowed writer changed past its cutoff, until an admin restores or discards them. Each entry belongs to one space. |
 | `sync_anchor_marks`, `sync_released_marks`, `sync_restated_groups` | Local. The anchor's confirmed sequences per writer, and the state that lets a later exclusion or late change restore the right versions. |
 
 ### Row merge state

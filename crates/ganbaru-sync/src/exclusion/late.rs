@@ -158,15 +158,17 @@ fn late_kind(engine: &Engine, change: &Change) -> Option<LateKind> {
     })
 }
 
-/// Folds the changes of the excluded operation `(writer, seq)` into the late changes of
-/// `removal`. A row keeps the strongest kind (created, then tombstone, then values), the union
-/// of the groups written, and the latest value per group; a decision on the row stays. Callers
-/// skip an operation classified as invalid, which leaves no late change on any replica. An
-/// operation of a newer manifest stays, since this version cannot judge it and nothing folds it
-/// again after an update.
+/// Folds the changes of the excluded operation `(writer, seq)` of `space` into the late changes
+/// of its `removal`. A row keeps the strongest kind (created, then tombstone, then values), the
+/// union of the groups written, and the latest value per group; a decision on the row stays.
+/// Callers skip an operation classified as invalid, which leaves no late change on any replica.
+/// An operation of a newer manifest stays, since this version cannot judge it and nothing folds
+/// it again after an update.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn fold(
     engine: &Engine,
     conn: &mut SqliteConnection,
+    space: SpaceId,
     removal: u64,
     writer: WriterId,
     seq: Seq,
@@ -182,8 +184,9 @@ pub(crate) async fn fold(
         };
         let existing: Option<(String, i64, Option<Vec<u8>>)> = sqlx::query_as(
             "SELECT change, mask, groups FROM sync_late_changes
-             WHERE removal_revision = ? AND table_id = ? AND row_key = ?",
+             WHERE space_id = ? AND removal_revision = ? AND table_id = ? AND row_key = ?",
         )
+        .bind(space.as_bytes().as_slice())
         .bind(seq_i64(removal)?)
         .bind(table_param(change.table))
         .bind(change.row.as_str())
@@ -217,11 +220,13 @@ pub(crate) async fn fold(
             }
         }
         sqlx::query(
-            "INSERT INTO sync_late_changes (removal_revision, table_id, row_key, change, mask, groups)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT (removal_revision, table_id, row_key) DO UPDATE SET
+            "INSERT INTO sync_late_changes
+                (space_id, removal_revision, table_id, row_key, change, mask, groups)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (space_id, removal_revision, table_id, row_key) DO UPDATE SET
                 change = excluded.change, mask = excluded.mask, groups = excluded.groups",
         )
+        .bind(space.as_bytes().as_slice())
         .bind(seq_i64(removal)?)
         .bind(table_param(change.table))
         .bind(change.row.as_str())
@@ -314,14 +319,15 @@ pub(crate) async fn stale_rows_listed(conn: &mut SqliteConnection) -> SyncResult
     )
 }
 
-/// Late change state of a row: per removal, its kind and decision.
+/// Late change state of the rows of one space: per removal, its kind and decision.
 type LateState = BTreeMap<(TableId, String), Vec<(i64, String, Option<String>)>>;
 
-async fn late_state(conn: &mut SqliteConnection) -> SyncResult<LateState> {
+async fn late_state(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<LateState> {
     let rows: Vec<(i64, i64, String, String, Option<String>)> = sqlx::query_as(
         "SELECT removal_revision, table_id, row_key, change, resolution FROM sync_late_changes
-         ORDER BY table_id, row_key, removal_revision",
+         WHERE space_id = ? ORDER BY table_id, row_key, removal_revision",
     )
+    .bind(space.as_bytes().as_slice())
     .fetch_all(&mut *conn)
     .await?;
     let mut state = LateState::new();
@@ -340,17 +346,18 @@ async fn late_state(conn: &mut SqliteConnection) -> SyncResult<LateState> {
 /// An excluded operation's writer, sequence, removal revision, envelope, and writer device.
 type ExcludedOp = (Vec<u8>, i64, i64, Vec<u8>, String);
 
-/// Derives every late change again from the excluded operations and the decisions of the
-/// selected chain, and marks dirty each row whose late state changed. Removals the chain no
-/// longer selects lose their late changes with their exclusions.
+/// Derives every late change of the batch's space again from the excluded operations and the
+/// decisions of the selected chain, and marks dirty each row whose late state changed. Removals
+/// the chain no longer selects lose their late changes with their exclusions.
 pub(crate) async fn rebuild_late(
     engine: &Engine,
     conn: &mut SqliteConnection,
     batch: &mut Batch,
     resolutions: &[(u64, ResolveLate)],
 ) -> SyncResult<()> {
-    let before = late_state(conn).await?;
-    sqlx::query("DELETE FROM sync_late_changes")
+    let before = late_state(conn, batch.space).await?;
+    sqlx::query("DELETE FROM sync_late_changes WHERE space_id = ?")
+        .bind(batch.space.as_bytes().as_slice())
         .execute(&mut *conn)
         .await?;
     let rows: Vec<ExcludedOp> = sqlx::query_as(
@@ -376,6 +383,7 @@ pub(crate) async fn rebuild_late(
         fold(
             engine,
             conn,
+            batch.space,
             stored_u64(removal, "removal revision")?,
             log::writer_id(&writer)?,
             stored_u64(seq, "sequence")?,
@@ -391,6 +399,7 @@ pub(crate) async fn rebuild_late(
         for row in &resolve.rows {
             decide(
                 conn,
+                batch.space,
                 *revision,
                 resolve.removal_revision,
                 row.table,
@@ -401,7 +410,7 @@ pub(crate) async fn rebuild_late(
         }
     }
     crate::fork::drop_restated(conn).await?;
-    let after = late_state(conn).await?;
+    let after = late_state(conn, batch.space).await?;
     for row in before.keys().chain(after.keys()) {
         if before.get(row) != after.get(row) {
             batch.dirty.insert(row.clone());
@@ -410,11 +419,12 @@ pub(crate) async fn rebuild_late(
     Ok(())
 }
 
-/// Records the decision of revision `revision` on a late change, keeping a row for a change
-/// whose operations are not stored yet. The first decision on a row stays, so deciding it again
-/// changes nothing.
+/// Records the decision of revision `revision` of `space` on a late change, keeping a row for a
+/// change whose operations are not stored yet. The first decision on a row stays, so deciding it
+/// again changes nothing.
 async fn decide(
     conn: &mut SqliteConnection,
+    space: SpaceId,
     revision: u64,
     removal: u64,
     table: TableId,
@@ -423,10 +433,12 @@ async fn decide(
 ) -> SyncResult<()> {
     let updated = sqlx::query(
         "UPDATE sync_late_changes SET resolution = ?, resolved_revision = ?
-         WHERE removal_revision = ? AND table_id = ? AND row_key = ? AND resolution IS NULL",
+         WHERE space_id = ? AND removal_revision = ? AND table_id = ? AND row_key = ?
+            AND resolution IS NULL",
     )
     .bind(resolution_text(resolution))
     .bind(seq_i64(revision)?)
+    .bind(space.as_bytes().as_slice())
     .bind(seq_i64(removal)?)
     .bind(table_param(table))
     .bind(key)
@@ -436,11 +448,12 @@ async fn decide(
     if updated == 0 {
         sqlx::query(
             "INSERT INTO sync_late_changes
-                (removal_revision, table_id, row_key, change, mask, groups, resolved_revision,
-                 resolution)
-             VALUES (?, ?, ?, 'values', 0, NULL, ?, ?)
-             ON CONFLICT (removal_revision, table_id, row_key) DO NOTHING",
+                (space_id, removal_revision, table_id, row_key, change, mask, groups,
+                 resolved_revision, resolution)
+             VALUES (?, ?, ?, ?, 'values', 0, NULL, ?, ?)
+             ON CONFLICT (space_id, removal_revision, table_id, row_key) DO NOTHING",
         )
+        .bind(space.as_bytes().as_slice())
         .bind(seq_i64(removal)?)
         .bind(table_param(table))
         .bind(key)
@@ -452,7 +465,8 @@ async fn decide(
     Ok(())
 }
 
-/// Whether any late change is recorded, so visibility can skip the per-row check otherwise.
+/// Whether any late change of any space is recorded, so visibility can skip the per-row check
+/// otherwise.
 pub(crate) async fn any_late(conn: &mut SqliteConnection) -> SyncResult<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_late_changes)")
@@ -461,9 +475,11 @@ pub(crate) async fn any_late(conn: &mut SqliteConnection) -> SyncResult<bool> {
     )
 }
 
-/// Whether a live row is hidden as a late change: a removed device created it past its cutoff,
-/// no operation that still counts created it, and no admin restored it, or excluding a removed
-/// device's operations left it without a value for a group. A late create of a row an honest
+/// Whether a live row is hidden as a late change: a device removed from the row's home space
+/// created it past its cutoff, no operation that still counts created it, and no admin restored
+/// it, or excluding a removed device's operations left it without a value for a group. The
+/// missing value counts for a late change of any space, since a bind can move the row to another
+/// home after the exclusion. A late create of a row an honest
 /// operation created never hides it, since the removed device could otherwise hide any row
 /// whose key it knew.
 pub(crate) async fn hides(
@@ -472,8 +488,11 @@ pub(crate) async fn hides(
     table: TableId,
     key: &str,
 ) -> SyncResult<bool> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT change, resolution FROM sync_late_changes WHERE table_id = ? AND row_key = ?",
+    let rows: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT l.change, l.resolution, r.space_id IS NOT NULL FROM sync_late_changes l
+         LEFT JOIN sync_rows r ON r.table_id = l.table_id AND r.row_key = l.row_key
+            AND r.space_id = l.space_id
+         WHERE l.table_id = ? AND l.row_key = ?",
     )
     .bind(table_param(table))
     .bind(key)
@@ -482,8 +501,8 @@ pub(crate) async fn hides(
     if rows.is_empty() {
         return Ok(false);
     }
-    let created = rows.iter().any(|(change, resolution)| {
-        change == "created" && resolution.as_deref() != Some("restore")
+    let created = rows.iter().any(|(change, resolution, home)| {
+        *home && change == "created" && resolution.as_deref() != Some("restore")
     });
     if created && !has_creation(conn, table, key).await? {
         return Ok(true);
@@ -503,9 +522,30 @@ pub(crate) async fn hides(
     }))
 }
 
-/// Whether a row no published state knows was created by a removed device's late operation,
-/// so an honest operation that saw it may still write it.
+/// Whether a row no published state knows was created by a late operation of a device removed
+/// from `space`, so an honest operation of that space that saw it may still write it.
 pub(crate) async fn created_late(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: TableId,
+    key: &str,
+) -> SyncResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM sync_late_changes
+            WHERE space_id = ? AND table_id = ? AND row_key = ? AND change = 'created'
+         )",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(table_param(table))
+    .bind(key)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// Whether a row without merge state was created by a late operation in any space. Such a row has
+/// no home, and an engine write of one space also takes the stale rows of the others.
+pub(crate) async fn created_late_anywhere(
     conn: &mut SqliteConnection,
     table: TableId,
     key: &str,
@@ -588,20 +628,22 @@ pub(crate) struct LateRecord {
     pub(crate) resolution: Option<LateResolution>,
 }
 
-/// Late changes, all or one row's, in removal, table, and key order.
+/// Late changes of `space`, all or one row's, in removal, table, and key order.
 pub(crate) async fn records(
     conn: &mut SqliteConnection,
+    space: SpaceId,
     row: Option<(u64, TableId, &str)>,
 ) -> SyncResult<Vec<LateRecord>> {
     let mut sql = String::from(
         "SELECT removal_revision, table_id, row_key, change, groups, resolution
-         FROM sync_late_changes",
+         FROM sync_late_changes WHERE space_id = ?",
     );
     if row.is_some() {
-        sql.push_str(" WHERE removal_revision = ? AND table_id = ? AND row_key = ?");
+        sql.push_str(" AND removal_revision = ? AND table_id = ? AND row_key = ?");
     }
     sql.push_str(" ORDER BY removal_revision, table_id, row_key");
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
+    let mut query =
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(space.as_bytes().as_slice());
     if let Some((removal, table, key)) = row {
         query = query
             .bind(seq_i64(removal)?)
@@ -793,15 +835,15 @@ async fn admit_restoring_change(
 }
 
 impl Engine {
-    /// Late changes of the selected removals no admin decided yet, in removal, table, and key
-    /// order.
+    /// Late changes of the space's selected removals no admin decided yet, in removal, table, and
+    /// key order.
     pub async fn late_changes(
         &self,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
     ) -> SyncResult<Vec<LateChange>> {
         log::ensure_space(conn, ctx.space).await?;
-        let pending = records(conn, None)
+        let pending = records(conn, ctx.space, None)
             .await?
             .into_iter()
             .filter(|record| record.resolution.is_none())
@@ -888,7 +930,7 @@ impl Engine {
         let mut tx = conn.begin().await?;
         log::ensure_space(&mut tx, ctx.space).await?;
         let key = Some((late.removal_revision, late.table, late.row_key.as_str()));
-        let Some(record) = records(&mut tx, key).await?.pop() else {
+        let Some(record) = records(&mut tx, ctx.space, key).await?.pop() else {
             return Err(SyncError::InvalidRequest("row has no late change"));
         };
         if record.resolution.is_some() {

@@ -140,7 +140,6 @@ export const sync = {
         price: "Gratis para uso personal, sin límite de dispositivos",
         privacy: "Cifra todo entre tus dispositivos, así que su empresa no puede leerlo",
         source: "Una parte funciona en los servidores de su empresa y no es de código abierto",
-        nas: "Disponible en la tienda de aplicaciones de muchos NAS",
       },
       netbird: {
         label: "NetBird",

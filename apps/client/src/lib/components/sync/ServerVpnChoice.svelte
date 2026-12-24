@@ -9,7 +9,6 @@
       "sync.serverSetup.vpn.tailscale.price",
       "sync.serverSetup.vpn.tailscale.privacy",
       "sync.serverSetup.vpn.tailscale.source",
-      "sync.serverSetup.vpn.tailscale.nas",
     ],
     netbird: [
       "sync.serverSetup.vpn.netbird.price",

@@ -21,6 +21,7 @@
   busy={false}
   enrollmentCode={null}
   error={null}
+  startOnEmptyServer
   panelId="panel"
   labelledBy={`tab-${source}`}
   {onSubmit}

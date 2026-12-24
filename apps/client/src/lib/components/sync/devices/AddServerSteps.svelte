@@ -1,12 +1,12 @@
 <script lang="ts">
   import { addSyncServer, SyncServerError } from "$lib/api/sync";
-  import ServerInstallSteps, { serverInstallStepCount } from "$lib/components/sync/ServerInstallSteps.svelte";
+  import ServerSetupSteps from "$lib/components/sync/ServerSetupSteps.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { syncServerErrorLabel } from "$lib/sync/server";
+  import { defaultServerSetupChoice } from "$lib/sync/server-setup";
   import { cn } from "$lib/utils";
 
   /**
@@ -44,22 +44,22 @@
   /** The text every anchor server setup code starts with. */
   const ANCHOR_CODE_PREFIX = "ganbaru-anchor:";
   const SERVER_ROLES = ["anchor", "relay"] as const;
-  /** The step that takes the setup code, the last one. */
-  const CODE_STEP = serverInstallStepCount(SERVER_ROLES) + 1;
 
   const { t } = getLocalization();
   let request = $state<AddState>({ phase: "idle" });
+  let choice = $state(defaultServerSetupChoice(SERVER_ROLES[0]));
+  let steps = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
   let code = $state("");
   let takeAnchor = $state(true);
-  let input = $state<HTMLInputElement | null>(null);
   const isAnchorCode = $derived(code.trim().startsWith(ANCHOR_CODE_PREFIX));
   const canSubmit = $derived(request.phase !== "adding" && code.trim().length > 0);
 
   $effect(() => { adding = request.phase === "adding"; });
   $effect(() => { ready = canSubmit; });
 
-  export function focusField(): void {
-    input?.focus();
+  /** Moves between the architectures for a modal that captures keys, and answers whether it claimed the key. */
+  export function handleKeydown(event: KeyboardEvent): boolean {
+    return steps?.handleKeydown(event) ?? false;
   }
 
   /** Adds the entered server, when there is a code and nothing is running. */
@@ -93,13 +93,11 @@
   }
 </script>
 
-<ol class="flex min-w-0 flex-col">
-  <ServerInstallSteps roles={SERVER_ROLES} />
-  <NumberedStep number={CODE_STEP} total={CODE_STEP}>
+<ServerSetupSteps bind:this={steps} roles={SERVER_ROLES} bind:choice disabled={request.phase === "adding"}>
+  {#snippet enterCode()}
     <div class="min-w-0 flex-1">
       <p class="pt-0.5 pb-2 text-sm leading-5 text-foreground">{t("sync.server.steps.pasteCode")}</p>
       <MaskedCodeInput
-        bind:input
         bind:value={code}
         id="sync-server-code"
         class={cn("field w-full px-3 font-mono text-sm", mobile ? "h-11" : "h-8")}
@@ -130,5 +128,5 @@
         {/if}
       </div>
     </div>
-  </NumberedStep>
-</ol>
+  {/snippet}
+</ServerSetupSteps>

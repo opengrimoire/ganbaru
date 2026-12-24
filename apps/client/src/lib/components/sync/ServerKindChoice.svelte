@@ -4,7 +4,16 @@
   import ServerChoice from "./ServerChoice.svelte";
 
   /** Asks what the server runs with, which decides the commands that install it and print its setup code. */
-  let { value = $bindable(), disabled = false }: { value: ServerInstallKind; disabled?: boolean } = $props();
+  let {
+    value = $bindable(),
+    installed = false,
+    disabled = false,
+  }: {
+    value: ServerInstallKind;
+    /** Whether the server already runs, so the question asks for a fact instead of a decision. */
+    installed?: boolean;
+    disabled?: boolean;
+  } = $props();
 
   const { t } = getLocalization();
   const options = $derived(
@@ -16,4 +25,9 @@
   );
 </script>
 
-<ServerChoice question={t("sync.serverSetup.kind.question")} {options} bind:value {disabled} />
+<ServerChoice
+  question={installed ? t("sync.serverSetup.kind.installedQuestion") : t("sync.serverSetup.kind.question")}
+  {options}
+  bind:value
+  {disabled}
+/>

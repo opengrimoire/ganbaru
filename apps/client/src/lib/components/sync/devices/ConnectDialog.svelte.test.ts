@@ -132,11 +132,12 @@ describe("ConnectDialog", () => {
     expect(field("pairing-code")).toBeTruthy();
   });
 
-  it("asks only what the server runs with when joining, because only the user's own server can admit a device", async () => {
+  it("joins a server that already runs, so it asks what it runs with and skips where to run it and how to install it", async () => {
     await chooseServer();
-    expect(target.querySelectorAll("ol > li")).toHaveLength(5);
-    expect(target.textContent).toContain("What should the server run with?");
+    expect(target.querySelectorAll("ol > li")).toHaveLength(4);
+    expect(target.textContent).toContain("What does the server run with?");
     expect(target.textContent).not.toContain("Where should the server run?");
+    expect(target.textContent).not.toContain("create the data folder");
   });
 
   it("asks for the server's address before the command that prints its setup code and fills it in", async () => {
@@ -152,15 +153,6 @@ describe("ConnectDialog", () => {
     copy.click();
     await vi.waitFor(() => expect(copy.getAttribute("aria-label")).not.toBe(idleLabel));
     expect(writeTextToClipboard).toHaveBeenCalledWith(expect.stringMatching(/ anchor setup --endpoint 192\.168\.1\.20:43823$/));
-  });
-
-  it("opens the install steps above the join steps and closes only them with Escape", async () => {
-    await chooseServer();
-    buttonNamed(target, "Install Ganbaru server").click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Install Ganbaru server with Podman"));
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Install Ganbaru server with Podman"));
-    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("shows a pasted setup code by its ends and joins with the whole code", async () => {
@@ -325,7 +317,7 @@ describe("ConnectDialog adding a device", () => {
   it("shows the server steps whole at once and adds the entered relay", async () => {
     addSyncServer.mockResolvedValue("proposed");
     enterServerCode("ganbaru-relay:abc");
-    expect(target.querySelectorAll("ol > li")).toHaveLength(6);
+    expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
     expect(target.querySelector("[role=checkbox], input[type=checkbox]")).toBeNull();
     buttonNamed(target, "Add server").click();
     await vi.waitFor(() => expect(addServer.onAdded).toHaveBeenCalledOnce());
@@ -397,6 +389,24 @@ describe("ConnectDialog adding a device", () => {
     expect(target.querySelector("#connect-computer-code-enter")).toBeNull();
   });
 
+  /** Opens the server tab once the dialog has placed its first focus. */
+  async function openServerTab(): Promise<HTMLButtonElement> {
+    open(false);
+    await vi.waitFor(() => expect(target.contains(document.activeElement)).toBe(true));
+    const server = target.querySelector<HTMLButtonElement>("#connect-tab-server");
+    if (!server) throw new Error("missing server tab");
+    server.focus();
+    server.click();
+    await tick();
+    flushSync();
+    return server;
+  }
+
+  /** The numbers the steps show, in order. */
+  function stepNumbers(): string[] {
+    return Array.from(target.querySelectorAll("ol > li > span[aria-hidden=true]"), (marker) => marker.textContent?.trim() ?? "");
+  }
+
   /** The radio button in `root` whose label is `name`. */
   function radioNamed(root: ParentNode, name: string): HTMLInputElement {
     const radio = Array.from(root.querySelectorAll<HTMLInputElement>("input[type=radio]"))
@@ -405,23 +415,42 @@ describe("ConnectDialog adding a device", () => {
     return radio;
   }
 
-  it("fills in the commands with where the server runs and what it runs with", async () => {
+  it("shows the install commands for where the server runs and what it runs with, and numbers the steps after them", () => {
     open(false);
     target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
     flushSync();
     expect(radioNamed(target, "Your own server").checked).toBe(true);
     expect(radioNamed(target, "Podman").checked).toBe(true);
+    expect(target.textContent).toContain("Exec=anchor");
     radioNamed(target, "A rented server").click();
     radioNamed(target, "Docker").click();
     flushSync();
+    expect(target.textContent).not.toContain("Exec=");
+    expect(target.textContent).toContain("sudo docker run");
     expect(target.textContent).toContain("sudo docker exec ganbaru-server /usr/local/bin/ganbaru-server relay setup --endpoint ");
-    buttonNamed(target, "Install Ganbaru server").click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Install Ganbaru server with Docker"));
-    const install = Array.from(document.querySelectorAll("[role=dialog]")).at(-1);
-    expect(install?.textContent).toContain("sudo docker run");
-    expect(install?.textContent).not.toContain(" setup --endpoint ");
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Install Ganbaru server with Docker"));
+    expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    radioNamed(target, "Binary").click();
+    flushSync();
+    expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+  });
+
+  it("moves between the binary's architectures with the arrow keys", async () => {
+    const server = await openServerTab();
+    radioNamed(target, "Binary").click();
+    flushSync();
+    const [first, second] = target.querySelectorAll<HTMLButtonElement>("ol [role=tab]");
+    if (!first || !second) throw new Error("missing architecture tabs");
+    expect(first.getAttribute("aria-selected")).toBe("true");
+    first.focus();
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(second));
+    expect(second.getAttribute("aria-selected")).toBe("true");
+    expect(server.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keeps the first steps in view when the server tab opens", async () => {
+    const server = await openServerTab();
+    expect(document.activeElement).toBe(server);
   });
 
   it("explains the places a server can run in and takes the one picked there", async () => {

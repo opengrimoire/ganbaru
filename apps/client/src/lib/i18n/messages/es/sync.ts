@@ -98,21 +98,19 @@ export const sync = {
     },
     kind: {
       question: "¿Con qué debe funcionar el servidor?",
+      installedQuestion: "¿Con qué funciona el servidor?",
       podman: {
         label: "Podman",
-        installTitle: "Instala el servidor de Ganbaru con Podman",
         updates: "Recomendado, porque se actualiza solo cada día y funciona sin acceso de administrador",
         needs: "El equipo necesita Podman 5 o posterior",
       },
       docker: {
         label: "Docker",
-        installTitle: "Instala el servidor de Ganbaru con Docker",
         updates: "Lo actualizas a mano",
         needs: "Ideal si el equipo ya tiene Docker, como muchos NAS",
       },
       binary: {
         label: "Binario",
-        installTitle: "Instala el servidor de Ganbaru con el binario",
         updates: "Lo actualizas a mano",
         needs: "Funciona en Linux con systemd, sin Podman ni Docker",
       },
@@ -224,9 +222,6 @@ export const sync = {
     codeLabel: "Código de configuración del servidor",
     codePlaceholder: "ganbaru-relay:… o ganbaru-anchor:…",
     steps: {
-      install: "Instala el servidor de Ganbaru",
-      installWhere: "en un equipo que siempre esté encendido",
-      installThere: "en ese equipo",
       pasteCode: "Pega el código que muestra",
     },
     takeAnchor: "Hacer de este servidor el dispositivo principal, para que los dispositivos sigan sincronizándose con todas las computadoras apagadas",

@@ -14,10 +14,11 @@
     recoverVaultThroughServer,
     releaseStarterVault,
   } from "$lib/api/sync-devices";
-  import ServerInstallSteps, { serverInstallStepCount } from "$lib/components/sync/ServerInstallSteps.svelte";
+  import ServerSetupSteps from "$lib/components/sync/ServerSetupSteps.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { syncServerErrorLabel } from "$lib/sync/server";
+  import { defaultServerSetupChoice } from "$lib/sync/server-setup";
   import { cn } from "$lib/utils";
   import { isCodeField } from "$lib/utils/masked-code";
   import { isServerWithoutVault, serverConnectError } from "$lib/vault/server-connect";
@@ -34,8 +35,9 @@
    * code can be scanned from its QR code or pasted. The server path may add the recovery kit,
    * which leaves its field when it is submitted and is kept nowhere else. When
    * `startOnEmptyServer` is set, a server that runs no vault yet receives the active vault and
-   * becomes its anchor instead. A null `source` shows `children` in the same place, so a caller can
-   * offer another way to connect and every switch grows or shrinks the panel once.
+   * becomes its anchor instead, so the steps also install one. A null `source` shows `children` in
+   * the same place, so a caller can offer another way to connect and every switch grows or shrinks
+   * the panel once.
    */
   let {
     source,
@@ -84,8 +86,6 @@
 
   /** Only a server with a full copy can hand the vault to a new device. */
   const SERVER_ROLES = ["anchor"] as const;
-  /** The step that takes the server's setup code, the last one. */
-  const SERVER_CODE_STEP = serverInstallStepCount(SERVER_ROLES) + 1;
 
   const { t } = getLocalization();
   const mobile = untrack(() => platform === "android");
@@ -93,6 +93,7 @@
   let serverInput = $state<HTMLInputElement | null>(null);
   let serverField = $state<ReturnType<typeof MaskedCodeInput> | null>(null);
   let kitInput = $state<HTMLInputElement | null>(null);
+  let serverChoice = $state(defaultServerSetupChoice(SERVER_ROLES[0]));
   let code = $state("");
   let serverCode = $state("");
   let kit = $state("");
@@ -119,8 +120,13 @@
   );
   const fieldHeight = mobile ? "h-11" : "h-8";
 
-  /** Focuses the code field of the shown source once it is on screen. */
+  /** Focuses the code field of the shown source once it is on screen, unless the steps that install a server come first. */
   export async function focusField(): Promise<void> {
+    if (source !== "server" || !startOnEmptyServer) await focusCodeField();
+  }
+
+  /** Focuses the code field of the shown source, wherever it is in the steps. */
+  async function focusCodeField(): Promise<void> {
     await tick();
     (source === "computer" ? pairingInput : source === "server" ? serverInput : null)?.focus();
   }
@@ -146,7 +152,7 @@
     if (anyBusy || scanning[which] === on) return;
     scanning[which] = on;
     cameraFailed = false;
-    if (!on && focus) void focusField();
+    if (!on && focus) void focusCodeField();
   }
 
   /** Attributes of the camera or field under the scan and paste tabs, which make it their tab panel on Android. */
@@ -163,7 +169,7 @@
     console.warn("the camera could not start", cause);
     scanning[which] = false;
     cameraFailed = true;
-    void focusField();
+    void focusCodeField();
   }
 
   async function scannedPairing(text: string): Promise<void> {
@@ -370,9 +376,8 @@
       </div>
     {:else if source === "server"}
       <div class="mx-auto w-full max-w-md min-w-0">
-        <ol class="flex flex-col">
-          <ServerInstallSteps roles={SERVER_ROLES} disabled={serverBusy} />
-          <NumberedStep number={SERVER_CODE_STEP} total={SERVER_CODE_STEP}>
+        <ServerSetupSteps roles={SERVER_ROLES} installed={!startOnEmptyServer} disabled={serverBusy} bind:choice={serverChoice}>
+          {#snippet enterCode()}
             <div class="min-w-0 flex-1">
               {#if mobile}
                 {@render codeMode("server")}
@@ -410,8 +415,8 @@
               {/if}
               {@render cameraNotice("server")}
             </div>
-          </NumberedStep>
-        </ol>
+          {/snippet}
+        </ServerSetupSteps>
         {#if mobile && useKit}
           <p role="status" class="mt-4 text-center text-[0.8rem] leading-5 text-muted-foreground">
             {t("syncDevices.serverConnect.kitAdded")}

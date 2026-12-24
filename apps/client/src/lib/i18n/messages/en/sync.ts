@@ -93,21 +93,19 @@ export const sync = {
     },
     kind: {
       question: "What should the server run with?",
+      installedQuestion: "What does the server run with?",
       podman: {
         label: "Podman",
-        installTitle: "Install Ganbaru server with Podman",
         updates: "Recommended, because it updates itself every day and runs without administrator access",
         needs: "The machine needs Podman 5 or later",
       },
       docker: {
         label: "Docker",
-        installTitle: "Install Ganbaru server with Docker",
         updates: "You update it by hand",
         needs: "Best when the machine already has Docker, like many NAS do",
       },
       binary: {
         label: "Binary",
-        installTitle: "Install Ganbaru server with the binary",
         updates: "You update it by hand",
         needs: "Works on Linux with systemd, without Podman or Docker",
       },
@@ -219,9 +217,6 @@ export const sync = {
     codeLabel: "Server setup code",
     codePlaceholder: "ganbaru-relay:… or ganbaru-anchor:…",
     steps: {
-      install: "Install Ganbaru server",
-      installWhere: "on a machine that is always on",
-      installThere: "on that machine",
       pasteCode: "Paste the code it shows",
     },
     takeAnchor: "Make this server the main device, so devices keep syncing while every computer is off",

@@ -17,7 +17,6 @@
     title,
     layer = "first",
     size = "regular",
-    intro,
     routeKey,
     footer,
     onClose,
@@ -27,8 +26,6 @@
     /** Stacking order: above the page and its settings, or above any other dialog. */
     layer?: "first" | "second";
     size?: "regular" | "wide";
-    /** A short text under the title, which stays in place while the steps scroll. */
-    intro?: Snippet;
     /** Offers a key to the content before the dialog handles it, and answers whether the content claimed it. */
     routeKey?: (event: KeyboardEvent) => boolean;
     /** Actions beside Close, at the start of the row. */
@@ -97,10 +94,9 @@
     onclick={(event) => event.stopPropagation()}
     onkeydown={handleKeydown}
   >
-    <h2 id={titleId} class={cn("shrink-0 text-lg leading-8 font-semibold text-foreground", intro ? "mb-2" : "mb-5")}>
+    <h2 id={titleId} class="mb-5 shrink-0 text-lg leading-8 font-semibold text-foreground">
       {#if typeof title === "string"}{title}{:else}{@render title()}{/if}
     </h2>
-    {#if intro}<div class="mb-4 shrink-0">{@render intro()}</div>{/if}
     <!-- The minimum height keeps the steps usable in a very short window, where the whole dialog scrolls instead. -->
     <div
       bind:this={body}

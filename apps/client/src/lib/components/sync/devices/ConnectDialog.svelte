@@ -85,7 +85,7 @@
   let tabs = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
   let codeTabs = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
   let steps = $state<{ submit: () => void; focusField: () => Promise<void> } | null>(null);
-  let serverSteps = $state<{ submit: () => Promise<void>; focusField: () => void } | null>(null);
+  let serverSteps = $state<{ submit: () => Promise<void>; handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
   let source = $state<ConnectDialogSource>(untrack(() => initialSource ?? sources[0] ?? "computer"));
   /** Whether the shown tab brings this computer into the other device's vault instead of adding that device. */
   let joining = $state(false);
@@ -113,11 +113,10 @@
     if (!fromKeyboard) void focusCode();
   }
 
-  /** Focuses the code field of the shown tab, when it has one. */
+  /** Focuses the code field of the shown tab, when its steps start near one. Adding a device starts with other steps. */
   async function focusCode(): Promise<void> {
     await tick();
-    if (stepsSource === null) serverSteps?.focusField();
-    else await steps?.focusField();
+    if (stepsSource !== null) await steps?.focusField();
   }
 
   async function setJoining(next: boolean, fromKeyboard = false): Promise<void> {
@@ -134,7 +133,7 @@
       trapModalTabKey(dialog, event);
       return;
     }
-    if (tabs?.handleKeydown(event) || codeTabs?.handleKeydown(event)) return;
+    if (tabs?.handleKeydown(event) || codeTabs?.handleKeydown(event) || serverSteps?.handleKeydown(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();

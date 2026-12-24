@@ -125,12 +125,15 @@ export const sync = {
       binaryService: "Crea el servicio",
       binaryStart: "Inícialo, ahora y después de cada reinicio",
       openPort: "Si el servidor tiene un cortafuegos, abre su puerto",
-      findAddress: "En el servidor, imprime su dirección en tu red",
+      findAddress: {
+        firstCommand: "En el servidor, imprime su dirección en tu red",
+        afterInstall: "Imprime la dirección del servidor en tu red",
+      },
       address: {
         anchor: "Escríbela, o usa la dirección VPN o pública del servidor para sincronizar también fuera de casa",
         relay: "Escribe la dirección pública del servidor, que muestra tu empresa de hosting",
       },
-      setupCode: "En el servidor, imprime un código de configuración, que funciona durante 10 minutos",
+      setupCode: "Imprime un código de configuración, que funciona durante 10 minutos",
     },
   },
   serverUpdate: {

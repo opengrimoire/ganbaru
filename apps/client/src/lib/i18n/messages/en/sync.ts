@@ -120,12 +120,15 @@ export const sync = {
       binaryService: "Create the service",
       binaryStart: "Start it, now and after every reboot",
       openPort: "If the server has a firewall, open its port",
-      findAddress: "On the server, print its address on your network",
+      findAddress: {
+        firstCommand: "On the server, print its address on your network",
+        afterInstall: "Print the server's address on your network",
+      },
       address: {
         anchor: "Enter it, or the server's VPN or public address to sync away from home too",
         relay: "Enter the server's public address, which your hosting company shows",
       },
-      setupCode: "On the server, print a setup code, which works for 10 minutes",
+      setupCode: "Print a setup code, which works for 10 minutes",
     },
   },
   serverUpdate: {

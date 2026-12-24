@@ -141,6 +141,7 @@ describe("ConnectDialog", () => {
     expect(target.textContent).toContain("What does the server run with?");
     expect(target.textContent).not.toContain("Where should the server run?");
     expect(target.textContent).not.toContain("create the data folder");
+    expect(target.textContent?.match(/On the server,/g)).toHaveLength(1);
   });
 
   it("shows how to find the server's address, asks for it, and fills it in the command that prints the setup code", async () => {
@@ -463,6 +464,7 @@ describe("ConnectDialog adding a device", () => {
     expect(radioNamed(target, "Podman").checked).toBe(true);
     expect(target.textContent).toContain("Exec=anchor");
     expect(target.textContent).toContain(SERVER_ADDRESS_COMMAND);
+    expect(target.textContent?.match(/On the server,/g)).toHaveLength(1);
     expect(target.querySelector<HTMLInputElement>("#sync-server-code")?.placeholder).toBe("ganbaru-anchor:…");
     radioNamed(target, "A rented server").click();
     radioNamed(target, "Docker").click();

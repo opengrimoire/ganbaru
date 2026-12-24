@@ -102,7 +102,10 @@
   {#if findsAddress}
     <NumberedStep number={addressStep - 1} {total}>
       <div class="min-w-0 flex-1 pt-0.5 pb-5">
-        <p class="text-sm leading-5 text-foreground">{t("sync.serverSetup.steps.findAddress")}</p>
+        <!-- Only the first command says where the commands run. -->
+        <p class="text-sm leading-5 text-foreground">
+          {installSteps.length > 0 ? t("sync.serverSetup.steps.findAddress.afterInstall") : t("sync.serverSetup.steps.findAddress.firstCommand")}
+        </p>
         <CommandBox class="mt-2" command={SERVER_ADDRESS_COMMAND} />
       </div>
     </NumberedStep>

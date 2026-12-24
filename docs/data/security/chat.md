@@ -471,7 +471,7 @@ Loopback targets (`localhost`, `127.0.0.0/8`, and `::1`) are local development s
 
 Model preview tools act only on loopback pages or on external origins that the user allowed for that thread from the Browser panel. Opening an external page for the user does not give the model access, because a logged-in page would give a prompt-injected model the user's session.
 
-- Every call checks the tab's live URL, its allowance, and the last loaded document, so a navigation in flight never exposes the page it leaves.
+- Every call checks the tab's live URL, its allowance, and the document on screen, so a navigation in flight never exposes the page it leaves.
 - For pages the model may not use, status reads show only scheme and host.
 - Origin grants are exact scheme, host, and port, stored device-locally per thread, and revocable in Chat permission settings.
 

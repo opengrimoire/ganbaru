@@ -4,39 +4,36 @@ Hash: SHA512
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Sun, 18 Oct 2026 00:54:21 +0000
+Date: Thu, 24 Dec 2026 13:51:40 +0000
 Label: Ganbaru
 Origin: Ganbaru
 Suite: stable
+Valid-Until: Wed, 24 Mar 2027 13:51:40 +0000
 MD5Sum:
- f05df9cc8e2911961097962853ef420d             1448 Release
- 4e399d4a7c47139bd6ec580e430177d2              883 main/binary-amd64/Packages
- c60edb13c98db3679c1092dd375b4976              481 main/binary-amd64/Packages.gz
+ df4566aa5e9e027ee678092c2010f4f2              462 main/binary-amd64/Packages
+ 2883fc9542190b516beaf3e851541467              358 main/binary-amd64/Packages.gz
 SHA1:
- f672c22453af5c853ddff9451ee0679dcc4e7e7d             1448 Release
- d222974e8b16d49a9df07fbccbace5979a505c86              883 main/binary-amd64/Packages
- 491ac3c6e947c86a4c8be8f2de3dc7338b0e781e              481 main/binary-amd64/Packages.gz
+ bfaf2df033c1f76ec78d6ca880214ec45a10d2ea              462 main/binary-amd64/Packages
+ c0b68f23a0451aaa984f4bf4aa3c994241c829fc              358 main/binary-amd64/Packages.gz
 SHA256:
- 70614c568dc3e01a33a4097c9ab6eb1ac6c0682db61ddc910386e837b29ea89a             1448 Release
- 05f4812ad73777832055227454bdac3652971baa1ecb8666576d101185e2b0e7              883 main/binary-amd64/Packages
- 96c8cb4c17542ab952bdcfce26c375230fa224c09d2475e542d61160e5b3924b              481 main/binary-amd64/Packages.gz
+ 9012c7f99f4c9380971a578719671839d1252dfdcc535e91d04059391270ba78              462 main/binary-amd64/Packages
+ 3178e743df42ec5ea520dfcef6384889d4f68fc51fe4afb71061182912ceaff1              358 main/binary-amd64/Packages.gz
 SHA512:
- fb8abd67637130a2f0c9c60ef4faae987f6b57688b36e809b089937d3ce91afc80b9889b6fb3840925a585215017249cf25015fc8ce6039c58ea947a5f98c7be             1448 Release
- 17895fe619b16f4bc2dcb85638152ee85456422d6f2c8f54a192363470a45eca531afb211686e0eff1825bbc39b8c153c8d89c439e7e075c97eb3cca641c3c44              883 main/binary-amd64/Packages
- 6dd61f3028f31ea34c0bbc9f7986c082f07189af0dc427a6f95fdfd7cccc3afa2ec1f7da8cd147820372ea0bae3cde8f7f1dfdc2817bffb7837ee62227883b65              481 main/binary-amd64/Packages.gz
+ f1e7041654cf06120e185a73944315b160486cfbf238bd5f8cf9a869e3f767f9a4079283b08da21393ae8eb28e06eb4494c7c54bb4d4da5311b3b1603b4ddd6f              462 main/binary-amd64/Packages
+ cad9cf13153a412cb91c26dd7b6c3d635d52ec8238979d5b2759f067cba180719255d238d420ad3800674f72bbd0b021e79c15a89b9030ea50a2e8806557bbb7              358 main/binary-amd64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEBMAHv6rSxNVkeE3EzKJg2pIzX+AFAmrUGL4ACgkQzKJg2pIz
-X+AHlhAAgwJeY6WDSjBZht+D9RuFMggHnlTgC3zjSZK5h7JGPb0KxhhdzMCKTPG3
-7xgbB2L08sRdGrc4ZCkJURUzxq95Bwb9nNZPn+SJ54R2JxM2ORwNP3KOdOk/bNyK
-95faRGf9KsQOLGluc0GeIiYUGNejqMiwo0g2Qx578i+WtF1M8NWIiXKfx7Owm4sc
-OvZht1ysEg6COfXA51ImgBHmdVCUeckGTX88fDjiwc970Kq+KBW5KjPo1MpLrFTT
-lcmpEsOTgn+sGr6LlluGOV1ptvX9PAQn2b5xAuTwr/bCPxVjGJcyeusL2LcvuK9e
-c4hLqwkMWhqu26/47lwXalceEdaSF8O2Azx/BiQOlBNuHhPaU5YxE88DNrWobUPj
-tkMefOolOe1aa2m3deykLy02L6x2dkARc/eJxq1nhSvCfYPOrlMm/7ffPkD7jlG6
-AoAFIyqsXICUYJM+TaNSzHKTvbUySzAGMxk42FQFa7Yq03p9F46AaGoS8G+RRULX
-ptK6S7Smoah2WVf3RuDbouy5bCXllt45HVlrbnjWNR8pqmF6SSjBM+bkG1RX52v6
-2vwD0dgU9ZSdkBuAf+8Pox/HF44tOdM6+OVE0XpU1vDRO8ZxawfqSBguhet59FLW
-TKRgAaWKrXNCrrOwTvwiX0QO6Nf6xyYFtmnxYr66qtOw4C8o6xc=
-=fUN7
+iQIzBAEBCgAdFiEEBMAHv6rSxNVkeE3EzKJg2pIzX+AFAmstI20ACgkQzKJg2pIz
+X+DfxQ/9Gjz5Cj6xxx/dYhbmSqE3HhXxRJkVrqaXsY8alIq5u/uB5vHhpfH++uCc
+DldLwp/G8BtMSe7e8Y07BmkmLeGd1uNSPuVdZspg/4XqEgakiKgBGeLU2uolAkwk
+c+seRDirSPOxk5PdbHT0BMpzpCxoUSb1iN+KuYJEy6xcNBZNmDByXV9RTOodtpHL
+I/9pDQOKlQcmW7IFpzyckEuuflLcoHfyiWomAlx7V7rdb7c95MnVOuM77y9DPphL
+UDUhXdMWiVbXfUggfrfv6DODA8wGgOqy+mcW8o3NNZ3jEZDUzUvhecZVcWuGesBN
+KWg+pYdzyprt/N9p9VyzUX7X3ULGJzbJmRs/UWAo5qvzaaejqm3zXv5FLcIi4lAx
+JSNnqkZoJab6w80Zk103oM2y4gPyL9zhT7TdGHznJmSYLV2oQadI9VieJxe5FwG1
+OCsF8AFORUROs/c7zE11w3crVcAHvI45PNN35Du5ZD72/acS5HQh3ayHqtgJjZGw
+yz+pvXn3mGjj+txMGoRry4y98Uu7nCgFzHQYXa1IsFIwp/ZV5bJ+lxz0CA8TDDsO
+ZKJKmea0Ymu6bWkK+qqYzvW/iGymBv991ViwApaekejglNPIliYL5ePAbwHp8l1a
+zJiqvoI7YQQh8hRdLyqAXsBI1vpp/pey3pFEWwxrqWVnoyDK78w=
+=Gz5E
 -----END PGP SIGNATURE-----

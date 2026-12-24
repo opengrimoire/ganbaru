@@ -243,7 +243,8 @@ pub(crate) async fn admit_received_request(
     Ok(true)
 }
 
-/// What a requester learns when polling. Unknown and blocked requests look pending.
+/// What a requester learns when polling. Unknown and blocked requests look pending, and so does
+/// an accepted one while its requester is not an active contact.
 #[cfg(any(desktop, test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum StatusOutcome {
@@ -275,13 +276,16 @@ pub(crate) async fn request_state(
     else {
         return Ok(StatusOutcome::Pending);
     };
-    if let Some(contact) = store::contact_by_key(pool, &row.public_key).await?
-        && ContactState::parse(&contact.state) == Some(ContactState::Blocked)
-    {
+    let contact = store::contact_by_key(pool, &row.public_key)
+        .await?
+        .and_then(|contact| ContactState::parse(&contact.state));
+    if contact == Some(ContactState::Blocked) {
         return Ok(StatusOutcome::Pending);
     }
     Ok(match RequestState::parse(&row.state) {
-        Some(RequestState::Accepted) => StatusOutcome::Accepted,
+        Some(RequestState::Accepted) if contact == Some(ContactState::Active) => {
+            StatusOutcome::Accepted
+        }
         Some(RequestState::Declined) => StatusOutcome::Declined,
         _ => StatusOutcome::Pending,
     })

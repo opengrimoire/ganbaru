@@ -28,12 +28,9 @@
   let {
     activeSection,
     initialDistractionsTab,
-    initialContactsTab,
-    activeAgentsSubsection,
     onOpenDistractionsLimitEditor,
     onOpenNotesTransferPanel,
     onOpenChatProviderSetup,
-    onAgentsSubsectionChange,
   }: SettingsSectionRendererProps = $props();
 
   const { t } = getLocalization();
@@ -81,7 +78,7 @@
     {/snippet}
   </AboutSection>
 {:else if activeSection === "contacts"}
-  <ContactsSection initialTab={initialContactsTab} />
+  <ContactsSection />
 {:else if activeSection === "notes"}
   <NotesSection onOpenTransferPanel={onOpenNotesTransferPanel} />
 {:else if activeSection === "distractions"}
@@ -92,11 +89,7 @@
 {:else if activeSection === "chat"}
   <ChatSection />
 {:else if activeSection === "agents"}
-  <AgentsSection
-    initialSubsection={activeAgentsSubsection}
-    onOpenProviderSetup={onOpenChatProviderSetup}
-    onSubsectionChange={onAgentsSubsectionChange}
-  />
+  <AgentsSection onOpenProviderSetup={onOpenChatProviderSetup} />
 {:else if activeSection === "data"}
   {#if DataSection}
     <DataSection />

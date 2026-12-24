@@ -54,7 +54,7 @@ export const vaultSetup = {
   projects: {
     headline: "Predeterminados para cada proyecto",
     sceneDescription:
-      "Una breve animación de la configuración del proyecto Novela, abierta desde su vista de lista en los valores predeterminados de eventos, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y la configuración se guarda y se cierra. En el Calendario, se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
+      "Una breve animación de las opciones del Calendario, que muestran todos los proyectos, y de los predeterminados de eventos del proyecto Novela, abiertos desde ahí, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y los predeterminados se guardan y se cierran. Luego se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
     project: "Novela",
     eventName: "Sesión de escritura",
     task: {
@@ -96,7 +96,6 @@ export const vaultSetup = {
     },
     createGroup: "Crear un grupo de proyectos",
     save: "Guardar proyectos",
-    newGroup: "Nuevo grupo",
     removeProject: (project: string) => project ? `Quitar ${project}` : "Quitar el proyecto",
     removeGroup: (group: string) => group ? `Quitar el grupo ${group}` : "Quitar el grupo",
     saveFailed: "No se pudieron guardar algunos proyectos, inténtalo de nuevo.",
@@ -109,9 +108,9 @@ export const vaultSetup = {
   notes: {
     headline: "Notas para cada proyecto",
     sceneDescription:
-      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Llain, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Llain en la estación. Más abajo, una fila llamada Finnar V. Llain se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, un clic derecho en la primera línea abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego el puntero se detiene en Personajes, en la barra superior, para listar las notas y carpetas del proyecto, y en la carpeta Ambientación para mostrar la carpeta y las notas que contiene.",
+      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Llain, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Llain en la estación. Más abajo, una fila llamada Finnar V. Llain se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, un clic derecho en la primera línea abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego el puntero se detiene en Personajes, en la barra superior, para listar las notas y carpetas del proyecto, y en la carpeta Ambientación para mostrar la carpeta y las notas que contiene. Después, un clic en la franja lateral abre la barra lateral, donde la misma carpeta se despliega.",
     sceneDescriptionTouch:
-      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Llain, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Llain en la estación. Más abajo, una fila llamada Finnar V. Llain se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, mantener presionada una palabra de la primera línea la selecciona y abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego, tocar Personajes en la barra superior lista las notas y carpetas del proyecto, y tocar la carpeta Ambientación muestra la carpeta y las notas que contiene.",
+      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Llain, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Llain en la estación. Más abajo, una fila llamada Finnar V. Llain se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, mantener presionada una palabra de la primera línea la selecciona y abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego, deslizar la página hacia la derecha descubre la barra lateral con las notas y carpetas del proyecto, donde tocar la carpeta Ambientación muestra lo que contiene, y deslizar de vuelta regresa a la página.",
     page: "Personajes",
     quote: "En este libro, todos esconden algo.",
     quoteWord: "esconden",
@@ -165,14 +164,21 @@ export const vaultSetup = {
   chat: {
     headline: "Suma la IA solo cuando la quieras",
     sceneDescription:
-      "Una breve animación del chat en el proyecto Novela, donde se menciona a Opus en una pregunta sobre lo que Llain sabe de Unnde y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Llain.",
+      "Una breve animación del chat en el proyecto Novela. La barra lateral se abre para mostrar los canales del proyecto y se vuelve a plegar. Luego se menciona a Opus en una pregunta sobre lo que Llain sabe de Unnde, y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Llain. Después, un clic derecho en la pestaña del canal la pone en un grupo de pestañas nuevo llamado Escritura, y la pestaña Personajes se une al grupo desde su propio menú.",
+    sceneDescriptionTouch:
+      "Una breve animación del chat en el proyecto Novela. Al deslizar la página a la derecha aparece la barra lateral con los canales del proyecto, y al tocar el canal general se vuelve a él. Luego se menciona a Opus en una pregunta sobre lo que Llain sabe de Unnde, y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Llain. Después, el hilo se cierra arrastrándolo hacia abajo, al deslizar la página a la izquierda aparecen las pestañas, y la pestaña Personajes se mantiene presionada y se suelta sobre la del canal para formar un grupo de pestañas llamado Escritura.",
     channel: "general",
+    channels: { research: "investigación", coverArt: "portada" },
+    tabGroup: "Escritura",
     roles: { claude: "Comentarios de la historia", codex: "Versiones del libro electrónico" },
     prompt: "lee el capítulo 2 y dime qué sabe Llain de Unnde.",
     searchQuery: "Llain",
     chapterPath: "capitulos/02.md",
     reply:
       "En el capítulo 2, Llain ve a Unnde salir de la estación con la carta, pero nunca se lo cuenta al Dr. Moore. Ese silencio podría preparar su discusión en el capítulo 3.",
+  },
+  websites: {
+    headline: "¿Qué sitios web te distraen?",
   },
   extension: {
     headline: "Instala la extensión para bloquear sitios web",
@@ -181,22 +187,21 @@ export const vaultSetup = {
     disconnected: "La extensión ya se había conectado, así que abre tu navegador para reconectarla.",
     checkAgain: "Revisar de nuevo",
     sceneDescription:
-      "Una animación corta de un navegador, donde se llega a la página de extensiones desde el menú en una pestaña nueva, se activa el modo de desarrollador, se carga la carpeta extension y se activa Ganbaru en la lista de extensiones.",
+      "Una animación corta de un navegador, donde se pega la dirección de la página de extensiones en una pestaña nueva desde el menú de la barra de direcciones, se activa el modo de desarrollador, se arrastra la carpeta extension a la página, se cierra el administrador de archivos y se activa Ganbaru en la lista de extensiones.",
     scene: {
       title: "Extensiones",
       newTab: "Nueva pestaña",
-      newWindow: "Nueva ventana",
-      history: "Historial",
-      bookmarks: "Marcadores",
-      downloads: "Descargas",
-      print: "Imprimir",
-      settings: "Configuración",
-      manageExtensions: "Administrar extensiones",
-      webStore: "Visitar Web Store",
       developerMode: "Modo de desarrollador",
-      loadUnpacked: "Cargar descomprimida",
-      selectFolder: "Selecciona la carpeta de la extensión",
-      select: "Seleccionar",
+      dropToInstall: "Suelta para instalar",
+      undo: "Deshacer",
+      cut: "Cortar",
+      copy: "Copiar",
+      paste: "Pegar",
+      pasteAndGo: (address: string) => `Pegar e ir a ${address}`,
+      delete: "Eliminar",
+      selectAll: "Seleccionar todo",
+      manageSearch: "Administrar motores de búsqueda",
+      showFullUrls: "Mostrar siempre URLs completas",
     },
   },
   agents: {
@@ -270,7 +275,7 @@ export const dataFolderError = {
   enrolledAndroid:
     "Este teléfono se sincroniza con otros dispositivos. Quítalo primero de la sincronización y luego restaura.",
   anchorRollback:
-    "Esta computadora es el ancla de tus otros dispositivos y esta copia desharía cambios que ellos ya siguen. Traspasa el ancla o quita esos dispositivos y luego restaura.",
+    "Este es el dispositivo principal, y esta copia desharía cambios que tus otros dispositivos ya siguen. Haz principal a otro dispositivo o quita esos dispositivos y luego restaura.",
   lostDatabase:
     "Faltan los datos de esta carpeta, así que no se abrió para no empezar de cero. Elige otra carpeta o importa una copia.",
   lostDatabaseMobile:
@@ -309,24 +314,29 @@ export const syncDevices = {
   networkAccessManual:
     "Ganbaru no puede solicitar acceso a la red automáticamente en este sistema Linux",
   noDevices: "No hay otros dispositivos",
-  anchorServer: "Servidor ancla",
-  relayServer: "Servidor relé",
+  anchorServer: "Servidor con copia completa",
+  relayServer: "Servidor cifrado",
   syncSettings: "Ajustes de sincronización",
   desktopDevice: "Computadora",
   androidDevice: "Teléfono",
   syncedDevices: "Dispositivos sincronizados",
   syncedDevicesDescription: "Dispositivos que mantienen al día una copia de esta bóveda",
   addDevice: "Añadir dispositivo",
-  joinComputer: "¿Ya usas Ganbaru en otra computadora? Escribe su código",
+  computerCode: {
+    show: "Muestra un código",
+    enter: "escribe uno",
+  },
   joinServer: "¿Ya tienes tu bóveda en un servidor? Escribe su código de configuración",
   connectTitle: "Conectar con",
   connectTitleYour: "Conectar con tu",
   computerSteps: {
     open: "En tu otra computadora, abre",
-    copy: "Copia su código",
+    copy: "Elige otra computadora y copia su código",
     install: "Instala Ganbaru en tu computadora",
+    installOther: "Instala Ganbaru en la otra computadora",
     goTo: "Ve a",
-    enterThisCode: "Escribe ahí este código",
+    goToThere: "Ahí, ve a",
+    enterThisCode: "Elige otra computadora y escribe este código",
   },
   phoneSteps: {
     install: "Instala Ganbaru en tu teléfono",
@@ -375,10 +385,6 @@ export const syncDevices = {
     server: "un servidor",
   },
   serverConnect: {
-    installPrefix: "Usa",
-    installLink: "esta guía",
-    installSuffix: "para instalar ganbaru-server en una computadora que siempre esté encendida, como un servidor doméstico o un NAS",
-    run: "En ese servidor, ejecuta",
     outcome: "Esta computadora se une a la bóveda del servidor en una carpeta nueva.",
     startOutcome: "Si el servidor es nuevo, recibe una copia de esta bóveda. Si ya tiene una, esta computadora se une a esa bóveda en una carpeta nueva.",
     scan: "Escanear el código QR del servidor",
@@ -395,7 +401,7 @@ export const syncDevices = {
       kit: "Este código del kit de recuperación está mal escrito. Revisa cada grupo.",
       rejected: "El servidor rechazó este kit de recuperación. Puede pertenecer a otra bóveda.",
       joinRejected: "El servidor se negó a agregar este dispositivo. Inténtalo de nuevo con tu kit de recuperación.",
-      waiting: "El servidor agrega este dispositivo cuando el ancla de la bóveda esté en línea. Abre Ganbaru en tus otros dispositivos e inténtalo de nuevo con el mismo código.",
+      waiting: "El servidor agrega este dispositivo cuando el dispositivo principal de la bóveda esté en línea. Abre Ganbaru en tus otros dispositivos e inténtalo de nuevo con el mismo código.",
       notEnrolled: "La bóveda de este servidor aún no agregó este dispositivo. Inténtalo de nuevo en un momento.",
       noVault: "Este servidor aún no ejecuta ninguna bóveda. Agrégalo primero desde una computadora que tenga la bóveda.",
       alreadyOpen: "Esta bóveda ya está abierta en este dispositivo.",
@@ -429,6 +435,9 @@ export const syncDevices = {
   recoverMessage:
     "Usa esto solo si la computadora con la que se sincroniza este dispositivo ya no volverá a estar disponible. Este dispositivo deja de sincronizarse con tus otros dispositivos y conserva esta copia como su propia bóveda. Los cambios hechos en otros dispositivos ya no se sincronizarán con ella.",
   workingCopy: "Copiando la bóveda sincronizada a este dispositivo...",
+  waitingCopy: "Esperando a que tenga su copia de la bóveda...",
+  newCode: "Mostrar otro código",
+  continueWithoutWaiting: "Continuar sin esperar",
   addedTitle: (device: string) => `Se añadió ${device}`,
   addedDescription: "Tus dispositivos ya se sincronizan entre sí",
   syncedDetail: "Sincronizado",
@@ -472,6 +481,8 @@ export const syncDevices = {
     "No se pudo leer la clave de sincronización de este dispositivo desde el llavero del sistema. Desbloquea el llavero o vuelve a iniciar sesión y reintenta.",
   pairingDisabled:
     "Añadir dispositivos está desactivado en este dispositivo porque no se pudieron leer sus datos de dispositivos de sincronización guardados. Tu bóveda sigue funcionando aquí; reinicia la aplicación y, si continúa, vuelve a añadir el dispositivo.",
+  androidServiceSlow:
+    "Android está tardando demasiado en responder en este dispositivo. Espera un momento y reintenta.",
   coordinatorBusy:
     "La computadora con la que se sincroniza este dispositivo está atendiendo demasiadas conexiones en este momento. Espera un momento y reintenta.",
   unreachable:

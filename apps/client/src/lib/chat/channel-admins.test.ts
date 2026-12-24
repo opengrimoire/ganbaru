@@ -33,6 +33,7 @@ function channel(members: ScopeMember[], overrides: Partial<ScopeAccess> = {}): 
     anchoredHere: false,
     isChild: true,
     childSpacesOpen: true,
+    invitationsReady: true,
     shareBlock: null,
     earlierShares: [],
     channelFrozen: false,

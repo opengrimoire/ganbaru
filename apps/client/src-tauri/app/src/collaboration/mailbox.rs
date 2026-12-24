@@ -6,6 +6,8 @@
 //! cards it signs, so one device acknowledges each message and answers each acceptance against
 //! its own regrant budget.
 
+#[cfg(desktop)]
+use super::CollaborationError;
 use ganbaru_contacts::{CardMailbox, RELAY_PIN_BYTES, RelayAddress};
 use ganbaru_sync_contracts::mailbox::{MAILBOX_ID_BYTES, MailboxId};
 #[cfg(any(desktop, test))]
@@ -40,6 +42,18 @@ impl PersonMailbox {
             relay_pin: self.relay_pin,
             mailbox_id: *self.id.as_bytes(),
         }
+    }
+}
+
+/// Refuses with [`CollaborationError::NoMailbox`] when this device polls no person mailbox:
+/// invitations and codes are answered there, so nothing is shared or issued without one.
+#[cfg(desktop)]
+pub(crate) async fn require(pool: &SqlitePool) -> Result<(), CollaborationError> {
+    match load(pool).await? {
+        Some(_) => Ok(()),
+        None => Err(CollaborationError::NoMailbox(
+            "sharing starts on a device that polls the person mailbox".to_string(),
+        )),
     }
 }
 
@@ -97,6 +111,25 @@ pub(crate) async fn insert(pool: &SqlitePool, mailbox: &PersonMailbox) -> Result
     .execute(pool)
     .await
     .map_err(|error| format!("store the person mailbox: {error}"))?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Gives the mailbox on the relay with the certificate `pin` the address `relay`. Returns whether
+/// this device polls a mailbox there.
+#[cfg(any(desktop, test))]
+pub(crate) async fn follow_relay(
+    pool: &SqlitePool,
+    relay: &RelayAddress,
+    pin: &[u8; RELAY_PIN_BYTES],
+) -> Result<bool, String> {
+    let result = sqlx::query(
+        "UPDATE collaboration_mailbox SET relay_address = ? WHERE singleton = 1 AND relay_pin = ?",
+    )
+    .bind(relay.as_str())
+    .bind(pin.as_slice())
+    .execute(pool)
+    .await
+    .map_err(|error| format!("update the person mailbox address: {error}"))?;
     Ok(result.rows_affected() == 1)
 }
 

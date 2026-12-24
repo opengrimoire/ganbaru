@@ -4,10 +4,11 @@
 //! projects, folders, and the pages above a subpage form each result's route, and a query may name a result through
 //! its route as well as its title. Ranking adds four signals: how well the query matches the title and the route, how
 //! often and how recently the place was used (frecency), what the person picked before for the same typed text, and
-//! small priors by kind. Archived or inactive places and deeply nested ones rank a little lower.
+//! small priors by kind. Archived or inactive places and deeply nested ones rank a little lower. A word of the query
+//! that no place contains may match with a typo instead.
 
 use crate::fold::{FoldedText, fold_tokens};
-use crate::matcher::match_token;
+use crate::matcher::QueryToken;
 use crate::places::{ClientPlace, ContentView, NotesPlaces, PlaceKey, PlaceKind, PlaceWeight};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -46,6 +47,9 @@ pub struct SearchRequest {
     /// Places the person picked before for this typed text, with how strongly.
     #[serde(default)]
     pub boosts: Vec<PlaceWeight>,
+    /// Keys of the places the person searched for last, newest first, which an empty query lists.
+    #[serde(default)]
+    pub recents: Vec<String>,
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -214,7 +218,7 @@ impl NavigationIndex {
             pending.push(PendingPlace {
                 kind: PlaceKind::Page,
                 id: page.id.clone(),
-                title: page.title.clone(),
+                title: notes.shown_title(&page.title),
                 dimmed: false,
                 parents,
             });
@@ -227,7 +231,7 @@ impl NavigationIndex {
             pending.push(PendingPlace {
                 kind: PlaceKind::Database,
                 id: database.id.clone(),
-                title: database.title.clone(),
+                title: notes.shown_title(&database.title),
                 dimmed: false,
                 parents: vec![PlaceKey::new(PlaceKind::Page, &database.page_id)],
             });
@@ -319,26 +323,27 @@ impl NavigationIndex {
         self.places.is_empty()
     }
 
-    /// Run a search. An empty query lists the places used most.
+    /// Run a search. An empty query lists the request's recents.
     pub fn search(&self, request: &SearchRequest) -> SearchResults {
         let limit = request
             .limit
             .unwrap_or(DEFAULT_RESULT_LIMIT)
             .clamp(1, MAX_RESULT_LIMIT);
-        let boosts: HashMap<&str, f64> = request
-            .boosts
-            .iter()
-            .filter(|entry| entry.weight.is_finite() && entry.weight > 0.0)
-            .map(|entry| (entry.key.as_str(), entry.weight))
-            .collect();
         let tokens = fold_tokens(&request.query, MAX_QUERY_CHARS, MAX_QUERY_TOKENS);
         let results = if tokens.is_empty() {
-            self.recent(&boosts, limit)
+            self.recents(&request.recents, limit)
                 .into_iter()
                 .map(|position| self.result(position, &[]))
                 .collect()
         } else {
-            self.matches(&tokens, &boosts, limit)
+            let boosts: HashMap<&str, f64> = request
+                .boosts
+                .iter()
+                .filter(|entry| entry.weight.is_finite() && entry.weight > 0.0)
+                .map(|entry| (entry.key.as_str(), entry.weight))
+                .collect();
+            let (tokens, title_scores) = self.score_tokens(tokens);
+            self.matches(&tokens, &title_scores, &boosts, limit)
                 .into_iter()
                 .map(|position| {
                     let hits = self.token_hits(position, &tokens);
@@ -349,6 +354,28 @@ impl NavigationIndex {
         SearchResults { results }
     }
 
+    /// The ids of every destination the query finds, best first. A query without words keeps them all in order.
+    pub(crate) fn matching_ids(&self, query: &str) -> Vec<String> {
+        let tokens = fold_tokens(query, MAX_QUERY_CHARS, MAX_QUERY_TOKENS);
+        let found: Vec<usize> = if tokens.is_empty() {
+            self.destinations().map(|(position, _)| position).collect()
+        } else {
+            let (tokens, title_scores) = self.score_tokens(tokens);
+            self.matches(&tokens, &title_scores, &HashMap::new(), self.places.len())
+        };
+        found
+            .into_iter()
+            .map(|position| self.places[position].id.clone())
+            .collect()
+    }
+
+    fn score_tokens(&self, tokens: Vec<Vec<char>>) -> (Vec<QueryToken>, Vec<Vec<Option<f64>>>) {
+        tokens
+            .into_iter()
+            .map(|token| self.score_titles(token))
+            .unzip()
+    }
+
     fn destinations(&self) -> impl Iterator<Item = (usize, &IndexedPlace)> {
         self.places
             .iter()
@@ -356,46 +383,68 @@ impl NavigationIndex {
             .filter(|(_, place)| place.kind.is_destination())
     }
 
-    /// The most used places, for an empty query.
-    fn recent(&self, boosts: &HashMap<&str, f64>, limit: usize) -> Vec<usize> {
-        let mut scored: Vec<(usize, f64)> = self
-            .destinations()
-            .filter_map(|(position, place)| {
-                let weight =
-                    place.frecency + boosts.get(place.key.as_str()).copied().unwrap_or(0.0);
-                (weight > 0.0).then_some((position, weight))
+    /// The places `keys` names, in order and once each. Keys of places that are gone or no tab lands on are skipped.
+    fn recents(&self, keys: &[String], limit: usize) -> Vec<usize> {
+        let mut seen = HashSet::new();
+        keys.iter()
+            .filter_map(|key| self.by_key.get(&PlaceKey::from_raw(key)).copied())
+            .filter(|&position| self.places[position].kind.is_destination())
+            .filter(|&position| seen.insert(position))
+            .take(limit)
+            .collect()
+    }
+
+    /// Score a token against every title, allowing typos when no title contains it.
+    fn score_titles(&self, chars: Vec<char>) -> (QueryToken, Vec<Option<f64>>) {
+        let token = QueryToken::exact(chars);
+        let mut contained = false;
+        let scores: Vec<Option<f64>> = self
+            .places
+            .iter()
+            .map(|place| {
+                let found = token.find(&place.folded)?;
+                contained |= found.is_contained();
+                Some(found.score)
             })
             .collect();
-        Self::keep_best(&mut scored, limit);
-        scored.into_iter().map(|(position, _)| position).collect()
+        let corrected = if contained { None } else { token.with_typos() };
+        let Some(token) = corrected else {
+            return (token, scores);
+        };
+        let scores = self
+            .places
+            .iter()
+            .zip(scores)
+            .map(|(place, typed)| {
+                let corrected = token.find_corrected(&place.folded);
+                typed
+                    .into_iter()
+                    .chain(corrected.map(|found| found.score))
+                    .max_by(f64::total_cmp)
+            })
+            .collect();
+        (token, scores)
     }
 
     fn matches(
         &self,
-        tokens: &[Vec<char>],
+        tokens: &[QueryToken],
+        title_scores: &[Vec<Option<f64>>],
         boosts: &HashMap<&str, f64>,
         limit: usize,
     ) -> Vec<usize> {
-        let title_scores: Vec<Vec<Option<f64>>> = tokens
-            .iter()
-            .map(|token| {
-                self.places
-                    .iter()
-                    .map(|place| match_token(token, &place.folded).map(|found| found.score))
-                    .collect()
-            })
-            .collect();
         let phrase: Vec<char> = join_tokens(tokens);
         let mut scored: Vec<(usize, f64)> = Vec::new();
         for (position, place) in self.destinations() {
-            let Some(relevance) = self.relevance(position, &title_scores) else {
+            let Some(relevance) = self.relevance(position, title_scores) else {
                 continue;
             };
             let mut rank = relevance * RELEVANCE_WEIGHT;
             let title = place.folded.chars();
-            if title == phrase.as_slice() {
+            let name = &title[place.folded.name_start()..];
+            if title == phrase.as_slice() || name == phrase.as_slice() {
                 rank += EXACT_TITLE_BONUS;
-            } else if title.starts_with(&phrase) {
+            } else if title.starts_with(&phrase) || name.starts_with(&phrase) {
                 rank += PHRASE_PREFIX_BONUS;
             }
             rank += FRECENCY_WEIGHT * place.frecency.ln_1p();
@@ -446,11 +495,11 @@ impl NavigationIndex {
     }
 
     /// Where each token matched: the title when it can, otherwise the nearest route place that scores best.
-    fn token_hits(&self, position: usize, tokens: &[Vec<char>]) -> Vec<Option<TokenHit>> {
+    fn token_hits(&self, position: usize, tokens: &[QueryToken]) -> Vec<Option<TokenHit>> {
         tokens
             .iter()
             .map(|token| {
-                if let Some(found) = match_token(token, &self.places[position].folded) {
+                if let Some(found) = token.find(&self.places[position].folded) {
                     return Some(TokenHit {
                         place: position,
                         score: found.score,
@@ -459,10 +508,12 @@ impl NavigationIndex {
                 self.ancestors(position)
                     .enumerate()
                     .filter_map(|(distance, ancestor)| {
-                        match_token(token, &self.places[ancestor].folded).map(|found| TokenHit {
-                            place: ancestor,
-                            score: found.score - ROUTE_DISTANCE_PENALTY * distance as f64,
-                        })
+                        token
+                            .find(&self.places[ancestor].folded)
+                            .map(|found| TokenHit {
+                                place: ancestor,
+                                score: found.score - ROUTE_DISTANCE_PENALTY * distance as f64,
+                            })
                     })
                     .max_by(|left, right| left.score.total_cmp(&right.score))
             })
@@ -472,7 +523,7 @@ impl NavigationIndex {
     /// The folded positions each place matched, keyed by place.
     fn hit_positions(
         &self,
-        tokens: &[Vec<char>],
+        tokens: &[QueryToken],
         hits: &[Option<TokenHit>],
     ) -> Vec<(usize, Vec<usize>)> {
         let mut positions: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -480,7 +531,7 @@ impl NavigationIndex {
             let Some(hit) = hit else {
                 continue;
             };
-            let Some(found) = match_token(token, &self.places[hit.place].folded) else {
+            let Some(found) = token.find(&self.places[hit.place].folded) else {
                 continue;
             };
             match positions.iter_mut().find(|(place, _)| *place == hit.place) {
@@ -543,13 +594,13 @@ impl NavigationIndex {
     }
 }
 
-fn join_tokens(tokens: &[Vec<char>]) -> Vec<char> {
+fn join_tokens(tokens: &[QueryToken]) -> Vec<char> {
     let mut phrase = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 {
             phrase.push(' ');
         }
-        phrase.extend_from_slice(token);
+        phrase.extend_from_slice(&token.chars);
     }
     phrase
 }

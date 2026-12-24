@@ -21,6 +21,9 @@ pub struct ProviderInternalMcpConfig {
     /// approval prompt. Empty for a direct thread, and ignored by providers without a
     /// verified per-tool approval setting.
     pub pre_approved_tools: Vec<String>,
+    /// The pre-approved tools that only some runs are offered. An agent that refuses to start
+    /// when its tool list names an absent tool leaves them out.
+    pub conditional_tools: Vec<String>,
     /// The execution target an organizational run was authorized for, set exactly when
     /// `organizational_authority` is. A driver that enforces scopes fails closed without it.
     pub organizational_scope: Option<ProviderOrganizationalScope>,
@@ -170,11 +173,29 @@ pub struct ProviderFamilyMetadataRead {
     #[serde(default)]
     pub install_guide: Option<ProviderInstallGuide>,
     pub default_executable_candidates: Vec<String>,
+    /// The folder the CLI keeps its sign-in in, which a configuration can replace; `None` when
+    /// the program has no such setting.
+    #[serde(default)]
+    pub home: Option<ProviderHomeSetting>,
+    /// Whether an installed CLI gets a configuration without the person asking for one.
+    #[serde(default)]
+    pub automatic_setup: bool,
     pub implementation_status: ProviderImplementationStatus,
     pub maturity: ProviderMaturity,
     pub protocol_name: String,
     pub potential_capabilities: Vec<ProviderCapability>,
     pub unavailable_reason: Option<String>,
+}
+
+/// How a provider's CLI learns which folder keeps its sign-in.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderHomeSetting {
+    /// The environment variable the CLI reads the folder from.
+    pub variable: String,
+    /// Whether a configuration may set the folder only through its home field, never as an
+    /// environment variable.
+    pub reserved: bool,
 }
 
 /// The provider's own install instructions for its CLI.
@@ -230,6 +251,25 @@ pub enum ProviderAuthSource {
     ApiKey,
     /// The account login the CLI keeps in its own home.
     AccountLogin,
+    /// A cloud project the provider configuration names, billed by the cloud vendor.
+    CloudProject,
+    /// A model provider of the person's own that the provider configuration names, with or
+    /// without a key.
+    ModelProvider,
+}
+
+/// Whom the account behind a provider configuration may work for.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderAccountUse {
+    /// An API key whose vendor lets its holder serve other people.
+    ServesOthers,
+    /// A key or sign-in that draws on a personal plan.
+    OwnerOnly,
+    /// An account sign-in.
+    Subscription,
+    /// Nothing tells which account a run uses, which counts as a subscription.
+    Unknown,
 }
 
 /// What the signed-in account pays for the provider, when the CLI reports it. The app ranks
@@ -270,8 +310,9 @@ pub struct ProviderUpdateRead {
     pub instance_id: ProviderInstanceId,
     pub current_version: String,
     pub latest_version: String,
-    /// The provider's own update command, as the person would type it.
-    pub update_command: String,
+    /// The provider's own update command, as the person would type it; `None` for an agent whose
+    /// newer release only the ACP registry names.
+    pub update_command: Option<String>,
     /// Whether Ganbaru can run the update command; `false` when a package manager or the
     /// system owns the install and updates it instead.
     pub runs_in_app: bool,
@@ -316,6 +357,10 @@ pub struct ProviderProbeResult {
     /// the probed version is older, so agent runs fail while direct threads still start.
     #[serde(default)]
     pub agent_minimum_version: Option<String>,
+    /// The command that brings the probed version into the supported range, present only when it
+    /// is not the family's own update command.
+    #[serde(default)]
+    pub update_command: Option<String>,
     /// Usage limits the provider reported during the probe; `None` when it cannot report them
     /// without a turn. The app keeps them as the device's newest limit observation rather
     /// than inside the stored probe.

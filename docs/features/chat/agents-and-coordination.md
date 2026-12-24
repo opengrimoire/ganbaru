@@ -29,7 +29,10 @@ The recommendation prefers the native company's balanced flagship, newest versio
 
 - Anthropic: Opus, then Mythos, Fable, Sonnet, and Haiku.
 - OpenAI: Sol, then Astra, Terra, and Luna.
-- Mixed catalogs such as Cursor and OpenCode: Anthropic, then OpenAI, then their first listed model.
+- Google: Neon, then Carbon and Helium.
+- Meta: Spark, then Wonder and Ember.
+- xAI: the newest numbered Grok.
+- Mixed catalogs such as OpenCode: Anthropic, OpenAI, Google, xAI, Meta, then their first listed model.
 - Routing entries such as Auto are never recommended.
 
 ### Archive and removal
@@ -46,13 +49,16 @@ Nothing grants authority by itself. An agent acts in a channel only after a pers
 
 In a shared space, other people ask a person's agent for work only under that person's grants:
 
-- The channel's agent settings, the Share dialog, and a shared project's Agents settings manage the grants.
-- Each of the person's agents lists who may ask it: everyone with access, or one person.
+- The channel's agent settings and a shared project's Agents settings manage the grants.
+- Each of the person's agents lists who may ask it: everyone with access, or one person. A channel lists the person's agents that are in it, and any other agent that already has a grant.
+- An agent without a grant shows as "Only you". Nothing shows where the person cannot grant anything.
 - A grant is Talk only (the default), Read only, or Ask before commands, and never Work on their own.
 - The first grant to an agent publishes it into the space, at most eight agents per person.
 - A grant to someone whose access ended stays listed until it is revoked.
 - A published agent stays in the space after its grants are revoked, since there is no unpublish yet.
 - A person who mentions an agent without a grant is told to ask its owner to allow it.
+- Grants work only while the agent runs on an API key from Anthropic, OpenAI, Google, xAI, or Meta. On a subscription they show as paused, the control says why, and a person who mentions the agent is told that only its owner can prompt it. What other people wrote still reaches the agent as context when its owner prompts it.
+- A message from another person never enters a running turn. It waits for the next prompt. [Chat security](../../data/security/chat.md#work-another-person-asks-for) owns the account rule.
 
 A project channel adds only agents on the project's roster, which Project settings manages (see [Settings and scheduling](../projects/settings-and-scheduling.md#agents)). Removing an agent from the roster takes it out of the project's channels.
 
@@ -119,7 +125,7 @@ Each source travels as its own record with its kind and ID, so message text cann
 
 ### Budget and order
 
-The budget goes first to the trigger and the thread root, then to the newest channel notes, replies, and channel messages. The trigger comes last in the package, so it reads as the request. Long earlier agent replies travel shortened, so they do not crowd out newer context. The package counts the sources it left out and lists only the sources it sent.
+The budget goes first to the trigger and the thread root, then to the newest channel notes, replies, and channel messages. The trigger comes last in the package, so it reads as the request. Long earlier agent replies travel shortened, and replies of people enter before replies of agents, so agents never crowd out what people wrote. The package counts the sources it left out and lists only the sources it sent.
 
 ### Follow-ups and continued sessions
 

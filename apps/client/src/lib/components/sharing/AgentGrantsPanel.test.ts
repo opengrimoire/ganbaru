@@ -10,7 +10,6 @@ const api = vi.hoisted(() => ({
   loadAgentAccess: vi.fn<(place: AgentAccessPlace) => Promise<AgentAccess>>(),
   listChatAgents: vi.fn<(archived: boolean) => Promise<ChatAiAgentRead[]>>(),
   readChatSettings: vi.fn<() => Promise<unknown>>(),
-  openSettings: vi.fn<(section: string) => void>(),
 }));
 vi.mock("$lib/api/agent-grants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/api/agent-grants")>()),
@@ -22,7 +21,6 @@ vi.mock("$lib/api/collaboration", async (importOriginal) => ({
 }));
 vi.mock("$lib/api/chat/coordination", () => ({ listChatAgents: api.listChatAgents }));
 vi.mock("$lib/api/chat/settings", () => ({ readChatSettings: api.readChatSettings }));
-vi.mock("$lib/stores/settings-launcher.svelte", () => ({ getSettingsLauncher: () => ({ open: api.openSettings }) }));
 
 const shared: AgentAccess = {
   home: "shared",
@@ -32,6 +30,14 @@ const shared: AgentAccess = {
   published: [],
   members: [],
 };
+
+function localAgent(id: string, displayName: string): ChatAiAgentRead {
+  return { participant: { id, displayName, archivedAt: null }, hiddenAt: null, providerFamilyId: "claude" } as unknown as ChatAiAgentRead;
+}
+
+function publishedAgent(agentId: string, name: string): AgentAccess["published"][number] {
+  return { agentId, publishedId: `agent-of:${"B".repeat(32)}:${agentId}`, name, hue: 1, providerLabel: "Claude", grants: [{ grantee: "everyone", ceiling: "read" }] };
+}
 
 /** Settles the reads a mount starts and renders what they resolved to. */
 async function settle(): Promise<void> {
@@ -49,9 +55,8 @@ describe("AgentGrantsPanel", () => {
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     api.loadAgentAccess.mockReset().mockResolvedValue(shared);
-    api.listChatAgents.mockReset().mockResolvedValue([]);
-    api.readChatSettings.mockReset().mockResolvedValue({ providerFamilies: [] });
-    api.openSettings.mockReset();
+    api.listChatAgents.mockReset().mockResolvedValue([localAgent("agent:one", "Helper")]);
+    api.readChatSettings.mockReset().mockResolvedValue({ providerFamilies: [], ownerOnlyFamilies: [] });
     target = document.createElement("div");
     document.body.append(target);
   });
@@ -63,15 +68,15 @@ describe("AgentGrantsPanel", () => {
     vi.restoreAllMocks();
   });
 
-  function mountPanel(quietWhileLoading = false): void {
+  function mountPanel(quietWhileLoading = false, channelAgentIds: ReadonlySet<string> | null = null): void {
     component = mount(AgentGrantsPanel, {
       target,
-      props: { place: { kind: "channel", channelId: "channel:a" }, headingClass: "", quietWhileLoading },
+      props: { place: { kind: "channel", channelId: "channel:a" }, quietWhileLoading, channelAgentIds },
     });
     flushSync();
   }
 
-  it("shows a loading state until the access read settles, then names what a grant covers", async () => {
+  it("shows a loading state until the access read settles, then lists each agent as only its owner's", async () => {
     let resolve: (access: AgentAccess) => void = () => undefined;
     api.loadAgentAccess.mockReturnValue(new Promise((done) => { resolve = done; }));
     mountPanel();
@@ -80,7 +85,8 @@ describe("AgentGrantsPanel", () => {
     resolve(shared);
     await settle();
     expect(target.querySelector("section")?.getAttribute("aria-busy")).toBe("false");
-    expect(target.textContent).toContain("Garden");
+    expect(target.textContent).toContain("Helper");
+    expect(target.textContent).toContain("Only you");
   });
 
   it("draws nothing during the first read where the host asks it to stay quiet", () => {
@@ -105,58 +111,44 @@ describe("AgentGrantsPanel", () => {
     resolve(shared);
     await settle();
     expect(api.loadAgentAccess).toHaveBeenCalledTimes(2);
-    expect(target.textContent).toContain("Garden");
+    expect(target.textContent).toContain("Helper");
   });
 
   it("keeps the panel when provider names cannot be read", async () => {
     api.readChatSettings.mockRejectedValue(new Error("settings unavailable"));
     mountPanel();
     await settle();
-    expect(target.textContent).toContain("Garden");
+    expect(target.textContent).toContain("Helper");
   });
 
-  it("links an empty agent list to agent settings", async () => {
+  it("draws nothing without an agent to grant", async () => {
+    api.listChatAgents.mockResolvedValue([]);
     mountPanel();
     await settle();
-    const link = [...target.querySelectorAll("button")].find((button) => button.textContent?.includes("Open agent settings"));
-    if (!link) throw new Error("The empty list links to agent settings");
-    link.click();
-    expect(api.openSettings).toHaveBeenCalledWith("agents");
+    expect(target.querySelector("section")).toBeNull();
   });
 
-  it("describes what each grant's level lets the agent do", async () => {
-    api.loadAgentAccess.mockResolvedValue({
-      ...shared,
-      published: [{
-        agentId: "agent:one",
-        publishedId: `agent-of:${"B".repeat(32)}:agent:one`,
-        name: "Helper",
-        hue: 1,
-        providerLabel: "Codex",
-        grants: [{ grantee: "everyone", ceiling: "read" }],
-      }],
-    });
-    mountPanel();
+  it("lists only the channel's agents and the ones someone may already ask", async () => {
+    api.listChatAgents.mockResolvedValue([localAgent("agent:one", "Helper"), localAgent("agent:two", "Writer"), localAgent("agent:three", "Reviewer")]);
+    api.loadAgentAccess.mockResolvedValue({ ...shared, published: [publishedAgent("agent:three", "Reviewer")] });
+    mountPanel(false, new Set(["agent:one"]));
     await settle();
-    expect(target.textContent).toContain("Agents read the project's folders but cannot change them.");
-    expect(target.textContent).not.toContain("Nobody else can ask this agent yet.");
+    expect(target.textContent).toContain("Helper");
+    expect(target.textContent).toContain("Reviewer");
+    expect(target.textContent).not.toContain("Writer");
   });
 
-  it("explains a published agent that nobody is granted yet", async () => {
-    api.loadAgentAccess.mockResolvedValue({
-      ...shared,
-      published: [{
-        agentId: "agent:one",
-        publishedId: `agent-of:${"B".repeat(32)}:agent:one`,
-        name: "Helper",
-        hue: 1,
-        providerLabel: "Codex",
-        grants: [],
-      }],
-    });
+  it("pauses the grants of an agent on a personal account and says why", async () => {
+    api.readChatSettings.mockResolvedValue({ providerFamilies: [], ownerOnlyFamilies: ["claude"] });
+    api.loadAgentAccess.mockResolvedValue({ ...shared, published: [publishedAgent("agent:one", "Helper")] });
     mountPanel();
     await settle();
-    expect(target.textContent).toContain("Nobody else can ask this agent yet.");
+    expect(target.textContent).toContain("Paused");
+    expect(target.textContent).not.toContain("Add");
+    expect(target.querySelector<HTMLButtonElement>(".grant-revoke")?.disabled).toBe(false);
+    const paused = [...target.querySelectorAll("button")].find((button) => button.textContent === "Paused");
+    expect(paused?.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(paused?.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Others can ask this agent only when it uses an API key");
   });
 
   it("draws nothing for a personal channel", async () => {

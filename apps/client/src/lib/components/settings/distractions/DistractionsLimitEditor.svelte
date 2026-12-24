@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import Eraser from "@lucide/svelte/icons/eraser";
   import Save from "@lucide/svelte/icons/save";
@@ -16,9 +16,11 @@
     getDistractions,
     type DistractionsUsageLimitEntryDraft,
   } from "$lib/stores/distractions.svelte";
+  import { createPhoneApps } from "$lib/stores/phone-apps.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { getDistractionsUsage } from "$lib/stores/distractions-usage.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import UnavailableAction from "$lib/components/ui/UnavailableAction.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import DistractionsAppSelector, {
@@ -64,6 +66,8 @@
   const distractions = getDistractions();
   const usage = getDistractionsUsage();
   const theme = getTheme();
+  const phoneApps = createPhoneApps();
+  onMount(() => phoneApps.follow());
   const { t } = getLocalization();
   const isAndroid = __GANBARU_BUILD_PLATFORM__ === "android";
   const SOURCE_COLOR_GRID_COLUMNS = 4;
@@ -727,20 +731,22 @@
 
                 <div class="flex min-w-0 flex-col gap-1">
                   <span class="text-[0.733333rem] font-medium text-muted-foreground">{t("settings.distractions.limits.editor.mobile")}</span>
-                  {#if isAndroid}
-                    <div class="field flex min-w-0 items-center gap-1 px-1.5">
+                  <div class="field flex min-w-0 items-center gap-1 px-1.5">
+                    {#if phoneApps.unavailable}
+                      <UnavailableAction reason={t("settings.distractions.mobile.noPhoneApps")} class={["min-w-0 flex-1 truncate rounded-sm px-1.5 py-1 text-left text-[0.8rem] outline-none", entry.mobileAppName ? "text-foreground" : "text-muted-foreground"].join(" ")}>
+                        {entry.mobileAppName || t("settings.distractions.limits.editor.chooseApp")}
+                      </UnavailableAction>
+                    {:else}
                       <button type="button" onclick={() => openMobileAppPicker(entry.id)} class={["min-w-0 flex-1 truncate rounded-sm px-1.5 py-1 text-left text-[0.8rem] outline-none hover:bg-accent", entry.mobileAppName ? "text-foreground" : "text-muted-foreground"]}>
                         {entry.mobileAppName || t("settings.distractions.limits.editor.chooseApp")}
                       </button>
-                      {#if entry.mobileAppName}
-                        <button type="button" onclick={() => clearMobileApp(entry.id)} aria-label={t("settings.distractions.limits.editor.clearMobileApp")} class="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"><Eraser size={12} /></button>
-                      {/if}
-                    </div>
-                    {#if entry.mobileAppName && !entry.mobileAppPackage}
-                      <span class="text-[0.7rem] text-destructive">{t("settings.distractions.mobile.reselectForAndroid")}</span>
                     {/if}
-                  {:else}
-                    <input value={entry.mobileAppName} oninput={(event) => updateEntry(entry.id, "mobileAppName", event.currentTarget.value)} class="field min-w-0 px-2.5 text-[0.8rem] text-foreground" placeholder={t("settings.distractions.limits.editor.mobilePlaceholder")} />
+                    {#if entry.mobileAppName}
+                      <button type="button" onclick={() => clearMobileApp(entry.id)} aria-label={t("settings.distractions.limits.editor.clearMobileApp")} class="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"><Eraser size={12} /></button>
+                    {/if}
+                  </div>
+                  {#if entry.mobileAppName && !entry.mobileAppPackage}
+                    <span class="text-[0.7rem] text-destructive">{t("settings.distractions.mobile.reselectForAndroid")}</span>
                   {/if}
                 </div>
 

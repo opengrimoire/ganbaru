@@ -115,7 +115,7 @@ pub(super) async fn dispatch_codex_command(
                 clear_codex_command_route(live);
                 return Err(ChatError::new(
                     ChatErrorCode::Protocol,
-                    "Codex did not accept the review as in progress",
+                    "OpenAI did not accept the review as in progress",
                     true,
                 ));
             }
@@ -216,7 +216,7 @@ pub(crate) fn goal_request(
     if objective.is_empty() || objective.len() > 4_000 || objective.contains('\0') {
         return Err(ChatError::validation(
             "prompt",
-            "Codex goal objectives must contain 1 to 4,000 characters",
+            "OpenAI goal objectives must contain 1 to 4,000 characters",
         ));
     }
     Ok((
@@ -256,7 +256,7 @@ fn format_goal_response(response: &Value) -> String {
 
 fn format_mcp_response(response: &Value) -> String {
     let Some(servers) = response.get("data").and_then(Value::as_array) else {
-        return "Codex returned no MCP server status entries.".to_string();
+        return "OpenAI returned no MCP server status entries.".to_string();
     };
     if servers.is_empty() {
         return "No MCP servers are configured.".to_string();
@@ -346,7 +346,7 @@ pub(crate) fn parse_mcp_status_page(response: &Value) -> ChatResult<McpStatusPag
 fn mcp_status_protocol_error(detail: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::Protocol,
-        format!("Codex returned an invalid MCP server status {detail}"),
+        format!("OpenAI returned an invalid MCP server status {detail}"),
         false,
     )
 }

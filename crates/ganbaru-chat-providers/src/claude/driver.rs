@@ -1,5 +1,6 @@
 //! Claude Code provider driver over the native SDK JSONL protocol.
 
+use super::CLAUDE_FAMILY;
 use super::home::*;
 use super::instructions::{ClaudeSessionInstructions, session_instructions};
 use super::normalizer::{ClaudeEventNormalizer, ClaudeRouteState, usage_reply_status};
@@ -17,7 +18,7 @@ use crate::events::*;
 use crate::models::*;
 use crate::process::{ProviderProcessConfig, spawn_provider_process};
 use crate::{DriverOperationContext, ProviderEventSink};
-use ganbaru_chat_contracts::model_recommendation::{NativeCompany, recommended_model_id};
+use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
@@ -35,7 +36,7 @@ pub(super) const SESSION_FORCE_STOP: Duration = Duration::from_secs(2);
 pub(super) static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 pub(super) static NEXT_UUID: AtomicU64 = AtomicU64::new(1);
 /// Provider name in sandbox errors.
-pub(super) const CLAUDE_PROVIDER_NAME: &str = "Claude";
+pub(super) const CLAUDE_PROVIDER_NAME: &str = "Anthropic";
 /// Longest wait for the plan limits a status probe reads; a CLI that does not answer the
 /// experimental request leaves the probe result unaffected.
 const USAGE_LIMITS_READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -73,6 +74,8 @@ pub(super) struct ClaudeLiveSession {
     pub(super) expected_shutdown: Arc<AtomicBool>,
     pub(super) terminal_error: Arc<Mutex<Option<ChatError>>>,
     pub(super) session_id: ProviderSessionId,
+    /// How the CLI said at its start that the session authenticates.
+    pub(super) auth_source: Option<ProviderAuthSource>,
     pub(super) effective_model: Option<ModelId>,
     pub(super) effective_effort: Option<String>,
     pub(super) effective_fast_mode: Option<bool>,
@@ -137,7 +140,7 @@ impl ClaudeProviderDriver {
         if configuration.family_id.as_str() != "claude" {
             return Err(ChatError::validation(
                 "familyId",
-                "Claude driver requires the Claude provider family",
+                "Anthropic driver requires the Anthropic provider family",
             ));
         }
         validate_provider_config(&configuration)?;
@@ -154,30 +157,6 @@ impl ClaudeProviderDriver {
     #[cfg(test)]
     pub(super) fn set_connection_factory(&mut self, factory: TestConnectionFactory) {
         self.connection_factory = Some(factory);
-    }
-
-    pub fn metadata_read() -> ProviderFamilyMetadataRead {
-        ProviderFamilyMetadataRead {
-            family_id: ProviderFamilyId::new("claude")
-                .expect("static Claude family ID must be valid"),
-            display_name: crate::registry::CLAUDE_DISPLAY_NAME.to_string(),
-            configuration_schema_version: 1,
-            supported_platforms: vec![
-                "linux".to_string(),
-                "windows".to_string(),
-                "macos".to_string(),
-            ],
-            minimum_tested_cli_version: Some(MINIMUM_CLAUDE_VERSION.to_string()),
-            maximum_tested_cli_version: Some(CLAUDE_COMPATIBILITY.maximum_tested.to_string()),
-            update_command: Some("claude update".to_string()),
-            install_guide: crate::cli_install::install_guide("claude"),
-            default_executable_candidates: vec!["claude".to_string()],
-            implementation_status: ProviderImplementationStatus::Available,
-            maturity: ProviderMaturity::Stable,
-            protocol_name: "claude-stream-json".to_string(),
-            potential_capabilities: claude_capability_kinds(),
-            unavailable_reason: None,
-        }
     }
 
     pub(super) async fn probe_snapshot(
@@ -361,14 +340,14 @@ impl ClaudeProviderDriver {
         if self.live.is_some() {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Claude session is already running",
+                "Anthropic session is already running",
                 true,
             ));
         }
         if input.provider_instance_id() != &self.configuration.instance_id {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Claude provider instance does not match the session request",
+                "Anthropic provider instance does not match the session request",
                 false,
             ));
         }
@@ -441,7 +420,7 @@ impl ClaudeProviderDriver {
         self.cached_commands = initialize.commands.clone();
         self.cached_models = Some(ProviderModelCatalog {
             instance_id: self.configuration.instance_id.clone(),
-            recommended_model_id: recommended_model_id(NativeCompany::Anthropic, &models),
+            recommended_model_id: recommended_model_id(CLAUDE_FAMILY.native_company, &models),
             models,
             source: ModelCatalogSource::Provider,
             discovered_at: now_utc()?,
@@ -532,6 +511,10 @@ impl ClaudeProviderDriver {
             expected_shutdown,
             terminal_error,
             session_id: session_id.clone(),
+            auth_source: initialize
+                .account
+                .as_ref()
+                .and_then(ClaudeAccount::auth_source),
             effective_model: model,
             effective_effort: effort,
             effective_fast_mode: fast_mode,
@@ -593,11 +576,11 @@ impl ClaudeProviderDriver {
         let live = self
             .live
             .as_mut()
-            .ok_or_else(|| ChatError::driver_unavailable("Claude session is not running"))?;
+            .ok_or_else(|| ChatError::driver_unavailable("Anthropic session is not running"))?;
         if &live.session_id != session_id {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Claude session identity does not match the active session",
+                "Anthropic session identity does not match the active session",
                 false,
             ));
         }

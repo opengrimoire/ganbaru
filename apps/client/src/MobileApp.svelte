@@ -28,7 +28,7 @@
     recoverLoadFailure,
     type LoadFailure,
   } from "$lib/module-load-recovery";
-  import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
+  import { isTextEntryElement, revealFocusedTextEntry } from "$lib/mobile/keyboard";
   import { provideSideDrawers } from "$lib/mobile/side-drawers.svelte";
   import { watchPageActivity } from "$lib/mobile/page-activity";
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
@@ -37,9 +37,11 @@
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
   import { browserIdleScheduler, DeferredSurfaceQueue, watchInteractionHolds } from "$lib/mobile/deferred-surfaces";
   import { fingerprintOf, localDayFingerprint, ResumeReconcileGate } from "$lib/mobile/resume-gate";
-  import { mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
+  import { readMobileProjectPictures, saveMobileProjectPictures, type MobileProjectPicture } from "$lib/mobile/project-pictures";
+  import { mobileProjectsStartSettled, mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { MOBILE_KEPT_PLACE_LIMIT, isMobileKeptPlace, nextMobilePlaces, type MobileKeptPlaceName, type MobilePlaceEntry } from "$lib/mobile/kept-places";
   import { availableAppViews, type View } from "$lib/navigation";
+  import { keepProjectPicturesReady, useReadyProjectPictures } from "$lib/projects/ready-pictures.svelte";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
   import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
@@ -58,8 +60,10 @@
   import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { getZoom } from "$lib/stores/zoom.svelte";
+  import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
   import { flushConfig } from "$lib/vault/config";
   import { sameTabLocation, tabProjectIds } from "$lib/workspace-tabs/model";
+  import { workspaceTabIconProjectId } from "$lib/workspace-tabs/presentation";
 
   type CalendarComponent = typeof import("$lib/components/calendar/CalendarView.svelte").default;
   type ProjectsComponent = typeof import("$lib/components/projects/ProjectsView.svelte").default;
@@ -213,6 +217,8 @@
   let sectionElement = $state<HTMLElement | null>(null);
   let TabSwitcherSurface = $state<TabSwitcherComponent | null>(null);
   let SearchFieldSurface = $state<MobileSearchFieldComponent | null>(null);
+  /** The top bar's search field is open, with its results page over the view. */
+  let searchShown = $state(false);
   let searchFieldFailure = $state<string | null>(null);
   let markBackendReady = (): void => undefined;
   /** Settles once the database is ready, so restoring a tab never loads a store before it. */
@@ -234,6 +240,29 @@
       showSection("projects");
       return true;
     },
+  });
+
+  const vaultId = requireActiveVaultIdentity();
+  const keptProjectPictures = readMobileProjectPictures(vaultId);
+
+  /** A project's picture as the store has it, or as the last run left it until the store loads. */
+  function projectPicture(projectId: string | null): MobileProjectPicture | null {
+    if (projectId === null) return null;
+    if (projectsStore?.loaded) return projectsStore.projectById(projectId) ?? null;
+    return keptProjectPictures.find((picture) => picture.id === projectId) ?? null;
+  }
+
+  /** The project whose picture starts the top bar. */
+  const topBarProject = $derived(projectPicture(workspaceTabIconProjectId(workspaceTabs.activeTab)));
+
+  // The top bar's picture is known from the last run, so it loads before the store names the others.
+  const firstProject = untrack(() => topBarProject);
+  if (firstProject) void keepProjectPicturesReady([firstProject]);
+  useReadyProjectPictures(() => projectsStore?.loaded ? [...projectsStore.groups, ...projectsStore.projects] : null);
+
+  $effect(() => {
+    if (!projectsStore?.loaded) return;
+    saveMobileProjectPictures(vaultId, tabProjectIds(workspaceTabs.tabs).map(projectPicture).filter((picture) => picture !== null));
   });
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
@@ -260,26 +289,34 @@
   const topBarVisible = $derived(
     section === "projects" && (!projectSetupShown || workspaceTabs.tabs.length > 1 || sharedScopes.roots.length > 0),
   );
-  /** Whether the section shows its view, rather than a loader or an error. */
-  const surfaceShown = $derived(!loadError && Boolean(
-    showsCalendar ? CalendarSurface
-      : workspaceSurface === "projects" ? ProjectsSurface && projectViewComponents
-      : workspaceSurface === "notes" ? NotesSurface
-      : workspaceSurface === "chat" && ChatSurface,
-  ));
-  /** Whether a place's view component is loaded, so the place can mount. */
+  const projectsStartSettled = $derived(mobileProjectsStartSettled(projectsStore && {
+    loaded: projectsStore.loaded,
+    loadFailed: projectsStore.loadError !== null,
+    restoring: workspaceTabs.restoring,
+  }));
+  /** Stays true once the Projects view could show, so a later tab switch or retry keeps the view in place of a loader. */
+  let projectsStarted = $state(false);
+  $effect(() => {
+    if (projectsStartSettled) projectsStarted = true;
+  });
+  /** Whether a place can mount: its view component is loaded and, for Projects, the first project to show is known. */
   function placeReady(place: MobileKeptPlaceName): boolean {
     if (place === "calendar") return CalendarSurface !== null;
-    if (place === "projects") return ProjectsSurface !== null && projectViewComponents !== null;
+    if (place === "projects") {
+      return ProjectsSurface !== null && projectViewComponents !== null && (projectsStarted || projectsStartSettled);
+    }
     if (place === "notes") return NotesSurface !== null;
     return ChatSurface !== null;
   }
+  /** The bottom bar place the section asks for, whether or not it can show yet. */
+  const sectionPlace = $derived(showsCalendar ? "calendar" : workspaceSurface);
+  /** Whether the section shows its view, rather than a loader or an error. */
+  const surfaceShown = $derived(!loadError && isMobileKeptPlace(sectionPlace) && placeReady(sectionPlace));
   /** The bottom bar place on screen, with the props it shows with, or null when none is, as while project setup shows. */
   const shownPlace = $derived.by((): MobilePlaceEntry | null => {
     if (loadError || projectSetupShown) return null;
-    const place = showsCalendar ? "calendar" : workspaceSurface;
-    if (!isMobileKeptPlace(place) || !placeReady(place)) return null;
-    return { place, inProject: place !== "calendar" && projectContentOpen };
+    if (!isMobileKeptPlace(sectionPlace) || !placeReady(sectionPlace)) return null;
+    return { place: sectionPlace, inProject: sectionPlace !== "calendar" && projectContentOpen };
   });
   let placesBefore: MobilePlaceEntry[] = [];
   /** The mounted places, the shown one first: a place left stays mounted and hidden, so coming back rebuilds nothing. */
@@ -298,10 +335,14 @@
   });
   $effect(() => listenForMemoryTrims(memoryTrim));
   /** Whether a tab's page is what the phone shows, as far as the shell knows. */
-  const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !projectSetupShown && !sectionCovered);
+  const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !searchShown && !projectSetupShown && !sectionCovered);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
-  /** The keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
-  const bottomNavigationVisible = $derived(!viewport.bottomChromeCovered);
+  /** Whether the keyboard that the search field opened is still leaving after the search closed. */
+  let searchKeyboardLeaving = $state(false);
+  /** The search field's keyboard lies over the shell, which keeps its size and its bar until that keyboard is gone. */
+  const keyboardOverShell = $derived(searchShown || searchKeyboardLeaving);
+  /** Any other keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
+  const bottomNavigationVisible = $derived(keyboardOverShell || !viewport.bottomChromeCovered);
   const barDestination = $derived<MobileBarDestination>(page ?? section);
   /** A page's frame: the visible area between the status bar and the bottom bar. */
   const PAGE_FRAME_STYLE = "background-color: var(--cal-bg); left: var(--visual-viewport-offset-left); top: calc(var(--visual-viewport-offset-top) + var(--safe-area-top)); width: var(--visual-viewport-width); height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-bottom-chrome-h)); padding: 0 var(--safe-area-right) 0 var(--safe-area-left);";
@@ -987,6 +1028,20 @@
     }
   }
 
+  $effect(() => {
+    if (!viewport.keyboardOpen) searchKeyboardLeaving = false;
+  });
+
+  function setSearchShown(shown: boolean): void {
+    searchShown = shown;
+    searchKeyboardLeaving = !shown && viewport.keyboardOpen;
+  }
+
+  /** A field that takes over the search field's keyboard makes the page follow it. */
+  function handleFocusIn(event: FocusEvent): void {
+    if (event.target instanceof Element && isTextEntryElement(event.target)) searchKeyboardLeaving = false;
+  }
+
   // The surface holding the caret shrinks on every frame of the keyboard slide, so the caret is kept above the
   // keyboard on the same frame.
   $effect(() => {
@@ -1112,10 +1167,10 @@
     return () => setKeyboardBottomChrome(0);
   });
 
-  // Pages, toasts, and panels end above the bar while it shows.
+  // Pages, toasts, and panels end above the bar, or above a keyboard that covers it.
   $effect(() => {
     const root = document.documentElement;
-    root.style.setProperty("--mobile-bottom-chrome-h", bottomNavigationVisible ? "var(--mobile-bottom-nav-h)" : "0px");
+    root.style.setProperty("--mobile-bottom-chrome-h", !viewport.bottomChromeCovered ? "var(--mobile-bottom-nav-h)" : "0px");
     return () => root.style.removeProperty("--mobile-bottom-chrome-h");
   });
 
@@ -1229,10 +1284,13 @@
   {/if}
 {/snippet}
 
+<svelte:document onfocusin={handleFocusIn} />
+
 <div
   bind:this={shellElement}
   class="mobile-app-shell mobile-viewport-height flex w-screen flex-col overflow-hidden text-foreground"
   data-size-class={viewport.sizeClass}
+  style:--page-keyboard-inset={keyboardOverShell ? "0px" : undefined}
   style="background-color: var(--cal-bg); width: calc(100vw * var(--mobile-interface-scale-inverse, 1)); height: calc((100vh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); height: calc((100dvh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
 >
   {#if !backendReady && !loadError}
@@ -1255,23 +1313,26 @@
     <div bind:this={drawerPageElement} class="flex min-h-0 flex-1 flex-col" data-mobile-drawer-page>
     {#if topBarVisible}
     <MobileTopBar
+      project={topBarProject}
       {SearchFieldSurface}
       {searchFieldFailure}
       onRetrySearchField={loadSearchField}
+      onSearchShown={setSearchShown}
       onOpenTabs={() => void openTabs()}
     />
     {/if}
 
-    <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
-      <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. While it shows, the place
-           is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page.
+    <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);" data-mobile-search-host>
+      <!-- A new tab shows an empty page over the last place, and the search field shows its results over it. The place stays mounted, so
+           leaving either is instant. While one shows, the place is its own stacking context, so none of its layers, such as the Calendar
+           create button, paint above the page.
            Project setup hides the places instead, so the ones left stay mounted for when setup ends. -->
       <div
         class="h-full"
         class:hidden={projectSetupShown}
-        class:isolate={blankTab}
-        inert={blankTab || projectSetupShown}
-        aria-hidden={blankTab ? "true" : undefined}
+        class:isolate={blankTab || searchShown}
+        inert={blankTab || searchShown || projectSetupShown}
+        aria-hidden={blankTab || searchShown ? "true" : undefined}
       >
         {#if loadError}
           <div class="flex h-full p-6">
@@ -1318,8 +1379,9 @@
         <div
           class="h-full"
           class:hidden={!projectSetupShown}
+          class:isolate={searchShown}
           style="--page-keyboard-inset: 0px; --background: var(--cal-bg);"
-          inert={!projectSetupShown}
+          inert={!projectSetupShown || searchShown}
         >
           <ProjectSetupSurface listsInvitations onDone={finishProjectSetup} />
         </div>
@@ -1399,8 +1461,6 @@
         presentation="mobile"
         initialSection={settingsLauncher.targetSection}
         initialDistractionsTab={settingsLauncher.targetDistractionsTab}
-        initialContactsTab={settingsLauncher.targetContactsTab}
-        initialAgentsSubsection={settingsLauncher.targetAgentsSubsection}
         onClose={closePage}
       />
     </div>

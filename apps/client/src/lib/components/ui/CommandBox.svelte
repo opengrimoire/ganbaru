@@ -11,7 +11,7 @@
    * A terminal command shown in monospace with a button that copies it. The prompt marker is
    * decoration only: it is not selectable and the button copies the command alone. A command
    * wider than the box scrolls sideways under a visible scrollbar, and the text keeps equal space
-   * above and below while the scrollbar shows. The font size follows the `class` text size.
+   * above and below while the scrollbar shows. Several lines show in full and without a prompt. The font size follows the `class` text size.
    */
   let {
     command,
@@ -28,6 +28,7 @@
   const COPY_FEEDBACK_MS = 2_000;
 
   const { t } = getLocalization();
+  const multiline = $derived(command.includes("\n"));
   let copied = $state(false);
   let overflowing = $state(false);
   let scrollElement = $state<HTMLElement | null>(null);
@@ -56,7 +57,12 @@
   onDestroy(() => window.clearTimeout(feedbackTimer));
 </script>
 
-<div class={cn("flex min-w-0 items-center gap-2 rounded-md bg-muted pe-1 text-[0.8rem]", className)} dir="ltr">
+<div class={cn("flex min-w-0 gap-2 rounded-md bg-muted pe-1 text-[0.8rem]", multiline ? "items-start" : "items-center", className)} dir="ltr">
+  {#if multiline}
+  <!-- A focusable box lets the keyboard scroll it; the text stays on one line so the box adds no spaces of its own. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <pre class="command-scroll w-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden py-1.5 ps-3 font-mono leading-5 whitespace-pre text-foreground outline-none" tabindex="0"><code>{command}</code></pre>
+  {:else}
   <code
     bind:this={scrollElement}
     class="command-scroll w-0 min-w-0 flex-1 overflow-x-auto py-1.5 ps-3 font-mono leading-5 whitespace-nowrap text-foreground"
@@ -64,10 +70,11 @@
   >
     <span class="text-muted-foreground select-none" aria-hidden="true">{prompt}</span> {command}
   </code>
+  {/if}
   <button
     type="button"
     data-copy-command
-    class="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground pointer-coarse:size-9"
+    class={["flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground pointer-coarse:size-9", multiline && "mt-1"]}
     title={copied ? t("common.commandCopied") : t("common.copyCommand")}
     aria-label={copied ? t("common.commandCopied") : t("common.copyCommand")}
     onclick={() => void copy()}

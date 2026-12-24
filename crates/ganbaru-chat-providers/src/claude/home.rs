@@ -4,14 +4,23 @@ use super::preferences::{host_preference_variable, preference_variable_names};
 use crate::models::{
     ChatError, ChatErrorCode, ChatResult, ContinuationGroupId, ProviderInstanceConfig,
 };
+use crate::package_cli::{
+    PackageCli, PackageExecutable, absolute_path, path_identity_bytes, user_home,
+};
+use ganbaru_chat_contracts::provider_names::CLAUDE_DISPLAY_NAME;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-#[cfg(windows)]
-const MAX_SHIM_BYTES: u64 = 64 * 1024;
+/// Claude Code's npm package, which ships a native program and, in older versions, a script.
+const CLAUDE_PACKAGE: PackageCli = PackageCli {
+    provider_name: CLAUDE_DISPLAY_NAME,
+    entries: &[
+        "node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+        "node_modules/@anthropic-ai/claude-code/cli.js",
+    ],
+};
 /// Variables Ganbaru sets to run shell commands under the sandbox, which a configured
 /// environment may not name.
 const SANDBOX_ENVIRONMENT_NAMES: &[&str] = &[
@@ -28,13 +37,13 @@ pub fn validate_provider_config(configuration: &ProviderInstanceConfig) -> ChatR
     if configuration.provider_config.schema_version != 1 {
         return Err(ChatError::validation(
             "providerConfig.schemaVersion",
-            "Claude provider config schema is unsupported",
+            "Anthropic provider config schema is unsupported",
         ));
     }
     if !configuration.provider_config.value.is_object() {
         return Err(ChatError::validation(
             "providerConfig",
-            "Claude provider config is invalid",
+            "Anthropic provider config is invalid",
         ));
     }
     Ok(())
@@ -81,12 +90,6 @@ impl ClaudeHome {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedClaudeExecutable {
-    pub executable: PathBuf,
-    pub prefix_arguments: Vec<String>,
-}
-
 pub fn resolve_claude_home(configuration: &ProviderInstanceConfig) -> ChatResult<ClaudeHome> {
     let configured = configuration
         .provider_home
@@ -96,7 +99,7 @@ pub fn resolve_claude_home(configuration: &ProviderInstanceConfig) -> ChatResult
         .map(str::to_string)
         .or_else(|| std::env::var("CLAUDE_CONFIG_DIR").ok())
         .unwrap_or_else(default_claude_home);
-    let path = resolve_absolute_path(&configured, "providerHome")?;
+    let path = absolute_path(&configured, "providerHome")?;
     let config_directory = fs::canonicalize(&path).unwrap_or(path);
     Ok(ClaudeHome { config_directory })
 }
@@ -127,7 +130,7 @@ pub fn claude_process_environment(
         {
             return Err(ChatError::validation(
                 "environment",
-                "Claude environment contains a prohibited entry",
+                "Anthropic environment contains a prohibited entry",
             ));
         }
         environment.insert(name.clone(), value.clone());
@@ -143,56 +146,8 @@ pub fn claude_process_environment(
 pub fn resolve_claude_executable(
     configured: &str,
     environment: &BTreeMap<String, String>,
-) -> ChatResult<ResolvedClaudeExecutable> {
-    let configured = configured.trim();
-    if configured.is_empty() || configured.contains('\0') {
-        return Err(ChatError::validation(
-            "executable",
-            "Claude executable is required",
-        ));
-    }
-    let candidate = if path_has_separator(configured) {
-        resolve_absolute_path(configured, "executable")?
-    } else {
-        find_on_path(configured, environment).ok_or_else(executable_missing_error)?
-    };
-    let candidate = fs::canonicalize(candidate).map_err(|_| executable_missing_error())?;
-    if !candidate.is_file() || !is_executable(&candidate) {
-        return Err(executable_missing_error());
-    }
-    resolve_windows_command_shim(candidate, environment)
-}
-
-fn resolve_absolute_path(value: &str, field: &str) -> ChatResult<PathBuf> {
-    let expanded = expand_user_path(value)?;
-    if !expanded.is_absolute()
-        || expanded
-            .components()
-            .any(|part| part == Component::ParentDir)
-    {
-        return Err(ChatError::validation(field, "path must be absolute"));
-    }
-    Ok(expanded)
-}
-
-fn expand_user_path(value: &str) -> ChatResult<PathBuf> {
-    if value == "~" || value.starts_with("~/") || value.starts_with("~\\") {
-        let home = user_home().ok_or_else(|| {
-            ChatError::validation("path", "user home directory could not be resolved")
-        })?;
-        return Ok(if value.len() == 1 {
-            home
-        } else {
-            home.join(&value[2..])
-        });
-    }
-    if value.starts_with('~') {
-        return Err(ChatError::validation(
-            "path",
-            "named-user home expansion is unsupported",
-        ));
-    }
-    Ok(PathBuf::from(value))
+) -> ChatResult<PackageExecutable> {
+    CLAUDE_PACKAGE.resolve(configured, environment)
 }
 
 fn default_claude_home() -> String {
@@ -201,29 +156,6 @@ fn default_claude_home() -> String {
         .join(".claude")
         .to_string_lossy()
         .into_owned()
-}
-
-fn user_home() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let names = ["USERPROFILE", "HOME"];
-    #[cfg(not(windows))]
-    let names = ["HOME", "USERPROFILE"];
-    names
-        .iter()
-        .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty()))
-        .map(PathBuf::from)
-}
-
-fn path_identity_bytes(path: &Path) -> Vec<u8> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes().to_vec()
-    }
-    #[cfg(not(unix))]
-    {
-        path.to_string_lossy().to_lowercase().into_bytes()
-    }
 }
 
 /// Host variables every Claude process inherits when they are set: proxy and certificate
@@ -248,7 +180,7 @@ const PORTABLE_INHERITED_ENVIRONMENT_NAMES: [&str; 11] = [
 pub(super) fn inherited_environment(
     lookup: impl Fn(&str) -> Option<String>,
 ) -> BTreeMap<String, String> {
-    let host = minimal_inherited_environment_names()
+    let host = crate::host_path::BASE_VARIABLE_NAMES
         .iter()
         .chain(PORTABLE_INHERITED_ENVIRONMENT_NAMES.iter())
         .filter_map(|name| {
@@ -264,161 +196,10 @@ pub(super) fn inherited_environment(
     host.chain(preferences).collect()
 }
 
-fn minimal_inherited_environment_names() -> &'static [&'static str] {
-    #[cfg(windows)]
-    {
-        &[
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "WINDIR",
-            "USERPROFILE",
-            "TEMP",
-            "TMP",
-        ]
-    }
-    #[cfg(not(windows))]
-    {
-        &["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]
-    }
-}
-
-fn path_has_separator(value: &str) -> bool {
-    value.contains('/') || value.contains('\\') || Path::new(value).is_absolute()
-}
-
-fn find_on_path(name: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let path = environment
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))?
-        .1
-        .clone();
-    for directory in crate::executable_search::path_search_directories(OsStr::new(&path)) {
-        for extension in executable_extensions(name, environment) {
-            let candidate = directory.join(format!("{name}{extension}"));
-            if crate::executable_search::is_safe_executable_candidate(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-#[cfg(windows)]
-fn executable_extensions(name: &str, environment: &BTreeMap<String, String>) -> Vec<String> {
-    if Path::new(name).extension().is_some() {
-        return vec![String::new()];
-    }
-    environment
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PATHEXT"))
-        .map(|(_, value)| value.split(';').map(str::to_ascii_lowercase).collect())
-        .unwrap_or_else(|| vec![".exe".to_string(), ".cmd".to_string(), ".bat".to_string()])
-}
-
-#[cfg(not(windows))]
-fn executable_extensions(_name: &str, _environment: &BTreeMap<String, String>) -> Vec<String> {
-    vec![String::new()]
-}
-
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
-}
-
-#[cfg(windows)]
-fn resolve_windows_command_shim(
-    candidate: PathBuf,
-    environment: &BTreeMap<String, String>,
-) -> ChatResult<ResolvedClaudeExecutable> {
-    let extension = candidate
-        .extension()
-        .and_then(OsStr::to_str)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if extension != "cmd" && extension != "bat" && extension != "ps1" {
-        return Ok(ResolvedClaudeExecutable {
-            executable: candidate,
-            prefix_arguments: Vec::new(),
-        });
-    }
-    if candidate
-        .metadata()
-        .map_err(|_| executable_missing_error())?
-        .len()
-        > MAX_SHIM_BYTES
-    {
-        return Err(ChatError::new(
-            ChatErrorCode::ConfigurationInvalid,
-            "Claude Windows command shim is too large to inspect safely",
-            true,
-        ));
-    }
-    let parent = candidate.parent().ok_or_else(executable_missing_error)?;
-    let candidates = [
-        parent.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe"),
-        parent.join("node_modules/@anthropic-ai/claude-code/cli.js"),
-    ];
-    for entry in candidates {
-        if !entry.is_file() {
-            continue;
-        }
-        let entry = fs::canonicalize(entry).map_err(|_| executable_missing_error())?;
-        if entry.extension().and_then(OsStr::to_str) == Some("exe") {
-            return Ok(ResolvedClaudeExecutable {
-                executable: entry,
-                prefix_arguments: Vec::new(),
-            });
-        }
-        let sibling_node = parent.join("node.exe");
-        let node = if sibling_node.is_file() {
-            sibling_node
-        } else {
-            find_on_path("node", environment).ok_or_else(executable_missing_error)?
-        };
-        return Ok(ResolvedClaudeExecutable {
-            executable: fs::canonicalize(node).map_err(|_| executable_missing_error())?,
-            prefix_arguments: vec![entry.to_string_lossy().into_owned()],
-        });
-    }
-    Err(ChatError::new(
-        ChatErrorCode::ConfigurationInvalid,
-        "Claude Windows shim does not resolve to an official package entry",
-        true,
-    ))
-}
-
-#[cfg(not(windows))]
-fn resolve_windows_command_shim(
-    candidate: PathBuf,
-    _environment: &BTreeMap<String, String>,
-) -> ChatResult<ResolvedClaudeExecutable> {
-    Ok(ResolvedClaudeExecutable {
-        executable: candidate,
-        prefix_arguments: Vec::new(),
-    })
-}
-
-fn executable_missing_error() -> ChatError {
-    ChatError::new(
-        ChatErrorCode::ExecutableMissing,
-        "Claude executable could not be resolved",
-        true,
-    )
-}
-
 fn internal_identity_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Claude continuation identity could not be created",
+        "Anthropic continuation identity could not be created",
         false,
     )
 }
@@ -427,10 +208,10 @@ fn internal_identity_error() -> ChatError {
 /// is not `default_home`.
 pub(super) fn authentication_hint(config_directory: &Path, default_home: &Path) -> String {
     if config_directory == default_home {
-        return "Claude authentication is required".to_string();
+        return "Anthropic authentication is required".to_string();
     }
     format!(
-        "Claude authentication is required; sign in with CLAUDE_CONFIG_DIR={}",
+        "Anthropic authentication is required; sign in with CLAUDE_CONFIG_DIR={}",
         config_directory.display()
     )
 }

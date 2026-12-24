@@ -93,6 +93,60 @@ impl AnchorSetupCode {
     }
 }
 
+/// Error code for a request only an admin device of the vault may make.
+pub const NOT_ADMIN_CODE: &str = "not_admin";
+
+/// Why an anchor server runs no companion relay.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionReason {
+    /// The system of the server cannot separate the companion from the vault.
+    Unsupported,
+    /// Another program holds the port of the companion.
+    PortTaken,
+    /// The disk of the server is full, or the companion used its share of it.
+    NoSpace,
+    /// The certificate of the companion is not the one the log names.
+    WrongIdentity,
+    /// It did not start or did not keep running. The log of the server says more.
+    Failed,
+}
+
+/// How an anchor server answers a request to run its companion relay.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum CompanionOutcome {
+    /// It serves on `port` of the server with this certificate.
+    #[serde(rename_all = "camelCase")]
+    Serves {
+        port: u16,
+        /// SHA-256 of its certificate, as lowercase hex.
+        certificate_fingerprint: String,
+    },
+    Refused {
+        reason: CompanionReason,
+    },
+}
+
+impl CompanionOutcome {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        let Self::Serves {
+            port,
+            certificate_fingerprint,
+        } = self
+        else {
+            return Ok(());
+        };
+        if *port == 0 {
+            return Err("companion port is invalid".to_string());
+        }
+        super::validate_certificate_fingerprint(
+            "companion certificate fingerprint",
+            certificate_fingerprint,
+        )
+    }
+}
+
 /// The space an anchor server runs, which it reports to a device that proved the setup secret.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

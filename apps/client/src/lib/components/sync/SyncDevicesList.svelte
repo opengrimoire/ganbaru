@@ -20,6 +20,7 @@
     syncDeviceActions,
     syncDeviceBadgeLabel,
     syncDeviceBadges,
+    syncDeviceRemovalMessage,
     syncOwnDevice,
     syncQuarantinableAnchor,
     syncSortedDevices,
@@ -329,7 +330,7 @@
 {#if confirmation?.kind === "remove"}
   <ConfirmDialog
     title={t("sync.authority.removeTitle")}
-    message={t("sync.authority.removeMessage", syncAuthorityDeviceName(t, confirmation.device))}
+    message={syncDeviceRemovalMessage(t, confirmation.device, sync.status)}
     confirmLabel={t("sync.authority.remove")}
     cancelLabel={t("common.cancel")}
     onConfirm={confirm}

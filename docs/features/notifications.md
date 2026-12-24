@@ -31,11 +31,12 @@ The list opens in these ways:
 
 | Kind | Opens |
 | --- | --- |
-| Invitations received | Settings > Contacts > Invitations |
-| People waiting for approval to join, and offers to take over a shared space (desktop) | Settings > Contacts > Invitations |
+| Invitations received | Settings > Contacts |
+| People waiting for approval to join, and offers to take over a shared space (desktop) | Settings > Contacts |
 | Contact requests received | Settings > Contacts |
 | Chat mentions and direct messages from other people | The message |
 | Agent work that needs an answer or a review | The reply thread; a summary of several opens this list |
+| An agent that is on and in a channel, whose model its provider no longer offers | Settings > Agents |
 | Mentions of the person in Notes | The block |
 | Sync conflicts, late changes, contested authority, and a recovery kit not saved yet | Settings > Sync |
 | A failed automatic backup | Settings > Sync |
@@ -56,13 +57,14 @@ A kind belongs here only when it is rare, still matters hours later, and has a p
 
 System notifications are separate from the list. Settings > Notifications decides whether they show. It gathers the Chat, Notes, invitation, sync, and Focus switches and the quiet periods. On Android it shows the Chat message, Notes mention, and Focus switches and the quiet periods. Turning a switch off does not remove its kind from the list.
 
-On desktop, some kinds have no system notification of their own: join approvals, ownership offers, contact requests, sync conflicts, recovery kit and anchor items, backup failures, and app updates. For these, the app posts one when a new unread row appears:
+On desktop, some kinds have no system notification of their own: join approvals, ownership offers, contact requests, sync conflicts, recovery kit and anchor items, backup failures, app updates, and agents whose model is no longer offered. For these, the app posts one when a new unread row appears:
 
 - Once per row on each device, and never for rows that were already there.
 - Held during Focus and quiet periods.
 - Grouped into one notification when several arrive together.
 - Rows about another person follow the invitation notification switch. They name nobody unless notification content is allowed.
 - Sync, recovery, and backup rows follow a sync switch of each device.
+- Agent model rows follow the switch for failed agent work.
 
 On Android, Chat mentions, direct messages, and Notes person mentions post a system notification after a background sync pass finds them, also while the app is closed:
 

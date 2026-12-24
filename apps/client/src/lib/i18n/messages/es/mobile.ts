@@ -5,9 +5,6 @@ export const mobile = {
   createEvent: "Crear evento",
   theme: "Tema",
   startupFailed: "Ganbaru no pudo abrir sus datos móviles privados",
-  pomodoroInactiveDescription:
-    "Pomodoro comienza automáticamente cuando inicia un bloque de calendario con Pomodoro habilitado.",
-  pomodoroOpenCalendar: "Abrir calendario",
   contextSwitcher: (current: string) => `${current}, cambiar`,
   primaryNavigation: "Navegación principal",
   tabs: {
@@ -88,6 +85,7 @@ export const mobile = {
     guideSearchApps: "Buscar apps",
     guideBackgroundSettings: "Ajustes en segundo plano",
     guideNoRestrictions: "Sin restricciones",
+    guideNoRestrictionsDescription: "El economizador de batería no restringe la actividad de las aplicaciones",
     guideUsageAccess: "Apps con acceso de uso",
     guideAccessibility: "Accesibilidad",
     guidePermitUsageAccess: "Permitir acceso de uso",
@@ -114,10 +112,6 @@ export const mobile = {
     categoriesLabel: "Categorías de ajustes",
     backToCategories: "Volver a las categorías de ajustes",
     backToSection: "Volver a la sección",
-    storageHeading: "Almacenamiento",
-    privateStorage: "Privado",
-    privateStorageDescription:
-      "Android conserva estos datos en el almacenamiento privado de Ganbaru. Desinstalar la app los elimina.",
     androidLatestPublished: (date: string) => `Publicado ${date}`,
     downloadApk: "Descargar APK",
     viewReleases: "Ver",

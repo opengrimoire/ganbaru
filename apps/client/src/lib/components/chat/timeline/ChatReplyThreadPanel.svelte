@@ -338,7 +338,7 @@
 
   /** Reserves the dock height below the last entry and keeps a thread that follows its end pinned when the dock resizes. */
   function reserveDockSpace(metrics: ChatComposerDockMetrics): void {
-    if (metrics.height === dockHeight) return;
+    if (metrics.height === dockHeight || !paneShown()) return;
     dockHeight = metrics.height;
     followNewContentIfAtBottom();
   }

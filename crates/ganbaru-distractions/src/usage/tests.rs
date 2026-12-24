@@ -1,5 +1,5 @@
 use super::*;
-use crate::contracts::{ActivePhase, BlockingPhase};
+use crate::contracts::{ActivePhase, BlockingPhase, PhaseClock};
 use ganbaru_sync_contracts::bounds::MAX_ROW_KEY_BYTES;
 use sqlx::Row;
 
@@ -7,10 +7,12 @@ fn state(phase: BlockingPhase) -> DistractionsRuntimeState {
     DistractionsRuntimeState {
         authority: RuntimeAuthority::Active(ActivePhase {
             phase,
-            pause_reason: None,
+            clock: PhaseClock::Running {
+                ends_at_ms: i64::MAX,
+            },
             run_id: "run-1".to_string(),
             occurrence_id: None,
-            remaining_seconds: 30,
+            total_ms: 1_500_000,
         }),
         updated_at: "2026-05-26T00:00:00.000Z".to_string(),
         valid_until_ms: 0,

@@ -32,7 +32,7 @@ Delete the marker files between passes.
 - Codex: put a `.codex/config.toml` that defines a marker MCP server in a folder that Codex's own configuration trusts. The trust can be direct or inherited as a worktree of a trusted repository. The marker appears only after the folder is trusted in Ganbaru.
   - Verified on Linux with Codex 0.161.0 through `codex exec`, which shares the configuration loader with `codex app-server`.
   - The per-launch `projects` override blocks a direct trust and an inherited worktree trust. Dotted-key, empty-table, and unrelated-key overrides do not block it.
-- Cursor, Grok, and OpenCode: record whether project rules, MCP servers, hooks, or plugins run in a folder the user never trusted. The result resolves the residual risk in Chat security.
+- Google, Grok, GitHub, and OpenCode: record whether project rules, MCP servers, hooks, or plugins run in a folder the user never trusted. The result resolves the residual risk in Chat security.
 
 ## Results
 

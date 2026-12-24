@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import Link from "@lucide/svelte/icons/link";
   import Ticket from "@lucide/svelte/icons/ticket";
+  import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
   import type { CollaborationErrorCode, ScopeCode, ScopeLapsedChange, ScopeRef } from "$lib/api/collaboration";
   import { DEFAULT_INVITE_LEVEL, type GrantableAccessLevel } from "$lib/components/contacts/model";
@@ -14,6 +15,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
+  import { getInvitationServer } from "$lib/stores/invitation-server.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { addedFullName, ownRowName } from "$lib/contacts/names";
@@ -26,21 +28,20 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { buildAccessView, clampEndsAt, listedPersonKeys, memberChangesWait, readOnlyRow, type AccessRow } from "./access-list";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "./row-editor";
-  import AgentGrantsPanel from "./AgentGrantsPanel.svelte";
   import ShareAccessRow from "./ShareAccessRow.svelte";
   import EarlierShareList from "./EarlierShareList.svelte";
-  import ShareFirstShare from "./ShareFirstShare.svelte";
+  import ShareFoundingAccess from "./ShareFoundingAccess.svelte";
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
   import ShareScopeCodes from "./ShareScopeCodes.svelte";
   import { codeRowKey, sameScope } from "./scope-codes";
   import { requestedChangeOf } from "./requested-changes";
-  import { earlierShareKey, requestPlace, samePlace, type FirstShare, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
+  import { earlierShareKey, requestPlace, samePlace, type ChildMembership, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
 
   /**
    * The one Share dialog, for every kind of shared item, modelled on the Google Docs and Notion share panels: an "Add
    * people" field at the top, the people with access below it, and a footer with the invite code, the connectivity
-   * hint, and Stop sharing. A private item shows what sharing it includes above the same field, and the first invite
-   * shares it. Every change shows its spinner and its error in the place it was asked from. The footer lists the invite
+   * hint, and Stop sharing. The first invite of a private item shares it, and the field and the invite code ask for the
+   * invitation server first when none is set up. Every change shows its spinner and its error in the place it was asked from. The footer lists the invite
    * codes this computer made for the item while any is outstanding. A phone shows who has access and says changes
    * happen on a computer.
    */
@@ -63,11 +64,10 @@
   const sharing = getSharing();
   const invitations = getInvitations();
   const launcher = getSettingsLauncher();
+  const invitationServer = getInvitationServer();
   const scopeCodes = getScopeCodes();
   /** Sharing changes and invite codes need a computer; a phone only reads who has access. */
   const desktopActions = __GANBARU_BUILD_PLATFORM__ !== "android";
-  /** Items whose people can ask each other's agents for work, so the dialog offers agent grants. */
-  const AGENT_SCOPE_KINDS: ReadonlySet<ScopeRef["kind"]> = new Set(["chat_channel", "chat_conversation"]);
 
   let editor = $state.raw<RowEditorState>(NO_ROW_EDITOR);
   let chosenLevel = $state<GrantableAccessLevel>(DEFAULT_INVITE_LEVEL);
@@ -85,7 +85,6 @@
   const access = $derived(sharing.access);
   const view = $derived(access === null ? null : buildAccessView(access, sharing.requested));
   const choice = $derived(sharing.choice);
-  const summaryRead = $derived(flow.phase === "ready" || flow.phase === "submitting" ? flow.summary : null);
   const isPrivate = $derived(access?.sharing === "private");
   /** Why a private item can't be shared from here; the dialog says it instead of offering the invite field. */
   const shareBlock = $derived(isPrivate ? (access?.shareBlock ?? null) : null);
@@ -104,7 +103,7 @@
   const failurePlace = $derived(failure === null ? null : requestPlace(failure.request));
   const codeShown = $derived(flow.phase === "ready" && flow.result.kind === "codeShown" ? flow.result : null);
   const canStartInvite = $derived(
-    desktopActions && view !== null && shareBlock === null && view.canInvite && view.anchoredHere && (!isPrivate || (summaryRead?.status === "loaded" && (choice === null || choice.kind === "none" || choice.kind === "choose"))),
+    desktopActions && view !== null && shareBlock === null && view.canInvite && view.anchoredHere && (!isPrivate || choice === null || choice.kind === "none" || choice.kind === "choose"),
   );
   const sentOffers = $derived(new Set(
     (invitations.data?.transfers ?? [])
@@ -112,7 +111,7 @@
       .map((offer) => offer.candidateKey),
   ));
   const parentTitle = $derived(target.parent?.title ?? view?.parentTitle ?? null);
-  const dismissEnabled = $derived(activeConfirmation() === null);
+  const dismissEnabled = $derived(activeConfirmation() === null && !invitationServer.dialogOpen);
 
   $effect(() => {
     const scope: ScopeRef = { kind, rootKey };
@@ -200,8 +199,12 @@
     await submit(request);
   }
 
-  function shareFor(): FirstShare | null {
-    return isPrivate ? { membership: sharing.membership, keepSeparate: sharing.keepSeparate } : null;
+  function shareFor(): ChildMembership | null {
+    return isPrivate ? sharing.membership : null;
+  }
+
+  function setUpInvitations(): void {
+    invitationServer.openDialog();
   }
 
   function adoptEarlier(share: ScopeRef): void {
@@ -213,6 +216,10 @@
   }
 
   function copyCode(): void {
+    if (access?.invitationsReady !== true) {
+      setUpInvitations();
+      return;
+    }
     void submit({ kind: "issueCode", level: inviteLevel, accessEndsAt: clampEndsAt(null, view?.ownAccessEndsAt ?? null), share: shareFor(), delivery: "copy" });
   }
 
@@ -282,18 +289,7 @@
 
   function openContacts(): void {
     onClose();
-    launcher.open("contacts", { contactsTab: "contacts" });
-  }
-
-  function openInvitations(): void {
-    onClose();
-    launcher.open("contacts", { contactsTab: "invitations" });
-  }
-
-  /** Sends the person to Sent invitations, where a code someone used is approved or declined. */
-  function reviewSent(): void {
-    invitations.showDirection("sent");
-    openInvitations();
+    launcher.open("contacts");
   }
 
   /** Closes an open submenu, then a row's menu, before Escape reaches the dialog. */
@@ -340,7 +336,7 @@
     <Notice message={entry.message} onRetry={entry.onRetry} retryLabel={t("collaboration.share.retry")} onDismiss={entry.onDismiss} copy={false}>
       {#snippet actions()}
         {#if failure?.error.code === "no_mailbox"}
-          <button type="button" class="notice-action-text" onclick={openInvitations}>{t("collaboration.share.setUpInvitations")}</button>
+          <button type="button" class="notice-action-text" onclick={setUpInvitations}>{t("contacts.server.setUp")}</button>
         {/if}
       {/snippet}
     </Notice>
@@ -367,17 +363,12 @@
         copy={false}
       />
     {:else if view !== null && access !== null}
-      {#if desktopActions && isPrivate && shareBlock === null && summaryRead !== null && choice !== null}
-        <ShareFirstShare
-          summary={summaryRead}
-          project={kind === "project"}
+      {#if desktopActions && isPrivate && shareBlock === null && choice !== null && choice.kind !== "none"}
+        <ShareFoundingAccess
           {choice}
           membership={sharing.membership}
-          kept={sharing.keepSeparate}
           disabled={sharing.blocked}
           onChooseMembership={(membership) => sharing.chooseMembership(membership)}
-          onKeepSeparate={(share, separate) => sharing.setKeepSeparate(share, separate)}
-          onRetrySummary={() => sharing.retrySummary()}
         />
       {/if}
 
@@ -394,6 +385,8 @@
         <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.desktopOnly")}</p>
       {:else if view.canInvite && !view.anchoredHere}
         <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.anchoredElsewhere")}</p>
+      {:else if canStartInvite && !access.invitationsReady}
+        <button type="button" class="menu-item -mx-2 w-auto self-start" onclick={setUpInvitations}><UserRoundPlus size={14} aria-hidden="true" /><span>{t("collaboration.share.invite.label")}</span></button>
       {:else if canStartInvite}
         <ShareInvitePanel
           bind:this={invitePanel}
@@ -453,10 +446,6 @@
         </ul>
       </section>
 
-      {#if access.sharing === "shared" && AGENT_SCOPE_KINDS.has(kind)}
-        <AgentGrantsPanel place={{ kind: "scope", scope: { kind, rootKey } }} headingClass="menu-label -mx-2" onBeforeOpenSettings={onClose} />
-      {/if}
-
       {#if view.showGeneralAccess}
         <section class="flex flex-col gap-0.5" aria-labelledby="share-general-heading">
           <h3 id="share-general-heading" class="menu-label -mx-2">{t("collaboration.share.generalAccess.heading")}</h3>
@@ -468,14 +457,14 @@
         </section>
       {/if}
 
-      {#if !isPrivate}
+      {#if desktopActions && access.sharing === "shared" && view.anchoredHere}
         <EarlierShareList
           shares={sharing.earlierShares}
           stillOut={sharing.earlierStillOut}
           disabled={sharing.blocked}
           pendingKey={sharing.pending?.kind === "adoptEarlier" ? earlierShareKey(sharing.pending.share) : null}
           failureFor={(key) => failureAt({ kind: "row", key: `earlier:${key}` })}
-          onAdopt={desktopActions && access.sharing === "shared" && view.anchoredHere ? adoptEarlier : undefined}
+          onAdopt={adoptEarlier}
         />
       {/if}
 
@@ -499,7 +488,7 @@
           onSetExpiry={(code, expiresAt) => void scopeCodes.setExpiry(code.id, expiresAt)}
           onRetryChange={() => scopeCodes.retryChange()}
           onRetryList={() => scopeCodes.refresh()}
-          onReview={reviewSent}
+          onReview={openContacts}
           onDismissChange={() => scopeCodes.dismissChange()}
         />
       {/if}
@@ -513,7 +502,7 @@
     {@const showStop = desktopActions && view.canStopSharing && view.anchoredHere}
     {@const showCodesAction = desktopActions && codeCount > 0}
     {@const changesWait = memberChangesWait(view)}
-    {#if showCode || showStop || showCodesAction || access.sharing === "shared" || changesWait}
+    {#if showCode || showStop || showCodesAction || view.sharedWithOthers || changesWait}
       <footer class={cn("flex flex-col gap-2 border-t border-border/70", mobile ? "px-4 py-3" : "px-3 py-2.5")}>
         <!-- A server problem and the wait for the owner's computer share one line, and the problem comes first. -->
         {#snippet waitLine()}
@@ -525,7 +514,7 @@
         {/snippet}
         <ConnectivityLine
           class="text-panel-detail"
-          delivery={access.sharing === "shared" ? access.delivery : undefined}
+          delivery={view.sharedWithOthers ? access.delivery : undefined}
           isOwner={access.isOwner}
           onRefresh={sharing.refresh}
           onBeforeOpen={onClose}

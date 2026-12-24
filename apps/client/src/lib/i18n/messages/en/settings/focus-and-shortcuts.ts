@@ -34,6 +34,9 @@ export const focusAndShortcuts = {
     warningBeforeBreakEnds: "Warning before break ends",
     warningBeforeBreakEndsDescription:
       "Play the same sound once before the break completes",
+    blockSystemShortcuts: "Block system shortcuts",
+    blockSystemShortcutsDescription:
+      "Keeps you from skipping a break with keys like Alt+Tab",
     idlePauseConfirmTitle: "Turn off idle pause by default?",
     idlePauseConfirmMessage:
       "Idle pause is an important productivity feature. It keeps focus time honest when you step away.",
@@ -48,8 +51,12 @@ export const focusAndShortcuts = {
     disableBreakExtensionMessage:
       "The break screen will hide the extension shortcut. You will not be able to add extra break time.",
     experimentalHeading: "Experimental",
-    adaptivePreset: "Adaptive Pomodoro",
-    adaptivePresetDescription: "Add Adaptive to the Pomodoro choices, a preset that adjusts focus and break lengths to how your sessions go",
+    adaptivePreset: "Adaptive Pomodoro option",
+    adaptivePresetDescription: "Preset that adjusts focus and break lengths to how your sessions go",
+    adaptivePresetConfirmTitle: "Turn on Adaptive Pomodoro?",
+    adaptivePresetConfirmMessage: "It is still in development, and using it is not recommended yet.",
+    turnOn: "Turn on",
+    keepOff: "Keep off",
   },
   shortcuts: {
     search: "Search shortcuts",

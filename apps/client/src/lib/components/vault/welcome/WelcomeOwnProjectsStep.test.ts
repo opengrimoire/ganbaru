@@ -73,8 +73,6 @@ describe("own projects picture panel", () => {
 
   const pictureOf = (key: string) => root.querySelector<HTMLButtonElement>(`button[data-own-project-picture="${key}"]`)!;
   const panel = () => root.querySelector<HTMLElement>("[data-app-floating-surface][role='dialog']");
-  const panelButton = (text: string) =>
-    [...panel()!.querySelectorAll("button")].find((button) => button.textContent?.trim().endsWith(text))!;
 
   it("opens from a picture and closes from the same picture", async () => {
     expect(panel()).toBeNull();
@@ -98,17 +96,6 @@ describe("own projects picture panel", () => {
     expect(document.activeElement).toBe(pictureOf(novel));
   });
 
-  it("moves a project to the picked group and follows it there", async () => {
-    pictureOf(novel).click();
-    await tick();
-    panelButton("Writing").click();
-    await tick();
-    await tick();
-    expect(editor.projectRow(novel)?.groupKey).toBe(editor.groups[0].key);
-    expect(panel()).toBeNull();
-    expect(document.activeElement).toBe(pictureOf(novel));
-  });
-
   it("asks for the name of a group only once the person tries to move on", async () => {
     const group = editor.groups[0].key;
     editor.setGroupName(group, "");
@@ -121,12 +108,5 @@ describe("own projects picture panel", () => {
     editor.setGroupName(group, "University");
     await tick();
     expect(root.querySelector("[role='alert']")).toBeNull();
-  });
-
-  it("offers no group for a group", async () => {
-    pictureOf(editor.groups[0].key).click();
-    await tick();
-    expect(panel()).not.toBeNull();
-    expect(panelButton("New group")).toBeUndefined();
   });
 });

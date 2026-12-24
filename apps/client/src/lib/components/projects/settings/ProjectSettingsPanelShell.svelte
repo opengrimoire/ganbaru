@@ -22,6 +22,7 @@
     closeLabel,
     saveLabel,
     status,
+    footerPlacement = "pinned",
     onDiscard,
     onClose,
     onSave,
@@ -43,6 +44,8 @@
      * such as a server problem or a change that waits. An error takes its place.
      */
     status?: Snippet;
+    /** Whether the footer stays below the scrolling settings or ends them, scrolling along. */
+    footerPlacement?: "pinned" | "inline";
     onDiscard: () => void;
     onClose: () => void;
     onSave: () => void;
@@ -60,6 +63,28 @@
   }
 </script>
 
+{#snippet footer(className: string)}
+  <footer class={cn("flex shrink-0 items-center gap-2", className)}>
+    {#if error}
+      <Notice class="min-w-0 flex-1 text-panel-detail" message={error} />
+    {:else}
+      <div class="flex min-w-0 flex-1 items-center">{@render status?.()}</div>
+    {/if}
+    <button
+      type="button"
+      class={cn(
+        "flex h-8 min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.8rem] font-medium disabled:cursor-not-allowed",
+        dirty || saving ? "bg-primary text-primary-foreground hover:bg-primary/90" : "bg-secondary text-muted-foreground",
+      )}
+      disabled={saving || busy || !dirty}
+      onclick={onSave}
+    >
+      <Save size={14} strokeWidth={1.75} />
+      <span>{saveLabel}</span>
+    </button>
+  </footer>
+{/snippet}
+
 <aside
   class={cn(
     "project-settings-panel flex min-h-0 flex-col",
@@ -68,7 +93,8 @@
       : "w-[min(23rem,42vw)] min-w-64 shrink-0 border-l border-border bg-card max-[760px]:fixed max-[760px]:inset-2 max-[760px]:z-30 max-[760px]:w-auto max-[760px]:rounded-floating max-[760px]:border max-[760px]:shadow-floating",
   )}
 >
-  <header class="sticky top-0 z-10 flex shrink-0 items-center gap-2 px-3 pb-1 pt-2">
+  <!-- The title starts where the text of the rows below does. -->
+  <header class="sticky top-0 z-10 flex shrink-0 items-center gap-2 pr-3 pl-4 pb-1 pt-2">
     <div class="min-w-0 flex-1">
       <div class="truncate text-[0.866667rem] font-semibold">{title}</div>
     </div>
@@ -96,18 +122,20 @@
     </button>
   </header>
 
-  <form class="flex min-h-0 flex-1 flex-col" onsubmit={(event) => { event.preventDefault(); }}>
+  <!-- Each level takes its content's height as its basis, so a host without a fixed height fits the content and one with a limit scrolls it. -->
+  <form class="flex min-h-0 flex-auto flex-col" onsubmit={(event) => { event.preventDefault(); }}>
     {#if draftReady}
-      <div class="relative min-h-0 flex-1">
+      <div class="relative flex min-h-0 flex-auto flex-col">
         <div
           bind:this={scrollElement}
           data-settings-content
           use:scrollEdgeFadeAction
-          class="hide-scrollbar h-full min-h-0 overflow-y-auto px-3 pb-3 pt-1"
+          class="hide-scrollbar min-h-0 flex-auto overflow-y-auto px-3 pb-3 pt-1"
         >
           <fieldset disabled={saving} inert={saving} class="flex min-w-0 flex-col gap-3 border-0 p-0 text-panel">
             {@render children()}
           </fieldset>
+          {#if footerPlacement === "inline"}{@render footer("px-1 pt-4")}{/if}
         </div>
         <CalendarScrollbar
           scrollContainer={scrollElement}
@@ -117,25 +145,7 @@
         />
       </div>
 
-      <footer class="flex shrink-0 items-center gap-2 px-3 pb-2 pt-1">
-        {#if error}
-          <Notice class="min-w-0 flex-1 text-panel-detail" message={error} />
-        {:else}
-          <div class="flex min-w-0 flex-1 items-center">{@render status?.()}</div>
-        {/if}
-        <button
-          type="button"
-          class={cn(
-            "flex h-8 min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.8rem] font-medium disabled:cursor-not-allowed",
-            dirty || saving ? "bg-primary text-primary-foreground hover:bg-primary/90" : "bg-secondary text-muted-foreground",
-          )}
-          disabled={saving || busy || !dirty}
-          onclick={onSave}
-        >
-          <Save size={14} strokeWidth={1.75} />
-          <span>{saveLabel}</span>
-        </button>
-      </footer>
+      {#if footerPlacement === "pinned"}{@render footer("px-3 pb-2 pt-1")}{/if}
     {/if}
   </form>
 </aside>

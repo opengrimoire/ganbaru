@@ -11,7 +11,7 @@ use crate::limits::{
 use crate::scopes::ShareableScopes;
 use ganbaru_sync_contracts::codec::Reader;
 use ganbaru_sync_contracts::{
-    Capabilities, CodecError, Entry, ScopeKind, Server, ServerMode, SignedProposal,
+    Capabilities, CodecError, Companion, Entry, ScopeKind, Server, ServerMode, SignedProposal,
 };
 
 fn decode_proposal(proposal: &SignedProposal) -> SignedProposal {
@@ -72,6 +72,7 @@ fn an_invitation_with_a_relay_claim_round_trips() {
         mode: ServerMode::Relay,
         endpoints: vec!["relay.example.org:443".to_string()],
         certificate_fingerprint: [4u8; 32],
+        companion: None,
     });
     let issued = world.issue_draft(draft).unwrap();
     let decoded = SignedInvitation::decode(&issued.invitation.encode()).unwrap();
@@ -82,10 +83,28 @@ fn an_invitation_with_a_relay_claim_round_trips() {
         mode: ServerMode::Relay,
         endpoints: Vec::new(),
         certificate_fingerprint: [4u8; 32],
+        companion: None,
     });
     assert_eq!(
         world.issue_draft(draft).err(),
         Some(CollaborationError::Endpoint)
+    );
+
+    let mut draft = world.draft_for(person().public_key());
+    draft.relay = Some(Server {
+        mode: ServerMode::Anchor,
+        endpoints: vec!["anchor.example.org:443".to_string()],
+        certificate_fingerprint: [4u8; 32],
+        companion: Some(Companion {
+            endpoints: vec!["relay.example.org:443".to_string()],
+            certificate_fingerprint: [5u8; 32],
+            port: 43824,
+        }),
+    });
+    assert_eq!(
+        world.issue_draft(draft).err(),
+        Some(CollaborationError::Endpoint),
+        "an invitation never tells a person about the full copy"
     );
 }
 

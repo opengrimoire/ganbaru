@@ -1,6 +1,7 @@
 use super::fixtures::{
-    GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, admin_key, device_key, encryption_key, fixed_envelope,
-    golden_charter, golden_key_entries, golden_key_epoch, proposal, space,
+    GOLDEN_CREATED_AT_MS, GOLDEN_DEVICE_ID, admin_key, companion_server, device_key,
+    encryption_key, fixed_envelope, golden_charter, golden_key_entries, golden_key_epoch, proposal,
+    space,
 };
 use super::golden::assert_vector;
 use crate::bounds::{MAX_KEY_RECIPIENTS, MAX_SERVER_ENDPOINTS};
@@ -8,8 +9,8 @@ use crate::codec::CodecError;
 use crate::ids::hex;
 use crate::signing::{DEVICE_PROPOSAL_DOMAIN, PROPOSAL_DOMAIN};
 use crate::{
-    AdminPublicKey, AuthorizationError, AuthorizationRecord, DeviceKey, DeviceKeyPair, Entry,
-    KeyEpoch, Proposal, Sequencing, Server, ServerConfig, ServerMode, SignedProposal,
+    AdminPublicKey, AuthorizationError, AuthorizationRecord, Companion, DeviceKey, DeviceKeyPair,
+    Entry, KeyEpoch, Proposal, Sequencing, Server, ServerConfig, ServerMode, SignedProposal,
     sign_device_proposal, sign_proposal,
 };
 
@@ -246,6 +247,7 @@ fn server_endpoints_are_bounded_host_and_port_pairs() {
                 mode: ServerMode::Anchor,
                 endpoints: endpoints.into_iter().map(str::to_string).collect(),
                 certificate_fingerprint: [0x78; 32],
+                companion: None,
             }),
         })
     };
@@ -300,4 +302,79 @@ fn server_endpoints_are_bounded_host_and_port_pairs() {
             "server endpoints"
         )))
     );
+}
+
+fn signed_server(server: Server) -> Result<SignedProposal, AuthorizationError> {
+    let entry = Entry::ServerConfig(ServerConfig {
+        server: Some(server),
+    });
+    sign_proposal(
+        &unsigned_proposal(entry, admin_key().public_key()),
+        &admin_key(),
+    )
+}
+
+#[test]
+fn only_an_anchor_names_a_companion_and_its_endpoints_are_checked() {
+    let malformed = |detail| Err(AuthorizationError::Codec(CodecError::Malformed(detail)));
+    let server = companion_server();
+    assert!(signed_server(server.clone()).is_ok());
+    let relay = Server {
+        mode: ServerMode::Relay,
+        ..server.clone()
+    };
+    assert_eq!(signed_server(relay), malformed("server companion"));
+    let with_endpoints = |endpoints: Vec<String>| Server {
+        companion: server.companion.clone().map(|companion| Companion {
+            endpoints,
+            ..companion
+        }),
+        ..server.clone()
+    };
+    assert_eq!(
+        signed_server(with_endpoints(vec!["no-port".to_string()])),
+        malformed("server endpoint")
+    );
+    let portless = Server {
+        companion: server.companion.clone().map(|companion| Companion {
+            port: 0,
+            ..companion
+        }),
+        ..server.clone()
+    };
+    assert_eq!(signed_server(portless), malformed("server companion"));
+    for count in [0, MAX_SERVER_ENDPOINTS + 1] {
+        assert_eq!(
+            signed_server(with_endpoints(vec!["host:80".to_string(); count])),
+            Err(AuthorizationError::Codec(CodecError::Bounds(
+                "server endpoints"
+            )))
+        );
+    }
+}
+
+#[test]
+fn the_same_server_is_recognized_with_and_without_a_companion() {
+    let server = companion_server();
+    let alone = Server {
+        companion: None,
+        ..server.clone()
+    };
+    assert!(server.same_server(&alone));
+    for other in [
+        Server {
+            certificate_fingerprint: [1; 32],
+            ..alone.clone()
+        },
+        Server {
+            endpoints: vec!["192.0.2.11:43823".to_string()],
+            ..alone.clone()
+        },
+        Server {
+            mode: ServerMode::Relay,
+            ..alone.clone()
+        },
+    ] {
+        assert!(!server.same_server(&other));
+    }
 }

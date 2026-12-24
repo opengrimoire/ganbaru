@@ -30,6 +30,9 @@ pub(crate) enum ReplayStep {
     Rollback { provider_turn: &'static str },
     /// Answers the most recently opened request.
     Resolve { decision: ApprovalDecisionKind },
+    /// Answers every open question with its option labelled `option`, or with that text when the
+    /// question offers no options.
+    Answer { option: &'static str },
     /// Waits until the driver emitted `count` events of `kind` in total.
     AwaitEvent { kind: &'static str, count: usize },
     /// Waits until the transcript has no entries left to play.
@@ -51,6 +54,7 @@ impl ReplayStep {
             Self::Interrupt { .. } => "interrupt_turn",
             Self::Rollback { .. } => "rollback",
             Self::Resolve { .. } => "resolve_approval",
+            Self::Answer { .. } => "resolve_user_input",
             Self::AwaitEvent { .. } => "await_event",
             Self::AwaitTranscript => "await_transcript",
             Self::Elapse { .. } => "elapse",
@@ -138,10 +142,14 @@ pub(crate) fn script(provider: ReplayProvider, scenario: &str) -> Option<ReplayS
     match provider {
         ReplayProvider::Claude => claude::script(scenario),
         ReplayProvider::Codex => codex::script(scenario),
-        ReplayProvider::Cursor => cursor::script(scenario),
         ReplayProvider::Grok => grok::script(scenario),
+        ReplayProvider::Google => google::script(scenario),
+        ReplayProvider::Github => github::script(scenario),
+        ReplayProvider::Kiro => kiro::script(scenario),
+        ReplayProvider::Meta => meta::script(scenario),
         ReplayProvider::Acp => acp::script(scenario),
         ReplayProvider::OpenCode => opencode::script(scenario),
+        ReplayProvider::Pi => pi::script(scenario),
     }
 }
 
@@ -168,6 +176,10 @@ macro_rules! replay_scenarios {
 mod acp;
 mod claude;
 mod codex;
-mod cursor;
+mod github;
+mod google;
 mod grok;
+mod kiro;
+mod meta;
 mod opencode;
+mod pi;

@@ -6,8 +6,8 @@
   import MobileSideDrawer from "./MobileSideDrawer.svelte";
 
   /**
-   * A destination sidebar on the phone shell, kept as the start side drawer under the top bar and the view: a swipe to
-   * the right anywhere on the view, or the sidebar button, reveals it with its search where the top bar address sits.
+   * A sidebar on the phone shell, kept as the start side drawer under the top bar and the view. Its button, or a swipe to
+   * the right anywhere on the view unless `swipeOpens` is off, reveals it with its search where the top bar address sits.
    * It opens only while its view is on screen and uncovered, and closes at once when the view is left.
    */
   let {
@@ -15,6 +15,8 @@
     title,
     searchLabel,
     clearSearchLabel,
+    swipeOpens = true,
+    lazy = false,
     query = $bindable(""),
     onOpen,
     onClose,
@@ -26,6 +28,10 @@
     title: string;
     searchLabel: string;
     clearSearchLabel: string;
+    /** Whether a swipe opens the sidebar; without it only its owner does, as for a sidebar behind one button. */
+    swipeOpens?: boolean;
+    /** Renders the sidebar only while it is on screen, so a rarely opened one takes no memory. */
+    lazy?: boolean;
     /** The sidebar's search text. */
     query?: string;
     /** Asks the owner to open the drawer, after a swipe opened it. */
@@ -47,7 +53,7 @@
 </script>
 
 <span bind:this={anchor} hidden></span>
-<MobileSideDrawer side="start" {open} {enabled} label={title} panelClass="explorer-chrome" {onOpen} {onClose}>
+<MobileSideDrawer side="start" {open} {enabled} {swipeOpens} {lazy} label={title} panelClass="explorer-chrome" {onOpen} {onClose}>
   <!-- The drawer covers the top bar, so its search takes the top bar height and address shape. -->
   <div class="flex h-(--mobile-topbar-h) shrink-0 items-center pr-(--mobile-chrome-inset) pl-2">
     <div class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-accent/55 pl-3.5">

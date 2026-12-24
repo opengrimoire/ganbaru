@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::Path;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 pub mod anchor;
 pub mod relay;
@@ -847,6 +848,16 @@ pub enum ControlMessage {
         /// SHA-256 of the certificate this desktop dials members with, as lowercase hex.
         tls_fingerprint: String,
     },
+    /// Asks an anchor server to run its companion relay on trial, so an admin device can check
+    /// its address before the log names it. [`Self::AnchorCompanion`] answers it. Only an admin
+    /// device of the vault may ask.
+    AnchorCompanionStart {
+        protocol_version: u16,
+    },
+    /// Whether the companion relay serves.
+    AnchorCompanion {
+        outcome: anchor::CompanionOutcome,
+    },
     Error {
         code: String,
         message: String,
@@ -1550,6 +1561,10 @@ impl ControlMessage {
                 decode_sync_admin_key(admin_key)?;
                 validate_certificate_fingerprint("device fingerprint", tls_fingerprint)?;
             }
+            Self::AnchorCompanionStart { protocol_version } => {
+                validate_protocol(*protocol_version)?;
+            }
+            Self::AnchorCompanion { outcome } => outcome.validate()?,
             Self::Error { code, message, .. } => {
                 validate_identifier("error code", code)?;
                 if message.is_empty() || message.len() > 1024 {
@@ -1600,6 +1615,13 @@ impl Frame for ControlMessage {
     fn validate(&self) -> Result<(), String> {
         ControlMessage::validate(self)
     }
+}
+
+/// Makes `socket` send each packet at once. A frame leaves as its length and then its body, and by
+/// default the system holds the second packet until the peer acknowledges the first, which costs
+/// about 40 ms for every request. A socket that refuses the setting is slower and works the same.
+pub fn send_at_once(socket: &TcpStream) {
+    let _ = socket.set_nodelay(true);
 }
 
 /// Writes one frame: a big-endian u32 length, then the JSON encoding of a valid `message` no

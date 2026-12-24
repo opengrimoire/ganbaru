@@ -118,22 +118,26 @@ class MobileDistractionsPlugin(private val activity: Activity) : Plugin(activity
   @Command
   fun applyRules(invoke: Invoke) {
     val args = invoke.parseArgs(ApplyRulesArgs::class.java)
-    try {
-      DistractionsGuardianClient(activity).applyRules(args.snapshotJson)
-      invoke.resolve()
-    } catch (error: Exception) {
-      invoke.reject(error.message ?: "Invalid mobile Distractions rule snapshot")
-    }
+    Thread {
+      try {
+        DistractionsGuardianClient(activity).applyRules(args.snapshotJson)
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Invalid mobile Distractions rule snapshot")
+      }
+    }.start()
   }
 
   @Command
   fun invalidateRules(invoke: Invoke) {
-    try {
-      DistractionsGuardianClient(activity.applicationContext).invalidateRules()
-      invoke.resolve()
-    } catch (error: Exception) {
-      invoke.reject(error.message ?: "Failed to invalidate mobile Distractions rules")
-    }
+    Thread {
+      try {
+        DistractionsGuardianClient(activity.applicationContext).invalidateRules()
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Failed to invalidate mobile Distractions rules")
+      }
+    }.start()
   }
 
   @Command

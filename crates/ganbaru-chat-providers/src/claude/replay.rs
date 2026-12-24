@@ -44,7 +44,7 @@ pub(crate) async fn read_jsonl_frames(bytes: &[u8]) -> Vec<serde_json::Value> {
     let mut frames = Vec::new();
     let mut buffer = Vec::new();
     while let Ok(Some(line)) =
-        super::transport::read_bounded_line(&mut reader, &mut buffer, 1024 * 1024).await
+        crate::jsonl::read_bounded_line(&mut reader, &mut buffer, 1024 * 1024).await
     {
         assert!(!line.oversized);
         frames.push(serde_json::from_slice(&buffer).expect("each line is one JSON frame"));

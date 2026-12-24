@@ -690,6 +690,9 @@ export const QUICK_NOTES_CALENDAR_TARGET = "quick-notes-calendar";
 
 /** The `data-cursor` names of the Quick notes button in the desktop title bar and of a phone bottom bar's Quick notes and Calendar items. */
 export const QUICK_NOTES_TITLE_BUTTON_TARGET = "quick-notes-title-button";
+
+/** The desktop pointer's target on the close button in the Quick notes modal's header. */
+export const QUICK_NOTES_CLOSE_TARGET = "quick-notes-panel-close";
 export const QUICK_NOTES_PHONE_BUTTON_TARGET = "phone-quick-notes";
 export const QUICK_NOTES_PHONE_CALENDAR_TARGET = "phone-quick-notes-calendar";
 
@@ -727,7 +730,7 @@ function penStrokes(beats: QuickNotesSceneBeats): WelcomeCursorScript {
  * there while the idea is typed, opens the editor's tag picker and picks Ideas, opens the drawing editor, draws the
  * sketch stroke by stroke, clicks its back arrow, and clicks the editor's Close. It clicks the tag bar's Journal and
  * "Take a note" again, clicks the title and stays while the date is typed, opens the recorder and stops it with its
- * microphone button, and clicks Close. It then clicks the Quick notes button again to close the panel and comes back
+ * microphone button, and clicks Close. It then clicks the close button in the modal's header and comes back
  * to rest on the Calendar.
  */
 export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
@@ -747,7 +750,7 @@ export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
   cursorClick("quick-notes-editor-record", B.recordTap, { after: B.titleTypeEnd }),
   cursorClick("quick-notes-recorder-stop", B.stopTap, { after: B.recordTap }),
   cursorClick("quick-notes-editor-close", B.journalCloseTap, { after: B.stopTap }),
-  cursorClick(QUICK_NOTES_TITLE_BUTTON_TARGET, B.panelCloseTap, { after: quickNotesSceneStill(false) + QUICK_NOTES_STILL_AWAY_MS }),
+  cursorClick(QUICK_NOTES_CLOSE_TARGET, B.panelCloseTap, { after: quickNotesSceneStill(false) + QUICK_NOTES_STILL_AWAY_MS }),
   cursorRest(QUICK_NOTES_CALENDAR_TARGET, B.panelCloseTap + WELCOME_CURSOR_REST_MS + WELCOME_CURSOR_TRAVEL_MS, {
     after: B.panelCloseTap + WELCOME_CURSOR_REST_MS,
     anchor: CALENDAR_REST_ANCHOR,

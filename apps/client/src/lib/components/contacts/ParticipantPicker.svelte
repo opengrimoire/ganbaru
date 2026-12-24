@@ -5,6 +5,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
+  import { agentLabel } from "$lib/chat/agents/agent-model";
   import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import type { ChatAiAgentRead } from "$lib/chat/contracts";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
@@ -17,10 +18,10 @@
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+  import { useChat } from "$lib/stores/chat.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import AddContactDialog from "./AddContactDialog.svelte";
   import { floatPanel } from "./float-panel";
   import {
     AGENT_PARTICIPANT,
@@ -108,6 +109,7 @@
 
   let query = $state("");
   const contacts = getContacts();
+  const chat = useChat();
   let selectedAgentIds = $state<ReadonlySet<string>>(new Set());
   let selectedContactKeys = $state<ReadonlySet<string>>(new Set());
   let selectedPersonKeys = $state<ReadonlySet<string>>(new Set());
@@ -286,7 +288,7 @@
         <label class="menu-item cursor-pointer gap-2.5">
           <Checkbox checked={selectedAgentIds.has(agent.participant.id)} onChange={(checked) => setAgentSelected(agent.participant.id, checked)} />
           <ChatParticipantAvatar participant={agent.participant} {agent} size={AVATAR_SIZE} />
-          <span class="min-w-0 flex-1 truncate" dir="auto">{agent.participant.displayName}</span>
+          <span class="min-w-0 flex-1 truncate" dir="auto">{agentLabel(t, agent.participant, chat.agentsWithoutModel)}</span>
           {#if agentNeedsSetupHere(agent.configurationState)}
             <span class="max-w-[45%] truncate text-panel-detail text-muted-foreground">{t("chat.organization.needsSetup")}</span>
           {/if}
@@ -325,7 +327,7 @@
 {/snippet}
 
 {#if mobileShell}
-  <ProjectPickerMobileDialog label={title} closeLabel={t("contacts.picker.close")} {onClose}>
+  <ProjectPickerMobileDialog label={title} closeLabel={t("contacts.picker.close")} layer="dialog" {onClose}>
     <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden rounded-2xl" data-floating-root data-app-floating-surface>
       {@render content(true)}
     </div>
@@ -345,7 +347,9 @@
 {/if}
 
 {#if addContactOpen}
-  <AddContactDialog onClose={() => { addContactOpen = false; }} />
+  {#await import("./AddContactDialog.svelte") then { default: AddContactDialog }}
+    <AddContactDialog onClose={() => { addContactOpen = false; }} />
+  {/await}
 {/if}
 
 <style>

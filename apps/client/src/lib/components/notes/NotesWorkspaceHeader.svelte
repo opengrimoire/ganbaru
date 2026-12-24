@@ -7,15 +7,11 @@
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
-    beginLazyComponentLoad,
-    rejectLazyComponentLoad,
-    resolveLazyComponentLoad,
-    type LazyComponentLoadState,
-  } from "$lib/lazy-component-loader";
-  import {
     COMPACT_IDENTITY_AVATAR_SIZE,
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
+    MOBILE_CHROME_AVATAR_SIZE,
+    MOBILE_CHROME_ICON_SIZE,
   } from "$lib/icon-sizing";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
@@ -42,17 +38,14 @@
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import ProjectSidebarPanel from "$lib/components/projects/ProjectSidebarPanel.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
-  import {
-    loadNotesOptionalComponent,
-    retryNotesOptionalComponent,
-    type LoadedNotesOptionalComponent,
-  } from "./component-registry";
   import NotesHierarchyPickerPanel from "$lib/components/notes/navigation/NotesHierarchyPickerPanel.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import NotesProjectNavigator from "$lib/components/notes/navigation/NotesProjectNavigator.svelte";
-  import Notice from "$lib/components/ui/Notice.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
   import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
@@ -108,6 +101,8 @@
   const newPageTitle = $derived(`${t("notes.newPage")} (${newPageShortcut})`);
 
   let navigatorOpen = $state(false);
+  /** Whether the phone shows its project sidebar, which stands in for the project navigator there. */
+  let projectSidebarOpen = $state(false);
   let navigatorMode = $state<NotesNavigatorMode>("groups");
   let notesNavigatorParent = $state<NotesHierarchyParent>({ kind: "root" });
   let notesNavigatorTitle = $state("");
@@ -122,7 +117,6 @@
   let groupTriggerElement = $state<HTMLButtonElement | null>(null);
   let projectTriggerElement = $state<HTMLButtonElement | null>(null);
   let noteTriggerElement = $state<HTMLButtonElement | null>(null);
-  let contextSwitcherElement = $state<HTMLButtonElement | null>(null);
   let navigatorPanelElement = $state<HTMLDivElement | null>(null);
   let navigatorPanelStyle = $state("");
   let navigatorPanelMaxHeight = $state(0);
@@ -136,10 +130,6 @@
     if (!navigatorOpen) navigatorHover.cancel();
   });
   $effect(() => () => navigatorHover.cancel());
-  let mobileProjectPickerLoadState = $state<LazyComponentLoadState<
-    "mobile-project-picker",
-    LoadedNotesOptionalComponent
-  > | null>(null);
   interface NavigatorBounds {
     left: number;
     right: number;
@@ -276,7 +266,6 @@
     navigatorMode = mode;
     navigatorAnchorElement = anchor;
     navigatorOpen = true;
-    if (mobileLayout) requestMobileProjectPicker();
     refreshNavigatorPanelGeometry();
     requestAnimationFrame(refreshNavigatorPanelGeometry);
   }
@@ -380,26 +369,6 @@
     openNavigator(mode);
   }
 
-  /** Opens the phone navigator where the user is: the open note's siblings, or the project list from project home. */
-  function toggleMobileContextNavigator(): void {
-    if (navigatorOpen) {
-      navigatorOpen = false;
-      return;
-    }
-    const currentNode = selectedPagePath.at(-1);
-    if (currentNode) {
-      openHierarchyNavigator(currentNode, contextSwitcherElement);
-    } else if (selectedProject) {
-      openNavigator(projectCrumbMode, contextSwitcherElement);
-    } else {
-      notesNavigatorParent = { kind: "root" };
-      notesNavigatorTitle = t("notes.noteNavigatorLabel");
-      notesNavigatorAncestors = [];
-      notesNavigatorSourceKey = "root";
-      openNavigator("notes", contextSwitcherElement);
-    }
-  }
-
   function closeMobileDatabase(): void {
     navigatorOpen = false;
     notes.closeDatabase();
@@ -436,49 +405,6 @@
     });
   }
 
-  async function openMobileProject(project: Project): Promise<void> {
-    await projects.selectProject(project.id);
-    onProjectSelected();
-    notesNavigatorParent = { kind: "root" };
-    notesNavigatorTitle = project.name;
-    notesNavigatorAncestors = [];
-    navigatorMode = "notes";
-  }
-
-  function requestMobileProjectPicker(): void {
-    if (
-      mobileProjectPickerLoadState?.status === "loading"
-      || mobileProjectPickerLoadState?.status === "ready"
-    ) return;
-    const shouldRetry = mobileProjectPickerLoadState?.status === "failed";
-    const loadingState = beginLazyComponentLoad(
-      mobileProjectPickerLoadState,
-      "mobile-project-picker",
-    );
-    mobileProjectPickerLoadState = loadingState;
-    const request = shouldRetry
-      ? retryNotesOptionalComponent("mobile-project-picker")
-      : loadNotesOptionalComponent("mobile-project-picker");
-    void request.then((component) => {
-      if (!mobileProjectPickerLoadState) return;
-      mobileProjectPickerLoadState = resolveLazyComponentLoad(
-        mobileProjectPickerLoadState,
-        "mobile-project-picker",
-        loadingState.requestId,
-        component,
-      );
-    }).catch((error: unknown) => {
-      if (!mobileProjectPickerLoadState) return;
-      mobileProjectPickerLoadState = rejectLazyComponentLoad(
-        mobileProjectPickerLoadState,
-        "mobile-project-picker",
-        loadingState.requestId,
-        error,
-      );
-      console.error("load Notes mobile project picker failed", error);
-    });
-  }
-
   $effect(() => {
     if (!navigatorOpen) return;
     const viewportWidth = viewport.width;
@@ -489,6 +415,8 @@
   });
 
   const mobileTopBarLeading = getMobileTopBarLeading();
+  const SwitcherIcon = contextSwitcherKindIcon("notes");
+
   $effect(() => {
     if (!mobileLayout) return;
     return mobileTopBarLeading.provide(topBarSwitcher);
@@ -498,21 +426,15 @@
 <!-- The phone draws the context switcher at the start of its top bar. -->
 {#snippet topBarSwitcher()}
   <MobileContextSwitcher
-    bind:triggerElement={contextSwitcherElement}
     title={selectedProject?.name ?? t("notes.title")}
-    expanded={navigatorOpen}
-    onclick={toggleMobileContextNavigator}
+    expanded={projectSidebarOpen}
+    onclick={() => { navigatorOpen = false; projectSidebarOpen = true; }}
   >
     {#snippet icon()}
       {#if selectedProject}
-        <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} />
+        <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
       {:else}
-        <NotesPageIcon
-          icon={null}
-          size={identityIconSize}
-          strokeWidth={identityIconStrokeWidth}
-          emojiScale={NOTES_PAGE_CHROME_EMOJI_SCALE}
-        />
+        <SwitcherIcon size={MOBILE_CHROME_ICON_SIZE} strokeWidth={1.5} />
       {/if}
     {/snippet}
   </MobileContextSwitcher>
@@ -644,6 +566,10 @@
 {/snippet}
 
 <svelte:window onpointerdown={handleWindowPointerDown} />
+
+{#if mobileLayout}
+  <ProjectSidebarPanel bind:open={projectSidebarOpen} {onProjectSelected} />
+{/if}
 
 <div
   bind:this={notesHeaderElement}
@@ -778,55 +704,25 @@
     {/if}
     {#if navigatorOpen}
       {#if mobileLayout}
-        {#if mobileProjectPickerLoadState?.status === "ready" && mobileProjectPickerLoadState.component.kind === "mobile-project-picker"}
-          {@const ProjectPickerMobileDialog = mobileProjectPickerLoadState.component.dialog}
-          {@const ProjectPickerPanels = mobileProjectPickerLoadState.component.panels}
-          <ProjectPickerMobileDialog
-            label={navigatorMode === "notes" ? t("notes.noteNavigatorLabel") : t("projects.navigator.pickerLabel")}
-            closeLabel={t("common.close")}
+        <!-- On the phone only the database crumb opens the navigator, for the notes beside the open database. -->
+        <ProjectPickerMobileDialog
+          label={t("notes.noteNavigatorLabel")}
+          closeLabel={t("common.close")}
+          onClose={() => { navigatorOpen = false; }}
+        >
+          <NotesHierarchyPickerPanel
+            projectId={selectedProjectId}
+            parent={notesNavigatorParent}
+            frameStyle="height:100%;max-height:100%"
+            className="relative"
+            zIndexClass=""
+            mobileLayout
+            title={notesNavigatorTitle || selectedProject?.name}
+            initialMobileAncestors={notesNavigatorAncestors}
             onClose={() => { navigatorOpen = false; }}
-          >
-            {#if navigatorMode === "notes"}
-              <NotesHierarchyPickerPanel
-                projectId={selectedProjectId}
-                parent={notesNavigatorParent}
-                frameStyle="height:100%;max-height:100%"
-                className="relative"
-                zIndexClass=""
-                mobileLayout
-                title={notesNavigatorTitle || selectedProject?.name}
-                initialMobileAncestors={notesNavigatorAncestors}
-                onBack={() => { navigatorMode = "projects"; }}
-                onClose={() => { navigatorOpen = false; }}
-                onPageSelected={() => { navigatorOpen = false; }}
-              />
-            {:else}
-              <ProjectPickerPanels
-                {selectedProjectId}
-                selectedGroupId={selectedGroup?.id ?? null}
-                mode="groups"
-                {showInactiveProjects}
-                showInactiveToggle
-                showOrderMenu
-                showLifecycleBadges
-                {onShowInactiveProjectsChange}
-                onProjectSelected={openMobileProject}
-                onProjectDrilldown={openMobileProject}
-                mobileLayout
-                initialMobileGroupId={navigatorMode === "projects" ? selectedGroup?.id ?? null : null}
-                onClose={() => { navigatorOpen = false; }}
-              />
-            {/if}
-          </ProjectPickerMobileDialog>
-        {:else if mobileProjectPickerLoadState?.status === "failed"}
-          <Notice
-            layout="floating"
-            message={t("common.viewLoadFailed", navigatorMode === "notes" ? t("notes.noteNavigatorLabel") : t("projects.navigator.pickerLabel"))}
-            copy={false}
-            onRetry={requestMobileProjectPicker}
-            onDismiss={() => { navigatorOpen = false; }}
+            onPageSelected={() => { navigatorOpen = false; }}
           />
-        {/if}
+        </ProjectPickerMobileDialog>
       {:else}
         <div
           bind:this={navigatorPanelElement}

@@ -2,7 +2,7 @@
 -- slot headers, sizes, digests, and times.
 --
 -- Spaces come first with their lanes, then one-time checkpoints, then person mailboxes, then
--- setup tokens.
+-- setup tokens, then the vault a companion serves.
 
 -- 1. Spaces.
 
@@ -193,4 +193,16 @@ CREATE INDEX relay_mailbox_acknowledged_stored ON relay_mailbox_acknowledged (st
 CREATE TABLE relay_setup_tokens (
     token_hash BLOB PRIMARY KEY NOT NULL CHECK (length(token_hash) = 32),
     expires_at_ms INTEGER NOT NULL
+) STRICT;
+
+-- 5. The vault a companion serves.
+
+-- Set only by the server with a full copy that runs this relay beside itself: the space of its
+-- vault, whose admins may claim spaces and create mailboxes. The space itself is not stored here
+-- and can never be claimed. No key at all means that nobody may claim.
+CREATE TABLE relay_vault_claimant (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    space_id BLOB NOT NULL CHECK (length(space_id) = 16),
+    -- Concatenated 32-byte admin public keys.
+    admin_keys BLOB NOT NULL CHECK (length(admin_keys) % 32 = 0)
 ) STRICT;

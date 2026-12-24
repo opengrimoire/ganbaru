@@ -1,17 +1,22 @@
 //! Agent access in channels: the channel roster, membership removal previews, and membership
 //! removal, with the settings commands and target discovery in submodules.
 
+#[cfg(desktop)]
 mod resolve;
 mod settings;
+#[cfg(desktop)]
 mod targets;
 
+#[cfg(desktop)]
 pub(in crate::chat::organization) use resolve::*;
 pub use settings::*;
+#[cfg(desktop)]
 pub use targets::*;
 
 use super::*;
 use ganbaru_chat::coordination::agent_settings::agent_is_present;
 
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn chat_read_channel_roster(
     app: tauri::AppHandle,

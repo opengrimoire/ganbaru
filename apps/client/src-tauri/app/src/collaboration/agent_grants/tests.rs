@@ -523,7 +523,7 @@ async fn sharing_publishes_the_sharers_roster_agents_up_to_the_cap() {
                 published_agent_key(&owner.contact_id(), local).unwrap(),
                 "Helper".to_string(),
                 key_hue(local),
-                "Codex CLI".to_string(),
+                "OpenAI".to_string(),
                 owner.contact_id(),
             )
         })

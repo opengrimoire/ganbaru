@@ -55,6 +55,8 @@ macro_rules! extension_files {
 pub(super) const EXTENSION_FILES: &[(&str, &[u8])] = extension_files![
     "active-usage.js",
     "background.js",
+    "blocked-view.js",
+    "blocked.css",
     "blocked.html",
     "blocked.js",
     "host-config.js",
@@ -65,10 +67,13 @@ pub(super) const EXTENSION_FILES: &[(&str, &[u8])] = extension_files![
     "icons/icon-48.png",
     "icons/icon-64.png",
     "manifest.json",
+    "messages.js",
     "page-url.js",
+    "popup-view.js",
+    "popup.css",
     "popup.html",
     "popup.js",
-    "styles.css",
+    "theme.css",
 ];
 
 /// One extension and host pair. The app and its development build use different ones, so both can

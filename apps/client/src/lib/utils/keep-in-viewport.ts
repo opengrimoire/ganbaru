@@ -66,9 +66,10 @@ export function safeViewportRectFrom(input: SafeViewportInput): ViewportRect {
 
 /**
  * Return the part of the visible viewport that floating panels, menus, and popovers stay inside: clear of the status
- * bar, the system navigation, display cutouts, and an open soft keyboard.
+ * bar, the system navigation, display cutouts, and an open soft keyboard. With `ignoreKeyboard`, the part it will be
+ * once the keyboard hides.
  */
-export function safeViewportRect(): ViewportRect {
+export function safeViewportRect({ ignoreKeyboard = false }: { ignoreKeyboard?: boolean } = {}): ViewportRect {
   const viewport = getViewport();
   return safeViewportRectFrom({
     offsetLeft: viewport.offsetLeft,
@@ -78,7 +79,7 @@ export function safeViewportRect(): ViewportRect {
     layoutWidth: viewport.layoutWidth,
     layoutHeight: viewport.layoutHeight,
     insets: viewport.systemBarInsets,
-    visibleBottom: viewport.visibleBottom,
+    visibleBottom: ignoreKeyboard ? viewport.offsetTop + viewport.height : viewport.visibleBottom,
   });
 }
 

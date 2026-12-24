@@ -140,6 +140,8 @@
     switch (cause.kind) {
       case "error": return chatErrorMessage({ code: cause.code });
       case "provider_limit": return t("chat.composer.providerLimitUntimed");
+      case "owner_only": return t("chatErrors.reasons.ownerOnlyAgent");
+      case "model_not_offered": return t("chatErrors.reasons.modelNotOffered");
       case "launch":
       case "unknown": return t("chatErrors.generic");
     }
@@ -147,7 +149,7 @@
 
   /** The lead-in naming the agent and whether it failed before or after output. */
   function failureTitle(cause: ChatAgentFailureCause): string {
-    return cause.kind === "launch"
+    return cause.kind === "launch" || cause.kind === "owner_only" || cause.kind === "model_not_offered"
       ? t("chat.runs.outcome.failedBeforeOutput", authorDisplayName)
       : t("chat.runs.outcome.failedAfterOutput", authorDisplayName);
   }
@@ -373,6 +375,8 @@
           role="status"
         />
       </div>
+    {:else if agentUpdate?.kind === "owner_only"}
+      <div class="message-copy" data-selectable-content data-owner-only-agent>{t("chatErrors.reasons.ownerOnlyAgent")}</div>
     {:else}
       <div bind:this={copy} class="message-copy chat-markdown" data-selectable-content>{@html renderedCopy.html}</div>
       {#if message.editedAt}<span class="edited-marker" data-message-edited title={formatDateTime(localization.locale, Date.parse(message.editedAt), { dateStyle: "medium", timeStyle: "short" })}>{t("chat.organization.edited")}</span>{/if}

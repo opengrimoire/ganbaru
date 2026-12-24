@@ -73,6 +73,7 @@
     WELCOME_PHONE_CALENDAR_TOOLBAR_H,
   } from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
   import WelcomeTitleBar, {
+    WELCOME_TITLE_BAR_PX,
     WELCOME_TITLE_RING_PROGRESS_CLASS,
     WELCOME_TITLE_RING_SIZE,
     WELCOME_TITLE_RING_TRACK_CLASS,
@@ -112,7 +113,7 @@
     MUSIC_PHONE_CALENDAR_TARGET,
     MUSIC_SAVE_TARGET,
     MUSIC_SHEET_CLOSE_TARGET,
-    MUSIC_TITLE_BUTTON_TARGET,
+    MUSIC_BACKDROP_TARGET,
     musicCheckedPlaylist,
     musicPlayerPanelPage,
     musicClock,
@@ -147,7 +148,7 @@
    * review: a desktop opens it as a window over the Music panel, with the folder tree beside the review, and a phone as
    * a page above its bottom bar, with the tree below the track and the playlists in a sheet that Add to playlist opens.
    * The review saves a local track to a work playlist and a YouTube video to a break playlist. Its way back leaves the
-   * player, with nothing loaded, and the bar closes it. Then on the Calendar's day, as the Calendar film draws it, an
+   * player, with nothing loaded, which a click on the dimmed app or the phone's bottom bar closes. Then on the Calendar's day, as the Calendar film draws it, an
    * event is dragged out and its panel gives it the Thesis project, its title, and a playlist for the Focus phases. Once
    * the event's Focus starts on its own, the app's notification says the work track autoplays, and when its break
    * starts, the break video. A phone shows its taps as touches, and a desktop as a mouse pointer that clicks and drags.
@@ -162,7 +163,7 @@
   const showSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
   /** The title bar on desktop, tall enough for its label; a phone's Calendar section has no top bar. */
-  const TOP_BAR_H = mobileShell ? 0 : 36;
+  const TOP_BAR_H = mobileShell ? 0 : WELCOME_TITLE_BAR_PX;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The phone Calendar's toolbar, which desktop keeps in its title bar's tab. */
@@ -180,26 +181,17 @@
       ? "windows"
       : "gnome";
 
-  /**
-   * The desktop Music panel's place, as the app anchors it: under the title bar at the window's end, as wide and tall
-   * as the window leaves it up to its largest size.
-   */
-  const PANEL_INSET = 8;
-  const PANEL_TOP_GAP = 4;
-  const PANEL_BOTTOM_GAP = 8;
+  /** The desktop Music modal's largest size, and the room it leaves around itself besides the title bar's height. */
   const PANEL_MAX_W = 1000;
   const PANEL_MAX_H = 680;
+  const PANEL_SIDE_GAP = 16;
+  const PANEL_BLOCK_GAP = 12;
   /** The player's icon size and stroke, as the player draws its controls. */
   const PLAYER_ICON_SIZE = 14;
   const PLAYER_ICON_STROKE_WIDTH = 1.4;
   /** The phone player's skip and play icons. */
   const PHONE_TRANSPORT_ICON_SIZE = 28;
 
-  /** The desktop builder window's largest size and the room it leaves around itself, as the Music panel opens it. */
-  const BUILDER_MAX_W = 1000;
-  const BUILDER_MAX_H = 680;
-  const BUILDER_SIDE_GAP = 16;
-  const BUILDER_BLOCK_GAP = 12;
   /** The share of the window the review takes beside the folder tree, as the builder's columns divide it. */
   const REVIEW_WIDTH_SHARE = 2 / 2.72;
   /** Below this width the review tightens its padding, as the review does. */
@@ -267,25 +259,19 @@
 
   const panelPage = $derived(musicPlayerPanelPage(elapsed, mobileShell));
   /**
-   * Where the Music panel shows over the canvas. A desktop floats the player under the title bar. A phone shows the
-   * player and the builder as a page above its bottom bar, as its Music page opens.
+   * Where the Music panel shows over the canvas. A desktop centers the player over the whole window, and the builder
+   * opens over it at the same size. A phone shows the player and the builder as a page above its bottom bar, as its
+   * Music page opens.
    */
   const panelFrame = $derived.by<{ left: number; top: number; width: number; height: number }>(() => {
     if (!mobileShell) {
-      const panelWidth = Math.min(PANEL_MAX_W, canvasW - 2 * PANEL_INSET);
-      return {
-        left: canvasW - PANEL_INSET - panelWidth,
-        top: TOP_BAR_H + PANEL_TOP_GAP,
-        width: panelWidth,
-        height: Math.min(PANEL_MAX_H, canvasH - TOP_BAR_H - PANEL_TOP_GAP - PANEL_BOTTOM_GAP),
-      };
+      const panelWidth = Math.min(PANEL_MAX_W, canvasW - PANEL_SIDE_GAP);
+      const panelHeight = Math.min(PANEL_MAX_H, canvasH - TOP_BAR_H - PANEL_BLOCK_GAP);
+      return { left: (canvasW - panelWidth) / 2, top: (canvasH - panelHeight) / 2, width: panelWidth, height: panelHeight };
     }
     return { left: 0, top: 0, width: canvasW, height: canvasH - BOTTOM_BAR_H };
   });
-  /** The desktop builder window's size, centered over the whole canvas. */
-  const builderW = $derived(Math.min(BUILDER_MAX_W, canvasW - BUILDER_SIDE_GAP));
-  const builderH = $derived(Math.min(BUILDER_MAX_H, canvasH - TOP_BAR_H - BUILDER_BLOCK_GAP));
-  const narrowReview = $derived((mobileShell ? canvasW : builderW * REVIEW_WIDTH_SHARE) < NARROW_REVIEW_W);
+  const narrowReview = $derived((mobileShell ? canvasW : panelFrame.width * REVIEW_WIDTH_SHARE) < NARROW_REVIEW_W);
   /** The builder's tab strip, whose end fades where its tabs run past it. */
   let tabsRoom = $state(0);
   let tabsWidth = $state(0);
@@ -417,21 +403,9 @@
   }
 </script>
 
-{#snippet slider(fraction: number)}
-  <div class="relative h-3.5">
-    <div class="absolute inset-x-1.75 top-1/2 h-1 -translate-y-1/2 rounded-full" style:background="color-mix(in srgb, var(--foreground) 22%, transparent)">
-      <div class="h-full rounded-full bg-primary" style:width={`${fraction * 100}%`}></div>
-    </div>
-    <span
-      class="absolute top-0 size-3.5 rounded-full bg-card"
-      style:left={`calc((100% - 0.875rem) * ${fraction})`}
-      style:border="1px solid color-mix(in srgb, var(--foreground) 18%, transparent)"
-    ></span>
-  </div>
-{/snippet}
 
-<!-- The playback progress bar, a rounded track without a thumb, as the real one draws it. -->
-{#snippet progressBar(fraction: number)}
+<!-- A sound slider, for playback positions and volume: a rounded track without a thumb, as the real one draws it. -->
+{#snippet soundSlider(fraction: number)}
   <div class="relative h-3.5">
     <div class="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full" style:background="color-mix(in srgb, var(--foreground) 22%, transparent)">
       <div class="h-full bg-primary" style:width={`${fraction * 100}%`}></div>
@@ -459,7 +433,7 @@
     <div class="shrink-0 p-2">
       <div class="flex items-center gap-2 text-[0.733333rem] tabular-nums text-muted-foreground">
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.positionMs)}</span>
-        <div class="min-w-0 flex-1 opacity-50">{@render progressBar(0)}</div>
+        <div class="min-w-0 flex-1 opacity-50">{@render soundSlider(0)}</div>
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.durationMs)}</span>
       </div>
       <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
@@ -470,7 +444,7 @@
         </div>
         <div class="flex items-center gap-2">
           <span class="flex items-center gap-2 text-[0.8rem] text-muted-foreground">
-            <span class="w-28">{@render slider(volume)}</span>
+            <span class="w-36">{@render soundSlider(volume)}</span>
             <span class="inline-flex h-8 w-10 items-center justify-center tabular-nums">{formatVolumePercent(volume)}</span>
           </span>
           {@render playerButton(AudioLines, 15, 1.5, false)}
@@ -513,7 +487,7 @@
     </div>
     <p class="shrink-0 truncate text-xl font-semibold">{t("music.mobile.nothingPlaying")}</p>
     <div class="mt-3 shrink-0">
-      <div class="opacity-50">{@render progressBar(0)}</div>
+      <div class="opacity-50">{@render soundSlider(0)}</div>
       <div class="mt-1 flex justify-between text-panel-detail tabular-nums text-muted-foreground">
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.positionMs)}</span>
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.durationMs)}</span>
@@ -687,7 +661,7 @@
         <p class="mt-0.5 truncate text-xs text-muted-foreground">{reviewTrack.artist}</p>
         <div class="mt-4 flex items-center gap-3">
           <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
-            {@render progressBar(reviewPlayed)}
+            {@render soundSlider(reviewPlayed)}
             <div class="mt-1 flex justify-between">
               <span>{duration(reviewPlayed * reviewTrack.seconds)}</span>
               <span>{duration(reviewTrack.seconds)}</span>
@@ -837,20 +811,24 @@
     style:height={`${canvasH}px`}
   >
     {#if !mobileShell}
-      <!-- The title bar's Calendar tab and utilities, with its Focus ring running with Focus and Music open while its panel is. -->
+      <!-- The title bar's Calendar tab and utilities, with its Focus ring running with Focus and Music lit while its modal is open. -->
       <WelcomeTitleBar
         height={TOP_BAR_H}
         endPadding={TITLE_BAR_END_PX}
         tabs={TITLE_TABS}
         ring={titleRing}
         musicOpen={panelPage !== null}
-        musicHovered={hovered === MUSIC_TITLE_BUTTON_TARGET}
-        musicCursor={MUSIC_TITLE_BUTTON_TARGET}
       />
     {/if}
 
-    <!-- The Music panel over the Calendar: the player floating under the title bar, or a phone's page above its bottom bar. -->
+    <!-- The Music panel over the Calendar: the player in a centered modal over the dimmed app, or a phone's page above its bottom bar. -->
     {#if panelPage !== null}
+      {#if !mobileShell}
+        <div class="surface-backdrop absolute inset-0 z-40">
+          <!-- The dimmed strip above the modal, where the pointer clicks to close it. -->
+          <div data-cursor={MUSIC_BACKDROP_TARGET} class="absolute inset-x-0 top-0" style:height={`${panelFrame.top}px`}></div>
+        </div>
+      {/if}
       <div
         class={cn("absolute z-50 overflow-hidden bg-(--cal-bg)", !mobileShell && "rounded-floating border border-border shadow-floating")}
         style:left={`${panelFrame.left}px`}
@@ -869,12 +847,15 @@
     {/if}
 
     {#if !mobileShell && panelPage === "builder"}
-      <!-- The desktop's playlist builder, a window over the dimmed app. -->
-      <div class="absolute inset-0 z-70 flex items-center justify-center">
-        <div class="surface-backdrop absolute inset-0"></div>
-        <div class="surface-dialog relative overflow-hidden" style:width={`${builderW}px`} style:height={`${builderH}px`}>
-          {@render builderPage()}
-        </div>
+      <!-- The desktop's playlist builder, a window over the player, which already dims the app. -->
+      <div
+        class="surface-dialog absolute z-70 overflow-hidden"
+        style:left={`${panelFrame.left}px`}
+        style:top={`${panelFrame.top}px`}
+        style:width={`${panelFrame.width}px`}
+        style:height={`${panelFrame.height}px`}
+      >
+        {@render builderPage()}
       </div>
     {/if}
 

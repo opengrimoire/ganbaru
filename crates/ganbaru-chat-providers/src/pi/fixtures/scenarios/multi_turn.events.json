@@ -1,0 +1,127 @@
+{
+  "calls": [
+    {
+      "call": "start_session",
+      "result": "ok"
+    },
+    {
+      "call": "send_turn",
+      "result": "ok"
+    },
+    {
+      "call": "send_turn",
+      "result": "ok"
+    },
+    {
+      "call": "stop_session",
+      "result": "ok"
+    }
+  ],
+  "events": [
+    {
+      "type": "session_started",
+      "state": "ready"
+    },
+    {
+      "type": "session_configured"
+    },
+    {
+      "type": "turn_started",
+      "turn": "turn-1",
+      "state": "active"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_text",
+      "delta": "The person w"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_text",
+      "delta": "ants a greet"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_text",
+      "delta": "ing."
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "Hello there."
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "turn_completed",
+      "turn": "turn-1",
+      "state": "completed"
+    },
+    {
+      "type": "turn_started",
+      "turn": "turn-2",
+      "state": "active"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-2",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-2",
+      "streamKind": "assistant_text",
+      "delta": "Hello again."
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-2",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-2"
+    },
+    {
+      "type": "turn_completed",
+      "turn": "turn-2",
+      "state": "completed"
+    },
+    {
+      "type": "session_exited",
+      "reason": "Pi session stopped"
+    }
+  ]
+}

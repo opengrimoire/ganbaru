@@ -26,7 +26,7 @@ A new tab opens only on explicit intent: the +, Ctrl+T, or an "Open in new tab" 
 
 A background open always adds a tab, even when another tab already shows the place.
 
-Each tab shows one icon and one name. The name is the place it shows, such as the page or channel. A tab inside a project shows the project's picture. Tooltips, the address field, and screen readers give the full name, such as the note with its project.
+Each tab shows one icon and one name. The name is the place it shows, such as the page or channel. A channel shows as "#name". A tab inside a project shows the project's picture. Tooltips, the address field, and screen readers give the full name, such as the note with its project.
 
 A fresh vault opens with Calendar only. Closing the last tab of a window closes that window. In the last open window, it asks to close the app, so the app is never left without a tab.
 
@@ -38,20 +38,33 @@ The + and Ctrl+T add a tab titled "New tab" with the address field open on it. C
 
 F6 opens the address field on the current tab. The field works like a browser address bar:
 
-- Before anything is typed, it lists nothing, except the open tabs when the strip cannot show them all.
-- Typing searches every concrete place: Calendar, project views, Notes pages and databases, and Chat channels at any depth.
-- Words match in any order, and accents are ignored. Places used often and recently rank first.
-- Each result shows the place's name and its route through groups and projects. Results never land on a bare project.
+- Before anything is typed, it lists the places last opened from the search, newest first. No row is highlighted, so Enter does nothing until the user picks one.
+- Typing searches every concrete place: Calendar, project views, Notes pages and databases, and Chat channels at any depth. It lists the 10 best matches.
+- Words match in any order, and accents are ignored. Notes without a title match the name the app shows for them, such as "Untitled". Channels match with or without the "#" before their name, and "#" alone lists them. Places used often and recently rank first.
+- Each result starts with its project's picture. A place outside a project, such as Calendar, shows its icon.
+- Each result shows the place's name, then its route from the group down to the place itself, such as "Work / Launch / Notes / Interview plan". A route that does not fit ends with an ellipsis. Results never land on a bare project.
+- A word that no name contains matches names with a small typo: a wrong, missing, extra, or swapped letter. The first letter must be right. Words under four letters and words with a number accept no typo.
 - The top result completes the typed text inline.
-- When nothing matches, no row is highlighted, so Enter after a typo does nothing.
+- When nothing matches, no row is highlighted, so Enter does nothing.
 
 Ctrl+Shift+T or the tab menu reopens closed tabs. Dragging a tab along the bar reorders it. Dragging it off the bar moves it as described in [Windows](#windows).
 
-Tabs size like browser tabs: equal widths that shrink evenly only when the bar runs out of room. When they no longer fit, the strip shows only the active tab, and the address field lists every tab. The compact tabs setting shows icons only. A strip of empty title bar always stays free for moving the window.
+Tabs size like browser tabs: equal widths that shrink evenly only when the bar runs out of room. There is no least width, so the bar always shows every tab. A narrower tab cuts off more of its name, and then of its icon. A tab that shows the address field keeps the same width as the others. A pinned or compact tab widens to show the field. Pinned tabs and group labels shrink only after the other tabs have no width left. An opened tab grows into the strip, and a closed tab disappears at once while the others ease into its room. The highlight and the content change at once. After the user closes a tab with the mouse, the other tabs keep their width until the pointer leaves the bar. The next close button then stays under the pointer. A name that does not fit fades out at its end instead of leaving the tab. The compact tabs setting shows icons only. A strip of empty title bar always stays free for moving the window.
 
 The user can reorder the icons between the tabs and the window controls, and hide them from the bar's context menu. The order and hidden icons persist per device.
 
-A tab's context menu follows a browser's: a new tab to the right, groups, [split view](#split-view), move into a new window, reload, duplicate, pin, close the tab, the other tabs, or the tabs to its right, and reopen a closed tab. Grouped tabs sit together behind a colored, named group chip. The chip menu renames, recolors, ungroups, or closes the group. Pinned tabs stay at the start of the strip, outside every group.
+A tab's context menu follows a browser's: a new tab to the right, groups, [split view](#split-view), move into a new window, reload, duplicate, pin, close the tab, the other tabs, or the tabs to its right, and reopen a closed tab. Pinned tabs stay at the start of the strip, outside every group.
+
+## Tab groups
+
+Grouped tabs sit together after a label with the group's name and color. On desktop, one line in that color runs under the label and every tab of the group, including a new tab. While the user drags a tab of the group, the line follows the edge of that tab.
+
+On desktop, a group works like a browser tab group:
+
+- Click the label to collapse or expand the group. A collapsed group shows only its label, and tab shortcuts skip its tabs. The active tab always shows, so a group expands when one of its tabs opens.
+- Drag the label to move the whole group along the bar. It never lands inside another group or among the pinned tabs. Dropped on another window's tab strip, it moves there whole. Dropped off the bar or outside every window, it opens in a new window, unless it holds every tab of its window.
+- Right-click the label to open the group menu. The menu renames the group and offers every color of the event palette. It also adds a new tab to the group, moves the group to a new window, closes it, or ungroups its tabs.
+- Drag a tab to any position in a group to add it, including the end. Drag it past the group to take it out. A tab passes a collapsed group without joining it. The only tab of a group moves the whole group, with its label and line, along the bar.
 
 ## Split view
 
@@ -66,6 +79,7 @@ Any two places can sit side by side, including the same place twice. Each pane k
 On desktop, all windows are equal, as in a browser. Each window holds its own tabs and opens new ones.
 
 - A tab dragged onto another window's tab strip moves there.
+- A tab group dropped on another window's tab strip moves there with all its tabs. A window without room for all of them does not take it.
 - A window's last tab can move this way too. Its window closes, or hides when it is the starting window.
 - A tab dropped outside every window opens in a new window at that point, where the window manager allows it.
 - A moved tab carries its place. The app saves pending edits first, so the new window shows them.
@@ -80,7 +94,11 @@ On phones, the tabs live in the Projects page of the [bottom bar](../platforms/a
 
 One top bar holds the open view's project switcher, an address pill with the same search as desktop, and the open tab count.
 
-The tab count, or a swipe to the left, opens the tab switcher: a drawer with a grid of tab cards. It switches, closes, and filters tabs, shows a Groups view, and selects several tabs to group or close. Android Back leaves the switcher.
+While the user edits the address, the results fill a solid page that hides the view. Each result takes two lines beside its picture: the name, then the route. A button in the pill clears the typed text.
+
+The tab count, or a swipe to the left, opens the tab switcher: a drawer with a grid of tab cards. It switches and closes tabs, shows a Groups view, and selects several tabs to group or close. Android Back leaves the switcher.
+
+A card shows its project's avatar and the tab's name. The switcher's filter follows the matching rules of the search. It also finds a tab by its project, its tab group, or Notes and Chat.
 
 A card previews its tab's page as it was last on screen. Preview images stay on this device until the tab closes or a week passes without a new copy. A tab without a preview shows its icon.
 

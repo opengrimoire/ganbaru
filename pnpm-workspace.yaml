@@ -15,6 +15,7 @@ auditConfig:
     - GHSA-fc5q-39xc-vjpf
 overrides:
   devalue: 5.9.3
+  parse5: 8.1.1
   picomatch: 4.0.5
   postcss: 8.5.23
   source-map-js: 1.2.2

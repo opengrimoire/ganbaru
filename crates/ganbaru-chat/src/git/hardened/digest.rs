@@ -12,11 +12,10 @@
 //! The provider digest covers project provider configuration that can run
 //! commands: Claude project settings, project MCP servers, and the skills,
 //! agents, and commands whose definitions can carry hooks or shell steps,
-//! Codex project configuration, and the OpenCode, Cursor, and Grok project
-//! files and folders. Instructions such as `CLAUDE.md` are left out, and so
-//! are the instruction-only skills OpenCode and Cursor read from
-//! `.agents/skills` and Cursor reads from nested `.cursor/skills` and
-//! `.agents/skills` folders, whose documented formats carry no hooks or shell
+//! Codex project configuration, and the OpenCode and Grok project files and
+//! folders, `.cursor` included because Grok reads it. Instructions such as `CLAUDE.md` are left out, and so
+//! are the instruction-only skills and commands OpenCode and Grok read from
+//! `.agents`, whose documented formats carry no hooks and run no shell
 //! steps. Providers also search the parents of the launch folder up to the
 //! repository root, or further outside a repository; those lie outside the
 //! folder, and bundles cannot place anything beside managed project folders.

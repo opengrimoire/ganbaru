@@ -6,7 +6,6 @@
   import { onDestroy, untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import type { ProviderInstanceId } from "$lib/chat/contracts";
-  import { integrationCompany } from "$lib/chat/composer/model-company";
   import { providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import ServerUpdateDialog from "$lib/components/sync/ServerUpdateDialog.svelte";
@@ -24,6 +23,7 @@
   import { getUpdateManager } from "$lib/stores/updates.svelte";
   import { syncDeviceName, syncVersionHeadline, syncVersionLines } from "$lib/sync/status";
   import type { ServerRole } from "$lib/sync/server-update";
+  import { loadServerUpdateRequest, type ServerUpdateRequest } from "$lib/sync/server-update-request";
   import { cn } from "$lib/utils";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -94,7 +94,7 @@
   const hasUpdates = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none" || otherDevices.length > 0);
   const triggerLabel = $derived(showApp || cliEntries.length > 0 ? t("updates.panel.trigger") : (syncHeadline ?? t("updates.panel.trigger")));
   /** The server whose update steps are open, with the release it should run. */
-  let serverUpdate = $state<{ role: ServerRole; version: string | null } | null>(null);
+  let serverUpdate = $state<ServerUpdateRequest | null>(null);
   /** The desktop or phone whose update steps are open, with the page of the release it should run. */
   let deviceUpdate = $state<{ kind: DeviceUpdateKind; name: string; releaseUrl: string | null } | null>(null);
   let seenSyncNeed: SyncUpdateNeed = "none";
@@ -122,12 +122,12 @@
     return device ? syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice")) : t("updates.panel.relay");
   }
 
-  /** Names a CLI update row by its product, keeping a label the person chose. */
+  /** Names a CLI update row by its provider, keeping a label the person chose. */
   function cliName(provider: CliUpdateEntry["provider"]): CliUpdateName {
     const familyId = provider.configuration.familyId;
     const family = chat.settings?.providerFamilies.find((entry) => entry.familyId === familyId);
     const product = family ? providerFamilyDisplayName(family, t("chat.providers.acp.name")) : provider.configuration.label;
-    return cliUpdateName(product, provider.configuration.label, integrationCompany(familyId).name);
+    return cliUpdateName(product, provider.configuration.label);
   }
 
   /**
@@ -136,9 +136,9 @@
    * @param role The server to update.
    * @param version The release it should run, or null when none is known.
    */
-  function showServerUpdate(role: ServerRole, version: string | null): void {
+  async function showServerUpdate(role: ServerRole, version: string | null): Promise<void> {
     open = false;
-    serverUpdate = { role, version };
+    serverUpdate = await loadServerUpdateRequest(role, version);
   }
 
   /**
@@ -337,7 +337,7 @@
                     <button
                       type="button"
                       class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "shrink-0")}
-                      onclick={() => showServerUpdate(role, entry.targetVersion)}
+                      onclick={() => void showServerUpdate(role, entry.targetVersion)}
                     >{t("sync.serverUpdate.open")}</button>
                   {:else if entry.kind === "desktop" || entry.kind === "phone"}
                     {@const kind = entry.kind}
@@ -370,7 +370,8 @@
                       </span>
                       <span class="block text-panel-detail text-muted-foreground">{t("updates.panel.versionChange", update.currentVersion, update.latestVersion)}</span>
                     </span>
-                    {#if update.runsInApp}
+                    {#if update.runsInApp && update.updateCommand !== null}
+                      {@const command = update.updateCommand}
                       <button
                         type="button"
                         class={SETTINGS_SECONDARY_BUTTON_CLASS}
@@ -382,7 +383,7 @@
                         class={SETTINGS_SECONDARY_ICON_BUTTON_CLASS}
                         title={t("updates.panel.copyCommand")}
                         aria-label={t("updates.panel.copyCommand")}
-                        onclick={() => void copy(update.instanceId, update.updateCommand)}
+                        onclick={() => void copy(update.instanceId, command)}
                       >{#if copiedKey === update.instanceId}<Check size={13} aria-hidden="true" />{:else}<Copy size={13} aria-hidden="true" />{/if}</button>
                     {/if}
                     {#if update.changelogUrl}
@@ -397,14 +398,14 @@
                     {/if}
                   </div>
                   {#if !update.runsInApp}
-                    <p class="text-panel-detail text-muted-foreground">{t("updates.panel.managed")}</p>
+                    <p class="text-panel-detail text-muted-foreground">{t(update.updateCommand === null ? "updates.panel.registry" : "updates.panel.managed")}</p>
                   {/if}
                   {#if update.instanceId in failures}
                     <Notice
                       class="text-panel-detail"
                       tone="warning"
                       message={t("updates.panel.updateFailed")}
-                      copy={failures[update.instanceId] ?? update.updateCommand}
+                      copy={failures[update.instanceId] ?? update.updateCommand ?? undefined}
                       onDismiss={() => setFailure(update.instanceId, undefined)}
                     />
                   {/if}
@@ -429,7 +430,7 @@
                   <button
                     type="button"
                     class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "self-start")}
-                    onclick={() => showServerUpdate(role, updates.latestVersion ?? ownVersion)}
+                    onclick={() => void showServerUpdate(role, updates.latestVersion ?? ownVersion)}
                   >{t("sync.serverUpdate.open")}</button>
                 {/if}
               {/each}
@@ -463,7 +464,7 @@
 {/if}
 
 {#if serverUpdate}
-  <ServerUpdateDialog role={serverUpdate.role} version={serverUpdate.version} onClose={() => { serverUpdate = null; }} />
+  <ServerUpdateDialog {...serverUpdate} onClose={() => { serverUpdate = null; }} />
 {/if}
 
 {#if deviceUpdate}

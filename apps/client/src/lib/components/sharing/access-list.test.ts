@@ -36,6 +36,7 @@ function access(partial: Partial<ScopeAccess>): ScopeAccess {
     restricted: false,
     anchoredHere: true,
     childSpacesOpen: true,
+    invitationsReady: true,
     isChild: false,
     shareBlock: null,
     earlierShares: [],
@@ -125,8 +126,15 @@ describe("buildAccessView", () => {
     expect(buildAccessView(access({ ownCapabilities: [], isOwner: true }))).toMatchObject({
       canInvite: true,
       canManageMembers: true,
-      canStopSharing: true,
+      canStopSharing: false,
     });
+  });
+
+  it("offers to stop sharing only while someone was given access or is invited", () => {
+    const alone = buildAccessView(access({ isOwner: true, members: [], invitations: [] }));
+    expect(alone).toMatchObject({ canStopSharing: false, sharedWithOthers: false });
+    const invited = buildAccessView(access({ isOwner: true, members: [], invitations: [invitation({ id: "a".repeat(32), inviteeKey: "x" })] }));
+    expect(invited).toMatchObject({ canStopSharing: true, sharedWithOthers: true });
   });
 
   it("lets the first invite share a private scope at any level, from this device", () => {
@@ -211,6 +219,7 @@ describe("buildAccessView", () => {
       access({
         anchoredHere: false,
         childSpacesOpen: true,
+        invitationsReady: true,
         members: [member({ personKey: "me", isSelf: true, accessEndsAt: "2026-12-05T00:00:00.000Z" })],
       }),
     );

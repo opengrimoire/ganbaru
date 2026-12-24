@@ -66,7 +66,7 @@ These statuses describe the current repository head. The latest published releas
 | **Projects** | SQLite-backed tasks, planning views, dependencies, tags, custom fields, templates, scheduling, and history | Partial |
 | **Notes** | SQLite-backed pages, blocks, databases, templates, links, comments, assets, history, and transfer workflows | Partial |
 | **Quick notes** | Lightweight rich-text capture with search, colors, and synchronized windows | Implemented |
-| **Chat** | Durable project channels with optional local Codex, Claude, Cursor, Grok, and OpenCode sessions, workspace tools, terminals, checkpoints, and review | Partial |
+| **Chat** | Durable project channels with optional local Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, Meta, and Pi agent sessions, workspace tools, terminals, checkpoints, and review | Partial |
 | **Distraction blocker** | Chromium website blocking through a registered local host, desktop application blocking, and consent-based selected-application enforcement on Android | Partial |
 | **Music** | Local libraries and playlists, desktop and Android playback, platform media controls, assignments, and YouTube integration | Partial |
 | **Themes and localization** | Custom themes plus typed English and Spanish interface catalogs | Partial |
@@ -167,48 +167,13 @@ For an ordinary contribution, test the changed flow on the physical device. Incl
 
 ### Browser extension local testing
 
-During development, test the anti-distraction browser extension as an unpacked Chromium extension. The registration helper below supports Linux and macOS, and works with Chrome, Chromium, Brave, and Edge. It does not create the native-host manifest and registry key that Windows requires. So Windows registration stays a manual tooling gap.
+The app installs its own browser extension, so no registration command is necessary:
 
-From the repo root, build the native messaging host and generate the dev extension folder:
+1. Run `pnpm tauri dev` and follow the install steps in the welcome tour or in Settings > Distractions.
+2. After you edit `extensions/chromium`, restart `pnpm tauri dev`.
+3. Click the reload button on the Ganbaru Dev card in the extensions page of the browser.
 
-```bash
-pnpm -w run setup:chromium-extension
-```
-
-1. Open the browser's extensions page and enable developer mode.
-2. Load `extensions/chromium` as the normal unpacked extension.
-3. Copy the extension id.
-4. Register the native host:
-
-```bash
-node apps/client/scripts/browser-extension/install-native-host.mjs <extension-id> <chrome|chromium|brave|edge> app
-```
-
-To test the extension against `pnpm tauri dev` and keep the normal extension connected, use a second unpacked extension:
-
-1. Load the generated `extensions/chromium-dev` folder as a second unpacked extension.
-2. Copy its extension id.
-3. Register the dev host:
-
-```bash
-node apps/client/scripts/browser-extension/install-native-host.mjs <dev-extension-id> <chrome|chromium|brave|edge> dev
-```
-
-After the first setup, test the blocking:
-
-1. Keep `pnpm tauri dev` running.
-2. In the app, configure Settings > Distractions > Browser, and keep Blacklist mode selected.
-3. Start a Pomodoro focus session.
-4. Open a blocked website such as `reddit.com`.
-
-For repeat testing:
-
-- App UI changes usually hot reload through `pnpm tauri dev`.
-- Rust command changes need `pnpm tauri dev` restarted.
-- Native host changes need `pnpm -w run build:native-host`.
-- Extension HTML, CSS, JS, manifest, or icon changes need the reload button on the extension card in the browser's extensions page.
-- Already open browser tabs pick up anti-distraction mode, category, or website list changes on the next extension state poll.
-- Removing and adding the unpacked extension gives it a new id. Run the native host registration command again.
+The [extension README](extensions/chromium/README.md) has the smoke test and troubleshooting.
 
 ### Build
 

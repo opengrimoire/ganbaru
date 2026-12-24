@@ -2,8 +2,8 @@
   import { onMount, tick, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateIsolatingKeyboardLayer, activateModalFocus, trapModalTabKey } from "$lib/modal-focus";
-  import type { ProjectSettingsPanelScope, ProjectSettingsSection } from "$lib/projects/toolbar";
-  import { APP_FLOATING_SURFACE_SELECTOR } from "$lib/utils";
+  import type { ProjectSettingsDialogScope, ProjectSettingsSection } from "$lib/projects/toolbar";
+  import { APP_FLOATING_SURFACE_SELECTOR, cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -14,10 +14,12 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import { loadProjectSettingsPanel, type ProjectSettingsPanelComponent } from "./settings-panel-loader";
+  import { useProjects } from "$lib/stores/projects.svelte";
   import { getProjectRoster, projectRosterSettled } from "$lib/stores/project-roster.svelte";
 
   /**
-   * The project settings draft editor as a centered modal, fullscreen on phones. Pressing the backdrop or Escape asks to
+   * An editor of the project settings draft as a centered modal, fullscreen on phones. The event defaults are short, so
+   * their dialog is as tall as its content; the other scopes keep one height while their sections change. Pressing the backdrop or Escape asks to
    * close through `onClose`, which guards unsaved changes.
    */
   let {
@@ -26,36 +28,57 @@
     initialSection = null,
     mobileLayout = false,
     onClose,
-    onRevealInactive,
+    onRevealInactive = () => undefined,
     onDirtyChange,
   }: {
     projectId: string;
-    scope: ProjectSettingsPanelScope;
+    scope: ProjectSettingsDialogScope;
     /** The section to open at, scrolled into view, or null to open at the top. */
     initialSection?: ProjectSettingsSection | null;
     mobileLayout?: boolean;
     onClose: () => void;
-    onRevealInactive: () => void;
+    /** Shows inactive projects, once a save makes this one inactive. */
+    onRevealInactive?: () => void;
     onDirtyChange: (dirty: boolean) => void;
   } = $props();
 
+  /** How long the panel may wait for its members section before it shows with loaders in the missing places. */
+  const MEMBERS_WAIT_LIMIT_MS = 500;
+
   const { t } = getLocalization();
+  const projects = useProjects();
   const projectRoster = getProjectRoster();
 
   let dialog = $state<HTMLDivElement | null>(null);
   let panelLoad = $state.raw<LazyComponentLoadState<"panel", ProjectSettingsPanelComponent> | null>(null);
+  /** Whether the panel may show: its members section has what it reads, or the wait for it reached its limit. */
+  let membersReady = $state(false);
   /** Whether the current press started on the backdrop, so a drag out of a field does not close the dialog. */
   let pressedBackdrop = false;
 
-  const title = $derived(scope === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle"));
+  const title = $derived(dialogTitle(scope));
   /** Whether the project's agents read has answered, so the agents section opens with the panel instead of after it. */
   const rosterSettled = $derived(scope !== "project" || projectRosterSettled(projectRoster.read(projectId)));
+
+  const panelShown = $derived(scope !== "project" || membersReady);
+
+  // The limit counts from the moment the panel is mounted behind the loader.
+  $effect(() => {
+    if (panelShown || !rosterSettled || panelLoad?.status !== "ready") return;
+    const limit = setTimeout(() => { membersReady = true; }, MEMBERS_WAIT_LIMIT_MS);
+    return () => clearTimeout(limit);
+  });
+
+  function dialogTitle(of: ProjectSettingsDialogScope): string {
+    if (of === "calendar") return t("projects.settings.defaultsTitle", projects.projectById(projectId)?.name ?? "");
+    return of === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle");
+  }
 
   /** Loads the panel body, ignoring results of a request a retry has replaced. */
   function loadPanel(): void {
     const loading = beginLazyComponentLoad(panelLoad, "panel");
     panelLoad = loading;
-    loadProjectSettingsPanel().then(
+    loadProjectSettingsPanel(scope).then(
       (component) => {
         if (panelLoad) panelLoad = resolveLazyComponentLoad(panelLoad, "panel", loading.requestId, component);
       },
@@ -72,13 +95,15 @@
     if (scope === "project") projectRoster.refresh(projectId);
   });
 
-  /** Whether a menu, picker, or dialog opened above the settings owns Escape. */
+  /**
+   * Whether a menu, picker, or dialog opened above the settings owns Escape. Surfaces portal in the order they open, so
+   * one that comes before the dialog in the document, such as the panel that opened it, is behind it.
+   */
   function surfaceAbove(): boolean {
-    if (!dialog) return false;
-    const floating = [...document.querySelectorAll(APP_FLOATING_SURFACE_SELECTOR)];
-    if (floating.some((surface) => surface !== dialog && !surface.contains(dialog))) return true;
-    const modals = [...document.querySelectorAll("[role='dialog'][aria-modal='true']")];
-    return modals.some((modal) => modal !== dialog && !modal.contains(dialog));
+    const settings = dialog;
+    if (!settings) return false;
+    const surfaces = document.querySelectorAll(`${APP_FLOATING_SURFACE_SELECTOR}, [role='dialog'][aria-modal='true']`);
+    return [...surfaces].some((surface) => (settings.compareDocumentPosition(surface) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
   }
 
   /**
@@ -119,9 +144,10 @@
   <div class="surface-backdrop absolute inset-0" data-backdrop></div>
   <div
     bind:this={dialog}
-    class={mobileLayout
+    class={cn(mobileLayout
       ? "project-settings-dialog keyboard-skirt relative z-10 flex size-full flex-col bg-card [--keyboard-skirt-color:var(--card)] pt-(--safe-area-top) pr-(--safe-area-right) pb-(--safe-area-bottom) pl-(--safe-area-left) outline-none"
-      : "project-settings-dialog surface-dialog relative z-10 flex h-[min(46rem,100%)] w-full max-w-xl flex-col overflow-hidden outline-none max-sm:size-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0"}
+      : "project-settings-dialog surface-dialog relative z-10 flex w-full max-w-xl flex-col overflow-hidden outline-none max-sm:size-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0",
+      !mobileLayout && (scope === "calendar" ? "min-h-48 max-h-[min(46rem,100%)] max-sm:max-h-none" : "h-[min(46rem,100%)]"))}
     role="dialog"
     aria-modal="true"
     aria-label={title}
@@ -132,15 +158,20 @@
   >
     {#if panelLoad?.status === "ready" && rosterSettled}
       {@const ProjectSettingsPanel = panelLoad.component}
-      <ProjectSettingsPanel
-        {projectId}
-        {scope}
-        {initialSection}
-        presentation="popover"
-        {onClose}
-        {onRevealInactive}
-        {onDirtyChange}
-      />
+      <!-- The panel reads behind the loader until its members are in place, so nothing arrives after it shows. -->
+      {#if !panelShown}<div class="absolute inset-0 flex flex-col"><Loading label={title} /></div>{/if}
+      <div class={panelShown ? "contents" : "invisible contents"} inert={!panelShown}>
+        <ProjectSettingsPanel
+          {projectId}
+          scope={scope === "calendar" ? undefined : scope}
+          {initialSection}
+          presentation="popover"
+          {onClose}
+          {onRevealInactive}
+          {onDirtyChange}
+          onMembersSettled={() => { membersReady = true; }}
+        />
+      </div>
     {:else if panelLoad?.status === "failed"}
       <Notice layout="fill" message={t("common.viewLoadFailed", title)} onRetry={loadPanel} />
     {:else}

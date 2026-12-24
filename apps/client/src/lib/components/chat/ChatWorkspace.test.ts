@@ -204,4 +204,39 @@ describe("ChatWorkspace", () => {
 
     expect(vi.mocked(chat.syncProjectSelection).mock.calls).toEqual([["project:second"]]);
   });
+
+  it("keeps its columns while its pane is hidden and shows them without panel motion", async () => {
+    const resizeCallbacks = new Set<(entries: readonly ResizeObserverEntry[]) => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: (entries: readonly ResizeObserverEntry[]) => void) {}
+      observe(): void { resizeCallbacks.add(this.callback); }
+      unobserve(): void {}
+      disconnect(): void { resizeCallbacks.delete(this.callback); }
+    });
+    let size = { width: 1_200, height: 700 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, size.width, size.height));
+    target = document.createElement("div");
+    document.body.append(target);
+    const harness = mount(ChatWorkspacePaneHarness, { target }) as { show: () => void; hide: () => void };
+    component = harness;
+    harness.show();
+    await settle();
+    const workspace = target.querySelector<HTMLElement>("[data-chat-workspace]")!;
+    const shownLayout = workspace.dataset.layout;
+    expect(workspace.dataset.railPresentation).toBe("column");
+
+    harness.hide();
+    size = { width: 0, height: 0 };
+    await settle();
+    for (const callback of [...resizeCallbacks]) callback([]);
+    await settle();
+    expect(workspace.dataset.layout).toBe(shownLayout);
+    expect(workspace.dataset.railPresentation).toBe("column");
+
+    size = { width: 300, height: 700 };
+    harness.show();
+    await tick();
+    expect(workspace.dataset.layout).toBe("minimum_recovery");
+    expect(workspace.classList.contains("panel-transitions-enabled")).toBe(false);
+  });
 });

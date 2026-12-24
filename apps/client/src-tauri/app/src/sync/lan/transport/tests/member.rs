@@ -1,5 +1,6 @@
 //! The member sync listener over real TLS: who completes a handshake and what it answers.
 
+use super::super::fetch::{RetryWindow, fetch_bundle_within};
 use super::*;
 use crate::sync::hub::{OpenHubVault, SyncHub};
 use crate::sync::lan::pairing::{PendingAcknowledgement, certificate_fingerprint};
@@ -432,7 +433,7 @@ async fn the_coordinator_serves_nothing_to_a_device_the_log_removed() {
     )
     .await;
     assert!(
-        download.is_err_and(|error| error.contains("removed from the vault")),
+        download.is_err_and(|error| error.to_string().contains("removed from the vault")),
         "a removed device downloads no bundle"
     );
 }
@@ -491,7 +492,7 @@ async fn the_coordinator_gives_a_held_device_no_copy_or_person_key() {
     assert!(
         prepared
             .as_ref()
-            .is_err_and(|error| error.contains("contest holds")),
+            .is_err_and(|error| error.to_string().contains("contest holds")),
         "{prepared:?}"
     );
     let metadata = pair.register_bundle(b"whole-vault bundle", "transfer-held");
@@ -505,7 +506,7 @@ async fn the_coordinator_gives_a_held_device_no_copy_or_person_key() {
     assert!(
         download
             .as_ref()
-            .is_err_and(|error| error.contains("contest holds")),
+            .is_err_and(|error| error.to_string().contains("contest holds")),
         "a held device downloads no bundle: {download:?}"
     );
 }
@@ -541,9 +542,9 @@ async fn enrolled_device_outside_the_log_keeps_its_first_copy() {
     );
     let prepared = prepare_copy(&pair.phone).await;
     assert!(
-        prepared
-            .as_ref()
-            .is_err_and(|error| error.contains("coordinator operations are unavailable")),
+        prepared.as_ref().is_err_and(|error| error
+            .to_string()
+            .contains("coordinator operations are unavailable")),
         "{prepared:?}"
     );
 }
@@ -729,11 +730,15 @@ async fn a_failed_copy_reports_the_coordinator_error_first() {
     }
     tokio::time::sleep(Duration::from_millis(50)).await;
     member.admit(admission_with(&member.phone_fingerprint, true));
-    let error = fetch_bundle(
+    let error = fetch_bundle_within(
         &pair.phone,
         &[BundleSource::Coordinator, member.source()],
         super::super::super::protocol::test_compatibility(),
         &TransferCancellation::default(),
+        RetryWindow {
+            window: Duration::ZERO,
+            pause: Duration::ZERO,
+        },
     )
     .await
     .expect_err("no source serves a copy");

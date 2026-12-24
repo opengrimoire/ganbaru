@@ -64,6 +64,7 @@
   import ChatChannelRail from "$lib/components/chat/channels/ChatChannelRail.svelte";
   import ChatChannelArchive from "$lib/components/chat/channels/ChatChannelArchive.svelte";
   import ChatChannelFeed from "$lib/components/chat/channels/ChatChannelFeed.svelte";
+  import { CHAT_OPEN_MEMBERS_EVENT, type ChatOpenMembersDetail } from "$lib/components/chat/channels/members-panel-events";
   import ChatReplyThreadPanel from "$lib/components/chat/timeline/ChatReplyThreadPanel.svelte";
   import ChatReplyThreadSheet from "$lib/components/chat/timeline/ChatReplyThreadSheet.svelte";
   import ChatRestoreDialog from "$lib/components/chat/review/ChatRestoreDialog.svelte";
@@ -271,17 +272,19 @@
     const unlistenOrganization = listenForChatOrganizationChanges(() => {
       void chat.handleOrganizationChange().catch(() => undefined);
     });
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      shellWidth = entry.contentRect.width;
-      shellHeight = entry.contentRect.height;
+    const observer = new ResizeObserver(() => {
       refreshWorkspacePixelGeometry();
       refreshHeaderActionInset();
     });
     if (rootElement) observer.observe(rootElement);
     const headerGeometryObserver = new ResizeObserver(refreshHeaderActionInset);
     if (primaryHeaderElement) headerGeometryObserver.observe(primaryHeaderElement);
-    if (globalActionsElement) headerGeometryObserver.observe(globalActionsElement);
+    if (globalActionsElement) {
+      headerGeometryObserver.observe(globalActionsElement);
+      // The overlay has a minimum width, so a button that fits inside it only resizes the row.
+      const actionRow = globalActionsElement.querySelector("[data-chat-header-actions]");
+      if (actionRow) headerGeometryObserver.observe(actionRow);
+    }
     refreshHeaderActionInset();
     const revertMessage = (event: Event) => {
       if (!(event instanceof CustomEvent) || !isChatCheckpointRestoreRequest(event.detail)) return;
@@ -300,7 +303,10 @@
         ? event.detail.channelId
         : chat.selectedChannelId;
       if (!channelId) return;
-      paneEvents.dispatchEvent(new CustomEvent("ganbaru:chat-edit-channel", { detail: { channelId } }));
+      // The header shows the members of the open channel only; the rail's dialog reaches any other channel.
+      paneEvents.dispatchEvent(channelId === chat.selectedChannelId
+        ? new CustomEvent(CHAT_OPEN_MEMBERS_EVENT, { detail: { channelId, addMembers: false } satisfies ChatOpenMembersDetail })
+        : new CustomEvent("ganbaru:chat-edit-channel", { detail: { channelId } }));
     };
     paneEvents.addEventListener("ganbaru:chat-manage-members", manageMembers);
     return () => {
@@ -432,7 +438,7 @@
   });
 
   function refreshHeaderActionInset(): void {
-    if (!primaryHeaderElement || !globalActionsElement) return;
+    if (!primaryHeaderElement || !globalActionsElement || !paneShown()) return;
     const bottomPanelAction = globalActionsElement.querySelector<HTMLElement>(
       "[data-chat-bottom-panel-action]",
     );
@@ -464,6 +470,19 @@
       if (!resizingReplyThread) replyThreadWidth = replyThreadWidthPx;
     }
     enablePanelTransitionsAfterLayout();
+  });
+
+  // A kept pane coming back on screen takes the size the window has now at once, without sliding its panels there.
+  $effect(() => {
+    if (!paneShown()) {
+      disablePanelTransitions();
+      return;
+    }
+    untrack(() => {
+      refreshWorkspacePixelGeometry();
+      refreshHeaderActionInset();
+      if (chat.settings) enablePanelTransitionsAfterLayout();
+    });
   });
 
   $effect(() => {
@@ -579,11 +598,7 @@
     const panelScope = chatPanelScope(chat.selectedChannelId, chat.replyThreadTabId);
     if (panelScope === shownPanelScope) return;
     shownPanelScope = panelScope;
-    if (panelTransitionFrame !== null) {
-      window.cancelAnimationFrame(panelTransitionFrame);
-      panelTransitionFrame = null;
-    }
-    panelTransitionsEnabled = false;
+    disablePanelTransitions();
     enablePanelTransitionsAfterLayout();
   });
 
@@ -604,6 +619,7 @@
       return;
     }
     const updateHeight = () => {
+      if (!paneShown()) return;
       const next = Math.ceil(dock.getBoundingClientRect().height);
       if (next !== composerDockHeight) composerDockHeight = next;
     };
@@ -746,8 +762,9 @@
     if (railIsModal) trapTabFocus(event);
   }
 
+  /** Measures the shell. A hidden pane has no size, so the shell keeps the layout it had on screen. */
   function refreshWorkspacePixelGeometry(): void {
-    if (!rootElement) return;
+    if (!rootElement || !paneShown()) return;
     const bounds = rootElement.getBoundingClientRect();
     shellWidth = bounds.width;
     shellHeight = bounds.height;
@@ -769,13 +786,19 @@
   }
 
   function enablePanelTransitionsAfterLayout(): void {
-    if (panelTransitionsEnabled || panelTransitionFrame !== null) return;
+    if (panelTransitionsEnabled || panelTransitionFrame !== null || !untrack(paneShown)) return;
     panelTransitionFrame = window.requestAnimationFrame(() => {
       panelTransitionFrame = window.requestAnimationFrame(() => {
         panelTransitionsEnabled = true;
         panelTransitionFrame = null;
       });
     });
+  }
+
+  function disablePanelTransitions(): void {
+    if (panelTransitionFrame !== null) window.cancelAnimationFrame(panelTransitionFrame);
+    panelTransitionFrame = null;
+    panelTransitionsEnabled = false;
   }
 
   function alignInspectorWidthToDisplay(

@@ -59,12 +59,14 @@ Android uses Usage Access to count explicitly selected packages. An opt-in Acces
 
 When a selected package matches a fresh phase rule or an exhausted limit, the service performs the standard Home action. It does not draw overlays, inject input, capture the screen, or act as device owner.
 
+Mobile app rules and limits are editable on every device. The phone picks from its own apps. Other devices pick from the apps that the phones in sync share, merged by package. Until a phone shares its apps, those devices show the add action as unavailable, with the reason. A rule for an app that a phone does not have has no effect there.
+
 The service rejects Ganbaru, Home, Settings, dialer, system UIDs, unknown packages, and stale projections.
 
 ## Android lifecycle
 
 The lightweight Guardian process receives validated rule and phase projections through a private, signature-protected boundary. It keeps a bounded journal while the main Activity is absent. Journal import accepts only the current vault identity. The projection is rebuildable device state, not canonical user configuration.
 
-Usage Access and Accessibility each need their own localized disclosure immediately before the app opens system settings. Returning from settings refreshes the actual status. Revocation or denial leaves a useful read-only configuration surface and a direct recovery action.
+Usage Access and Accessibility each need their own localized disclosure immediately before the app opens system settings. Returning from settings refreshes the actual status. The phone lists a permission only while it is missing. Desktop cannot read or change phone permissions, so it does not show them; the shared mobile rules stay editable there. Revocation or denial leaves a useful read-only configuration surface and a direct recovery action.
 
 See [Android native services and data](../../platforms/android/native-services-and-data.md) and [Android permissions and security](../../platforms/android/permissions-and-security.md).

@@ -403,7 +403,7 @@ fn restricted_run_asks_before_refusing_an_undecided_folder() {
 }
 
 #[test]
-fn trusted_folder_runs_cursor_with_configuration() {
+fn trusted_folder_runs_with_configuration() {
     let folder = ConfigurationFolder::with_files(&[".cursor/mcp.json", "opencode.json"]);
     let entries = folder.entries();
     assert_eq!(

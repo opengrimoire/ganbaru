@@ -21,7 +21,7 @@ These have no first-party unsafe code: build scripts, examples, tracked generate
 - Treat platform documentation as part of the proof. Review upstream versions when an invariant depends on the representation or callback behavior of Tauri, Wry, `windows`, `objc2`, SQLx, libc, or another binding.
 - Add focused tests for the success, failure, cleanup, and race-sensitive behavior of the safe wrapper. Tests support a proof but do not replace it. Compile and validate platform-gated boundaries on the owning target.
 
-Five libraries own retained boundaries: `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-mobile-notifications`, and `ganbaru-mobile-media`. They deny `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`. These lints enforce local structure, but they do not prove a safety comment correct.
+Five libraries own retained boundaries: `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-mobile-notifications`, and `ganbaru-mobile-media`. The `companion` test of `ganbaru-server` owns one more. They deny `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`. These lints enforce local structure, but they do not prove a safety comment correct.
 
 The workspace denies `unsafe_code`, and every member inherits workspace lints. Each owned module below allows it with `#![allow(unsafe_code, reason = ...)]`. When the boundary is one function in a larger safe module, the allowance is on that function. `pnpm -w run check:unsafe` fails in these cases:
 
@@ -283,6 +283,24 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 **Replacement trigger:** SQLx exposes a safe trace callback with explicit registration lifetime and cleanup.
 
 **Required validation:** Statement classification, install and remove cycles, callback error isolation, pool teardown, and cancellation safety.
+
+### Test-only calls of the companion escape checks
+
+**Owned module:** `crates/ganbaru-server/tests/companion/syscall.rs`, compiled only for the `companion` test.
+
+**Contract:** The escape checks must try what the confinement of the companion process refuses: debugger attachment, reading the memory of another process, executable memory, a plain fork, and [system calls](https://man7.org/linux/man-pages/man2/syscalls.2.html) with arguments that are not valid. They must also keep the descriptors they inherit out of the processes they start. `rustix` and the standard library offer no safe function for them. The shipped server has no first-party unsafe code.
+
+**Safety invariants:**
+
+- The general wrapper passes minus one for every argument, so the kernel has no valid address, descriptor, or process to act on. Its table holds no call that changes the memory map or ends the process.
+- Memory of another process is read only into a buffer that stays mutably borrowed, with its own length.
+- The forked copy of a process with one thread calls only `_exit`.
+- Mapped memory is private, is never read, written, or run, and is unmapped with the length it was mapped with.
+- The call that keeps inherited descriptors out of started programs only sets their close-on-exec flag. It closes nothing in the process that makes it.
+
+**Replacement trigger:** Safe `rustix` functions for these calls.
+
+**Required validation:** The escape checks themselves. Every call first works without confinement.
 
 ## Platform validation gaps
 

@@ -23,6 +23,7 @@
     syncErrorMessage,
     syncRelayLines,
     syncRoleLabel,
+    syncStatusDescription,
     isSyncVersionErrorCode,
     syncHeadline,
     syncUncountedDeviceLines,
@@ -39,6 +40,7 @@
   import SyncContestCard from "./SyncContestCard.svelte";
   import ServerUpdateDialog from "./ServerUpdateDialog.svelte";
   import type { ServerRole } from "$lib/sync/server-update";
+  import { loadServerUpdateRequest, type ServerUpdateRequest } from "$lib/sync/server-update-request";
   import { syncKitContested, syncStorageAlertLines } from "$lib/sync/contests";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { formatSyncDeviceError } from "$lib/sync/add-device-workflow";
@@ -116,7 +118,12 @@
   const stateLabel = $derived(syncHeadline(t, status));
   const versionLines = $derived(syncVersionLines(t, status));
   /** The server whose update steps are open. */
-  let serverUpdate = $state<ServerRole | null>(null);
+  let serverUpdate = $state<ServerUpdateRequest | null>(null);
+
+  async function showServerUpdate(role: ServerRole): Promise<void> {
+    serverUpdate = await loadServerUpdateRequest(role, status.builds.thisDevice?.appVersion ?? null);
+  }
+
   const connectionLabel = $derived(syncConnectionLabel(t, status));
   const relayLines = $derived(syncRelayLines(t, localization.locale, status, now));
   const deliveryLines = $derived(syncDeliveryLines(t, status));
@@ -155,19 +162,17 @@
   const actionClass = $derived(mobileLayout ? `${buttonClass} min-h-12` : buttonClass);
   /** Whether the dialog with the connection details is open. */
   let detailsOpen = $state(false);
-  const lastExchange = $derived(syncLastExchangeLabel(t, localization.locale, status, now));
-  const pendingLine = $derived(status.pendingLocalChanges > 0 ? t("sync.pending", status.pendingLocalChanges) : null);
-  const statusDescription = $derived(pendingLine ?? lastExchange);
-  const detailLines = $derived([
+  const statusDescription = $derived(syncStatusDescription(t, localization.locale, status, now));
+  const detailLines = $derived([...new Set([
     status.role ? syncRoleLabel(t, status.role) : null,
     connectionLabel,
-    lastExchange,
-    pendingLine,
+    syncLastExchangeLabel(t, localization.locale, status, now),
+    statusDescription,
     status.waiting > 0 ? t("sync.waiting", status.waiting) : null,
     ...deliveryLines,
     ...relayLines,
     ...acknowledgementLines.map((entry) => entry.line),
-  ].filter((line): line is string => Boolean(line)));
+  ])].filter((line): line is string => Boolean(line)));
   /** A held change already took effect and only awaits housekeeping, so it needs nobody's attention. */
   const waitingChanges = $derived(authorityState.outbox.filter((entry) => entry.state !== "held"));
 
@@ -228,7 +233,7 @@
         return t("sync.syncNowFailed");
       },
     });
-    if (!outcome.ok || outcome.result !== "idle") return;
+    if (!outcome.ok || outcome.result !== "idle" || status.pendingLocalChanges > 0) return;
     syncNowDone = true;
     syncNowDoneTimer = setTimeout(() => {
       syncNowDone = false;
@@ -295,7 +300,7 @@
           {@const role = line.server}
           <Notice tone="warning" role="status" copy={false} message={line.text}>
             {#snippet actions()}
-              <button type="button" class="notice-action-text" onclick={() => { serverUpdate = role; }}>
+              <button type="button" class="notice-action-text" onclick={() => void showServerUpdate(role)}>
                 {t("sync.serverUpdate.open")}
               </button>
             {/snippet}
@@ -477,8 +482,7 @@
 
 {#if serverUpdate}
   <ServerUpdateDialog
-    role={serverUpdate}
-    version={status.builds.thisDevice?.appVersion ?? null}
+    {...serverUpdate}
     onClose={() => { serverUpdate = null; }}
   />
 {/if}

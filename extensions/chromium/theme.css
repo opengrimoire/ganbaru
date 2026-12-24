@@ -1,0 +1,25 @@
+/* Default palette of the app, shared by the popup and the block page. */
+:root {
+  color-scheme: light dark;
+  --background: #f4f4f7;
+  --page: #ffffff;
+  --foreground: #17171f;
+  --muted-foreground: #6f6f7a;
+  --track: rgb(23 23 31 / 12%);
+  --arc: rgb(23 23 31 / 72%);
+  --button: #404048;
+  --button-foreground: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #27282a;
+    --page: #151518;
+    --foreground: #ececf2;
+    --muted-foreground: #9c9ca8;
+    --track: rgb(255 255 255 / 14%);
+    --arc: rgb(255 255 255 / 80%);
+    --button: #ececf2;
+    --button-foreground: #27282a;
+  }
+}

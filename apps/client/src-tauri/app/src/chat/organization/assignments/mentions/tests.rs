@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat::organization::access::add_agent_to_conversation;
-use crate::chat::organization::tests::{chat_writers_of, migrated_pool};
+use crate::chat::organization::tests::{chat_writers_of, migrated_pool, test_providers_for};
 use crate::chat::organization::workflow::ChatWriters;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -401,7 +401,22 @@ async fn granted_mention(pool: &SqlitePool) {
 }
 
 async fn start_on_this_device(pool: &SqlitePool) -> Option<ChatWorkAssignmentId> {
-    let writers = chat_writers_of(&[THIS_DEVICE]);
+    start_with_writers(pool, chat_writers_of(&[THIS_DEVICE])).await
+}
+
+/// [`start_on_this_device`] with provider accounts that may serve whom `account_use` says.
+async fn start_with_account(
+    pool: &SqlitePool,
+    account_use: ProviderAccountUse,
+) -> Option<ChatWorkAssignmentId> {
+    let writers = chat_writers_of(&[THIS_DEVICE]).with_providers(test_providers_for(account_use));
+    start_with_writers(pool, writers).await
+}
+
+async fn start_with_writers(
+    pool: &SqlitePool,
+    writers: ChatWriters,
+) -> Option<ChatWorkAssignmentId> {
     start_granted_mention(
         pool,
         REFERENCE,
@@ -470,6 +485,103 @@ async fn a_granted_mention_starts_one_assignment_under_the_id_of_its_message() {
         "a mention whose work started starts nothing more"
     );
     assert_eq!(assignments(&pool).await.len(), 1);
+    let steered: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_work_assignment_inputs WHERE routing_kind = 'steer'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        steered, 0,
+        "a message of another person never enters a running turn"
+    );
+}
+
+/// The replies of the agent in the request's thread.
+async fn agent_replies(pool: &SqlitePool) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT message.author_participant_id, revision.normalized_markdown
+         FROM chat_conversation_items item
+         JOIN chat_communication_messages message ON message.item_id = item.id
+         JOIN chat_communication_message_revisions revision
+           ON revision.id = message.current_revision_id
+         WHERE item.reply_thread_id = 'reply:ask'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_on_its_owners_account_says_once_that_only_its_owner_can_prompt_it() {
+    for account_use in [
+        ProviderAccountUse::OwnerOnly,
+        ProviderAccountUse::Subscription,
+        ProviderAccountUse::Unknown,
+    ] {
+        let pool = migrated_pool().await;
+        granted_mention(&pool).await;
+        assert_eq!(start_with_account(&pool, account_use).await, None);
+        assert_eq!(start_with_account(&pool, account_use).await, None);
+        assert!(assignments(&pool).await.is_empty());
+        let replies = agent_replies(&pool).await;
+        assert_eq!(replies.len(), 1, "{account_use:?}");
+        assert_eq!(replies[0].1, owner_only_error().message);
+        assert_eq!(
+            start_on_this_device(&pool).await,
+            None,
+            "a refused request stays refused when the account changes later"
+        );
+        assert!(assignments(&pool).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn retried_or_changed_work_of_another_person_is_refused_on_its_owners_account() {
+    // Retry, Request changes, and a follow-up freeze the access of the message again.
+    let pool = migrated_pool().await;
+    granted_mention(&pool).await;
+    let conversation = ChatConversationId::new(CONVERSATION).unwrap();
+    let message = ChatConversationItemId::new(MESSAGE).unwrap();
+    let agent = ChatParticipantId::new(LOCAL_AGENT).unwrap();
+    for (account_use, refused) in [
+        (ProviderAccountUse::ServesOthers, false),
+        (ProviderAccountUse::Subscription, true),
+        (ProviderAccountUse::OwnerOnly, true),
+        (ProviderAccountUse::Unknown, true),
+    ] {
+        let mut transaction = pool.begin().await.unwrap();
+        let access = crate::chat::organization::context::read_assignment_access(
+            &mut transaction,
+            &conversation,
+            &message,
+            &agent,
+            &test_providers_for(account_use),
+        )
+        .await;
+        match access {
+            Ok(_) => assert!(!refused, "{account_use:?}"),
+            Err(error) => {
+                assert!(refused, "{account_use:?}: {}", error.message);
+                assert_eq!(error.details, owner_only_error().details);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_agent_on_its_owners_account_says_nothing_to_someone_without_a_grant() {
+    let pool = migrated_pool().await;
+    granted_mention(&pool).await;
+    sqlx::query("UPDATE collaboration_agent_grants SET revoked = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        start_with_account(&pool, ProviderAccountUse::Subscription).await,
+        None
+    );
+    assert!(agent_replies(&pool).await.is_empty());
 }
 
 #[tokio::test]

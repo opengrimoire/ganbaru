@@ -112,6 +112,11 @@ export function placeWeights(state: FrecencyState, now: number): SearchPlaceWeig
     .sort((a, b) => b.weight - a.weight);
 }
 
+/** Keys of the places picked last, newest first. */
+export function recentPlaceKeys(state: FrecencyState): string[] {
+  return [...state.places].sort((a, b) => b.at - a.at).map((entry) => entry.key);
+}
+
 /** Places picked before after typing text that starts with what is typed now, with their summed decayed scores. */
 export function inputBoosts(state: FrecencyState, typed: string, now: number): SearchPlaceWeight[] {
   const input = normalizeInput(typed);

@@ -127,7 +127,7 @@ impl ClaudeEventNormalizer {
                             status,
                             title: text(object, "subject")
                                 .or_else(|| text(object, "description"))
-                                .unwrap_or("Claude task")
+                                .unwrap_or("Anthropic task")
                                 .to_string(),
                             detail: text(object, "summary")
                                 .map(|value| bounded_text(value, MAX_TEXT_BYTES)),
@@ -165,7 +165,7 @@ impl ClaudeEventNormalizer {
                         None,
                         CanonicalEvent::RuntimeWarning(NotificationEvent {
                             code: "claude_permission_denied".to_string(),
-                            title: "Claude denied a tool request".to_string(),
+                            title: "Anthropic denied a tool request".to_string(),
                             detail: text(object, "message")
                                 .map(|value| bounded_text(value, MAX_TEXT_BYTES)),
                         }),
@@ -192,7 +192,7 @@ impl ClaudeEventNormalizer {
                                 .to_string(),
                             status,
                             title: text(object, "hook_name")
-                                .unwrap_or("Claude hook")
+                                .unwrap_or("Anthropic hook")
                                 .to_string(),
                             detail: text(object, "message")
                                 .map(|value| bounded_text(value, MAX_TEXT_BYTES)),
@@ -209,7 +209,7 @@ impl ClaudeEventNormalizer {
                 None,
                 CanonicalEvent::Unknown(UnknownEvent {
                     source_type: format!("claude/system/{subtype}"),
-                    summary: "Claude emitted an unsupported system message".to_string(),
+                    summary: "Anthropic emitted an unsupported system message".to_string(),
                     safe_payload: bounded_shape(raw),
                 }),
             )?]),
@@ -338,10 +338,10 @@ fn failure_reason(
         return bounded_text(result, MAX_TEXT_BYTES);
     }
     if interrupted {
-        "Claude turn was interrupted".to_string()
+        "Anthropic turn was interrupted".to_string()
     } else {
         format!(
-            "Claude turn failed: {}",
+            "Anthropic turn failed: {}",
             bounded_text(subtype, MAX_SUBTYPE_BYTES)
         )
     }

@@ -682,16 +682,26 @@ pub(super) async fn place_requested<H: SyncHost>(
 /// nothing. An entry to sign is a fresh change each time it is asked for: only an equal one
 /// still waiting for the anchor makes it a repeat, since an equal one the log already holds may
 /// have been overridden by a later change, as when a member is set back to an earlier level. A
-/// proposal signed elsewhere, such as an invitation's admission or a withdrawal's removal, is the
-/// same proposal on every request, so any equal one that did not end is enough.
+/// person entry signed elsewhere, such as an invitation's admission or a withdrawal's removal,
+/// repeats only as the same proposal: an equal entry signed anew invites or removes the person
+/// again after the log moved on. Any other signed entry, such as a claim, is signed anew on each
+/// request, so any equal one that did not end is enough.
 #[cfg(desktop)]
 fn already_placed(outbox: &Outbox, request: &crate::service::SpaceProposal) -> bool {
     use crate::service::SpaceProposal;
-    let signs = matches!(request, SpaceProposal::Sign(_));
     outbox.entries().iter().any(|queued| {
         !queued.ended()
-            && (!signs || queued.held().is_none())
-            && queued.proposal.proposal.entry == *request.entry()
+            && match request {
+                SpaceProposal::Sign(entry) => {
+                    queued.held().is_none() && queued.proposal.proposal.entry == *entry
+                }
+                SpaceProposal::Signed(signed) if signed.proposal.entry.person().is_some() => {
+                    queued.proposal.hash() == signed.hash()
+                }
+                SpaceProposal::Signed(signed) => {
+                    queued.proposal.proposal.entry == signed.proposal.entry
+                }
+            }
     })
 }
 

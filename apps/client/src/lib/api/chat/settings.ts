@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
 import { translate } from "$lib/i18n/translator.svelte";
 import type {
+  AcpRegistryRead,
   ChatBehaviorPreferences,
   ChatDiagnosticPreferences,
   ChatDiagnosticsRead,
@@ -21,7 +22,6 @@ import type {
   ProviderRefreshResult,
   ProviderFileRead,
   ProviderFileSave,
-  ProviderFilesRead,
   ProviderSetupTestRead,
   ProviderUpdateRead,
   ProviderUpdateRunRead,
@@ -29,6 +29,8 @@ import type {
   RememberedComposerSelection,
 } from "$lib/chat/contracts";
 import {
+  parseAcpRegistryIcons,
+  parseAcpRegistryRead,
   parseChatDiagnosticPreferences,
   parseChatDiagnosticsRead,
   parseChatStopAllResult,
@@ -60,13 +62,12 @@ export async function refreshAllChatProviders(): Promise<ProviderRefreshResult> 
   return parseProviderRefreshResult(await invoke<unknown>("chat_refresh_all_providers"));
 }
 
-export async function readChatProviderFiles(instanceId: ProviderInstanceId): Promise<ProviderFilesRead> {
+export async function readChatProviderFiles(instanceId: ProviderInstanceId): Promise<ProviderFileRead[]> {
   return parseProviderFiles(await invoke<unknown>("chat_read_provider_files", { instanceId }));
 }
 
 /**
- * Writes the edited text of one provider file with its agent preference edits applied on top,
- * in one write, and returns the saved file.
+ * Writes the edited text of one provider file and returns the saved file.
  */
 export async function saveChatProviderFile(
   instanceId: ProviderInstanceId,
@@ -181,6 +182,16 @@ export async function testChatProvider(configuration: ProviderInstanceConfig): P
 
 export async function probeChatProvider(instanceId: ProviderInstanceId): Promise<ProviderProbeResult> {
   return parseProviderProbeResult(await invoke<unknown>("chat_probe_provider", { instanceId }));
+}
+
+/** The agents of the public ACP registry this device can add. Call it only from the open picker, because it may download the list. */
+export async function readAcpRegistry(): Promise<AcpRegistryRead> {
+  return parseAcpRegistryRead(await invoke<unknown>("chat_read_acp_registry"));
+}
+
+/** The icons of the registry's agents as image data, by agent id. */
+export async function readAcpRegistryIcons(): Promise<Record<string, string>> {
+  return parseAcpRegistryIcons(await invoke<unknown>("chat_read_acp_registry_icons"));
 }
 
 /** Newer CLI releases for the enabled provider instances, read from each provider's own release source. */

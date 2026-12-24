@@ -997,6 +997,7 @@ fn server_config_changes(missing: i64) -> Result<Vec<Option<Server>>, String> {
             mode: ServerMode::Relay,
             endpoints: vec![format!("relay.seeded.invalid:{port}")],
             certificate_fingerprint: [port.to_le_bytes()[0]; 32],
+            companion: None,
         })
     };
     let mut changes = Vec::new();

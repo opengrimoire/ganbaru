@@ -9,35 +9,28 @@
 <script lang="ts">
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
-  import AppWindow from "@lucide/svelte/icons/app-window";
-  import Bookmark from "@lucide/svelte/icons/bookmark";
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Download from "@lucide/svelte/icons/download";
   import Globe from "@lucide/svelte/icons/globe";
-  import HistoryIcon from "@lucide/svelte/icons/history";
   import Menu from "@lucide/svelte/icons/menu";
   import Plus from "@lucide/svelte/icons/plus";
-  import Printer from "@lucide/svelte/icons/printer";
   import Puzzle from "@lucide/svelte/icons/puzzle";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import Search from "@lucide/svelte/icons/search";
-  import Settings from "@lucide/svelte/icons/settings";
-  import ShoppingBag from "@lucide/svelte/icons/shopping-bag";
   import X from "@lucide/svelte/icons/x";
   import appIconUrl from "../../../../../src-tauri/icons/64x64.png";
   import DefaultThemePalette from "$lib/components/ui/DefaultThemePalette.svelte";
   import { BROWSER_EXTENSION_NAME, BROWSER_EXTENSIONS_PAGE } from "$lib/distractions/extension-install";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM } from "$lib/platform";
-  import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn } from "$lib/vault/welcome-cursor";
+  import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "$lib/vault/welcome-extension-scene";
-  import { filmCaretOn, filmPressTransform } from "$lib/vault/welcome-film";
+  import { filmCaretOn } from "$lib/vault/welcome-film";
   import WelcomeCursor from "./WelcomeCursor.svelte";
 
   /**
    * One frame of the welcome scene about the browser extension: a browser drawn as in the blocker's scenes, in the
-   * default light or dark theme, where the pointer goes from a new tab to the extensions page and adds Ganbaru to the
-   * extensions already there, drawn as placeholders. Every style is a function of `elapsed`, with no CSS transitions.
+   * default light or dark theme, where the extensions page is opened by pasting its address and the pointer drags
+   * Ganbaru's folder onto it from the file manager, beside extensions already there, drawn as placeholders. Every style
+   * is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -50,56 +43,67 @@
   const PIXEL_TOKENS = "--spacing: 4px; --radius: 8px; --radius-2xl: 16px; --radius-3xl: 24px;";
   /** The window's frame, matching the other welcome scenes. */
   const BEZEL = 6;
-  /** The fixed heights of the tab strip, the address bar, the page's title bar, and the open row with the load button. */
-  const TABS_H = 32;
+  /** The fixed heights of the tab strip, the address bar, the page's title bar, and the open row of developer buttons. */
+  const TABS_H = 28;
   const ADDRESS_H = 32;
   const TITLE_H = 44;
   const ACTIONS_H = 40;
-  /** The canvas widths from which the page lists its extensions in two and in three columns, always over two rows. */
+  /** The canvas widths from which the page lists its extensions in two columns, and has room for its side menu. */
   const TWO_COLUMNS_MIN_W = 440;
-  const THREE_COLUMNS_MIN_W = 640;
-  const ROWS = 2;
+  const SIDE_MENU_MIN_W = 640;
+  /** A card's height, with which the first row shows whole and the page's bottom edge cuts the second. */
+  const CARD_H = 124;
+  /** The rows of other extensions, enough to run past the page's bottom edge at its tallest. */
+  const ROWS = 3;
   /** From this canvas width, the title bar has room for the page's search field. */
   const SEARCH_MIN_W = 540;
   /** How far down Ganbaru's card starts before it settles into the list, in pixels. */
   const CARD_RISE = 8;
   /** The widths of the other extensions' names, as fractions of their room. */
-  const NAME_WIDTHS = [0.55, 0.4, 0.7, 0.5, 0.62];
-  /** The widths of the folder dialog's places, as fractions of their room. */
-  const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65, 0.45];
-  /** The widths of the browser's menu and its submenu, which fit side by side on the narrowest canvas. */
-  const MENU_W = { narrow: 140, wide: 190 };
-  const SUBMENU_W = { narrow: 176, wide: 190 };
-  /** The folder dialog's widest size, in pixels. */
-  const DIALOG_MAX_W = 420;
+  const NAME_WIDTHS = [0.4, 0.62, 0.7, 0.5, 0.55, 0.45];
+  /** The widths of the file manager's places, as fractions of their room. */
+  const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65];
+  /** Where the address bar is right-clicked, from the browser's left edge, and the width of the menu that opens there. */
+  const ADDRESS_CLICK_X = 84;
+  const MENU_W = 236;
+  /** The file manager's widest size, its height, and its distance from the browser's edges, in pixels. */
+  const FILES_MAX_W = 320;
+  const FILES_H = 138;
+  const FILES_INSET = 12;
+  /** The size of a drawn folder. */
+  const FOLDER_SIZE = 44;
   /** Apple's windows keep their controls on the left; other systems keep them on the right. */
   const CONTROLS_LEADING = BUILD_PLATFORM === "macos" || BUILD_PLATFORM === "ios";
-  /** The folder the steps ask to load, and the one beside it, named as they are on disk. */
+  /** The folder the steps ask to drag, and the one beside it, named as they are on disk. */
   const EXTENSION_FOLDER = "extension";
   const HOST_FOLDER = "host";
 
   const canvasW = $derived(width - 2 * BEZEL);
   const canvasH = $derived(height - 2 * BEZEL);
-  const columns = $derived(canvasW >= THREE_COLUMNS_MIN_W ? 3 : canvasW >= TWO_COLUMNS_MIN_W ? 2 : 1);
-  /** The other extensions, which leave the last place of the grid to Ganbaru. */
-  const others = $derived(NAME_WIDTHS.slice(0, columns * ROWS - 1));
-  /** The list keeps the height it has once the load button's row is open, so the cards move down without resizing. */
-  const listH = $derived(canvasH - TABS_H - ADDRESS_H - TITLE_H - ACTIONS_H);
+  const columns = $derived(canvasW >= TWO_COLUMNS_MIN_W ? 2 : 1);
+  /** The other extensions, which make room for Ganbaru at the start of the list once it is added. */
+  const others = $derived(NAME_WIDTHS.slice(0, columns * ROWS));
   const frame = $derived(extensionSceneFrame(elapsed));
   const hovered = (target: string) => welcomeCursorOn(EXTENSION_CURSOR, elapsed, target);
   const TabIcon = $derived(frame.page === "extensions" ? Puzzle : Globe);
   const pageTitle = $derived(frame.page === "extensions" ? t("vaultSetup.extension.scene.title") : t("vaultSetup.extension.scene.newTab"));
-  const menuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? MENU_W.wide : MENU_W.narrow);
-  const submenuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? SUBMENU_W.wide : SUBMENU_W.narrow);
-  const dialogW = $derived(Math.min(DIALOG_MAX_W, canvasW - 24));
+  const filesW = $derived(Math.min(FILES_MAX_W, canvasW - 2 * FILES_INSET));
+  /** The page's height above the file manager, where the folder is dropped in view. */
+  const dropH = $derived(canvasH - TABS_H - ADDRESS_H - FILES_H - FILES_INSET);
+  let pointer = $state<WelcomeCursorPoint | null>(null);
   const newTabCaret = $derived(frame.menu === 0 && filmCaretOn(elapsed, 0));
 </script>
 
-{#snippet controls()}
+<!-- A window's controls, with the outermost one closing the window when the pointer uses it as `closeTarget`. -->
+{#snippet controls(closeTarget?: string)}
   <span class="flex h-6 shrink-0 items-center gap-1 px-1">
-    <span class="size-2 rounded-full bg-foreground/15"></span>
-    <span class="size-2 rounded-full bg-foreground/15"></span>
-    <span class="size-2 rounded-full bg-foreground/15"></span>
+    {#each [0, 1, 2] as index (index)}
+      {@const target = index === (CONTROLS_LEADING ? 0 : 2) ? closeTarget : undefined}
+      <span
+        class={["size-2 rounded-full", target && hovered(target) ? "bg-foreground/50" : "bg-foreground/15"]}
+        data-cursor={target}
+      ></span>
+    {/each}
   </span>
 {/snippet}
 
@@ -110,21 +114,51 @@
   </span>
 {/snippet}
 
-<!-- The foot of an extension's card: placeholders for its two buttons, and its switch. -->
-{#snippet cardFoot(on: number, target?: string)}
-  <span class="flex items-center gap-1.5">
-    <span class="h-3.5 w-10 rounded-full border border-border"></span>
-    <span class="h-3.5 w-10 rounded-full border border-border"></span>
+<!--
+  An extension's card: its icon, and beside it the name with its version, the description, and the id, all placeholders
+  except Ganbaru's icon and name, over its two buttons and its switch.
+-->
+{#snippet card(nameWidth: number | null, on: number)}
+  <span class="flex gap-3 px-3.5 pt-3">
+    {#if nameWidth === null}
+      <img src={appIconUrl} alt="" class="size-6 shrink-0 rounded-[22%]" draggable="false" />
+    {:else}
+      <span class="size-6 shrink-0 rounded-md bg-foreground/12"></span>
+    {/if}
+    <span class="flex min-w-0 flex-1 flex-col gap-1.5">
+      <span class="flex h-3.5 items-center gap-2">
+        {#if nameWidth === null}
+          <span class="truncate text-[11px] leading-3.5 font-medium">{BROWSER_EXTENSION_NAME}</span>
+        {:else}
+          <span class="h-2 rounded-full bg-foreground/25" style:width={`${nameWidth * 100}%`}></span>
+        {/if}
+        <span class="h-1.5 w-5 shrink-0 rounded-full bg-foreground/12"></span>
+      </span>
+      <span class="h-1.5 w-11/12 rounded-full bg-foreground/12"></span>
+      <span class="h-1.5 w-3/5 rounded-full bg-foreground/12"></span>
+      <span class="mt-4 h-1.5 w-4/5 rounded-full bg-foreground/12"></span>
+    </span>
+  </span>
+  <span class="flex items-center gap-1.5 px-2.5 pb-2.5">
+    <span class="h-4.5 w-10 rounded-full border border-foreground/25"></span>
+    <span class="h-4.5 w-11 rounded-full border border-foreground/25"></span>
     <span class="flex-1"></span>
-    <span class="flex" data-cursor={target}>{@render toggle(on)}</span>
+    <span class="flex" data-cursor={nameWidth === null ? EXTENSION_CURSOR_TARGETS.enable : undefined}>{@render toggle(on)}</span>
   </span>
 {/snippet}
 
-{#snippet menuRow(Icon: typeof Plus, label: string, highlighted = false, opens = false)}
-  <span class={["flex h-6 items-center gap-2 px-2.5", highlighted && "bg-foreground/8"]}>
-    <Icon size={12} strokeWidth={1.8} class="shrink-0 text-muted-foreground" />
+<!-- A row of the address bar's menu, dimmed when an empty address bar has no use for it. -->
+{#snippet menuRow(label: string, options: { key?: string; enabled?: boolean; target?: string } = {})}
+  <span
+    class={[
+      "flex h-5.5 items-center gap-3 px-3 whitespace-nowrap",
+      !options.enabled && "opacity-45",
+      options.target && hovered(options.target) && "bg-foreground/8",
+    ]}
+    data-cursor={options.target}
+  >
     <span class="min-w-0 flex-1 truncate">{label}</span>
-    {#if opens}<ChevronRight size={11} strokeWidth={1.8} class="shrink-0 text-muted-foreground" />{/if}
+    {#if options.key}<span>{CONTROLS_LEADING ? "⌘" : "Ctrl+"}{options.key}</span>{/if}
   </span>
 {/snippet}
 
@@ -160,7 +194,7 @@
           <span class="min-w-0 flex-1 truncate">{pageTitle}</span>
           <X size={10} strokeWidth={1.8} class="shrink-0 opacity-60" />
         </span>
-        <span class="mb-1 grid size-5 shrink-0 place-items-center text-muted-foreground"><Plus size={12} strokeWidth={1.8} /></span>
+        <span class="mb-0.5 grid size-5 shrink-0 place-items-center text-muted-foreground"><Plus size={12} strokeWidth={1.8} /></span>
         <span class="flex-1"></span>
         {#if !CONTROLS_LEADING}{@render controls()}{/if}
       </div>
@@ -180,16 +214,7 @@
             <span class="h-3 w-px bg-foreground" style:opacity={newTabCaret ? 1 : 0}></span>
           {/if}
         </span>
-        <Puzzle size={12} strokeWidth={1.8} class="shrink-0" />
-        <span
-          class={[
-            "-mx-1 grid size-5 shrink-0 place-items-center rounded-md",
-            (frame.menu > 0 || (frame.page === "newTab" && hovered(EXTENSION_CURSOR_TARGETS.menu))) && "bg-foreground/10 text-foreground",
-          ]}
-          data-cursor={EXTENSION_CURSOR_TARGETS.menu}
-        >
-          <Menu size={12} strokeWidth={1.8} />
-        </span>
+        <Menu size={12} strokeWidth={1.8} class="shrink-0" />
       </div>
 
       <!-- The extensions page stays in the layout under the new tab, so the pointer can find its controls. -->
@@ -197,7 +222,7 @@
         <div class="flex shrink-0 items-center justify-between gap-4 px-4" style:height={`${TITLE_H}px`}>
           <span class="truncate text-[14px] font-semibold">{t("vaultSetup.extension.scene.title")}</span>
           {#if canvasW >= SEARCH_MIN_W}
-            <span class="flex h-6 max-w-56 flex-1 items-center gap-2 rounded-full bg-foreground/6 px-2.5 text-muted-foreground">
+            <span class="flex h-6 max-w-56 flex-1 items-center gap-2 rounded-md bg-foreground/6 px-2.5 text-muted-foreground">
               <Search size={11} strokeWidth={1.8} class="shrink-0" />
               <span class="h-1.5 w-20 rounded-full bg-foreground/12"></span>
             </span>
@@ -208,154 +233,164 @@
           </span>
         </div>
 
-        <!-- The row that developer mode opens, with the button that loads a folder and placeholders for its neighbors. -->
-        <div class="shrink-0 overflow-hidden bg-foreground/4" style:height={`${frame.actions * ACTIONS_H}px`}>
-          <div class="flex items-center gap-2 px-4" style:height={`${ACTIONS_H}px`}>
-            <span
-              class={[
-                "flex h-6 items-center rounded-full border border-foreground/30 px-3 text-[11px] font-medium whitespace-nowrap",
-                hovered(EXTENSION_CURSOR_TARGETS.load) && "bg-foreground/8",
-              ]}
-              style:transform={filmPressTransform(frame.loadPress)}
-              data-cursor={EXTENSION_CURSOR_TARGETS.load}
-            >
-              {t("vaultSetup.extension.scene.loadUnpacked")}
-            </span>
-            <span class="h-6 w-20 rounded-full border border-border"></span>
-            <span class="h-6 w-14 rounded-full border border-border"></span>
+        <!-- The row that developer mode slides open, with placeholders for its three buttons. -->
+        <div class="flex shrink-0 flex-col justify-end overflow-hidden" style:height={`${frame.actions * ACTIONS_H}px`}>
+          <div class="flex shrink-0 items-center gap-2.5 border-b border-border px-4 pb-1.5" style:height={`${ACTIONS_H}px`}>
+            <span class="h-6 w-20 rounded-full border border-foreground/25"></span>
+            <span class="h-6 w-20 rounded-full border border-foreground/25"></span>
+            <span class="h-6 w-14 rounded-full border border-foreground/25"></span>
           </div>
         </div>
 
-        <div class="min-h-0 flex-1 overflow-hidden">
-          <div
-            class="grid gap-3 p-4 pt-3"
-            style:height={`${listH}px`}
-            style:grid-template-columns={`repeat(${columns}, minmax(0, 1fr))`}
-            style:grid-template-rows={`repeat(${ROWS}, minmax(0, 1fr))`}
-          >
-            {#each others as nameWidth, index (index)}
-              <div class="flex min-h-0 flex-col justify-between rounded-lg border border-border p-2.5">
-                <span class="flex gap-2.5">
-                  <span class="size-8 shrink-0 rounded-lg bg-foreground/10"></span>
-                  <span class="flex min-w-0 flex-1 flex-col gap-1.5 pt-1">
-                    <span class="h-2 rounded-full bg-foreground/20" style:width={`${nameWidth * 100}%`}></span>
-                    <span class="h-1.5 w-full rounded-full bg-foreground/10"></span>
-                    <span class="h-1.5 w-3/5 rounded-full bg-foreground/10"></span>
-                  </span>
-                </span>
-                {@render cardFoot(1)}
-              </div>
-            {/each}
-            <div
-              class="flex min-h-0 flex-col justify-between rounded-lg border border-foreground/30 bg-foreground/4 p-2.5"
-              style:opacity={frame.card}
-              style:transform={`translateY(${(1 - frame.card) * CARD_RISE}px)`}
-            >
-              <!-- A browser fades an extension that is turned off. -->
-              <span class="flex gap-2.5" style:opacity={0.5 + 0.5 * frame.enabled}>
-                <img src={appIconUrl} alt="" class="size-8 shrink-0 rounded-[22%]" draggable="false" />
-                <span class="flex min-w-0 flex-1 flex-col gap-1.5">
-                  <span class="truncate text-[12px] leading-4 font-semibold">{BROWSER_EXTENSION_NAME}</span>
-                  <span class="h-1.5 w-full rounded-full bg-foreground/10"></span>
-                </span>
+        <div class="flex min-h-0 flex-1 overflow-hidden">
+          {#if canvasW >= SIDE_MENU_MIN_W}
+            <div class="flex w-36 shrink-0 flex-col gap-3.5 px-4 pt-4">
+              <span class="h-2 w-3/5 rounded-full bg-foreground/20"></span>
+              <span class="h-2 w-4/5 rounded-full bg-foreground/20"></span>
+              <span class="flex flex-col gap-1.5">
+                <span class="h-1.5 w-full rounded-full bg-foreground/12"></span>
+                <span class="h-1.5 w-2/3 rounded-full bg-foreground/12"></span>
               </span>
-              {@render cardFoot(frame.enabled, EXTENSION_CURSOR_TARGETS.enable)}
             </div>
+          {/if}
+          <div class="min-w-0 flex-1 px-4 pt-3">
+            <div class="mx-auto max-w-122.5">
+              <!-- The list's heading, and the setting beside it. -->
+              <div class="flex h-7 items-center gap-2 pb-2">
+                <span class="h-2 w-20 rounded-full bg-foreground/20"></span>
+                <span class="flex-1"></span>
+                <span class="h-1.5 w-24 rounded-full bg-foreground/12"></span>
+                {@render toggle(1)}
+              </div>
+              <div
+                class="grid gap-2.5"
+                style:grid-template-columns={`repeat(${columns}, minmax(0, 1fr))`}
+                style:grid-auto-rows={`${CARD_H}px`}
+              >
+                <!-- A browser lists the newest extension first, and moves the others along at once. -->
+                {#if frame.card > 0}
+                  <div
+                    class="flex flex-col justify-between rounded-lg bg-foreground/6"
+                    style:opacity={frame.card}
+                    style:transform={`translateY(${(1 - frame.card) * CARD_RISE}px)`}
+                  >
+                    {@render card(null, frame.enabled)}
+                  </div>
+                {/if}
+                {#each others as nameWidth, index (index)}
+                  <div class="flex flex-col justify-between rounded-lg bg-foreground/6">{@render card(nameWidth, 1)}</div>
+                {/each}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- What a browser lays over the page while a folder is dragged over it, kept in the layout so the pointer can find it. -->
+        <div class="absolute inset-0 bg-background/85" style:opacity={frame.over ? 1 : 0}>
+          <div class="flex items-center justify-center" style:height={`${dropH}px`}>
+            <span
+              class="rounded-xl border-2 border-dashed border-foreground/30 px-8 py-6 text-[14px] font-semibold"
+              data-cursor={EXTENSION_CURSOR_TARGETS.drop}
+            >
+              {t("vaultSetup.extension.scene.dropToInstall")}
+            </span>
           </div>
         </div>
 
         {#if frame.page === "newTab"}<div class="absolute inset-0 bg-background"></div>{/if}
       </div>
 
-      <!-- The browser's menu, kept in the layout while hidden like the folder dialog, so the pointer can find its rows. -->
+      <!-- The spot of the address bar that is right-clicked, and the menu that opens from it, kept in the layout while hidden so the pointer can find its row. -->
+      <span
+        class="absolute size-px"
+        style:left={`${ADDRESS_CLICK_X}px`}
+        style:top={`${TABS_H + ADDRESS_H / 2}px`}
+        data-cursor={EXTENSION_CURSOR_TARGETS.address}
+      ></span>
       <div
-        class="absolute right-1.5 rounded-lg border border-border bg-background py-1 text-[11px] shadow-lg"
-        style:top={`${TABS_H + ADDRESS_H - 4}px`}
-        style:width={`${menuW}px`}
+        class="absolute rounded-lg border border-border bg-background py-1 text-[11px] shadow-lg"
+        style:left={`${ADDRESS_CLICK_X}px`}
+        style:top={`${TABS_H + ADDRESS_H / 2}px`}
+        style:width={`${MENU_W}px`}
         style:opacity={frame.menu}
       >
-        {@render menuRow(Plus, t("vaultSetup.extension.scene.newTab"))}
-        {@render menuRow(AppWindow, t("vaultSetup.extension.scene.newWindow"))}
+        {@render menuRow(t("vaultSetup.extension.scene.undo"), { key: "Z" })}
         <span class="my-1 block h-px bg-border"></span>
-        {@render menuRow(HistoryIcon, t("vaultSetup.extension.scene.history"))}
-        {@render menuRow(Bookmark, t("vaultSetup.extension.scene.bookmarks"))}
-        {@render menuRow(Download, t("vaultSetup.extension.scene.downloads"))}
-        <div class="relative" data-cursor={EXTENSION_CURSOR_TARGETS.submenu}>
-          {@render menuRow(
-            Puzzle,
-            t("vaultSetup.extension.scene.title"),
-            frame.submenu > 0 || hovered(EXTENSION_CURSOR_TARGETS.submenu),
-            true,
-          )}
-          <div
-            class="absolute -top-1 right-full rounded-lg border border-border bg-background py-1 shadow-lg"
-            style:width={`${submenuW}px`}
-            style:opacity={frame.submenu}
-          >
-            <div data-cursor={EXTENSION_CURSOR_TARGETS.manage}>
-              {@render menuRow(
-                Puzzle,
-                t("vaultSetup.extension.scene.manageExtensions"),
-                hovered(EXTENSION_CURSOR_TARGETS.manage),
-              )}
-            </div>
-            {@render menuRow(ShoppingBag, t("vaultSetup.extension.scene.webStore"))}
-          </div>
-        </div>
+        {@render menuRow(t("vaultSetup.extension.scene.cut"), { key: "X" })}
+        {@render menuRow(t("vaultSetup.extension.scene.copy"), { key: "C" })}
+        {@render menuRow(t("vaultSetup.extension.scene.paste"), { key: "V", enabled: true })}
+        {@render menuRow(t("vaultSetup.extension.scene.pasteAndGo", BROWSER_EXTENSIONS_PAGE), {
+          enabled: true,
+          target: EXTENSION_CURSOR_TARGETS.paste,
+        })}
+        {@render menuRow(t("vaultSetup.extension.scene.delete"))}
         <span class="my-1 block h-px bg-border"></span>
-        {@render menuRow(Printer, t("vaultSetup.extension.scene.print"))}
-        {@render menuRow(Settings, t("vaultSetup.extension.scene.settings"))}
+        {@render menuRow(t("vaultSetup.extension.scene.selectAll"), { key: "A" })}
+        <span class="my-1 block h-px bg-border"></span>
+        {@render menuRow(t("vaultSetup.extension.scene.manageSearch"), { enabled: true })}
+        {@render menuRow(t("vaultSetup.extension.scene.showFullUrls"), { enabled: true })}
       </div>
 
-      <!-- The system's folder dialog, with its buttons in the title bar and a list of places beside the folders. -->
-      <div class="absolute inset-0 flex items-center justify-center bg-black/30" style:opacity={frame.dialog}>
-        <div
-          class="flex flex-col overflow-hidden rounded-xl border border-border bg-background text-[11px] shadow-lg"
-          style:width={`${dialogW}px`}
-        >
-          <span class="flex h-10 items-center gap-3 border-b border-border bg-foreground/4 px-2">
-            <span class="flex h-6.5 items-center rounded-md bg-foreground/8 px-3">{t("common.cancel")}</span>
-            <span class="min-w-0 flex-1 truncate text-center font-semibold">{t("vaultSetup.extension.scene.selectFolder")}</span>
-            <span
-              class={[
-                "flex h-6.5 items-center rounded-md px-3 font-medium text-primary-foreground",
-                hovered(EXTENSION_CURSOR_TARGETS.select) ? "bg-primary/90" : "bg-primary",
-              ]}
-              style:opacity={frame.picked ? 1 : 0.5}
-              style:transform={filmPressTransform(frame.selectPress)}
-              data-cursor={EXTENSION_CURSOR_TARGETS.select}
-            >
-              {t("vaultSetup.extension.scene.select")}
-            </span>
+      <!-- The system's file manager over the browser, with a list of places beside the folders. -->
+      <div
+        class="absolute flex flex-col overflow-hidden rounded-xl border border-border bg-background text-[11px] shadow-lg"
+        style:right={`${FILES_INSET}px`}
+        style:bottom={`${FILES_INSET}px`}
+        style:width={`${filesW}px`}
+        style:height={`${FILES_H}px`}
+        style:opacity={frame.files}
+      >
+        <span class="flex h-7 shrink-0 items-center border-b border-border bg-foreground/4 px-1">
+          {#if CONTROLS_LEADING}{@render controls(EXTENSION_CURSOR_TARGETS.close)}{/if}
+          <span class="flex-1"></span>
+          {#if !CONTROLS_LEADING}{@render controls(EXTENSION_CURSOR_TARGETS.close)}{/if}
+        </span>
+        <span class="flex min-h-0 flex-1">
+          <span class="flex w-20 shrink-0 flex-col gap-3 border-r border-border bg-foreground/3 px-3 py-3">
+            {#each PLACE_WIDTHS as placeWidth, index (index)}
+              <span class="flex items-center gap-2">
+                <span class="size-2.5 shrink-0 rounded-sm bg-foreground/15"></span>
+                <span class="h-1.5 rounded-full bg-foreground/15" style:width={`${placeWidth * 100}%`}></span>
+              </span>
+            {/each}
           </span>
-          <span class="flex h-40">
-            <span class="flex w-24 shrink-0 flex-col gap-3.5 border-r border-border bg-foreground/3 px-3 py-3.5">
-              {#each PLACE_WIDTHS as placeWidth, index (index)}
-                <span class="flex items-center gap-2">
-                  <span class="size-2.5 shrink-0 rounded-sm bg-foreground/15"></span>
-                  <span class="h-1.5 rounded-full bg-foreground/15" style:width={`${placeWidth * 100}%`}></span>
-                </span>
-              {/each}
-            </span>
-            <span class="flex flex-1 items-start gap-2 p-3">
-              {#each [EXTENSION_FOLDER, HOST_FOLDER] as name (name)}
-                {@const target = name === EXTENSION_FOLDER}
-                <span
-                  class={[
-                    "flex w-20 flex-col items-center gap-1 rounded-lg py-2",
-                    target && (frame.picked ? "bg-foreground/12 font-medium" : hovered(EXTENSION_CURSOR_TARGETS.folder) && "bg-foreground/6"),
-                  ]}
-                  data-cursor={target ? EXTENSION_CURSOR_TARGETS.folder : undefined}
-                >
-                  {@render folder(44)}
-                  {name}
-                </span>
-              {/each}
-            </span>
+          <span class="flex flex-1 items-start gap-2 p-3">
+            {#each [EXTENSION_FOLDER, HOST_FOLDER] as name (name)}
+              {@const target = name === EXTENSION_FOLDER}
+              <span
+                class={[
+                  "flex w-20 flex-col items-center gap-1 rounded-lg py-2",
+                  target && (frame.dragging ? "bg-foreground/12 opacity-50" : hovered(EXTENSION_CURSOR_TARGETS.folder) && "bg-foreground/6"),
+                ]}
+                data-cursor={target ? EXTENSION_CURSOR_TARGETS.folder : undefined}
+              >
+                {@render folder(FOLDER_SIZE)}
+                {name}
+              </span>
+            {/each}
           </span>
-        </div>
+        </span>
       </div>
-      <WelcomeCursor script={EXTENSION_CURSOR} {elapsed} width={canvasW} size={WELCOME_CURSOR_BROWSER_SIZE_PX} />
+
+      <!-- The folder under the pointer while it is dragged. -->
+      {#if frame.dragging && pointer}
+        <span
+          class="absolute flex flex-col items-center gap-1 text-[11px] opacity-80"
+          style:left={`${pointer.x}px`}
+          style:top={`${pointer.y}px`}
+          style:transform="translate(-50%, -50%)"
+        >
+          {@render folder(FOLDER_SIZE)}
+          {EXTENSION_FOLDER}
+        </span>
+      {/if}
+      <WelcomeCursor
+        script={EXTENSION_CURSOR}
+        {elapsed}
+        width={canvasW}
+        size={WELCOME_CURSOR_BROWSER_SIZE_PX}
+        bind:position={pointer}
+      />
     </div>
   </DefaultThemePalette>
 </div>

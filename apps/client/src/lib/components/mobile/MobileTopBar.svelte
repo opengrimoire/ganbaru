@@ -2,7 +2,7 @@
   import type { Component } from "svelte";
 
   /** The address field, loaded once the database is ready because it reads the Projects, Notes, and Chat stores. */
-  export type MobileSearchFieldComponent = Component<{ focusRequest: number; listOpenTabs: boolean; phone?: boolean }>;
+  export type MobileSearchFieldComponent = Component<{ focusRequest: number; phone?: boolean }>;
 </script>
 
 <script lang="ts">
@@ -12,27 +12,33 @@
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
-  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
+  import type { MobileProjectPicture } from "$lib/mobile/project-pictures";
   import MobileTopBarLeading from "./MobileTopBarLeading.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
-  import { workspaceTabAddressLabel } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabHasContextSwitcher, workspaceTabLabel } from "$lib/workspace-tabs/presentation";
 
   /**
    * The Projects section's bar, shaped like a phone browser's: the open view's context switcher, the active tab's
    * address, which turns into the search field when tapped, and the tab count that opens the tab switcher.
    */
   let {
+    project,
     SearchFieldSurface,
     searchFieldFailure,
     onRetrySearchField,
+    onSearchShown,
     onOpenTabs,
   }: {
+    /** The project the active tab is inside, or null when it is inside none or it is not known yet. */
+    project: MobileProjectPicture | null;
     /** The address field, or null until it loads. */
     SearchFieldSurface: MobileSearchFieldComponent | null;
     /** Why the address field could not load, or null. */
     searchFieldFailure: string | null;
     onRetrySearchField: () => void;
+    /** Told when the search field opens, whose results page covers the view, and when it leaves. */
+    onSearchShown: (shown: boolean) => void;
     onOpenTabs: () => void;
   } = $props();
 
@@ -40,8 +46,6 @@
   const { t } = localization;
   const tabs = getWorkspaceTabs();
   const mobileBackStack = getMobileBackStack();
-  const leading = getMobileTopBarLeading();
-  const chromeButtonClass = "mobile-chrome-button flex shrink-0 items-center justify-center text-foreground transition-colors disabled:opacity-40";
 
   /**
    * Whether the address shows the search field. It opens when the person taps the address or a new tab asks for it,
@@ -51,12 +55,10 @@
   let seenFocusRequest = untrack(() => tabs.address?.focusRequest ?? 0);
   const address = $derived(tabs.address);
   const activeTab = $derived(tabs.activeTab);
-  const addressLabel = $derived(activeTab.location ? workspaceTabAddressLabel(activeTab, t) : t("titleBar.tab.newTab"));
+  const addressLabel = $derived(workspaceTabLabel(activeTab, t));
   /** A new tab covers the last place, so the switcher of the view beneath it stays hidden. */
-  const showsLeading = $derived(activeTab.location !== null && leading.current !== null);
+  const showsLeading = $derived(workspaceTabHasContextSwitcher(activeTab));
   const tabCount = $derived(tabs.tabs.length);
-  /** The most tabs the count square shows before it reads as that number and more. */
-  const MAX_COUNT_SHOWN = 99;
 
   $effect(() => {
     const current = address;
@@ -67,6 +69,14 @@
     if (current.focusRequest === seenFocusRequest) return;
     seenFocusRequest = current.focusRequest;
     editing = true;
+  });
+
+  const searchShown = $derived(editing && SearchFieldSurface !== null && address !== null);
+
+  $effect(() => {
+    if (!searchShown) return;
+    untrack(() => onSearchShown(true));
+    return () => onSearchShown(false);
   });
 
   // System back leaves the field first, as it hides a phone browser's address editing.
@@ -93,10 +103,10 @@
   )}
   style="background-color: var(--cal-bg);"
 >
-  {#if showsLeading}<MobileTopBarLeading />{/if}
+  {#if showsLeading}<MobileTopBarLeading tab={activeTab} {project} />{/if}
   <div class="flex h-10 min-w-0 flex-1 items-center rounded-full bg-accent/55" data-mobile-address>
     {#if editing && SearchFieldSurface && address}
-      <SearchFieldSurface focusRequest={address.focusRequest} listOpenTabs={false} phone />
+      <SearchFieldSurface focusRequest={address.focusRequest} phone />
     {:else if editing && searchFieldFailure}
       <Notice class="min-w-0 flex-1 px-3 text-xs" message={searchFieldFailure} onRetry={onRetrySearchField} />
     {:else}
@@ -117,14 +127,14 @@
   </div>
   <button
     type="button"
-    class={chromeButtonClass}
+    class="group flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground"
     aria-label={t("titleBar.tab.showTabs", tabCount)}
     aria-haspopup="dialog"
     onclick={onOpenTabs}
     data-mobile-tabs-button
   >
-    <span class="grid size-5 place-items-center rounded-[0.3125rem] border-[1.5px] border-current text-[0.625rem] leading-none font-semibold tabular-nums">
-      {tabCount > MAX_COUNT_SHOWN ? `${formatNumber(localization.locale, MAX_COUNT_SHOWN)}+` : formatNumber(localization.locale, tabCount)}
+    <span class="grid size-6 place-items-center rounded-[22%] border-[1.25px] border-current leading-none font-semibold tabular-nums transition-colors group-active:bg-accent/70 text-xs">
+      {formatNumber(localization.locale, tabCount)}
     </span>
   </button>
 </header>

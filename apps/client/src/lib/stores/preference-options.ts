@@ -128,8 +128,8 @@ export type FocusIdleThresholdMinutes =
   (typeof FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS)[number];
 export const DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES: FocusIdleThresholdMinutes = 3;
 export const DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE = true;
-/** The experimental Adaptive preset is offered by default only in development builds. */
-export const DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED: boolean = import.meta.env.DEV;
+/** Pickers leave out the experimental Adaptive preset until the user turns it on. */
+export const DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED: boolean = false;
 export const FOCUS_BREAK_SOUND_INTERVAL_SECONDS_OPTIONS = Object.freeze([0, 10, 15, 30, 60] as const);
 export type FocusBreakSoundIntervalSeconds =
   (typeof FOCUS_BREAK_SOUND_INTERVAL_SECONDS_OPTIONS)[number];
@@ -145,6 +145,8 @@ export type FocusBreakExtensionLimit =
   | (typeof FOCUS_BREAK_EXTENSION_LIMIT_OPTIONS)[number]
   | null;
 export const DEFAULT_FOCUS_BREAK_EXTENSION_LIMIT: FocusBreakExtensionLimit = 3;
+/** Desktop overlays keep system shortcuts from leaving them unless the user opts out. */
+export const DEFAULT_FOCUS_BLOCK_SYSTEM_SHORTCUTS = true;
 export const FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_OPTIONS = Object.freeze(
   [0, 3, 5, 10, 15] as const,
 );

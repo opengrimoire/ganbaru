@@ -11,6 +11,8 @@ use std::fs;
 use std::path::Path;
 
 pub const MINIMUM_CLAUDE_VERSION: ClaudeVersion = ClaudeVersion::new(2, 1, 170);
+/// The variable that carries a key of the Claude API.
+pub const API_KEY_VARIABLE: &str = "ANTHROPIC_API_KEY";
 const MAX_PROMPT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT_BYTES: usize = 128 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -137,9 +139,35 @@ pub struct ClaudeAccount {
     pub email: Option<String>,
     pub organization: Option<String>,
     pub subscription_type: Option<String>,
+    /// Where a sign-in token comes from; `none` without one.
+    pub token_source: Option<String>,
+    /// Where an API key comes from, named by its variable when it is in the environment.
+    pub api_key_source: Option<String>,
+    /// The service the requests go to; `firstParty` for Anthropic's own.
+    pub api_provider: Option<String>,
 }
 
 impl ClaudeAccount {
+    /// How the session authenticates. The key of the environment counts only when the CLI names
+    /// it as the one credential in use with Anthropic's own service.
+    pub fn auth_source(&self) -> Option<ProviderAuthSource> {
+        let has_plan = self
+            .subscription_type
+            .as_deref()
+            .is_some_and(|plan| !plan.trim().is_empty());
+        let has_token = self
+            .token_source
+            .as_deref()
+            .is_some_and(|source| source != "none");
+        if has_plan {
+            return Some(ProviderAuthSource::AccountLogin);
+        }
+        (!has_token
+            && self.api_key_source.as_deref() == Some(API_KEY_VARIABLE)
+            && self.api_provider.as_deref() == Some("firstParty"))
+        .then_some(ProviderAuthSource::ApiKey)
+    }
+
     /// The account's plan from its Claude subscription. An account without one bills through
     /// the API console or a cloud provider, which the CLI does not name, so it stays unknown.
     pub fn plan(&self) -> Option<ProviderAccountPlan> {
@@ -233,7 +261,7 @@ pub fn ensure_supported_version(value: ClaudeVersion) -> ChatResult<ProviderVers
             admission,
             &text,
             format!(
-                "Claude Code {value} lacks the complete interactive SDK protocol; version {MINIMUM_CLAUDE_VERSION} or newer is required"
+                "Anthropic {value} lacks the complete interactive SDK protocol; version {MINIMUM_CLAUDE_VERSION} or newer is required"
             ),
             true,
         )),
@@ -241,7 +269,7 @@ pub fn ensure_supported_version(value: ClaudeVersion) -> ChatResult<ProviderVers
             admission,
             &text,
             format!(
-                "Claude Code {value} is unsupported; Ganbaru supports versions below {}",
+                "Anthropic {value} is unsupported; Ganbaru supports versions below {}",
                 CLAUDE_COMPATIBILITY.ceiling_exclusive.unwrap_or_default()
             ),
             true,
@@ -258,7 +286,7 @@ pub fn ensure_organizational_version(value: ClaudeVersion) -> ChatResult<()> {
             ProviderVersionAdmission::BelowMinimum,
             &value.to_string(),
             format!(
-                "Claude Code {value} cannot run agents; version {MINIMUM_ORGANIZATIONAL_CLAUDE_VERSION} or newer is required"
+                "Anthropic {value} cannot run agents; version {MINIMUM_ORGANIZATIONAL_CLAUDE_VERSION} or newer is required"
             ),
             true,
         ));
@@ -274,7 +302,7 @@ pub fn ensure_confined_shell_version(value: ClaudeVersion) -> ChatResult<()> {
             ProviderVersionAdmission::BelowMinimum,
             &value.to_string(),
             format!(
-                "Claude Code {value} cannot run agent commands in the Ganbaru sandbox; version {MINIMUM_CONFINED_SHELL_CLAUDE_VERSION} or newer is required"
+                "Anthropic {value} cannot run agent commands in the Ganbaru sandbox; version {MINIMUM_CONFINED_SHELL_CLAUDE_VERSION} or newer is required"
             ),
             true,
         ));
@@ -515,7 +543,7 @@ pub fn launch_arguments(
     if options.fresh_session_uuid.is_some() && options.resume_session_uuid.is_some() {
         return Err(ChatError::validation(
             "sessionUuid",
-            "Claude session cannot be both fresh and resumed",
+            "Anthropic session cannot be both fresh and resumed",
         ));
     }
     if let Some(session_uuid) = options.fresh_session_uuid {
@@ -542,7 +570,7 @@ pub fn launch_arguments(
         if !is_claude_effort(effort) {
             return Err(ChatError::validation(
                 "modelOptions",
-                "Claude effort value is unsupported",
+                "Anthropic effort value is unsupported",
             ));
         }
         arguments.push("--effort".to_string());
@@ -589,7 +617,7 @@ pub fn launch_arguments(
         {
             return Err(ChatError::validation(
                 "launchArguments",
-                "Claude launch arguments conflict with the session instructions",
+                "Anthropic launch arguments conflict with the session instructions",
             ));
         }
         arguments.extend(system_prompt_arguments(system_prompt, options.cli_version)?);
@@ -631,7 +659,7 @@ fn system_prompt_arguments(
             if text.len() > MAX_INLINE_SYSTEM_PROMPT_BYTES || text.contains('\0') {
                 return Err(ChatError::validation(
                     "developerInstructions",
-                    "Claude developer instructions exceed the supported limit",
+                    "Anthropic developer instructions exceed the supported limit",
                 ));
             }
             vec!["--append-system-prompt".to_string(), text.to_string()]
@@ -640,7 +668,7 @@ fn system_prompt_arguments(
             let path = path.to_str().ok_or_else(|| {
                 ChatError::new(
                     ChatErrorCode::ConfigurationInvalid,
-                    "Claude instructions file is unavailable",
+                    "Anthropic instructions file is unavailable",
                     true,
                 )
             })?;
@@ -659,7 +687,7 @@ pub fn internal_mcp_config_argument(name: &str, url: &str) -> ChatResult<String>
     if name.is_empty() || url.is_empty() || name.contains('\0') || url.contains('\0') {
         return Err(ChatError::validation(
             "internalMcp",
-            "Claude internal MCP server is invalid",
+            "Anthropic internal MCP server is invalid",
         ));
     }
     Ok(json!({
@@ -736,7 +764,7 @@ pub fn organizational_edits_unattended(tool_name: &str, modes: TurnModeSnapshot)
 pub fn organizational_permission_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Permission,
-        "Claude could not prove the required organizational authority boundary",
+        "Anthropic could not prove the required organizational authority boundary",
         false,
     )
 }
@@ -833,7 +861,7 @@ pub fn build_user_message(request: &SendTurnRequest) -> ChatResult<Value> {
     if request.prompt.len() > MAX_PROMPT_BYTES || request.prompt.contains('\0') {
         return Err(ChatError::validation(
             "prompt",
-            "Claude prompt exceeds the supported limit",
+            "Anthropic prompt exceeds the supported limit",
         ));
     }
     session_instructions(request.developer_instructions.as_deref())?;
@@ -858,19 +886,19 @@ pub fn build_user_message(request: &SendTurnRequest) -> ChatResult<Value> {
             "image" => content.push(image_content(attachment)?),
             "text_snippet" => {
                 let text = attachment.text_content.as_deref().ok_or_else(|| {
-                    ChatError::validation("attachments", "Claude text context is unavailable")
+                    ChatError::validation("attachments", "Anthropic text context is unavailable")
                 })?;
                 if text.len() > MAX_TEXT_ATTACHMENT_BYTES || text.contains('\0') {
                     return Err(ChatError::validation(
                         "attachments",
-                        "Claude text context exceeds the supported limit",
+                        "Anthropic text context exceeds the supported limit",
                     ));
                 }
                 content.push(json!({ "type": "text", "text": text }));
             }
             _ => {
                 return Err(ChatError::unsupported(
-                    "Claude prompt attachment kind is unsupported",
+                    "Anthropic prompt attachment kind is unsupported",
                 ));
             }
         }
@@ -878,7 +906,7 @@ pub fn build_user_message(request: &SendTurnRequest) -> ChatResult<Value> {
     if content.is_empty() {
         return Err(ChatError::validation(
             "prompt",
-            "Claude turn requires text or an image",
+            "Anthropic turn requires text or an image",
         ));
     }
     Ok(json!({
@@ -897,7 +925,7 @@ pub fn build_slash_command_message(command: &str) -> ChatResult<Value> {
     {
         return Err(ChatError::validation(
             "command",
-            "Claude slash command is invalid",
+            "Anthropic slash command is invalid",
         ));
     }
     Ok(json!({
@@ -913,16 +941,16 @@ pub fn build_slash_command_message(command: &str) -> ChatResult<Value> {
 
 fn image_content(attachment: &PromptAttachmentReference) -> ChatResult<Value> {
     let path = attachment.local_path.as_deref().ok_or_else(|| {
-        ChatError::validation("attachments", "Claude image attachment is unavailable")
+        ChatError::validation("attachments", "Anthropic image attachment is unavailable")
     })?;
     let path = Path::new(path);
     let metadata = fs::metadata(path).map_err(|_| {
-        ChatError::validation("attachments", "Claude image attachment is unavailable")
+        ChatError::validation("attachments", "Anthropic image attachment is unavailable")
     })?;
     if !path.is_absolute() || !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
         return Err(ChatError::validation(
             "attachments",
-            "Claude image attachment is invalid or oversized",
+            "Anthropic image attachment is invalid or oversized",
         ));
     }
     let mime = attachment
@@ -934,9 +962,14 @@ fn image_content(attachment: &PromptAttachmentReference) -> ChatResult<Value> {
                 "image/png" | "image/jpeg" | "image/gif" | "image/webp"
             )
         })
-        .ok_or_else(|| ChatError::validation("attachments", "Claude image type is unsupported"))?;
+        .ok_or_else(|| {
+            ChatError::validation("attachments", "Anthropic image type is unsupported")
+        })?;
     let bytes = fs::read(path).map_err(|_| {
-        ChatError::validation("attachments", "Claude image attachment could not be read")
+        ChatError::validation(
+            "attachments",
+            "Anthropic image attachment could not be read",
+        )
     })?;
     Ok(json!({
         "type": "image",
@@ -952,13 +985,12 @@ pub fn parse_resume_cursor(value: &VersionedJson) -> ChatResult<ClaudeResumeCurs
     if value.schema_version != 1 {
         return Err(ChatError::validation(
             "resumeCursor.schemaVersion",
-            "Claude resume cursor schema is unsupported",
+            "Anthropic resume cursor schema is unsupported",
         ));
     }
-    let object = value
-        .value
-        .as_object()
-        .ok_or_else(|| ChatError::validation("resumeCursor", "Claude resume cursor is invalid"))?;
+    let object = value.value.as_object().ok_or_else(|| {
+        ChatError::validation("resumeCursor", "Anthropic resume cursor is invalid")
+    })?;
     let session_uuid = required_text(object, "sessionUuid")?.to_string();
     validate_uuid(&session_uuid, "resumeCursor.sessionUuid")?;
     let last_assistant_uuid = object
@@ -1185,7 +1217,7 @@ pub fn selected_effort(options: &[ModelOptionSelection]) -> ChatResult<Option<St
             let ModelOptionValue::Choice(value) = &option.value else {
                 return Err(ChatError::validation(
                     "modelOptions",
-                    "Claude effort must use a single choice",
+                    "Anthropic effort must use a single choice",
                 ));
             };
             return Ok(Some(value.clone()));
@@ -1201,7 +1233,7 @@ pub fn selected_fast_mode(options: &[ModelOptionSelection]) -> ChatResult<Option
             let ModelOptionValue::Boolean(value) = &option.value else {
                 return Err(ChatError::validation(
                     "modelOptions",
-                    "Claude Fast mode must use a boolean",
+                    "Anthropic Fast mode must use a boolean",
                 ));
             };
             return Ok(Some(*value));
@@ -1231,7 +1263,7 @@ pub fn apply_flag_settings_payload(
     if effort.is_some_and(|effort| !is_claude_effort(effort)) {
         return Err(ChatError::validation(
             "modelOptions",
-            "Claude effort value is unsupported",
+            "Anthropic effort value is unsupported",
         ));
     }
     Ok(json!({ "settings": { "effortLevel": effort, "fastMode": fast_mode } }))
@@ -1241,7 +1273,7 @@ fn validate_model_options(options: &[ModelOptionSelection]) -> ChatResult<()> {
     if options.len() > MAX_MODEL_OPTIONS {
         return Err(ChatError::validation(
             "modelOptions",
-            "Claude model options exceed the supported limit",
+            "Anthropic model options exceed the supported limit",
         ));
     }
     let mut keys = BTreeSet::new();
@@ -1249,7 +1281,7 @@ fn validate_model_options(options: &[ModelOptionSelection]) -> ChatResult<()> {
         if !keys.insert(option.key.as_str()) {
             return Err(ChatError::validation(
                 "modelOptions",
-                "Claude model option is unsupported or duplicated",
+                "Anthropic model option is unsupported or duplicated",
             ));
         }
         match option.key.as_str() {
@@ -1257,13 +1289,13 @@ fn validate_model_options(options: &[ModelOptionSelection]) -> ChatResult<()> {
                 let ModelOptionValue::Choice(value) = &option.value else {
                     return Err(ChatError::validation(
                         "modelOptions",
-                        "Claude effort must use a single choice",
+                        "Anthropic effort must use a single choice",
                     ));
                 };
                 if !is_claude_effort(value) {
                     return Err(ChatError::validation(
                         "modelOptions",
-                        "Claude effort value is unsupported",
+                        "Anthropic effort value is unsupported",
                     ));
                 }
             }
@@ -1271,7 +1303,7 @@ fn validate_model_options(options: &[ModelOptionSelection]) -> ChatResult<()> {
             _ => {
                 return Err(ChatError::validation(
                     "modelOptions",
-                    "Claude model option is unsupported or has the wrong type",
+                    "Anthropic model option is unsupported or has the wrong type",
                 ));
             }
         }
@@ -1325,7 +1357,7 @@ fn validate_launch_arguments(arguments: &[String]) -> ChatResult<()> {
     {
         return Err(ChatError::validation(
             "launchArguments",
-            "Claude launch arguments conflict with the managed transport",
+            "Anthropic launch arguments conflict with the managed transport",
         ));
     }
     Ok(())
@@ -1377,7 +1409,7 @@ fn validate_model_id(value: &str) -> ChatResult<()> {
     {
         return Err(ChatError::validation(
             "modelId",
-            "Claude model identifier is invalid",
+            "Anthropic model identifier is invalid",
         ));
     }
     Ok(())
@@ -1394,7 +1426,7 @@ pub fn validate_uuid(value: &str, field: &str) -> ChatResult<()> {
             .enumerate()
             .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit());
     if !valid {
-        return Err(ChatError::validation(field, "Claude UUID is invalid"));
+        return Err(ChatError::validation(field, "Anthropic UUID is invalid"));
     }
     Ok(())
 }
@@ -1403,7 +1435,7 @@ fn validate_protocol_id(value: &str, field: &str) -> ChatResult<()> {
     if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
         return Err(ChatError::validation(
             field,
-            "Claude protocol identifier is invalid",
+            "Anthropic protocol identifier is invalid",
         ));
     }
     Ok(())
@@ -1420,7 +1452,7 @@ fn required_text<'a>(object: &'a Map<String, Value>, key: &str) -> ChatResult<&'
 fn unsupported_version_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::UnsupportedVersion,
-        "Claude Code version could not be verified",
+        "Anthropic version could not be verified",
         true,
     )
 }
@@ -1428,7 +1460,7 @@ fn unsupported_version_error() -> ChatError {
 pub fn protocol_error(label: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::Protocol,
-        format!("Claude returned an invalid {label}"),
+        format!("Anthropic returned an invalid {label}"),
         false,
     )
 }

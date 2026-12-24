@@ -1198,6 +1198,21 @@ export interface SyncServerView {
   canManage: boolean;
   /** A probe of a relay, or null for an anchor server. */
   probe: SyncServerProbe | null;
+  /** The delivery to other people that an anchor server runs, or null while it is off. */
+  companion: SyncCompanionView | null;
+}
+
+/** Why a server does not deliver to other people although it was asked to. */
+export const SYNC_COMPANION_REASONS = ["unsupported", "portTaken", "noSpace", "wrongIdentity", "failed"] as const;
+export type SyncCompanionReason = (typeof SYNC_COMPANION_REASONS)[number];
+
+/** The delivery to other people that a full copy runs beside itself. */
+export interface SyncCompanionView {
+  /** Addresses other people use, as `host:port`. */
+  endpoints: string[];
+  probe: SyncServerProbe;
+  /** Why the server does not run it, or null while it answers or when the server did not say. */
+  reason: SyncCompanionReason | null;
 }
 
 /** What removing the server did at the relay; the relay removal is best effort. */
@@ -1273,6 +1288,16 @@ export function mapSyncServerView(value: unknown, label = "sync server"): SyncSe
     certificateFingerprint: readString(row.certificateFingerprint, `${label}.certificateFingerprint`),
     canManage: readBoolean(row.canManage, `${label}.canManage`),
     probe: readNullable(row.probe, `${label}.probe`, readServerProbe),
+    companion: readNullable(row.companion, `${label}.companion`, readCompanionView),
+  };
+}
+
+function readCompanionView(value: unknown, label: string): SyncCompanionView {
+  const row = readRecord(value, label);
+  return {
+    endpoints: readArray(row.endpoints, `${label}.endpoints`, readString),
+    probe: readServerProbe(row.probe, `${label}.probe`),
+    reason: readNullable(row.reason, `${label}.reason`, (reason, at) => readEnum(reason, SYNC_COMPANION_REASONS, at)),
   };
 }
 
@@ -1317,6 +1342,95 @@ export async function addSyncServer(code: string, takeAnchor: boolean): Promise<
 /** On a live admin desktop, proposes removing the vault's server and asks a relay to drop the space. */
 export async function removeSyncServer(): Promise<SyncServerRemoval> {
   return mapSyncServerRemoval(await invokeServerCommand("sync_remove_server"));
+}
+
+/** How far turning the delivery to other people on or off came. */
+export const SYNC_COMPANION_STEPS = ["done", "waitingForAnchor"] as const;
+export type SyncCompanionStep = (typeof SYNC_COMPANION_STEPS)[number];
+
+/** What turning the delivery on did. */
+export interface SyncCompanionOn {
+  step: SyncCompanionStep;
+  /** Whether the address answered from here. A home router often hides it from inside. */
+  addressAnswered: boolean;
+}
+
+const SYNC_COMPANION_ERROR_CODES = [
+  "invalidAddress",
+  "notSyncing",
+  "notAdmin",
+  "noServer",
+  "serverUnreachable",
+  "serverNeedsUpdate",
+  "deviceNeedsUpdate",
+  "addressUnknown",
+  "addressClosed",
+  "addressOfAnother",
+  "failed",
+] as const;
+
+/** Why the delivery to other people could not be turned on or off, with the server's own reason when it refused. */
+export type SyncCompanionProblem = (typeof SYNC_COMPANION_ERROR_CODES)[number] | SyncCompanionReason;
+
+/** A failure to turn the delivery to other people on or off, with the problem the interface explains. */
+export class SyncCompanionError extends Error {
+  readonly problem: SyncCompanionProblem;
+
+  constructor(problem: SyncCompanionProblem) {
+    super(`sync companion: ${problem}`);
+    this.name = "SyncCompanionError";
+    this.problem = problem;
+  }
+}
+
+/** Maps a rejected companion command to a {@link SyncCompanionError}; unknown shapes become `failed`. */
+export function mapSyncCompanionError(error: unknown): SyncCompanionError {
+  try {
+    const row = readRecord(error, "sync companion error");
+    return new SyncCompanionError(
+      row.code === "refused"
+        ? readEnum(row.reason, SYNC_COMPANION_REASONS, "sync companion error.reason")
+        : readEnum(row.code, SYNC_COMPANION_ERROR_CODES, "sync companion error.code"),
+    );
+  } catch {
+    return new SyncCompanionError("failed");
+  }
+}
+
+async function invokeCompanionCommand(command: string, args?: Record<string, unknown>): Promise<unknown> {
+  try {
+    return await invoke<unknown>(command, args);
+  } catch (error) {
+    throw mapSyncCompanionError(error);
+  }
+}
+
+/** Whether the vault's server is a full copy that also delivers to other people. Reads only local state. */
+export async function syncServerDelivers(): Promise<boolean> {
+  return readBoolean(await invokeServerCommand("sync_server_delivers"), "sync server delivers");
+}
+
+/** The host of the vault's full copy when this desktop can turn on its delivery to other people, or null. */
+export async function getSyncCompanionHost(): Promise<string | null> {
+  return readNullable(await invokeCompanionCommand("sync_companion_available"), "sync companion host", readString);
+}
+
+/**
+ * On a live admin desktop, makes the vault's full copy deliver to other people at `address`. A failure leaves nothing
+ * on. A `waitingForAnchor` answer is repeated with the same address.
+ */
+export async function turnOnSyncCompanion(address: string): Promise<SyncCompanionOn> {
+  const label = "sync companion";
+  const row = readRecord(await invokeCompanionCommand("sync_turn_on_companion", { address }), label);
+  return {
+    step: readEnum(row.step, SYNC_COMPANION_STEPS, `${label}.step`),
+    addressAnswered: readBoolean(row.addressAnswered, `${label}.addressAnswered`),
+  };
+}
+
+/** On a live admin desktop, stops the delivery to other people. The server keeps what it holds for them. */
+export async function turnOffSyncCompanion(): Promise<SyncCompanionStep> {
+  return readEnum(await invokeCompanionCommand("sync_turn_off_companion"), SYNC_COMPANION_STEPS, "sync companion step");
 }
 
 /** Creates or replaces the recovery kit of a desktop vault that does not sync yet. */

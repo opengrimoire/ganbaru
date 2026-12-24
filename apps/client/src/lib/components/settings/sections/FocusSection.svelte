@@ -24,6 +24,8 @@
   const pomodoro = getPomodoro();
   const { t } = getLocalization();
 
+  const isAndroid = __GANBARU_BUILD_PLATFORM__ === "android";
+
   type SelectOption = { value: string; label: string };
 
   const DISABLED_SELECT_VALUE = "disabled";
@@ -64,6 +66,7 @@
 
   let showDisableIdlePauseConfirm = $state(false);
   let showDisableBreakEndConfirm = $state(false);
+  let showEnableAdaptivePresetConfirm = $state(false);
   let showDisableBreakExtensionConfirm = $state(false);
 
   function handleIdleThresholdChange(value: string): void {
@@ -129,6 +132,23 @@
 
   function cancelDisableIdlePauseDefault(): void {
     showDisableIdlePauseConfirm = false;
+  }
+
+  function handleAdaptivePresetChange(checked: boolean): void {
+    if (!checked) {
+      preferences.setFocusAdaptivePresetEnabled(false);
+      return;
+    }
+    showEnableAdaptivePresetConfirm = true;
+  }
+
+  function confirmEnableAdaptivePreset(): void {
+    preferences.setFocusAdaptivePresetEnabled(true);
+    showEnableAdaptivePresetConfirm = false;
+  }
+
+  function cancelEnableAdaptivePreset(): void {
+    showEnableAdaptivePresetConfirm = false;
   }
 
   function confirmDisableBreakEnd(): void {
@@ -239,6 +259,14 @@
           canReset={preferences.focusBreakEndWarningSeconds !== DEFAULT_FOCUS_BREAK_END_WARNING_SECONDS}
           onReset={() => preferences.resetFocusBreakEndWarningSeconds()}
         />
+        {#if !isAndroid}
+          <SwitchField
+            label={t("settings.focus.blockSystemShortcuts")}
+            description={t("settings.focus.blockSystemShortcutsDescription")}
+            checked={preferences.focusBlockSystemShortcuts}
+            onChange={(checked) => preferences.setFocusBlockSystemShortcuts(checked)}
+          />
+        {/if}
     </div>
   </section>
 
@@ -251,7 +279,7 @@
         label={t("settings.focus.adaptivePreset")}
         description={t("settings.focus.adaptivePresetDescription")}
         checked={preferences.focusAdaptivePresetEnabled}
-        onChange={(checked) => preferences.setFocusAdaptivePresetEnabled(checked)}
+        onChange={handleAdaptivePresetChange}
       />
     </div>
   </section>
@@ -265,6 +293,18 @@
     cancelLabel={t("settings.focus.keepOn")}
     onConfirm={confirmDisableIdlePauseDefault}
     onCancel={cancelDisableIdlePauseDefault}
+  />
+{/if}
+
+{#if showEnableAdaptivePresetConfirm}
+  <ConfirmDialog
+    title={t("settings.focus.adaptivePresetConfirmTitle")}
+    message={t("settings.focus.adaptivePresetConfirmMessage")}
+    confirmLabel={t("settings.focus.turnOn")}
+    cancelLabel={t("settings.focus.keepOff")}
+    danger={false}
+    onConfirm={confirmEnableAdaptivePreset}
+    onCancel={cancelEnableAdaptivePreset}
   />
 {/if}
 

@@ -274,6 +274,7 @@ impl SignedInvitation {
                 mode,
                 endpoints,
                 certificate_fingerprint,
+                companion: None,
             })
         } else {
             None
@@ -391,7 +392,8 @@ fn validate_anchor(anchor: &AnchorAddress) -> Result<(), CollaborationError> {
 }
 
 fn validate_server(server: &Server) -> Result<(), CollaborationError> {
-    if server.endpoints.is_empty()
+    if server.companion.is_some()
+        || server.endpoints.is_empty()
         || server.endpoints.len() > MAX_SERVER_ENDPOINTS
         || !server
             .endpoints

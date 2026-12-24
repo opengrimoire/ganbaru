@@ -121,14 +121,11 @@ pub async fn projects_remove_agent(
     let pool = connect_sqlite(app.clone(), db_url).await?;
     let project_id = request.project_id.trim();
     let left = remove(&pool, project_id, request.agent_id.trim()).await?;
-    #[cfg(desktop)]
     if left > 0 {
         crate::chat::organization::access::revoke_after_membership_removal(&app, &pool)
             .await
             .map_err(|error| format!("stop the removed agent's Chat work: {}", error.message))?;
     }
-    #[cfg(not(desktop))]
-    let _ = (left, &app);
     roster(&pool, project_id).await
 }
 

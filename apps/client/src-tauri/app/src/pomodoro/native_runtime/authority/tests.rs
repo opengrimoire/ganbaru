@@ -16,6 +16,7 @@ fn effect() -> CommittedFocusEffect {
         phase_deadline_ms: Some(50_000),
         event_deadline_ms: Some(100_000),
         remaining_ms: 40_000,
+        phase_duration_ms: 60_000,
         valid_until_ms: 25_000,
     }
 }

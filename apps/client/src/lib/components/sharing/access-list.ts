@@ -68,9 +68,12 @@ export interface AccessRow {
 /** What the viewer may do with the scope as a whole, and the rows to show. */
 export interface AccessView {
   rows: AccessRow[];
+  /** Whether someone besides the viewer has access, is joining, or is invited. */
+  sharedWithOthers: boolean;
   /** Whether the invite field works: on a shared scope for people who may invite, and on a private one, whose first invite shares it. */
   canInvite: boolean;
   canManageMembers: boolean;
+  /** Whether the viewer owns the share and someone was given access here, so there is something to stop. */
   canStopSharing: boolean;
   /** Shown, read-only, for a shared child space: who can open it is fixed when it is founded. */
   showGeneralAccess: boolean;
@@ -250,12 +253,14 @@ export function buildAccessView(access: ScopeAccess, requested: RequestedChanges
       .filter((invitation) => invitation.state === "pending" && !memberKeys.has(invitation.inviteeKey))
       .map((invitation) => invitationRow(invitation, mayInvite)),
   ].sort((left, right) => ACCESS_ROW_KINDS.indexOf(left.kind) - ACCESS_ROW_KINDS.indexOf(right.kind));
+  const others = rows.filter((row) => !row.isSelf);
   const self = access.members.find((member) => member.isSelf && member.status === "active");
   return {
     rows,
+    sharedWithOthers: shared && others.length > 0,
     canInvite: isPrivate || (shared && mayInvite),
     canManageMembers,
-    canStopSharing: shared && access.isOwner,
+    canStopSharing: shared && access.isOwner && others.some((row) => row.kind !== "inherited"),
     showGeneralAccess: shared && access.isChild,
     restricted: access.restricted,
     anchoredHere: isPrivate || access.anchoredHere,

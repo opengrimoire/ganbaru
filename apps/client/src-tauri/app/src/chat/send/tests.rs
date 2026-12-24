@@ -624,22 +624,47 @@ fn mentions_with_control_characters_are_rejected_before_send() {
 }
 
 #[test]
-fn generic_acp_agents_accept_only_ask_and_full_access() {
-    assert!(family_supports_safety_mode(
-        "acp",
-        SafetyMode::AskForApproval
-    ));
-    assert!(family_supports_safety_mode("acp", SafetyMode::FullAccess));
-    assert!(!family_supports_safety_mode(
-        "acp",
-        SafetyMode::ApproveForMe
-    ));
-    assert!(!family_supports_safety_mode("acp", SafetyMode::Custom));
-    assert!(family_supports_safety_mode("cursor", SafetyMode::Custom));
-    assert!(family_supports_safety_mode(
-        "codex",
-        SafetyMode::ApproveForMe
-    ));
+fn agents_without_editable_permissions_accept_only_ask_and_full_access() {
+    for (family, mode, supported) in [
+        ("acp", SafetyMode::AskForApproval, true),
+        ("acp", SafetyMode::FullAccess, true),
+        ("acp", SafetyMode::ApproveForMe, false),
+        ("acp", SafetyMode::Custom, false),
+        ("grok", SafetyMode::Custom, true),
+        ("codex", SafetyMode::ApproveForMe, true),
+        ("github", SafetyMode::AskForApproval, true),
+        ("github", SafetyMode::FullAccess, true),
+        ("github", SafetyMode::ApproveForMe, false),
+        ("github", SafetyMode::Custom, false),
+        ("kiro", SafetyMode::AskForApproval, true),
+        ("kiro", SafetyMode::FullAccess, true),
+        ("kiro", SafetyMode::ApproveForMe, false),
+        ("kiro", SafetyMode::Custom, false),
+        ("pi", SafetyMode::AskForApproval, true),
+        ("pi", SafetyMode::FullAccess, true),
+        ("pi", SafetyMode::ApproveForMe, false),
+        ("pi", SafetyMode::Custom, false),
+    ] {
+        for direct in [true, false] {
+            assert_eq!(
+                family_supports_safety_mode(family, mode, direct),
+                supported,
+                "{family} {mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cli_that_edits_files_without_asking_cannot_promise_to_ask_in_a_direct_thread() {
+    for family in ["google", "meta"] {
+        let supports = |mode, direct| family_supports_safety_mode(family, mode, direct);
+        assert!(!supports(SafetyMode::AskForApproval, true), "{family}");
+        assert!(supports(SafetyMode::AskForApproval, false), "{family}");
+        assert!(supports(SafetyMode::FullAccess, true), "{family}");
+        assert!(supports(SafetyMode::Custom, true), "{family}");
+        assert!(!supports(SafetyMode::ApproveForMe, true), "{family}");
+    }
 }
 
 #[tokio::test]

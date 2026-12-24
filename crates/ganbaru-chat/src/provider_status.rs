@@ -15,7 +15,7 @@ use ganbaru_chat_contracts::models::{
     UtcTimestamp,
 };
 use ganbaru_sync_contracts::chat_provider_status::{
-    canonical_catalog, canonical_limits, provider_status_key,
+    canonical_catalog, canonical_limits, is_partial_catalog, provider_status_key,
 };
 use serde_json::Value;
 use sqlx::{Row, SqlitePool};
@@ -171,24 +171,30 @@ pub async fn read_provider_status(
     let limits_observed_at: Option<String> = row
         .try_get("limits_observed_at")
         .map_err(persistence_error)?;
+    let (models, models_partial) = parse_models(&catalog_data);
     Ok(Some(ChatDeviceProviderStatusRead {
         device_id: device_id.to_string(),
         available: available == 1,
-        models: parse_models(&catalog_data),
+        models,
+        models_partial,
         usage_limits: parse_limits(limits_data.as_deref(), limits_observed_at.as_deref()),
     }))
 }
 
-/// The models of a stored catalog, skipping any model that does not parse.
-fn parse_models(catalog_data: &str) -> Vec<ProviderModel> {
+/// The models of a stored catalog, skipping any model that does not parse, and whether any that
+/// its provider lists is missing.
+fn parse_models(catalog_data: &str) -> (Vec<ProviderModel>, bool) {
     let Ok(catalog) = ganbaru_sync_contracts::json::parse::<Value>(catalog_data) else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
-    canonical_catalog(&catalog)
+    let catalog = canonical_catalog(&catalog);
+    let listed = catalog
         .get("models")
         .and_then(Value::as_array)
-        .map(|models| models.iter().filter_map(parse_model).collect())
-        .unwrap_or_default()
+        .map_or(&[][..], Vec::as_slice);
+    let models: Vec<ProviderModel> = listed.iter().filter_map(parse_model).collect();
+    let partial = is_partial_catalog(&catalog) || models.len() < listed.len();
+    (models, partial)
 }
 
 /// A canonical catalog model as a provider model without the fields a catalog leaves out.

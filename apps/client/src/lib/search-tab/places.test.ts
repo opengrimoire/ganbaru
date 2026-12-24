@@ -34,8 +34,8 @@ describe("search tab places", () => {
       { kind: "view", id: "v1", title: "List", parent: "project:p1", hosts: null, dimmed: false },
       { kind: "view", id: "v2", title: "Team", parent: "project:p1", hosts: "chat", dimmed: false },
       { kind: "view", id: "v3", title: "Notes", parent: "project:p1", hosts: "notes", dimmed: false },
-      { kind: "channel", id: "c1", title: "planning", parent: "view:v2", hosts: null, dimmed: false },
-      { kind: "channel", id: "c2", title: "archive", parent: "project:p2", hosts: null, dimmed: false },
+      { kind: "channel", id: "c1", title: "#planning", parent: "view:v2", hosts: null, dimmed: false },
+      { kind: "channel", id: "c2", title: "#archive", parent: "project:p2", hosts: null, dimmed: false },
     ]);
   });
 

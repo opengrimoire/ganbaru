@@ -117,6 +117,7 @@
   import type { WorkspaceSplitArea } from "$lib/workspace-tabs/split-layout";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
+  import InvitationServerHost from "$lib/components/invitations/InvitationServerHost.svelte";
   import TooltipHost from "$lib/components/ui/TooltipHost.svelte";
   import UpdateNotificationToast from "$lib/components/updates/UpdateNotificationToast.svelte";
   import { formatEventNotificationBody } from "$lib/calendar/event-notifications";
@@ -152,6 +153,7 @@
   import { projectTaskReminderNotificationText } from "$lib/projects/task-reminder-notification";
   import type { ProjectChatIntegration, ProjectContentViewType } from "$lib/projects/types";
   import { projectContentViewTypes, projectPlaceShortcut } from "$lib/projects/places";
+  import { useReadyProjectPictures } from "$lib/projects/ready-pictures.svelte";
   import type { QuickNotesTrashPurgeRuntime } from "$lib/quick-notes/trash-purge-runtime";
 
   perfMark("boot.script-start");
@@ -169,6 +171,7 @@
   const notes = getNotes();
   const secondaryNotes = getNotesWorkspace("secondary");
   const projects = getProjects();
+  useReadyProjectPictures(() => projects.loaded ? [...projects.groups, ...projects.projects] : null);
   const secondaryProjects = getProjectsStore("secondary");
   const chat = getChat();
   const secondaryChat = getChatStore("secondary");
@@ -420,6 +423,7 @@
           peopleEnabled: preferences.collaborationInvitationNotificationsEnabled,
           includeContent: preferences.collaborationNotificationIncludeContent,
           appUpdatesEnabled: updates.autoNotifications,
+          agentFailuresEnabled: chatBehavior()?.notifyFailures ?? true,
           syncEnabled: preferences.syncNotificationsEnabled,
         };
         const shown = announcedRows(getNotifications().stillUnread(items), choices);
@@ -492,7 +496,7 @@
       const invitationId = parseCollaborationNotificationOpen(event.payload);
       if (invitationId === null) return;
       invitations.highlight(invitationId);
-      settingsLauncher.open("contacts", { contactsTab: "invitations" });
+      settingsLauncher.open("contacts");
     });
     const stopJoined = invitations.onNotification((notification) => {
       if (!preferences.collaborationInvitationNotificationsEnabled) return;
@@ -1525,6 +1529,7 @@
       <OnboardingReplayDesktopView onClose={() => onboardingReplay.close()} />
     {/await}
   {/if}
+  <InvitationServerHost />
   <ConfirmationHost />
   <TooltipHost />
   <WindowResizeHandles disabled={isMaximized || !!idleInfo} />

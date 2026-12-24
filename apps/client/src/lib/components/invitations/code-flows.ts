@@ -23,6 +23,11 @@ export function normalizeCodeText(text: string): string {
   return compact.slice(0, CODE_PREFIX.length).toUpperCase() === CODE_PREFIX ? CODE_PREFIX + compact.slice(CODE_PREFIX.length) : compact;
 }
 
+/** Whether the text is an invitation code, rather than the contact code of a person. */
+export function isInvitationCodeText(text: string): boolean {
+  return normalizeCodeText(text).startsWith(CODE_PREFIX);
+}
+
 /** Whether the entered text is longer than any code, so the person can fix the paste before submitting. */
 export function isCodeTextTooLong(text: string): boolean {
   return normalizeCodeText(text).length > MAX_CODE_TEXT_LENGTH;

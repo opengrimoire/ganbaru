@@ -1446,6 +1446,28 @@ fn anchor_join_requires_valid_keys_and_a_canonical_fingerprint() {
     }
 }
 
+#[test]
+fn a_companion_answer_needs_a_port_and_a_canonical_fingerprint() {
+    let serves = |port, certificate_fingerprint| ControlMessage::AnchorCompanion {
+        outcome: anchor::CompanionOutcome::Serves {
+            port,
+            certificate_fingerprint,
+        },
+    };
+    let fingerprint = "ab".repeat(32);
+    assert!(serves(43_824, fingerprint.clone()).validate().is_ok());
+    for invalid in [
+        serves(0, fingerprint.clone()),
+        serves(43_824, fingerprint.to_uppercase()),
+        serves(43_824, "ab".repeat(31)),
+        ControlMessage::AnchorCompanionStart {
+            protocol_version: PROTOCOL_VERSION + 1,
+        },
+    ] {
+        assert!(invalid.validate().is_err(), "{invalid:?}");
+    }
+}
+
 fn chat_live_read(assignment_id: &str, after_change: Option<u64>) -> ControlMessage {
     ControlMessage::ChatLiveRead {
         protocol_version: PROTOCOL_VERSION,

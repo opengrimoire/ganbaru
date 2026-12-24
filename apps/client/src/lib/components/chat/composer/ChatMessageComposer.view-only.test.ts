@@ -31,6 +31,7 @@ function access(sharing: ScopeAccess["sharing"], ownCapabilities: CollaborationC
     anchoredHere: false,
     isChild: false,
     childSpacesOpen: false,
+    invitationsReady: true,
     shareBlock: null,
     earlierShares: [],
     channelFrozen: false,

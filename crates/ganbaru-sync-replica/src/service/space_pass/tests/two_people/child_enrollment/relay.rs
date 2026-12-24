@@ -21,7 +21,10 @@ const SERVING_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Alice and Bob as [`joined_with_folder`] leaves them, with the parent naming the relay on
 /// both devices and Alice's listener answering no dial from then on.
-async fn joined_over_relay(network: &Network, relay: &TestRelay) -> (Inviter, Person, Issued) {
+pub(super) async fn joined_over_relay(
+    network: &Network,
+    relay: &TestRelay,
+) -> (Inviter, Person, Issued) {
     let (inviter, bob, issued) = joined_with_folder(network, relay).await;
     let alice = &inviter.alice;
     let parent = inviter.space();
@@ -49,7 +52,7 @@ async fn found_relay_child(
 
 /// Runs passes of both devices until Bob's sync service queues a relay request for `child`, and
 /// returns it.
-async fn bob_asks(alice: &Person, bob: &Person, child: SpaceId) -> OutgoingChildEnroll {
+pub(super) async fn bob_asks(alice: &Person, bob: &Person, child: SpaceId) -> OutgoingChildEnroll {
     for _ in 0..SETTLE_ROUNDS {
         bob.device.pass().await;
         let queued = bob.device.runtime.take_child_enroll_requests();
@@ -96,26 +99,25 @@ pub(super) async fn alice_serves(
 /// passes do: Alice opens it, her sync service serves it, and a grant reaches Bob's mailbox and
 /// his sync service. Returns the grant Alice sent, `None` when she sent nothing.
 pub(super) async fn through_mailboxes(
-    relay: &TestRelay,
     alice: &mut Person,
     bob: &mut Person,
     request: &ChildEnrollRequest,
 ) -> Option<ChildCheckpointGrant> {
     let message = child_enroll_request_message(request, now_ms()).expect("request message");
-    alice.mailbox.deliver(relay, &bob.key(), &message).await;
+    alice.mailbox.deliver(&bob.key(), &message).await;
     let mut granted = None;
-    for delivered in alice.mailbox.collect(relay).await {
+    for delivered in alice.mailbox.collect().await {
         let Ok(opened) = read_child_enroll_request(&delivered, now_ms()) else {
             continue;
         };
         if let Some(grant) = alice_serves(alice, opened).await {
             let answer = child_checkpoint_grant_message(&grant, alice.key().public_key(), now_ms())
                 .expect("grant message");
-            bob.mailbox.deliver(relay, &alice.key(), &answer).await;
+            bob.mailbox.deliver(&alice.key(), &answer).await;
             granted = Some(grant);
         }
     }
-    for delivered in bob.mailbox.collect(relay).await {
+    for delivered in bob.mailbox.collect().await {
         bob.device
             .runtime
             .deliver_child_checkpoint_grant(delivered)
@@ -142,7 +144,7 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
             .lock()
             .expect("cut lock")
             .insert(child);
-        let grant = through_mailboxes(&relay, &mut inviter.alice, &mut bob, &first.request).await;
+        let grant = through_mailboxes(&mut inviter.alice, &mut bob, &first.request).await;
         assert!(grant.is_some(), "a parent member gets a grant");
         assert!(child_enrolls(&inviter.alice, child, bob.id()).await);
         bob.device.pass().await;
@@ -160,7 +162,7 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
             again.request.proposal.proposal.created_at_ms
                 > first.request.proposal.proposal.created_at_ms
         );
-        let regrant = through_mailboxes(&relay, &mut inviter.alice, &mut bob, &again.request).await;
+        let regrant = through_mailboxes(&mut inviter.alice, &mut bob, &again.request).await;
         assert!(regrant.is_some(), "a resumed enrollment gets a new grant");
         bob.device.pass().await;
         assert!(holds(&bob, child).await, "the relay checkpoint is imported");
@@ -170,8 +172,7 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
         );
         assert_eq!(bob.device.count("notes_pages", "page-before").await, 1);
 
-        let replayed =
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &again.request).await;
+        let replayed = through_mailboxes(&mut inviter.alice, &mut bob, &again.request).await;
         assert!(
             replayed.is_none(),
             "a replayed request gets no second grant"
@@ -205,8 +206,7 @@ fn a_restricted_child_grants_over_the_relay_only_a_listed_member() {
         add_page(&inviter.alice, "page-private").await;
 
         let unlisted = bob_asks(&inviter.alice, &bob, child).await;
-        let refused =
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &unlisted.request).await;
+        let refused = through_mailboxes(&mut inviter.alice, &mut bob, &unlisted.request).await;
         assert!(refused.is_none(), "an unlisted member gets no grant");
         for _ in 0..2 {
             bob.device.pass().await;
@@ -218,7 +218,7 @@ fn a_restricted_child_grants_over_the_relay_only_a_listed_member() {
         let editing = capabilities(&[Capabilities::EDIT_NOTES, Capabilities::COMMENT]);
         admit_bob(&inviter.alice, &bob, target, editing).await;
         let listed = bob_asks(&inviter.alice, &bob, child).await;
-        let grant = through_mailboxes(&relay, &mut inviter.alice, &mut bob, &listed.request).await;
+        let grant = through_mailboxes(&mut inviter.alice, &mut bob, &listed.request).await;
         assert!(grant.is_some(), "a listed member gets a grant");
         bob.device.pass().await;
         assert!(holds(&bob, child).await);
@@ -289,7 +289,7 @@ fn the_anchor_spaces_relay_child_requests_by_its_own_clock() {
         let future = enrollment(&bob, &bob.device, &person, &device, target);
         let future = shifted(&future, &device, 30 * 24 * 60 * 60 * 1000);
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(future))
+            through_mailboxes(&mut inviter.alice, &mut bob, &request(future))
                 .await
                 .is_none(),
             "a request dated past the mailbox window"
@@ -304,13 +304,13 @@ fn the_anchor_spaces_relay_child_requests_by_its_own_clock() {
         let first = enrollment(&bob, &bob.device, &person, &device, target);
         let later = shifted(&first, &device, 120_000);
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(first))
+            through_mailboxes(&mut inviter.alice, &mut bob, &request(first))
                 .await
                 .is_some(),
             "the first request is served"
         );
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(later))
+            through_mailboxes(&mut inviter.alice, &mut bob, &request(later))
                 .await
                 .is_none(),
             "a request spaced only by its creation time is not served again"
@@ -344,7 +344,7 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
         let unsigned = &encoded[..encoded.len() - forged.signature.len()];
         forged.signature = device.sign(DEVICE_PROPOSAL_DOMAIN, unsigned);
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(forged))
+            through_mailboxes(&mut inviter.alice, &mut bob, &request(forged))
                 .await
                 .is_none(),
             "a forged person signature"
@@ -358,7 +358,7 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
             target,
         );
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(wrong_author))
+            through_mailboxes(&mut inviter.alice, &mut bob, &request(wrong_author))
                 .await
                 .is_none(),
             "an author other than the certified device"
@@ -372,7 +372,7 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
         quarantined.add(bob.id()).expect("quarantine Bob's device");
         let held = enrollment(&bob, &bob.device, &person, &device, target);
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(held))
+            through_mailboxes(&mut inviter.alice, &mut bob, &request(held))
                 .await
                 .is_none(),
             "a quarantined device"
@@ -388,7 +388,7 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
         set_held(&inviter.alice, &bob, parent, true).await;
         let contested = enrollment(&bob, &bob.device, &person, &device, target);
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(contested))
+            through_mailboxes(&mut inviter.alice, &mut bob, &request(contested))
                 .await
                 .is_none(),
             "a device held in a contest"
@@ -406,7 +406,7 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
         };
         assert!(!vouched(&inviter.alice, &elsewhere).await);
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &elsewhere)
+            through_mailboxes(&mut inviter.alice, &mut bob, &elsewhere)
                 .await
                 .is_none(),
             "a parent Alice holds no log of"
@@ -426,7 +426,7 @@ fn the_anchor_refuses_relay_child_enrollments_the_parent_does_not_vouch_for() {
             "the collaboration pass drops a request once Bob is no parent member"
         );
         assert!(
-            through_mailboxes(&relay, &mut inviter.alice, &mut bob, &request(removed))
+            through_mailboxes(&mut inviter.alice, &mut bob, &request(removed))
                 .await
                 .is_none(),
             "a device the parent removed"

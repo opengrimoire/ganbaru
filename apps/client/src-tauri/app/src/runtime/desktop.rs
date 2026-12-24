@@ -40,8 +40,15 @@ fn raise_window_for_second_launch(app: &tauri::AppHandle) {
 
 /// Shows the initialized main window. `background` is the RGB surface the page paints first; the
 /// native window and WebView take it so no other color shows while the window maps or resizes.
+///
+/// Only the first page load shows and focuses the window. A page that reloads, or one that took
+/// longer than the reveal fallback, finds it on screen already, and showing it again would hide a
+/// WebView that is painting, which can leave the window on its last frame. A window the user closed
+/// to the tray also stays there.
 #[tauri::command]
 fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "main window is unavailable".to_string())?;
@@ -51,8 +58,12 @@ fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Res
     {
         eprintln!("failed to set the main window background: {error}");
     }
+    if MAIN_WINDOW_FRONTEND_READY.load(Ordering::Acquire) || window.is_visible().unwrap_or(false) {
+        MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
+        return Ok(());
+    }
     show_initialized_main_window(&app, &window)?;
-    MAIN_WINDOW_FRONTEND_READY.store(true, std::sync::atomic::Ordering::Release);
+    MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
     window.set_focus().map_err(|error| error.to_string())
 }
 
@@ -195,7 +206,9 @@ fn spawn_delayed_relaunch_helper(delay_ms: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn relaunch_target_path(fallback: &std::path::Path) -> PathBuf {
+/// Executable that starts the app again: the AppImage file when the app runs from one, because its
+/// mounted contents go away with the app, and `fallback` otherwise.
+pub(crate) fn relaunch_target_path(fallback: &std::path::Path) -> PathBuf {
     #[cfg(target_os = "linux")]
     if let Ok(appimage) = std::env::var("APPIMAGE") {
         let candidate = PathBuf::from(appimage);
@@ -259,6 +272,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
     crate::install_default_tls_crypto_provider();
 
     if run_delayed_relaunch_helper_if_needed() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if pomodoro::overlay::shortcut_watcher::run_if_requested() {
         return;
     }
     PROCESS_START.set(std::time::Instant::now()).ok();
@@ -403,6 +420,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::settings_commands::chat_test_provider,
             chat::settings_commands::chat_confirm_provider_runtime,
             chat::settings_commands::chat_probe_provider,
+            chat::acp_registry::chat_read_acp_registry,
+            chat::acp_registry::chat_read_acp_registry_icons,
             chat::provider_updates::chat_check_provider_updates,
             chat::provider_updates::chat_run_provider_update,
             chat::settings_commands::chat_refresh_all_providers,
@@ -877,6 +896,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             navigation::navigation_search_update,
             navigation::navigation_search_query,
             navigation::navigation_search_close,
+            navigation::navigation_filter_names,
             notes::notes_load_workspace_shell,
             notes::notes_count_project_pages,
             notes::notes_list_trashed_pages,
@@ -1101,7 +1121,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_late_change_discard,
             crate::sync::server::sync_add_server,
             crate::sync::server::sync_remove_server,
+            crate::sync::server::sync_server_delivers,
             crate::sync::server::sync_server_status,
+            crate::sync::companion::sync_companion_available,
+            crate::sync::companion::sync_turn_off_companion,
+            crate::sync::companion::sync_turn_on_companion,
             crate::sync::commands::sync_remove_device,
             crate::collaboration::collaboration_create_mailbox,
             crate::collaboration::collaboration_create_mailbox_on_vault_relay,
@@ -1122,7 +1146,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::scoped::collaboration_withdraw_invitation,
             crate::collaboration::scoped::collaboration_share,
             crate::collaboration::scoped::collaboration_adopt_earlier_share,
-            crate::collaboration::scoped::collaboration_share_summary,
             crate::collaboration::private_chat::collaboration_private_conversations,
             crate::collaboration::private_chat::starts::collaboration_start_direct_conversation,
             crate::collaboration::private_chat::starts::collaboration_start_private_channel,
@@ -1138,6 +1161,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::private_chat::collaboration_finish_private_conversation,
             crate::collaboration::private_chat::collaboration_discard_private_conversation,
             crate::collaboration::shared::collaboration_shared_scopes,
+            crate::collaboration::shared::collaboration_delivered_scopes,
             crate::collaboration::scoped::collaboration_issue_invitation,
             crate::collaboration::scoped::collaboration_stop_sharing,
             crate::collaboration::transfer::collaboration_transfer_ownership,
@@ -1193,6 +1217,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             distractions::rule_commands::distractions_rules_add_hosts,
             distractions::rule_commands::distractions_rules_add_desktop_app,
             distractions::rule_commands::distractions_rules_add_mobile_app,
+            distractions::rule_commands::distractions_device_apps_list,
             distractions::rule_commands::distractions_rules_remove,
             distractions::rule_commands::distractions_rules_save_custom_category,
             distractions::rule_commands::distractions_rules_save_usage_limit,

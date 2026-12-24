@@ -2,7 +2,7 @@
 
 **Status: Implemented in source.** The optional `ganbaru-server` program runs on a machine you control. Relay mode, anchor mode, and their Settings exist; physical acceptance is pending.
 
-This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
+This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. It first asks who owns the server: **You** makes it an anchor and **A VPS provider** makes it a relay. Then it asks how you want to install it and, for your own server, where you need your devices to sync. It shows the commands for your answers. The app calls them **Server with a full copy** and **Encrypted server**, and it calls the device with the anchor role the **main device**. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
 
 ## Do you need a server?
 
@@ -21,6 +21,7 @@ Pick one mode per server, and one server per vault.
 - It is a full, always-on copy of the vault.
 - It keeps every device syncing while your computers are off, and it takes the anchor role.
 - A new computer or phone can [join through it](#adding-a-device-through-the-server).
+- It can also [deliver to other people](#deliver-to-other-people), so you need no second server for Contacts.
 - It holds the vault keys and can read the whole vault. Encryption does not protect the vault from that machine.
 
 **Relay.** Use it on a rented server.
@@ -34,14 +35,30 @@ Pick one mode per server, and one server per vault.
 - A Linux machine that stays on, x86_64 or 64-bit ARM. A relay fits the smallest rented server. An anchor needs disk space for the whole vault.
 - TCP port 43823, reachable from your devices through a VPN or a forwarded port. You need no domain or certificate, because devices pin the server's certificate.
 - No TLS-terminating proxy in front of the server. Plain TCP forwarding is fine.
-- An open port in the machine's firewall, if it has one. Run `sudo ufw allow 43823/tcp`, or `sudo firewall-cmd --permanent --add-port=43823/tcp && sudo firewall-cmd --reload`. Docker usually opens published ports by itself.
+- An open port in the machine's firewall. The command below opens it in `ufw` or `firewalld`, and it does nothing on a machine without them. Docker usually opens published ports by itself.
 - The same version as your app. Ganbaru updates itself, so let the server update too ([Updates](#updates)).
 
-Below, `<address>` is an address your devices can reach. You can replace `anchor` with `relay`. `ganbaru-server help` lists every command.
+Below, `<address>` is an address your devices can reach. You can replace `anchor` with `relay`. `ganbaru-server help` lists every command. `ganbaru-server licenses` prints the licenses of the server and of the software in it.
+
+This command opens the port on the server:
+
+```sh
+sudo sh -c 'if command -v ufw >/dev/null; then ufw allow 43823/tcp; fi; if command -v firewall-cmd >/dev/null; then firewall-cmd --permanent --add-port=43823/tcp && firewall-cmd --reload; fi'
+```
+
+On hardware you own, this command prints the server's address on your network. It reads the local routing table and sends nothing:
+
+```sh
+ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'
+```
+
+That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). With NetBird, `netbird status --ipv4` prints the address. With Tailscale, use `tailscale ip -4`. For a rented server, use the public address that the VPS provider shows.
 
 ## Run it with Podman
 
-Podman 5 or later is recommended. It runs the server without root and updates it automatically.
+Use Podman 4.9 or later. It runs the server without root and updates it automatically.
+
+Podman 5 is better for a server that the Internet can reach. Podman 4.9 hides the address of each device, so all connections share the limits meant for one address.
 
 1. Create the data folder and the service file:
 
@@ -148,6 +165,7 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
    Environment=GANBARU_SERVER_DATA_DIR=/var/lib/ganbaru-server
    ExecStart=/usr/local/bin/ganbaru-server anchor
    Restart=on-failure
+   OOMPolicy=continue
    NoNewPrivileges=true
    PrivateTmp=true
    ProtectHome=true
@@ -175,16 +193,20 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
 
 ## Reach it from other places
 
-**A VPN (safest, recommended).**
+**A mesh VPN (safest, recommended).** It connects your devices to each other.
 
-- Put the server and every device on the same VPN. Use the server's VPN address as `<address>`. No port is open to the Internet.
-- [Tailscale](https://tailscale.com) is the easiest. [Headscale](https://headscale.net) and [NetBird](https://netbird.io) are fully open and self-hostable. Plain [WireGuard](https://www.wireguard.com) works too.
-- Phones need the VPN app on.
-- If the server has a firewall, allow the port on the VPN, for example `sudo ufw allow in on tailscale0 to any port 43823 proto tcp`.
+- Put the server and every device on the same VPN. Use the server's VPN address as `<address>`. The Ganbaru port is not open to the Internet.
+- Use [NetBird](https://netbird.io) (recommended) or [Tailscale](https://tailscale.com). They take about the same work to set up. NetBird is recommended because it is fully open source and you can host all of it.
+- Turn off the sign-in expiration, or your devices disconnect until you sign in again. In NetBird, turn off Peer Session Expiration in Settings > Authentication (24 hours by default). In Tailscale, turn off key expiry for each device in the Machines page (180 days by default). After that, remove a lost device from the VPN account yourself.
+- [Headscale](https://headscale.net) uses the Tailscale apps with your own server. That server needs a public address and a domain. Its devices stay signed in by default.
+- Plain [WireGuard](https://www.wireguard.com) needs no account. You add each device by hand, and usually forward the WireGuard port on your router.
+- Any other mesh VPN works, such as ZeroTier or NordVPN's Meshnet. A VPN that only hides where you browse from, such as Proton VPN, does not work for this.
+- Phones need the VPN app on. They allow only one VPN at a time, so turn off any other VPN on the phone to sync away from home.
+- To open the port only on the VPN and not on the home network, run this instead of the command above: `sudo ufw allow in on wt0 to any port 43823 proto tcp`. `wt0` is the NetBird interface. With Tailscale, use `tailscale0`.
 
 **A forwarded port.**
 
-- Forward TCP 43823 on your router to the server. On a rented server, open the port, for example with `sudo ufw allow 43823/tcp`.
+- Forward TCP 43823 on your router to the server. A rented server needs no forwarding, but some VPS providers also have a firewall in their control panel.
 - Use a domain name you control, or a dynamic DNS name if your home address changes.
 - Traffic stays encrypted and pinned, and the server limits connections from unknown addresses ([details](../../data/security/network-and-privacy.md)).
 
@@ -197,14 +219,61 @@ A setup code works for 10 minutes and for one vault. Print a new one when it exp
 1. On a desktop that is an admin of the vault, open Settings > Sync. A desktop that syncs with nothing yet can also add a server.
 2. Choose **Add device**.
 3. Switch the dialog title to **a server**.
-4. Paste the code.
-5. For an anchor, keep **Make this server the anchor** checked. If the current anchor device is off, the desktop waits for it. Once it is on, enter the same code again, or a new one if it expired.
+4. Paste the code and choose **Add server**.
+5. For an anchor, keep **Make this server the main device** checked. If the current anchor device is off, the desktop waits for it. Once it is on, enter the same code again, or a new one if it expired.
 
 Every device then learns the server and dials it from any network.
 
 An anchor server takes the anchor role only when you add it. If a desktop holds the anchor later, the server keeps serving but cannot take the anchor back. To give it the anchor, remove the server and add it again on an empty data folder.
 
 You cannot regenerate the recovery kit while a server is the anchor. Take the anchor to a desktop first.
+
+## Deliver to other people
+
+An anchor can also deliver invitations and shared items between you and other people. This is off until you turn it on. A relay does this without any of these steps.
+
+The server then starts a relay beside the anchor, as a separate process. That process has its own port, certificate, and storage in the `companion` folder of the data folder. The operating system keeps it away from the vault and its keys, and it can only accept connections and use its own folder. [Collaboration security](../../data/security/collaboration.md) owns the boundary.
+
+It needs Linux 5.13 or later with Landlock turned on. Raspberry Pi OS, Unraid, and some NAS systems do not have it. There, the server refuses to start this process and keeps the full copy, and a separate relay can deliver instead.
+
+1. Open TCP port 43824 for the way you installed the server. A server on a home network also needs this port forwarded on the router.
+
+   With Podman, publish the port and restart the server:
+
+   ```sh
+   sed -i -e '/^PublishPort=43824:/d' -e 's/^PublishPort=43823:.*/&\nPublishPort=43824:43824/' ~/.config/containers/systemd/ganbaru-server.container
+   systemctl --user daemon-reload
+   systemctl --user restart ganbaru-server
+   ```
+
+   With Docker, create the container again with both ports. The data folder keeps your data:
+
+   ```sh
+   sudo docker stop ganbaru-server
+   sudo docker rm ganbaru-server
+   sudo docker run -d --name ganbaru-server --restart unless-stopped \
+     -p 43823:43823 -p 43824:43824 -v /srv/ganbaru-server:/data \
+     ghcr.io/opengrimoire/ganbaru-server:latest anchor
+   ```
+
+   With Podman or the binary, also allow the port in the firewall. The command does nothing on a machine without one:
+
+   ```sh
+   sudo sh -c 'if command -v ufw >/dev/null; then ufw allow 43824/tcp; fi; if command -v firewall-cmd >/dev/null; then firewall-cmd --permanent --add-port=43824/tcp && firewall-cmd --reload; fi'
+   ```
+
+2. On an admin desktop, open the **Invitation server** row in Settings > Contacts.
+3. Choose **Use this vault's server**.
+4. Enter the address that other people reach the server at, and choose **Set up**. A local or VPN address works only for people on that network.
+
+The app checks that the address reaches your server. A home router can block this check from inside the network. The app then says that it could not check the address.
+
+To turn it off, open the server in Settings > Sync. The server stops the process and closes its port, but it keeps the `companion` folder. When you turn it on again, existing shares work again.
+
+- People who share with you learn this address, as with any relay.
+- A shared space that already uses another server stays there.
+- The shared spaces use the relay limits below. An anchor uses the default limits.
+- The separation depends on the Linux kernel. A relay on another machine does not depend on it.
 
 ## Contact mailboxes
 
@@ -213,9 +282,9 @@ A relay can also hold person mailboxes. People who are never online together can
 - Each mailbox needs its own setup code from `relay setup`. An admin of a vault that the relay holds through a setup code can create one without a code, by signing the mailbox owner key. It counts against the vault's `--max-claims` limit.
 - Each mailbox holds at most 128 sealed messages that the relay cannot read, each for at most 9 days.
 - A relay holds 1024 mailboxes unless `--max-mailboxes` sets another number. `--max-mailboxes 0` turns them off, existing ones included.
-- An anchor holds no mailboxes.
+- An anchor holds no mailboxes itself. The relay beside it does, once you [turn it on](#deliver-to-other-people).
 
-Each person needs a mailbox to send and receive invitations. A desktop creates one under Settings > Contacts > Invitations. It uses the vault's own relay when the desktop holds a vault admin key, or else a separate relay setup code.
+Each person needs a mailbox to send and receive invitations. A desktop creates one from the **Invitation server** row in Settings > Contacts. It uses the vault's own server when the desktop holds a vault admin key, or else a separate relay setup code.
 
 ## Shared spaces
 
@@ -224,7 +293,7 @@ An admin of a vault that was added with a setup code can add further spaces to t
 - An admin of the vault signs each claim, and so does an admin of the new space.
 - A vault adds at most 64 spaces unless `--max-claims` sets another number. `--max-claims 0` turns this off and keeps the spaces already added.
 - A space added this way cannot add other spaces.
-- A desktop whose vault is on a relay adds each shared space it anchors by itself. When the relay refuses or cannot be reached, the space stays direct and the desktop tries again later.
+- A desktop whose vault is on a relay, or on an anchor that delivers to other people, adds each shared space it anchors by itself. When the relay refuses or cannot be reached, the space stays direct and the desktop tries again later.
 
 While the vault has added at least one space, the vault keeps half of the quota, and its spaces share the other half. Neither half trims the other, so space members cannot push out personal data.
 
@@ -301,7 +370,7 @@ The code alone is enough, because printing it takes a shell on the server, which
 The app updates itself. A server that falls behind stops working with the app once the sync format changes, so keep the server updating too:
 
 - **Podman** with the file above checks `latest` every day. It returns to the previous image if the new one does not start. To update at once, run `podman auto-update`.
-- **Docker:** Run `sudo docker pull ghcr.io/opengrimoire/ganbaru-server:latest`, then `sudo docker stop ganbaru-server`, `sudo docker rm ganbaru-server`, and the same `docker run`.
+- **Docker:** Run `sudo docker pull ghcr.io/opengrimoire/ganbaru-server:latest`, then `sudo docker stop ganbaru-server`, `sudo docker rm ganbaru-server`, and the same `docker run`. Keep port 43824 if the server [delivers to other people](#deliver-to-other-people).
 - **Binary:** Download, check, and install the new release with steps 1 and 2 of [Run the binary with systemd](#run-the-binary-with-systemd). Then run `sudo systemctl restart ganbaru-server`.
 
 When the server needs an update, the app shows these steps with the commands filled in for your server.

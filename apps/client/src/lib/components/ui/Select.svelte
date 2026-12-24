@@ -7,18 +7,18 @@
   import { cn } from "$lib/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalKeyboardLayer } from "$lib/modal-focus";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { portal } from "$lib/utils/portal";
+  import { trackOutsideScroll } from "$lib/utils/outside-scroll";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import ResetButton from "./ResetButton.svelte";
   import ShortcutDescription from "./ShortcutDescription.svelte";
   import {
     measureNaturalWidth,
-    pickSelectPopoverGeometry,
     type SelectPopoverGeometry,
     type SelectPopoverHorizontalAlign,
-    type SelectPopoverRect,
   } from "$lib/utils/select-popover-position";
-  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
+  import { placeSelectPopover } from "$lib/utils/select-popover-placement";
 
   interface Option {
     value: string;
@@ -26,6 +26,8 @@
     summary?: string;
     /** Explains the option in a tooltip on a small help icon after its label, for a choice whose name alone is not enough. */
     help?: string;
+    /** Says what choosing the option does, on its own wrapping line under the label in the menu. */
+    description?: string;
     /** Keep unavailable choices visible without allowing selection. */
     disabled?: boolean;
     /** Optional inline style applied to the option label (e.g. for font previews). */
@@ -116,6 +118,7 @@
   } = $props();
 
   const { t } = getLocalization();
+  const viewport = getViewport();
   const textClass = $derived(textSize === "collection" ? "text-collection" : textSize === "inherit" ? "" : "text-[0.8rem]");
 
   const ESTIMATED_DROPDOWN_HEIGHT = 240;
@@ -144,44 +147,14 @@
     : options.filter((option) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const current = $derived(options.find((o) => o.value === value));
 
-  function toRect(rect: DOMRect): SelectPopoverRect {
-    return {
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-      left: rect.left,
-      width: rect.width,
-      height: rect.height,
-    };
-  }
-
-  function getBoundaryRect(): SelectPopoverRect {
-    const viewportRect = safeViewportRect();
-    if (!triggerEl) return viewportRect;
-    const boundaryEl = popoverBoundaryElement
-      ?? triggerEl.closest<HTMLElement>("[data-settings-content]")
-      ?? triggerEl.closest<HTMLElement>("[data-settings-modal-panel]");
-    if (!boundaryEl) return viewportRect;
-    const boundary = boundaryEl.getBoundingClientRect();
-    const top = Math.max(viewportRect.top, boundary.top);
-    const right = Math.min(viewportRect.right, boundary.right);
-    const bottom = Math.min(viewportRect.bottom, boundary.bottom);
-    const left = Math.max(viewportRect.left, boundary.left);
-    return {
-      top,
-      right,
-      bottom,
-      left,
-      width: Math.max(0, right - left),
-      height: Math.max(0, bottom - top),
-    };
-  }
-
   function computePosition() {
     if (!triggerEl) return;
-    popoverGeometry = pickSelectPopoverGeometry({
-      triggerRect: toRect(triggerEl.getBoundingClientRect()),
-      boundaryRect: getBoundaryRect(),
+    popoverGeometry = placeSelectPopover({
+      trigger: triggerEl,
+      popover: popoverEl,
+      boundary: popoverBoundaryElement
+        ?? triggerEl.closest<HTMLElement>("[data-settings-content]")
+        ?? triggerEl.closest<HTMLElement>("[data-settings-modal-panel]"),
       contentHeight: popoverEl ? popoverEl.offsetHeight - (scrollEl?.clientHeight ?? 0) + (scrollEl?.scrollHeight ?? 0) : ESTIMATED_DROPDOWN_HEIGHT,
       contentWidth: popoverEl ? measureNaturalWidth(popoverEl) : undefined,
       horizontalAlign: popoverAlign,
@@ -279,6 +252,8 @@
   $effect(() => {
     if (!open) return;
     visibleOptions;
+    // The trigger can move on every frame of the soft keyboard's slide.
+    viewport.visibleBottom;
     void tick().then(() => { if (open) computePosition(); });
   });
 
@@ -291,22 +266,22 @@
       if (popoverEl?.contains(target)) return;
       open = false;
     }
-    function handleScroll(e: Event) {
-      if (e.target instanceof Node && popoverEl?.contains(e.target)) return;
-      open = false;
-    }
     function handleResize() {
       computePosition();
     }
     // The open menu owns the keyboard as its own layer, so it keeps working inside modal dialogs.
     const deactivateKeyboard = activateModalKeyboardLayer(handleKeydown);
     window.addEventListener("mousedown", handleClickOutside, true);
-    window.addEventListener("scroll", handleScroll, true);
+    const stopScrollTracking = trackOutsideScroll({
+      isInside: (node) => popoverEl?.contains(node) ?? false,
+      onUserScroll: () => { open = false; },
+      onLayoutScroll: computePosition,
+    });
     window.addEventListener("resize", handleResize);
     return () => {
       deactivateKeyboard();
       window.removeEventListener("mousedown", handleClickOutside, true);
-      window.removeEventListener("scroll", handleScroll, true);
+      stopScrollTracking();
       window.removeEventListener("resize", handleResize);
     };
   });
@@ -411,7 +386,9 @@
                 "min-w-0 flex-1",
                 alignOptionSummaryEnd
                   ? "grid grid-cols-[minmax(max-content,1fr)_max-content] items-center gap-4"
-                  : "flex items-center gap-1.5",
+                  : option.description
+                    ? "grid gap-0.5 py-0.5"
+                    : "flex items-center gap-1.5",
               )}
             >
               <span class="flex min-w-0 items-center gap-1.5">
@@ -427,6 +404,7 @@
               {:else if option.summary}
                 <span class="max-w-72 truncate justify-self-end text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
               {/if}
+              {#if option.description}<span class="max-w-72 text-panel-detail wrap-anywhere text-muted-foreground">{option.description}</span>{/if}
             </span>
             {#if showActiveCheck && isActive && !(option.summary && alignOptionSummaryEnd)}
               <Check size={12} strokeWidth={2.5} class="shrink-0" />

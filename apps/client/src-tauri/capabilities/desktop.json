@@ -69,13 +69,7 @@
           "url": "https://code.claude.com/docs/en/settings"
         },
         {
-          "url": "https://code.claude.com/docs/en/env-vars"
-        },
-        {
           "url": "https://code.claude.com/docs/en/memory"
-        },
-        {
-          "url": "https://cursor.com/docs/cli/reference/configuration"
         },
         {
           "url": "https://opencode.ai/docs/config"
@@ -84,13 +78,67 @@
           "url": "https://developers.openai.com/codex/config-reference"
         },
         {
-          "url": "https://docs.x.ai/build/settings/reference"
+          "url": "https://antigravity.google/docs/settings/?tab=cli"
         },
         {
-          "url": "https://docs.x.ai/build/features/project-rules"
+          "url": "https://antigravity.google/docs/rules/"
         },
         {
-          "url": "https://cursor.com/docs/rules"
+          "url": "https://antigravity.google/docs/install/"
+        },
+        {
+          "url": "https://antigravity.google/docs/changelog/"
+        },
+        {
+          "url": "https://docs.github.com/en/copilot/how-tos/copilot-cli"
+        },
+        {
+          "url": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"
+        },
+        {
+          "url": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions"
+        },
+        {
+          "url": "https://github.com/github/copilot-cli/releases/tag/v*"
+        },
+        {
+          "url": "https://kiro.dev/docs/cli/"
+        },
+        {
+          "url": "https://kiro.dev/docs/reference/settings/"
+        },
+        {
+          "url": "https://kiro.dev/docs/steering/"
+        },
+        {
+          "url": "https://kiro.dev/changelog/cli/"
+        },
+        {
+          "url": "https://dev.meta.ai/docs/muse-code"
+        },
+        {
+          "url": "https://dev.meta.ai/docs/muse-code/configuration"
+        },
+        {
+          "url": "https://dev.meta.ai/docs/muse-code/changelog"
+        },
+        {
+          "url": "https://docs.pi.dev/latest/quickstart"
+        },
+        {
+          "url": "https://docs.pi.dev/latest/settings"
+        },
+        {
+          "url": "https://docs.pi.dev/latest/configuration"
+        },
+        {
+          "url": "https://github.com/earendil-works/pi/releases/tag/v*"
+        },
+        {
+          "url": "https://docs.grok.com/build/settings/reference"
+        },
+        {
+          "url": "https://docs.grok.com/build/features/project-rules"
         },
         {
           "url": "https://learn.chatgpt.com/docs/agent-configuration/agents-md"
@@ -105,10 +153,7 @@
           "url": "https://developers.openai.com/codex/cli"
         },
         {
-          "url": "https://cursor.com/docs/cli/installation"
-        },
-        {
-          "url": "https://docs.x.ai/build/overview"
+          "url": "https://docs.grok.com/build/overview"
         },
         {
           "url": "https://opencode.ai/docs/"
@@ -123,7 +168,7 @@
           "url": "https://github.com/anomalyco/opencode/releases/tag/v*"
         },
         {
-          "url": "https://x.ai/changelog/build"
+          "url": "https://grok.com/product/build/changelog"
         },
         {
           "url": "https://freesound.org/"
@@ -175,6 +220,24 @@
         },
         {
           "url": "https://freesound.org/people/eqylizer/sounds/624599/"
+        },
+        {
+          "url": "https://lideresdelmanana.tec.mx/"
+        },
+        {
+          "url": "https://lideresdelmanana.tec.mx/sumate-y-trasciende"
+        },
+        {
+          "url": "https://muraldonantesldm.tec.mx/"
+        },
+        {
+          "url": "https://www.topuniversities.com/latin-america-caribbean-overall"
+        },
+        {
+          "url": "https://crates.io/crates/*"
+        },
+        {
+          "url": "https://www.npmjs.com/package/*"
         }
       ]
     }

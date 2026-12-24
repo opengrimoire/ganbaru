@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-  import { tick, type Snippet } from "svelte";
+  import { tick } from "svelte";
   import Crop from "@lucide/svelte/icons/crop";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -44,7 +44,6 @@
     onUseImageChange,
     onColorChange,
     onClose,
-    children,
   }: {
     anchor: HTMLElement;
     /** Names the panel, such as whose picture it edits. */
@@ -64,8 +63,6 @@
     onUseImageChange: (useImage: boolean) => void;
     onColorChange: (color: EventColor) => void;
     onClose: () => void;
-    /** More choices about what the picture stands for, after the color. */
-    children?: Snippet;
   } = $props();
 
   const { t } = getLocalization();
@@ -157,7 +154,7 @@
 >
   <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto">
     <p class="menu-label">{t("settings.profileIdentity.imageHeading")}</p>
-    <div class="flex min-h-(--panel-row-height) w-full min-w-0 items-center gap-2 px-2">
+    <label class="menu-item cursor-pointer">
       <span class="min-w-0 flex-1 truncate">{t("settings.profileIdentity.useImage")}</span>
       <Switch
         size="compact"
@@ -165,7 +162,7 @@
         ariaLabel={t("settings.profileIdentity.useImage")}
         onChange={toggleUseImage}
       />
-    </div>
+    </label>
     <button type="button" class="menu-item" disabled={busy} onclick={() => { uploadRequested = false; onUpload(); }}>
       <ImagePlus strokeWidth={1.75} aria-hidden="true" />
       <span class="min-w-0 flex-1 truncate">
@@ -187,7 +184,7 @@
 
     {#if iconChoice}
       <p class="menu-label">{t("settings.profileIdentity.iconHeading")}</p>
-      <div class="flex min-h-(--panel-row-height) w-full min-w-0 items-center gap-2 px-2">
+      <label class="menu-item cursor-pointer">
         <span class="min-w-0 flex-1 truncate">{t("settings.profileIdentity.useIcon")}</span>
         <Switch
           size="compact"
@@ -195,7 +192,7 @@
           ariaLabel={t("settings.profileIdentity.useIcon")}
           onChange={(next) => toggleUseIcon(iconChoice, next)}
         />
-      </div>
+      </label>
       <!-- The picker wraps its button in a span, which takes the row's width. -->
       <div class="flex flex-col *:w-full">
         <PictureIconButton
@@ -221,6 +218,5 @@
         onSelect={(slot) => onColorChange(slot)}
       />
     </div>
-    {@render children?.()}
   </div>
 </div>

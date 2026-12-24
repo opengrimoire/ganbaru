@@ -39,9 +39,9 @@ fn release_documents_yield_only_plain_versions() {
     assert_eq!(parse_npm_version(b"[]"), None);
     assert_eq!(
         parse_grok_check(
-            br#"{"currentVersion":"1.2.0","latestVersion":"1.3.1","updateAvailable":true}"#
+            br#"{"currentVersion":"2.0.21","installedVersion":"2.0.21","latestVersion":"2.0.25","updateAvailable":true}"#
         ),
-        Some("1.3.1".into())
+        Some("2.0.25".into())
     );
     assert_eq!(parse_grok_check(br#"{"latestVersion":null}"#), None);
 }
@@ -116,11 +116,10 @@ fn a_failed_update_keeps_the_last_lines_of_its_explanation() {
 
 #[test]
 fn every_checked_family_has_a_supported_range() {
-    for family in ["claude", "codex", "opencode", "grok"] {
+    for family in ["claude", "codex", "opencode", "grok", "github", "pi"] {
         assert!(release_source(family).is_some(), "{family}");
         assert!(compatibility(family).is_some(), "{family}");
     }
-    assert_eq!(release_source("cursor"), None);
     assert_eq!(release_source("acp"), None);
 }
 
@@ -142,11 +141,16 @@ fn updates_pin_the_checked_release_where_the_cli_takes_one() {
         pinned_update_command("claude", "claude update", "2.1.330"),
         "claude update"
     );
+    assert_eq!(
+        pinned_update_command("github", "copilot update", "1.0.129"),
+        "copilot update"
+    );
 }
 
 #[test]
 fn an_update_request_takes_only_an_offered_plain_version() {
-    let ceiling = crate::claude::CLAUDE_COMPATIBILITY
+    let ceiling = compatibility("claude")
+        .unwrap()
         .ceiling_exclusive
         .expect("Claude has a ceiling");
     assert!(takes_target("claude", "2.1.170", "2.1.171"));

@@ -55,6 +55,7 @@
     transfer: { icon: Crown, color: 8 },
     contactRequest: { icon: UserRoundPlus, color: 14 },
     assignment: { icon: Bot, color: 22 },
+    agentModel: { icon: Bot, color: 5 },
     message: { icon: MessageSquare, color: 1 },
     note: { icon: FileText, color: 7 },
     conflict: { icon: GitCompare, color: 5 },

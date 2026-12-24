@@ -206,7 +206,7 @@ async fn contact_request_flood_does_not_delay_coordinator_requests() {
         .await
         .expect("coordinator requests stay responsive during a contact flood")
         .expect_err("the test coordinator declines the copy");
-    assert_eq!(answer, "the coordinator answered");
+    assert_eq!(answer.to_string(), "the coordinator answered");
 
     for exchange in flood {
         let response = exchange.await.expect("flood task").expect("flood exchange");

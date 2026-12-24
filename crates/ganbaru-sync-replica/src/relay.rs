@@ -17,7 +17,9 @@ pub mod head;
 mod hold;
 pub mod mailbox;
 pub(crate) mod proposal;
+mod route;
 mod settle;
+mod sharing;
 
 pub use proposal::{MAX_RELAYED_PROPOSAL_AGE_MS, ProposalRole, RelayedProposal, relay_timely};
 
@@ -26,6 +28,8 @@ pub use connection::{
     Claimant, Connection, claim_space, claim_space_authorized, probe, remove_space,
 };
 pub use hold::{INCOMPATIBLE_HOLD_MS, RelayHold};
+pub(crate) use route::InnerRoute;
+pub use sharing::relay_for_sharing;
 
 use self::epoch::{CatchUpRead, CaughtUp, Registrable, RelayAdmins};
 use self::settle::{Settled, Unexplained};

@@ -656,3 +656,155 @@ async fn authorized_mailboxes_respect_the_global_cap_and_a_zero_claim_cap() {
     );
     assert_eq!(off.mailbox_count().await.unwrap(), 1);
 }
+
+/// A store whose vault is `space`, as the server with the full copy sets it.
+async fn companion_store(dir: &TempDir, retention: RetentionPolicy, space: SpaceId) -> RelayStore {
+    let store = RelayStore::open(&dir.0.join("relay.sqlite"), retention)
+        .await
+        .unwrap();
+    store.set_vault_claimant(&space, &[]).await.unwrap();
+    store
+}
+
+#[tokio::test]
+async fn admins_of_the_vault_claim_without_its_space_on_the_relay() {
+    let dir = TempDir::new();
+    let (owner, other) = (admin(), admin());
+    let store = companion_store(&dir, RetentionPolicy::default(), space_id(1)).await;
+    let claims = |space, signer| claim_under(&store, space, space_id(1), signer);
+    // Without a key nobody claims.
+    assert_eq!(
+        code_of(claims(space_id(2), &owner).await),
+        RelayRefusalCode::AdminSignature
+    );
+
+    let admins = [owner.public_key(), other.public_key()];
+    store
+        .set_vault_claimant(&space_id(1), &admins)
+        .await
+        .unwrap();
+    let shared_owner = claims(space_id(2), &owner).await.unwrap();
+    claims(space_id(3), &other).await.unwrap();
+    for (space, claimant, signer) in [
+        // A stranger, the admin of a shared space, and a shared space as the claimant.
+        (space_id(4), space_id(1), &admin()),
+        (space_id(4), space_id(1), &shared_owner),
+        (space_id(4), space_id(2), &shared_owner),
+        // The space of the vault itself.
+        (space_id(1), space_id(1), &owner),
+        (space_id(1), space_id(2), &shared_owner),
+    ] {
+        assert_eq!(
+            code_of(claim_under(&store, space, claimant, signer).await),
+            RelayRefusalCode::AdminSignature
+        );
+    }
+    let ids: Vec<SpaceId> = store
+        .spaces()
+        .await
+        .unwrap()
+        .iter()
+        .map(|space| space.space)
+        .collect();
+    assert_eq!(ids, [space_id(2), space_id(3)]);
+}
+
+#[tokio::test]
+async fn an_admin_removed_from_the_vault_claims_and_creates_nothing_more() {
+    let dir = TempDir::new();
+    let (owner, removed) = (admin(), admin());
+    let store = companion_store(&dir, RetentionPolicy::default(), space_id(1)).await;
+    let admins = [owner.public_key(), removed.public_key()];
+    store
+        .set_vault_claimant(&space_id(1), &admins)
+        .await
+        .unwrap();
+    claim_under(&store, space_id(2), space_id(1), &removed)
+        .await
+        .unwrap();
+
+    for left in [&admins[..1], &[]] {
+        store.set_vault_claimant(&space_id(1), left).await.unwrap();
+        assert_eq!(
+            code_of(claim_under(&store, space_id(3), space_id(1), &removed).await),
+            RelayRefusalCode::AdminSignature
+        );
+        let created = mailbox_under(&store, 1, space_id(1), &removed).await;
+        assert_eq!(code_of(created), RelayRefusalCode::AdminSignature);
+    }
+    // What was claimed before keeps working.
+    store.credential(&space_id(2), 1).await.unwrap();
+}
+
+#[tokio::test]
+async fn spaces_of_a_vault_share_the_quota_and_age_out_without_a_row_for_the_vault() {
+    let dir = TempDir::new();
+    let owner = admin();
+    let retention = RetentionPolicy {
+        quota_bytes: 20 * FILL_BYTES as u64,
+        ..RetentionPolicy::default()
+    };
+    let store = companion_store(&dir, retention, space_id(1)).await;
+    let admins = [owner.public_key()];
+    store
+        .set_vault_claimant(&space_id(1), &admins)
+        .await
+        .unwrap();
+    for space in [space_id(2), space_id(3)] {
+        claim_under(&store, space, space_id(1), &owner)
+            .await
+            .unwrap();
+        fill(&store, space, 1..=12).await;
+    }
+    let total = stored(&store, space_id(2)).await + stored(&store, space_id(3)).await;
+    assert!(total <= retention.claimed_bytes(), "{total} bytes");
+    assert!(total > 0);
+
+    store.sweep(1000 * DAY_MS).await.unwrap();
+    for space in [space_id(2), space_id(3)] {
+        assert_eq!(stored(&store, space).await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_store_with_a_size_limit_refuses_writes_past_it_and_keeps_answering() {
+    const MAX_BYTES: u64 = 512 * 1024;
+    let dir = TempDir::new();
+    let path = dir.0.join("relay.sqlite");
+    let store = RelayStore::open_within(&path, RetentionPolicy::default(), MAX_BYTES)
+        .await
+        .unwrap();
+    let owner = admin();
+    let admins = [owner.public_key()];
+    store
+        .set_vault_claimant(&space_id(1), &admins)
+        .await
+        .unwrap();
+    claim_under(&store, space_id(2), space_id(1), &owner)
+        .await
+        .unwrap();
+    let mut stored_records = 0;
+    let failure = loop {
+        let bytes = record(
+            space_id(2),
+            writer_id(1),
+            stored_records + 1,
+            1,
+            5,
+            8 * 1024,
+        );
+        let pushed = store
+            .push(&space_id(2), 1, &[(header_of(&bytes), bytes)], NO_AGE_LIMIT)
+            .await;
+        match pushed {
+            Ok(_) => stored_records += 1,
+            Err(error) => break error,
+        }
+        assert!(stored_records < 100);
+    };
+    assert!(matches!(failure, StoreError::Database(_)), "{failure}");
+    assert!(stored_records > 0);
+    assert!(std::fs::metadata(&path).unwrap().len() <= MAX_BYTES);
+    store.credential(&space_id(2), 1).await.unwrap();
+    store.set_vault_claimant(&space_id(1), &[]).await.unwrap();
+}

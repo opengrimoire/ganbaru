@@ -457,32 +457,26 @@ async fn receive(
         return Err(error);
     }
     pairing.record_activation(&pending.transfer_id)?;
-    let acknowledgement = if from_coordinator {
-        super::transport::acknowledge_activation(&pairing, &source, &pending).await
-    } else {
-        // A pending acknowledgement is only ever retried with the coordinator, so a member's
-        // copy is settled as it activates and acknowledged once; a member releases an
-        // unacknowledged copy when its reservation expires.
-        if let Err(error) =
-            super::transport::acknowledge_activation(&pairing, &source, &pending).await
-        {
-            eprintln!(
-                "vault copy from {}: acknowledgement failed: {error}",
-                source.describe()
-            );
-        }
-        Ok(())
-    };
-    if acknowledgement.is_ok() {
-        if from_coordinator {
-            pairing.clear_pending_acknowledgement(&pending.transfer_id)?;
-        }
-        if let Err(error) = pairing.remove_staging(&pending.transfer_id) {
-            eprintln!("failed to clean completed vault transfer: {error}");
-        }
+    let acknowledged = super::transport::acknowledge_new_copy(&pairing, &source, &pending).await;
+    // The copy is active either way, so a lost answer is no failure of the copy.
+    if let Err(error) = &acknowledged {
+        eprintln!(
+            "vault copy from {}: acknowledgement failed: {error}",
+            source.describe()
+        );
+    }
+    if from_coordinator && acknowledged.is_ok() {
+        pairing.clear_pending_acknowledgement(&pending.transfer_id)?;
+    }
+    // The background pass sends a pending acknowledgement to the coordinator again and cleans up
+    // after it. A member's copy is settled as it activates: the member releases an unacknowledged
+    // copy when its reservation expires.
+    if (acknowledged.is_ok() || !from_coordinator)
+        && let Err(error) = pairing.remove_staging(&pending.transfer_id)
+    {
+        eprintln!("failed to clean completed vault transfer: {error}");
     }
     reload_application_shell(app)?;
-    acknowledgement?;
     Ok(ReceiveOutcome {
         transfer_id: Some(metadata.transfer_id),
         activated: true,

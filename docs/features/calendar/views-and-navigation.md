@@ -44,9 +44,17 @@ Turning a timed event into all-day must not shift its intended dates through the
 
 Month cells keep labels legible before maximizing count. When events do not fit, a localized `+N more` control opens a scrollable day list whose rows open the normal event panel. Closing the list also closes any nested panel through the normal unsaved-change flow.
 
-## Calendar visibility
+## Calendar options
 
-Visibility affects presentation and scheduling queries without deleting events. The built-in local calendar cannot be deleted. Deleting another calendar follows event protection rules: future untracked events are removed, while protected history is archived with its source identity.
+The gear in the Calendar header opens the Calendar options. They list every calendar, and then every project under its group. On phones they open in a centered dialog that leaves the Calendar in view around it, and long lists scroll inside it.
+
+- Each project, group, and calendar has a checkbox that shows or hides its events. Events without a project have their own checkbox.
+- The settings button of a project opens its [event defaults](../projects/settings-and-scheduling.md#event-defaults) over the options, which stay open.
+- The row after the last calendar imports a calendar from a file. Settings holds the export and deletion of calendars, and also imports them.
+
+Hiding a project changes only what the Calendar draws. Reminders, Focus, and scheduling still use its events. New projects always start visible, and the choice follows the user to every device. An event stays in view while its panel is open. The Calendar of one project always shows its events, so its options hold only that project's event defaults and the calendars.
+
+Calendar visibility affects presentation and scheduling queries without deleting events. The built-in local calendar cannot be deleted. Deleting another calendar follows event protection rules: future untracked events are removed, while protected history is archived with its source identity.
 
 ## Accessibility
 

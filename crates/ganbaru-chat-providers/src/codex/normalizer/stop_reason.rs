@@ -76,13 +76,13 @@ impl CodexStopReason {
     /// The stop reason shown when Codex sent a code without a message.
     pub fn fallback_message(&self) -> String {
         match self {
-            Self::UsageLimit { .. } => "Codex usage limit reached".to_string(),
+            Self::UsageLimit { .. } => "OpenAI usage limit reached".to_string(),
             Self::Capacity => "The selected model is at capacity".to_string(),
             Self::ModelNotFound => "The selected model is not available".to_string(),
             Self::ContextWindowExceeded => {
                 "The conversation no longer fits the model context window".to_string()
             }
-            Self::Other(code) => format!("Codex turn failed ({code})"),
+            Self::Other(code) => format!("OpenAI turn failed ({code})"),
         }
     }
 }

@@ -7,10 +7,16 @@ type StateFileMutation = (&'static str, fn(&mut Value));
 fn active(phase: BlockingPhase, pause_reason: Option<PauseReason>) -> RuntimeAuthority {
     RuntimeAuthority::Active(ActivePhase {
         phase,
-        pause_reason,
+        clock: match pause_reason {
+            None => PhaseClock::Running { ends_at_ms: 60_000 },
+            Some(reason) => PhaseClock::Paused {
+                reason,
+                remaining_ms: 60_000,
+            },
+        },
         run_id: "run-1".into(),
         occurrence_id: None,
-        remaining_seconds: 60,
+        total_ms: 1_500_000,
     })
 }
 
@@ -42,10 +48,10 @@ fn valid_file() -> Value {
         "authority": {
             "status": "active",
             "phase": "focus",
-            "pauseReason": null,
+            "clock": { "status": "running", "endsAtMs": 60_000 },
             "runId": "run-1",
             "occurrenceId": null,
-            "remainingSeconds": 60
+            "totalMs": 1_500_000
         },
         "updatedAt": "2026-05-26T00:00:00.000Z",
         "validUntilMs": 1_000
@@ -68,7 +74,7 @@ fn enforcement_covers_every_state_and_setting_combination() {
                         BlockingPhase::ShortBreak => setting.block_during_short_breaks,
                         BlockingPhase::LongBreak => setting.block_during_long_breaks,
                     };
-                    match active.pause_reason {
+                    match active.pause_reason() {
                         None | Some(PauseReason::Idle | PauseReason::Suspend) => phase_setting,
                         Some(PauseReason::Manual) => {
                             phase_setting && !setting.pause_during_focus_pause
@@ -179,21 +185,22 @@ fn every_state_round_trips_through_the_file_format() {
 
 #[test]
 fn rejects_malformed_state_files() {
-    let mutations: [StateFileMutation; 15] = [
+    let mutations: [StateFileMutation; 18] = [
         ("unknown status", |file| {
             file["authority"]["status"] = json!("running")
         }),
         ("unknown phase", |file| {
             file["authority"]["phase"] = json!("inactive")
         }),
-        ("unknown pause reason", |file| {
-            file["authority"]["pauseReason"] = json!("network")
-        }),
-        ("missing pause reason", |file| {
-            file["authority"]
-                .as_object_mut()
-                .unwrap()
-                .remove("pauseReason");
+        (
+            "unknown pause reason",
+            |file| {
+                file["authority"]["clock"] =
+                    json!({ "status": "paused", "reason": "network", "remainingMs": 1 })
+            },
+        ),
+        ("paused clock without a reason", |file| {
+            file["authority"]["clock"] = json!({ "status": "paused", "remainingMs": 1 })
         }),
         ("missing occurrence", |file| {
             file["authority"]
@@ -207,14 +214,24 @@ fn rejects_malformed_state_files() {
         ("empty run id", |file| {
             file["authority"]["runId"] = json!(" ")
         }),
-        ("missing remaining time", |file| {
-            file["authority"]
-                .as_object_mut()
-                .unwrap()
-                .remove("remainingSeconds");
+        ("missing clock", |file| {
+            file["authority"].as_object_mut().unwrap().remove("clock");
         }),
-        ("negative remaining time", |file| {
-            file["authority"]["remainingSeconds"] = json!(-1)
+        ("running clock without an end", |file| {
+            file["authority"]["clock"] = json!({ "status": "running" })
+        }),
+        ("negative end", |file| {
+            file["authority"]["clock"]["endsAtMs"] = json!(-1)
+        }),
+        (
+            "negative remaining time",
+            |file| {
+                file["authority"]["clock"] =
+                    json!({ "status": "paused", "reason": "manual", "remainingMs": -1 })
+            },
+        ),
+        ("running clock with a pause reason", |file| {
+            file["authority"]["clock"]["reason"] = json!("manual")
         }),
         ("unknown phase field", |file| {
             file["authority"]["paused"] = json!(true)
@@ -248,20 +265,33 @@ fn validity_ends_at_the_deadline_or_when_a_running_phase_elapses() {
         updated_at: "2026-05-26T00:00:00.000Z".into(),
         valid_until_ms: 100_000,
     };
-    assert!(!running.validity_expired(0, 59_999));
-    assert!(running.validity_expired(0, 60_000));
+    assert!(!running.validity_expired(59_999));
+    assert!(running.validity_expired(60_000));
     let paused = DistractionsRuntimeState {
         authority: active(BlockingPhase::Focus, Some(PauseReason::Manual)),
         ..running.clone()
     };
-    assert!(!paused.validity_expired(0, 99_999));
-    assert!(paused.validity_expired(0, 100_000));
+    assert!(!paused.validity_expired(99_999));
+    assert!(paused.validity_expired(100_000));
     let inactive = DistractionsRuntimeState {
         authority: RuntimeAuthority::Inactive {},
         ..running
     };
-    assert!(!inactive.validity_expired(0, 99_999));
-    assert!(inactive.validity_expired(0, 100_000));
+    assert!(!inactive.validity_expired(99_999));
+    assert!(inactive.validity_expired(100_000));
+}
+
+#[test]
+fn a_running_clock_counts_to_its_end_and_a_paused_one_holds() {
+    let running = PhaseClock::Running { ends_at_ms: 60_000 };
+    assert_eq!(running.remaining_ms_at(1_500), 58_500);
+    assert_eq!(running.remaining_ms_at(70_000), 0);
+    let paused = PhaseClock::Paused {
+        reason: PauseReason::Manual,
+        remaining_ms: 42_000,
+    };
+    assert_eq!(paused.remaining_ms_at(1_500), 42_000);
+    assert_eq!(paused.remaining_ms_at(70_000), 42_000);
 }
 
 #[test]

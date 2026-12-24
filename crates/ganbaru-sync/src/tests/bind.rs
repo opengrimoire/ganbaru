@@ -1116,19 +1116,9 @@ fn an_external_working_folder_stays_personal_through_the_share() {
         let restated = shared.seal(&mut anchor).await;
         assert!(restated.invalid_rows.is_empty(), "{restated:?}");
         assert!(restated.changes >= 2, "{restated:?}");
-        let contents = anchor
-            .engine
-            .scope_contents(&mut anchor.conn, &root(PROJECT))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            contents.rows.iter().any(|(_, key)| key == TASK),
-            "{contents:?}"
-        );
-        assert!(
-            contents.rows.iter().all(|(_, key)| key != FOLDER),
-            "{contents:?}"
+        assert_eq!(
+            row_space(&mut anchor, projects::TASKS_TABLE, TASK).await,
+            Some(space)
         );
         member.pull(&mut anchor).await;
         for replica in [&mut anchor, &mut member] {
@@ -1321,8 +1311,8 @@ fn sharing_clears_withheld_values_set_before_the_share() {
     });
 }
 
-/// Stopping sharing after the baseline closes the space and leaves every moved row, restated,
-/// in place with its domain values.
+/// Stopping sharing after the baseline keeps the space open and leaves every moved row,
+/// restated, in place with its domain values.
 #[test]
 fn stopping_sharing_after_the_baseline_keeps_every_row_in_place() {
     block_on(async {
@@ -1338,11 +1328,12 @@ fn stopping_sharing_after_the_baseline_keeps_every_row_in_place() {
         assert!(shared.seal(&mut anchor).await.changes >= 2);
         let before = anchor.domain_dump().await;
         shared.anchor.keys = Some(TestKeys::new(anchor_device_key(&person())));
-        let stopped = stop_sharing(&mut anchor, &mut shared).await;
-        let Ok(crate::StopSharing::Closed(_)) = stopped else {
-            panic!("a space nobody else holds closes in one step: {stopped:?}");
-        };
-        assert!(shared.seal(&mut anchor).await.suspended);
+        assert_eq!(
+            stop_sharing(&mut anchor, &mut shared).await,
+            Ok(crate::StopSharing::Stopped),
+            "a space nobody else holds stops in one step"
+        );
+        assert!(!shared.seal(&mut anchor).await.suspended);
         assert_eq!(anchor.domain_dump().await, before);
         for (table, key) in [
             (projects::TASKS_TABLE, TASK),

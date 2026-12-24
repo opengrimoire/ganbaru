@@ -10,6 +10,7 @@
   import { isTimingTooLargeMessage, isValueTooLargeMessage } from "$lib/calendar/bound-errors";
   import { useCalendar } from "$lib/stores/calendar.svelte";
   import { getCalendars } from "$lib/stores/calendars.svelte";
+  import { getCalendarProjects } from "$lib/stores/calendar-projects.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { calendarIdentityEmail } from "$lib/calendar/display";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
@@ -113,6 +114,7 @@
   const paneScope = getWorkspacePaneScope();
   const calendarStore = useCalendar();
   const calendarsStore = getCalendars();
+  const calendarProjects = getCalendarProjects();
   const projects = useProjects();
   const pomodoro = getPomodoro();
   const nativeEditor = getNativeCalendarEditController(() => pomodoro.vaultContext, "panel", paneScope);
@@ -149,6 +151,7 @@
   });
   let {
     eventFilter,
+    projectId = null,
     createDefaults,
     initialViewMode,
     onViewModeChange,
@@ -156,6 +159,8 @@
     headerTarget = null,
   }: {
     eventFilter?: (event: CalendarEvent) => boolean;
+    /** The project `eventFilter` scopes this view to, or null for the main Calendar. */
+    projectId?: string | null;
     createDefaults?: (input: CalendarCreateDefaultsInput) => CalendarCreateDefaults;
     initialViewMode?: CalendarViewMode;
     onViewModeChange?: (mode: CalendarViewMode) => void;
@@ -250,10 +255,14 @@
     if (paneScope === "primary") getCalendarNavHandle().reportViewMode(viewMode);
   });
 
+  /** A project's own Calendar always shows its events. */
+  const hiddenProjects = $derived(eventFilter ? null : calendarProjects.hidden);
+
   function visibleStoreEventsForWindow(window: typeof viewWindow): CalendarEvent[] {
     return visibleCalendarEvents({
       events: calendarStore.eventsInWindow(window.start, window.end),
       visibleCalendarIds: calendarsStore.visibleIds,
+      hiddenProjects,
       filter: eventFilter,
     });
   }
@@ -271,7 +280,11 @@
       suppressEditPreview,
     });
     const events = visibleCalendarEvents({
-      events: projected.events, visibleCalendarIds: calendarsStore.visibleIds, filter: eventFilter,
+      events: projected.events,
+      visibleCalendarIds: calendarsStore.visibleIds,
+      hiddenProjects,
+      editedIds: projected.previewedIds,
+      filter: eventFilter,
     });
     const visibleIds = new Set(events.map((event) => event.id));
     return { events, previewedIds: new Set([...projected.previewedIds].filter((id) => visibleIds.has(id))),
@@ -707,7 +720,7 @@
     if (!isSelectedActivePomodoroOccurrence(editState)) return false;
     return endActiveEventWouldStopProductivity(
       editState.instanceEvent,
-      currentVisibleStoreEvents(),
+      calendarStore.eventsInWindow(viewWindow.start, viewWindow.end),
       new Date(),
     );
   }
@@ -1432,6 +1445,7 @@
       {viewMode}
       {mobileLayout}
       {embedded}
+      {projectId}
       onNavigate={navigate}
       onViewChange={changeView}
       onDaySelect={(date) => {

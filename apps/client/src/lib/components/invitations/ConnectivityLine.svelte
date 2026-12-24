@@ -5,7 +5,6 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
-  import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { connectivityLine, connectivityRetries, DELIVERY_REFRESH_MS, RETRY_READ_MS, RETRY_WAIT_MS, retryOutcome } from "./connectivity";
 
@@ -36,12 +35,10 @@
 
   const { t } = getLocalization();
   const sync = getSync();
-  const syncAuthority = getSyncAuthorityState();
   const launcher = getSettingsLauncher();
 
   const line = $derived(connectivityLine(delivery, {
     isOwner,
-    authority: syncAuthority.authority,
     paused: sync.loaded ? sync.status.paused : null,
     desktop: BUILD_PLATFORM_PROFILE.shell === "desktop",
   }));
@@ -51,7 +48,6 @@
 
   onMount(() => {
     const stopStatus = sync.subscribe();
-    const stopAuthority = syncAuthority.subscribe();
     // An item that is not shared has no delivery to read again.
     const reading = setInterval(() => {
       if (delivery !== undefined) void onRefresh();
@@ -60,7 +56,6 @@
       destroyed = true;
       clearInterval(reading);
       stopStatus();
-      stopAuthority();
     };
   });
 
@@ -89,6 +84,16 @@
     onBeforeOpen?.();
     launcher.open("data");
   }
+
+  /** Turns on the delivery of the vault's full copy in place, or opens Settings, where a vault gets its server. */
+  async function setUpServer(): Promise<void> {
+    // Loaded on use, so the routes that show this line do not hold the server setup.
+    const { stoppedDelivery } = await import("./stopped-delivery");
+    const turnOn = await stoppedDelivery();
+    if (destroyed) return;
+    if (turnOn === null) openSettings();
+    else turnOn();
+  }
 </script>
 
 {#snippet review()}
@@ -96,7 +101,7 @@
 {/snippet}
 
 {#snippet setUp()}
-  <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.setUp")}</button>
+  <button type="button" class="notice-action-text" onclick={() => void setUpServer()}>{t("collaboration.connectivity.setUp")}</button>
 {/snippet}
 
 {#if line === null}

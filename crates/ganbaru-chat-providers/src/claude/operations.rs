@@ -1,5 +1,6 @@
 //! Claude provider command operations.
 
+use super::CLAUDE_FAMILY;
 use super::driver::*;
 use super::home::resolve_claude_home;
 use super::instructions::{ClaudeSessionInstructions, check_turn_instructions};
@@ -7,6 +8,7 @@ use super::normalizer::ClaudeRouteState;
 use super::protocol::*;
 use super::session::*;
 use super::support::*;
+use crate::account_use::{owner_only_error, require_turn_serves_others};
 use crate::events::*;
 use crate::models::*;
 use crate::registry::{admit_version, refused_version};
@@ -14,14 +16,14 @@ use crate::{
     DriverFuture, DriverOperationContext, ProviderAuthoritySupport, ProviderDriver,
     ProviderEventSink,
 };
-use ganbaru_chat_contracts::model_recommendation::{NativeCompany, recommended_model_id};
+use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::time::Duration;
 
 impl ProviderDriver for ClaudeProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
-        Self::metadata_read()
+        CLAUDE_FAMILY.metadata()
     }
 
     fn project_configuration_restriction(&self) -> ProjectConfigurationRestriction {
@@ -122,11 +124,11 @@ impl ProviderDriver for ClaudeProviderDriver {
                         || self
                             .configuration
                             .environment
-                            .contains_key("ANTHROPIC_API_KEY");
+                            .contains_key(API_KEY_VARIABLE);
                     self.cached_models = Some(ProviderModelCatalog {
                         instance_id: self.configuration.instance_id.clone(),
                         recommended_model_id: recommended_model_id(
-                            NativeCompany::Anthropic,
+                            CLAUDE_FAMILY.native_company,
                             &snapshot.models,
                         ),
                         models: snapshot.models,
@@ -143,7 +145,11 @@ impl ProviderDriver for ClaudeProviderDriver {
                         },
                         version: Some(snapshot.version.to_string()),
                         negotiated_protocol_version: Some("stream-json".to_string()),
-                        auth_source: None,
+                        auth_source: snapshot
+                            .initialize
+                            .account
+                            .as_ref()
+                            .and_then(ClaudeAccount::auth_source),
                         account_plan: snapshot
                             .initialize
                             .account
@@ -165,6 +171,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                             crate::confinement::sandbox_helper().is_some(),
                         )
                         .map(|minimum| minimum.to_string()),
+                        update_command: None,
                         usage_limits: snapshot.usage_limits,
                     })
                 }
@@ -195,6 +202,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                         detail: Some(probe_detail(error.code).to_string()),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: agent_minimum,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }
@@ -212,7 +220,7 @@ impl ProviderDriver for ClaudeProviderDriver {
             let catalog = ProviderModelCatalog {
                 instance_id: self.configuration.instance_id.clone(),
                 recommended_model_id: recommended_model_id(
-                    NativeCompany::Anthropic,
+                    CLAUDE_FAMILY.native_company,
                     &snapshot.models,
                 ),
                 models: snapshot.models,
@@ -236,13 +244,13 @@ impl ProviderDriver for ClaudeProviderDriver {
                 let expected = std::fs::canonicalize(expected).map_err(|_| {
                     ChatError::validation(
                         "normalizedProviderHome",
-                        "Claude continuation home is unavailable",
+                        "Anthropic continuation home is unavailable",
                     )
                 })?;
                 if expected != home.config_directory {
                     return Err(ChatError::new(
                         ChatErrorCode::Conflict,
-                        "Claude config directory change requires a thread fork",
+                        "Anthropic config directory change requires a thread fork",
                         true,
                     ));
                 }
@@ -281,6 +289,13 @@ impl ProviderDriver for ClaudeProviderDriver {
         context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, TurnDispatchReceipt> {
         Box::pin(async move {
+            if request.for_another_person {
+                let reported = self.live_mut(&request.session_id)?.auth_source;
+                if reported != Some(ProviderAuthSource::ApiKey) {
+                    return Err(owner_only_error());
+                }
+                require_turn_serves_others(&self.configuration, reported, None)?;
+            }
             let message = build_user_message(&request)?;
             let requested_effort = selected_effort(&request.model_options)?;
             let requested_fast_mode = selected_fast_mode(&request.model_options)?;
@@ -399,7 +414,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                 if state.active_chat_turn_id.is_some() {
                     return Err(ChatError::new(
                         ChatErrorCode::Busy,
-                        "Claude already has an active turn",
+                        "Anthropic already has an active turn",
                         true,
                     ));
                 }
@@ -429,7 +444,7 @@ impl ProviderDriver for ClaudeProviderDriver {
             }
             Ok(operation_receipt(
                 &context.operation_id,
-                "Claude context compaction started",
+                "Anthropic context compaction started",
             ))
         })
     }
@@ -446,7 +461,7 @@ impl ProviderDriver for ClaudeProviderDriver {
             {
                 return Err(ChatError::validation(
                     "prompt",
-                    "Claude steering text is invalid",
+                    "Anthropic steering text is invalid",
                 ));
             }
             let live = self.live_mut(&request.session_id)?;
@@ -458,7 +473,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                 .is_none()
             {
                 return Err(ChatError::invalid_transition(
-                    "Claude has no active turn to steer",
+                    "Anthropic has no active turn to steer",
                 ));
             }
             live.connection
@@ -476,7 +491,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                 .map_err(|error| error.to_chat_error("turn steering"))?;
             Ok(operation_receipt(
                 request.command.client_command_id.as_str(),
-                "Claude accepted steering input",
+                "Anthropic accepted steering input",
             ))
         })
     }
@@ -495,7 +510,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                 .map_err(|error| error.to_chat_error("turn interrupt"))?;
             Ok(operation_receipt(
                 request.command.client_command_id.as_str(),
-                "Claude turn interrupt requested",
+                "Anthropic turn interrupt requested",
             ))
         })
     }
@@ -524,7 +539,7 @@ impl ProviderDriver for ClaudeProviderDriver {
             live.sink.emit(event).await?;
             Ok(operation_receipt(
                 request.command.client_command_id.as_str(),
-                "Claude approval response accepted",
+                "Anthropic approval response accepted",
             ))
         })
     }
@@ -553,7 +568,7 @@ impl ProviderDriver for ClaudeProviderDriver {
             live.sink.emit(event).await?;
             Ok(operation_receipt(
                 request.command.client_command_id.as_str(),
-                "Claude user input response accepted",
+                "Anthropic user input response accepted",
             ))
         })
     }
@@ -563,7 +578,11 @@ impl ProviderDriver for ClaudeProviderDriver {
         _request: RollbackRequest,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
-        Box::pin(async { Err(ChatError::unsupported("Claude rollback is not supported")) })
+        Box::pin(async {
+            Err(ChatError::unsupported(
+                "Anthropic rollback is not supported",
+            ))
+        })
     }
 
     fn read_history<'a>(
@@ -573,7 +592,7 @@ impl ProviderDriver for ClaudeProviderDriver {
     ) -> DriverFuture<'a, ProviderHistoryPage> {
         Box::pin(async {
             Err(ChatError::unsupported(
-                "Claude native history reads are not exposed by the SDK protocol",
+                "Anthropic native history reads are not exposed by the SDK protocol",
             ))
         })
     }
@@ -587,14 +606,14 @@ impl ProviderDriver for ClaudeProviderDriver {
             let Some(mut live) = self.live.take() else {
                 return Ok(operation_receipt(
                     &context.operation_id,
-                    "Claude session was already stopped",
+                    "Anthropic session was already stopped",
                 ));
             };
             if live.session_id != request.session_id {
                 self.live = Some(live);
                 return Err(ChatError::new(
                     ChatErrorCode::Conflict,
-                    "Claude session identity does not match the active session",
+                    "Anthropic session identity does not match the active session",
                     false,
                 ));
             }
@@ -615,7 +634,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                         session_id: live.session_id.clone(),
                         expected: true,
                         exit_code: None,
-                        reason: Some("Claude session stopped".to_string()),
+                        reason: Some("Anthropic session stopped".to_string()),
                     }),
                 )?)
                 .await?;
@@ -636,7 +655,7 @@ impl ProviderDriver for ClaudeProviderDriver {
             }
             Ok(operation_receipt(
                 &context.operation_id,
-                "Claude session stopped",
+                "Anthropic session stopped",
             ))
         })
     }
@@ -671,7 +690,7 @@ fn ensure_no_active_turn(route: &Mutex<ClaudeRouteState>) -> ChatResult<()> {
 fn send_busy_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Busy,
-        "Claude already has an active turn; queue or steer the prompt",
+        "Anthropic already has an active turn; queue or steer the prompt",
         true,
     )
 }

@@ -59,7 +59,7 @@ collapsible_if = "allow"
 
 [workspace.dependencies]
 agent-client-protocol = "2.0.0"
-ammonia = "4.1.9"
+ammonia = "4.1.11"
 axum = "0.8.8"
 base64 = "0.22.1"
 block2 = "0.6.2"
@@ -198,7 +198,6 @@ tauri-plugin-single-instance = "2.5.4"
 tauri-plugin-updater = { version = "2.14.0", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1.48", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring"] }
-toml_edit = { version = "0.25.12", default-features = false, features = ["parse", "display"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 url = "2.5.8"
 wayland-client = "0.31.14"

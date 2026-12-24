@@ -45,7 +45,7 @@ fn names_server(
             && device.kind == DeviceKind::Server
             && device.role == DeviceRole::Admin(enrollment.admin_key)
     });
-    live && server == Some(&enrollment.server)
+    live && server.is_some_and(|server| server.same_server(&enrollment.server))
 }
 
 async fn wait_for_enrollment<R: Runtime>(
@@ -177,7 +177,7 @@ pub(super) async fn add_anchor_server<R: Runtime>(
     if view
         .server
         .as_ref()
-        .is_some_and(|server| *server != enrollment.server)
+        .is_some_and(|server| !server.same_server(&enrollment.server))
     {
         return Err(SyncServerError::ServerExists);
     }
@@ -213,7 +213,9 @@ fn ensure_same_space(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ganbaru_sync_contracts::{AdminKeyPair, AdminPublicKey};
+    use ganbaru_sync_contracts::{
+        AdminKeyPair, AdminPublicKey, Companion, DeviceKeyPair, ServerMode,
+    };
     use ganbaru_sync_network::protocol::encode_sync_admin_key;
 
     fn admin(seed: u8) -> AdminPublicKey {
@@ -221,6 +223,43 @@ mod tests {
     }
 
     const VAULT_ID: &str = "vault-local";
+
+    #[test]
+    fn a_server_that_runs_a_companion_is_still_the_one_the_code_names() {
+        let enrollment = ServerEnrollment {
+            device_id: "device-server".to_string(),
+            device_key: DeviceKeyPair::from_seed(&[7; 32]).unwrap().public_key(),
+            label: "Server".to_string(),
+            admin_key: admin(8),
+            server: Server {
+                mode: ServerMode::Anchor,
+                endpoints: vec!["192.0.2.1:43823".to_string()],
+                certificate_fingerprint: [1; 32],
+                companion: None,
+            },
+        };
+        let device = EnrolledDevice {
+            device_id: enrollment.device_id.clone(),
+            device_key: enrollment.device_key,
+            tls_fingerprint: enrollment.server.certificate_fingerprint,
+            label: None,
+            kind: DeviceKind::Server,
+            role: DeviceRole::Admin(enrollment.admin_key),
+            enrolled_revision: 2,
+            removed_revision: None,
+            held: false,
+            encryption_key: None,
+        };
+        let named = Server {
+            companion: Some(Companion {
+                endpoints: vec!["share.example.org:43824".to_string()],
+                certificate_fingerprint: [2; 32],
+                port: 43824,
+            }),
+            ..enrollment.server.clone()
+        };
+        assert!(names_server(&[device], Some(&named), &enrollment));
+    }
 
     fn local() -> PinnedCharter {
         PinnedCharter {

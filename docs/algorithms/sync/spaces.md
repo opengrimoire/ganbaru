@@ -80,6 +80,8 @@ The anchor of a space sequences a bind with cutoffs: the applied sequence of eve
 - Another bind already names its space or root.
 - Its space is four levels below the personal space.
 
+The coordinator desktop founds and anchors every space under the personal space, also while another device anchors the personal space, such as a server with a full copy. The signed bind then waits in the outbox until that anchor sequences it. The desktop sends it only after the anchor stored the desktop's operations, so the anchor holds the root. The founding finishes when the bind lands, and a repeated request resumes it.
+
 Every replica settles a bind the same way, once it has applied the log's operations through the cutoffs:
 
 1. It rolls back row changes it applied past the cutoffs, so the bind is judged on the state at the cutoffs.
@@ -130,7 +132,7 @@ Only a writer of a sharer's device supersedes a base, and only with a Create of 
 - **Deleted rows.** A row deleted before the baseline, or moved already tombstoned, is not restated, so deleted content does not reach new members. A derived-key row moved already removed is excluded without refusing the share.
 - **Concurrent emitters.** Around an anchor handover, two emitters can restate the same values. Both are kept as concurrent Creates of one key.
 
-Stopping sharing closes the space and leaves every row, restated or not, where it is.
+Stopping sharing removes the other people and leaves every row, restated or not, in the space.
 
 ### Worked example
 

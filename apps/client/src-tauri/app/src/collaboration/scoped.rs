@@ -24,9 +24,9 @@ use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIM
 use ganbaru_collaboration::{
     Adoption, AnchorAddress, ChildSpaces, CollaborationRecords, EarlierShare, GrantSource,
     InvitationDraft, InvitationId, InviteeStanding, InviterDevice, InviterStanding, IssuedState,
-    MAX_EARLIER_SHARES, Member, MemberStatus, PeopleSources, PersonEntry, PersonSource, ScopeState,
-    ShareableScopes, SignedInvitation, earlier_shares_in_project, invitation_message,
-    invitations_of_space, key_hue, members_of_space, space_of_scope,
+    Member, MemberStatus, PeopleSources, PersonEntry, PersonSource, ScopeState, ShareableScopes,
+    SignedInvitation, earlier_shares_in_project, invitation_message, invitations_of_space, key_hue,
+    members_of_space, space_of_scope,
 };
 use ganbaru_contacts::{PersonPublicKey, SignedCard};
 use ganbaru_sync::domains::collaboration::MAX_MEMBER_FULL_NAME_CHARS;
@@ -375,6 +375,9 @@ pub struct ScopeAccessView {
     /// Whether the scope is a private channel whose owner left and no admin remains to take its
     /// anchor, so nobody can be added or removed.
     channel_frozen: bool,
+    /// Whether this device polls a person mailbox, which every invitation and code needs, so the
+    /// interface asks for that setup before it shares anything.
+    invitations_ready: bool,
 }
 
 /// Why a private scope cannot be shared from this build and device. The share command refuses
@@ -546,13 +549,25 @@ pub(super) async fn access_view(
     let found = space_of_scope(pool, scope.kind, &scope.root_key)
         .await
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    let invitations_ready = super::mailbox::load(pool)
+        .await
+        .map_err(CollaborationError::Failed)?
+        .is_some();
+    // A closed space reaches nobody and its root founds no other, so it reads as private.
+    let closed = match &found {
+        Some(found) => space_closed(pool, &found.space).await?,
+        None => false,
+    };
     let sharing = match found.map(|found| found.state) {
+        _ if closed => "private",
         None => "private",
         Some(ScopeState::Pending) => "pending",
         Some(ScopeState::Active) => "shared",
     };
     if sharing != "shared" {
-        let share_block = if sharing == "private" {
+        let share_block = if closed {
+            Some(ShareBlock::NotShareable)
+        } else if sharing == "private" {
             share_block(pool, scope, caller, scopes, child_spaces, now_ms).await?
         } else {
             None
@@ -571,6 +586,7 @@ pub(super) async fn access_view(
             earlier_shares: Vec::new(),
             delivery: None,
             channel_frozen: false,
+            invitations_ready,
         });
     }
     let standing = require_capability(pool, scope, caller, Capabilities::NONE, now_ms).await?;
@@ -658,6 +674,7 @@ pub(super) async fn access_view(
         earlier_shares,
         delivery: None,
         channel_frozen,
+        invitations_ready,
     })
 }
 
@@ -1042,32 +1059,6 @@ pub async fn collaboration_scope_access<R: Runtime>(
     Ok(with_delivery(&app, &pool, space, &people, now_ms, view).await)
 }
 
-/// What sharing a scope shares, counted before or after it is shared.
-#[derive(Debug, Default, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ShareSummaryView {
-    /// Notes pages under the scope root.
-    pages: u64,
-    /// Notes databases under the scope root.
-    databases: u64,
-    /// Distinct pages and databases outside the scope that its pages link to, mention, or
-    /// relate to, which other members see as "No access".
-    outside_links: u64,
-    /// Project tasks under the scope root.
-    tasks: u64,
-    /// Chat channels under the scope root.
-    channels: u64,
-    /// Distinct managed asset files the scope's rows reference.
-    files: u64,
-    /// Total size of those files in bytes.
-    asset_bytes: u64,
-    /// Whether the count stopped at the engine's walk limit, so every count is a lower bound.
-    capped: bool,
-    /// For a project, the shares made earlier inside it and what sharing the whole project does
-    /// to each, as [`EarlierShareEffect`] names it when nothing is kept separate.
-    earlier_shares: Vec<EarlierShareView>,
-}
-
 /// What a share did: to each share made earlier inside a project, and how many Chat agents it
 /// took off the project's tasks and person fields because the new space could not resolve them.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -1079,7 +1070,7 @@ pub struct ShareOutcomeView {
     pub(super) removed_agents: u64,
 }
 
-/// One share made earlier inside a project, as the share summary and the share command name it.
+/// One share made earlier inside a project, as the scope access and the share command name it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EarlierShareView {
@@ -1099,23 +1090,19 @@ pub struct EarlierShareView {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EarlierShareEffect {
-    /// Sharing the project asks it to join, a prediction the share summary makes.
-    Joins,
     /// The share command placed the request to join, and the anchor has not sequenced it yet.
     Requested,
     /// Its space follows the project: the project's people reach it, and its own people keep
     /// their access.
     Joined,
-    /// The sharer keeps it to its own people.
-    KeptSeparate,
     /// Another person owns it, so it stays as it is.
     NotOwner,
     /// Another device anchors it, so it stays as it is.
     AnchoredElsewhere,
     /// Shares of its own hang from it, so it stays as it is.
     HasChildSpaces,
-    /// It could follow the project and does not: the share kept it separate, or the sync pass
-    /// or the anchor refused the request, or never answered it.
+    /// It could follow the project and does not: the sync pass or the anchor refused the request,
+    /// or never answered it.
     NotJoined,
 }
 
@@ -1131,115 +1118,14 @@ impl EarlierShareView {
     }
 }
 
-/// The effect [`Adoption`] names before the share command asks the pass anything.
-fn predicted_effect(adoption: Adoption) -> EarlierShareEffect {
+/// The effect of an earlier share nobody asks to join, or whose join never reached its log.
+fn unjoined_effect(adoption: Adoption) -> EarlierShareEffect {
     match adoption {
-        Adoption::Inherit => EarlierShareEffect::Joins,
-        Adoption::Restricted => EarlierShareEffect::KeptSeparate,
+        Adoption::Inherit => EarlierShareEffect::NotJoined,
         Adoption::NotOwner => EarlierShareEffect::NotOwner,
         Adoption::AnchoredElsewhere => EarlierShareEffect::AnchoredElsewhere,
         Adoption::HasChildSpaces => EarlierShareEffect::HasChildSpaces,
     }
-}
-
-/// The earlier shares inside project `project_id` as `reader` sees them, with the effect of
-/// sharing the project while keeping the shares in `keep_separate` to their own people.
-async fn earlier_share_views(
-    pool: &SqlitePool,
-    project_id: &str,
-    reader: &PersonPublicKey,
-    keep_separate: &[(ScopeKind, String)],
-) -> Result<Vec<EarlierShareView>, CollaborationError> {
-    let shares = earlier_shares_in_project(pool, project_id, reader)
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("read the earlier shares: {error}")))?;
-    Ok(shares
-        .iter()
-        .map(|share| EarlierShareView::of(share, predicted_effect(share.adoption(keep_separate))))
-        .collect())
-}
-
-/// A request naming one scope.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ScopeOnlyRequest {
-    scope: ScopeRequest,
-}
-
-/// Counts what sharing the scope would share, or shares now: its pages, databases, tasks,
-/// channels, the managed files its rows reference, and the links that leave it, and for a
-/// project the shares made earlier inside it.
-#[tauri::command]
-pub async fn collaboration_share_summary<R: Runtime>(
-    app: AppHandle<R>,
-    request: ScopeOnlyRequest,
-) -> Result<ShareSummaryView, CollaborationError> {
-    let target = ScopeTarget::parse(&request.scope)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let reader = crate::contacts::identity::load_identity_row(&pool)
-        .await
-        .map_err(CollaborationError::Failed)?
-        .and_then(|identity| PersonPublicKey::from_text(&identity.public_key).ok());
-    share_summary(&pool, &target, reader.as_ref()).await
-}
-
-/// The counts of [`collaboration_share_summary`], from the rows whose scope walk passes the
-/// root, the same rows a share moves. A root the sync engine has not homed counts nothing. The
-/// earlier shares of a project are read as `reader` sees them; without a person identity there
-/// are none.
-pub(super) async fn share_summary(
-    pool: &SqlitePool,
-    target: &ScopeTarget,
-    reader: Option<&PersonPublicKey>,
-) -> Result<ShareSummaryView, CollaborationError> {
-    let earlier_shares = match (target.kind, reader) {
-        (ScopeKind::Project, Some(reader)) => {
-            earlier_share_views(pool, &target.root_key, reader, &[]).await?
-        }
-        _ => Vec::new(),
-    };
-    let root = target.root()?;
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
-    let contents = Engine::vault()
-        .scope_contents(&mut conn, &root)
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("read the scope's rows: {error}")))?
-        .unwrap_or_default();
-    // The outside link count reads through the pool, which may hold this one connection.
-    drop(conn);
-    let keys = |table: &str| -> Vec<String> {
-        contents
-            .rows
-            .iter()
-            .filter(|(name, _)| *name == table)
-            .map(|(_, key)| key.clone())
-            .collect()
-    };
-    let count = |table: &str| keys(table).len() as u64;
-    let pages = keys("notes_pages");
-    let databases = keys("notes_databases");
-    let outside_links =
-        ganbaru_notes::links::backlinks::outside_link_targets(pool, &pages, &databases)
-            .await
-            .map_err(|error| CollaborationError::Failed(format!("count outside links: {error}")))?;
-    Ok(ShareSummaryView {
-        pages: pages.len() as u64,
-        databases: databases.len() as u64,
-        outside_links,
-        tasks: count("project_tasks"),
-        channels: count("chat_channels"),
-        files: contents.assets.len() as u64,
-        asset_bytes: contents
-            .assets
-            .iter()
-            .map(|asset| u64::from(asset.byte_size()))
-            .sum(),
-        capped: contents.capped,
-        earlier_shares,
-    })
 }
 
 /// Proposes a new access for a member of the scope. The anchor applies it when it sequences
@@ -1406,63 +1292,31 @@ pub(super) fn plan_withdraw(
 /// scope kinds, so a closed kind is refused before anything of the scope is written; only sync
 /// may be on by then. A scope whose root lives in a shared space becomes a child space of it when the
 /// [`ChildSpaces`] switch is open, as the released one is. Sharing a project brings in the
-/// shares made earlier inside it, except those named in `keep_separate`, and returns what it did
-/// to each and how many Chat agents it took off the project because the space cannot resolve them.
+/// shares made earlier inside it and returns what it did to each and how many Chat agents it took
+/// off the project because the space cannot resolve them. Without a person mailbox nobody could be
+/// invited, so the share is refused before anything is founded.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(
     app: AppHandle<R>,
     scope: ScopeRequest,
-    keep_separate: Option<Vec<ScopeRequest>>,
 ) -> Result<ShareOutcomeView, CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
-    let keep_separate = parse_keep_separate(keep_separate.as_deref().unwrap_or_default())?;
     let pool = crate::contacts::contacts_pool(&app).await?;
+    super::mailbox::require(&pool).await?;
     let (own, _) = own_person(&app, &pool).await?;
     super::ensure_syncing(&app).await?;
-    let shared = share_keeping_separate(
+    let shared = share(
         &pool,
         app.state::<SyncRuntime>().inner(),
         &target,
         &own,
         &ShareableScopes::released(),
         ChildSpaces::released(),
-        &keep_separate,
     )
     .await;
     emit_changed(&app);
     shared
-}
-
-/// The earlier shares a project share keeps to their own people, refusing more than a project
-/// lists and any scope that does not parse.
-fn parse_keep_separate(
-    requests: &[ScopeRequest],
-) -> Result<Vec<(ScopeKind, String)>, CollaborationError> {
-    if requests.len() > MAX_EARLIER_SHARES {
-        return Err(CollaborationError::InvalidRequest(
-            "too many shares to keep separate".to_string(),
-        ));
-    }
-    requests
-        .iter()
-        .map(|request| ScopeTarget::parse(request).map(|target| (target.kind, target.root_key)))
-        .collect()
-}
-
-/// [`share_keeping_separate`] that brings every earlier share of a project in.
-#[cfg(all(desktop, test))]
-pub(super) async fn share(
-    pool: &SqlitePool,
-    runtime: &SyncRuntime,
-    target: &ScopeTarget,
-    caller: &PersonPublicKey,
-    scopes: &ShareableScopes,
-    child_spaces: ChildSpaces,
-) -> Result<Vec<EarlierShareView>, CollaborationError> {
-    share_keeping_separate(pool, runtime, target, caller, scopes, child_spaces, &[])
-        .await
-        .map(|outcome| outcome.earlier_shares)
 }
 
 /// The share: a kind the build does not open is not shareable and a scope that already belongs
@@ -1477,18 +1331,20 @@ pub(super) async fn share(
 /// The pass publishes the carried agents once it founds the space, before its baseline, see
 /// [`super::agent_grants::publish_founded_project_agents`], which the command repeats in case that
 /// failed. Once founded, the command asks each earlier share inside the project to follow it,
-/// see [`adopt_earlier_shares`]. A founding the pass refuses afterwards leaves the agents carried
+/// see [`adopt_earlier_shares`]. While another device is the main one, the share finishes only
+/// once that device confirms it: a share it has not confirmed within [`BIND_WAIT`] fails as
+/// [`CollaborationError::MainDeviceWaiting`], finishes on its own later, and can be asked for
+/// again meanwhile. A founding the pass refuses afterwards leaves the agents carried
 /// under their published ids, which a later share keeps and publishes, the activity forgotten,
 /// and the history adopted.
 #[cfg(desktop)]
-pub(super) async fn share_keeping_separate(
+pub(super) async fn share(
     pool: &SqlitePool,
     runtime: &SyncRuntime,
     target: &ScopeTarget,
     caller: &PersonPublicKey,
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
-    keep_separate: &[(ScopeKind, String)],
 ) -> Result<ShareOutcomeView, CollaborationError> {
     let root = unshared_root(pool, target, scopes).await?;
     match founding(pool, &root, caller, child_spaces, now_ms()).await? {
@@ -1504,7 +1360,11 @@ pub(super) async fn share_keeping_separate(
             let founded = runtime.request_shared_space(root)?;
             let charter = pass_answer(founded, "found the shared space").await?;
             publish_context(pool, &charter).await;
-            await_bound(pool, target).await?;
+            if !await_bound(pool, target).await? {
+                return Err(CollaborationError::MainDeviceWaiting(
+                    "the main device has not confirmed the shared space".to_string(),
+                ));
+            }
             let Some(project) = project else {
                 return Ok(ShareOutcomeView::default());
             };
@@ -1518,15 +1378,9 @@ pub(super) async fn share_keeping_separate(
             {
                 eprintln!("collaboration: publish the shared project's agents: {error:?}");
             }
-            let earlier_shares = adopt_earlier_shares(
-                pool,
-                runtime,
-                charter.charter.space,
-                project,
-                caller,
-                keep_separate,
-            )
-            .await?;
+            let earlier_shares =
+                adopt_earlier_shares(pool, runtime, charter.charter.space, project, caller, None)
+                    .await?;
             Ok(ShareOutcomeView {
                 earlier_shares,
                 removed_agents,
@@ -1542,7 +1396,7 @@ pub(super) async fn share_keeping_separate(
                 child_spaces,
             )
             .await?;
-            await_bound(pool, target).await?;
+            let _ = await_bound(pool, target).await?;
             Ok(ShareOutcomeView::default())
         }
     }
@@ -1613,8 +1467,8 @@ async fn adopt_unattributed_activity(
 }
 
 /// Asks the pass of each earlier share inside project `project_id` that the caller owns and this
-/// device anchors to make it an `inherit` child of `project_space`, except those named in
-/// `keep_separate`, and returns what happened to each. Every entry is requested at once and
+/// device anchors to make it an `inherit` child of `project_space`, or only the one `only`
+/// names, and returns what happened to each. Every entry is requested at once and
 /// the whole adoption waits at most [`PASS_ANSWER_TIMEOUT`]. A placed entry still waits for the
 /// anchor to sequence it, which refuses one whose owner, depth, or parent no longer fits, so a
 /// share counts as joined only once its space parent link names the project space, and as
@@ -1627,7 +1481,7 @@ async fn adopt_earlier_shares(
     project_space: SpaceId,
     project_id: &str,
     caller: &PersonPublicKey,
-    keep_separate: &[(ScopeKind, String)],
+    only: Option<&ScopeTarget>,
 ) -> Result<Vec<EarlierShareView>, CollaborationError> {
     const WHAT: &str = "bring an earlier share into the project";
     let deadline = tokio::time::Instant::now() + PASS_ANSWER_TIMEOUT;
@@ -1641,14 +1495,20 @@ async fn adopt_earlier_shares(
     // Each share's request, or the effect it ends with when none is made.
     let requests: Vec<_> = shares
         .iter()
-        .map(|share| match share.adoption(keep_separate) {
-            Adoption::Inherit => runtime
-                .request_space_proposal(share.space, proposal.clone())
-                .map_err(|error| {
-                    eprintln!("collaboration: earlier share {}: {error}", share.root_key);
-                    EarlierShareEffect::NotJoined
-                }),
-            other => Err(predicted_effect(other)),
+        .map(|share| match share.adoption() {
+            Adoption::Inherit
+                if only.is_none_or(|only| {
+                    only.kind == share.kind && only.root_key == share.root_key
+                }) =>
+            {
+                runtime
+                    .request_space_proposal(share.space, proposal.clone())
+                    .map_err(|error| {
+                        eprintln!("collaboration: earlier share {}: {error}", share.root_key);
+                        EarlierShareEffect::NotJoined
+                    })
+            }
+            other => Err(unjoined_effect(other)),
         })
         .collect();
     let mut effects = Vec::with_capacity(shares.len());
@@ -1784,10 +1644,7 @@ async fn shared_project_earlier_shares(
         let effect = if joined_project(pool, share.space, project_space).await? {
             EarlierShareEffect::Joined
         } else {
-            match share.adoption(&[]) {
-                Adoption::Inherit => EarlierShareEffect::NotJoined,
-                other => predicted_effect(other),
-            }
+            unjoined_effect(share.adoption())
         };
         views.push(EarlierShareView::of(share, effect));
     }
@@ -1803,8 +1660,8 @@ pub struct AdoptEarlierShareRequest {
     share: ScopeRequest,
 }
 
-/// Asks again for one earlier share inside a shared project to follow it, after the share of
-/// the project kept it separate or its join was refused or never answered. Only the project's
+/// Asks again for one earlier share inside a shared project to follow it, after its join was
+/// refused or never answered. Only the project's
 /// owner asks, and a share that has joined or cannot join is answered with its effect as the
 /// space logs say, without asking anything.
 #[cfg(desktop)]
@@ -1830,8 +1687,7 @@ pub async fn collaboration_adopt_earlier_share<R: Runtime>(
 }
 
 /// [`collaboration_adopt_earlier_share`] once the request parses: the earlier share `share`
-/// of project `project` is asked to join through [`adopt_earlier_shares`] with every other
-/// earlier share kept out of the request.
+/// of project `project` alone is asked to join through [`adopt_earlier_shares`].
 #[cfg(desktop)]
 pub(super) async fn adopt_earlier_share(
     pool: &SqlitePool,
@@ -1864,20 +1720,13 @@ pub(super) async fn adopt_earlier_share(
     if found.effect != EarlierShareEffect::NotJoined {
         return Ok(found.clone());
     }
-    let others: Vec<(ScopeKind, String)> = current
-        .iter()
-        .filter(|view| !matches(view))
-        .filter_map(|view| {
-            ScopeKind::from_name(view.kind).map(|kind| (kind, view.root_key.clone()))
-        })
-        .collect();
     let adopted = adopt_earlier_shares(
         pool,
         runtime,
         standing.space,
         &project.root_key,
         caller,
-        &others,
+        Some(share),
     )
     .await?;
     adopted
@@ -2124,9 +1973,10 @@ pub(super) async fn found_child(
 /// Waits until the bind of a scope just founded applied here, so a command that follows the
 /// share, such as its first invitation, finds the scope shared. The pass that founds a space
 /// only reserves its root, and a later pass applies the bind. A scope still pending after
-/// [`BIND_WAIT`] is left to finish on its own, and its access view says so.
+/// [`BIND_WAIT`] is left to finish on its own, and its access view says so. Returns whether the
+/// scope is bound.
 #[cfg(desktop)]
-async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<(), CollaborationError> {
+async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<bool, CollaborationError> {
     let deadline = tokio::time::Instant::now() + BIND_WAIT;
     loop {
         let pending = space_of_scope(pool, target.kind, &target.root_key)
@@ -2134,7 +1984,7 @@ async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<(), Coll
             .map_err(|error| CollaborationError::Failed(error.to_string()))?
             .is_none_or(|found| found.state == ScopeState::Pending);
         if !pending || tokio::time::Instant::now() >= deadline {
-            return Ok(());
+            return Ok(!pending);
         }
         tokio::time::sleep(BIND_POLL).await;
     }
@@ -2171,6 +2021,7 @@ pub async fn collaboration_set_restricted<R: Runtime>(
 ) -> Result<ScopeAccessView, CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
+    super::mailbox::require(&pool).await?;
     let (own, name) = own_person(&app, &pool).await?;
     let changed = set_restricted(
         &pool,
@@ -2269,7 +2120,8 @@ pub(super) async fn set_restricted(
         )),
         Ok(Some(parent)) => {
             found_child(pool, runtime, root, &parent, wanted, child_spaces).await?;
-            await_bound(pool, target).await
+            let _ = await_bound(pool, target).await?;
+            Ok(())
         }
     }
 }
@@ -2536,11 +2388,7 @@ pub(super) async fn issue_invitation(
     scopes: &ShareableScopes,
     now_ms: i64,
 ) -> Result<SignedInvitation, CollaborationError> {
-    if super::mailbox::load(pool).await?.is_none() {
-        return Err(CollaborationError::NoMailbox(
-            "invitations are issued on the device that polls the person mailbox".to_string(),
-        ));
-    }
+    super::mailbox::require(pool).await?;
     let own = inviter.person.public_key();
     let caller =
         require_capability(pool, &offer.target, &own, Capabilities::INVITE, now_ms).await?;
@@ -2671,24 +2519,70 @@ pub(super) async fn deliver_invitation(
     }
 }
 
-/// Stops sharing the scope: the owner asks the anchoring device's sync pass to close the
-/// space.
+/// Stops sharing the scope: the codes and pending invitations this device issued for it are
+/// withdrawn, then the owner asks the anchoring device's sync pass to remove everyone the space
+/// admitted. The space stays open to its owner, so inviting somebody shares it again.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_stop_sharing<R: Runtime>(
     app: AppHandle<R>,
+    pass: tauri::State<'_, super::CollaborationPass>,
     scope: ScopeRequest,
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
     let (own, _) = own_person(&app, &pool).await?;
     let space = stop_sharing_space(&pool, &target, &own, now_ms()).await?;
-    app.state::<SyncRuntime>().request_stop_sharing(space)?;
+    let device_id = super::codes::own_device_id(&app)?;
+    super::codes::revoke_scope_codes(&pool, &pass, &target, &device_id, now_ms()).await?;
+    let vault_id = crate::vault::active_vault_id(&app)?;
+    let (device, _) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
+    let runtime = app.state::<SyncRuntime>();
+    let withdrawn = withdraw_pending(&pool, runtime.inner(), space, &device, now_ms()).await;
+    let stopped = runtime.request_stop_sharing(space);
     emit_changed(&app);
+    withdrawn?;
+    stopped?;
     Ok(())
 }
 
-/// The space to close: the caller owns it and this device anchors it.
+/// Withdraws every pending invitation this device issued for `space`, so none is accepted after
+/// sharing stops.
+#[cfg(desktop)]
+pub(super) async fn withdraw_pending(
+    pool: &SqlitePool,
+    runtime: &SyncRuntime,
+    space: SpaceId,
+    device: &DeviceKeyPair,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let mut records = records_store::load(pool).await?;
+    let pending: Vec<InvitationId> = records
+        .ledger
+        .records()
+        .filter(|record| {
+            record.invitation.invitation.space() == space
+                && matches!(record.state, IssuedState::Pending)
+        })
+        .map(|record| record.invitation.invitation.id)
+        .collect();
+    for id in pending {
+        let remove = plan_withdraw(&mut records, &id, space, device, now_ms)?;
+        withdraw(pool, runtime, space, &records, remove).await?;
+    }
+    Ok(())
+}
+
+/// Whether the log of `space` holds a closure, which ends the space for every device.
+async fn space_closed(pool: &SqlitePool, space: &SpaceId) -> Result<bool, CollaborationError> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_space_closures WHERE space_id = ?)")
+        .bind(space.as_bytes().as_slice())
+        .fetch_one(pool)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the space closure: {error}")))
+}
+
+/// The space to stop sharing: the caller owns it and this device anchors it.
 pub(super) async fn stop_sharing_space(
     pool: &SqlitePool,
     target: &ScopeTarget,
@@ -2704,12 +2598,6 @@ pub(super) async fn stop_sharing_space(
     if !anchors_space(pool, &caller.space).await? {
         return Err(CollaborationError::Refused(
             "another device anchors the space".to_string(),
-        ));
-    }
-    // Closing a parent would leave its child spaces under a closed log.
-    if has_child_spaces(pool, &caller.space).await? {
-        return Err(CollaborationError::HasChildSpaces(
-            "stop sharing the spaces inside this one first".to_string(),
         ));
     }
     Ok(caller.space)

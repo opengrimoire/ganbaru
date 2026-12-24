@@ -7,12 +7,24 @@
  * database switches to its Board view, with a column for each role, which scrolls sideways to the new row's column.
  * The page then scrolls back up to the plain line at its top, whose text context menu opens, with a right click on
  * desktop or a long press that selects one of its words on a phone, and Quote under Paragraph turns it into a quote.
- * Last, the page's place in the header opens the note navigator, which lists the project's notes and folders, and the
- * Worldbuilding folder shows what it holds: in a panel beside it on desktop, or in place of the list on a phone.
+ * Last, on desktop the page's place in the header opens the note navigator, where the Worldbuilding folder shows what it
+ * holds in a panel beside it, and the rail then opens the explorer, where the same folder unfolds. On a phone a swipe
+ * uncovers the sidebar, where a tap unfolds the folder, and a swipe back covers it again.
  */
 
 import type { NotesBlockType, NotesColor } from "$lib/notes/types";
 import { SUBMENU_OPEN_DELAY_MS } from "$lib/utils/menu-aim";
+import {
+  WELCOME_EXPLORER_EXPAND_TARGET,
+  WELCOME_EXPLORER_FOLD_MS,
+  WELCOME_PHONE_AREA_TARGET,
+  WELCOME_PHONE_PAGE_TARGET,
+  WELCOME_SWIPE_LEFT_ANCHOR,
+  WELCOME_SWIPE_RIGHT_ANCHOR,
+  welcomeDrawerSwipe,
+  welcomeDrawerSwiped,
+  welcomeExplorerMoved,
+} from "./welcome-sidebar";
 import {
   cursorClick,
   cursorKeyboard,
@@ -142,16 +154,20 @@ export const NOTES_BEATS = {
   /** The quote has settled, and the desktop pointer leaves for the page's place in the header. */
   navStart: 26650,
   /**
-   * The note navigator opens on the project's notes and folders: once the pointer has rested on the page's place in the
-   * header on desktop, as the header waits to, or as a tap lands on the project in the top bar on a phone.
+   * The project's notes and folders show: in the note navigator once the pointer has rested on the page's place in the
+   * header on desktop, as the header waits to, or in the sidebar as a swipe starts to uncover it on a phone.
    */
   navOpen: 27350,
   /**
    * The Worldbuilding folder shows what it holds: in a panel beside it as soon as the pointer reaches its row on
-   * desktop, or in place of the list as a tap on its row lands on a phone.
+   * desktop, or unfolded under it as a tap on its row lands on a phone.
    */
-  folderOpen: 28550,
-  end: 30550,
+  folderOpen: 29000,
+  /** The desktop explorer opens from its rail as a click lands, and the phone's sidebar starts back under the page. */
+  explorerOpen: 31000,
+  /** The Worldbuilding folder unfolds in the desktop explorer as a click lands on it. */
+  explorerFolder: 32100,
+  end: 33400,
 } as const;
 
 const B = NOTES_BEATS;
@@ -467,22 +483,39 @@ export function notesQuoteLineType(elapsed: number): NotesBlockType {
   return notesQuoteAdded(elapsed) ? "quote" : "paragraph";
 }
 
-/** Whether the note navigator is open: from the moment it opens until the scene ends. */
+/** Whether the desktop note navigator is open: until the pointer presses the rail. */
 export function notesNavigatorOpen(elapsed: number): boolean {
-  return elapsed >= B.navOpen;
+  return elapsed >= B.navOpen && elapsed < B.explorerOpen - FILM_TAP_MS;
 }
 
-/** Whether the Worldbuilding folder shows what it holds: from the moment it opens until the scene ends. */
+/** Whether the desktop navigator shows what the Worldbuilding folder holds. */
 export function notesNavigatorFolderOpen(elapsed: number): boolean {
-  return elapsed >= B.folderOpen;
+  return elapsed >= B.folderOpen && notesNavigatorOpen(elapsed);
 }
 
 /** When the desktop pointer reaches the page's place in the header, so the navigator opens after it has rested there as the header waits to. */
 export const NOTES_BREADCRUMB_HOVER = B.navOpen - SUBMENU_OPEN_DELAY_MS;
 
-/** Whether the Worldbuilding row shows as highlighted on a phone, just before its tap lands. */
-export function notesNavigatorFolderHighlighted(elapsed: number): boolean {
-  return elapsed >= B.folderOpen - PROJECTS_HOVER_LEAD_MS && elapsed < B.folderOpen;
+/** The Worldbuilding folder's row in the sidebar. */
+export const NOTES_EXPLORER_FOLDER_TARGET = "notes-explorer-folder";
+
+/** The phone swipes that uncover the sidebar and cover it again. */
+export const NOTES_SIDEBAR_OPEN_SWIPE = welcomeDrawerSwipe(B.navOpen);
+export const NOTES_SIDEBAR_CLOSE_SWIPE = welcomeDrawerSwipe(B.explorerOpen);
+
+/** How far the phone's sidebar is uncovered, from 0 to 1. */
+export function notesSidebarShown(elapsed: number): number {
+  return welcomeDrawerSwiped(elapsed, NOTES_SIDEBAR_OPEN_SWIPE) - welcomeDrawerSwiped(elapsed, NOTES_SIDEBAR_CLOSE_SWIPE);
+}
+
+/** How far the desktop explorer has opened from its rail, from 0 to 1. */
+export function notesExplorerExpanded(elapsed: number): number {
+  return welcomeExplorerMoved(elapsed, B.explorerOpen);
+}
+
+/** Whether the Worldbuilding folder is unfolded in the sidebar, on a phone or in the desktop explorer. */
+export function notesSidebarFolderOpen(elapsed: number, touch: boolean): boolean {
+  return elapsed >= (touch ? B.folderOpen : B.explorerFolder);
 }
 
 /** A phone scene's taps, each from 0 to 1 as it presses. */
@@ -496,7 +529,6 @@ export interface NotesSceneTouches {
   quoteWord: number;
   paragraph: number;
   quote: number;
-  navigator: number;
   folder: number;
 }
 
@@ -512,7 +544,6 @@ export function notesTouches(elapsed: number): NotesSceneTouches {
     quoteWord: filmPress(elapsed, B.quotePress, B.quoteLift),
     paragraph: filmTap(elapsed, B.submenuOpen),
     quote: filmTap(elapsed, B.quotePick),
-    navigator: filmTap(elapsed, B.navOpen),
     folder: filmTap(elapsed, B.folderOpen),
   };
 }
@@ -533,7 +564,7 @@ const ROW_ANCHOR = [0.2, 0.5] as const;
  * database to its board, then moves onto the board, which scrolls sideways under it as a mouse wheel scrolls it. Once
  * the page scrolls back up under it, it right clicks the line at the top, rests on Paragraph until its submenu opens,
  * and clicks Quote. Last, it rests on the page's place in the header until the navigator opens, and moves onto the
- * Worldbuilding folder, which opens beside it.
+ * Worldbuilding folder, which opens beside it, then clicks the rail to open the explorer and unfolds the folder there.
  */
 export const NOTES_CURSOR: WelcomeCursorScript = [
   cursorRest("notes-page", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
@@ -551,11 +582,12 @@ export const NOTES_CURSOR: WelcomeCursorScript = [
   cursorClick("notes-context-quote", B.quotePick, { after: B.submenuOpen }),
   cursorRest("notes-breadcrumb", NOTES_BREADCRUMB_HOVER),
   cursorRest("notes-nav-folder", B.folderOpen),
+  cursorClick(WELCOME_EXPLORER_EXPAND_TARGET, B.explorerOpen, { after: B.folderOpen }),
+  cursorClick(NOTES_EXPLORER_FOLDER_TARGET, B.explorerFolder, { after: B.explorerOpen + WELCOME_EXPLORER_FOLD_MS, anchor: ROW_ANCHOR }),
 ];
 
-/** The phone touch's targets on the slash menu's Callout, and on the top bar's project, which opens the navigator. */
+/** The phone touch's target on the slash menu's Callout. */
 export const NOTES_SLASH_CALLOUT_TARGET = "notes-slash-callout";
-export const NOTES_PHONE_NAVIGATOR_TARGET = "phone-identity";
 
 /**
  * What a phone's finger holds as it scrolls: the page's content in its viewport, the board's columns, and the Paragraph
@@ -603,6 +635,16 @@ const NOTES_PAGE_BACK_SWIPE = cursorSwipes("notes-page", NOTES_PAGE_CONTENT_TARG
 });
 const NOTES_SUBMENU_SWIPE = cursorSwipes(NOTES_SUBMENU_TARGET, NOTES_SUBMENU_LIST_TARGET, NOTES_SUBMENU_SCROLL.drags, { after: B.submenuOpen, anchor: SUBMENU_SWIPE_ANCHOR });
 
+/** The finger's swipes that uncover the sidebar and cover it again. */
+const NOTES_SIDEBAR_OPEN_STOPS = cursorSwipes(WELCOME_PHONE_AREA_TARGET, WELCOME_PHONE_PAGE_TARGET, NOTES_SIDEBAR_OPEN_SWIPE, {
+  after: B.navStart,
+  anchor: WELCOME_SWIPE_RIGHT_ANCHOR,
+});
+const NOTES_SIDEBAR_CLOSE_STOPS = cursorSwipes(WELCOME_PHONE_AREA_TARGET, WELCOME_PHONE_PAGE_TARGET, NOTES_SIDEBAR_CLOSE_SWIPE, {
+  after: B.folderOpen,
+  anchor: WELCOME_SWIPE_LEFT_ANCHOR,
+});
+
 /**
  * The phone's touch through the scene, on the desktop pointer's path at the phone's taps. It taps the empty line and
  * drops out of view to the keyboard while the heading, the paragraph, the slash, and the query are typed, comes back up
@@ -610,8 +652,8 @@ const NOTES_SUBMENU_SWIPE = cursorSwipes(NOTES_SUBMENU_TARGET, NOTES_SUBMENU_LIS
  * keyboard again while the callout is typed, comes back up to drag the page down to the database and tap New page,
  * drops again while the new row's name is typed, then taps the new row's Role and Ally, and the Board tab, drags the
  * board sideways, and drags the page back up. It long presses the line's word until the selection shows, taps
- * Paragraph, drags the submenu up until Quote shows, and taps it, and last taps the project in the top bar and the
- * Worldbuilding folder, where a desktop pointer only rests.
+ * Paragraph, drags the submenu up until Quote shows, and taps it, and last swipes the page aside, taps the Worldbuilding
+ * folder in the sidebar, and swipes the page back.
  */
 export const NOTES_TOUCH: WelcomeCursorScript = [
   cursorRest("notes-page", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
@@ -635,6 +677,7 @@ export const NOTES_TOUCH: WelcomeCursorScript = [
   cursorClick("notes-context-paragraph", B.submenuOpen, { after: B.quoteMenuOpen, anchor: ROW_ANCHOR }),
   ...NOTES_SUBMENU_SWIPE,
   cursorClick("notes-context-quote", B.quotePick, { after: NOTES_SUBMENU_SWIPE.at(-1)?.press.end, anchor: ROW_ANCHOR }),
-  cursorClick(NOTES_PHONE_NAVIGATOR_TARGET, B.navOpen, { after: B.navStart }),
-  cursorClick("notes-nav-folder", B.folderOpen, { after: B.navOpen, anchor: ROW_ANCHOR }),
+  ...NOTES_SIDEBAR_OPEN_STOPS,
+  cursorClick(NOTES_EXPLORER_FOLDER_TARGET, B.folderOpen, { after: NOTES_SIDEBAR_OPEN_STOPS.at(-1)?.press.end, anchor: ROW_ANCHOR }),
+  ...NOTES_SIDEBAR_CLOSE_STOPS,
 ];

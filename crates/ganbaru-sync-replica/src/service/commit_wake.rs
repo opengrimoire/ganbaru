@@ -64,11 +64,12 @@ impl PassInputs {
     }
 
     /// Whether a pass has nothing to do with `self`, read after a commit, when `before` was
-    /// read at the start of the last pass and its seals left `leftover` captures. Captures
-    /// other than the ones the seals left need a pass, and so does any other moved input,
-    /// including what the last pass itself stored, which it may not have applied.
-    pub(crate) fn quiet_since(&self, before: &Self, leftover: u64) -> bool {
-        let captures_left = self.captures == 0 || u64::try_from(self.captures) == Ok(leftover);
+    /// read at the start of the last pass and its seals left `leftover` captures, `None` when
+    /// unknown. Captures other than the ones the seals left need a pass, and so does any other
+    /// moved input, including what the last pass itself stored, which it may not have applied.
+    pub(crate) fn quiet_since(&self, before: &Self, leftover: Option<u64>) -> bool {
+        let captures_left = self.captures == 0
+            || leftover.is_some_and(|left| u64::try_from(self.captures) == Ok(left));
         captures_left
             && Self {
                 captures: 0,
@@ -99,7 +100,7 @@ mod tests {
 
     #[test]
     fn a_commit_that_moved_nothing_is_quiet() {
-        assert!(inputs().quiet_since(&inputs(), 0));
+        assert!(inputs().quiet_since(&inputs(), Some(0)));
     }
 
     #[test]
@@ -112,7 +113,7 @@ mod tests {
             captures: 1,
             ..inputs()
         };
-        assert!(!now.quiet_since(&before, 0));
+        assert!(!now.quiet_since(&before, Some(0)));
     }
 
     #[test]
@@ -121,12 +122,14 @@ mod tests {
             captures: 3,
             ..inputs()
         };
-        assert!(stalled.quiet_since(&inputs(), 3));
+        assert!(stalled.quiet_since(&inputs(), Some(3)));
         let more = PassInputs {
             captures: 4,
             ..inputs()
         };
-        assert!(!more.quiet_since(&inputs(), 3));
+        assert!(!more.quiet_since(&inputs(), Some(3)));
+        assert!(!stalled.quiet_since(&inputs(), None));
+        assert!(inputs().quiet_since(&inputs(), None));
     }
 
     #[test]
@@ -162,7 +165,7 @@ mod tests {
             },
         ];
         for now in moved {
-            assert!(!now.quiet_since(&inputs(), 0), "{now:?}");
+            assert!(!now.quiet_since(&inputs(), Some(0)), "{now:?}");
         }
     }
 }

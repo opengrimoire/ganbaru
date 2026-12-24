@@ -90,8 +90,8 @@ pub(super) struct FrozenWorkSettings {
 /// made with.
 ///
 /// The model a command names is frozen as named, since the device that creates work may not
-/// know the executing device's models; dispatch falls back to the provider default when the
-/// executing device's provider does not offer it.
+/// know the executing device's models; dispatch refuses the work when the executing device's
+/// provider does not offer it.
 pub(super) async fn resolve_frozen_work_settings(
     connection: &mut SqliteConnection,
     conversation_id: &str,
@@ -156,7 +156,7 @@ async fn read_assignment_settings(
 }
 
 /// The provider family of the agent `agent_id`, if it is an agent.
-async fn read_agent_family(
+pub(super) async fn read_agent_family(
     connection: &mut SqliteConnection,
     agent_id: &str,
 ) -> ChatResult<Option<String>> {

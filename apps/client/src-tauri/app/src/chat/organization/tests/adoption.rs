@@ -336,6 +336,7 @@ fn a_scheduled_send_dispatches_the_work_it_queues_here() {
             scheduled_message_id: &scheduled_message_id,
             claim_token: "claim:a",
             occurrence: None,
+            unattended: None,
         };
         let writers = chat_writers_of(&["device:desk"]);
         let device = PostingDevice::this_device("device:desk", &writers);

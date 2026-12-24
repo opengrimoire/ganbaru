@@ -18,6 +18,7 @@ use ganbaru_sync_replica::writer::SyncKeyStore;
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
+use tokio::sync::Notify;
 
 static NO_RESTORERS: LazyLock<RecoveryRestorers> = LazyLock::new(RecoveryRestorers::new);
 
@@ -52,6 +53,7 @@ struct HostParts {
     pairing: PairingManager,
     pools: DatabasePoolRegistry,
     in_flight: Arc<InFlightAssets>,
+    authorization_moved: Notify,
 }
 
 /// The data directory as a sync host.
@@ -71,6 +73,7 @@ impl AnchorHost {
             pairing,
             pools,
             in_flight: Arc::default(),
+            authorization_moved: Notify::new(),
         }))
     }
 
@@ -92,6 +95,12 @@ impl AnchorHost {
 
     pub fn activation(&self) -> Result<Option<Activation>, String> {
         Activation::load(&self.0.paths)
+    }
+
+    /// Returns once the authorization log may read differently than at the last return. One
+    /// caller waits at a time.
+    pub async fn wait_for_authorization(&self) {
+        self.0.authorization_moved.notified().await;
     }
 
     /// Removes the temporary files that asset uploads left in the vault when the process stopped
@@ -194,6 +203,10 @@ impl SyncHost for AnchorHost {
             .save(&self.0.paths),
             _ => Ok(()),
         }
+    }
+
+    fn authorization_moved(&self) {
+        self.0.authorization_moved.notify_one();
     }
 
     fn device_id(&self) -> Result<String, String> {

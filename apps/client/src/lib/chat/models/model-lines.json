@@ -1,0 +1,71 @@
+{
+  "companies": [
+    {
+      "id": "anthropic",
+      "family": "claude",
+      "brands": ["anthropic", "claude"],
+      "lines": ["mythos", "fable", "opus", "sonnet", "haiku"],
+      "recommended": ["opus", "mythos", "fable", "sonnet", "haiku"],
+      "everyAccount": ["fable", "opus", "sonnet", "haiku"]
+    },
+    {
+      "id": "openai",
+      "family": "codex",
+      "brands": ["openai", "gpt", "chatgpt", "codex", "o1", "o3", "o4"],
+      "lines": ["astra", "sol", "terra", "luna"],
+      "recommended": ["sol", "astra", "terra", "luna"],
+      "everyAccount": ["astra", "sol", "terra", "luna"]
+    },
+    {
+      "id": "google",
+      "family": "google",
+      "brands": ["google", "gemini", "gemma"],
+      "lines": ["titanium", "neon", "carbon", "helium", "hydrogen", "argon"],
+      "futureLines": [
+        "lithium", "beryllium", "boron", "nitrogen", "oxygen", "fluorine", "sodium", "magnesium", "aluminum", "silicon",
+        "phosphorus", "sulfur", "chlorine", "potassium", "calcium", "scandium", "vanadium", "chromium", "manganese", "iron",
+        "cobalt", "nickel", "copper", "zinc", "gallium", "germanium", "arsenic", "selenium", "bromine", "krypton",
+        "rubidium", "strontium", "yttrium", "zirconium", "niobium", "molybdenum", "technetium", "ruthenium", "rhodium", "palladium",
+        "silver", "cadmium", "indium", "tin", "antimony", "tellurium", "iodine", "xenon", "cesium", "barium",
+        "lanthanum", "cerium", "praseodymium", "neodymium", "promethium", "samarium", "europium", "gadolinium", "terbium", "dysprosium",
+        "holmium", "erbium", "thulium", "ytterbium", "lutetium", "hafnium", "tantalum", "tungsten", "rhenium", "osmium",
+        "iridium", "platinum", "gold", "mercury", "thallium", "lead", "bismuth", "polonium", "astatine", "radon",
+        "francium", "radium", "actinium", "thorium", "protactinium", "uranium", "neptunium", "plutonium", "americium", "curium",
+        "berkelium", "californium", "einsteinium", "fermium", "mendelevium", "nobelium", "lawrencium", "rutherfordium", "dubnium", "seaborgium",
+        "bohrium", "hassium", "meitnerium", "darmstadtium", "roentgenium", "copernicium", "nihonium", "flerovium", "moscovium", "livermorium",
+        "tennessine", "oganesson"
+      ],
+      "recommended": ["neon", "carbon", "helium"],
+      "startsOff": ["hydrogen", "argon"],
+      "ownCatalogOrder": true
+    },
+    {
+      "id": "xai",
+      "family": "grok",
+      "brands": ["xai", "grok"],
+      "lines": ["grok"],
+      "recommended": ["grok"],
+      "everyAccount": ["grok"],
+      "decimalVersions": true,
+      "versionedOnly": true,
+      "notOfLine": ["build", "code", "multi", "agent", "imagine", "image", "video", "voice"]
+    },
+    {
+      "id": "meta",
+      "family": "meta",
+      "brands": ["meta", "muse", "llama"],
+      "lines": ["wonder", "spark", "ember"],
+      "recommended": ["spark", "wonder", "ember"],
+      "everyAccount": ["spark", "ember"]
+    },
+    { "id": "mistral", "brands": ["mistral", "codestral", "ministral", "mixtral", "magistral", "devstral"] },
+    { "id": "deepseek", "brands": ["deepseek"] },
+    { "id": "alibaba", "brands": ["alibaba", "qwen"] },
+    { "id": "moonshot", "brands": ["moonshot", "moonshotai", "kimi"] },
+    { "id": "minimax", "brands": ["minimax"] }
+  ],
+  "sizeWords": [
+    "mini", "nano", "micro", "pro", "plus", "max", "ultra", "lite", "fast", "turbo", "instant", "thinking", "reasoning",
+    "low", "medium", "high", "xhigh", "free", "preview", "latest", "beta", "chat"
+  ]
+}

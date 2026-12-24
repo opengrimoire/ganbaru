@@ -18,17 +18,49 @@ When each agent carries its own role, instructions, model, and approval mode, no
 
 ## Agents
 
-Agents appear the first time any device detects a supported provider (Claude, Codex, Cursor, Grok, OpenCode). Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
+Agents appear the first time any device detects Anthropic, OpenAI, Google, xAI, or OpenCode, or a person sets up GitHub, Kiro, Meta, or Pi there. Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
 
-- One line agent per model line, such as Claude's `@Opus` or Codex's `@Luna`. A line agent always runs the newest model of its line on the executing device. Line agents start on.
-- `@Mythos`, once a Claude account's catalog offers it.
-- One model agent per catalog model, such as `@Opus 5.5` or `@Luna 6`. Model names put the version after the line and drop a leading "GPT". Model agents start off.
+- One line agent per model line, such as `@Opus`, `@Luna`, `@Neon`, `@Spark`, or `@Grok`. A line agent always runs the newest model of its line on the executing device. Line agents start on, except a line that a newer line of its company replaces.
+- One model agent per catalog model, such as `@Opus 5.5` or `@Neon 4`. Model agents start off.
+
+A line that only some accounts receive, such as `@Mythos`, `@Wonder`, or `@Titanium`, gets its agent once the catalog offers it.
 
 A person can also add a named agent from the Custom agent dialog in Settings > Agents. Its name is one word, unique ignoring case, and never a model line. It sets a model of that provider, its reasoning, and its speed.
 
 Settings > Agents lists every agent of a provider with its `@` name, and a switch turns each one on or off. It is also provider setup: for each provider it shows whether the provider is installed and signed in on this device, and a test. Installation, executables, and credentials stay device-local. Removing a named agent deletes it when it was never used, and archives it otherwise (see [Agents and coordination](agents-and-coordination.md)).
 
 On a device without the provider, its agents still appear in channels and history, and a person can mention them. An agent has no home device: [agents and coordination](agents-and-coordination.md) says which desktop runs the work. Android never executes agent work.
+
+### Model names and order
+
+One table, `apps/client/src/lib/chat/models/model-lines.json`, lists the model lines of each company from the most to the least capable. Rust and TypeScript both read it. Support for a new line is one entry there.
+
+Names follow these rules:
+
+- A model with a line drops its brand and puts the version after the line: "GPT 5.6 Luna" becomes `@Luna 5.6`.
+- A model without a line keeps its brand, because the rest says nothing alone: `@Gemini 3.8 Flash`, `@Kimi K3.1 Pro`.
+- A provider that serves models of other companies adds its own name: `@Opus 5.5 Copilot`.
+- Google names its lines after chemical elements, so every element name is a line. A new element gets its line agent without an app update.
+- Any other unknown name stays as its company writes it, and gets no line agent.
+
+Every model and agent list uses the same order:
+
+1. New models with an unknown name, in the order of the provider's catalog. Reason: companies add new names at the top of their range more often than below it.
+2. Lines in table order, newest version first within each line. Google's lines follow the order of Google's own catalog, because element names have no rank.
+3. Other models by version, then by size.
+4. Routing entries such as Auto.
+
+### Models that are no longer offered
+
+A line agent moves to the newest model of its line. Any other agent keeps its exact model, so its model can leave the provider's catalog. Then:
+
+- The agent and its messages stay, and its name shows "(deprecated)" in Settings, in channels, and in the `@` menu.
+- A mention of it starts no work. The message says that the model is gone, and the person picks another agent. Ganbaru never swaps the model.
+- One row appears in [Notifications](../notifications.md) when the agent is on and in a channel.
+
+A line agent gets the same treatment only when its whole line is gone. A line that the account's plan never offered is not marked.
+
+Only a current, complete, and non-empty catalog from a working provider can say that a model is gone. A failed connection, a signed-out account, and a shared catalog that leaves models out say nothing.
 
 ### Deferred: extra accounts and ACP agents
 
@@ -40,7 +72,7 @@ A person will add a second account of the same provider, or a generic ACP agent,
 | --- | --- | --- |
 | App | Settings > Chat | Instructions for every channel, and the default access |
 | Project | The project's Chat settings panel | Project instructions, the project's folders, and the access its channels inherit |
-| Channel | The channel's details panel, under Agents | Channel instructions, the agents in the channel, and the access |
+| Channel | The gear next to Agents in the channel dialog | Channel instructions, the agents in the channel, and the access |
 
 Ganbaru concatenates instructions in that order, so a channel adds to what is above it instead of replacing it. Instructions guide the agent but do not limit it: only access decides what an agent may touch.
 
@@ -48,7 +80,7 @@ Channel notes are facts the channel keeps, and every agent in the channel reads 
 
 Work reads its instructions and model when it starts, so an edit changes only new work. Access is different: lowering it applies to running work at once, and raising it applies to work that starts afterward.
 
-The channel's Agents section shows each resolved value with its source ("From project") and a reset to inherit.
+The channel's agent settings show an inherited access with its source ("From project"), and an access set for the channel with a reset to inherit.
 
 ## Agents in a channel
 
@@ -71,6 +103,8 @@ Under Ask before commands and Work on their own, editing files inside the projec
 
 Work on their own is available only on a device that can confine commands, through the provider's own sandbox or Ganbaru's sandbox. Elsewhere the option shows as disabled with the reason, and a channel that inherits it works as Ask before commands.
 
+Google, xAI, GitHub, Kiro, Meta, and Pi agents work as Talk only at every level, because nothing can confine them to a folder ([Chat security](../../data/security/chat.md#conversation-only-agents)).
+
 ### Web access
 
 Agent commands have no network access under confinement.
@@ -78,25 +112,25 @@ Agent commands have no network access under confinement.
 - Claude and Codex agents, and OpenCode agents where OpenCode offers web search, search the web at every level, Talk only included, without asking. A search runs on the provider service and only returns results.
 - Claude and OpenCode agents can also open a web page. The fetch runs from this device and can reach its local network, so each fetch asks a person, Work on their own included.
 - Codex searches use OpenAI's cached index and never open a live page.
-- Cursor and Grok agents use the web behavior of their own CLI.
+- xAI agents do not search the web or open pages.
 
 ### Remembered approvals
 
 A request that asks a person can offer Allow and don't ask again beside Allow once. That choice records an approval for that channel and agent, for pages of one public web origin, one exact command, or one tool. Ganbaru then answers matching requests itself, on whichever device runs the work. Requests about a file path, a search pattern, or a query never offer it.
 
-The channel's Agents section lists these approvals. An approval ends when the channel's effective access drops below its level at approval time, when the agent leaves or is archived, or when a person revokes it. [Chat security](../../data/security/chat.md#remembered-approvals) owns the exact matching rules.
+The channel's agent settings list these approvals. An approval ends when the channel's effective access drops below its level at approval time, when the agent leaves or is archived, or when a person revokes it. [Chat security](../../data/security/chat.md#remembered-approvals) owns the exact matching rules.
 
 ### Push requests
 
 Pushing to a Git remote is never part of a level. Agents under Ask before commands or Work on their own may request a push through a host tool. Every push needs a person's decision on a desktop device, Work on their own included. The confirmation card names the branch, destination, remote URL, and commit. [Chat security](../../data/security/chat.md#push-requests) owns the checks.
 
-Push and don't ask again records that decision for that channel, agent, folder, push URL, and destination branch. The channel's Agents section lists these approvals. One ends when the channel's effective access drops below Ask before commands, when the agent leaves the channel, or when a person revokes it.
+Push and don't ask again records that decision for that channel, agent, folder, push URL, and destination branch. The channel's agent settings list these approvals. One ends when the channel's effective access drops below Ask before commands, when the agent leaves the channel, or when a person revokes it.
 
 ### Scratch, provider limits, and folders
 
 Private scratch follows the same level. Talk only and Read only offer no scratch, and the two higher levels run scratch commands as they run folder commands. Promoting scratch files into a folder needs a level that edits files.
 
-When a provider cannot honor the level, the agent works at the closest narrower level it supports, never a wider one. For example, under Ask before commands, a provider that cannot ask before commands but can keep edits inside the folder edits files without running commands. The channel lists each agent with one line that says what it actually does on this device, such as "Read only here: Cursor cannot ask before commands".
+When a provider cannot honor the level, the agent works at the closest narrower level it supports, never a wider one. For example, under Ask before commands, a provider that cannot ask before commands but can keep edits inside the folder edits files without running commands. The channel lists each agent with one line that says what it actually does on this device, and the reason when the level is narrower.
 
 A channel uses every folder of its project. A run picks its target in this order:
 
@@ -119,13 +153,13 @@ A thread switches its own model with `/model` in a message that starts or contin
 4. The model of the agent's policy.
 5. The provider default.
 
-The executing device then runs the frozen model, or the newest model of a frozen line. When its catalog does not offer that model, the run uses the catalog's recommended model, else the model set in the provider's own tool. Without a catalog on that device, the frozen model runs as named.
+The executing device then runs the frozen model, or the newest model of a frozen line. When its catalog no longer offers that model, the work fails with that reason and runs nothing. Without a current catalog on that device, the frozen model runs as named. Work without a frozen model runs the catalog's recommended model, else the model set in the provider's own tool.
 
 The thread shows which model ran. The composer has no other model control, so a post never carries hidden model choices.
 
 ## Common journeys
 
-- **First use:** the person installs Claude Code. Settings > Agents shows Claude as ready with `@Fable`, `@Opus`, and each Claude model. After the person adds `@Opus` to `#general`, it can edit the project folder and run confined commands on its own.
+- **First use:** the person installs Claude Code. Settings > Agents shows Anthropic as ready with `@Fable`, `@Opus`, and each Claude model. After the person adds `@Opus` to `#general`, it can edit the project folder and run confined commands on its own.
 - **A brainstorming channel:** the person sets the channel's access to Talk only. Every agent in it replies without touching files.
 - **A second device:** the laptop shows the same agents and channel settings. Work mentioned there runs on the laptop, which offers setup when the provider is missing. Work mentioned from a phone runs on the desktop that last ran that agent, or on the only desktop in the vault.
 

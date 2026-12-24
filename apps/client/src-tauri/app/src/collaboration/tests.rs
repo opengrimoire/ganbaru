@@ -91,6 +91,38 @@ async fn a_device_keeps_one_mailbox_and_its_sequence_only_rises() {
 }
 
 #[tokio::test]
+async fn a_mailbox_follows_the_address_of_its_own_relay_only() {
+    let pool = migrated_memory_pool().await;
+    let moved = RelayAddress::parse("home.example.org:43824").unwrap();
+    assert!(
+        !mailbox::follow_relay(&pool, &moved, &[9; 32])
+            .await
+            .unwrap()
+    );
+    let first = person_mailbox(1);
+    assert!(mailbox::insert(&pool, &first).await.unwrap());
+    assert!(
+        !mailbox::follow_relay(&pool, &moved, &[8; 32])
+            .await
+            .unwrap(),
+        "another relay never takes the mailbox over"
+    );
+    assert_eq!(mailbox::load(&pool).await.unwrap(), Some(first.clone()));
+    assert!(
+        mailbox::follow_relay(&pool, &moved, &[9; 32])
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        mailbox::load(&pool).await.unwrap(),
+        Some(PersonMailbox {
+            relay: moved,
+            ..first
+        })
+    );
+}
+
+#[tokio::test]
 async fn a_stored_relay_a_card_cannot_carry_is_refused() {
     let pool = migrated_memory_pool().await;
     sqlx::query(

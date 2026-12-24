@@ -107,6 +107,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::organization::chat_read_agent,
             chat::usage_summaries::chat_read_agent_usage,
             chat::organization::chat_read_mobile_channel_roster,
+            chat::organization::access::chat_read_app_agent_settings,
+            chat::organization::access::chat_update_app_agent_settings,
+            chat::organization::access::chat_read_project_agent_settings,
+            chat::organization::access::chat_update_project_agent_settings,
+            chat::organization::access::chat_read_channel_agent_settings,
+            chat::organization::access::chat_update_channel_agent_settings,
+            chat::organization::access::chat_add_channel_agent,
+            chat::organization::access::chat_remove_channel_agent,
+            chat::organization::access::chat_preview_channel_membership_removal,
             chat::live_execution::follow::chat_read_live_execution,
             chat::live_execution::answer::chat_resolve_remote_approval,
             chat::organization::chat_post_message,
@@ -317,6 +326,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::distractions::rule_commands::distractions_rules_add_hosts,
             crate::distractions::rule_commands::distractions_rules_add_desktop_app,
             crate::distractions::rule_commands::distractions_rules_add_mobile_app,
+            crate::distractions::rule_commands::distractions_device_apps_list,
             crate::distractions::rule_commands::distractions_rules_remove,
             crate::distractions::rule_commands::distractions_rules_save_custom_category,
             crate::distractions::rule_commands::distractions_rules_save_usage_limit,
@@ -401,6 +411,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             navigation::navigation_search_update,
             navigation::navigation_search_query,
             navigation::navigation_search_close,
+            navigation::navigation_filter_names,
             notes::notes_load_workspace_shell,
             notes::notes_count_project_pages,
             notes::notes_list_trashed_pages,
@@ -581,6 +592,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_quarantine_device,
             crate::sync::commands::sync_quarantine_lift,
             crate::sync::commands::sync_authority,
+            crate::sync::server::sync_server_delivers,
             crate::sync::server::sync_server_status,
             crate::sync::server_join::sync_decode_server_qr,
             crate::sync::server_join::sync_join_through_server,
@@ -613,7 +625,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::hidden::collaboration_hide_invitations,
             crate::collaboration::commands::collaboration_decline,
             crate::collaboration::scoped::collaboration_scope_access,
-            crate::collaboration::scoped::collaboration_share_summary,
             crate::collaboration::private_chat::collaboration_private_conversations,
             crate::collaboration::private_chat::starts::collaboration_start_direct_conversation,
             crate::collaboration::private_chat::starts::collaboration_start_private_channel,
@@ -625,6 +636,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::agent_grants::collaboration_set_agent_grant,
             crate::collaboration::agent_grants::collaboration_revoke_agent_grant,
             crate::collaboration::shared::collaboration_shared_scopes,
+            crate::collaboration::shared::collaboration_delivered_scopes,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_create_mailbox,
             #[cfg(mobile)]
@@ -755,7 +767,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         if matches!(event, tauri::RunEvent::Resumed) {
             crate::sync::lan::receiver::trigger_coordinator_reconciliation(_app.clone());
             tauri::Manager::state::<crate::sync::SyncRuntime>(_app).sync_now();
-            crate::distractions::android::runtime::wake(_app);
+            crate::distractions::android::runtime::resumed(_app);
         }
         // Moving to the background forces this device's usage totals into the vault, because
         // Android may end the process without an exit event.

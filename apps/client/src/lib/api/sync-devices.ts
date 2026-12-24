@@ -42,7 +42,15 @@ export interface PairingStatus {
   identityLost: boolean;
   /** A device waiting for this coordinator to approve it; absent where this platform cannot host enrollment. */
   pendingEnrollment?: PendingEnrollment | null;
+  /** The latest vault copy a device confirmed it opened; absent where this platform cannot host enrollment. */
+  lastCompletedCopy?: CompletedCopy | null;
   networkAccess?: DesktopNetworkAccess;
+}
+
+/** A vault copy this coordinator sent and the receiving device opened. */
+export interface CompletedCopy {
+  deviceId: string;
+  transferId: string;
 }
 
 /** An enrolling device, shown with the code it also shows so the user can compare them. */
@@ -155,6 +163,14 @@ function isDeviceKind(value: unknown): value is EnrolledDevice["kind"] {
   return DEVICE_KINDS.includes(value as EnrolledDevice["kind"]);
 }
 
+function parseCompletedCopy(value: unknown): CompletedCopy | null {
+  if (value === null) return null;
+  if (!isRecord(value) || typeof value.deviceId !== "string" || typeof value.transferId !== "string") {
+    throw new Error("Invalid completed copy response");
+  }
+  return { deviceId: value.deviceId, transferId: value.transferId };
+}
+
 function parsePendingEnrollment(value: unknown): PendingEnrollment | null {
   if (value === null) return null;
   if (
@@ -223,6 +239,9 @@ function parseStatus(value: unknown): PairingStatus {
     pendingEnrollment: value.pendingEnrollment === undefined
       ? undefined
       : parsePendingEnrollment(value.pendingEnrollment),
+    lastCompletedCopy: value.lastCompletedCopy === undefined
+      ? undefined
+      : parseCompletedCopy(value.lastCompletedCopy),
     networkAccess: value.networkAccess === undefined
       ? undefined
       : parseDesktopNetworkAccess(value.networkAccess),

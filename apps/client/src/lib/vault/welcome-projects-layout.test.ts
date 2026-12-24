@@ -9,8 +9,8 @@ import {
   type SettingsLayout,
 } from "./welcome-projects-layout";
 import { welcomeSwipeFit } from "./welcome-cursor";
-import { PROJECTS_DESKTOP_SETTINGS_PLAYS, PROJECTS_SETTINGS_SCROLLS, PROJECTS_TIMELINE, projectsTimeline } from "./welcome-projects-scene";
-import { welcomeTimelineReal, welcomeTimelineSlot } from "./welcome-timeline";
+import { PROJECTS_TIMELINE, projectsTimeline } from "./welcome-projects-scene";
+import { welcomeTimelineSlot } from "./welcome-timeline";
 
 function box(top: number, left: number, width: number, height: number): Box {
   return { top, left, width, height };
@@ -34,15 +34,14 @@ function settingsLayout(overrides: Partial<SettingsLayout> = {}): SettingsLayout
   return {
     viewport: box(0, 0, 300, 200),
     contentHeight: 1300,
-    defaultsTop: 240,
     controls: {
-      name: box(250, 0, 200, 30),
       duration: box(500, 0, 200, 30),
       pomodoro: box(540, 0, 200, 30),
       focus: box(800, 0, 200, 30),
       "short-break": box(840, 0, 200, 30),
       "long-break": box(1100, 0, 200, 30),
     },
+    save: null,
     durationMenuHeight: 100,
     pomodoroMenuHeight: 100,
     durationMenuWidth: 100,
@@ -108,8 +107,7 @@ describe("projectsSettingsOffsets", () => {
     const layout = settingsLayout();
     const least = projectsSettingsOffsets(layout);
     const swiped = projectsSettingsOffsets(layout, true);
-    expect(swiped.name).toBe(least.name);
-    expect(swiped.duration).toBeGreaterThan(least.duration);
+    expect(swiped.pomodoro).toBeGreaterThan(least.pomodoro);
     for (const target of ["duration", "pomodoro", "focus", "short-break", "long-break"] as const) {
       const control = layout.controls[target];
       expect(swiped[target]).toBeGreaterThanOrEqual(least[target]);
@@ -118,15 +116,24 @@ describe("projectsSettingsOffsets", () => {
     }
   });
 
-  it("rests on the Defaults heading, then scrolls the least that brings each control into view", () => {
+  it("scrolls the least that brings each control into view", () => {
     expect(projectsSettingsOffsets(settingsLayout())).toEqual({
-      name: 236,
       duration: 338,
       pomodoro: 378,
       focus: 638,
       "short-break": 678,
       "long-break": 938,
     });
+  });
+
+  it("brings a Save that scrolls along into view with the last control", () => {
+    const layout = settingsLayout({ save: box(1150, 200, 80, 30) });
+    for (const touch of [false, true]) {
+      const offsets = projectsSettingsOffsets(layout, touch);
+      expect(offsets["short-break"]).toBe(projectsSettingsOffsets(settingsLayout(), touch)["short-break"]);
+      expect(1180 - offsets["long-break"]).toBeLessThanOrEqual(layout.viewport.height);
+      expect(layout.controls["long-break"].top).toBeGreaterThanOrEqual(offsets["long-break"]);
+    }
   });
 
   it("never scrolls past the end of the settings", () => {
@@ -142,20 +149,20 @@ describe("projectsSettingsOffsets", () => {
     }
   });
 
-  it("stays at the top when the event name already shows there, scrolling only once a control needs it", () => {
-    const controls = { ...settingsLayout().controls, name: box(50, 0, 200, 30) };
-    const offsets = projectsSettingsOffsets(settingsLayout({ defaultsTop: 40, controls }));
-    expect(offsets.name).toBe(0);
-    expect(offsets.duration).toBe(338);
+  it("stays at the top for controls that already show there, scrolling only once one needs it", () => {
+    const controls = { ...settingsLayout().controls, duration: box(50, 0, 200, 30), pomodoro: box(90, 0, 200, 30) };
+    const offsets = projectsSettingsOffsets(settingsLayout({ controls }));
+    expect(offsets.duration).toBe(0);
+    expect(offsets.pomodoro).toBe(0);
+    expect(offsets.focus).toBe(638);
   });
 });
 
 describe("projectsSettingsPlays", () => {
-  const offsets = { name: 236, duration: 338, pomodoro: 338, focus: 638, "short-break": 600, "long-break": 600 };
+  const offsets = { duration: 338, pomodoro: 338, focus: 638, "short-break": 600, "long-break": 600 };
 
-  it("skips every scroll with nowhere to go and keeps the beats for the rest on desktop, with a slower first wheel", () => {
+  it("skips every scroll with nowhere to go and keeps the beats for the rest on desktop", () => {
     expect(projectsSettingsPlays(offsets, 200, 0.75)).toEqual({
-      name: PROJECTS_DESKTOP_SETTINGS_PLAYS.name,
       duration: { kind: "beats" },
       pomodoro: { kind: "skip" },
       focus: { kind: "beats" },
@@ -164,34 +171,20 @@ describe("projectsSettingsPlays", () => {
     });
   });
 
-  it("turns the desktop wheel for a second and a half on its first scroll, keeping the beats' pace after it", () => {
-    const timeline = projectsTimeline(projectsSettingsPlays(offsets, 200, 0.75));
-    const first = PROJECTS_SETTINGS_SCROLLS[0];
-    const second = PROJECTS_SETTINGS_SCROLLS[1];
-    if (!first || !second) throw new Error("The scene has its settings scrolls");
-    const played = welcomeTimelineReal(timeline, first.wheel.end) - welcomeTimelineReal(timeline, first.wheel.start);
-    expect(played).toBeGreaterThanOrEqual(1490);
-    expect(played).toBeLessThanOrEqual(1510);
-    expect(welcomeTimelineReal(timeline, second.wheel.end) - welcomeTimelineReal(timeline, second.wheel.start)).toBe(second.wheel.end - second.wheel.start);
-  });
-
   it("swipes a phone's settings with the drags each distance needs, either way, and skips the same scrolls", () => {
     const plays = projectsSettingsPlays(offsets, 200, 0.75, true);
-    expect(plays.name).toEqual({ kind: "swipe", fit: welcomeSwipeFit(236, { extent: 200, anchor: 0.75, forward: true }) });
+    expect(plays.duration).toEqual({ kind: "swipe", fit: welcomeSwipeFit(338, { extent: 200, anchor: 0.75, forward: true }) });
     expect(plays["short-break"]).toEqual({ kind: "swipe", fit: welcomeSwipeFit(38, { extent: 200, anchor: 0.75, forward: false }) });
     expect(plays.pomodoro).toEqual({ kind: "skip" });
     expect(plays["long-break"]).toEqual({ kind: "skip" });
   });
 
-  it("removes the time of each skipped scroll from the scene, and adds the first wheel's stretch", () => {
+  it("removes the time of each skipped scroll from the scene", () => {
     const timeline = projectsTimeline(projectsSettingsPlays(offsets, 200, 0.75));
     const skipped = (["pomodoro", "long-break"] as const).map((key) => {
       const slot = welcomeTimelineSlot(timeline, key);
       return (slot?.base.end ?? 0) - (slot?.base.start ?? 0);
     });
-    const name = welcomeTimelineSlot(timeline, "name");
-    const stretch = (name?.real.end ?? 0) - (name?.real.start ?? 0) - ((name?.base.end ?? 0) - (name?.base.start ?? 0));
-    expect(stretch).toBeGreaterThan(0);
-    expect(timeline.end).toBe(PROJECTS_TIMELINE.end + stretch - skipped.reduce((sum, length) => sum + length, 0));
+    expect(timeline.end).toBe(PROJECTS_TIMELINE.end - skipped.reduce((sum, length) => sum + length, 0));
   });
 });

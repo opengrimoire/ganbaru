@@ -253,6 +253,27 @@ describe("Collection settings navigation", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("stays open while a dialog opened from it is over it, and dismisses again once that dialog closes", async () => {
+    const { panel, onClose } = await openSettings();
+    const settings = component as { setCovered: (value: boolean) => void };
+    const backdrop = document.createElement("button");
+    document.body.append(backdrop);
+    settings.setCovered(true);
+    await tick();
+    backdrop.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    backdrop.focus();
+    await key("Escape");
+    expect(panel.isConnected).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+
+    settings.setCovered(false);
+    await tick();
+    backdrop.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    await tick();
+    expect(panel.isConnected).toBe(false);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("commits a focused draft before outside background dismissal without restoring anchor focus", async () => {
     const { panel, anchor, onClose, onCommit } = await openSettings();
     const anchorFocus = vi.spyOn(anchor, "focus");

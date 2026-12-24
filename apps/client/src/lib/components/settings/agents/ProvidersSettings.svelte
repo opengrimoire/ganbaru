@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Brain from "@lucide/svelte/icons/brain";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
@@ -9,8 +10,8 @@
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import * as chatApi from "$lib/api/chat";
-  import { newestModelOfLine } from "$lib/chat/agents/agent-names";
-  import { familyAgentRoster, isRemovableAgent, listedCatalogModels, sortCatalogModels } from "$lib/chat/agents/agent-roster";
+  import { agentLabel } from "$lib/chat/agents/agent-model";
+  import { agentCatalogModel, familyAgentRoster, isRemovableAgent, listedCatalogModels, sortCatalogModels } from "$lib/chat/agents/agent-roster";
   import type {
     ChatAiAgentRead,
     ProviderFamilyMetadataRead,
@@ -20,12 +21,16 @@
     ProviderUpdateRead,
   } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
-  import { providerCliName, providerCliSummary, providerFamilyCliName, providerFamilyDisplayName } from "$lib/chat/provider-setup";
+  import { GENERIC_ACP_FAMILY_ID, providerCliName, providerCliSummary, providerFamilyCliName, providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import { providerVersionNotice, type ProviderVersionNotice } from "$lib/chat/provider-version";
-  import { formatModelDisplayName, modelCompany } from "$lib/chat/composer/model-company";
+  import { modelCompany, modelCompanyForIdentity, type ModelCompanyIdentity } from "$lib/chat/composer/model-company";
   import { familiesInPickerOrder, providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
+  import { shortModelName } from "$lib/chat/models/model-lines";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
+  import type { Component, ComponentProps } from "svelte";
+  import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
   import CustomAgentDialog from "./CustomAgentDialog.svelte";
+  import type GlobalInstructionsDialogComponent from "./GlobalInstructionsDialog.svelte";
   import ProviderHeading, { type ProviderDisplayState } from "./ProviderHeading.svelte";
   import ProviderInstallSteps from "./ProviderInstallSteps.svelte";
   import UnconfiguredProviderFamily from "./UnconfiguredProviderFamily.svelte";
@@ -65,6 +70,13 @@
   let refreshResult = $state<ProviderRefreshResult | null>(null);
   let refreshedOnOpen = $state(false);
   let customAgentOpen = $state(false);
+  /** The instance whose user files the Global instructions dialog shows. */
+  let globalInstructionsId = $state<string | null>(null);
+  /** The Global instructions dialog loads on first use, because few people open it. */
+  let GlobalInstructionsDialog = $state<Component<ComponentProps<typeof GlobalInstructionsDialogComponent>> | null>(null);
+  let registryOpen = $state(false);
+  /** The registry dialog loads on first use, because few people browse the registry. */
+  let AcpRegistryDialog = $state<Component<ComponentProps<typeof AcpRegistryDialogComponent>> | null>(null);
   let operationError = $state<string | null>(null);
   let updateFailure = $state<{ instanceId: string; output: string | null } | null>(null);
   let removeId = $state<string | null>(null);
@@ -89,35 +101,40 @@
       ?? familyProviders[0]
       ?? null,
   );
+  const globalInstructionsProvider = $derived(
+    providers.find((entry) => entry.configuration.instanceId === globalInstructionsId) ?? null,
+  );
   const removeProvider = $derived(
     providers.find((entry) => entry.configuration.instanceId === removeId) ?? null,
   );
   const models = $derived.by(() => {
     const query = search.trim().toLocaleLowerCase(localization.locale);
-    const collator = new Intl.Collator(localization.locale);
     const familyId = selectedProvider?.configuration.familyId ?? "";
     const listed = listedCatalogModels(familyId, selectedProvider?.modelCatalog?.models ?? [])
       .filter((model) => !query
-        || formatModelDisplayName(model.displayName).toLocaleLowerCase(localization.locale).includes(query)
+        || shortModelName(familyId, model).toLocaleLowerCase(localization.locale).includes(query)
         || model.id.toLocaleLowerCase(localization.locale).includes(query));
-    return sortCatalogModels(familyId, listed, collator.compare);
+    return sortCatalogModels(familyId, listed);
   });
   /** Custom agents are created where providers run, so only a device with local execution offers the dialog. */
   const canCreateAgents = platformHasCapability(BUILD_PLATFORM_PROFILE, "chat.local-execution");
   const roster = $derived(familyAgentRoster(
     selectedProvider?.configuration.familyId ?? "",
     chat.agentIdentities,
+    selectedProvider?.modelCatalog?.models ?? [],
     new Intl.Collator(localization.locale).compare,
   ));
   const hasArchivedAgents = $derived(roster.namedAgents.some((agent) => agent.hiddenAt !== null));
-  /** The line and named agents whose name holds the search, listed above the catalog models. */
-  const listedAgents = $derived.by(() => {
-    const query = search.trim().toLocaleLowerCase(localization.locale);
-    return [...roster.lineAgents, ...roster.namedAgents].filter((agent) => (
-      (showArchived || agent.hiddenAt === null)
-      && (!query || agent.participant.displayName.toLocaleLowerCase(localization.locale).includes(query))
-    ));
-  });
+  /** The model agents in use whose model the catalog lost, which stay listed so a person can turn them off. */
+  const withdrawnAgents = $derived([...roster.modelAgents.values()].filter((agent) => (
+    chat.agentsWithoutModel.has(agent.participant.id)
+    && (agent.participant.archivedAt === null || agent.channelCount > 0)
+  )));
+  /** The agents without a catalog row whose name holds the search: line and named agents above the catalog models, withdrawn ones below. */
+  const listedAgents = $derived([...roster.lineAgents, ...roster.namedAgents].filter((agent) => (
+    (showArchived || agent.hiddenAt === null) && agentMatchesSearch(agent)
+  )));
+  const listedWithdrawnAgents = $derived(withdrawnAgents.filter(agentMatchesSearch));
 
   $effect(() => {
     if (!hasArchivedAgents) showArchived = false;
@@ -179,6 +196,11 @@
 
   function openProviderSetup(familyId: string): void {
     onOpenProviderSetup({ mode: "create", familyId });
+  }
+
+  /** The name of a family a person can set up here, or null when this build does not offer it. */
+  function availableFamilyName(familyId: string): string | null {
+    return families.find((family) => family.familyId === familyId && family.implementationStatus === "available")?.displayName ?? null;
   }
 
   function setBusy(instanceId: string, busy: boolean): void {
@@ -284,14 +306,17 @@
     });
   }
 
-  /** The catalog model whose company icon an agent above the catalog shows. */
-  function agentAvatarModel(agent: ChatAiAgentRead): ProviderModel | null {
-    if (!selectedProvider) return null;
-    const models = selectedProvider.modelCatalog?.models ?? [];
-    if (agent.agentKind === "line") {
-      return newestModelOfLine(selectedProvider.configuration.familyId, agent.participant.displayName.trim().toLowerCase(), models);
-    }
-    return models.find((model) => model.id === agent.latestPolicy?.modelId) ?? null;
+  function agentMatchesSearch(agent: ChatAiAgentRead): boolean {
+    const query = search.trim().toLocaleLowerCase(localization.locale);
+    return !query || agent.participant.displayName.toLocaleLowerCase(localization.locale).includes(query);
+  }
+
+  /** The company whose icon an agent without a catalog row shows. */
+  function agentCompany(agent: ChatAiAgentRead): ModelCompanyIdentity {
+    const model = agentCatalogModel(agent, selectedProvider?.modelCatalog?.models ?? []);
+    return model
+      ? modelCompany(agent.providerFamilyId, model)
+      : modelCompanyForIdentity(agent.providerFamilyId, agent.latestPolicy?.modelId ?? null);
   }
 
   function providerStateLabel(provider: ProviderInstanceRead): string {
@@ -366,6 +391,26 @@
     );
   }
 
+  async function openRegistry(): Promise<void> {
+    operationError = null;
+    try {
+      AcpRegistryDialog ??= (await import("./AcpRegistryDialog.svelte")).default;
+      registryOpen = true;
+    } catch (error: unknown) {
+      operationError = errorMessage(error);
+    }
+  }
+
+  async function openGlobalInstructions(instanceId: string): Promise<void> {
+    operationError = null;
+    try {
+      GlobalInstructionsDialog ??= (await import("./GlobalInstructionsDialog.svelte")).default;
+      globalInstructionsId = instanceId;
+    } catch (error: unknown) {
+      operationError = errorMessage(error);
+    }
+  }
+
   function errorMessage(error: unknown): string {
     return chatErrorMessage(error, t("settings.agents.providers.operationFailed"));
   }
@@ -391,7 +436,7 @@
 
 </script>
 
-<section class="provider-settings" data-agents-settings-subsection="providers">
+<section class="provider-settings">
   {#if chat.loading}
     <Loading layout="rows" rows={3} />
   {:else if families.length === 0}
@@ -483,6 +528,17 @@
                       >
                         <Pencil size={14} />
                       </button>
+                      {#if canCreateAgents && selectedProvider.configuration.familyId !== GENERIC_ACP_FAMILY_ID}
+                        <button
+                          type="button"
+                          class="icon-action"
+                          aria-label={t("settings.agents.files.globalInstructions")}
+                          data-app-tooltip={t("settings.agents.files.globalInstructions")}
+                          onclick={() => void openGlobalInstructions(headerInstanceId)}
+                        >
+                          <Brain size={14} />
+                        </button>
+                      {/if}
                       <button
                         type="button"
                         class="icon-action"
@@ -555,8 +611,10 @@
                         role="status"
                         message={update.runsInApp
                           ? t("settings.agents.providers.updateAvailable", update.latestVersion)
-                          : t("settings.agents.providers.updateAvailableManaged", update.latestVersion)}
-                        copy={update.runsInApp ? update.updateCommand : false}
+                          : t(update.updateCommand === null
+                            ? "settings.agents.providers.updateAvailableRegistry"
+                            : "settings.agents.providers.updateAvailableManaged", update.latestVersion)}
+                        copy={update.runsInApp ? update.updateCommand ?? false : false}
                       />
                     </div>
                   {/if}
@@ -575,6 +633,12 @@
                       guide={selectedFamily.installGuide}
                       situation={{ kind: "missing-at", path: selectedProvider.configuration.executable }}
                       onRefresh={() => refreshProvider(selectedProvider)}
+                    />
+                  {:else if selectedProvider.lastProbe?.state === "authentication_required" && selectedProvider.lastProbe.authSource === "api_key"}
+                    <Notice
+                      tone="warning"
+                      role="status"
+                      message={t("settings.agents.providers.apiKeyRejected", selectedFamily.displayName)}
                     />
                   {:else if selectedFamily.installGuide && selectedProvider.lastProbe?.state === "authentication_required"}
                     <ProviderInstallSteps
@@ -615,41 +679,18 @@
                       <p class="catalog-warning">{t("settings.agents.models.catalogStale")}</p>
                     {/if}
 
-                    {#if models.length === 0 && listedAgents.length === 0}
+                    {#if models.length === 0 && listedAgents.length === 0 && listedWithdrawnAgents.length === 0}
                       <p class="models-empty">
                         {search.trim() ? t("settings.agents.models.noSearchResults") : t("settings.agents.models.empty")}
                       </p>
                     {:else}
                       <div class="model-list">
                         {#each listedAgents as agent (agent.participant.id)}
-                          {@const agentCompany = modelCompany(selectedProvider.configuration.familyId, agentAvatarModel(agent))}
-                          <div class="model-row" class:archived={agent.hiddenAt !== null}>
-                            <ChatModelAvatar familyId={agentCompany.iconFamilyId} label={agentCompany.name} size={25} />
-                            <div class="model-identity">
-                              <span class="model-name">@{agent.participant.displayName}</span>
-                              {#if agent.agentKind === "line"}
-                                <span
-                                  class="latest-mark"
-                                  role="img"
-                                  aria-label={t("settings.agents.roster.latest")}
-                                  data-app-tooltip={t("settings.agents.roster.latest")}
-                                ><CircleQuestionMark size={14} strokeWidth={1.8} aria-hidden="true" /></span>
-                              {/if}
-                            </div>
-                            <div class="model-actions">
-                              <Switch
-                                checked={agent.participant.archivedAt === null}
-                                ariaLabel={`@${agent.participant.displayName}`}
-                                disabled={selectedBusy}
-                                onChange={(enabled) => void setAgentEnabled(agent, enabled)}
-                              />
-                              {@render agentRemoveAction(agent, selectedBusy)}
-                            </div>
-                          </div>
+                          {@render agentRow(agent, selectedBusy)}
                         {/each}
                         {#each models as model (model.id)}
                           {@const modelAgent = roster.modelAgents.get(model.id)}
-                          {@const modelName = modelAgent?.participant.displayName ?? formatModelDisplayName(model.displayName)}
+                          {@const modelName = modelAgent?.participant.displayName ?? shortModelName(selectedProvider.configuration.familyId, model)}
                           {@const company = modelCompany(selectedProvider.configuration.familyId, model)}
                           <div class="model-row">
                             <ChatModelAvatar familyId={company.iconFamilyId} label={company.name} size={25} />
@@ -669,6 +710,9 @@
                             </div>
                           </div>
                         {/each}
+                        {#each listedWithdrawnAgents as agent (agent.participant.id)}
+                          {@render agentRow(agent, selectedBusy)}
+                        {/each}
                       </div>
                     {/if}
                   </section>
@@ -678,6 +722,7 @@
                   family={selectedFamily}
                   installedExecutables={chat.settings?.installedExecutables[selectedFamily.familyId]}
                   onSetUp={() => openProviderSetup(selectedFamily.familyId)}
+                  onBrowse={canCreateAgents && selectedFamily.familyId === GENERIC_ACP_FAMILY_ID ? () => void openRegistry() : undefined}
                 />
               {:else}
                 <section class="empty-configuration">
@@ -694,6 +739,11 @@
             <button type="button" class="add-configuration-text" onclick={() => openProviderSetup(familyId)}>
               {t("settings.agents.providers.addAnother")}
             </button>
+            {#if canCreateAgents && familyId === GENERIC_ACP_FAMILY_ID}
+              <button type="button" class="add-configuration-text" onclick={() => void openRegistry()}>
+                {t("settings.agents.providers.registry.browse")}
+              </button>
+            {/if}
           {/if}
           {#if hasArchivedAgents}
             {@const archivedLabel = showArchived
@@ -723,6 +773,34 @@
     </div>
   {/if}
 </section>
+
+{#snippet agentRow(agent: ChatAiAgentRead, busy: boolean)}
+  {@const company = agentCompany(agent)}
+  {@const name = agentLabel(t, agent.participant, chat.agentsWithoutModel)}
+  <div class="model-row" class:archived={agent.hiddenAt !== null}>
+    <ChatModelAvatar familyId={company.iconFamilyId} label={company.name} size={25} />
+    <div class="model-identity">
+      <span class="model-name">@{name}</span>
+      {#if agent.agentKind === "line"}
+        <span
+          class="latest-mark"
+          role="img"
+          aria-label={t("settings.agents.roster.latest")}
+          data-app-tooltip={t("settings.agents.roster.latest")}
+        ><CircleQuestionMark size={14} strokeWidth={1.8} aria-hidden="true" /></span>
+      {/if}
+    </div>
+    <div class="model-actions">
+      <Switch
+        checked={agent.participant.archivedAt === null}
+        ariaLabel={`@${name}`}
+        disabled={busy}
+        onChange={(enabled) => void setAgentEnabled(agent, enabled)}
+      />
+      {@render agentRemoveAction(agent, busy)}
+    </div>
+  </div>
+{/snippet}
 
 {#snippet agentRemoveAction(agent: ChatAiAgentRead | undefined, busy: boolean)}
   {#if agent && isRemovableAgent(agent) && agent.hiddenAt !== null}
@@ -772,8 +850,24 @@
   />
 {/if}
 
+{#if registryOpen && AcpRegistryDialog}
+  <AcpRegistryDialog
+    familyName={availableFamilyName}
+    onPick={(agent) => {
+      registryOpen = false;
+      onOpenProviderSetup({ mode: "create", familyId: GENERIC_ACP_FAMILY_ID, registryAgent: agent });
+    }}
+    onOpenFamily={(familyId) => { registryOpen = false; selectFamily(familyId); }}
+    onClose={() => { registryOpen = false; }}
+  />
+{/if}
+
 {#if customAgentOpen && selectedProvider}
   <CustomAgentDialog provider={selectedProvider} onClose={() => { customAgentOpen = false; }} />
+{/if}
+
+{#if globalInstructionsProvider && GlobalInstructionsDialog}
+  <GlobalInstructionsDialog provider={globalInstructionsProvider} onClose={() => { globalInstructionsId = null; }} />
 {/if}
 
 <style>

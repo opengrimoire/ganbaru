@@ -5,6 +5,7 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Search from "@lucide/svelte/icons/search";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
   import { soundChoicesEqual, type MusicSoundChoice } from "$lib/music/sound-choice";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
@@ -14,8 +15,8 @@
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { pickSelectPopoverGeometry, type SelectPopoverGeometry } from "$lib/utils/select-popover-position";
-  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
+  import type { SelectPopoverGeometry } from "$lib/utils/select-popover-position";
+  import { placeSelectPopover } from "$lib/utils/select-popover-placement";
   import AudioLinesXIcon from "./AudioLinesXIcon.svelte";
   import MusicSoundscapeIcon from "./MusicSoundscapeIcon.svelte";
 
@@ -37,6 +38,7 @@
   } = $props();
 
   const localization = getLocalization();
+  const viewport = getViewport();
   const { t } = localization;
   const soundscape = getSoundscapeStore();
   const id = $props.id();
@@ -96,9 +98,9 @@
   /** Match the playlist chooser's width and keep the menu within the viewport. */
   function position(): void {
     if (!trigger) return;
-    geometry = pickSelectPopoverGeometry({
-      triggerRect: trigger.getBoundingClientRect(),
-      boundaryRect: safeViewportRect(),
+    geometry = placeSelectPopover({
+      trigger,
+      popover: popover ?? undefined,
       contentHeight: Math.min(popover?.scrollHeight ?? POPOVER_MAX_HEIGHT_PX, POPOVER_MAX_HEIGHT_PX),
       contentWidth: POPOVER_WIDTH_PX,
       horizontalAlign: "end",
@@ -142,6 +144,13 @@
       : (index <= 0 ? options.length : index) - 1;
     options[next]?.focus({ preventScroll: true });
   }
+
+  $effect(() => {
+    if (!open) return;
+    // The trigger can move on every frame of the soft keyboard's slide.
+    viewport.visibleBottom;
+    void tick().then(() => { if (open) position(); });
+  });
 
   $effect(() => {
     if (!open) return;

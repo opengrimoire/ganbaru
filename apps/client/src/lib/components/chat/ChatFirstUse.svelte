@@ -4,7 +4,8 @@
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import Settings from "@lucide/svelte/icons/settings";
   import Unplug from "@lucide/svelte/icons/unplug";
-  import type { ProviderInstanceId, ProviderProbeResult } from "$lib/chat/contracts";
+  import { KNOWN_PROVIDER_FAMILIES, type ProviderInstanceId, type ProviderProbeResult } from "$lib/chat/contracts";
+  import { integrationCompany } from "$lib/chat/composer/model-company";
   import { resolveChatFirstUseState, type ChatFirstUseState } from "$lib/chat/shell-model";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { chatErrorMessage, providerProbeMessage } from "$lib/chat/error-presentation";
@@ -17,6 +18,8 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import ProjectCreatePrompt from "$lib/components/projects/ProjectCreatePrompt.svelte";
 
+  /** The companies a person can set up by name. Any other ACP agent has no company to show. */
+  const companyNames = KNOWN_PROVIDER_FAMILIES.filter((family) => family !== "acp").map((family) => integrationCompany(family).name);
   const { t } = getLocalization();
   const chat = useChat();
   const navigation = getNavigation();
@@ -83,7 +86,7 @@
     {#if visibleOperationError}<Notice class="mb-3 text-sm" message={visibleOperationError} />{/if}
     {#if firstUse.kind !== "no_thread" && firstUse.kind !== "provider_unavailable"}<div class="mb-4 flex size-12 items-center justify-center rounded-2xl border border-border bg-card"><MessageSquare size={22} /></div>{/if}
     {#if firstUse.kind === "no_provider"}
-      <h2 class="text-lg font-semibold">{t("chat.firstUse.noProviderTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noProviderDescription")}</p><div class="mt-5 flex flex-wrap justify-center gap-2"><button type="button" class="chat-primary-button" onclick={() => settings.open("agents", { agentsSubsection: "providers" })}><Settings size={15} />{t("chat.firstUse.setUpProvider")}</button></div><div class="mt-5 flex flex-wrap justify-center gap-2 text-xs text-muted-foreground"><span>Codex</span><span>Claude</span><span>Cursor</span><span>OpenCode</span></div>
+      <h2 class="text-lg font-semibold">{t("chat.firstUse.noProviderTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noProviderDescription")}</p><div class="mt-5 flex flex-wrap justify-center gap-2"><button type="button" class="chat-primary-button" onclick={() => settings.open("agents")}><Settings size={15} />{t("chat.firstUse.setUpProvider")}</button></div><div class="mt-5 flex flex-wrap justify-center gap-2 text-xs text-muted-foreground">{#each companyNames as name (name)}<span>{name}</span>{/each}</div>
     {:else if firstUse.kind === "no_project" && projects.loaded && projects.projects.length === 0}
       <ProjectCreatePrompt mobileLayout={BUILD_PLATFORM_PROFILE.shell === "mobile"} />
     {:else if firstUse.kind === "no_project"}
@@ -96,7 +99,7 @@
       <h2 class="text-lg font-semibold">{t("chat.firstUse.missingBindingTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.missingBindingDescription", firstUse.workingFolder.workingFolder.displayName)}</p>{#if firstUse.workingFolder.workingFolder.repositoryIdentity}<code class="mt-3 max-w-full truncate text-xs text-muted-foreground">{firstUse.workingFolder.workingFolder.repositoryIdentity}</code>{/if}<button type="button" class="chat-primary-button mt-5" onclick={() => run(() => firstUse.workingFolder.workingFolder.kind === "managed" ? chat.recreateManagedWorkingFolder(firstUse.workingFolder.workingFolder.id) : chat.rebindWorkingFolder(firstUse.workingFolder.workingFolder.id, t("chat.firstUse.chooseWorkingFolder")))}><FolderSearch size={15} />{firstUse.workingFolder.workingFolder.kind === "managed" ? t("chat.firstUse.recreateFolder") : t("chat.firstUse.locateFolder")}</button>
     {:else if firstUse.kind === "provider_unavailable"}
       {@const unavailableProvider = firstUse.provider}
-      <div class="w-full text-sm"><Notice layout="fill" role="status" tone="warning" icon={Unplug} title={t("chat.firstUse.unavailableTitle")} message={providerProbeMessage(unavailableProvider?.lastProbe?.state)} retryLabel={t("chat.firstUse.retryProvider")} onRetry={unavailableProvider ? () => retryProvider(unavailableProvider.configuration.instanceId) : undefined} copy={unavailableProvider?.lastProbe?.detail ?? false}>{#snippet actions()}<button type="button" class="notice-action-text" onclick={() => settings.open("agents", { agentsSubsection: "providers" })}>{t("chat.firstUse.openSettings")}</button>{/snippet}</Notice></div>
+      <div class="w-full text-sm"><Notice layout="fill" role="status" tone="warning" icon={Unplug} title={t("chat.firstUse.unavailableTitle")} message={providerProbeMessage(unavailableProvider?.lastProbe?.state)} retryLabel={t("chat.firstUse.retryProvider")} onRetry={unavailableProvider ? () => retryProvider(unavailableProvider.configuration.instanceId) : undefined} copy={unavailableProvider?.lastProbe?.detail ?? false}>{#snippet actions()}<button type="button" class="notice-action-text" onclick={() => settings.open("agents")}>{t("chat.firstUse.openSettings")}</button>{/snippet}</Notice></div>
     {:else if firstUse.kind === "archived_thread"}
       <h2 class="text-lg font-semibold">{t("chat.firstUse.archivedTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.archivedDescription")}</p><button type="button" class="chat-primary-button mt-5" onclick={() => run(() => chat.restoreThread(firstUse.thread))}>{t("chat.restore")}</button>
     {:else if firstUse.kind === "conversation"}

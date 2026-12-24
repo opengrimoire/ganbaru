@@ -100,6 +100,15 @@ describe("ConnectSteps inline with ConnectSourceTabs", () => {
     expect(target.querySelector("[data-connect-submit]")).toBe(button);
   });
 
+  it("shows how to install a server on a first launch, where an empty one can take this computer's vault", () => {
+    tab("server").click();
+    flushSync();
+    expect(target.textContent).toContain("How do you want to install it?");
+    expect(target.textContent).toContain("Exec=anchor");
+    expect(target.querySelectorAll("ol > li")).toHaveLength(9);
+    expect(document.activeElement).not.toBe(target.querySelector("#server-connect-code"));
+  });
+
   it("removes the steps and their submit button when the caller's panel returns", async () => {
     tab("server").click();
     flushSync();

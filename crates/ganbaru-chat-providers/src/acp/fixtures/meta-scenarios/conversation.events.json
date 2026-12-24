@@ -1,0 +1,140 @@
+{
+  "calls": [
+    {
+      "call": "start_session",
+      "result": "ok"
+    },
+    {
+      "call": "send_turn",
+      "result": "ok"
+    }
+  ],
+  "events": [
+    {
+      "type": "session_started",
+      "state": "ready"
+    },
+    {
+      "type": "session_configured"
+    },
+    {
+      "type": "turn_started",
+      "turn": "turn-1",
+      "state": "active"
+    },
+    {
+      "type": "session_configured",
+      "turn": "turn-1"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "active"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "completed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "command_output",
+      "delta": "noted"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "failed"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "failed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "file_change_output",
+      "delta": "tool unavailable: unknown tool `write_file`. Session tool ids: mcp__ganbaru_chat.post_note"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "command_execution",
+      "status": "failed"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "command_execution",
+      "status": "failed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "command_output",
+      "delta": "tool unavailable: unknown tool `bash`. Session tool ids: mcp__ganbaru_chat.post_note"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "Done."
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "turn_completed",
+      "turn": "turn-1",
+      "state": "completed",
+      "stopReason": "end_turn"
+    }
+  ]
+}

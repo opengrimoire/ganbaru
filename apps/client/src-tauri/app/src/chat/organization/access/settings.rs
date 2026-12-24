@@ -4,13 +4,21 @@
 //! and the push approvals that current settings no longer cover, and drains the revocation jobs
 //! after it commits, so running work stops at once.
 
+#[cfg(desktop)]
 use super::super::provider_agents::{DeviceProviders, read_device_providers};
 use super::super::*;
+#[cfg(desktop)]
 use crate::chat::revocation::drain_access_revocation_jobs;
-use ganbaru_chat::coordination::access::{APP_AGENT_SETTINGS_ID, resolve_agent_access};
+#[cfg(mobile)]
+use crate::chat::sync::RevocationWake;
+use ganbaru_chat::coordination::access::APP_AGENT_SETTINGS_ID;
+#[cfg(desktop)]
+use ganbaru_chat::coordination::access::resolve_agent_access;
+#[cfg(desktop)]
+use ganbaru_chat::coordination::agent_settings::read_channel_agent_members;
 use ganbaru_chat::coordination::agent_settings::{
-    agent_is_present, read_app_agent_settings, read_channel_agent_members,
-    read_channel_agent_settings, read_channel_push_approvals, read_project_agent_settings,
+    agent_is_present, read_app_agent_settings, read_channel_agent_settings,
+    read_channel_push_approvals, read_project_agent_settings,
 };
 use ganbaru_chat::derived_keys::{channel_membership_key, membership_key};
 use ganbaru_chat::sync_effects::{
@@ -21,6 +29,15 @@ use ganbaru_projects::agents::project_has_agent;
 use ganbaru_sync::domains::chat::MAX_INSTRUCTIONS_CHARS;
 use ganbaru_sync_contracts::chat_agents::published_agent_key;
 use sqlx::{SqliteConnection, SqlitePool};
+
+/// The providers of a phone, which runs none.
+#[cfg(mobile)]
+pub(in crate::chat::organization) struct DeviceProviders;
+
+#[cfg(mobile)]
+fn read_device_providers(_app: &tauri::AppHandle) -> DeviceProviders {
+    DeviceProviders
+}
 
 #[tauri::command]
 pub async fn chat_read_app_agent_settings(
@@ -314,8 +331,35 @@ pub(in crate::chat::organization) async fn read_channel_settings(
     providers: &DeviceProviders,
 ) -> ChatResult<ChatChannelAgentSettingsRead> {
     let record = read_channel_agent_settings(connection, conversation_id).await?;
-    let level = record.effective.access;
-    let agents = read_channel_agent_members(connection, conversation_id)
+    let agents = agents_on_this_device(
+        connection,
+        conversation_id,
+        record.effective.access,
+        providers,
+    )
+    .await?;
+    let push_approvals = read_channel_push_approvals(connection, conversation_id).await?;
+    Ok(ChatChannelAgentSettingsRead {
+        channel_id: record.channel_id,
+        conversation_id: record.conversation_id,
+        access: record.access,
+        instructions: record.instructions,
+        effective: record.effective,
+        agents,
+        push_approvals,
+        revision: record.revision,
+    })
+}
+
+/// What each member agent of the conversation does on this device under `level`.
+#[cfg(desktop)]
+async fn agents_on_this_device(
+    connection: &mut SqliteConnection,
+    conversation_id: &str,
+    level: ChatAgentAccess,
+    providers: &DeviceProviders,
+) -> ChatResult<Vec<ChatAgentResolvedAccessRead>> {
+    Ok(read_channel_agent_members(connection, conversation_id)
         .await?
         .into_iter()
         .map(|member| {
@@ -335,18 +379,18 @@ pub(in crate::chat::organization) async fn read_channel_settings(
                 own_offered,
             }
         })
-        .collect();
-    let push_approvals = read_channel_push_approvals(connection, conversation_id).await?;
-    Ok(ChatChannelAgentSettingsRead {
-        channel_id: record.channel_id,
-        conversation_id: record.conversation_id,
-        access: record.access,
-        instructions: record.instructions,
-        effective: record.effective,
-        agents,
-        push_approvals,
-        revision: record.revision,
-    })
+        .collect())
+}
+
+/// No agent runs on a phone, so nothing is known about what one does here.
+#[cfg(mobile)]
+async fn agents_on_this_device(
+    _connection: &mut SqliteConnection,
+    _conversation_id: &str,
+    _level: ChatAgentAccess,
+    _providers: &DeviceProviders,
+) -> ChatResult<Vec<ChatAgentResolvedAccessRead>> {
+    Ok(Vec::new())
 }
 
 /// Makes `agent_id` a present member of the conversation.
@@ -477,6 +521,7 @@ pub(in crate::chat::organization) async fn revoke_uncovered(
 
 /// Stops the runs whose authorization a committed write revoked. The revocations are durable
 /// jobs, so a failed drain is logged and retried by the next drain.
+#[cfg(desktop)]
 pub(in crate::chat::organization) async fn drain_revocations(
     app: &tauri::AppHandle,
     pool: &SqlitePool,
@@ -484,6 +529,15 @@ pub(in crate::chat::organization) async fn drain_revocations(
     if let Err(error) = drain_access_revocation_jobs(app, pool).await {
         eprintln!("Chat could not stop revoked agent work: {error}");
     }
+}
+
+/// A phone runs no agent, so the device that does stops the revoked runs once the write syncs.
+#[cfg(mobile)]
+pub(in crate::chat::organization) async fn drain_revocations(
+    app: &tauri::AppHandle,
+    _pool: &SqlitePool,
+) {
+    app.wake_revocation_drain();
 }
 
 async fn channel_conversation_id(

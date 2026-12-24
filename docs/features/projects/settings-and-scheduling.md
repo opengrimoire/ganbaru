@@ -7,14 +7,19 @@ This document describes project defaults, the project schema, agents, scheduling
 Project settings can define:
 
 - Name and picture.
-- Optional event name, and timed duration or all-day behavior. Events take the project's color.
-- Default Pomodoro mode and custom rhythm.
-- Global or project-specific idle behavior.
-- Focus, short break, and long break playlists and soundscapes.
 - Project-local statuses, priorities, tags, and custom fields.
 - Working folders where the platform supports them.
 
 Creating a project or group asks only for its name. New projects use the balanced Pomodoro preset and global idle behavior, with no event name or playlists. They start with a General section and the default statuses and priorities.
+
+### Event defaults
+
+The [Calendar options](../calendar/views-and-navigation.md#calendar-options) open the event defaults of a project, because they only affect Calendar events. They define:
+
+- Optional event name, and timed duration or all-day behavior. Events take the project's color.
+- Default Pomodoro mode and custom rhythm.
+- Global or project-specific idle behavior.
+- Focus, short break, and long break playlists and soundscapes.
 
 ### Pictures and colors
 

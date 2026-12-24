@@ -986,7 +986,7 @@ fn reading_the_pass_inputs_signals_no_commit_and_a_local_edit_moves_them() {
         let _ = tokio::time::timeout(Duration::from_millis(50), commits.notified()).await;
         let before = PassInputs::read(&pool).await.expect("read inputs");
         let again = PassInputs::read(&pool).await.expect("read inputs again");
-        assert!(again.quiet_since(&before, 0));
+        assert!(again.quiet_since(&before, Some(0)));
         assert!(
             tokio::time::timeout(Duration::from_millis(50), commits.notified())
                 .await
@@ -1000,7 +1000,7 @@ fn reading_the_pass_inputs_signals_no_commit_and_a_local_edit_moves_them() {
         let after = PassInputs::read(&pool)
             .await
             .expect("read inputs after an edit");
-        assert!(!after.quiet_since(&before, 0));
+        assert!(!after.quiet_since(&before, Some(0)));
         drop(pool);
         registry.close_all().await.expect("close pools");
     });

@@ -21,11 +21,13 @@
     imagePath = null,
     icon = null,
     loadImageUrl,
+    readyImage,
     imageRevision = 0,
     crop = PROFILE_IMAGE_DEFAULT_CROP,
     color = null,
     size = 36,
     decorative = false,
+    bordered = true,
     class: className = "",
   }: {
     name: string;
@@ -35,6 +37,8 @@
     icon?: string | null;
     /** Reads the image bytes as a URL the page can show. */
     loadImageUrl: (path: string) => Promise<string>;
+    /** The image of a path when its bytes and size are already known, which shows it in the first frame. */
+    readyImage?: (path: string) => { readonly url: string; readonly width: number; readonly height: number } | undefined;
     /** Changes when files behind unchanged paths arrive, so the image is read again. */
     imageRevision?: number;
     /** Square crop of the image; the default fills the avatar from the image center. */
@@ -44,6 +48,8 @@
     size?: number;
     /** Hides the avatar from assistive technology when its name is written beside it. */
     decorative?: boolean;
+    /** Draws a thin edge around the avatar. */
+    bordered?: boolean;
     class?: string;
   } = $props();
 
@@ -53,8 +59,17 @@
   const ICON_SHARE = 0.62;
 
   const theme = getTheme();
-  let imageUrl = $state<string | null>(null);
-  let imageSize = $state({ width: 0, height: 0 });
+  /** The image of `imagePath`: none is wanted, its bytes are on the way, they are here, or they could not be read. */
+  type PictureImage = { status: "none" | "loading" | "failed" } | { status: "loaded"; url: string };
+  let image = $state.raw<PictureImage>({ status: "none" });
+  const ready = $derived(imagePath === null ? undefined : readyImage?.(imagePath));
+  const imageUrl = $derived(ready?.url ?? (image.status === "loaded" ? image.url : null));
+  /** Before the effect below first runs, a wanted image counts as on the way. */
+  const imagePending = $derived(!ready && (image.status === "loading" || (image.status === "none" && imagePath !== null)));
+  let measuredSize = $state({ width: 0, height: 0 });
+  const imageSize = $derived(ready ?? measuredSize);
+  /** Whether a wanted image is still missing from the screen, which a surface that opens complete waits for. */
+  const pictureMissing = $derived(imagePending || (imageUrl !== null && imageSize.width === 0));
   let imageRequestId = 0;
   let requestedPath: string | null = null;
   const initials = $derived.by(() => {
@@ -74,22 +89,22 @@
   const layout = $derived(profileImageCropLayout(crop, imageSize));
 
   $effect(() => {
-    const path = imagePath;
+    const path = ready ? null : imagePath;
     void imageRevision;
     const requestId = ++imageRequestId;
     // A picture read again keeps showing until the new bytes are ready.
     if (path !== requestedPath) {
       requestedPath = path;
-      imageUrl = null;
-      imageSize = { width: 0, height: 0 };
+      image = { status: path ? "loading" : "none" };
+      measuredSize = { width: 0, height: 0 };
     }
     if (!path) return;
     void loadImageUrl(path)
       .then((url) => {
-        if (requestId === imageRequestId) imageUrl = url;
+        if (requestId === imageRequestId) image = { status: "loaded", url };
       })
       .catch(() => {
-        if (requestId === imageRequestId) imageUrl = null;
+        if (requestId === imageRequestId) image = { status: "failed" };
       });
   });
 
@@ -110,12 +125,15 @@
 
 <span
   class={["picture-avatar", className]}
+  class:bordered
   class:has-image={imageUrl !== null}
+  class:image-pending={imagePending}
   style:width={`${size}px`}
   style:height={`${size}px`}
   style:--picture-avatar-font-size={`${fontSize}px`}
   style:--picture-avatar-bg={colorEntry?.bg}
   style:--picture-avatar-text={colorEntry?.text}
+  data-picture-missing={pictureMissing || undefined}
   role={decorative ? undefined : "img"}
   aria-label={decorative ? undefined : name}
   aria-hidden={decorative || undefined}
@@ -129,13 +147,16 @@
       style:top={layout ? `${layout.top * 100}%` : undefined}
       src={imageUrl}
       alt=""
+      decoding={ready ? "sync" : "auto"}
       draggable="false"
       onload={(event) => {
-        const image = event.currentTarget;
-        if (!(image instanceof HTMLImageElement)) return;
-        imageSize = { width: image.naturalWidth, height: image.naturalHeight };
+        const element = event.currentTarget;
+        if (!(element instanceof HTMLImageElement)) return;
+        measuredSize = { width: element.naturalWidth, height: element.naturalHeight };
       }}
     />
+  {:else if imagePending}
+    <!-- The tile stays plain, since the initials or the icon would show for a moment and then turn into the image. -->
   {:else if emoji !== null}
     <span class="emoji" style:font-size={`${Math.round(size * ICON_SHARE)}px`} aria-hidden="true">{emoji}</span>
   {:else if iconDrawing}
@@ -152,7 +173,6 @@
     flex: 0 0 auto;
     place-items: center;
     overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
     border-radius: var(--chat-participant-avatar-radius, 22%);
     background: var(--picture-avatar-bg, color-mix(in srgb, var(--foreground) 10%, var(--card)));
     color: var(--picture-avatar-text, var(--foreground));
@@ -161,9 +181,17 @@
     line-height: 1;
   }
 
+  .picture-avatar.bordered {
+    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  }
+
   /* A picture paints no color, so subpixel gaps at the rounded edge show the surface instead of the palette slot. */
   .picture-avatar.has-image {
     background: transparent;
+  }
+
+  .picture-avatar.image-pending {
+    background: color-mix(in srgb, var(--foreground) 10%, var(--card));
   }
 
   .picture-avatar .emoji {

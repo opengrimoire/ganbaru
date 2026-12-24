@@ -36,7 +36,8 @@ export function formatSyncTime(t: Translate, locale: AppLocale, atMs: number, no
 }
 
 /**
- * Labels the last completed exchange, or that none happened yet.
+ * Labels the last completed exchange, or that none happened yet. A hub waits for its devices instead of starting
+ * exchanges, so without a time it says what it does for them.
  */
 export function syncLastExchangeLabel(
   t: Translate,
@@ -44,8 +45,29 @@ export function syncLastExchangeLabel(
   status: SyncStatusView,
   nowMs: number,
 ): string {
-  if (status.lastExchangeAtMs === null) return t("sync.neverExchanged");
+  if (status.lastExchangeAtMs === null) {
+    return status.role === "hub" ? syncRoleLabel(t, status.role) : t("sync.neverExchanged");
+  }
   return t("sync.lastExchange", formatSyncTime(t, locale, status.lastExchangeAtMs, nowMs));
+}
+
+/** Counts the local changes that did not sync yet, or `null` when there are none. */
+function syncPendingLine(t: Translate, status: SyncStatusView): string | null {
+  return status.pendingLocalChanges > 0 ? t("sync.pending", status.pendingLocalChanges) : null;
+}
+
+/**
+ * Describes the service state under its headline: the waiting local changes, or the last exchange when there are none
+ * or the headline already counts them.
+ */
+export function syncStatusDescription(
+  t: Translate,
+  locale: AppLocale,
+  status: SyncStatusView,
+  nowMs: number,
+): string {
+  const pending = syncPendingLine(t, status);
+  return pending === null || pending === syncHeadline(t, status) ? syncLastExchangeLabel(t, locale, status, nowMs) : pending;
 }
 
 /**
@@ -312,13 +334,14 @@ export function syncWarnings(t: Translate, status: SyncStatusView): SyncWarning[
 
 /**
  * Labels the service state, naming who needs an update instead of a bare offline or error when a version gap is
- * the cause.
+ * the cause, and counting the waiting local changes instead of calling the device up to date.
  */
 export function syncHeadline(t: Translate, status: SyncStatusView): string {
   if (status.state === "offline" || status.state === "error") {
     const headline = syncVersionHeadline(t, status);
     if (headline !== null) return headline;
   }
+  if (status.state === "idle") return syncPendingLine(t, status) ?? syncStateLabel(t, status.state);
   return syncStateLabel(t, status.state);
 }
 

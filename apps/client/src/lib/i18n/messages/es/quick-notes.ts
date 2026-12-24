@@ -112,7 +112,6 @@ export const quickNotes = {
     reload: "Recargar",
     reloadFailed: "No se pudo recargar la nota",
     saveCopy: "Guardar como copia",
-    titleLimit: (count: number) => `Límite del título: ${count} caracteres`,
     bodyLimit: (count: number) => `Límite del contenido: ${count} caracteres`,
     more: "Más acciones de la nota",
     add: "Añadir a la nota",

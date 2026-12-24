@@ -1,6 +1,6 @@
 # Sync encryption
 
-Status: Implemented in source. Device encryption keys, key epochs, their envelopes and chain links, the relay record and asset chunk formats, the relay and its client, and encrypted backups exist. The composition has had no external review, and physical acceptance is pending.
+Status: Implemented in source. Device encryption keys, key epochs, their envelopes and chain links, the relay record and asset chunk formats, the relay and its client, the relay beside an anchor, and encrypted backups exist. The composition has had no external review, and physical acceptance is pending.
 
 ## Primitives
 
@@ -33,6 +33,17 @@ Key epoch records stay plain signed operations on the relay, because a lagging m
 Each epoch has its own relay access key pair, an Ed25519 key seeded from a subkey of the epoch key. A device authenticates by signing the TLS exporter of its session, so the credential proves it opened that epoch and a captured signature replays on no other connection. The relay stores only public keys, so it cannot impersonate a device to another relay or derive the space key. It also cannot check that a registered key is the real next one, so the first registration wins, and the anchor repairs a wrong one with an admin-signed command. No other admin does, because an admin that lags behind a rotation cannot tell a false epoch from the real one and would restore a removed credential.
 
 A credential of an older epoch obtains only the next key epoch record, for a bounded window. Credentials per device are not needed to cut a removed one: only a device the rotation kept opens that record, so the record itself separates kept members from removed ones, and the relay learns no more about devices than the record already shows.
+
+## Relay beside an anchor
+
+An always-on anchor can also deliver to other people, through a companion relay. A person with a server at home then needs no second one. The anchor holds the vault keys, so the companion must not become a way to them. [Companion process](../../data/security/network-and-privacy.md#companion-process) owns the resulting rules. The choices and their reasons:
+
+- **Two processes from one binary.** The anchor starts its own binary again with an empty environment. The container image holds only that binary, and one install must give both parts.
+- **The companion confines itself, before any input and any thread.** The container and the service run both parts as one user, so file permissions separate nothing. Landlock and seccomp apply per thread, so a later start would leave threads outside.
+- **The anchor opens the port and hands it over.** The companion can create no socket, so a break-in cannot reach the home network. This also avoids the TCP rules of Landlock, which need Linux 6.7.
+- **No confinement, no companion.** Keeping strangers away from the vault is worth more than support for older systems, where a separate relay still works.
+- **Two ports instead of one shared front.** With one port, the process that holds the vault keys would read the bytes of strangers. Two ports also let the anchor stay on a VPN while only the companion is public.
+- **The anchor supplies the admin keys.** It already holds the verified log. So the app makes no additional request, no setup code exists for a stranger to use, and a removed admin loses the right without a device online. Only public keys cross, from the trusted side to the other.
 
 ## Encrypted backups
 

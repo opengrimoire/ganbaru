@@ -1,8 +1,6 @@
 export const focusDialog = {
-  stopTitle: "Stop the focus session?",
   stopMessage: "All focus features will stop",
   stopSession: "Stop session",
-  undoChanges: "Undo changes",
   resumeTitle: "Resume focus session?",
   awayMessage: (duration: string) => `You were away for ${duration}`,
   resume: "Resume",
@@ -15,7 +13,6 @@ export const focusDialog = {
 
 export const pomodoroOverlay = {
   focusPausedTitle: "Focus session paused",
-  focusPausedBody: "No activity detected. Return to resume your session.",
   focusFailedTitle: "Focus session failed",
   breakCompleteTitle: "Ready to return",
   eventFinishedTitle: "Event finished",
@@ -29,7 +26,6 @@ export const pomodoroOverlay = {
   endBreakNow: "end your break now",
   press: "Press",
   to: "to",
-  keyHint: (key: string, label: string) => `Press ${key} to ${label}`,
   extendBreakHint: (shortcut: string) => `Press ${shortcut} to extend the break`,
   endBreakHint: (shortcut: string) => `Press ${shortcut} to end your break now`,
 } as const;

@@ -16,8 +16,6 @@
     onProjectSelected,
     panelMode = "groups",
     panelMaxHeight = null,
-    mobileLayout = false,
-    initialMobileGroupId = null,
     onClose = undefined,
   }: {
     selectedProjectId: string | null;
@@ -28,8 +26,6 @@
     onProjectSelected: () => void;
     panelMode?: ProjectNavigatorPanelMode;
     panelMaxHeight?: number | null;
-    mobileLayout?: boolean;
-    initialMobileGroupId?: string | null;
     onClose?: () => void;
   } = $props();
 
@@ -77,9 +73,7 @@
   bind:projectSearch
   onShowInactiveProjectsChange={onShowInactiveProjectsChange}
   onProjectSelected={selectProjectInNavigator}
-  onProjectOpenInNewTab={tabs.canOpenTabs && !mobileLayout ? openProjectInNewTab : undefined}
-  {mobileLayout}
-  {initialMobileGroupId}
+  onProjectOpenInNewTab={tabs.canOpenTabs ? openProjectInNewTab : undefined}
   {onClose}
 >
   {#snippet groupsFooter()}

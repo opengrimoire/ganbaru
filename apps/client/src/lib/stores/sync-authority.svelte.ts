@@ -43,6 +43,8 @@ let lateChanges = $state<SyncLateChange[]>([]);
 let lateTotal = $state(0);
 let pendingKit = $state<SyncPendingRecoveryKit | null>(null);
 let loadFailed = $state(false);
+/** Whether a read of the active vault's state has finished, also when it failed or found no sync space. */
+let settled = $state(false);
 let generation = 0;
 /** Number of the latest load; an earlier load that finishes after it is discarded. */
 let latestLoad = 0;
@@ -59,6 +61,7 @@ onActiveVaultIdentityChange(() => {
   lateTotal = 0;
   pendingKit = null;
   loadFailed = false;
+  settled = false;
   lastStatusKey = null;
   if (subscribers > 0) void refresh();
 });
@@ -86,10 +89,12 @@ async function refresh(): Promise<void> {
     lateTotal = nextLate.total;
     pendingKit = nextKit;
     loadFailed = false;
+    settled = true;
   } catch (cause: unknown) {
     if (expected !== generation || load !== latestLoad) return;
     console.warn("sync authority state could not be loaded", cause);
     loadFailed = true;
+    settled = true;
   }
 }
 
@@ -168,6 +173,8 @@ export function getSyncAuthorityState() {
     get lateTotal(): number { return lateTotal; },
     get pendingKit(): SyncPendingRecoveryKit | null { return pendingKit; },
     get loadFailed(): boolean { return loadFailed; },
+    /** Whether a first read finished, with or without a result. */
+    get settled(): boolean { return settled; },
     subscribe,
     refresh,
     removeDevice: (deviceId: string) => thenRefresh(() => removeSyncDevice(deviceId)),

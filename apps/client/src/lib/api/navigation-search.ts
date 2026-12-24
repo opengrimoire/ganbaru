@@ -34,6 +34,8 @@ export interface SearchQuery {
   query: string;
   /** Places the person picked before for this typed text. */
   boosts: readonly SearchPlaceWeight[];
+  /** Keys of the places an empty query lists, in this order. */
+  recents?: readonly string[];
   limit?: number;
 }
 
@@ -69,13 +71,14 @@ export function searchPlaceKey(kind: SearchPlaceKind, id: string): string {
   return `${kind}:${id}`;
 }
 
-/** Open a search session over the vault, replacing one with the same id. */
+/** Open a search session over the vault, replacing one with the same id. `untitled` names the notes without a title. */
 export async function openSearchSession(
   sessionId: string,
   places: readonly SearchClientPlace[],
   weights: readonly SearchPlaceWeight[],
+  untitled: string,
 ): Promise<void> {
-  await invoke("navigation_search_open", { dbUrl: await ensureDbUrl(), sessionId, places, weights });
+  await invoke("navigation_search_open", { dbUrl: await ensureDbUrl(), sessionId, places, weights, untitled });
 }
 
 /** Replace the client places of an open session. */
@@ -86,6 +89,19 @@ export async function updateSearchSession(sessionId: string, places: readonly Se
 /** Search an open session. */
 export async function querySearchSession(sessionId: string, request: SearchQuery): Promise<SearchResults> {
   return parseSearchResults(await invoke<unknown>("navigation_search_query", { sessionId, request }));
+}
+
+/** Something with a name to filter by, such as an open tab. */
+export interface NamedItem {
+  id: string;
+  title: string;
+  /** Names of what holds it, outermost first. A word found only here ranks below one found in the title. */
+  route: readonly string[];
+}
+
+/** The ids of the items `query` finds with the rules of the place search, best first. */
+export async function filterNames(items: readonly NamedItem[], query: string): Promise<string[]> {
+  return parseNameMatches(await invoke<unknown>("navigation_filter_names", { items, query }));
 }
 
 /** Close a session; closing one that is gone does nothing. */
@@ -139,6 +155,12 @@ function parseResult(value: unknown): SearchResult {
   return {
     key, kind, id, title, route: route.map(parseSegment), projectId, highlights: parseHighlights(highlights), dimmed,
   };
+}
+
+/** Validate the name filter command's response. */
+export function parseNameMatches(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((id) => typeof id === "string")) throw new Error("Invalid name matches");
+  return value;
 }
 
 /** Validate the search command's response. */

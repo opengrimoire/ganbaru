@@ -5,6 +5,7 @@
 //! instance whose runtime this device approved is checked or updated, because Grok's check
 //! and every update run the configured program.
 
+use super::acp_registry::registry_update;
 use super::device_state::read_active_device_scope;
 use super::settings::{
     device_state_error, maintenance_configuration, provider_instance_read, read_chat_config,
@@ -38,6 +39,7 @@ pub async fn chat_check_provider_updates(
 ) -> ChatResult<Vec<ProviderUpdateRead>> {
     let config = read_chat_config(&app)?;
     let scope = read_active_device_scope(&app).map_err(device_state_error)?;
+    let mut updates = Vec::new();
     let checks = config
         .providers
         .iter()
@@ -45,6 +47,10 @@ pub async fn chat_check_provider_updates(
         .filter(|read| read.configuration.enabled)
         .filter_map(|read| {
             let version = read.last_probe?.version?;
+            if let Some(update) = registry_update(&app, &read.configuration, &version) {
+                updates.push(update);
+                return None;
+            }
             match prepared_check(&app, &read.configuration, &version) {
                 Ok(check) => check,
                 Err(error) => {
@@ -59,7 +65,6 @@ pub async fn chat_check_provider_updates(
         })
         .collect::<Vec<_>>();
     let mut lookups = ReleaseLookups::default();
-    let mut updates = Vec::new();
     for check in checks {
         let instance_id = check.instance_id().clone();
         match check.run(&mut lookups).await {

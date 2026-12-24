@@ -83,7 +83,7 @@ export function searchClientPlaces(sources: SearchPlaceSources): SearchClientPla
     places.push({
       kind: "channel",
       id: channel.id,
-      title: channel.name,
+      title: `#${channel.name}`,
       parent: chatView ? searchPlaceKey("view", chatView) : searchPlaceKey("project", channel.projectId),
       hosts: null,
       dimmed: false,

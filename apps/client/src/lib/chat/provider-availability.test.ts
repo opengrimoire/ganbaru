@@ -13,6 +13,8 @@ function family(familyId: string, implementationStatus: ProviderFamilyMetadataRe
     updateCommand: null,
     installGuide: null,
     defaultExecutableCandidates: [familyId],
+    home: null,
+    automaticSetup: true,
     implementationStatus,
     maturity: "stable",
     protocolName: familyId,
@@ -72,6 +74,7 @@ function instance(
       detail: null,
       versionAdmission: null,
       agentMinimumVersion: options.agentMinimumVersion ?? null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: null,
     modelCatalog: null,
@@ -101,7 +104,7 @@ describe("provider availability", () => {
   });
 
   it("does not count a healthy configuration whose agents need a newer CLI as ready", () => {
-    expect(providerAvailability(family("cursor"), [instance("cursor", { agentMinimumVersion: "2.0.0" })], [])?.availability)
+    expect(providerAvailability(family("grok"), [instance("grok", { agentMinimumVersion: "2.0.0" })], [])?.availability)
       .toEqual({ kind: "attention" });
   });
 

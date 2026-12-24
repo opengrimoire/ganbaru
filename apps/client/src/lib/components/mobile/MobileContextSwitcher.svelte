@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { cn } from "$lib/utils";
 
   let {
     title,
@@ -13,7 +12,8 @@
     /** Name of the current project, channel, or page, read aloud as the button's name. */
     title: string;
     expanded: boolean;
-    onclick: (event: MouseEvent) => void;
+    /** Opens the navigator; without it the button only shows the picture, as while the view loads. */
+    onclick?: (event: MouseEvent) => void;
     icon: Snippet;
     triggerElement?: HTMLButtonElement | null;
   } = $props();
@@ -31,7 +31,8 @@
   aria-haspopup="dialog"
   aria-expanded={expanded}
   {onclick}
-  class={cn("mobile-chrome-button flex shrink-0 items-center justify-center text-foreground transition-colors", expanded && "bg-accent")}
+  disabled={!onclick}
+  class="group flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground"
 >
-  <span class="grid size-5 place-items-center" aria-hidden="true">{@render icon()}</span>
+  <span class="grid place-items-center transition-opacity group-active:opacity-70" aria-hidden="true">{@render icon()}</span>
 </button>

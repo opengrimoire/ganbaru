@@ -9,10 +9,10 @@ export function openNotificationTarget(target: NotificationTarget): void {
   switch (target.kind) {
     case "invitations":
       if (target.invitationId !== null) getInvitations().highlight(target.invitationId);
-      settings.open("contacts", { contactsTab: "invitations" });
+      settings.open("contacts");
       return;
     case "contacts":
-      settings.open("contacts", { contactsTab: "contacts" });
+      settings.open("contacts");
       return;
     case "settings":
       settings.open(target.section);

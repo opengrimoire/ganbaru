@@ -12,6 +12,8 @@ const family: ProviderFamilyMetadataRead = {
   updateCommand: "claude update",
   installGuide: null,
   defaultExecutableCandidates: ["claude"],
+  home: null,
+  automaticSetup: true,
   implementationStatus: "available",
   maturity: "stable",
   protocolName: "claude-stream-json",
@@ -44,6 +46,7 @@ function probe(overrides: Partial<ProviderProbeResult> = {}): ProviderProbeResul
     detail: null,
     versionAdmission: "supported",
     agentMinimumVersion: null,
+    updateCommand: null,
     ...overrides,
   };
 }
@@ -77,6 +80,19 @@ describe("providerVersionNotice", () => {
       kind: "too_old",
       minimumVersion: null,
       updateCommand: null,
+    });
+  });
+
+  it("prefers the command the probe names over the family's own", () => {
+    const olderLine = probe({
+      state: "unsupported_version",
+      version: "1.0.88",
+      versionAdmission: "below_minimum",
+      updateCommand: "grok update --channel unified",
+    });
+    expect(providerVersionNotice(olderLine, family)).toMatchObject({
+      kind: "too_old",
+      updateCommand: "grok update --channel unified",
     });
   });
 

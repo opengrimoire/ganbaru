@@ -1,3 +1,4 @@
+import type { PairingStatus } from "$lib/api/sync-devices";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { localizedErrorText } from "$lib/i18n/user-errors";
 
@@ -15,6 +16,7 @@ function isConnectivityFailure(message: string): boolean {
     || message.includes("unavailable")
     || message.includes("unreachable")
     || message.includes("timed out")
+    || message.includes("transfer was interrupted")
     || message.includes("network");
 }
 
@@ -95,6 +97,9 @@ export function formatSyncDeviceError(cause: unknown, t: Translate): string {
   const localized = localizedErrorText(cause);
   if (localized) return localized;
   const lower = errorText(cause).toLowerCase();
+  if (lower.includes("android background service did not pause")) {
+    return t("syncDevices.androidServiceSlow");
+  }
   if (isPairingDisabled(lower)) {
     return t("syncDevices.pairingDisabled");
   }
@@ -163,4 +168,65 @@ export function hasNewEnrolledDevice(
   devices: readonly EnrolledDeviceIdentity[],
 ): boolean {
   return devices.some((device) => !deviceIdsAtInvitation.has(device.deviceId));
+}
+
+/** What a computer knew when it showed its pairing code, so whatever happened since belongs to that code. */
+export interface InvitationBaseline {
+  deviceIds: ReadonlySet<string>;
+  completedTransferId: string | null;
+}
+
+/** Records the devices and the latest completed copy that precede a pairing code. */
+export function invitationBaseline(status: PairingStatus | null): InvitationBaseline {
+  return {
+    deviceIds: new Set(status?.devices.map((device) => device.deviceId)),
+    completedTransferId: status?.lastCompletedCopy?.transferId ?? null,
+  };
+}
+
+/**
+ * Where adding a device stands in onboarding once the other device answered. `waiting` is the inviting computer
+ * while the new device has no copy of the vault yet, and `added` names that device once it opened its copy.
+ */
+export type DeviceJoinStage =
+  | { kind: "connecting" }
+  | { kind: "copying" }
+  | { kind: "failed"; error: string }
+  | { kind: "waiting" }
+  | { kind: "added"; deviceId: string | null };
+
+/**
+ * The stage onboarding shows for a join, or null while no device answered.
+ *
+ * An enrollment alone never counts as added on the inviting computer, because the new device can still fail to get
+ * its copy of the vault.
+ */
+export function deviceJoinStage({ status, invited, approved, copiesOnEnroll, copyError }: {
+  status: PairingStatus;
+  /** The baseline of the code this screen showed, or null when it showed none. */
+  invited: InvitationBaseline | null;
+  /** Whether the user approved a device from this screen. */
+  approved: boolean;
+  /** Whether this device copies the synced vault as part of joining. */
+  copiesOnEnroll: boolean;
+  /** The error of the finished copy attempt, if it failed. */
+  copyError: string | null;
+}): DeviceJoinStage | null {
+  if (status.coordinatorEndpoint !== null) {
+    if (!copiesOnEnroll || status.replicaReady) return { kind: "added", deviceId: null };
+    return copyError === null ? { kind: "copying" } : { kind: "failed", error: copyError };
+  }
+  const copy = status.lastCompletedCopy;
+  if (
+    copy
+    && copy.transferId !== invited?.completedTransferId
+    && status.devices.some((device) => device.deviceId === copy.deviceId)
+  ) {
+    return { kind: "added", deviceId: copy.deviceId };
+  }
+  const enrolled = invited === null || approved
+    ? status.enrolled
+    : hasNewEnrolledDevice(invited.deviceIds, status.devices);
+  if (enrolled) return { kind: "waiting" };
+  return approved && !status.pendingEnrollment ? { kind: "connecting" } : null;
 }

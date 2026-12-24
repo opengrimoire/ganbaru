@@ -46,7 +46,7 @@ export const vaultSetup = {
   projects: {
     headline: "Set defaults for each project",
     sceneDescription:
-      "A short animation of the Novel project's settings, opened from its List view on Event defaults, where the event name is set to Writing session, the duration to 2 hours, and the Pomodoro to Creative, a playlist is picked for focus, short breaks, and long breaks, and the settings are saved and closed. In the Calendar, an event is then dragged out, and picking Novel for it gives it the project's color, the name Writing session, 2 hours, the Creative Pomodoro, and the three playlists.",
+      "A short animation of the Calendar's options, which list every project, and of the Novel project's event defaults, opened from there, where the event name is set to Writing session, the duration to 2 hours, and the Pomodoro to Creative, a playlist is picked for focus, short breaks, and long breaks, and the defaults are saved and closed. An event is then dragged out, and picking Novel for it gives it the project's color, the name Writing session, 2 hours, the Creative Pomodoro, and the three playlists.",
     project: "Novel",
     eventName: "Writing session",
     task: {
@@ -88,7 +88,6 @@ export const vaultSetup = {
     },
     createGroup: "Create a group of projects",
     save: "Save projects",
-    newGroup: "New group",
     removeProject: (project: string) => project ? `Remove ${project}` : "Remove project",
     removeGroup: (group: string) => group ? `Remove group ${group}` : "Remove group",
     saveFailed: "Some projects could not be saved, so try again.",
@@ -101,9 +100,9 @@ export const vaultSetup = {
   notes: {
     headline: "Notes for each project",
     sceneDescription:
-      "A short animation of the Characters page in the Novel project's Notes, which starts with a line of text, the heading Open threads, and a bullet. Typing three number signs and a space on the next line turns it into the heading Llain's secret, and a paragraph is typed below it. A slash on the next line then opens the slash menu, a short query narrows it to Callout, and Callout is chosen to add the callout Decide what Llain saw at the station. Further down, a row named Finnar V. Llain is added to the page's Cast database and given the role Ally, then the database switches to its Board view, which shows a column for each role and scrolls sideways to the Ally column. Back at the top of the page, a right click on the first line opens its menu, where Quote under Paragraph turns the line into a quote. The pointer then rests on Characters in the top bar to list the project's notes and folders, and on the Worldbuilding folder to show the folder and notes inside it.",
+      "A short animation of the Characters page in the Novel project's Notes, which starts with a line of text, the heading Open threads, and a bullet. Typing three number signs and a space on the next line turns it into the heading Llain's secret, and a paragraph is typed below it. A slash on the next line then opens the slash menu, a short query narrows it to Callout, and Callout is chosen to add the callout Decide what Llain saw at the station. Further down, a row named Finnar V. Llain is added to the page's Cast database and given the role Ally, then the database switches to its Board view, which shows a column for each role and scrolls sideways to the Ally column. Back at the top of the page, a right click on the first line opens its menu, where Quote under Paragraph turns the line into a quote. The pointer then rests on Characters in the top bar to list the project's notes and folders, and on the Worldbuilding folder to show the folder and notes inside it. A click on the side rail then opens the sidebar, where the same folder unfolds.",
     sceneDescriptionTouch:
-      "A short animation of the Characters page in the Novel project's Notes, which starts with a line of text, the heading Open threads, and a bullet. Typing three number signs and a space on the next line turns it into the heading Llain's secret, and a paragraph is typed below it. A slash on the next line then opens the slash menu, a short query narrows it to Callout, and Callout is chosen to add the callout Decide what Llain saw at the station. Further down, a row named Finnar V. Llain is added to the page's Cast database and given the role Ally, then the database switches to its Board view, which shows a column for each role and scrolls sideways to the Ally column. Back at the top of the page, a long press on a word of the first line selects it and opens its menu, where Quote under Paragraph turns the line into a quote. Tapping Characters in the top bar then lists the project's notes and folders, and tapping the Worldbuilding folder shows the folder and notes inside it.",
+      "A short animation of the Characters page in the Novel project's Notes, which starts with a line of text, the heading Open threads, and a bullet. Typing three number signs and a space on the next line turns it into the heading Llain's secret, and a paragraph is typed below it. A slash on the next line then opens the slash menu, a short query narrows it to Callout, and Callout is chosen to add the callout Decide what Llain saw at the station. Further down, a row named Finnar V. Llain is added to the page's Cast database and given the role Ally, then the database switches to its Board view, which shows a column for each role and scrolls sideways to the Ally column. Back at the top of the page, a long press on a word of the first line selects it and opens its menu, where Quote under Paragraph turns the line into a quote. Swiping the page to the right then uncovers the sidebar with the project's notes and folders, where tapping the Worldbuilding folder shows what is inside it, and swiping back returns to the page.",
     page: "Characters",
     quote: "Everyone in this book is hiding something.",
     quoteWord: "hiding",
@@ -157,14 +156,21 @@ export const vaultSetup = {
   chat: {
     headline: "Bring in AI only when you want it",
     sceneDescription:
-      "A short animation of Chat in the Novel project, where Opus is mentioned in a question about what Llain knows about Unnde and answers in the message's thread after reading chapter 2 and searching for Llain.",
+      "A short animation of Chat in the Novel project. The sidebar opens from its rail to show the project's channels, and folds back. Opus is then mentioned in a question about what Llain knows about Unnde, and answers in the message's thread after reading chapter 2 and searching for Llain. A right click on the channel's tab then puts it in a new tab group named Writing, and the Characters tab joins the group from its own menu.",
+    sceneDescriptionTouch:
+      "A short animation of Chat in the Novel project. Swiping the page to the right uncovers the sidebar with the project's channels, and tapping the general channel returns to it. Opus is then mentioned in a question about what Llain knows about Unnde, and answers in the message's thread after reading chapter 2 and searching for Llain. The thread is then dragged closed, swiping the page to the left uncovers the tabs, and the Characters tab is held and dropped onto the channel's to make a tab group named Writing.",
     channel: "general",
+    channels: { research: "research", coverArt: "cover-art" },
+    tabGroup: "Writing",
     roles: { claude: "Story feedback", codex: "Ebook builds" },
     prompt: "read chapter 2 and tell me what Llain knows about Unnde.",
     searchQuery: "Llain",
     chapterPath: "chapters/02.md",
     reply:
       "In chapter 2, Llain sees Unnde leave the station with the letter, but he never tells Dr. Moore. That silence could set up their argument in chapter 3.",
+  },
+  websites: {
+    headline: "Which websites distract you?",
   },
   extension: {
     headline: "Install the extension to block websites",
@@ -173,22 +179,21 @@ export const vaultSetup = {
     disconnected: "The extension connected before, so open your browser to reconnect it.",
     checkAgain: "Check again",
     sceneDescription:
-      "A short animation of a browser, where the extensions page is reached from the menu in a new tab, developer mode is turned on, the extension folder is loaded, and Ganbaru is turned on in the list of extensions.",
+      "A short animation of a browser, where the address of the extensions page is pasted into a new tab from the address bar's menu, developer mode is turned on, the extension folder is dragged onto the page, the file manager is closed, and Ganbaru is turned on in the list of extensions.",
     scene: {
       title: "Extensions",
       newTab: "New tab",
-      newWindow: "New window",
-      history: "History",
-      bookmarks: "Bookmarks",
-      downloads: "Downloads",
-      print: "Print",
-      settings: "Settings",
-      manageExtensions: "Manage extensions",
-      webStore: "Visit Web Store",
       developerMode: "Developer mode",
-      loadUnpacked: "Load unpacked",
-      selectFolder: "Select the extension folder",
-      select: "Select",
+      dropToInstall: "Drop to install",
+      undo: "Undo",
+      cut: "Cut",
+      copy: "Copy",
+      paste: "Paste",
+      pasteAndGo: (address: string) => `Paste and go to ${address}`,
+      delete: "Delete",
+      selectAll: "Select all",
+      manageSearch: "Manage search engines",
+      showFullUrls: "Always show full URLs",
     },
   },
   agents: {
@@ -262,7 +267,7 @@ export const dataFolderError = {
   enrolledAndroid:
     "This phone syncs with other devices. Remove it from sync first, then restore.",
   anchorRollback:
-    "This computer anchors your other devices and this copy would undo changes they already follow. Hand the anchor over or remove those devices, then restore.",
+    "This is the main device, and this copy would undo changes your other devices already follow. Make another device the main one or remove those devices, then restore.",
   lostDatabase:
     "This folder's data is missing, so it wasn't opened to avoid starting over empty. Choose another folder or import a copy.",
   lostDatabaseMobile:
@@ -301,24 +306,29 @@ export const syncDevices = {
   networkAccessManual:
     "Ganbaru cannot request network access automatically on this Linux system",
   noDevices: "No other devices",
-  anchorServer: "Anchor server",
-  relayServer: "Relay server",
+  anchorServer: "Server with a full copy",
+  relayServer: "Encrypted server",
   syncSettings: "Sync settings",
   desktopDevice: "Desktop",
   androidDevice: "Phone",
   syncedDevices: "Synced devices",
   syncedDevicesDescription: "Devices that keep a copy of this vault up to date",
   addDevice: "Add device",
-  joinComputer: "Already use Ganbaru on another computer? Enter its code",
+  computerCode: {
+    show: "Show a code",
+    enter: "enter one",
+  },
   joinServer: "Already have your vault on a server? Enter its setup code",
   connectTitle: "Connect to",
   connectTitleYour: "Connect to your",
   computerSteps: {
     open: "On your other computer, open",
-    copy: "Copy its code",
+    copy: "Choose another computer, then copy its code",
     install: "Install Ganbaru on your computer",
+    installOther: "Install Ganbaru on the other computer",
     goTo: "Go to",
-    enterThisCode: "Enter this code there",
+    goToThere: "There, go to",
+    enterThisCode: "Choose another computer, then enter this code",
   },
   phoneSteps: {
     install: "Install Ganbaru on your phone",
@@ -367,10 +377,6 @@ export const syncDevices = {
     server: "a server",
   },
   serverConnect: {
-    installPrefix: "Use",
-    installLink: "this guide",
-    installSuffix: "to set up ganbaru-server on a computer that's always on, such as a home server or NAS",
-    run: "On that server, run",
     outcome: "This computer joins the server's vault in a new folder.",
     startOutcome: "If the server is new, it gets a copy of this vault. If it already has one, this computer joins that vault in a new folder.",
     scan: "Scan server QR code",
@@ -387,7 +393,7 @@ export const syncDevices = {
       kit: "This recovery kit code is mistyped. Check each group.",
       rejected: "The server refused this recovery kit. It may belong to another vault.",
       joinRejected: "The server refused to add this device. Try again with your recovery kit.",
-      waiting: "The server adds this device once the vault's anchor is online. Open Ganbaru on your other devices, then try again with the same code.",
+      waiting: "The server adds this device once the vault's main device is online. Open Ganbaru on your other devices, then try again with the same code.",
       notEnrolled: "The vault on this server has not added this device yet. Try again in a moment.",
       noVault: "This server runs no vault yet. Add it from a desktop that has the vault first.",
       alreadyOpen: "This vault is already open on this device.",
@@ -421,6 +427,9 @@ export const syncDevices = {
   recoverMessage:
     "Use this only if the computer this device syncs through is gone for good. This device stops syncing with your other devices and keeps this copy as its own vault. Changes made elsewhere will no longer sync with it.",
   workingCopy: "Copying the synced vault to this device...",
+  waitingCopy: "Waiting for its copy of the vault...",
+  newCode: "Show a new code",
+  continueWithoutWaiting: "Continue without waiting",
   addedTitle: (device: string) => `${device} was added`,
   addedDescription: "Your devices now sync with each other",
   syncedDetail: "Synced",
@@ -464,6 +473,8 @@ export const syncDevices = {
     "This device's sync key could not be read from the system keyring. Unlock the keyring or sign in again, then retry.",
   pairingDisabled:
     "Adding devices is off on this device because its saved sync device data could not be read. Your vault still works here; restart the app, and if this persists, add the device again.",
+  androidServiceSlow:
+    "Android is taking too long to respond on this device. Wait a moment, then retry.",
   coordinatorBusy:
     "The computer this device syncs through is handling too many connections right now. Wait a moment, then retry.",
   unreachable:

@@ -16,6 +16,7 @@
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
     MOBILE_CHROME_AVATAR_SIZE,
+    MOBILE_CHROME_ICON_SIZE,
   } from "$lib/icon-sizing";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -31,8 +32,9 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { cn } from "$lib/utils";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
-  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import ProjectSidebarPanel from "$lib/components/projects/ProjectSidebarPanel.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ChatChannelPickerPanel from "$lib/components/chat/channels/ChatChannelPickerPanel.svelte";
@@ -40,6 +42,7 @@
   import ChatNewDirectPicker from "$lib/components/chat/channels/ChatNewDirectPicker.svelte";
   import ChatProjectNavigator from "$lib/components/chat/channels/ChatProjectNavigator.svelte";
   import { createHoverMenu } from "$lib/utils/menu-aim";
+  import { portal } from "$lib/utils/portal";
   import { CHAT_OPEN_MEMBERS_EVENT, readChatOpenMembersDetail } from "$lib/components/chat/channels/members-panel-events";
   import { CHAT_OPEN_CHANNEL_NOTES_EVENT, readChatOpenChannelNotesDetail } from "$lib/components/chat/channels/channel-notes-panel-events";
   import ChatTitleEditor from "./ChatTitleEditor.svelte";
@@ -90,15 +93,17 @@
   const toolbarMembersTriggerClass = $derived(cn("chat-members-trigger", mobilePresentation && "mobile-chrome-button"));
   /** The members trigger icon: the phone chrome size on phones, a little above the desktop toolbar icons so its count fits. */
   const membersIconSize = $derived(mobilePresentation ? 20 : 16);
-  type ChatChannelMembersPanelComponent =
-    typeof import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte").default;
+  type ChatChannelSetupDialogComponent =
+    typeof import("$lib/components/chat/channels/ChatChannelSetupDialog.svelte").default;
   let navigatorOpen = $state(false);
+  /** Whether the phone shows its project sidebar, which stands in for the navigator there. */
+  let projectSidebarOpen = $state(false);
   /** The open picker of people to start a direct message, with the trigger it is anchored to on desktop. */
   let newDirect = $state.raw<{ anchor: HTMLElement | null } | null>(null);
   let membersChannelId = $state<string | null>(null);
   let membersPickerOnOpen = $state(false);
-  let MembersPanel = $state<ChatChannelMembersPanelComponent | null>(null);
-  let membersPanelLoad: Promise<void> | null = null;
+  let MembersDialog = $state<ChatChannelSetupDialogComponent | null>(null);
+  let membersDialogLoad: Promise<void> | null = null;
   let membersTrigger = $state<HTMLButtonElement | null>(null);
   type ChatChannelNotesPanelComponent =
     typeof import("$lib/components/chat/channels/ChatChannelNotesPanel.svelte").default;
@@ -170,11 +175,6 @@
   }
 
   function refreshNavigatorGeometry(): void {
-    if (mobilePresentation) {
-      navigatorPanelStyle = "";
-      navigatorPanelMaxHeight = 0;
-      return;
-    }
     if (!navigatorOpen || !navigatorAnchorElement) return;
     const anchor = navigatorAnchorElement.getBoundingClientRect();
     const rect = headerElement?.closest(".chat-workspace")?.getBoundingClientRect();
@@ -208,7 +208,6 @@
   }
 
   function handleWindowPointerDown(event: PointerEvent): void {
-    if (mobilePresentation) return;
     const target = event.target;
     if (!(target instanceof Node)) return;
     if (navigatorOpen && !identityElement?.contains(target) && !navigatorPanelElement?.contains(target)) navigatorOpen = false;
@@ -261,24 +260,24 @@
 
   const membersOpen = $derived(membersChannelId !== null && membersChannelId === chat.selectedChannelId);
 
-  /** Load the members panel only when the trigger is approached or used. */
-  function loadMembersPanel(): Promise<void> {
-    if (MembersPanel) return Promise.resolve();
-    membersPanelLoad ??= import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte")
-      .then((module) => { MembersPanel = module.default; })
+  /** Load the members dialog only when the trigger is approached or used. */
+  function loadMembersDialog(): Promise<void> {
+    if (MembersDialog) return Promise.resolve();
+    membersDialogLoad ??= import("$lib/components/chat/channels/ChatChannelSetupDialog.svelte")
+      .then((module) => { MembersDialog = module.default; })
       .catch((error: unknown) => {
-        console.error("Load Chat members panel failed", error);
+        console.error("Load Chat members dialog failed", error);
         membersChannelId = null;
       })
-      .finally(() => { membersPanelLoad = null; });
-    return membersPanelLoad;
+      .finally(() => { membersDialogLoad = null; });
+    return membersDialogLoad;
   }
 
-  function toggleChannelMembers(): void {
+  function openChannelMembers(): void {
     if (!selectedChannel) return;
     membersPickerOnOpen = false;
-    membersChannelId = membersOpen ? null : selectedChannel.id;
-    if (membersChannelId) void loadMembersPanel();
+    membersChannelId = selectedChannel.id;
+    void loadMembersDialog();
   }
 
   function closeChannelMembers(): void {
@@ -286,14 +285,14 @@
     membersPickerOnOpen = false;
   }
 
-  /** Reopens the panel for a surface that had to close while Settings covered it. */
+  /** Opens the dialog for another surface, or again after Settings covered it. */
   $effect(() => {
     const openMembers = (event: Event): void => {
       const detail = readChatOpenMembersDetail(event);
       if (!detail || detail.channelId !== chat.selectedChannelId) return;
       membersPickerOnOpen = detail.addMembers;
       membersChannelId = detail.channelId;
-      void loadMembersPanel();
+      void loadMembersDialog();
     };
     paneEvents.addEventListener(CHAT_OPEN_MEMBERS_EVENT, openMembers);
     return () => paneEvents.removeEventListener(CHAT_OPEN_MEMBERS_EVENT, openMembers);
@@ -301,7 +300,7 @@
 
   const notesOpen = $derived(notesChannelId !== null && notesChannelId === chat.selectedChannelId);
 
-  /** Opens the notes panel the members panel asked for, loading it on first use. */
+  /** Opens the notes panel the channel menu asked for, loading it on first use. */
   $effect(() => {
     const openNotes = (event: Event): void => {
       const detail = readChatOpenChannelNotesDetail(event);
@@ -345,6 +344,8 @@
   });
 
   const mobileTopBarLeading = getMobileTopBarLeading();
+  const SwitcherIcon = contextSwitcherKindIcon("chat");
+
   $effect(() => {
     if (!mobilePresentation) return;
     return mobileTopBarLeading.provide(topBarSwitcher);
@@ -355,20 +356,24 @@
 {#snippet topBarSwitcher()}
   <MobileContextSwitcher
     title={selectedProject?.name ?? t("chat.title")}
-    expanded={navigatorOpen}
-    onclick={() => toggleNavigator(selectedProject ? (createsDirect ? "direct" : "channels") : "projects")}
+    expanded={projectSidebarOpen}
+    onclick={() => { projectSidebarOpen = true; }}
   >
     {#snippet icon()}
       {#if selectedProject}
         <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
       {:else}
-        <MessageSquare size={MOBILE_CHROME_AVATAR_SIZE} strokeWidth={1.5} />
+        <SwitcherIcon size={MOBILE_CHROME_ICON_SIZE} strokeWidth={1.5} />
       {/if}
     {/snippet}
   </MobileContextSwitcher>
 {/snippet}
 
 <svelte:window onpointerdown={handleWindowPointerDown} />
+
+{#if mobilePresentation}
+  <ProjectSidebarPanel bind:open={projectSidebarOpen} />
+{/if}
 
 <!-- A private or held channel shows a lock; its label is read aloud always and shown once the header has room. -->
 {#snippet audienceBadge()}
@@ -423,98 +428,44 @@
     </div>
     {/if}
     {#if navigatorOpen}
-      {#if mobilePresentation}
-        <ProjectPickerMobileDialog
-          label={navigatorMode === "channels" ? t("chat.channels.navigatorLabel") : navigatorMode === "direct" ? t("collaboration.privateChat.section") : t("projects.navigator.pickerLabel")}
-          closeLabel={t("common.close")}
-          onClose={() => { navigatorOpen = false; }}
-        >
-          {#if navigatorMode === "channels"}
-            <ChatChannelPickerPanel
-              channels={selectedProjectChannels}
-              orderProjectId={selectedProject?.id ?? null}
-              selectedChannelId={selectedChannel?.id ?? null}
-              isChannelStarred={(channelId) => chatSidebarOrder.isChannelStarred(channelId)}
-              frameStyle="height:100%;max-height:100%"
-              iconStrokeWidth={identityIconStrokeWidth}
-              onChannelSelected={(channel) => selectChannel(channel.id)}
-              onCreateChannel={createChannel}
-              mobileLayout={mobilePresentation}
-              title={selectedProject?.name}
-              onBack={() => { navigatorMode = "projects"; }}
-              onClose={() => { navigatorOpen = false; }}
-            />
-          {:else if navigatorMode === "direct"}{#if selectedProject}
-            <ChatDirectMessagePickerPanel
-              projectId={selectedProject.id}
-              selectedConversationId={directConversation?.conversationId ?? null}
-              frameStyle="height:100%;max-height:100%"
-              iconStrokeWidth={identityIconStrokeWidth}
-              onConversationSelected={selectDirect}
-              onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
-              mobileLayout={mobilePresentation}
-              title={selectedProject.name}
-              onBack={() => { navigatorMode = "projects"; }}
-              onClose={() => { navigatorOpen = false; }}
-            />{/if}
-          {:else}
-            <ChatProjectNavigator
-              selectedProjectId={projects.selectedProjectId}
-              selectedGroupId={selectedGroup?.id ?? null}
-              iconStrokeWidth={identityIconStrokeWidth}
-              showInactiveProjects={projects.showInactiveProjects}
-              panelMode="groups"
-              onShowInactiveProjectsChange={(value) => { projects.showInactiveProjects = value; }}
-              onProjectSelected={selectProject}
-              onChannelSelected={() => { navigatorOpen = false; }}
-              onCreateChannel={() => { createChannel(); }}
-              mobileLayout={mobilePresentation}
-              initialMobileGroupId={navigatorMode === "projects" ? selectedGroup?.id ?? null : null}
-              onMobileProjectOpened={() => { navigatorMode = "channels"; }}
-              onClose={() => { navigatorOpen = false; }}
-            />
-          {/if}
-        </ProjectPickerMobileDialog>
-      {:else}
-        <div bind:this={navigatorPanelElement} class="fixed z-80" style={navigatorPanelStyle} role="dialog" tabindex="-1" aria-label={navigatorMode === "channels" ? t("chat.channels.navigatorLabel") : navigatorMode === "direct" ? t("collaboration.privateChat.section") : t("projects.navigator.pickerLabel")} onpointerenter={navigatorHover.enterPanel} onpointerleave={navigatorHover.leave} onpointerdown={navigatorHover.pin} onkeydown={navigatorHover.pin}>
-          {#if navigatorMode === "channels"}
-            <ChatChannelPickerPanel
-              channels={selectedProjectChannels}
-              orderProjectId={selectedProject?.id ?? null}
-              selectedChannelId={selectedChannel?.id ?? null}
-              isChannelStarred={(channelId) => chatSidebarOrder.isChannelStarred(channelId)}
-              frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
-              iconStrokeWidth={identityIconStrokeWidth}
-              onChannelSelected={(channel) => selectChannel(channel.id)}
-              onChannelOpenInNewTab={tabs.canOpenTabs ? openChannelInNewTab : undefined}
-              onCreateChannel={createChannel}
-            />
-          {:else if navigatorMode === "direct"}{#if selectedProject}
-            <ChatDirectMessagePickerPanel
-              projectId={selectedProject.id}
-              selectedConversationId={directConversation?.conversationId ?? null}
-              frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
-              iconStrokeWidth={identityIconStrokeWidth}
-              onConversationSelected={selectDirect}
-              onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
-            />{/if}
-          {:else}
-            <ChatProjectNavigator
-              selectedProjectId={projects.selectedProjectId}
-              selectedGroupId={selectedGroup?.id ?? null}
-              iconStrokeWidth={identityIconStrokeWidth}
-              showInactiveProjects={projects.showInactiveProjects}
-              panelMode={navigatorMode}
-              panelMaxHeight={navigatorPanelMaxHeight}
-              onShowInactiveProjectsChange={(value) => { projects.showInactiveProjects = value; }}
-              onProjectSelected={selectProject}
-              onChannelSelected={() => { navigatorOpen = false; }}
-              onCreateChannel={() => { createChannel(); }}
-              onClose={() => { navigatorOpen = false; }}
-            />
-          {/if}
-        </div>
-      {/if}
+      <div bind:this={navigatorPanelElement} class="fixed z-80" style={navigatorPanelStyle} role="dialog" tabindex="-1" aria-label={navigatorMode === "channels" ? t("chat.channels.navigatorLabel") : navigatorMode === "direct" ? t("collaboration.privateChat.section") : t("projects.navigator.pickerLabel")} onpointerenter={navigatorHover.enterPanel} onpointerleave={navigatorHover.leave} onpointerdown={navigatorHover.pin} onkeydown={navigatorHover.pin}>
+        {#if navigatorMode === "channels"}
+          <ChatChannelPickerPanel
+            channels={selectedProjectChannels}
+            orderProjectId={selectedProject?.id ?? null}
+            selectedChannelId={selectedChannel?.id ?? null}
+            isChannelStarred={(channelId) => chatSidebarOrder.isChannelStarred(channelId)}
+            frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
+            iconStrokeWidth={identityIconStrokeWidth}
+            onChannelSelected={(channel) => selectChannel(channel.id)}
+            onChannelOpenInNewTab={tabs.canOpenTabs ? openChannelInNewTab : undefined}
+            onCreateChannel={createChannel}
+          />
+        {:else if navigatorMode === "direct"}{#if selectedProject}
+          <ChatDirectMessagePickerPanel
+            projectId={selectedProject.id}
+            selectedConversationId={directConversation?.conversationId ?? null}
+            frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
+            iconStrokeWidth={identityIconStrokeWidth}
+            onConversationSelected={selectDirect}
+            onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
+          />{/if}
+        {:else}
+          <ChatProjectNavigator
+            selectedProjectId={projects.selectedProjectId}
+            selectedGroupId={selectedGroup?.id ?? null}
+            iconStrokeWidth={identityIconStrokeWidth}
+            showInactiveProjects={projects.showInactiveProjects}
+            panelMode={navigatorMode}
+            panelMaxHeight={navigatorPanelMaxHeight}
+            onShowInactiveProjectsChange={(value) => { projects.showInactiveProjects = value; }}
+            onProjectSelected={selectProject}
+            onChannelSelected={() => { navigatorOpen = false; }}
+            onCreateChannel={() => { createChannel(); }}
+            onClose={() => { navigatorOpen = false; }}
+          />
+        {/if}
+      </div>
     {/if}
     {#if newDirect && selectedProject && canStartDirect}
       <ChatNewDirectPicker projectId={selectedProject.id} anchor={newDirect.anchor} onOpened={openPickedDirect} onClose={() => { newDirect = null; }} />
@@ -527,23 +478,25 @@
   {/if}
   {#if visibleActionError}<Notice class="header-action-error max-w-48 text-[0.666667rem]" message={visibleActionError} />{/if}
   <div class={cn("flex shrink-0 items-center", mobilePresentation ? "gap-0" : "gap-1")}>
-    {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => openFolder(selectedFolder.workingFolder.id)}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}
     {#if selectedChannel}
-      <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersPanel(); }} onfocus={() => { void loadMembersPanel(); }} onclick={toggleChannelMembers}>
+      <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersDialog(); }} onfocus={() => { void loadMembersDialog(); }} onclick={openChannelMembers}>
         <span class="chat-members-icon" aria-hidden="true">
           <UserRound size={membersIconSize} strokeWidth={1.5} />
           <span class="chat-members-count tabular-nums">{formatNumber(locale, memberSummary.count)}</span>
         </span>
       </button>
     {/if}
+    {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => openFolder(selectedFolder.workingFolder.id)}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}
     {#if selectedFolder?.currentBranch}<span class="chat-branch" title={t("chat.header.branch", selectedFolder.currentBranch)}><GitBranch size={13} /><span>{selectedFolder.currentBranch}</span></span>{/if}
     {#if trailingActions}{@render trailingActions()}{/if}
   </div>
 </div>
 
-{#if membersOpen && selectedChannel && MembersPanel}
-  {@const LoadedMembersPanel = MembersPanel}
-  <LoadedMembersPanel anchor={membersTrigger} channel={selectedChannel} mobileLayout={mobilePresentation} initialPickerOpen={membersPickerOnOpen} onClose={closeChannelMembers} />
+{#if membersOpen && selectedChannel && MembersDialog}
+  {@const LoadedMembersDialog = MembersDialog}
+  <div class="contents" use:portal>
+    {#key selectedChannel.id}<LoadedMembersDialog membersOnly channel={selectedChannel} initialPicker={membersPickerOnOpen ? "agents" : null} onCancel={closeChannelMembers} />{/key}
+  </div>
 {/if}
 
 {#if notesOpen && selectedChannel && NotesPanel}
@@ -558,13 +511,14 @@
   .chat-context-segment { display:flex;height:1.75rem;min-width:0;align-items:center;gap:0.375rem;border-radius:0.375rem;padding-inline:0.375rem;text-align:left; }
   button.chat-context-segment:hover { background:var(--accent);color:var(--accent-foreground); }
   .chat-context-divider { flex:0 0 auto;padding-inline:0.125rem;font-weight:600;color:var(--muted-foreground); }
-  .chat-inline-new-button,.chat-toolbar-icon-button { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
-  .chat-workspace-header:not(.mobilePresentation) :is(.chat-inline-new-button,.chat-toolbar-icon-button) { height:1.75rem;width:1.75rem;border-radius:0.375rem; }
+  /* Trailing actions come from the surface around the header, so the toolbar button rules are global under it. */
+  .chat-inline-new-button,.chat-workspace-header :global(.chat-toolbar-icon-button) { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
+  .chat-workspace-header:not(.mobilePresentation) .chat-inline-new-button,.chat-workspace-header:not(.mobilePresentation) :global(.chat-toolbar-icon-button) { height:1.75rem;width:1.75rem;border-radius:0.375rem; }
   .chat-members-trigger { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
   .chat-workspace-header:not(.mobilePresentation) .chat-members-trigger { min-width:1.75rem;height:1.75rem;padding-inline:0.25rem;border-radius:0.375rem; }
   .chat-members-trigger.open { background-color:var(--accent); }
   @media (hover: hover) {
-    .chat-inline-new-button:hover,.chat-toolbar-icon-button:hover,.chat-members-trigger:hover { background-color:var(--accent); }
+    .chat-inline-new-button:hover,.chat-workspace-header :global(.chat-toolbar-icon-button:hover),.chat-members-trigger:hover { background-color:var(--accent); }
   }
   /* The member count sits past the icon's lower right corner as a small subscript, leaving the icon whole. */
   .chat-members-icon { display:flex;align-items:flex-end; }
@@ -573,6 +527,6 @@
   .chat-branch span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
   @container chat-shell (min-width:760px) { .chat-branch { display:inline-flex; } }
   /* The phone action row uses the same touch targets and round highlights as the Projects and Notes rows. */
-  .mobilePresentation .chat-toolbar-icon-button { width: var(--mobile-chrome-column); }
+  .mobilePresentation :global(.chat-toolbar-icon-button) { width: var(--mobile-chrome-column); }
   .mobilePresentation .chat-members-count { font-size:calc(0.6875rem * var(--type-scale)); }
 </style>

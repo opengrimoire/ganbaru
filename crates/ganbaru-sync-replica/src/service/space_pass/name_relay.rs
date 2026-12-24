@@ -1,8 +1,9 @@
-//! Naming the sharer's relay on a shared space: while the personal space names a relay, the
-//! desktop that anchors a shared space with no server claims the space on that relay on the
-//! authority of the personal space, then sequences the server configuration that names it. The
-//! pass that founds a space runs this right after, and every later pass runs it for a space that
-//! still names no server, so a claim that failed leaves the space direct and is tried again.
+//! Naming the sharer's relay on a shared space: while the vault has a relay for sharing, see
+//! [`relay_for_sharing`], the desktop that anchors a shared space with no server claims the
+//! space on that relay on the authority of the personal space, then sequences the server
+//! configuration that names it. The pass that founds a space runs this right after, and every
+//! later pass runs it for a space that still names no server, so a claim that failed leaves the
+//! space direct and is tried again.
 //!
 //! The claim and the configuration are two steps, and a pass that stops between them leaves a
 //! claimed space the log does not name. The next claim is then refused as already claimed, and
@@ -15,7 +16,7 @@ use crate::now_ms;
 use crate::outbox;
 use crate::relay::{
     Claimant, RelayError, RelayProblem, RelayTarget, claim_space_authorized, holds_claim,
-    live_admin_keys, relay_admin_set,
+    live_admin_keys, relay_admin_set, relay_for_sharing,
 };
 use crate::service::host::SyncHost;
 use crate::service::{RELAY_LOOPBACK, acquire};
@@ -138,17 +139,16 @@ pub(super) fn claim_key(keys: &RelayKeys, key_epoch: u32) -> Option<&SpaceKey> {
         .filter(|key| keys.newest_epoch() == Some(key.epoch()))
 }
 
-/// The relay the shared space `view` should name: the one the personal log `personal` names,
-/// while `own_device_id` anchors the space, both logs take entries, no removal waits for its key
-/// epoch, since a removed device holds the current one, and the space names no server. A space
-/// that already names a server keeps it, since members that reach only that server would not
-/// learn of another one.
-pub(super) fn wanted_relay<'a>(
-    personal: &'a AuthorizationView,
+/// The relay the shared space `view` should name: the relay for sharing of the personal log
+/// `personal`, while `own_device_id` anchors the space, both logs take entries, no removal waits
+/// for its key epoch, since a removed device holds the current one, and the space names no
+/// server. A space that already names a server keeps it, since members that reach only that
+/// server would not learn of another one.
+pub(super) fn wanted_relay(
+    personal: &AuthorizationView,
     view: &AuthorizationView,
     own_device_id: &str,
-) -> Option<&'a Server> {
-    RelayTarget::of(personal)?;
+) -> Option<Server> {
     let takes_entries =
         |log: &AuthorizationView| log.closed_revision.is_none() && log.frozen_at.is_none();
     (view.anchor_device_id == own_device_id
@@ -156,7 +156,7 @@ pub(super) fn wanted_relay<'a>(
         && view.pending_removal.is_none()
         && takes_entries(view)
         && takes_entries(personal))
-    .then_some(personal.server.as_ref())
+    .then(|| relay_for_sharing(personal))
     .flatten()
 }
 
@@ -182,10 +182,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             state.naming.set(RelayNaming::Due, &mut state.status);
             return Ok(false);
         };
-        if self.relay_silent || !state.naming.due(server, Instant::now()) {
+        if self.relay_silent || !state.naming.due(&server, Instant::now()) {
             return Ok(false);
         }
-        match Box::pin(self.claim_and_name(state, personal, &view, server)).await {
+        match Box::pin(self.claim_and_name(state, personal, &view, &server)).await {
             Ok(named) => {
                 state.naming.set(RelayNaming::Due, &mut state.status);
                 Ok(named)

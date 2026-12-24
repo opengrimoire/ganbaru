@@ -3,12 +3,15 @@
 //! through the replica relay API; the server configuration entry runs through the service as an
 //! authority action, and an anchor server is set up in `anchor_server`.
 
+use crate::sync::lan::pairing::PairingManager;
 use ganbaru_sync::local;
-use ganbaru_sync_contracts::ServerMode;
 use ganbaru_sync_contracts::ids::hex;
+use ganbaru_sync_contracts::{Server, ServerMode};
+use ganbaru_sync_network::protocol::anchor::CompanionReason;
+use ganbaru_sync_replica::companion_setup::refusal;
 use ganbaru_sync_replica::relay::{RelayError, RelayProblem, RelayTarget, probe};
 use serde::Serialize;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 use super::authority::{authorization, own_is_admin};
 use super::host::{AppHost, SyncHost};
@@ -23,7 +26,7 @@ use super::service::{AuthorityAction, SyncRuntime, blocking};
 #[cfg(desktop)]
 use ganbaru_sync::Engine;
 #[cfg(desktop)]
-use ganbaru_sync_contracts::{AdminKeyPair, Server, SpaceId};
+use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
 #[cfg(desktop)]
 use ganbaru_sync_network::protocol::anchor::{ANCHOR_SETUP_TEXT_PREFIX, AnchorSetupCode};
 #[cfg(desktop)]
@@ -183,6 +186,19 @@ pub struct SyncServerView {
     pub can_manage: bool,
     /// A probe of a relay, `None` for an anchor server.
     pub probe: Option<SyncServerProbe>,
+    /// The delivery to other people that an anchor server runs, `None` while it is off.
+    pub companion: Option<SyncCompanionView>,
+}
+
+/// The delivery to other people that a full copy runs beside itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncCompanionView {
+    /// Addresses other people use, as `host:port`.
+    pub endpoints: Vec<String>,
+    pub probe: SyncServerProbe,
+    /// Why the server does not run it, `None` while it answers or when the server did not say.
+    pub reason: Option<CompanionReason>,
 }
 
 /// What removing the server did at the relay: the configuration removal always waits for the
@@ -264,13 +280,13 @@ pub(super) async fn admin_context<R: Runtime>(
     Ok((view, AdminContext { space, admin }))
 }
 
-/// The relay the active vault's space names, with the space and this desktop's admin key, which
+/// The relay the active vault shares through, with the space and this desktop's admin key, which
 /// together answer for a mailbox the relay creates without a setup code.
 #[cfg(desktop)]
 pub(crate) struct VaultRelay {
-    /// The relay the selected server configuration names.
+    /// The relay for sharing of the vault: its relay, or the companion of its anchor server.
     pub target: RelayTarget,
-    /// The vault's space, which the relay holds as a claimed space.
+    /// The vault's space, whose admins the relay takes claims from.
     pub space: SpaceId,
     /// This desktop's admin key of the space.
     pub admin: AdminKeyPair,
@@ -278,13 +294,13 @@ pub(crate) struct VaultRelay {
 
 /// The relay of the active vault with this desktop's admin key. Refuses with `NotSyncing` before
 /// the vault syncs, `NotAdmin` on a desktop that is not a live admin, and `NoServer` when the
-/// space names no server or an anchor server, which holds no mailboxes.
+/// space names no server or an anchor server that delivers to nobody else.
 #[cfg(desktop)]
 pub(crate) async fn vault_relay<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<VaultRelay, SyncServerError> {
     let (view, context) = admin_context(app).await?;
-    let target = RelayTarget::of(&view).ok_or(SyncServerError::NoServer)?;
+    let target = RelayTarget::for_sharing(&view).ok_or(SyncServerError::NoServer)?;
     Ok(VaultRelay {
         target,
         space: context.space,
@@ -477,6 +493,7 @@ async fn add_relay<R: Runtime>(
         mode: ServerMode::Relay,
         endpoints: code.endpoints,
         certificate_fingerprint: code.certificate_fingerprint,
+        companion: None,
     };
     if let Err(error) = run_authority(runtime, AuthorityAction::SetServer(Some(server))).await {
         if let Err(cleanup) =
@@ -570,6 +587,46 @@ pub async fn sync_server_status<R: Runtime>(
         certificate_fingerprint: hex(&server.certificate_fingerprint),
         can_manage,
         probe,
+        companion: companion_view(&app, server, can_manage).await?,
+    }))
+}
+
+/// Whether the active vault's server is a full copy that also delivers to other people. Reads
+/// only local state.
+#[tauri::command]
+pub async fn sync_server_delivers<R: Runtime>(app: AppHandle<R>) -> Result<bool, SyncServerError> {
+    let view = authorization(&app).await?;
+    Ok(view
+        .and_then(|view| view.server)
+        .is_some_and(|server| server.companion.is_some()))
+}
+
+/// Probes the companion `server` names. When it does not answer, an admin device asks the server
+/// for the reason, which also makes the server try again.
+async fn companion_view<R: Runtime>(
+    app: &AppHandle<R>,
+    server: &Server,
+    can_manage: bool,
+) -> Result<Option<SyncCompanionView>, SyncServerError> {
+    let Some(companion) = &server.companion else {
+        return Ok(None);
+    };
+    let target = RelayTarget {
+        endpoints: companion.endpoints.clone(),
+        certificate_fingerprint: companion.certificate_fingerprint,
+    };
+    let space = space_id(app).await?;
+    let probe = SyncServerProbe::of(probe(&target, space, RELAY_LOOPBACK).await);
+    let reason = if can_manage && probe.protocol_version.is_none() {
+        let manager = app.state::<PairingManager>().inner().clone();
+        refusal(&manager, server, RELAY_LOOPBACK).await
+    } else {
+        None
+    };
+    Ok(Some(SyncCompanionView {
+        endpoints: companion.endpoints.clone(),
+        probe,
+        reason,
     }))
 }
 

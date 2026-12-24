@@ -265,6 +265,15 @@ export function syncAuthorityDeviceName(t: Translate, device: SyncAuthorityDevic
 }
 
 /**
+ * Asks to confirm a device's removal. A device that syncs through a VPN keeps its place there, so the text also says to
+ * remove it from the VPN.
+ */
+export function syncDeviceRemovalMessage(t: Translate, device: SyncAuthorityDevice, status: Pick<SyncStatusView, "connection">): string {
+  const message = t("sync.authority.removeMessage", syncAuthorityDeviceName(t, device));
+  return status.connection?.network === "overlay" ? `${message} ${t("sync.authority.removeFromVpn")}` : message;
+}
+
+/**
  * Splits a kit code into display lines of whole groups. The code arrives grouped by the native
  * side; the groups are kept as they are.
  */

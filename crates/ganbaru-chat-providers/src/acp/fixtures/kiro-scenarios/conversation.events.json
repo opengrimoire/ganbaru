@@ -1,0 +1,17 @@
+{
+  "calls": [
+    {
+      "call": "start_session",
+      "result": "ok"
+    }
+  ],
+  "events": [
+    {
+      "type": "session_started",
+      "state": "ready"
+    },
+    {
+      "type": "session_configured"
+    }
+  ]
+}

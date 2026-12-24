@@ -5,8 +5,8 @@ import type {
 } from "./types";
 
 /**
- * A header panel of a project. `settings` holds the project-wide settings (identity, members, working folders,
- * and event defaults), and `members` opens the same settings at the members, as the Share button does; `taskSettings`
+ * A header panel of a project. `settings` holds the project-wide settings (identity, members, and working
+ * folders), and `members` opens the same settings at the members, as the Share button does; `taskSettings`
  * holds the task structure the task views share (tags, custom fields, statuses, and priorities); the rest configure the
  * open task view.
  */
@@ -14,6 +14,9 @@ export type ProjectToolbarPanel = "group" | "filters" | "sort" | "customize" | "
 
 /** The two panels that edit the project draft, which ask before discarding unsaved changes. */
 export type ProjectSettingsPanelScope = "project" | "tasks";
+
+/** What the settings dialog edits: a panel's half of the draft, or the defaults the project gives its Calendar events. */
+export type ProjectSettingsDialogScope = ProjectSettingsPanelScope | "calendar";
 
 /** A settings section a panel opens at, scrolled into view. */
 export type ProjectSettingsSection = "members";

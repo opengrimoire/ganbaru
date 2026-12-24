@@ -1,14 +1,36 @@
 /**
- * Timing for the welcome scene on Chat. In the Novel project's #general channel, an at sign typed into the composer
- * opens the reference picker, a short query narrows it to Opus, and Enter accepts Opus, which turns the query into a
- * mention and shows the assignment it will create. The question is typed after the mention and sent, which opens its
- * reply thread, where Opus thinks, reads the chapter, searches the manuscript, folds that work into one line, and
- * streams its reply.
+ * Timing for the welcome scene on Chat. The Novel project's sidebar opens over its channels and closes again. In the
+ * #general channel, an at sign typed into the composer opens the reference picker, a short query narrows it to Opus,
+ * and Enter accepts Opus, which turns the query into a mention and shows the assignment it will create. The question is
+ * typed after the mention and sent, which opens its reply thread, where Opus thinks, reads the chapter, searches the
+ * manuscript, folds that work into one line, and streams its reply. The channel's tab then joins another tab in a tab
+ * group, as `welcome-chat-tabs.ts` times it.
  */
 
-import { cursorClick, cursorKeyboard, cursorRest, cursorRise, WELCOME_CURSOR_TRAVEL_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import { CHAT_TABS_CURSOR, CHAT_TABS_END, CHAT_TABS_TOUCH } from "./welcome-chat-tabs";
+import {
+  cursorClick,
+  cursorKeyboard,
+  cursorRest,
+  cursorRise,
+  cursorSwipes,
+  WELCOME_CURSOR_TRAVEL_MS,
+  type WelcomeCursorScript,
+} from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR } from "./welcome-projects-scene";
+import {
+  WELCOME_EXPLORER_COLLAPSE_TARGET,
+  WELCOME_EXPLORER_EXPAND_TARGET,
+  WELCOME_EXPLORER_FOLD_MS,
+  WELCOME_PHONE_AREA_TARGET,
+  WELCOME_PHONE_PAGE_TARGET,
+  WELCOME_SWIPE_RIGHT_ANCHOR,
+  welcomeDrawerSettled,
+  welcomeDrawerSwipe,
+  welcomeDrawerSwiped,
+  welcomeExplorerMoved,
+} from "./welcome-sidebar";
 
 /** The agents in the channel, by the names their agent identities carry, and the model company each one runs on. */
 export const CHAT_SCENE_AGENTS = [
@@ -34,30 +56,39 @@ export const CHAT_SCENE_STEPS: readonly ChatSceneStepKey[] = ["read", "search"];
 
 /** Moments of the scene, in milliseconds from its start. A tap's beat is the moment it lands. */
 export const CHAT_BEATS = {
+  /**
+   * The sidebar opens, with a swipe on a phone or from its rail on desktop, and closes again: a phone taps the channel,
+   * and desktop folds the sidebar back.
+   */
+  sidebarOpen: 1100,
+  sidebarClose: 3200,
   /** The composer is clicked, and an at sign opens the reference picker. */
-  editorTap: 900,
-  mentionTyped: 1700,
+  editorTap: 4300,
+  mentionTyped: 5100,
   /**
    * A query narrows the picker to Opus, and Opus is accepted, which turns the query into a mention: with Enter, as
    * the picker completes its highlighted row from the keyboard, or with a tap on a phone.
    */
-  queryTypeStart: 2400,
-  queryTypeEnd: 2700,
-  pick: 3650,
+  queryTypeStart: 5800,
+  queryTypeEnd: 6100,
+  pick: 7050,
   /** The question is typed after the mention and sent, which posts it to the channel. */
-  typeStart: 4390,
-  typeEnd: 5790,
-  sendTap: 6740,
+  typeStart: 7790,
+  typeEnd: 9190,
+  sendTap: 10140,
   /** The message's reply thread opens beside the channel, or over it where there is no room for both. */
-  threadOpen: 7040,
+  threadOpen: 10440,
   /** Opus's reply starts with a thought, reads the chapter, then searches the manuscript. */
-  replyStart: 7540,
-  readStart: 8140,
-  searchStart: 8940,
+  replyStart: 10940,
+  readStart: 11540,
+  searchStart: 12340,
   /** The work folds into one line, the reply streams in, and the turn ends. */
-  fold: 9740,
-  streamEnd: 11540,
-  end: 12540,
+  fold: 13140,
+  streamEnd: 14940,
+  /** The reply has been on screen long enough to read. */
+  replyRead: 15940,
+  /** The channel's tab and the Characters tab become a tab group, as `welcome-chat-tabs.ts` times it. */
+  end: CHAT_TABS_END,
 } as const;
 
 const B = CHAT_BEATS;
@@ -66,7 +97,7 @@ const B = CHAT_BEATS;
 export const CHAT_END_HOLD_MS = 900;
 
 /** The frame shown as a still with reduced motion: the reply in full under its folded work, in the open thread. */
-export const CHAT_STILL = B.end;
+export const CHAT_STILL = B.replyRead;
 
 /** How long the reference picker and the assignment preview take to rise in, and the picker to fade out. */
 export const CHAT_PICKER_ENTER_MS = 160;
@@ -90,6 +121,20 @@ const CHAT_SHIMMER_LEAD_MS = 250;
 
 /** The seconds the summary line says the turn worked for. */
 export const CHAT_SCENE_WORKED_SECONDS = 8;
+
+/** The phone swipe that brings in the sidebar, and the channel's row in it, whose tap moves the sidebar back out. */
+export const CHAT_SIDEBAR_SWIPE = welcomeDrawerSwipe(B.sidebarOpen);
+export const CHAT_SIDEBAR_CHANNEL_TARGET = "chat-sidebar-channel";
+
+/** How far the phone's sidebar has come in, from 0 to 1. */
+export function chatSidebarShown(elapsed: number): number {
+  return welcomeDrawerSwiped(elapsed, CHAT_SIDEBAR_SWIPE) * (1 - welcomeDrawerSettled(elapsed, B.sidebarClose));
+}
+
+/** How far the desktop explorer has opened from its rail, from 0 to 1. */
+export function chatExplorerExpanded(elapsed: number): number {
+  return welcomeExplorerMoved(elapsed, B.sidebarOpen) - welcomeExplorerMoved(elapsed, B.sidebarClose);
+}
 
 /** Whether the composer holds the caret: from the click into it until Send. */
 export function chatComposerFocused(elapsed: number): boolean {
@@ -235,6 +280,7 @@ export function chatStreamedReply(elapsed: number, reply: string): string {
 
 /** A phone scene's taps, each from 0 to 1 as it presses. */
 export interface ChatSceneTouches {
+  channel: number;
   editor: number;
   pick: number;
   send: number;
@@ -243,6 +289,7 @@ export interface ChatSceneTouches {
 /** A phone scene's taps at `elapsed`. */
 export function chatTouches(elapsed: number): ChatSceneTouches {
   return {
+    channel: filmTap(elapsed, B.sidebarClose),
     editor: filmTap(elapsed, B.editorTap),
     pick: filmTap(elapsed, B.pick),
     send: filmTap(elapsed, B.sendTap),
@@ -253,15 +300,18 @@ export function chatTouches(elapsed: number): ChatSceneTouches {
 const CHAT_CURSOR_THREAD_REST = B.threadOpen + CHAT_THREAD_OPEN_MS + WELCOME_CURSOR_TRAVEL_MS;
 
 /**
- * The desktop pointer's path through the scene: it clicks into the composer and waits while the picker opens and
- * narrows, stays there while Enter accepts Opus and the question is typed, then clicks Send and rests
- * over the thread as Opus replies.
+ * The desktop pointer's path through the scene: it opens the sidebar and folds it back, clicks into the composer and
+ * waits while the picker opens and narrows, stays there while Enter accepts Opus and the question is typed, then clicks
+ * Send, rests over the thread as Opus replies, and groups the tabs.
  */
 export const CHAT_CURSOR: WelcomeCursorScript = [
   cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("chat-editor", B.editorTap, { glyph: "text", after: 0, stays: true }),
+  cursorClick(WELCOME_EXPLORER_EXPAND_TARGET, B.sidebarOpen),
+  cursorClick(WELCOME_EXPLORER_COLLAPSE_TARGET, B.sidebarClose, { after: B.sidebarOpen + WELCOME_EXPLORER_FOLD_MS }),
+  cursorClick("chat-editor", B.editorTap, { glyph: "text", after: B.sidebarClose, stays: true }),
   cursorClick("chat-send", B.sendTap, { after: B.typeEnd }),
   cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+  ...CHAT_TABS_CURSOR,
 ];
 
 /** The phone touch's target on the picker's row for the agent the scene mentions. */
@@ -275,17 +325,20 @@ const CHAT_MENTION_KEYBOARD = cursorKeyboard(B.editorTap, B.queryTypeEnd);
 const CHAT_QUESTION_KEYBOARD = cursorKeyboard(B.pick, B.typeEnd);
 
 /**
- * The phone's touch through the scene, on the desktop pointer's path with the phone's one extra tap: it taps into the
- * composer and drops out of view to the keyboard while the at sign and the query are typed. Once they are, it comes
+ * The phone's touch through the scene: it swipes the page off the sidebar and taps the channel there, then taps into
+ * the composer and drops out of view to the keyboard while the at sign and the query are typed. Once they are, it comes
  * back up to tap Opus, where a desktop accepts it with Enter, drops to the keyboard again while the question is typed,
- * comes back up once it is to tap Send, and rests over the thread as Opus replies.
+ * comes back up once it is to tap Send, rests over the thread as Opus replies, and groups the tabs.
  */
 export const CHAT_TOUCH: WelcomeCursorScript = [
   cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("chat-editor", B.editorTap, { after: 0 }),
+  ...cursorSwipes(WELCOME_PHONE_AREA_TARGET, WELCOME_PHONE_PAGE_TARGET, CHAT_SIDEBAR_SWIPE, { anchor: WELCOME_SWIPE_RIGHT_ANCHOR }),
+  cursorClick(CHAT_SIDEBAR_CHANNEL_TARGET, B.sidebarClose, { after: CHAT_SIDEBAR_SWIPE[0].press.end }),
+  cursorClick("chat-editor", B.editorTap, { after: B.sidebarClose }),
   CHAT_MENTION_KEYBOARD,
   cursorClick(CHAT_PICK_TARGET, B.pick, cursorRise(CHAT_MENTION_KEYBOARD)),
   CHAT_QUESTION_KEYBOARD,
   cursorClick("chat-send", B.sendTap, cursorRise(CHAT_QUESTION_KEYBOARD)),
   cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+  ...CHAT_TABS_TOUCH,
 ];

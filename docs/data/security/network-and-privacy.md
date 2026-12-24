@@ -8,6 +8,7 @@ Current code uses the network only for these feature-owned purposes:
 
 - Update checks: the desktop updater and, on Android, the GitHub releases API. A direct APK update that the user starts downloads the signed checksums and the APK from GitHub releases.
 - User-selected coding-agent providers. Their native processes contact their configured service.
+- The public ACP registry: its list of agents and their icons, read from `cdn.agentclientprotocol.com` when the person opens the agent picker, at most once a day. The request names only a generic client. Redirects are refused, and the list, each icon, and the number of agents have limits. Icons draw as images, so their markup never enters the page.
 - Chat hosted source control: GitHub, GitLab, and Azure DevOps through their user-installed CLIs, and Bitbucket through its API with a stored credential.
 - YouTube playback, metadata, and thumbnails for the Music player.
 - User-initiated Notion API import, and remote icon import from a user-supplied URL.
@@ -102,11 +103,13 @@ A non-member that only listens learns that a Ganbaru sync listener runs on the n
 
 ### Server connections
 
-Connections to a self-hosted [server](../../platforms/server/README.md) use TCP 43823 by default. Each uses TLS 1.3 pinned to the fingerprint in the setup code. They occur in three cases:
+Connections to a self-hosted [server](../../platforms/server/README.md) use TCP 43823 by default. Each uses TLS 1.3 pinned to the fingerprint in the setup code. They occur in these cases:
 
 - An enrolled device dials the endpoints that the selected server configuration names.
 - A desktop that adds a server dials the endpoints in the pasted setup code.
 - A desktop or phone that joins or recovers through an anchor server dials the endpoints in its setup code, from any network.
+
+They occur in one more case with TCP 43824 by default. A device that shares through an anchor server dials the [companion relay](../sync.md#companion-relay) at its public address, or at the anchor's own address after a failure. Both use the companion's own pinned certificate.
 
 These endpoints may be public. Release builds refuse loopback server addresses. Every other new device joins on the local network.
 
@@ -220,18 +223,40 @@ These outcomes stay possible:
 - A server restored from a backup serves its old epoch until an up-to-date pass registers the newer one.
 - A member away past the window needs a direct connection. A removed device learns of its removal over one.
 
-A removed or demoted admin keeps relay admin authority until a live admin device learns the change and completes a relay pass, because only the devices hold the chain. Until then, the key can run any relay admin command: remove honest admin keys, remove the space, or take or repair the relay's epochs. A repair back to an old epoch makes lagging members seal new records the removed device can open. The anchor retires the key first, so a demoted admin can delay the space but not keep the anchor out. In a space claimed with a setup code, the key can also claim further spaces that outlive its removal. While a space has claimed others, it keeps only half of its quota, and the relay trims its oldest data above that.
+On a companion relay, the anchor supplies the admin keys from its verified log. So an admin who was removed can claim nothing more there once the server learns of the removal. On any other relay, a removed or demoted admin keeps relay admin authority until a live admin device learns the change and completes a relay pass, because only the devices hold the chain. Until then, the key can run any relay admin command: remove honest admin keys, remove the space, or take or repair the relay's epochs. A repair back to an old epoch makes lagging members seal new records the removed device can open. The anchor retires the key first, so a demoted admin can delay the space but not keep the anchor out. In a space claimed with a setup code, the key can also claim further spaces that outlive its removal. While a space has claimed others, it keeps only half of its quota, and the relay trims its oldest data above that.
 
 Members of a shared space, read-only ones included, can fill it on the relay, because the relay checks only the access key. That never trims the vault that claimed the space. It can trim another shared space of the same claimant when that one is the larger.
 
 An always-on anchor is outside this boundary, because it is a member that holds the keys and reads the whole vault. Revocation prevents future operations and key distribution. It cannot erase plaintext already on an offline device or external provider. See [Synchronization](../sync.md).
 
+### Companion process
+
+**Implemented in source.** An anchor server that delivers to other people runs the relay as a second process. The anchor holds the vault and its keys, and the companion takes bytes from strangers. The operating system must therefore separate them:
+
+- The companion confines itself before it reads any input or starts a thread. Landlock lets it reach only its own `companion` folder. A list of allowed system calls refuses everything else.
+- It can open no connection, start no program, and act on no other process. The anchor opens the listening port and hands it over.
+- It checks from inside that both mechanisms refuse something, and only then reports that it is confined.
+- Without this confinement, it does not start. The anchor keeps the full copy, and the app says that it cannot deliver to other people. There is no unconfined mode.
+- The anchor treats it as hostile. They exchange only small messages of fixed maximum size over one local socket, and the anchor never opens a file in `companion`. It receives public keys and a space id, and never a secret of the vault.
+- It has limits for memory, files, threads, and disk. A crash restarts it with growing waits, and never stops the anchor.
+- The anchor process is not dumpable, so another process of the same user cannot read its memory.
+
+Strangers reach nothing more than on a relay: the bounded handshake and the mailbox deposits below. The companion issues no setup code.
+
+The limits of this separation:
+
+- It needs Linux 5.13 or later, built with Landlock. Raspberry Pi OS, Unraid, and Synology DSM do not have it.
+- It relies on the kernel. A kernel flaw could break it, which a relay on another machine avoids.
+- A companion that was broken into can ask whether a file with a known name exists, and how large it is. It cannot list folders or read contents.
+- A hostile companion can fill the disk until the next check, at most 10 seconds later. The anchor then stops it and deletes its folder.
+- People who share with the person learn the public address of their server.
+
 ### Relay mailboxes
 
-**Implemented in source; the desktop polls the mailbox.** A relay can also hold contact mailboxes. A desktop creates one under Settings > Contacts > Invitations.
+**Implemented in source; the desktop polls the mailbox.** A relay can also hold contact mailboxes. A desktop creates one from the **Invitation server** row in Settings > Contacts.
 
 - The owner key derives from the person secret.
-- Creation needs a relay setup code, or a vault admin key signature on the relay that the vault uses. That signature tells the relay which vault created which mailbox.
+- Creation needs a relay setup code, or a vault admin key signature on the relay that the vault uses, a companion relay included. That signature tells the relay which vault created which mailbox.
 - Anyone who holds the address can deposit. Only the owner key polls, acknowledges, and removes.
 - Each message is sealed with HPKE to the recipient's encryption key and signed inside the seal by the sender's person key. The relay cannot read it or learn who sent it.
 

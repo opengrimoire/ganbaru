@@ -5,6 +5,7 @@
   import { calendarZoomGridMinutesForPercent, calendarZoomHourHeightForPercent } from "$lib/calendar/zoom-levels";
   import { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import { WELCOME_PHONE_CALENDAR_TOOLBAR_H } from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
+  import { WELCOME_TITLE_BAR_PX } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
 
   /**
@@ -20,7 +21,7 @@
   const MIN_CANVAS_W = WELCOME_MIN_CANVAS_W;
   const MAX_CANVAS_W = 920;
   /** The title bar on desktop, tall enough for its label, or the Calendar toolbar on a phone. */
-  const TOP_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : 36;
+  const TOP_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : WELCOME_TITLE_BAR_PX;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   const HEADER_H = 40;

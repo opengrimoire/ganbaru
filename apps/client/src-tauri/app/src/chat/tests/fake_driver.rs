@@ -533,7 +533,8 @@ pub fn send_request(turn_id: &str) -> SendTurnRequest {
         "modelId": null,
         "modelOptions": [],
         "modes": modes_json(),
-        "developerInstructions": null
+        "developerInstructions": null,
+        "forAnotherPerson": false
     }))
     .unwrap()
 }

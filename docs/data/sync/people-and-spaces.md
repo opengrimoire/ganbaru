@@ -85,7 +85,7 @@ A device live in a shared parent joins each child space that the parent binds, w
 
 The device then fetches the child's checkpoint from that anchor and imports it against the charter digest of the bind. The anchor refuses the checkpoint to a device that the parent removed or is removing.
 
-A device that cannot reach the child's anchor on the LAN asks through the parent's relay. This needs a desktop anchor, and the requester must be a contact of the person whose device anchors the child. The anchor applies the same gate, and grants a one-time checkpoint download only when both spaces name the same relay. It drops replayed requests and answers no refusal. A space whose sharer has no relay moves changes between people only over direct links to its anchor.
+A device that cannot reach the child's anchor on the LAN asks through the parent's relay. This needs a desktop anchor, and the requester must be a contact of the person whose device anchors the child. The anchor applies the same gate, and grants a one-time checkpoint download only when both spaces name the same relay. It drops replayed requests and answers no refusal. A space whose sharer has no relay moves changes between people only over direct links to its anchor. An anchor server counts as a relay here only while its [companion relay](../sync.md#companion-relay) is on.
 
 A device without the person key, or one the parent's anchor enrolled, does not ask on its own. It reaches a child through the personal enrollments, once another device of its person that holds the key is live there.
 
@@ -104,10 +104,9 @@ Implementation gap: the engine lets the anchor remove a person admitted directly
 
 ## Closing, adopting, and leaving spaces
 
-Stop sharing ends a shared space on its anchor:
+Stop sharing removes every person who was admitted directly, other than the owner, and rotates the key. The space stays open with its owner, so sharing again is one admission. People who hold access through a parent space keep it.
 
-1. The anchor removes every person other than the owner.
-2. It sequences a space close, signed by a device of a person who holds `manage_space`. The close is valid only when the owner is the only person left.
+A space close is a separate log entry, signed by a device of a person who holds `manage_space`. It is valid only when the owner is the only person left. No command writes one today.
 
 The log refuses every entry after a close. The closed space keeps its rows with the owner, seals and applies nothing, and exchanges authorization records only. Content never merges back into the personal space.
 

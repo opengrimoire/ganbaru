@@ -2,6 +2,7 @@
   import { onMount, tick, type Snippet } from "svelte";
   import { activateIsolatingKeyboardLayer, activateModalFocus } from "$lib/modal-focus";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { cn } from "$lib/utils";
   import { createBackdropPress } from "$lib/utils/backdrop-press";
   import { portal } from "$lib/utils/portal";
 
@@ -12,6 +13,8 @@
   let {
     label,
     surface = "var(--card)",
+    layer = "picker",
+    class: className = "",
     onClose,
     children,
   }: {
@@ -19,6 +22,10 @@
     label: string;
     /** Background color of the dialog, the theme dialog color by default. */
     surface?: string;
+    /** `picker` paints above every settings dialog. `panel` lets a settings dialog opened from this one cover it. */
+    layer?: "picker" | "panel";
+    /** Extra classes for the dialog surface. */
+    class?: string;
     onClose: () => void;
     children: Snippet;
   } = $props();
@@ -57,7 +64,7 @@
   use:portal
   data-app-floating-surface
   data-calendar-edit-close-ignore
-  class="fixed z-100 flex items-center justify-center"
+  class={cn("fixed flex items-center justify-center", layer === "panel" ? "z-80" : "z-100")}
   style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: calc(var(--safe-area-top) + 1rem) calc(var(--safe-area-right) + 1rem) calc(var(--safe-area-bottom) + 1rem) calc(var(--safe-area-left) + 1rem);"
   onpointerdown={backdropPress.start}
   onclick={(event) => { event.stopPropagation(); if (backdropPress.isClick(event)) onClose(); }}
@@ -65,7 +72,7 @@
   <div class="surface-backdrop absolute inset-0"></div>
   <div
     bind:this={element}
-    class="surface-dialog relative z-10 max-h-full w-full max-w-96 overflow-y-auto p-4 outline-none"
+    class={cn("surface-dialog relative z-10 max-h-full w-full max-w-96 overflow-y-auto p-4 outline-none", className)}
     style:--foreground="var(--card-foreground)"
     style:background-color={surface}
     role="dialog"

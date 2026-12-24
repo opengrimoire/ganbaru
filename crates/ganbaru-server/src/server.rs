@@ -46,7 +46,7 @@ use ganbaru_sync_network::protocol::relay::{
 };
 use ganbaru_sync_network::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
-    read_frame_length, write_frame,
+    read_frame_length, send_at_once, write_frame,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -381,6 +381,7 @@ impl RelayServer {
         let Some(permit) = self.shared.pending.try_acquire(source) else {
             return;
         };
+        send_at_once(&stream);
         let acceptor = self.acceptor.clone();
         let shared = Arc::clone(&self.shared);
         tokio::spawn(async move {

@@ -1,10 +1,5 @@
 import type { SearchResult } from "$lib/api/navigation-search";
 
-/** A row the search tab lists: a place it found, or an open tab, listed when the strip has no room to show them all. */
-export type SearchTabRow =
-  | { type: "place"; key: string; result: SearchResult }
-  | { type: "tab"; key: string; tabId: string };
-
 /** A search the draft waits on. `token` tells its answer apart from those of earlier searches. */
 export interface SearchDraftRequest {
   token: number;
@@ -25,10 +20,10 @@ export interface SearchDraftState {
    * as a browser's address bar does, so Backspace removes what the person typed instead of the completion.
    */
   completes: boolean;
-  /** Rows of the latest answered search. */
-  rows: readonly SearchTabRow[];
-  /** Whether any search has answered yet. */
-  answered: boolean;
+  /** Places the latest answered search found. */
+  rows: readonly SearchResult[];
+  /** The text whose answer `rows` holds, or null until a search answers. */
+  answeredQuery: string | null;
   /** The search still waiting for its answer; the rows stay those of the previous search until it answers. */
   pending: SearchDraftRequest | null;
   failure: SearchDraftFailure | null;
@@ -53,16 +48,24 @@ function search(state: SearchDraftState, changes: Partial<SearchDraftState>): Se
   return { state: { ...next, pending: request, queuedPick: null, lastToken: request.token }, request };
 }
 
+/**
+ * The row highlighted when rows arrive: the top pick of typed text, or none before anything is typed, so Enter in a
+ * fresh field goes nowhere until a key or the pointer picks a row.
+ */
+function initialHighlight(query: string): number {
+  return query.trim() === "" ? -1 : 0;
+}
+
 /** A new draft with nothing typed yet. */
 export function openSearchDraft(): SearchDraftStep {
   return search({
     query: "",
     completes: false,
     rows: [],
-    answered: false,
+    answeredQuery: null,
     pending: null,
     failure: null,
-    highlight: 0,
+    highlight: initialHighlight(""),
     queuedPick: null,
     lastToken: 0,
   }, {});
@@ -91,25 +94,33 @@ function resolvePick(state: SearchDraftState, index: number | null): number | un
   return target >= 0 && target < state.rows.length ? target : undefined;
 }
 
-/** Take the answer to a search, highlighting the top pick. An answer to an older search is ignored. */
+/** Take the answer to a search, highlighting the top pick of typed text. An answer to an older search is ignored. */
 export function answerDraftSearch(
   state: SearchDraftState,
   token: number,
-  rows: readonly SearchTabRow[],
+  rows: readonly SearchResult[],
 ): SearchDraftStep {
   if (state.pending?.token !== token) return { state };
   const queued = state.queuedPick;
   const next: SearchDraftState = {
     ...state,
     rows,
-    answered: true,
+    answeredQuery: state.query,
     pending: null,
     failure: null,
-    highlight: 0,
+    highlight: initialHighlight(state.query),
     queuedPick: null,
   };
   const pick = queued ? resolvePick(next, queued.index) : undefined;
   return pick === undefined ? { state: next } : { state: next, pick };
+}
+
+/**
+ * Whether the latest answer found nothing for typed text. It holds while the next search is pending, so the list keeps
+ * saying so until that search answers.
+ */
+export function draftFoundNothing(state: SearchDraftState): boolean {
+  return state.rows.length === 0 && state.answeredQuery !== null && state.answeredQuery.trim() !== "";
 }
 
 /** Record that a search failed. A failure of an older search is ignored. */
@@ -147,16 +158,21 @@ function startsLike(title: string, prefix: string): boolean {
   return title.slice(0, prefix.length).localeCompare(prefix, undefined, { sensitivity: "base" }) === 0;
 }
 
+/** Marks before the first letter or digit of a title, such as the one before a channel's name. */
+const LEADING_MARKS = /^[^\p{L}\p{N}]+(?=[\p{L}\p{N}])/u;
+
 /**
  * The text that completes the query inline: the rest of the top pick's title when the title starts with what was
- * typed. There is none while a search is pending, after a deletion, or once the highlight moved off the top pick.
+ * typed, with or without the marks before its first word. While a search is pending, the top pick shown still completes
+ * text it starts with, so typing along a name never blinks. There is none after a deletion, or once the highlight moved
+ * off the top pick.
  */
 export function draftCompletion(state: SearchDraftState): string {
-  if (!state.completes || state.pending || state.highlight !== 0 || state.query.trim() === "") return "";
-  const row = state.rows[0];
-  if (row?.type !== "place") return "";
-  const { title } = row.result;
-  return title.length > state.query.length && startsLike(title, state.query) ? title.slice(state.query.length) : "";
+  if (!state.completes || state.highlight !== 0 || state.query.trim() === "") return "";
+  const title = state.rows[0]?.title;
+  if (title === undefined) return "";
+  const name = [title, title.replace(LEADING_MARKS, "")].find((candidate) => startsLike(candidate, state.query));
+  return name?.slice(state.query.length) ?? "";
 }
 
 /** Take the inline completion into the query, keeping the top pick highlighted while the search runs again. */
@@ -189,17 +205,4 @@ export function highlightSegments(title: string, ranges: readonly (readonly [num
   }
   if (cursor < title.length || segments.length === 0) segments.push({ text: title.slice(cursor), match: false });
   return segments;
-}
-
-/**
- * The rows shown before anything is typed: none, unless the strip has no room to show every tab, when they are the open
- * tabs `tabIds` names.
- */
-export function tabRows(tabIds: readonly string[]): SearchTabRow[] {
-  return tabIds.map((tabId): SearchTabRow => ({ type: "tab", key: `tab:${tabId}`, tabId }));
-}
-
-/** A row for a search result. */
-export function placeRow(result: SearchResult): SearchTabRow {
-  return { type: "place", key: result.key, result };
 }

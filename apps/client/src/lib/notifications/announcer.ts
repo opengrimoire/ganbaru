@@ -17,7 +17,7 @@ export type ListNotificationTarget =
   | { kind: "list" }
   | { kind: "invitations"; invitationId: string | null }
   | { kind: "contacts" }
-  | { kind: "settings"; section: "data" | "about" };
+  | { kind: "settings"; section: "data" | "about" | "agents" };
 
 /** The localized text and target of one list notification. */
 export interface ListNotificationText {
@@ -37,14 +37,17 @@ export interface ListNotificationChoices {
   includeContent: boolean;
   /** Whether app updates notify, the update notifications switch. */
   appUpdatesEnabled: boolean;
+  /** Whether an agent that cannot work notifies, the Chat switch for failures. */
+  agentFailuresEnabled: boolean;
   /** Whether sync, recovery, and backup rows notify. */
   syncEnabled: boolean;
 }
 
-/** The rows to announce under `choices`: rows about another person, sync, and app updates only while their switch is on. */
+/** The rows to announce under `choices`: rows about another person, an agent, sync, and app updates only while their switch is on. */
 export function announcedRows(items: readonly NotificationItem[], choices: ListNotificationChoices): NotificationItem[] {
   return items.filter((item) => {
     if (PEOPLE_SOURCES.has(item.source)) return choices.peopleEnabled;
+    if (item.source === "agentModel") return choices.agentFailuresEnabled;
     if (item.source === "appUpdate") return choices.appUpdatesEnabled;
     if (SYNC_SOURCES.has(item.source)) return choices.syncEnabled;
     return true;
@@ -151,7 +154,7 @@ export function createListAnnouncer<Timer>(dependencies: ListAnnouncerDependenci
 export const LIST_NOTIFICATION_OPEN_EVENT = "list-notification-open";
 
 const LIST_TARGET_KINDS = ["list", "invitations", "contacts", "settings"] as const;
-const SETTINGS_SECTIONS = ["data", "about"] as const;
+const SETTINGS_SECTIONS = ["data", "about", "agents"] as const;
 
 /**
  * Validates the target a list notification names.

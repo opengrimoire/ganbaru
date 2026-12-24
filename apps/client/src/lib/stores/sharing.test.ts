@@ -12,7 +12,6 @@ const api = vi.hoisted(() => ({
   setMemberAccess: vi.fn(),
   setScopeRestricted: vi.fn(),
   shareScope: vi.fn(),
-  shareSummary: vi.fn(),
   stopSharingScope: vi.fn(),
   transferOwnership: vi.fn(),
   withdrawInvitation: vi.fn(),
@@ -55,6 +54,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     restricted: false,
     anchoredHere: true,
     childSpacesOpen: true,
+    invitationsReady: true,
     isChild: false,
     shareBlock: null,
     earlierShares: [],
@@ -84,14 +84,12 @@ function member(personKey: string, isSelf: boolean, name: string | null): ScopeM
   };
 }
 
-const counts = { pages: 1, databases: 0, outsideLinks: 0, tasks: 2, channels: 0, files: 0, assetBytes: 0, capped: false, earlierShares: [] };
-
 const projectOne = { scope: { kind: "project", rootKey: "p1" }, title: "Garden" } as const;
 const insideGarden = { ...projectOne, parent: { title: "Garden", foundable: true } } as const;
 const projectTwo = { scope: { kind: "project", rootKey: "p2" }, title: "Kitchen" } as const;
 
-const invite = (membership: "inherit" | "restricted" | null, keepSeparate: ScopeRef[] = []) =>
-  ({ kind: "invite", personKey: "k", level: "can_comment", accessEndsAt: null, share: membership === null ? null : { membership, keepSeparate } }) as const;
+const invite = (membership: "inherit" | "restricted" | null) =>
+  ({ kind: "invite", personKey: "k", level: "can_comment", accessEndsAt: null, share: membership }) as const;
 
 async function sharing() {
   const { getSharing } = await import("./sharing.svelte");
@@ -192,17 +190,15 @@ describe("sharing store", () => {
     store.close();
   });
 
-  it("shares a private scope with its first invite once the summary is shown", async () => {
+  it("shares a private scope with its first invite", async () => {
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
-    api.shareSummary.mockResolvedValue(counts);
     api.shareScope.mockResolvedValue({ earlierShares: [], removedAgents: 0 });
     api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    expect(store.summary).toEqual(counts);
     await store.submit(invite("inherit"));
-    expect(api.shareScope).toHaveBeenCalledWith(projectOne.scope, []);
+    expect(api.shareScope).toHaveBeenCalledWith(projectOne.scope);
     expect(api.issueInvitation).toHaveBeenCalled();
     expect(store.access?.sharing).toBe("shared");
     store.close();
@@ -210,7 +206,6 @@ describe("sharing store", () => {
 
   it("says how many local agents a project share took off its tasks", async () => {
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
-    api.shareSummary.mockResolvedValue(counts);
     api.shareScope.mockResolvedValue({ earlierShares: [], removedAgents: 2 });
     api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
@@ -221,21 +216,16 @@ describe("sharing store", () => {
     store.close();
   });
 
-  it("keeps the chosen earlier shares out of a project share and shows what it did until the list says", async () => {
-    const plan = { kind: "notes_page", rootKey: "n1", title: "Plan", others: 2, effect: "joins" } as const;
-    const planRef: ScopeRef = { kind: "notes_page", rootKey: "n1" };
+  it("shows what a project share did to the items shared before until the list says", async () => {
+    const plan = { kind: "notes_page", rootKey: "n2", title: "Plan", others: 2, effect: "requested" } as const;
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access({ sharing: "pending" }));
-    api.shareSummary.mockResolvedValue({ ...counts, earlierShares: [plan] });
-    api.shareScope.mockResolvedValue({ earlierShares: [{ ...plan, effect: "kept_separate" }], removedAgents: 0 });
+    api.shareScope.mockResolvedValue({ earlierShares: [plan], removedAgents: 0 });
     api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    store.setKeepSeparate(planRef, true);
-    expect(store.keepSeparate).toEqual([planRef]);
-    await store.submit(invite("inherit", [planRef]));
-    expect(api.shareScope).toHaveBeenCalledWith(projectOne.scope, [planRef]);
-    expect(store.earlierShares).toEqual([{ ...plan, effect: "kept_separate" }]);
+    await store.submit(invite("inherit"));
+    expect(store.earlierShares).toEqual([plan]);
     store.close();
   });
 
@@ -256,7 +246,6 @@ describe("sharing store", () => {
 
   it("founds a restricted child through the restricted command", async () => {
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access({ restricted: true, isChild: true }));
-    api.shareSummary.mockResolvedValue(counts);
     api.setScopeRestricted.mockResolvedValue(undefined);
     api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
@@ -271,7 +260,6 @@ describe("sharing store", () => {
 
   it("retries a failed invite after a successful first share without sharing again", async () => {
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
-    api.shareSummary.mockResolvedValue(counts);
     api.shareScope.mockResolvedValue({ earlierShares: [], removedAgents: 0 });
     api.issueInvitation.mockRejectedValueOnce({ code: "relay_unavailable", message: "down" }).mockResolvedValueOnce({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
@@ -285,19 +273,6 @@ describe("sharing store", () => {
     expect(api.shareScope).toHaveBeenCalledTimes(1);
     expect(api.issueInvitation).toHaveBeenCalledTimes(2);
     expect(store.failure).toBeNull();
-    store.close();
-  });
-
-  it("keeps a summary failure on its own line and reads it again on retry", async () => {
-    api.loadScopeAccess.mockResolvedValue(privateAccess());
-    api.shareSummary.mockRejectedValueOnce({ code: "failed", message: "x" }).mockResolvedValueOnce(counts);
-    const store = await sharing();
-    store.open(projectOne);
-    await settle();
-    expect(store.state).toMatchObject({ phase: "ready", summary: { status: "failed" } });
-    store.retrySummary();
-    await settle();
-    expect(store.summary).toEqual(counts);
     store.close();
   });
 
@@ -460,7 +435,6 @@ describe("finishing a share", () => {
     vi.useFakeTimers();
     try {
       api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access({ sharing: "pending" }));
-      api.shareSummary.mockResolvedValue(counts);
       api.shareScope.mockResolvedValue({ earlierShares: [], removedAgents: 0 });
       api.issueInvitation.mockRejectedValue({ code, message: "x" });
       const store = await sharing();

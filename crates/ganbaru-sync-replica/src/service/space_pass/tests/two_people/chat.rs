@@ -667,7 +667,7 @@ const OTHER_CONVERSATION: &str = "conversation-roadmap";
 
 /// Alice posts a message in `conversation` under a key minted from `unique`, and returns the
 /// message's item key.
-async fn post(alice: &Person, conversation: &str, unique: &str) -> String {
+pub(super) async fn post(alice: &Person, conversation: &str, unique: &str) -> String {
     let person = alice.key().public_key().contact_id();
     let item = ganbaru_sync_contracts::creator_key("conversation-item", &person, unique)
         .expect("creator key")

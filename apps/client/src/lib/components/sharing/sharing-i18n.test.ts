@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, EARLIER_SHARE_EFFECTS, LAPSED_CHANGES, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
+import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, LAPSED_CHANGES, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
 import { GRANTABLE_ACCESS_LEVELS } from "$lib/components/contacts/model";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
@@ -41,7 +41,7 @@ describe("share dialog text", () => {
 
   it.each(catalogs)("keeps the general access and stop texts to one phrase in %s", (_language, collaboration) => {
     const { generalAccess, stop, confirm } = collaboration.share;
-    for (const text of [generalAccess.fixed, generalAccess.closed, generalAccess.blocked, stop.description]) expectPhrase(text);
+    for (const text of [generalAccess.fixed, generalAccess.closed, generalAccess.blocked]) expectPhrase(text);
     expect(generalAccess.inheritNamed("Garden")).toContain("Garden");
     expect(generalAccess.closedNamed("Garden")).toContain("Garden");
     expect(generalAccess.blockedNamed("Garden")).toContain("Garden");
@@ -49,18 +49,8 @@ describe("share dialog text", () => {
     expect(confirm.transferMessage("Ana")).toContain("Ana");
   });
 
-  it.each(catalogs)("words every effect of a project share on an earlier share as one phrase in %s", (_language, collaboration) => {
-    const { summary } = collaboration.share;
-    for (const effect of EARLIER_SHARE_EFFECTS) expectPhrase(summary.earlier[effect]);
-    for (const text of [summary.earlier.joinsAlone, summary.earlier.joinedAlone]) expectPhrase(text);
-    for (const text of [summary.notShared, summary.cleared, summary.earlierHeading]) expectPhrase(text);
-  });
-
-  it.each(catalogs)("puts the names and counts into the summary and status lines in %s", (_language, collaboration) => {
-    const { summary, status, toast } = collaboration.share;
-    expect(summary.line("3 pages")).toContain("3 pages");
-    expect(summary.pages(1, "1")).not.toBe(summary.pages(2, "1"));
-    expect(summary.filesSize("1 MB")).toContain("1 MB");
+  it.each(catalogs)("puts the names and counts into the status lines in %s", (_language, collaboration) => {
+    const { status, toast } = collaboration.share;
     expect(status.inheritedFrom("Garden")).toContain("Garden");
     expect(status.invitedExpires("Dec 5")).toContain("Dec 5");
     expect(status.endsOn("Dec 5")).toContain("Dec 5");
@@ -129,16 +119,13 @@ describe("shared indicator text", () => {
 });
 
 describe("agent grants text", () => {
-  it.each(catalogs)("describes every grant state in one sentence and labels each control as a phrase in %s", (_language, collaboration) => {
+  it.each(catalogs)("labels each grant state and control as a phrase in %s", (_language, collaboration) => {
     const grants = collaboration.agentGrants;
-    for (const text of [grants.description("Garden"), grants.descriptionUnnamed, grants.noAgents, grants.notOffered, grants.capReached, ...Object.values(grants.block)]) {
-      expectOneSentence(text);
-    }
-    for (const text of [grants.heading, grants.loading, grants.loadFailed, grants.rereadFailed, grants.openSettings, grants.everyone, grants.allow, ...Object.values(grants.standing)]) {
+    expectOneSentence(grants.capReached);
+    for (const text of [grants.heading, grants.loading, grants.loadFailed, grants.rereadFailed, grants.onlyYou, grants.ownerOnly, grants.paused, grants.everyone, grants.allow, ...Object.values(grants.standing)]) {
       expectPhrase(text);
     }
-    expect(grants.description("Garden")).toContain("Garden");
-    for (const text of [grants.heading, grants.description("Garden"), grants.descriptionUnnamed, grants.capReached, ...Object.values(grants.standing)]) {
+    for (const text of [grants.heading, grants.ownerOnly, grants.capReached, ...Object.values(grants.standing)]) {
       expect(text).not.toMatch(/\b(space|espacio)\b/i);
     }
     expectPhrase(grants.allowLabel("Helper"));

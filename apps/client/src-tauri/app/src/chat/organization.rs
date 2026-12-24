@@ -1,10 +1,8 @@
 //! Durable organizational messages, reply threads, agents, and work assignments.
 
-#[cfg(desktop)]
-use super::channels::sync_key;
 use super::channels::{
     chat_pool, i64_value, identifier_error, now_timestamp, optional_timestamp, persistence_error,
-    timestamp, u64_value,
+    sync_key, timestamp, u64_value,
 };
 use super::space_guard;
 pub use channel_notes::{
@@ -15,9 +13,7 @@ pub use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat_contracts::models::*;
 use ganbaru_sync::manifest::scopes::Capability;
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
-#[cfg(desktop)]
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use ganbaru_chat::local_participant::local_participant_id;
 /// The local participant id of test vaults.
@@ -31,7 +27,6 @@ const MAX_PAGE_SIZE: u32 = 100;
 const DEFAULT_PAGE_SIZE: u32 = 50;
 const MAX_SEARCH_RESULTS: u32 = 100;
 
-#[cfg(desktop)]
 pub mod access;
 mod agent_kinds;
 mod agent_lifecycle;
@@ -69,6 +64,7 @@ mod remote_requests;
 pub(crate) mod review_queue;
 mod scheduling;
 mod shared_revocation;
+mod unattended_starts;
 mod workflow;
 
 #[cfg(desktop)]
@@ -99,7 +95,7 @@ use dispatch::{deliver_assignment_input, dispatch_assignment_job};
 pub(crate) use message_reads::read_reply_thread_summary;
 use message_reads::{read_message, read_messages};
 #[cfg(desktop)]
-pub(crate) use provider_agents::DeviceProviders;
+pub(crate) use provider_agents::{DeviceProviders, read_device_providers};
 #[cfg(desktop)]
 pub(crate) use push_requests::push_standing_requests_after_turn;
 use reads::{
@@ -109,6 +105,7 @@ pub(crate) use reads::{read_memberships_by_conversation, read_memberships_for_co
 #[cfg(desktop)]
 pub(crate) use scheduling::validate_proposed_schedule;
 pub(crate) use shared_revocation::revoke_uncovered_shared_work;
+use unattended_starts::{UnattendedStartRule, require_unattended_start};
 #[cfg(desktop)]
 use workflow::insert_policy_revision;
 use workflow::{
@@ -409,6 +406,8 @@ pub(super) struct ScheduledSend<'a> {
     pub(super) claim_token: &'a str,
     /// Occurrence a repeating message posts, or `None` for a one-time message.
     pub(super) occurrence: Option<ScheduledOccurrence<'a>>,
+    /// The families the timer may start work of, or `None` when a person sends the message now.
+    pub(super) unattended: Option<UnattendedStartRule>,
 }
 
 /// The occurrence of a repeating scheduled message a send posts. The post advances the series
@@ -699,6 +698,12 @@ async fn persist_post_with(
             .is_some(),
         &request.references,
     )?;
+    if let Some(rule) = scheduled.and_then(|scheduled| scheduled.unattended)
+        && let Some(invocation) = resolved_invocation.as_ref()
+    {
+        let mut connection = pool.acquire().await.map_err(persistence_error)?;
+        require_unattended_start(&mut connection, &invocation.agent_id, rule).await?;
+    }
     if let Some(review) = review {
         require_reviewed_work_is_latest(resolved_invocation.as_ref(), review)?;
     }

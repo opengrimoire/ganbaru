@@ -5,8 +5,8 @@
 //! without loading Notes in the webview. Index builds and searches run on the blocking pool so a large vault never stalls the async runtime.
 
 use ganbaru_navigation::{
-    ClientPlace, NavigationSessions, NotesDatabasePlace, NotesFolderPlace, NotesPagePlace,
-    NotesPlaces, PlaceWeight, SearchRequest, SearchResults,
+    ClientPlace, NamedItem, NavigationSessions, NotesDatabasePlace, NotesFolderPlace,
+    NotesPagePlace, NotesPlaces, PlaceWeight, SearchRequest, SearchResults,
 };
 use ganbaru_notes::workspace_shell::{NotesNavigationRows, load_navigation_rows};
 use tauri::{AppHandle, Manager, Runtime};
@@ -23,11 +23,12 @@ pub async fn navigation_search_open<R: Runtime>(
     session_id: String,
     places: Vec<ClientPlace>,
     weights: Vec<PlaceWeight>,
+    untitled: String,
 ) -> Result<(), String> {
     let pool = crate::db::connect_sqlite(app.clone(), db_url).await?;
     let rows = load_navigation_rows(&pool).await?;
     run_blocking(app, move |sessions| {
-        sessions.open(&session_id, notes_places(rows), places, weights)
+        sessions.open(&session_id, notes_places(rows, untitled), places, weights)
     })
     .await
 }
@@ -61,6 +62,16 @@ pub fn navigation_search_close<R: Runtime>(app: AppHandle<R>, session_id: String
     app.state::<NavigationSessions>().close(&session_id);
 }
 
+/// Filters a short list of names, such as the open tabs, with the rules of the place search and returns the ids of the
+/// matches, best first.
+#[tauri::command(async)]
+pub fn navigation_filter_names(
+    items: Vec<NamedItem>,
+    query: String,
+) -> Result<Vec<String>, String> {
+    ganbaru_navigation::filter_names(&items, &query).map_err(|error| error.to_string())
+}
+
 async fn run_blocking<R: Runtime, T: Send + 'static>(
     app: AppHandle<R>,
     work: impl FnOnce(&NavigationSessions) -> Result<T, ganbaru_navigation::NavigationError>
@@ -75,7 +86,8 @@ async fn run_blocking<R: Runtime, T: Send + 'static>(
 
 /// Keeps the pages the Notes sidebar places in its hierarchy: subpages under their page and workspace pages in their
 /// folder or at the project root, with the databases on them. Pages inside blocks are reached through their page.
-pub(crate) fn notes_places(rows: NotesNavigationRows) -> NotesPlaces {
+/// `untitled` names the ones without a title.
+pub(crate) fn notes_places(rows: NotesNavigationRows, untitled: String) -> NotesPlaces {
     let folders = rows
         .folders
         .into_iter()
@@ -117,6 +129,7 @@ pub(crate) fn notes_places(rows: NotesNavigationRows) -> NotesPlaces {
         folders,
         pages,
         databases,
+        untitled,
     }
 }
 
@@ -145,7 +158,7 @@ mod tests {
 
     #[test]
     fn notes_places_follow_the_sidebar_hierarchy() {
-        let places = notes_places(NotesNavigationRows {
+        let rows = NotesNavigationRows {
             pages: vec![
                 page("subpage", PAGE_PARENT_TYPE),
                 page("top", WORKSPACE_PARENT_TYPE),
@@ -160,7 +173,8 @@ mod tests {
                 last_edited_time: String::new(),
             }],
             databases: Vec::new(),
-        });
+        };
+        let places = notes_places(rows, "Untitled".to_owned());
         let pages: Vec<_> = places
             .pages
             .iter()
@@ -180,5 +194,6 @@ mod tests {
             ]
         );
         assert_eq!(places.folders[0].project_id.as_deref(), Some("project"));
+        assert_eq!(places.untitled, "Untitled");
     }
 }

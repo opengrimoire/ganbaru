@@ -199,6 +199,46 @@ async fn native_delivery_backoff_cannot_retry_on_presentation_traffic_or_pollute
     task.await.unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn native_delivery_freeze_outlasts_a_failed_revocation_and_reports_it_only_at_the_limit() {
+    for recovers in [true, false] {
+        let (desired, _input) = watch::channel(DesiredDelivery::default());
+        let (feedback, status) = watch::channel(DeliveryStatus::default());
+        let mut handle = DeliveryHandle {
+            desired,
+            feedback: status,
+        };
+        handle.publish(&projection(1, 1), None).unwrap();
+        let sequence = handle.begin_freeze().unwrap();
+        feedback.send_replace(DeliveryStatus {
+            sequence,
+            message: Some("Guardian did not start".into()),
+            ..DeliveryStatus::default()
+        });
+        let revoke_again = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if recovers {
+                feedback.send_replace(DeliveryStatus {
+                    sequence,
+                    quiescent: true,
+                    ..DeliveryStatus::default()
+                });
+            }
+        };
+        let started = tokio::time::Instant::now();
+        let (result, ()) = tokio::join!(
+            handle.freeze_with_timeout(Duration::from_secs(30)),
+            revoke_again
+        );
+        if recovers {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().message, "Guardian did not start");
+            assert!(started.elapsed() >= Duration::from_secs(30));
+        }
+    }
+}
+
 fn active_projection() -> FocusProjection {
     let mut projection = projection(1, 1);
     let snapshot = projection.snapshot.as_mut().unwrap();

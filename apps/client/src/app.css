@@ -218,7 +218,14 @@
   /* Whole pixels: with the 15px root size, rem gaps put content edges between device pixels and blur their hairline. */
   --shell-gap: 6px;
   --content-radius: 8px;
-  --titlebar-h: 36px;
+  --titlebar-h: 34px;
+  /* Height of a tab or group label in the title bar. The bar leaves the same space above and below it, also in device pixels at common display scales, and a group's line runs inside the space below. */
+  --tab-height: 28px;
+  /* Space between the tabs and group labels of the title bar. */
+  --tab-gap: 4px;
+  /* A tab group's line: two device pixels at display scales from 100% to 133%, starting and ending just inside the group. */
+  --tab-group-line: 1.6px;
+  --tab-group-line-inset: 2px;
   --toolbar-h: 40px;
   --panel-margin: 0.5rem;
   --safe-area-top: env(safe-area-inset-top, 0px);
@@ -512,7 +519,6 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   }
   html[data-shell="mobile"] {
     --titlebar-h: var(--mobile-topbar-h);
-    --toolbar-h: 56px;
   }
   .mobile-viewport-height {
     height: calc(100% - var(--page-keyboard-inset));
@@ -931,6 +937,11 @@ html[data-hover-suppressed] .content-panel * {
   color: var(--sidebar-foreground);
 }
 
+/* In a phone side drawer the explorer shows the drawer's own background, which changes color as the drawer moves. */
+.explorer-chrome .explorer-panel {
+  --explorer-background: transparent;
+}
+
 /* A docked desktop explorer collapses to a rail by clipping fixed-width content, so its rows never reflow while the width animates. */
 .explorer-dock {
   --explorer-dock-rail-width: 2.75rem;
@@ -1142,10 +1153,6 @@ html[data-hover-suppressed] .content-panel * {
   }
 }
 
-.explorer-touch .explorer-toolbar {
-  --explorer-toolbar-height: calc(var(--touch-target-min) + 0.5rem);
-  padding-block: 0.25rem;
-}
 
 .explorer-touch :is(.explorer-icon, .explorer-row-disclosure, .channel-row, .archive-button, .section-heading > button) {
   min-height: var(--touch-target-min);
@@ -1226,9 +1233,25 @@ html[data-hover-suppressed] .content-panel * {
   --explorer-row-radius: 9999px;
 }
 
-/* Toolbar and heading buttons share the pill shape. */
+/* Row and heading buttons share the pill shape. */
 .explorer-panel :is(.section-heading > button, .explorer-icon) {
   border-radius: var(--explorer-row-radius);
+}
+
+/* The phone toolbar continues the view's action row beside it: the same row height, icon columns, and round highlight. */
+.explorer-panel .explorer-toolbar {
+  gap: 0;
+  padding-inline: var(--mobile-chrome-inset);
+}
+
+.explorer-panel .explorer-toolbar .explorer-icon {
+  @apply mobile-chrome-button;
+  min-height: 0;
+}
+
+/* Without a toolbar, the first row centers on the view's action row instead. */
+.explorer-panel-rows-first {
+  padding-top: calc((var(--toolbar-h) - var(--explorer-row-height)) / 2);
 }
 
 .explorer-panel .explorer-row :is(.channel-row, .explorer-row-disclosure) {

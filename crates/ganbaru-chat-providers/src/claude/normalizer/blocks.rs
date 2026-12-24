@@ -186,7 +186,7 @@ impl ClaudeEventNormalizer {
             .ok_or_else(|| protocol_error("content block"))?;
         let key = state.stream.key(scope, index);
         let block_type = text(block, "type").unwrap_or("unknown");
-        let tool_name = text(block, "name").unwrap_or("Claude tool");
+        let tool_name = text(block, "name").unwrap_or("Anthropic tool");
         let (item_id, item_kind, stream_kind, title, complete_on_stop) = match block_type {
             "text" => (
                 self.content_item_id(&key.message, index, "assistant"),

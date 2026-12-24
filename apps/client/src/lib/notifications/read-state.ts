@@ -29,7 +29,7 @@ export function markRead(read: ReadonlySet<string>, keys: readonly string[]): Re
  * finish loading keeps its keys, since an empty list then says nothing.
  *
  * @param read The read keys.
- * @param current Keys of every listed notification.
+ * @param current Keys of every listed notification, and of those a source cannot judge now.
  * @param readySources Sources whose list is complete now.
  */
 export function pruneRead(

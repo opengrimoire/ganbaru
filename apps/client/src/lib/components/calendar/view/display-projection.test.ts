@@ -29,8 +29,22 @@ describe("visibleCalendarEvents", () => {
     expect(visibleCalendarEvents({
       events,
       visibleCalendarIds: new Set(["calendar-a"]),
+      hiddenProjects: null,
       filter: (candidate) => candidate.id !== "filtered",
     }).map((candidate) => candidate.id)).toEqual(["keep"]);
+  });
+
+  it("leaves out hidden projects but keeps an occurrence being edited", () => {
+    const events = [event("open"), { ...event("shown"), projectId: "novel" }, { ...event("hidden"), projectId: "work" },
+      { ...event("edited"), projectId: "work" }];
+    const visible = (withoutProject: boolean) => visibleCalendarEvents({
+      events,
+      visibleCalendarIds: new Set(["calendar-a"]),
+      hiddenProjects: { projectIds: new Set(["work"]), withoutProject },
+      editedIds: new Set(["edited"]),
+    }).map((candidate) => candidate.id);
+    expect(visible(false)).toEqual(["open", "shown", "edited"]);
+    expect(visible(true)).toEqual(["shown", "edited"]);
   });
 });
 

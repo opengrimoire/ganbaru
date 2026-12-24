@@ -57,6 +57,8 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// How long a write waits for a lock held by another process, such as `setup`.
 const WRITE_CONTENTION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Page size of a database file with a size limit.
+const DATABASE_PAGE_BYTES: u32 = 4096;
 /// Rows retention examines per query.
 const RETENTION_BATCH: i64 = 256;
 /// Epoch entries one epoch page examines.
@@ -416,7 +418,29 @@ pub struct RelayStore {
 impl RelayStore {
     /// Opens or creates the store at `path` and applies its migrations.
     pub async fn open(path: &Path, retention: RetentionPolicy) -> Result<Self, String> {
+        Self::open_with(path, retention, SqliteConnectOptions::new()).await
+    }
+
+    /// Opens the store as [`Self::open`] does, and lets its database file grow to `max_bytes`.
+    /// A write past that fails like one on a full disk.
+    pub async fn open_within(
+        path: &Path,
+        retention: RetentionPolicy,
+        max_bytes: u64,
+    ) -> Result<Self, String> {
+        let pages = (max_bytes / u64::from(DATABASE_PAGE_BYTES)).to_string();
         let options = SqliteConnectOptions::new()
+            .page_size(DATABASE_PAGE_BYTES)
+            .pragma("max_page_count", pages);
+        Self::open_with(path, retention, options).await
+    }
+
+    async fn open_with(
+        path: &Path,
+        retention: RetentionPolicy,
+        options: SqliteConnectOptions,
+    ) -> Result<Self, String> {
+        let options = options
             .filename(path)
             .create_if_missing(true)
             .foreign_keys(true)
@@ -424,7 +448,9 @@ impl RelayStore {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Full)
             .pragma("trusted_schema", "OFF")
-            .pragma("cell_size_check", "ON");
+            .pragma("cell_size_check", "ON")
+            // A confined relay reaches no directory for temporary files.
+            .pragma("temp_store", "MEMORY");
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)
@@ -510,6 +536,25 @@ impl RelayStore {
             .execute(&self.pool)
             .await?
             .rows_affected())
+    }
+
+    /// Replaces the vault whose admins may claim spaces and create mailboxes without a setup
+    /// code. Spaces and mailboxes they claimed before stay.
+    pub async fn set_vault_claimant(
+        &self,
+        space: &SpaceId,
+        admins: &[AdminPublicKey],
+    ) -> StoreResult<()> {
+        sqlx::query(
+            "INSERT INTO relay_vault_claimant (singleton, space_id, admin_keys) VALUES (1, ?, ?) \
+             ON CONFLICT (singleton) DO UPDATE SET space_id = excluded.space_id, \
+             admin_keys = excluded.admin_keys",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(join_keys(admins))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Lists every claimed space, ordered by space id, for an operator.
@@ -1692,13 +1737,21 @@ impl RelayStore {
     }
 }
 
-/// Whether `signer` is an admin of `claimant` and `claimant` was claimed with a setup token,
-/// which is what lets it claim spaces and mailboxes without one.
+/// Whether `signer` is an admin of `claimant`, and `claimant` is the vault of this relay or a
+/// space claimed with a setup token, which is what lets it claim spaces and mailboxes without one.
 async fn may_claim(
     connection: &mut SqliteConnection,
     claimant: &SpaceId,
     signer: &AdminPublicKey,
 ) -> StoreResult<bool> {
+    let vault: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT admin_keys FROM relay_vault_claimant WHERE space_id = ?")
+            .bind(claimant.as_bytes().as_slice())
+            .fetch_optional(&mut *connection)
+            .await?;
+    if let Some(keys) = vault {
+        return Ok(split_keys(&keys)?.contains(signer));
+    }
     Ok(space_row(connection, claimant)
         .await?
         .is_some_and(|row| row.claimant.is_none() && row.admins.contains(signer)))
@@ -1764,24 +1817,14 @@ async fn space_row(
         return Ok(None);
     };
     let keys: Vec<u8> = row.try_get("admin_keys")?;
-    let stored_admin_key_error =
-        || StoreError::Database(sqlx::Error::Protocol("stored admin key".into()));
-    let (chunks, remainder) = keys.as_chunks::<PUBLIC_KEY_BYTES>();
-    if !remainder.is_empty() {
-        return Err(stored_admin_key_error());
-    }
-    let admins = chunks
-        .iter()
-        .map(|key| AdminPublicKey::from_slice(key))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| stored_admin_key_error())?;
+    let admins = split_keys(&keys)?;
     let claimant: Option<Vec<u8>> = row.try_get("claimant_id")?;
     let holder: Option<Vec<u8>> = row.try_get("epoch_holder_key")?;
     let term = epoch_from_sql(row.try_get("epoch_holder_term")?);
     let epoch_holder = holder
         .map(|key| AdminPublicKey::from_slice(&key).map(|key| EpochHolder { key, term }))
         .transpose()
-        .map_err(|_| stored_admin_key_error())?;
+        .map_err(|_| stored_key_error())?;
     Ok(Some(SpaceRow {
         epoch_holder,
         claimant: claimant.as_deref().map(space_from_sql).transpose()?,
@@ -1818,6 +1861,22 @@ async fn writer_ranges(
 
 fn join_keys(keys: &[AdminPublicKey]) -> Vec<u8> {
     keys.iter().flat_map(|key| *key.as_bytes()).collect()
+}
+
+fn stored_key_error() -> StoreError {
+    StoreError::Database(sqlx::Error::Protocol("stored admin key".into()))
+}
+
+/// The keys [`join_keys`] stored.
+fn split_keys(bytes: &[u8]) -> StoreResult<Vec<AdminPublicKey>> {
+    let (keys, []) = bytes.as_chunks::<PUBLIC_KEY_BYTES>() else {
+        return Err(stored_key_error());
+    };
+    Ok(keys
+        .iter()
+        .copied()
+        .map(AdminPublicKey::from_bytes)
+        .collect())
 }
 
 async fn set_admins(

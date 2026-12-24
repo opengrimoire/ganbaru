@@ -35,9 +35,7 @@
     DistractionsLimitEditorTarget,
     DistractionsSettingsTab,
     NotesTransferOperation,
-    ContactsSettingsTab,
     ChatProviderSetupTarget,
-    AgentsSettingsSubsection,
     SectionId,
     SettingsDetailKind,
   } from "$lib/settings/types";
@@ -56,15 +54,11 @@
     onClose,
     initialSection,
     initialDistractionsTab,
-    initialContactsTab,
-    initialAgentsSubsection,
     presentation,
   }: {
     onClose: () => void;
     initialSection?: SectionId;
     initialDistractionsTab?: DistractionsSettingsTab;
-    initialContactsTab?: ContactsSettingsTab;
-    initialAgentsSubsection?: AgentsSettingsSubsection;
     presentation?: "dialog" | "mobile";
   } = $props();
 
@@ -93,11 +87,9 @@
   const availableInitialSection = untrack(() =>
     sections.find((section) => section.id === initialSection)?.id ?? null);
   const initialActiveSection = availableInitialSection ?? "appearance";
-  const initialActiveAgentsSubsection = untrack(() => initialAgentsSubsection ?? "providers");
   const initialMobileSectionOpen = availableInitialSection !== null;
   let activeSection = $state<SectionId>(initialActiveSection);
   let mobileSectionOpen = $state(initialMobileSectionOpen);
-  let activeAgentsSubsection = $state<AgentsSettingsSubsection>(initialActiveAgentsSubsection);
   let detailView = $state<SettingsDetailView | null>(null);
   let detailLoadState = $state<LazyComponentLoadState<
     SettingsDetailKind,
@@ -303,7 +295,6 @@
 
   function openChatProviderSetup(target: ChatProviderSetupTarget): void {
     activeSection = "agents";
-    activeAgentsSubsection = "providers";
     detailView = { kind: "chat-provider", target };
     detailScrollEl = undefined;
     detailScrollbarInsetTop = 0;
@@ -456,15 +447,9 @@
             <SettingsSectionRenderer
               {activeSection}
               {initialDistractionsTab}
-              {initialContactsTab}
-              {activeAgentsSubsection}
               onOpenDistractionsLimitEditor={openDistractionsLimitEditor}
               onOpenNotesTransferPanel={openNotesTransferPanel}
               onOpenChatProviderSetup={openChatProviderSetup}
-              onAgentsSubsectionChange={(subsection: AgentsSettingsSubsection) => {
-                activeAgentsSubsection = subsection;
-                scrollSettingsToTop();
-              }}
             />
           </div>
         {/if}
@@ -717,15 +702,9 @@
           <SettingsSectionRenderer
             {activeSection}
             {initialDistractionsTab}
-            {initialContactsTab}
-            {activeAgentsSubsection}
             onOpenDistractionsLimitEditor={openDistractionsLimitEditor}
             onOpenNotesTransferPanel={openNotesTransferPanel}
             onOpenChatProviderSetup={openChatProviderSetup}
-            onAgentsSubsectionChange={(subsection: AgentsSettingsSubsection) => {
-              activeAgentsSubsection = subsection;
-              scrollSettingsToTop();
-            }}
           />
         {/if}
       </section>

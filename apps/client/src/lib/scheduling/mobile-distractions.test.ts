@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { publishMobileDistractionsConfig } from "./mobile-distractions";
+import { listMobileDistractionsApps, publishMobileDistractionsConfig } from "./mobile-distractions";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("$lib/i18n/translator.svelte", () => ({ translate: (key: string) => key }));
@@ -33,5 +33,33 @@ describe("Android native policy publication boundary", () => {
     vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
     await publishMobileDistractionsConfig();
     expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("Phone apps a rule can name", () => {
+  const apps = [{ name: "Video", packageName: "com.example.video" }];
+
+  beforeEach(() => { vi.clearAllMocks(); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each([
+    ["android", "plugin:ganbaru-mobile-distractions|listLaunchableApps"],
+    ["linux", "distractions_device_apps_list"],
+    ["windows", "distractions_device_apps_list"],
+  ])("are read on %s through %s", async (platform, command) => {
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", platform);
+    vi.mocked(invoke).mockResolvedValueOnce(apps);
+    await expect(listMobileDistractionsApps()).resolves.toEqual(apps);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(command);
+  });
+
+  it.each([
+    ["no list", null],
+    ["an app without a package", [{ name: "Video" }]],
+    ["an app whose name is not text", [{ name: 1, packageName: "com.example.video" }]],
+  ])("refuse %s from the shared lists", async (_label, value) => {
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
+    vi.mocked(invoke).mockResolvedValueOnce(value);
+    await expect(listMobileDistractionsApps()).rejects.toThrow();
   });
 });

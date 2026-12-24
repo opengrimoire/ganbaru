@@ -25,6 +25,7 @@ In a shared space, an agent takes part where its owner published it, and writes 
 - The requester needs a grant that the agent's owner wrote for that space and agent. The grant names that person or everyone, with a ceiling of talk (the default), read, or ask. Work on their own is never grantable.
 - A grant to a person, even a revoked one, decides over a grant to everyone. A revoked grant outranks a concurrent grant when enrolled devices merge.
 - With no grant, a mention of the agent is only a message and starts nothing.
+- The agent's provider must run on an API key that may serve other people, because a subscription covers only its owner. Without such a key, every grant is paused and the agent answers that only its owner can prompt it.
 - The work runs at the narrowest of the grant's ceiling, the channel's access, and the owner's app access.
 - The work uses the project's primary folder and environment, or those of earlier work in the same reply thread ([known limits](security/collaboration.md#known-limits)). It ignores any folder, target, model, or channel source that the request names, and it never delegates.
 - Its approval requests go to the owner and name the requester. The owner's remembered and standing push approvals never apply to it.
@@ -55,7 +56,7 @@ Child spaces follow these rules:
 - A restricted child admits only the people it lists. Anyone else receives no charter, rows, or key of the child.
 - A child adopted through a parent entry inherits only while that parent has the same owner and stays open. Otherwise it keeps only its direct grants.
 - Sharing a project can make an earlier top-level share inside it an inheriting child, unless that share holds child spaces of its own. The project then keeps its owner, because a transfer would end the inherited grants.
-- A space that other shared spaces hang from keeps its owner and stays shared until those spaces stop sharing.
+- A space that other shared spaces hang from keeps its owner.
 
 [Collaboration security](security/collaboration.md#child-spaces) owns how devices enroll into child spaces.
 
@@ -195,6 +196,16 @@ Rust owns provider processes and secrets ([Chat security](security/chat.md#provi
 
 Provider output, changed-file reports, terminal output, model labels, protocol events, URLs, and errors are untrusted. Persisting or displaying them grants nothing.
 
+### Unattended starts
+
+A scheduled message and a delegation start work that no person prompts at that moment. Each provider family states whether its vendor's terms clearly allow such a start, under the [vendor rules](../features/ai/provider-runtimes.md#vendor-rules). For a family that does not allow it:
+
+- Scheduling a message that would start the agent is refused. A message that is already scheduled fails at its delivery time and is not retried.
+- A delegation to the agent is refused before any assignment exists.
+- A person can still send the scheduled message by hand.
+
+This rule only refuses work. It never grants access that the agent does not have.
+
 ## Execution targets
 
 Planning and discussion may remain targetless. Native filesystem, terminal, Git, checkpoint, restore, preview, or process work requires exactly one execution target, resolved in this order:
@@ -278,9 +289,11 @@ Authorization tests must cover at least:
 - A run whose folder, approval, or scratch use exceeds its resolved level, and Talk only work that would disclose a folder, file name, or path.
 - Work by an agent that is not in the channel, and implicit continuation after removal.
 - In a shared space, a mention with no grant, work above a grant's ceiling, approvals and remembered approvals for another person's request, two owner devices creating one assignment, and a grant revoked concurrently with a mention.
+- Work for another person on each account answer, at the mention, at Retry, and before each later provider turn, while the owner's own work continues.
 - Narrowing at each scope during an active run, including inheriting channels and lapsing push and remembered approvals.
 - Concurrent access edits converging on the narrower level.
 - Targetless planning followed by denied native work.
+- A scheduled message and a delegation to a family with and without unattended starts.
 - Managed and external folder identity replacement.
 - Traversal, symlink, absolute-path, and Git common-directory escape.
 - Provider attempts to exceed application authority.

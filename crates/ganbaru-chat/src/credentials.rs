@@ -4,6 +4,7 @@ use super::models::{
     ChatError, ChatErrorCode, ChatResult, CredentialReferenceId, ProviderInstanceConfig,
     ProviderInstanceId,
 };
+use ganbaru_chat_contracts::secret_names::is_vendor_sign_in_token_variable;
 use serde::Serialize;
 use std::fmt;
 
@@ -135,10 +136,41 @@ pub fn is_provider_credential_reference(
         .is_ok_and(|expected| &expected == reference)
 }
 
+/// Refuses to keep a vendor account's sign-in token under `environment_name`.
+///
+/// Vendors do not let other programs collect or store these tokens. API keys stay storable.
+pub fn require_storable_variable(environment_name: &str) -> ChatResult<()> {
+    if is_vendor_sign_in_token_variable(environment_name) {
+        return Err(ChatError::validation(
+            "environmentName",
+            format!(
+                "{environment_name} is an account sign-in token, which Ganbaru does not store. Sign in with the agent's own command, or set the variable in your environment and inherit it"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks that a configuration holds no vendor sign-in token, as text or as a stored secret.
+///
+/// An inherited entry passes, because its value stays in the person's own environment.
+pub fn require_no_stored_sign_in_tokens(configuration: &ProviderInstanceConfig) -> ChatResult<()> {
+    for (name, value) in &configuration.environment {
+        if !value.starts_with("inherit:") {
+            require_storable_variable(name)?;
+        }
+    }
+    for name in configuration.credential_references.keys() {
+        require_storable_variable(name)?;
+    }
+    Ok(())
+}
+
 pub fn materialize_provider_environment(
     configuration: &ProviderInstanceConfig,
     store: &impl CredentialStore,
 ) -> ChatResult<ProviderInstanceConfig> {
+    require_no_stored_sign_in_tokens(configuration)?;
     for (name, reference) in &configuration.credential_references {
         if !is_provider_credential_reference(&configuration.instance_id, name, reference) {
             return Err(ChatError::new(

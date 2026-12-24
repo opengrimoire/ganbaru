@@ -1,12 +1,11 @@
 import MessagesSquare from "@lucide/svelte/icons/messages-square";
 import { describe, expect, it } from "vitest";
 import { translate } from "$lib/i18n/translator.svelte";
-import { WORKSPACE_TAB_GROUP_COLORS, kindLocation } from "./model";
+import { kindLocation } from "./model";
 import {
-  workspaceTabAddressLabel,
   workspaceTabFullLabel,
-  workspaceTabGroupColorLabel,
   workspaceTabGroupLabel,
+  workspaceTabHasContextSwitcher,
   workspaceTabIcon,
   workspaceTabIconProjectId,
   workspaceTabKindIcon,
@@ -30,6 +29,17 @@ describe("workspace tab icons", () => {
     expect(workspaceTabIconProjectId({ location: { kind: "projects", projectId: "p", item: null } })).toBe("p");
     expect(workspaceTabIconProjectId({ location: { kind: "notes", projectId: null, item: page } })).toBeNull();
     expect(workspaceTabIconProjectId({ location: { kind: "calendar", projectId: "p", item: null } })).toBeNull();
+  });
+});
+
+describe("workspace tab context switcher", () => {
+  it("has one for Notes, Chat, and any tab inside a project, and none where there is no project to switch from", () => {
+    expect(workspaceTabHasContextSwitcher({ location: { kind: "projects", projectId: "p", item: null } })).toBe(true);
+    expect(workspaceTabHasContextSwitcher({ location: kindLocation("notes") })).toBe(true);
+    expect(workspaceTabHasContextSwitcher({ location: kindLocation("chat") })).toBe(true);
+    expect(workspaceTabHasContextSwitcher({ location: kindLocation("projects") })).toBe(false);
+    expect(workspaceTabHasContextSwitcher({ location: kindLocation("calendar") })).toBe(false);
+    expect(workspaceTabHasContextSwitcher({ location: null })).toBe(false);
   });
 });
 
@@ -96,7 +106,7 @@ describe("workspace tab project names", () => {
   });
 });
 
-describe("workspace tab address labels", () => {
+describe("workspace tab channel labels", () => {
   const projectPlace = (type: "chat-channel" | "notes-page") => ({
     kind: "projects" as const,
     projectId: "p1",
@@ -105,27 +115,19 @@ describe("workspace tab address labels", () => {
 
   it("writes a channel as #name, on its own or inside a project's Chat view", () => {
     const channel = { kind: "chat" as const, projectId: "p1", item: { type: "chat-channel" as const, id: "c" } };
-    expect(workspaceTabAddressLabel({ location: channel, title: "general" }, translate)).toBe("#general");
-    expect(workspaceTabAddressLabel({ location: projectPlace("chat-channel"), title: "general" }, translate)).toBe("#general");
+    expect(workspaceTabLabel({ location: channel, title: "general" }, translate)).toBe("#general");
+    expect(workspaceTabLabel({ location: projectPlace("chat-channel"), title: "general" }, translate)).toBe("#general");
   });
 
-  it("leaves other places, reply threads, and unnamed channels as their tab label", () => {
+  it("leaves other places, reply threads, and unnamed channels unmarked", () => {
     const thread = { kind: "chat" as const, projectId: "p1", item: { type: "chat-reply-thread" as const, id: "r", channelId: "c" } };
-    expect(workspaceTabAddressLabel({ location: projectPlace("notes-page"), title: "Roadmap" }, translate)).toBe("Roadmap");
-    expect(workspaceTabAddressLabel({ location: thread, title: "Thread" }, translate)).toBe("Thread");
-    expect(workspaceTabAddressLabel({ location: projectPlace("chat-channel"), title: null }, translate))
-      .toBe(workspaceTabLabel({ location: projectPlace("chat-channel"), title: null }, translate));
+    expect(workspaceTabLabel({ location: projectPlace("notes-page"), title: "Roadmap" }, translate)).toBe("Roadmap");
+    expect(workspaceTabLabel({ location: thread, title: "Thread" }, translate)).toBe("Thread");
+    expect(workspaceTabLabel({ location: projectPlace("chat-channel"), title: null }, translate)).toBe("Projects");
   });
 });
 
 describe("workspace tab group names", () => {
-  it("names every group color and falls back for other palette slots", () => {
-    const names = WORKSPACE_TAB_GROUP_COLORS.map((color) => workspaceTabGroupColorLabel(color, translate));
-    expect(new Set(names).size).toBe(WORKSPACE_TAB_GROUP_COLORS.length);
-    expect(names).not.toContain(translate("titleBar.group.color"));
-    expect(workspaceTabGroupColorLabel(0, translate)).toBe(translate("titleBar.group.color"));
-  });
-
   it("shows a generic name for a group without a title", () => {
     expect(workspaceTabGroupLabel({ title: "Work" }, translate)).toBe("Work");
     expect(workspaceTabGroupLabel({ title: "" }, translate)).toBe(translate("titleBar.group.unnamed"));

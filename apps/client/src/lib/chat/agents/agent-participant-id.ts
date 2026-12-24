@@ -19,3 +19,8 @@ export function isAgentParticipantId(value: unknown): value is string {
   const separator = rest.indexOf(":");
   return separator === 32 && OWNER_DIGEST.test(rest.slice(0, separator)) && AGENT_ID_DIGITS.test(rest.slice(separator + 1));
 }
+
+/** Whether `agentId` is an agent another person published into a shared space. */
+export function isPublishedAgentId(agentId: string): boolean {
+  return agentId.startsWith(PUBLISHED_AGENT_PREFIX);
+}

@@ -16,7 +16,8 @@
   } = $props();
 </script>
 
-<div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:items-start">
+<!-- As tall as a row with a field or a select, so mixed rows keep one spacing. -->
+<div class={["flex min-h-[calc(var(--control-height)+0.5rem)] items-center justify-between gap-4 px-1 py-1", description && "max-[480px]:items-start"]}>
   <div class="min-w-0 flex-1">
     <div class="text-[0.866667rem] text-foreground">{label}</div>
     {#if description}

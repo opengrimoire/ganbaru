@@ -2,7 +2,6 @@
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import { COMPACT_IDENTITY_ICON_SIZE, COMPACT_IDENTITY_ICON_STROKE_WIDTH } from "$lib/icon-sizing";
   import MobileSidebarPanel from "$lib/components/mobile/MobileSidebarPanel.svelte";
-  import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import AppWindow from "@lucide/svelte/icons/app-window";
@@ -22,6 +21,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import MessageSquarePlus from "@lucide/svelte/icons/message-square-plus";
   import Pencil from "@lucide/svelte/icons/pencil";
+  import StickyNote from "@lucide/svelte/icons/sticky-note";
   import Plus from "@lucide/svelte/icons/plus";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -45,6 +45,7 @@
   import { formatShortcut, SIDEBAR_TOGGLE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
+  import { CHAT_OPEN_CHANNEL_NOTES_EVENT, type ChatOpenChannelNotesDetail } from "./channel-notes-panel-events";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -727,6 +728,17 @@
     openEdit(menu.channel);
   }
 
+  /** Opens the channel with its notes, which the header shows. */
+  async function openNotesFromContextMenu(): Promise<void> {
+    const menu = channelContextMenu;
+    if (!menu) return;
+    closeChannelContextMenu();
+    await selectChannel(menu.channel.id);
+    paneEvents.dispatchEvent(new CustomEvent(CHAT_OPEN_CHANNEL_NOTES_EVENT, {
+      detail: { channelId: menu.channel.id } satisfies ChatOpenChannelNotesDetail,
+    }));
+  }
+
   function moveChannelFromContextMenu(sectionId: string | null): void {
     const menu = channelContextMenu;
     if (!menu) return;
@@ -993,7 +1005,7 @@
     onOpen={onExpand}
     onClose={onCollapse}
   >
-    <div bind:this={railElement} class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2" role="group" aria-label={t("chat.channels.explorerLabel")}>
+    <div bind:this={railElement} class="explorer-sidebar explorer-touch explorer-panel explorer-panel-rows-first flex min-h-0 flex-1 flex-col" role="group" aria-label={t("chat.channels.explorerLabel")}>
       {@render railBody("hide-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2")}
     </div>
     {#if expanded}
@@ -1245,6 +1257,7 @@
     {@const channelStarred = chatSidebarOrder.isChannelStarred(channel.id)}
     {#if canOpenChannelTabs}<button type="button" role="menuitem" class="menu-item" onclick={openChannelInNewTabFromContextMenu}><AppWindow class="size-4" /><span>{t("titleBar.tab.openInNewTab")}</span></button>{/if}
     <button type="button" role="menuitem" class="menu-item" onclick={editChannelFromContextMenu}><Pencil class="size-4" /><span>{t("chat.channels.edit")}</span></button>
+    <button type="button" role="menuitem" class="menu-item" onclick={() => void openNotesFromContextMenu()}><StickyNote class="size-4" /><span>{t("chat.channelNotes.open")}</span></button>
     {#if listsAmongProjectChannels(channel) && TOUCH_MENUS}
       <button type="button" role="menuitem" class="menu-item" onclick={() => { moveMenuOpen = true; }}><FolderInput class="size-4" /><span class="min-w-0 flex-1 truncate">{t("chat.channels.moveTo")}</span><ChevronRight class="size-4" /></button>
     {:else if listsAmongProjectChannels(channel)}
@@ -1340,7 +1353,6 @@
     <button type="button" class="channel-row explorer-row-label" class:selected={chat.selectedChannelId === channel.id && !chat.channelArchiveOpen} aria-current={chat.selectedChannelId === channel.id && !chat.channelArchiveOpen ? "page" : undefined} onmousedown={preventMiddleClickAutoscroll} onclick={(event) => handleChannelRowClick(event, channel)} onauxclick={(event) => handleChannelRowClick(event, channel)} oncontextmenu={(event) => void openChannelContextMenu(event, channel)}>
       {#if reorderable}<Hash size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" />{:else}<Lock size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />{/if}
       <span class="min-w-0 flex-1 truncate" use:overflowTooltip={channel.name}>{channel.name}</span>
-      <SharedBadge scope={{ kind: "chat_channel", rootKey: channel.id }} />
       {#if attention}<span class="attention-marker" role="img" data-attention={attention} aria-label={t(`chat.reviewQueue.attention.${attention}`)}></span>{/if}
       {#if unread.count > 0}<span class="unread-count" aria-label={t("chat.channels.unreadCount", unread.count)}>{unread.count}</span>{/if}
       {#if unread.failure}<span class="failure-marker" role="img" aria-label={t("chat.channels.unseenFailure")} data-chat-unseen-failure></span>{/if}
@@ -1407,6 +1419,8 @@
   .channel-row-group .channel-row { flex: 1; }
   .explorer-touch .section-heading > button { min-width: var(--explorer-row-height); min-height: var(--explorer-row-height); }
   .explorer-touch .section-heading > .section-toggle { min-width: 0; }
+  /* A phone heading only folds its section, so pressing it shows no highlight. */
+  .explorer-touch .section-heading > .section-toggle:is(:hover, :active) { background: transparent; color: inherit; }
   /* Touch headings keep the row action end inset, so their actions line up with the channel rows below. */
   .explorer-touch .channel-section > .section-heading > .explorer-row-action { margin-inline-end: var(--explorer-row-action-end-inset); }
   .channel-loading { padding-right: 0.55rem; opacity: 0.72; }

@@ -8,7 +8,7 @@ use super::validation::validate_modes;
 use crate::chat::authority_epoch::current_authority_epoch;
 use crate::chat::ingestion::{ChatEventIngestor, TauriChatChangeEmitter, run_idle_flush};
 use crate::chat::internal_mcp::{InternalMcpEndpoint, InternalMcpRegistry};
-use crate::chat::internal_mcp_tools::pre_approved_tool_names;
+use crate::chat::internal_mcp_tools::{conditional_tool_names, pre_approved_tool_names};
 use crate::chat::send_commands::SendChatTurnCommand;
 use crate::chat::workspace::AuthorizedWorkingFolder;
 use ganbaru_chat::agent_runs::AgentRunBinding;
@@ -54,6 +54,11 @@ impl InternalMcpLaunch {
             organizational_authority: self.organizational_scope.is_some(),
             pre_approved_tools: if self.organizational_scope.is_some() {
                 pre_approved_tool_names(INTERNAL_MCP_SERVER_NAME)
+            } else {
+                Vec::new()
+            },
+            conditional_tools: if self.organizational_scope.is_some() {
+                conditional_tool_names(INTERNAL_MCP_SERVER_NAME)
             } else {
                 Vec::new()
             },

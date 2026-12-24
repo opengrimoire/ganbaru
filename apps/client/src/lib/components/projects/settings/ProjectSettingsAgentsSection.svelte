@@ -213,7 +213,7 @@
   function newAgent(): void {
     pickerOpen = false;
     onClose();
-    launcher.open("agents", { agentsSubsection: "providers" });
+    launcher.open("agents");
   }
 
   async function askRemove(agent: ProjectRosterAgent): Promise<void> {
@@ -336,7 +336,6 @@
                 <div class="agent-below">
                   <AgentGrantsPanel
                     place={{ kind: "scope", scope: { kind: "project", rootKey: projectId } }}
-                    headingClass="menu-label"
                     agentId={agent.localAgentId}
                   />
                 </div>

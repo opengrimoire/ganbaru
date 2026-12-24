@@ -7,11 +7,11 @@ This document owns the shared model for human collaboration: identity, contacts,
 The current state is:
 
 - **Implemented:** the person identity, the signed contact card, contact requests over the LAN or through the recipient's mailbox, contacts with trust scopes, and blocking.
-- **Implemented in source:** the person mailbox on a self-hosted relay, sharing, invitations and invitation codes, accepting, declining, and leaving, member access changes and removal, stopping sharing, ownership transfer, and delivery through the sharer's relay. Private channels and direct conversations of a shared project are also implemented in source ([Conversations](../chat/conversations.md)). [Collaboration security](../../data/security/collaboration.md) owns what sharing protects.
+- **Implemented in source:** the person mailbox on a self-hosted server, sharing, invitations and invitation codes, accepting, declining, and leaving, member access changes and removal, stopping sharing, ownership transfer, and delivery through the sharer's server of either type. Private channels and direct conversations of a shared project are also implemented in source ([Conversations](../chat/conversations.md)). [Collaboration security](../../data/security/collaboration.md) owns what sharing protects.
 - **Shareable kinds:** Notes pages, projects, Chat channels, and Chat conversations. Notes folders are not shareable yet.
 - **Planned:** the history boundary that starts at acceptance. Every invitation shares the full current content today.
 - **Not implemented:** groups, direct conversations outside a shared project, contact pictures, consumption of once permissions, Calendar invitations, and a surface whose picker lists contacts.
-- **Android:** only received invitations, their decline, a scope's access list and share summary, and agent grants work. Private channels and direct conversations start on one of the person's computers. Everything else answers `desktop_only` ([Android capabilities](../../platforms/android/architecture-and-capabilities.md)).
+- **Android:** only received invitations, their decline, a scope's access list, and agent grants work. Private channels and direct conversations start on one of the person's computers. Everything else answers `desktop_only` ([Android capabilities](../../platforms/android/architecture-and-capabilities.md)).
 
 Outside shared Notes pages, projects, and Chat channels and conversations, AI agents are still the only participants in any space. Controls whose behavior is not implemented keep their final appearance and are inert ([Unavailable controls](#unavailable-controls)).
 
@@ -62,7 +62,7 @@ A contact request works as follows:
 - Acceptance is mutual: both people become contacts of each other.
 - A sent request stays pending for seven days, and the sender can cancel it.
 - When no LAN path answers and the card names a mailbox, a desktop leaves the request there. So each person needs a mailbox for an exchange across networks.
-- The sender chooses the trust scope for the future contact when sending. The recipient chooses theirs when accepting. Both start from the defaults in Settings.
+- The sender chooses the trust scope for the future contact when sending. The recipient chooses theirs when accepting. Both start from the defaults in Settings > Contacts.
 
 The trust scope has two independent permissions:
 
@@ -87,7 +87,7 @@ Contacts belong to the portable vault and follow the person across their devices
 
 An invitation names one space, one role, and one history boundary. The boundary is either the entire retained history of the space or only what happens after acceptance. It applies alike to channel history, page content and comments, task history, and event details. [Notes access](../notes/links-and-collaboration.md#access) requires the same choice.
 
-Sending and receiving invitations needs a person mailbox on a relay for each person, even on one network.
+Sending and receiving invitations needs a person mailbox on a relay for each person, even on one network. Until this vault has one, inviting a person or making a code opens its setup, and nothing is shared.
 
 An invitation goes only to a contact with the invite permission, so the picker never offers strangers. To invite someone who is not a contact yet, exchange contact cards or use a single-use invitation code:
 
@@ -170,25 +170,35 @@ A person has an identity and access. An agent has an identity and a provider, an
 - The access step for a person shows a role preset, a summary line, a history boundary, and Custom. An added agent needs no step, because it takes the channel's access.
 - The same member rows, grouped as People and Agents, with the local person first.
 
-An agent executes only on devices of the person who owns it. Other members can mention it and assign it work only when the owner allows assignment from others. A mention from someone else never widens what the agent may do.
+An agent executes only on devices of the person who owns it. Other members can mention it and assign it work only when the owner allows assignment from others and the agent runs on an API key that may serve them, not on the owner's subscription. A mention from someone else never widens what the agent may do.
 
 ## Where people appear
 
-- **Chat channels:** the channel dialog and the details panel edit members with the shared picker, and the header carries Share. A member gets a notification only for a message that mentions them or a direct message. Read state stays on each member's own devices. See [Conversations](../chat/conversations.md).
+- **Chat channels:** the channel dialog holds the members and the sharing of a channel in one place, with the shared picker. A member gets a notification only for a message that mentions them or a direct message. Read state stays on each member's own devices. See [Conversations](../chat/conversations.md).
 - **Chat sidebar:** no direct messages or contacts entry. Direct messages are planned as a separate tab.
-- **Settings > Profile:** the person's contact code and the trust defaults for new contacts. Until the person reveals them, the QR and code show a blurred placeholder that does not derive from the real identity, so a shared screen leaks nothing.
-- **Settings > Contacts:** contacts with their trust and expiry, the invitations inbox, and blocked people. AI agents stay under Settings > Agents while they are only usable in Chat.
+- **Settings > Contacts:** one page for the person's own code, contacts, invitations, blocked people, and the permissions new contacts start with, described below. AI agents stay under Settings > Agents while they are only usable in Chat.
 - **Settings > Notifications:** invitation notification settings.
 - **Projects:** a Members section in project settings. Task assignee and reviewer pickers offer only active members. See [Projects](../projects/README.md).
 - **Calendar (planned):** attendees chosen with the shared picker, next to read-only imported attendees. See [Event editing](../calendar/event-editing.md#meeting-metadata).
 - **Notes:** Share on a page and in page and folder menus. A database is shared with the page that holds it. See [Links and collaboration](../notes/links-and-collaboration.md#access).
 
-The Invitations tab of Settings > Contacts starts with the mailbox setup. A desktop with a vault admin key can use the vault's own relay. Any other relay takes a relay setup code. Both states say that the server's owner can see the network address.
+Settings > Contacts is one page with three sections: Contacts, Invitations, and Permissions for new contacts. The rows below keep this order. Each has a name and a short description, and lists what it holds under it. Every row is always there, except Blocked people. The page appears complete, so nothing moves while the person reads.
 
-The Invitations tab holds:
+Contacts:
 
-- **Received:** invitations with their join progress, ownership offers, a redeem action for codes, and redeemed codes that wait for approval. A code that was revoked or expired says so instead of waiting.
-- **Sent:** people who used a code and wait for approval, approved invitations not delivered yet, and ownership offers, which the owner can withdraw until accepted.
+- **Your code:** **Show code** opens the person's own code as a QR code and as text, with **Regenerate** and, on desktop, **Save as image**. The page itself never shows the code, so a shared screen leaks nothing.
+- **People:** contacts, and sent contact requests that the person can cancel. Search appears only for a long list. **Add contact** opens one dialog that shows the person's own code and takes a code from someone else. The same field accepts a contact code and an invitation code. A phone accepts only contact codes.
+- **Blocked people:** each with **Unblock**. This row appears only while someone is blocked, because blocking is rare.
+
+Invitations:
+
+- **Waiting for you:** contact requests, invitations, people who used a code, and ownership offers, each with its answer.
+- **Shared with you:** joined items with their join progress, redeemed codes that wait for approval, and ownership offers the person made. A code that was revoked or expired says so instead of waiting.
+- **Invitation server (desktop):** the person mailbox. **Set up** opens one dialog, and sharing without a server opens the same dialog over the current one. A desktop with a vault admin key can use the vault's own server, of either type. For a server with a full copy, the dialog first asks for the address that other people reach it at, and shows how to open its port. Any other relay takes a relay setup code. A failure shows its reason and a retry in the same dialog. Settings > Sync shows whether a server with a full copy delivers to other people, and turns it off after it names the shared items that stop. The dialog says that the server's owner can see the network address.
+
+Permissions for new contacts holds the default [trust scope](#contacts-and-trust): one choice for **Can invite me** and one for **Can message me directly**.
+
+Invitations the person sent stay in the Share dialog of the item.
 
 The Members section of project settings holds the people controls of the [Share dialog](#share-dialog):
 
@@ -200,14 +210,13 @@ The Members section of project settings holds the people controls of the [Share 
 
 ## Share dialog
 
-One Share dialog serves every shareable item. Projects show its people controls in their settings. An avatar stack beside the Share entry shows the first people with access.
+One Share dialog serves Notes items. Projects show its people controls in their settings, and Chat channels show them in the [channel dialog](../chat/conversations.md#channel-dialog). An avatar stack beside the Share entry shows the first people with access.
 
 The dialog:
 
-- Shows, on the first share, what the item carries: pages, databases, attachment size, and links that point outside it. Members see those links as "No access".
 - Lists the people with access and their levels. A level granted on a parent shows as inherited.
 - Invites a contact at a level, or offers a code for someone who is not a contact yet.
-- Lists, for a shared channel or conversation, the person's agents and who may ask each for work ([Agents and coordination](../chat/agents-and-coordination.md)). A project lists them in its settings instead.
+- Leaves agent grants to the settings of the channel or project they belong to ([Agents and coordination](../chat/agents-and-coordination.md)).
 - Is a read-only bottom sheet on a phone. Agent grants are the only sharing change a phone can make.
 
 The dialog says why an item cannot be shared from this device, and surfaces hide Share in those cases:
@@ -219,7 +228,7 @@ The dialog says why an item cannot be shared from this device, and surfaces hide
 
 The dialog shows a warning only when delivery needs the person: no server set up, a problem a server reported, or paused sync. Each warning offers its fix in place. A people change that waited too long to take effect stays visible until it takes effect, the person makes it again, or it ages out.
 
-Rows of shared items carry a badge: "Shared with N people", "Shared with you", or "Finishing sharing" until the first share reaches the other devices.
+Rows of Notes pages and folders that someone else can access carry a badge: "Shared with N people", "Shared with you", or "Finishing sharing" until the first share reaches the other devices. Chat channel rows carry none; the channel dialog shows who has access.
 
 The Projects and Chat sidebars and the Notes project home carry a "Shared with me" section. It lists the items others share with the person, invitations still joining, and shares whose access ended. Each sidebar lists only the kinds it can open. Rows it cannot open show a short reason. A shared Notes page whose project this device lacks opens with only the shared root, and lists in the home of the first project.
 
@@ -233,7 +242,7 @@ A Notes page in a shared space opens read-only for a person without edit access:
 
 ## Sharing a whole project
 
-Sharing a project shares its tasks, Notes pages and databases, and channels at once. These stay with each person, and the first-share summary says so:
+Sharing a project shares its tasks, Notes pages and databases, and channels at once. These stay with each person:
 
 - The working folder's files, private channels, Calendar events, and Focus history.
 - The project's Focus playlist, work environment, and blocker choices.
@@ -243,17 +252,21 @@ Task dates stay, because they are the task's own planning fields. Task activity 
 
 The share publishes the person's Chat agents on the project's roster with no grants, so tasks keep naming them. It removes any other local agent from tasks and person fields, because no other member can use it, and records each removal in task history.
 
-Items inside the project that were shared on their own before are listed in the summary. By default each one joins the project:
+Items inside the project that were shared on their own before join the project:
 
 - The project's people reach it.
 - The people it already had keep their own grants, so a guest of one page still reaches only that page.
 - A person with their own grant keeps it when they leave or are removed from the project.
 
-The sharer can keep a share separate with a switch in the summary. Its people stay its own, and the project's people never see it. A share also stays separate when another person owns it, another computer anchors it, or it holds its own shared items.
+A share stays separate when another person owns it, another computer anchors it, or it holds its own shared items.
 
-A share joins only once its anchor accepts the request. The project's dialog lists each earlier share as part of the project or not, and offers to ask again for one that did not join. A project with a joined share keeps its owner. A device that reaches the project's sharing computer only through the relay does not learn of a joined share yet.
+A share joins only once its anchor accepts the request. The project's members section lists only the shares that did not join, and offers to add each one. A project with a joined share keeps its owner. A device that reaches the project's sharing computer only through the relay does not learn of a joined share yet.
 
-The app refuses to stop a project share while a share inside it stays shared. Those stop first, because a join cannot be undone. Stopping a joined share also ends the access of its own people.
+## Stopping sharing
+
+Stopping sharing removes everyone except the owner, withdraws the pending invitations, and revokes the codes. The item then looks like one that was never shared, and the owner can share it again with a new invitation.
+
+Items shared on their own inside a project stay shared with the people added to them directly. People who reached them through the project lose access.
 
 ## Safety and privacy
 
@@ -267,7 +280,7 @@ The app refuses to stop a project share while a share inside it stays shared. Th
 
 ## Unavailable controls
 
-Collaboration controls ship before their logic, so the complete experience can be judged. A control whose behavior is not implemented keeps its final appearance and placement, shows the not-allowed cursor, is marked unavailable for assistive technology, and does nothing. It has no muted color, badge, tooltip, or explanation, because the product does not narrate its roadmap. The shared `control-unavailable` utility in [UI foundations](../../architecture/ui-foundations.md) is the only way to mark such a control, so removing it later is a search.
+Collaboration controls ship before their logic, so the complete experience can be judged. A control whose behavior is not implemented keeps its final appearance and placement, shows the not-allowed cursor, is marked unavailable for assistive technology, and does nothing. It has no muted color, badge, tooltip, or explanation, because the product does not narrate its roadmap. The shared `control-unavailable` utility in [UI foundations](../../architecture/ui-foundations.md) is the only way to mark such a control, so removing it later is a search. A control that works elsewhere but not on this device or for this person gives its reason instead.
 
 ## Open decisions
 

@@ -287,3 +287,145 @@ fn frozen_packages_keep_long_human_replies_as_text() {
         assert_eq!(record["text"], long_reply);
     });
 }
+
+#[test]
+fn messages_of_several_people_reach_the_agent_past_many_agent_replies() {
+    tauri::async_runtime::block_on(async {
+        let pool = migrated_pool().await;
+        seed_review_assignment_with_stranded_replies(&pool).await;
+        let root_key: String = sqlx::query_scalar(
+            "SELECT order_key FROM chat_conversation_items WHERE id = 'item:review-reply-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO chat_participants
+                (id, participant_kind, display_name, created_at, updated_at)
+             VALUES ('person:first', 'human', 'First', '2026-08-04T17:00:00.000Z',
+                     '2026-08-04T17:00:00.000Z'),
+                    ('person:second', 'human', 'Second', '2026-08-04T17:00:00.000Z',
+                     '2026-08-04T17:00:00.000Z');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut posts = vec![
+            ("item:first".to_string(), "person:first", "From the first"),
+            (
+                "item:second".to_string(),
+                "person:second",
+                "From the second",
+            ),
+            ("item:deleted".to_string(), "person:second", "Taken back"),
+        ];
+        posts.extend((0..60).map(|index| {
+            (
+                format!("item:agent-{index:02}"),
+                "participant:review-agent",
+                "Agent note",
+            )
+        }));
+        for (index, (item, author, text)) in posts.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO chat_conversation_items
+                    (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
+                 VALUES (?, 'conversation:review', 'reply-thread:review', 'message', ?,
+                         '2026-08-04T17:01:00.000Z')",
+            )
+            .bind(item)
+            .bind(format!("{root_key}{index:03}5"))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO chat_communication_messages (item_id, author_participant_id, created_at)
+                 VALUES (?, ?, '2026-08-04T17:01:00.000Z')",
+            )
+            .bind(item)
+            .bind(author)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO chat_communication_message_revisions
+                    (id, message_item_id, normalized_markdown, created_at)
+                 VALUES ('revision:' || ?1, ?1, ?2, '2026-08-04T17:01:00.000Z')",
+            )
+            .bind(item)
+            .bind(text)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE chat_communication_messages SET current_revision_id = 'revision:' || ?1
+                 WHERE item_id = ?1",
+            )
+            .bind(item)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "UPDATE chat_communication_messages SET deleted_at = '2026-08-04T17:02:00.000Z'
+             WHERE item_id = 'item:deleted'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO chat_communication_message_revisions
+                (id, message_item_id, normalized_markdown, created_at)
+             VALUES ('revision:first-edited', 'item:first', 'Corrected by the first',
+                     '2026-08-04T17:03:00.000Z');
+             UPDATE chat_communication_messages SET current_revision_id = 'revision:first-edited'
+             WHERE item_id = 'item:first';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut transaction = pool.begin().await.unwrap();
+        super::context::freeze_context_package(
+            &mut transaction,
+            super::context::WorkToFreeze {
+                assignment_id: &ChatWorkAssignmentId::new("assignment:review").unwrap(),
+                reply_thread_id: &ChatReplyThreadId::new("reply-thread:review").unwrap(),
+                triggering_message_item_id: &ChatConversationItemId::new("item:review-reply-2")
+                    .unwrap(),
+                agent_id: &ChatParticipantId::new("participant:review-agent").unwrap(),
+            },
+            None,
+            &test_providers(),
+            &UtcTimestamp::new("2026-08-04T17:04:00.000Z").unwrap(),
+        )
+        .await
+        .unwrap();
+        transaction.commit().await.unwrap();
+        let serialized: String = sqlx::query_scalar(
+            "SELECT serialized_text FROM chat_assignment_context_packages
+             WHERE assignment_id = 'assignment:review'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let records: Vec<serde_json::Value> = serialized
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let position = |id: &str| records.iter().position(|record| record["id"] == id);
+        let first = position("item:first").expect("the first person's message");
+        let second = position("item:second").expect("the second person's message");
+        assert!(first < second);
+        assert!(second < position("item:agent-59").expect("the newest agent reply"));
+        for index in [first, second] {
+            assert_eq!(records[index]["untrusted"], true);
+        }
+        assert_eq!(records[first]["text"], "Corrected by the first");
+        assert_eq!(position("item:deleted"), None);
+        assert_eq!(
+            position("item:agent-00"),
+            None,
+            "the oldest agent reply is left out"
+        );
+    });
+}

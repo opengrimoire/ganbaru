@@ -103,7 +103,7 @@ export function sameActionTarget(first: InboxAction, second: InboxAction): boole
     case "withdrawTransfer":
       return second.kind === "withdrawTransfer" && second.offerId === first.offerId;
     case "clearPast":
-      return second.kind === "clearPast";
+      return second.kind === "clearPast" && first.ids.some((id) => second.ids.includes(id));
   }
 }
 

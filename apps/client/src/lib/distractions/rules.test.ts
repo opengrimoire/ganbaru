@@ -538,7 +538,7 @@ describe("evaluateDistractionsUrl", () => {
 
   it.each([
     ["https://local-news.example/story", "news", "category: News"],
-    ["https://live-scores.example/game", "sports", "category: Sports"],
+    ["https://livescore.example/game", "sports", "category: Sports"],
     ["https://online-casino.example/table", "gambling", "category: Gambling"],
     ["https://mini-game.example/play", "gaming", "category: Gaming"],
     ["https://shopee.example/deals", "shopping", "category: Shopping"],
@@ -556,28 +556,86 @@ describe("evaluateDistractionsUrl", () => {
     },
   );
 
-  it("blocks porn category keyword matches in domains", () => {
+  it("blocks NSFW category keyword matches in domains", () => {
     const decision = evaluateDistractionsUrl("https://example-porn-site.test/watch", config({
       mode: "blacklist",
-      blockedCategories: categoryRulesWith("porn"),
+      blockedCategories: categoryRulesWith("nsfw"),
     }));
     expect(decision.blocked).toBe(true);
-    expect(decision.matchedRule).toBe("category: Porn");
+    expect(decision.matchedRule).toBe("category: NSFW");
   });
 
-  it("blocks porn category keyword matches in reddit subreddit names", () => {
+  it("blocks NSFW category keyword matches in reddit subreddit names", () => {
     const decision = evaluateDistractionsUrl("https://old.reddit.com/r/gwstories/comments/123/title", config({
       mode: "blacklist",
-      blockedCategories: categoryRulesWith("porn"),
+      blockedCategories: categoryRulesWith("nsfw"),
     }));
     expect(decision.blocked).toBe(true);
-    expect(decision.matchedRule).toBe("category: Porn");
+    expect(decision.matchedRule).toBe("category: NSFW");
   });
 
-  it("ignores reddit post titles for porn category keyword matching", () => {
+  it.each([
+    ["https://betterhelp.com/", "gambling"],
+    ["https://beta.example.com/", "gambling"],
+    ["https://planningpoker.com/", "gambling"],
+    ["https://analytics.google.com/", "nsfw"],
+    ["https://javascript.info/", "nsfw"],
+    ["https://www.essex.ac.uk/", "nsfw"],
+    ["https://www.jeuxvideo.com/", "nsfw"],
+    ["https://www.peacocktv.com/", "nsfw"],
+    ["https://www.adultswim.com/", "nsfw"],
+    ["https://www.xxxlutz.de/", "nsfw"],
+    ["https://www.dickinson.edu/", "nsfw"],
+    ["https://www.johnhancock.com/", "nsfw"],
+    ["https://www.businessofapps.com/", "nsfw"],
+    ["https://www.tennisexpress.com/", "nsfw"],
+    ["https://reddit.com/r/dataanalysis/", "nsfw"],
+    ["https://www.goodmorningamerica.com/", "gaming"],
+    ["https://www.pygame.org/", "gaming"],
+    ["https://passports.example.gov/", "sports"],
+    ["https://newsletter.example.com/", "news"],
+    ["https://console.aws.amazon.com/", "shopping"],
+    ["https://cryptography.io/", "trading"],
+  ] satisfies Array<[string, DistractionsCategoryId]>)(
+    "leaves %s open when only the %s category blocks",
+    (url, categoryId) => {
+      const decision = evaluateDistractionsUrl(url, config({
+        mode: "blacklist",
+        blockedCategories: categoryRulesWith(categoryId),
+      }));
+      expect(decision.matchedRule).toBeNull();
+      expect(decision.blocked).toBe(false);
+    },
+  );
+
+  it.each([
+    ["https://www.bet365.com/", "gambling"],
+    ["https://betano.bet.br/", "gambling"],
+    ["https://jav.guru/", "nsfw"],
+    ["https://example.sex/", "nsfw"],
+    ["https://reddit.com/r/anal/", "nsfw"],
+    ["https://reddit.com/r/unixporn/", "nsfw"],
+    ["https://reddit.com/r/documentaries/", "nsfw"],
+    ["https://adult-videos.example/", "nsfw"],
+    ["https://sexy-clips.example/", "nsfw"],
+    ["https://reddit.com/r/asiansgonewild/", "nsfw"],
+    ["https://www.amazon.com.mx/", "shopping"],
+    ["https://gamedev-games.example/", "gaming"],
+  ] satisfies Array<[string, DistractionsCategoryId]>)(
+    "blocks %s through the %s category",
+    (url, categoryId) => {
+      const decision = evaluateDistractionsUrl(url, config({
+        mode: "blacklist",
+        blockedCategories: categoryRulesWith(categoryId),
+      }));
+      expect(decision.blocked).toBe(true);
+    },
+  );
+
+  it("ignores reddit post titles for NSFW category keyword matching", () => {
     const decision = evaluateDistractionsUrl("https://reddit.com/r/productivity/comments/123/nsfw_post_title", config({
       mode: "blacklist",
-      blockedCategories: categoryRulesWith("porn"),
+      blockedCategories: categoryRulesWith("nsfw"),
     }));
     expect(decision.blocked).toBe(false);
     expect(decision.matchedRule).toBeNull();

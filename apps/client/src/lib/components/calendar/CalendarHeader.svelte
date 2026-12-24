@@ -5,36 +5,28 @@
     formatMonthYear,
     isToday,
   } from "$lib/calendar/utils";
-  import { getCalendars } from "$lib/stores/calendars.svelte";
   import { onMount, tick } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Check from "@lucide/svelte/icons/check";
-  import Settings from "@lucide/svelte/icons/settings";
-  import Layers from "@lucide/svelte/icons/layers";
-  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { useCalendarZoom } from "$lib/stores/calendar-zoom.svelte";
-  import { calendarDisplayName } from "$lib/calendar/display";
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import Minus from "@lucide/svelte/icons/minus";
   import Plus from "@lucide/svelte/icons/plus";
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
-  import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import CalendarDaysIcon from "$lib/components/ui/CalendarDaysIcon.svelte";
   import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
+  import CalendarOptions from "./CalendarOptions.svelte";
 
-  const calendarsStore = getCalendars();
-  const settingsLauncher = getSettingsLauncher();
   const calendarZoom = useCalendarZoom();
   const localization = getLocalization();
   const { t } = localization;
   const locale = $derived(localization.locale);
 
-  let showAccountPicker = $state(false);
   let showMiniCalendar = $state(false);
   let showViewPicker = $state(false);
   let toolbarElement: HTMLDivElement | undefined = $state();
@@ -50,6 +42,7 @@
     onDaySelect,
     mobileLayout = false,
     embedded = false,
+    projectId = null,
   }: {
     anchorDate: Date;
     viewMode: CalendarViewMode;
@@ -59,6 +52,8 @@
     mobileLayout?: boolean;
     /** Renders the controls alone, without their own toolbar row, for a host toolbar that already provides one. */
     embedded?: boolean;
+    /** The project this Calendar is scoped to, or null for the main Calendar. */
+    projectId?: string | null;
   } = $props();
 
   const viewOptions = $derived.by(() => {
@@ -163,7 +158,6 @@
   );
 
   function toggleMiniCalendar() {
-    showAccountPicker = false;
     showViewPicker = false;
     showMiniCalendar = !showMiniCalendar;
   }
@@ -345,7 +339,6 @@
       aria-expanded={showViewPicker}
       onclick={() => {
         showMiniCalendar = false;
-        showAccountPicker = false;
         showViewPicker = !showViewPicker;
       }}
     >
@@ -432,56 +425,12 @@
 
   {#if !mobileLayout}{@render todayButton()}{/if}
 
-  <!-- Calendar account picker -->
-  <div data-calendar-mobile-fixed={mobileLayout || undefined} class="relative shrink-0 {mobileLayout ? '' : 'ml-1'}">
-    <button
-      onclick={() => {
-        showMiniCalendar = false;
-        showViewPicker = false;
-        showAccountPicker = !showAccountPicker;
-      }}
-      class="flex items-center justify-center text-foreground transition-colors hover:bg-accent {mobileLayout ? 'mobile-chrome-button w-(--mobile-chrome-column)' : 'h-7 w-7 rounded-md'}"
-      title={t("calendar.toolbar.calendars")}
-      aria-label={t("calendar.toolbar.calendars")}
-    >
-      <Layers size={13} />
-    </button>
-
-    {#snippet accountRows()}
-        {#each calendarsStore.list as calendar}
-          {@const displayName = calendarDisplayName(calendar)}
-          <label class="menu-item cursor-pointer">
-            <Checkbox checked={calendar.visible} onChange={() => calendarsStore.toggleVisibility(calendar.id)} />
-            <span class="min-w-0 truncate text-foreground">{displayName}</span>
-            {#if calendar.readOnly}
-              <span class="ml-auto shrink-0 text-panel-detail text-muted-foreground/60">
-                {t("calendar.toolbar.readOnly")}
-              </span>
-            {/if}
-          </label>
-        {/each}
-        <div role="separator" class="menu-separator"></div>
-        <button
-          onclick={() => {
-            showAccountPicker = false;
-            settingsLauncher.open("calendars");
-          }}
-          class="menu-item text-muted-foreground hover:text-foreground"
-        >
-          <Settings size={14} />
-          <span>{t("calendar.toolbar.settings")}</span>
-        </button>
-    {/snippet}
-    {#if showAccountPicker && mobileLayout}
-      <ActionSheet title={t("calendar.toolbar.calendars")} onClose={() => (showAccountPicker = false)}>{@render accountRows()}</ActionSheet>
-    {:else if showAccountPicker}
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div data-calendar-edit-close-ignore class="fixed inset-0 z-40" onclick={() => (showAccountPicker = false)}></div>
-      <div data-calendar-edit-close-ignore class="surface-floating surface-floating-body absolute right-0 top-full z-50 mt-1 w-floating-sm" style="--foreground: var(--popover-foreground);">
-        <p class="menu-label">{t("calendar.toolbar.calendars")}</p>
-        {@render accountRows()}
-      </div>
-    {/if}
-  </div>
+  <CalendarOptions
+    {projectId}
+    {mobileLayout}
+    onOpen={() => {
+      showMiniCalendar = false;
+      showViewPicker = false;
+    }}
+  />
 </div>

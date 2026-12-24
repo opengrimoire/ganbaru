@@ -34,8 +34,8 @@
    * The welcome screen where the person adds the projects they work on and, if they want, groups them. It is a list to
    * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on the empty
    * last one moves on. Touch draws boxed sections with large rows; desktop draws one list of compact rows, with
-   * the projects of a group slightly indented. The picture of a project opens its picture and group to edit, in a panel
-   * or, on touch, in a sheet.
+   * the projects of a group slightly indented. The picture of a project opens it to edit, in a panel or,
+   * on touch, in a sheet.
    * Nothing is required, so an empty list simply creates nothing. The host keeps `editor` while the screens change and
    * saves it when the person moves on.
    */
@@ -195,20 +195,14 @@
     pictureError = null;
   }
 
-  /** Follows a project to the group it was moved to, which can be off screen. */
-  function showMovedProject(): void {
-    pictureOpen = false;
-    void tick().then(() => focusInView(pictureElement()));
-  }
-
   /** Names a project or group to assistive technology, also before it has a name. */
   function placeLabel(place: OwnProjectRow | OwnGroupRow): string {
     return place.name.trim() || t("groupKey" in place ? "projects.navigator.projectNamePlaceholder" : "projects.navigator.groupName");
   }
 
-  function addGroup(projectKey: string | null = null): void {
+  function addGroup(): void {
     pictureOpen = false;
-    list.addGroup(projectKey);
+    list.addGroup();
   }
 
   /** Why the picture could not be changed, once neither its panel nor its sheet is in the way. */
@@ -400,7 +394,7 @@
 <section bind:this={root} class="relative flex h-full flex-col">
   <div bind:this={scroller} use:scrollEdgeFadeAction={{ edges: "bottom" }} class="onboarding-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
     <div
-      class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-6 pb-4 @min-[860px]:gap-10 @min-[860px]:pb-6")}
+      class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-5 pb-4 @min-[860px]:pb-6")}
       inert={list.saving}
     >
       <WelcomeStepHeader headline={t("vaultSetup.ownProjects.headline")} />
@@ -467,7 +461,6 @@
         busy={picture.picking}
         onUpload={() => void picture.choose(pictureTarget(place.key))}
         onAdjust={() => picture.adjust(pictureTarget(place.key))}
-        onNewGroup={() => addGroup(place.key)}
       />
       {#if pictureError}
         <Notice message={pictureError} />
@@ -487,8 +480,6 @@
         busy={picture.picking}
         onUpload={() => void picture.choose(pictureTarget(place.key))}
         onAdjust={() => picture.adjust(pictureTarget(place.key))}
-        onNewGroup={() => addGroup(place.key)}
-        onMoved={showMovedProject}
         onClose={() => (pictureOpen = false)}
       />
     {/if}

@@ -1,11 +1,7 @@
 <script lang="ts">
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { onMount } from "svelte";
-  import {
-    installBrowserExtension,
-    revealBrowserExtension,
-    type BrowserExtensionInstall,
-  } from "$lib/api/distractions";
+  import { revealBrowserExtension } from "$lib/api/distractions";
   import CopyButton from "$lib/components/ui/CopyButton.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -13,58 +9,44 @@
   import { BROWSER_EXTENSIONS_PAGE } from "$lib/distractions/extension-install";
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getBrowserExtensionInstall } from "$lib/stores/browser-extension-install.svelte";
   import { cn } from "$lib/utils";
+  import { EXTENSION_CURSOR_TARGETS } from "$lib/vault/welcome-extension-scene";
 
   /**
    * The steps that add the browser extension. Ganbaru places the extension and connects it to the installed browsers
-   * as the steps open, which leaves loading its folder in the browser to the person, since browsers allow nothing else
-   * outside their stores. Coming back to the window looks again for a browser when none was found.
+   * as the steps open, which leaves dragging its folder into the browser to the person, since browsers allow nothing
+   * else outside their stores. The folder's path shows only when the file manager does not open. Coming back to the
+   * window looks again for a browser when none was found.
    */
 
   /** Ends the line between the list's markers; a row draws no line. */
   const STEP_COUNT = 3;
+  /** Each step takes the width of its content, and the steps shrink together when the three do not fit. */
+  const ROW_CLASS = "grid @min-[760px]:grid-cols-[repeat(3,auto)] @min-[760px]:justify-start @min-[760px]:gap-x-8";
 
   let {
     layout = "list",
   }: {
-    /** A `list` inside Settings, or a `row` on a screen of its own, which falls back to a list where three columns do not fit. */
+    /** A `list` inside Settings, or a `row` on a screen of its own, which falls back to a list where its three columns do not fit. */
     layout?: "list" | "row";
   } = $props();
 
   const row = $derived(layout === "row");
   const textClass = "pt-0.5";
+  /** The room under a step that another one follows, which a row's columns do not need. */
   const gapClass = $derived(row ? "pb-4 @min-[760px]:pb-0" : "pb-4");
-
-  type InstallRequest =
-    | { kind: "preparing" }
-    | { kind: "failed"; message: string }
-    | { kind: "ready"; install: BrowserExtensionInstall };
 
   const localization = getLocalization();
   const { t } = localization;
 
-  let request = $state.raw<InstallRequest>({ kind: "preparing" });
+  const extensionInstall = getBrowserExtensionInstall();
+  const request = $derived(extensionInstall.request);
   let revealFailed = $state(false);
-  let inFlight: Promise<void> | null = null;
-
-  function prepare(): Promise<void> {
-    inFlight ??= runPrepare().finally(() => {
-      inFlight = null;
-    });
-    return inFlight;
-  }
-
-  async function runPrepare(): Promise<void> {
-    try {
-      request = { kind: "ready", install: await installBrowserExtension() };
-    } catch (error: unknown) {
-      request = { kind: "failed", message: error instanceof Error ? error.message : String(error) };
-    }
-  }
 
   async function retry(): Promise<boolean> {
-    await prepare();
-    return request.kind === "ready";
+    await extensionInstall.prepare();
+    return extensionInstall.request.kind === "ready";
   }
 
   async function reveal(): Promise<void> {
@@ -78,24 +60,27 @@
   }
 
   onMount(() => {
-    void prepare();
+    void extensionInstall.prepare();
     const lookAgain = () => {
-      if (request.kind === "ready" && request.install.browsers.length === 0) void prepare();
+      if (request.kind === "ready" && request.install.browsers.length === 0) void extensionInstall.prepare();
     };
     window.addEventListener("focus", lookAgain);
     return () => window.removeEventListener("focus", lookAgain);
   });
 </script>
 
-{#snippet copyable(text: string)}
+<!-- `target` names the button for the pointer of the welcome scene below the steps. -->
+{#snippet copyable(text: string, target?: string)}
   <span class="flex min-w-0 flex-1 items-center gap-1 rounded-md bg-muted pe-1" dir="ltr">
     <code class={cn("min-w-0 flex-1 py-1.5 ps-3 font-mono leading-5 text-foreground", row ? "truncate text-xs" : "text-[0.75rem] break-all")}>{text}</code>
-    <CopyButton
-      {text}
-      label={t("settings.distractions.extension.copy")}
-      copiedLabel={t("settings.distractions.extension.copied")}
-      failedLabel={t("settings.distractions.extension.copyFailed")}
-    />
+    <span class="flex shrink-0" data-cursor={target}>
+      <CopyButton
+        {text}
+        label={t("settings.distractions.extension.copy")}
+        copiedLabel={t("settings.distractions.extension.copied")}
+        failedLabel={t("settings.distractions.extension.copyFailed")}
+      />
+    </span>
   </span>
 {/snippet}
 
@@ -113,7 +98,7 @@
     {#if browsers.length === 0}
       <Notice tone="warning" role="status" copy={false} message={t("settings.distractions.extension.noBrowser")} />
     {/if}
-    <ol class={row ? "grid @min-[760px]:grid-cols-3 @min-[760px]:gap-6" : "flex flex-col"}>
+    <ol class={row ? ROW_CLASS : "flex flex-col"}>
       <NumberedStep number={1} total={row ? 1 : STEP_COUNT}>
         <div class={cn("min-w-0 flex-1", textClass, gapClass)}>
           <p>
@@ -121,7 +106,7 @@
               ? t("settings.distractions.extension.openPage")
               : t("settings.distractions.extension.openPageIn", formatList(localization.locale, browsers, { type: "disjunction" }))}
           </p>
-          <div class="mt-2 flex">{@render copyable(BROWSER_EXTENSIONS_PAGE)}</div>
+          <div class="mt-2 flex">{@render copyable(BROWSER_EXTENSIONS_PAGE, EXTENSION_CURSOR_TARGETS.copy)}</div>
         </div>
       </NumberedStep>
       <NumberedStep number={2} total={row ? 1 : STEP_COUNT}>
@@ -130,19 +115,18 @@
       <NumberedStep number={3} total={row ? 1 : STEP_COUNT}>
         <div class={cn("min-w-0 flex-1", textClass)}>
           <p>{t("settings.distractions.extension.loadFolder")}</p>
-          <div class="mt-2 flex flex-wrap items-center gap-2">
-            <div class={cn("flex min-w-0", row ? "flex-[1_1_6rem]" : "flex-[1_1_16rem]")}>{@render copyable(extensionFolder)}</div>
-            <button
-              type="button"
-              class="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 font-medium hover:bg-accent pointer-coarse:min-h-10"
-              onclick={() => void reveal()}
-            >
-              <FolderOpen size={14} aria-hidden="true" />
-              {t("settings.distractions.extension.showFolder")}
-            </button>
-          </div>
+          <button
+            type="button"
+            class="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 font-medium hover:bg-accent pointer-coarse:min-h-10"
+            data-cursor={EXTENSION_CURSOR_TARGETS.showFolder}
+            onclick={() => void reveal()}
+          >
+            <FolderOpen size={14} aria-hidden="true" />
+            {t("settings.distractions.extension.showFolder")}
+          </button>
           {#if revealFailed}
             <Notice class="mt-2" copy={false} message={t("settings.distractions.extension.showFolderFailed")} />
+            <div class="mt-2 flex">{@render copyable(extensionFolder)}</div>
           {/if}
         </div>
       </NumberedStep>

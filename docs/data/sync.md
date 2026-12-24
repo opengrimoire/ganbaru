@@ -6,7 +6,7 @@ These domains replicate concurrently as signed operations:
 
 - Quick notes, portable preferences, user themes, contacts, and the Music library.
 - Projects with working folder bindings, and Calendar.
-- Distraction rules, daily distraction usage totals, and distraction block history.
+- Distraction rules, daily distraction usage totals, distraction block history, and the app list of each phone.
 - Closed Focus runs and device Focus activity.
 - Chat organizational content: identity, agent settings, channels, conversations, memberships, messages, scheduled messages, work assignments, daily agent usage, and the provider status of each desktop.
 - The Notes structure and databases: folders, pages, page aliases, blocks, databases, properties, values, views, templates, comments, suggestions, and assets.
@@ -28,7 +28,7 @@ Related documents:
 - **Authority is ordered once per space.** One anchor sequences an authorization log of enrollments, removals, roles, admin keys, and handovers. The anchor never gates content.
 - **Devices join over the LAN.** The coordinator desktop pairs a new device and gives it a whole-vault snapshot copy to start from.
 - **A space is the unit of sharing.** A vault is one space. A shared space carries a Notes page, a project, a Chat channel, or a Chat conversation to other people, with its own authorization log and anchor.
-- **Servers are optional and self-hosted.** A relay stores encrypted records it cannot read. An always-on anchor is an enrolled member that holds the keys.
+- **Servers are optional and self-hosted.** A relay stores encrypted records it cannot read. An always-on anchor is an enrolled member that holds the keys. It can run a relay beside itself to reach other people.
 
 ## Parts
 
@@ -54,7 +54,7 @@ Adding devices on the local network needs no account or server. The optional `ga
 
 The relay can also hold the person mailbox. One desktop of the person polls it. Invitations, acceptances, code redemptions, ownership offers, checkpoint grants, and child enrollment requests travel through it as sealed messages. [Relay mailboxes](security/network-and-privacy.md#relay-mailboxes) owns their threat model.
 
-The relay and the anchor server are the only exceptions to LAN-only dialing, and only for the endpoints that the server configuration names. Release builds refuse loopback relay addresses.
+The relay and the anchor server are the only exceptions to LAN-only dialing, and only for the endpoints that the server configuration names. The person's own devices may also dial the relay beside an anchor at the anchor's endpoints ([Companion relay](#companion-relay)). Release builds refuse loopback relay addresses.
 
 #### Relay mode
 
@@ -89,6 +89,20 @@ A desktop that syncs with nothing can add either kind of server, and its next pa
 
 The anchor listener is reachable from the Internet, so it has its own connection budget, separate from the LAN budget. A connection that neither authenticates nor proves a setup secret within 30 seconds is closed.
 
+#### Companion relay
+
+An anchor server can run a relay beside itself for shared spaces and person mailboxes. So one server serves both the person's devices and other people. It is off until an admin desktop turns it on. [Companion process](security/network-and-privacy.md#companion-process) owns its confinement.
+
+- The personal log decides whether it runs. The server entry of an anchor may name a companion, with its own public endpoints, certificate fingerprint, and listening port. The server follows the log.
+- To turn it on, a live admin desktop asks the anchor over their authenticated link. The anchor starts the companion on trial for 10 minutes, or answers why it cannot. The desktop checks the address and then proposes the entry.
+- A companion that answers at the public address with the right certificate passes the check. When only the anchor's own endpoint reaches it, turning on continues, and the app says that it could not check the address.
+- The companion takes the live admin keys from the anchor, so it needs no setup code and no admin pass. It never holds the personal space, and it refuses every claim of it.
+- Shared spaces and mailboxes name it as an ordinary relay. The personal pass never dials it, so a vault that shares nothing makes no additional request.
+- A device tries the address that worked last. It tries the other one of the public endpoint and the anchor's endpoint only after a failure. The anchor's endpoint is never written into a shared space's log.
+- When the log stops naming the server, each device that knew it brings it the newer log, in up to three passes. A server that nobody reaches then keeps its companion running until somebody stops it.
+- Turning it off, or removing the server, stops the process and keeps its storage and certificate. Turning it on again makes the existing shares work again, and the person mailbox follows a new address of the same server.
+- A shared space or person mailbox that already names another server stays there, also when the vault's server is replaced.
+
 ### Topology and authority
 
 Content merges without a leader, and any path may deliver signed operations. Only authority is ordered, once per space. [Sync topology and authority](../architecture/decisions/sync-topology-and-authority.md) gives the reasons.
@@ -97,8 +111,9 @@ Content merges without a leader, and any path may deliver signed operations. Onl
 | --- | --- |
 | Coordinator | The desktop that pairs devices, serves their first snapshot copies, and runs the main hub. It founds the space and is its first anchor. It stays coordinator after a handover moves the anchor. |
 | Hub | Any member installation that stores and serves operations. Every member desktop, and a phone while the app is in the foreground, serves its LAN peers over mutual TLS. |
-| Anchor | The one member desktop or always-on server per space that sequences the hash-chained authorization log. It never gates content. |
+| Anchor | The one member desktop or always-on server per space that sequences the hash-chained authorization log. It never gates content. The app calls it the main device. |
 | Relay | A self-hosted store-and-forward service for encrypted records. It holds no keys and reads no content, but it sees [some metadata](security/network-and-privacy.md#relay-encryption). It is never an anchor. |
+| Companion relay | A relay that an always-on anchor runs beside itself, as a separate confined process, for shared spaces and person mailboxes. |
 | Always-on anchor | A self-hosted server that runs as an enrolled admin with its own keys and the operation log. It is also a hub that every network reaches, and a backup. |
 
 Editing and delivery continue while the anchor is unreachable. Only authorization proposals wait. [Authority](sync/authority.md) owns admin keys, removal cutoffs, quarantine, fork evidence, handover, and the recovery kit. [Exchange](sync/exchange.md) owns member listeners and record exchange. [Authorization and exclusion](../algorithms/sync/README.md#authorization-and-exclusion) owns the pure selection and exclusion logic.
@@ -112,7 +127,7 @@ Every persisted field has an explicit replication classification, and unknown fi
 | Notes | Folders, pages, blocks, databases, templates, comments, suggestions, reactions, Trash, assets | Page history, editor undo, held edits, comment read and mute state, mention delivery, notification settings, block view state, search and link indexes |
 | Projects, Calendar, Quick notes | Content, relationships, templates, archive, Trash, retained history, favorites | Recents, current selection, navigation, viewport layout |
 | Preferences | Profile, themes, quick-toggle theme pair, language, time format, rhythm defaults, favorites, sidebar orders | Active theme, font family and scale, Calendar view mode, title bar, Notes notification delivery, automatic update notifications and check time, multiline terminal paste confirmation, recents, selection, and collapsed sidebar state |
-| Distraction blocker | Rule definitions, daily usage totals per device, block history | Raw usage samples, permissions, application bindings, enforcement state, the native host spool |
+| Distraction blocker | Rule definitions, daily usage totals per device, block history, the app list of each phone | Raw usage samples, permissions, application bindings, enforcement state, the native host spool |
 | Music | Library items and metadata, roots, which devices link a folder to each root, locations, source collections, playlists and memberships, snoozes, soundscapes and presets, assignments, artwork, and listening statistics per device | Root binding folder paths, availability and file observations, media bytes, sessions and checkpoints, refresh jobs, current playback, volume, routing |
 | Chat | Organizational content and work assignments | Unsent drafts, review history, execution processes, provider configuration, credentials, provider homes, terminals, native trust, paths, caches |
 | Managed assets | Immutable content and metadata | Transfer staging, local availability, caches |
@@ -168,7 +183,7 @@ Both enrolling devices show a verification code, and the existing device confirm
 
 [HPKE](https://www.rfc-editor.org/rfc/rfc9180.html) alone gives no authorization, replay protection, or downgrade protection, so the composition needs its own review. It has had no external review.
 
-Mutual TLS with pinned device certificates is the confidentiality boundary for direct links over any allowed private or overlay range. Operation signatures give integrity and authenticity, not secrecy. Record encryption applies only on the relay, the one intermediary that stores records without keys. An always-on anchor is a member that holds the keys and stores the vault in plaintext.
+Mutual TLS with pinned device certificates is the confidentiality boundary for direct links over any allowed private or overlay range. Operation signatures give integrity and authenticity, not secrecy. Record encryption applies only on the relay, the one intermediary that stores records without keys. That includes the relay beside an anchor. An always-on anchor is a member that holds the keys and stores the vault in plaintext.
 
 [Authority](sync/authority.md) owns enrollment, removal, key rotation, and the recovery kit. A removal rejects new operations from the removed device but cannot erase copies that the device already holds.
 
@@ -179,7 +194,7 @@ Settings shows these items:
 - Your devices with their roles, and the anchor. On the coordinator, each device's last acknowledgement.
 - Connection method, last successful sync, pending and unconfirmed changes, conflicts, recovery entries, late changes, and the recovery kit.
 - Pause, retry, quarantine, removal, and reset controls.
-- Relay delivery counts while the space uses a relay, and the server with its setup and removal.
+- Relay delivery counts while the space uses a relay, and the server with its setup and removal, and whether an anchor server delivers to other people.
 
 Unavailable assets and the same controls during onboarding are planned. [Replication](sync/replication.md) owns the implemented controls.
 
@@ -216,7 +231,7 @@ Every milestone still needs physical multi-device acceptance on desktop and Andr
 | Concurrent replication of Quick notes, portable preferences and the profile picture, user themes, contacts, the Music library, Projects, Focus history and device activity, and Chat organizational content | Implemented | None beyond acceptance |
 | Anchored authority and LAN peer exchange | Implemented | None beyond acceptance |
 | Concurrent replication of Calendar | Implemented | Android reminder rescheduling |
-| Concurrent replication of distraction rules, usage totals, and block history | Implemented | The first Android build of the Guardian export |
+| Concurrent replication of distraction rules, usage totals, block history, and phone app lists | Implemented | The first Android build of the Guardian export |
 | Connectivity: address refresh, DNS-SD discovery, overlay networks, firewall scopes, and Android background sync | Implemented | The first Android build of the background sync module |
 | Concurrent replication of the Notes structure, databases, comments, suggestions, and assets | Implemented | Text merging is planned |
 | Encrypted backups | Implemented | None beyond acceptance |

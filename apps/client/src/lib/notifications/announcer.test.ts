@@ -122,10 +122,17 @@ describe("listNotificationText", () => {
 describe("announcedRows", () => {
   it("drops rows about another person, sync, or app updates while their notifications are off", () => {
     const rows = [item("approval", "a"), item("transfer", "b"), item("contactRequest", "c"), item("conflict", "d"), item("authority", "f"), item("backup", "g"), item("appUpdate", "e")];
-    const all = { peopleEnabled: true, includeContent: true, appUpdatesEnabled: true, syncEnabled: true };
+    const all = { peopleEnabled: true, includeContent: true, appUpdatesEnabled: true, syncEnabled: true, agentFailuresEnabled: true };
     expect(announcedRows(rows, { ...all, peopleEnabled: false }).map((row) => row.source)).toEqual(["conflict", "authority", "backup", "appUpdate"]);
     expect(announcedRows(rows, { ...all, appUpdatesEnabled: false })).toHaveLength(6);
     expect(announcedRows(rows, { ...all, syncEnabled: false }).map((row) => row.source)).toEqual(["approval", "transfer", "contactRequest", "appUpdate"]);
+  });
+
+  it("drops rows about an agent without a model while failures do not notify", () => {
+    const rows = [item("agentModel", "a"), item("conflict", "b")];
+    const all = { peopleEnabled: true, includeContent: true, appUpdatesEnabled: true, syncEnabled: true, agentFailuresEnabled: true };
+    expect(announcedRows(rows, all)).toEqual(rows);
+    expect(announcedRows(rows, { ...all, agentFailuresEnabled: false }).map((row) => row.source)).toEqual(["conflict"]);
   });
 });
 
@@ -135,6 +142,7 @@ describe("parseListNotificationTarget", () => {
     expect(parseListNotificationTarget({ kind: "contacts" })).toEqual({ kind: "contacts" });
     expect(parseListNotificationTarget({ kind: "invitations", invitationId: null })).toEqual({ kind: "invitations", invitationId: null });
     expect(parseListNotificationTarget({ kind: "settings", section: "about" })).toEqual({ kind: "settings", section: "about" });
+    expect(parseListNotificationTarget({ kind: "settings", section: "agents" })).toEqual({ kind: "settings", section: "agents" });
   });
 
   it("rejects unknown kinds and sections", () => {

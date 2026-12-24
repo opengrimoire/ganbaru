@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { watchSoundscapeChanges } from "$lib/api/soundscape";
+  import { loadProjectIconsAhead } from "$lib/projects/icons/load-ahead";
+  import { useProjects } from "$lib/stores/projects.svelte";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
@@ -11,6 +13,15 @@
   const nativePlayback = BUILD_PLATFORM === "android";
   const soundscape = getSoundscapeStore();
   const player = getMusicPlayer();
+  const projects = useProjects();
+  /** The icons of every sound and soundscape. Saving a level changes the entries but not this. */
+  const iconNames = $derived(JSON.stringify([...soundscape.definitions, ...soundscape.presets].map((entry) => entry.icon)));
+  $effect(() => {
+    void iconNames;
+    const customEmojis = projects.customEmojis;
+    const names = untrack(() => [...soundscape.definitions, ...soundscape.presets].map((entry) => entry.icon));
+    void loadProjectIconsAhead(names, customEmojis);
+  });
   $effect(() => {
     const version = player.soundscapeVersion;
     if (version !== null && version !== undefined) void soundscape.refreshAcceptedOutput();

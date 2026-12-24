@@ -4,7 +4,7 @@
 //! relay session.
 
 use super::epoch::{RelayAdmins, RelayEpochState};
-use super::{RelayError, RelayProblem, RelayTarget, relay_ranges, unexpected};
+use super::{InnerRoute, RelayError, RelayProblem, RelayTarget, relay_ranges, unexpected};
 use ganbaru_sync_contracts::{
     AdminKeyPair, AdminPublicKey, RelayAccessKeyPair, SpaceId, VersionVector,
 };
@@ -16,11 +16,12 @@ use ganbaru_sync_network::protocol::relay::{
     RelayAdminAction, RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayRefusalCode,
     RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_bytes,
 };
-use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
+use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame, send_at_once, write_frame};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
+use std::borrow::Cow;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -399,16 +400,21 @@ pub async fn remove_space(
 /// The TLS stream of a relay connection.
 pub(super) type RelayStream = TlsStream<TcpStream>;
 
-/// Dials the target's endpoints in order and returns the first pinned TLS stream with its
-/// exporter bytes. Each resolved address passes the configured server dial rule first, see
+/// Dials the target's endpoints in order, with the inner ones of the vault's own companion, and
+/// returns the first pinned TLS stream with its exporter bytes. Each resolved address passes the configured server dial rule first, see
 /// [`authorize_server_dial_target`].
 pub(super) async fn dial(
     target: &RelayTarget,
     loopback: LoopbackPolicy,
 ) -> Result<(RelayStream, Zeroizing<[u8; RELAY_EXPORTER_BYTES]>), RelayError> {
     let config = client_config(&target.certificate_fingerprint)?;
+    let route = InnerRoute::to(target);
+    let endpoints = match &route {
+        Some(route) => Cow::Owned(route.endpoints(target)),
+        None => Cow::Borrowed(&target.endpoints),
+    };
     let mut last = "the relay has no reachable address".to_string();
-    for endpoint in &target.endpoints {
+    for endpoint in endpoints.iter() {
         let addresses: Vec<SocketAddr> =
             match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host(endpoint)).await {
                 Ok(Ok(addresses)) => addresses.collect(),
@@ -427,7 +433,12 @@ pub(super) async fn dial(
                 continue;
             }
             match tokio::time::timeout(CONNECT_TIMEOUT, connect(&config, address)).await {
-                Ok(Ok(connected)) => return Ok(connected),
+                Ok(Ok(connected)) => {
+                    if let Some(route) = &route {
+                        route.answered(endpoint);
+                    }
+                    return Ok(connected);
+                }
                 Ok(Err(error)) => last = error,
                 Err(_) => last = format!("connecting to relay address {address} timed out"),
             }
@@ -464,6 +475,7 @@ async fn connect(
     let socket = TcpStream::connect(address)
         .await
         .map_err(|error| format!("connect to relay address {address}: {error}"))?;
+    send_at_once(&socket);
     let name = ServerName::try_from(RELAY_SERVER_NAME)
         .map_err(|_| "relay server name is invalid".to_string())?;
     let stream = TlsConnector::from(Arc::clone(config))

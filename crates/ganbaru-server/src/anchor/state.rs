@@ -43,6 +43,11 @@ impl DataPaths {
         self.config().join("keys")
     }
 
+    /// Where the companion keeps its own files. The anchor never opens one of them.
+    pub fn companion(&self) -> PathBuf {
+        self.root.join("companion")
+    }
+
     /// The replica's vault folder, in the layout a desktop vault has.
     pub fn vault(&self) -> PathBuf {
         self.root.join("vault")

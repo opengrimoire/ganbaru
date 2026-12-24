@@ -35,7 +35,7 @@ A count rhythm defines the focus, short-break, and long-break durations, and whi
 New events and projects start with `balanced`. Adaptive is experimental while its tuning continues:
 
 - Event and project preset pickers offer it only when Settings > Focus > Experimental enables it.
-- That setting is on by default in development builds.
+- That setting is off by default, and turning it on asks for confirmation.
 - An event or project that already uses adaptive keeps it listed.
 
 Adaptive mode proposes the next rhythm from local completed history and current context. It stays within a fixed safe range and the active event deadline. The visible plan always states the current opportunity and the next transition.

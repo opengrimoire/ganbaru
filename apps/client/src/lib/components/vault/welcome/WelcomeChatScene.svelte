@@ -26,6 +26,7 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Hash from "@lucide/svelte/icons/hash";
   import MessageCircle from "@lucide/svelte/icons/message-circle";
+  import MessageSquare from "@lucide/svelte/icons/message-square";
   import MessageSquareShare from "@lucide/svelte/icons/message-square-share";
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import PanelBottom from "@lucide/svelte/icons/panel-bottom";
@@ -49,12 +50,20 @@
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
+  import WelcomeExplorer, { WELCOME_EXPLORER_RAIL_PX, welcomeExplorerWidth, type WelcomeExplorerItem } from "$lib/components/vault/welcome/WelcomeExplorer.svelte";
   import WelcomePhoneBottomBar, { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
+  import WelcomePhoneDrawers from "$lib/components/vault/welcome/WelcomePhoneDrawers.svelte";
+  import WelcomePhoneGroupDialog from "$lib/components/vault/welcome/WelcomePhoneGroupDialog.svelte";
+  import WelcomePhoneTabs from "$lib/components/vault/welcome/WelcomePhoneTabs.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
-  import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
+  import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
+  import WelcomeTabMenus from "$lib/components/vault/welcome/WelcomeTabMenus.svelte";
+  import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
+  import { getEventColor } from "$lib/calendar/utils";
   import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getTheme } from "$lib/stores/theme.svelte";
   import { cn } from "$lib/utils";
   import {
     CHAT_BEATS,
@@ -64,10 +73,12 @@
     CHAT_SCENE_AGENTS,
     CHAT_SCENE_MENTIONED,
     CHAT_SCENE_WORKED_SECONDS,
+    CHAT_SIDEBAR_CHANNEL_TARGET,
     chatActiveSince,
     chatComposerCaretOn,
     chatComposerDraft,
     chatComposerExpanded,
+    chatExplorerExpanded,
     chatMessageIn,
     chatPickerNarrowed,
     chatPickerShown,
@@ -75,6 +86,7 @@
     chatReplyStripShown,
     chatSent,
     chatShimmerPosition,
+    chatSidebarShown,
     chatStepState,
     chatStepsFolded,
     chatStreamedReply,
@@ -83,30 +95,46 @@
     chatWorking,
     type ChatSceneAgent,
   } from "$lib/vault/welcome-chat-scene";
-  import { welcomeCursorFrame, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
-  import { filmPressTransform, filmSpan, filmTap } from "$lib/vault/welcome-film";
+  import {
+    CHAT_CHANNEL_TAB_TARGET,
+    CHAT_GROUP_LABEL_TARGET,
+    CHAT_DESKTOP_TAB_BEATS,
+    CHAT_NOTE_TAB_TARGET,
+    CHAT_PHONE_TAB_BEATS,
+    CHAT_SHEET_HANDLE_TARGET,
+    CHAT_SHEET_TARGET,
+    chatSheetClosed,
+    chatTabGroup,
+    chatTabMenu,
+    chatTabsShown,
+  } from "$lib/vault/welcome-chat-tabs";
+  import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
+  import { filmCaretOn, filmPressTransform, filmSpan, filmTap } from "$lib/vault/welcome-film";
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
+  import { WORKSPACE_TAB_GROUP_COLORS } from "$lib/workspace-tabs/model";
 
   /**
-   * One frame of the welcome scene on Chat, drawn with the workspace's own surfaces: in the Novel project's #general
-   * channel, Opus is mentioned through the reference picker in a question that is then sent, and the message's reply
-   * thread opens beside the channel, over it where both do not fit, or on a phone in a sheet that rises over it, where Opus thinks, reads the chapter, searches
-   * the manuscript, folds that work into one line, and streams its reply. Every style is a function of `elapsed`, with no
-   * CSS transitions.
+   * One frame of the welcome scene on Chat, drawn with the workspace's own surfaces: the sidebar opens over the Novel
+   * project's channels and closes, then in the #general channel Opus is mentioned through the reference picker in a
+   * question that is then sent, and the message's reply thread opens beside the channel, over it where both do not fit,
+   * or on a phone in a sheet that rises over it, where Opus thinks, reads the chapter, searches the manuscript, folds
+   * that work into one line, and streams its reply. The channel's tab and the Characters tab then become a tab group.
+   * Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
   const localization = getLocalization();
   const { t } = localization;
   const preferences = getPreferences();
+  const theme = getTheme();
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
-  const TOP_BAR_H = mobileShell ? 48 : 36;
+  const TOP_BAR_H = mobileShell ? 48 : WELCOME_TITLE_BAR_PX;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
-  /** The workspace header and the desktop thread header, as `--toolbar-h` sizes them on each shell. */
-  const HEADER_H = mobileShell ? 56 : 40;
+  /** The workspace header and the desktop thread header, as `--toolbar-h` sizes them. */
+  const HEADER_H = 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   /** The header's identity icons, as the breadcrumb draws them, and the phone header's icons. */
@@ -146,8 +174,43 @@
   const userName = $derived(preferences.profileDisplayName.trim() || t("chat.timeline.you"));
   const projectName = $derived(t("vaultSetup.projects.project"));
   const channelName = $derived(t("vaultSetup.chat.channel"));
-  /** The title bar's tabs: the Calendar, and the Novel project's channel, which is showing. */
-  const titleTabs = $derived<readonly WelcomeTitleTab[]>([{ place: null, active: false }, { place: channelName, active: true }]);
+  const noteName = $derived(t("vaultSetup.notes.page"));
+  /** The sidebar's rows: the project's channels, with the one that is showing. */
+  const explorerItems = $derived<readonly WelcomeExplorerItem[]>([
+    { key: "general", label: channelName, icon: Hash, selected: true, cursor: CHAT_SIDEBAR_CHANNEL_TARGET },
+    { key: "research", label: t("vaultSetup.chat.channels.research"), icon: Hash },
+    { key: "cover-art", label: t("vaultSetup.chat.channels.coverArt"), icon: Hash },
+  ]);
+
+  /** The tab group the scene ends on, whose color is the first the app offers. */
+  const tabGroup = $derived(chatTabGroup(elapsed, mobileShell, t("vaultSetup.chat.tabGroup")));
+  const tabGroupColor = $derived(getEventColor(WORKSPACE_TAB_GROUP_COLORS[0], theme.current));
+  /** A phone names a group by its tab count until it has a name. */
+  const phoneGroupName = $derived(tabGroup.name || t("mobile.tabs.tabCount", tabGroup.members));
+  const groupCaretOn = $derived(
+    tabGroup.editing && filmCaretOn(elapsed, mobileShell ? CHAT_PHONE_TAB_BEATS.nameEnd : CHAT_DESKTOP_TAB_BEATS.nameEnd),
+  );
+  const tabMenu = $derived(mobileShell ? null : chatTabMenu(elapsed));
+  /** The title bar's tab under the desktop pointer. */
+  const tabHovered = $derived(welcomeCursorHovered(CHAT_CURSOR, elapsed));
+
+  /** The title bar's tabs: the Calendar, the Novel project's channel, which is showing, and the Characters note. */
+  const titleTabs = $derived<readonly WelcomeTitleTab[]>([
+    { place: null, active: false },
+    {
+      place: channelName,
+      active: true,
+      cursor: CHAT_CHANNEL_TAB_TARGET,
+      group: tabGroup.members > 0 ? { name: tabGroup.name, color: tabGroupColor.bg, start: true, cursor: CHAT_GROUP_LABEL_TARGET } : undefined,
+    },
+    {
+      place: noteName,
+      active: false,
+      hovered: tabHovered === CHAT_NOTE_TAB_TARGET,
+      cursor: CHAT_NOTE_TAB_TARGET,
+      group: tabGroup.members > 1 ? { name: tabGroup.name, color: tabGroupColor.bg, start: false } : undefined,
+    },
+  ]);
   const question = $derived(t("vaultSetup.chat.prompt"));
   const reply = $derived(t("vaultSetup.chat.reply"));
   const chapterPath = $derived(t("vaultSetup.chat.chapterPath"));
@@ -167,6 +230,8 @@
   const narrowed = $derived(chatPickerNarrowed(elapsed));
   const messageIn = $derived(chatMessageIn(elapsed));
   const threadShown = $derived(chatThreadShown(elapsed));
+  /** How far the phone's thread sheet is up: it rises as the thread opens, and is dragged down before the tabs show. */
+  const sheetShown = $derived(threadShown * (1 - chatSheetClosed(elapsed)));
   const replyIn = $derived(chatReplyIn(elapsed));
   const stripShown = $derived(chatReplyStripShown(elapsed));
   const thinking = $derived(chatThinkingShown(elapsed));
@@ -176,6 +241,7 @@
   const streamed = $derived(chatStreamedReply(elapsed, reply));
   const shimmer = $derived(chatShimmerPosition(elapsed, chatActiveSince(elapsed)));
   const sendPress = $derived(filmTap(elapsed, CHAT_BEATS.sendTap));
+  const channelPress = $derived(mobileShell ? filmTap(elapsed, CHAT_BEATS.sidebarClose) : 0);
   /** A phone taps Opus in the picker; the desktop accepts it with Enter, so nothing presses there. */
   const pickPress = $derived(mobileShell ? filmTap(elapsed, CHAT_BEATS.pick) : 0);
   /** How far the phone composer has grown from its one row; the desktop composer always shows in full. */
@@ -186,7 +252,7 @@
   /** Where the reply thread opens, as the workspace decides for a canvas this size: beside the channel or over it. */
   const threadPresentation = $derived(
     chatLayoutDecision({
-      containerWidth: canvasW,
+      containerWidth: mobileShell ? canvasW : canvasW - WELCOME_EXPLORER_RAIL_PX,
       containerHeight: canvasH - TOP_BAR_H - BOTTOM_BAR_H,
       fontScale: 1,
       railOpen: false,
@@ -198,7 +264,9 @@
   const threadColumn = $derived(!mobileShell && threadPresentation === "column");
   /** The thread column's width as it opens, and the channel's, which gives up that room. */
   const threadColumnW = $derived(threadColumn ? CHAT_REPLY_THREAD_WIDTH_PX * threadShown : 0);
-  const mainW = $derived(canvasW - threadColumnW);
+  /** How far the sidebar has opened: on desktop from its rail beside the channel, on a phone from beside the page. */
+  const explorerExpanded = $derived(chatExplorerExpanded(elapsed));
+  const mainW = $derived(canvasW - (mobileShell ? 0 : welcomeExplorerWidth(canvasW, explorerExpanded)) - threadColumnW);
   /**
    * How far the global actions reach in from the right, growing by the thread's new tab action as it opens. The channel
    * header keeps its folder and members clear of them, and the members slide left as the thread column takes the room.
@@ -220,6 +288,29 @@
     void elapsed;
     const next = mobileShell || cursorAway || !canvas ? WELCOME_NO_HOVER : welcomeHoverAt(canvas, canvasW, cursorPoint);
     if (!welcomeHoverSame(next, untrack(() => hover))) hover = next;
+  });
+
+  /** Where the title bar's tabs start and center, in logical pixels, which place the menus they open. */
+  let tabPlaces = $state({ group: { start: 0, center: 0 }, channel: { start: 0, center: 0 }, note: { start: 0, center: 0 } });
+  /** A menu opens where the pointer clicks, and the group editor below the title bar. */
+  const TAB_MENU_TOP = { menu: TOP_BAR_H / 2, editor: TOP_BAR_H + 8 } as const;
+  /** The group's label, which moves the tabs after it as it appears and takes its name. */
+  const groupLabel = $derived(tabGroup.members > 0 ? tabGroup.name : null);
+
+  $effect(() => {
+    void groupLabel;
+    if (mobileShell || !canvas) return;
+    const root = canvas;
+    const canvasRect = root.getBoundingClientRect();
+    if (canvasRect.width === 0) return;
+    const scale = canvasW / canvasRect.width;
+    const place = (name: string) => {
+      const rect = root.querySelector(`[data-cursor="${name}"]`)?.getBoundingClientRect();
+      if (!rect) return { start: 0, center: 0 };
+      const start = (rect.left - canvasRect.left) * scale;
+      return { start, center: start + (rect.width * scale) / 2 };
+    };
+    tabPlaces = { group: place(CHAT_GROUP_LABEL_TARGET), channel: place(CHAT_CHANNEL_TAB_TARGET), note: place(CHAT_NOTE_TAB_TARGET) };
   });
 
   /** Whether the part named `name` is under the desktop pointer. */
@@ -370,6 +461,176 @@
   </div>
 {/snippet}
 
+<!-- The phone's sidebar, beside the page until a swipe brings it in. -->
+{#snippet phoneSidebar()}
+  <WelcomeExplorer
+    items={explorerItems.map((item) => ({ ...item, pressed: item.selected && channelPress > 0 }))}
+    searchLabel={t("chat.channels.search")}
+    heading={t("chat.channels.defaultSection")}
+    searchHeight={TOP_BAR_H}
+  />
+{/snippet}
+
+<!-- The phone's tabs, under the other side of the page. -->
+{#snippet phoneTabs()}
+  <WelcomePhoneTabs
+    {elapsed}
+    headerHeight={TOP_BAR_H}
+    channel={`#${channelName}`}
+    note={noteName}
+    channelPage={workspace}
+    pageWidth={canvasW}
+    pageHeight={canvasH - TOP_BAR_H - BOTTOM_BAR_H}
+    group={tabGroup.members > 0 ? { title: phoneGroupName, color: tabGroupColor.bg } : null}
+  />
+{/snippet}
+
+<!-- The Chat view: the channel under its header, and the reply thread beside it where there is room. -->
+{#snippet workspace()}
+  <div class="relative flex min-h-0 flex-1">
+    {#if !mobileShell}
+      <WelcomeExplorer
+        items={explorerItems}
+        searchLabel={t("chat.channels.search")}
+        heading={t("chat.channels.defaultSection")}
+        canvasWidth={canvasW}
+        expanded={explorerExpanded}
+        {hovered}
+      />
+    {/if}
+    <div data-cursor="chat-panel" class="flex min-w-0 shrink-0 flex-col" style:width={`${mainW}px`}>
+      <!-- The workspace header over the channel: where the channel is, then the folder and the members, clear of the global actions. -->
+      <div
+        class={cn("flex shrink-0 items-center", mobileShell ? "px-(--mobile-chrome-inset)" : "gap-1 px-3")}
+        style:height={`${HEADER_H}px`}
+        style:padding-right={mobileShell ? undefined : `max(${HEADER_END_REM}rem, calc(${globalActionsRem}rem - ${threadColumnW}px))`}
+      >
+        {#if mobileShell}
+          <span class="flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground">
+            <PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
+          </span>
+          <span class="flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground">
+            <MessageSquare size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
+          </span>
+          <span class="min-w-0 flex-1"></span>
+          <span class="members mobile">{@render membersIcon()}</span>
+        {:else}
+          <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
+            <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:group") && "bg-accent")} data-scene-hover="crumb:group">
+              <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
+              <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
+            </span>
+            <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
+            <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:project") && "bg-accent")} data-scene-hover="crumb:project">
+              <ProjectAvatar place={{ name: projectName, color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
+              <span class="truncate">{projectName}</span>
+            </span>
+            <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
+            <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:channel") && "bg-accent")} data-scene-hover="crumb:channel">
+              <Hash size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+              <span class="truncate">{channelName}</span>
+              <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />
+            </span>
+          </span>
+          <span class="flex-1"></span>
+          <WelcomeProjectViews active="chat" />
+          <span class={cn("header-button", hovered("folder") && "hovered")} data-scene-hover="folder"><FolderOpen size={HEADER_ACTION_ICON_SIZE} /></span>
+          <span class={cn("members h-7 rounded-md", hovered("members") && "hovered")} data-scene-hover="members">
+            {@render membersIcon()}
+          </span>
+        {/if}
+      </div>
+
+      <div class="relative min-h-0 flex-1">
+        <!-- The channel: its feed, and its composer docked under it. -->
+        <div class="absolute inset-0 flex flex-col" style:opacity={threadColumn || mobileShell ? undefined : 1 - threadShown} style:--gutter={`${gutterRem}rem`}>
+          <div class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
+            <div class="feed-canvas">
+              {#if sent}
+                <div class="divider first-date" style={riseStyle(messageIn)}><span>{sentDay}</span></div>
+                {@render message(true)}
+              {/if}
+            </div>
+          </div>
+
+          <div class="channel-composer-dock">
+            <div class="relative w-full">
+              <div class={cn("organizational-composer", mobileShell && "collapsible")} style:--expand={mobileShell ? composerExpanded : undefined}>
+                <div class="editor-frame" data-cursor="chat-editor">
+                  <div class={cn("organizational-editor", draftEmpty && "empty")} data-placeholder={t("chat.organization.messageChannel")}>
+                    {#if draft.mention}<span class="reference-atom">{mention}</span>{" "}{draft.text}{:else}{draft.query}{/if}{#if caretOn}<WelcomeCaret />{/if}
+                  </div>
+                </div>
+
+                {#if pickerShown > 0}
+                  <!-- The reference picker, open over the feed with what an at sign can mention. -->
+                  <div data-scene-cover class="reference-picker surface-floating" style={riseStyle(pickerShown, PICKER_RISE_REM)}>
+                    <div class="surface-floating-body">
+                      <div class="picker-group menu-label">{t("chat.organization.channelParticipants")}</div>
+                      {#each pickerAgents as agent (agent.key)}
+                        <span
+                          data-cursor={agent.key === CHAT_SCENE_MENTIONED.key ? CHAT_PICK_TARGET : undefined}
+                          class="menu-item"
+                          data-highlighted={highlightedAgent === agent.key ? "" : undefined}
+                          data-scene-hover={`pick:${agent.key}`}
+                          style={agent.key === CHAT_SCENE_MENTIONED.key && pickPress > 0 ? `transform: ${filmPressTransform(pickPress)};` : undefined}
+                        >
+                          <span class="candidate-icon"><ChatModelAvatar familyId={agent.familyId} label={agent.name} size={PICKER_AVATAR_SIZE} /></span>
+                          <span class="candidate-copy"><strong>{agent.name}</strong><small>{agentRoles[agent.key]}</small></span>
+                        </span>
+                      {/each}
+                      {#if !narrowed}
+                        <div class="picker-group menu-label">{t("chat.organization.projectFolders")}</div>
+                        <span class="menu-item" data-highlighted={hovered("pick:folder") ? "" : undefined} data-scene-hover="pick:folder">
+                          <span class="candidate-icon"><Folder size={15} /></span>
+                          <span class="candidate-copy"><strong>{projectName}</strong><small>{t("chat.organization.folderReference")}</small></span>
+                        </span>
+                      {/if}
+                    </div>
+                  </div>
+                {/if}
+
+                {@render footer("channel", false, !draftEmpty, sendPress)}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {#if !mobileShell && !threadColumn && threadShown > 0}
+          <!-- The reply thread over the channel, where there is no room for both. -->
+          <div class="absolute inset-0 flex" style={riseStyle(threadShown)}>{@render thread(false)}</div>
+        {/if}
+      </div>
+    </div>
+
+    {#if threadColumnW > 0}
+      <!-- The reply thread beside the channel, from the top of the header row, behind a separator of the same height. -->
+      <div class="relative min-w-0 overflow-hidden" style:width={`${threadColumnW}px`}>
+        <span class="thread-separator"></span>
+        <div class="flex h-full" style:width={`${CHAT_REPLY_THREAD_WIDTH_PX}px`}>{@render thread(true)}</div>
+      </div>
+    {/if}
+
+    {#if !mobileShell}
+      <!-- The workspace's global actions, at the top right over whichever header is there; an open thread adds its new tab action. -->
+      <span class="global-actions" style:height={`${HEADER_H}px`} style:min-width={`${GLOBAL_ACTIONS_REM}rem`}>
+        <span class={cn("header-button", hovered("action:bottom") && "hovered")} data-scene-hover="action:bottom"><PanelBottom size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
+        <span class={cn("header-button", hovered("action:inspector") && "hovered")} data-scene-hover="action:inspector"><PanelRight size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
+        {#if threadShown > 0}
+          <span
+            class={cn("header-button overflow-hidden", hovered("action:new-tab") && "hovered")}
+            data-scene-hover="action:new-tab"
+            style:width={`${HEADER_ACTION_REM * threadShown}rem`}
+            style:margin-inline-start={`${-HEADER_ACTION_GAP_REM * (1 - threadShown)}rem`}
+            style:opacity={threadShown}
+          ><SquareArrowOutUpRight size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
+        {/if}
+        <span class={cn("header-button", hovered("action:settings") && "hovered")} data-scene-hover="action:settings"><Settings2 size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
+      </span>
+    {/if}
+  </div>
+{/snippet}
+
 <div class="rounded-3xl bg-foreground/6 p-1.5">
   <div
     bind:this={canvas}
@@ -378,160 +639,45 @@
     style:height={`${canvasH}px`}
   >
     {#if mobileShell}
-      <!-- The phone's top bar, with the Novel project's context switcher and the channel in the address. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} place={`#${channelName}`} />
-    {:else}
-      <!-- The title bar's tabs, with the project's Chat showing, and its utilities. -->
-      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
-    {/if}
-
-    <div class="relative flex min-h-0 flex-1">
-      <div data-cursor="chat-panel" class="flex min-w-0 shrink-0 flex-col" style:width={`${mainW}px`}>
-        <!-- The workspace header over the channel: where the channel is, then the folder and the members, clear of the global actions. -->
-        <div
-          class={cn("flex shrink-0 items-center", mobileShell ? "px-(--mobile-chrome-inset)" : "gap-1 px-3")}
-          style:height={`${HEADER_H}px`}
-          style:padding-right={mobileShell ? undefined : `max(${HEADER_END_REM}rem, calc(${globalActionsRem}rem - ${threadColumnW}px))`}
-        >
-          {#if mobileShell}
-            <span class="flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground">
-              <PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
-            </span>
-            <span class="min-w-0 flex-1"></span>
-            <span class="members mobile">{@render membersIcon()}</span>
-          {:else}
-            <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
-              <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:group") && "bg-accent")} data-scene-hover="crumb:group">
-                <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
-                <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
-              </span>
-              <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
-              <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:project") && "bg-accent")} data-scene-hover="crumb:project">
-                <ProjectAvatar place={{ name: projectName, color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
-                <span class="truncate">{projectName}</span>
-              </span>
-              <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
-              <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:channel") && "bg-accent")} data-scene-hover="crumb:channel">
-                <Hash size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
-                <span class="truncate">{channelName}</span>
-                <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />
-              </span>
-            </span>
-            <span class="flex-1"></span>
-            <span class={cn("header-button", hovered("folder") && "hovered")} data-scene-hover="folder"><FolderOpen size={HEADER_ACTION_ICON_SIZE} /></span>
-            <span class={cn("members h-7 rounded-md", hovered("members") && "hovered")} data-scene-hover="members">
-              {@render membersIcon()}
-            </span>
-          {/if}
-        </div>
-
-        <div class="relative min-h-0 flex-1">
-          <!-- The channel: its feed, and its composer docked under it. -->
-          <div class="absolute inset-0 flex flex-col" style:opacity={threadColumn || mobileShell ? undefined : 1 - threadShown} style:--gutter={`${gutterRem}rem`}>
-            <div class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-              <div class="feed-canvas">
-                {#if sent}
-                  <div class="divider first-date" style={riseStyle(messageIn)}><span>{sentDay}</span></div>
-                  {@render message(true)}
-                {/if}
-              </div>
-            </div>
-
-            <div class="channel-composer-dock">
-              <div class="relative w-full">
-                <div class={cn("organizational-composer", mobileShell && "collapsible")} style:--expand={mobileShell ? composerExpanded : undefined}>
-                  <div class="editor-frame" data-cursor="chat-editor">
-                    <div class={cn("organizational-editor", draftEmpty && "empty")} data-placeholder={t("chat.organization.messageChannel")}>
-                      {#if draft.mention}<span class="reference-atom">{mention}</span>{" "}{draft.text}{:else}{draft.query}{/if}{#if caretOn}<WelcomeCaret />{/if}
-                    </div>
-                  </div>
-
-                  {#if pickerShown > 0}
-                    <!-- The reference picker, open over the feed with what an at sign can mention. -->
-                    <div data-scene-cover class="reference-picker surface-floating" style={riseStyle(pickerShown, PICKER_RISE_REM)}>
-                      <div class="surface-floating-body">
-                        <div class="picker-group menu-label">{t("chat.organization.channelParticipants")}</div>
-                        {#each pickerAgents as agent (agent.key)}
-                          <span
-                            data-cursor={agent.key === CHAT_SCENE_MENTIONED.key ? CHAT_PICK_TARGET : undefined}
-                            class="menu-item"
-                            data-highlighted={highlightedAgent === agent.key ? "" : undefined}
-                            data-scene-hover={`pick:${agent.key}`}
-                            style={agent.key === CHAT_SCENE_MENTIONED.key && pickPress > 0 ? `transform: ${filmPressTransform(pickPress)};` : undefined}
-                          >
-                            <span class="candidate-icon"><ChatModelAvatar familyId={agent.familyId} label={agent.name} size={PICKER_AVATAR_SIZE} /></span>
-                            <span class="candidate-copy"><strong>{agent.name}</strong><small>{agentRoles[agent.key]}</small></span>
-                          </span>
-                        {/each}
-                        {#if !narrowed}
-                          <div class="picker-group menu-label">{t("chat.organization.projectFolders")}</div>
-                          <span class="menu-item" data-highlighted={hovered("pick:folder") ? "" : undefined} data-scene-hover="pick:folder">
-                            <span class="candidate-icon"><Folder size={15} /></span>
-                            <span class="candidate-copy"><strong>{projectName}</strong><small>{t("chat.organization.folderReference")}</small></span>
-                          </span>
-                        {/if}
-                      </div>
-                    </div>
-                  {/if}
-
-                  {@render footer("channel", false, !draftEmpty, sendPress)}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {#if !mobileShell && !threadColumn && threadShown > 0}
-            <!-- The reply thread over the channel, where there is no room for both. -->
-            <div class="absolute inset-0 flex" style={riseStyle(threadShown)}>{@render thread(false)}</div>
-          {/if}
-        </div>
-      </div>
-
-      {#if threadColumnW > 0}
-        <!-- The reply thread beside the channel, from the top of the header row, behind a separator of the same height. -->
-        <div class="relative min-w-0 overflow-hidden" style:width={`${threadColumnW}px`}>
-          <span class="thread-separator"></span>
-          <div class="flex h-full" style:width={`${CHAT_REPLY_THREAD_WIDTH_PX}px`}>{@render thread(true)}</div>
-        </div>
-      {/if}
-
-      {#if !mobileShell}
-        <!-- The workspace's global actions, at the top right over whichever header is there; an open thread adds its new tab action. -->
-        <span class="global-actions" style:height={`${HEADER_H}px`} style:min-width={`${GLOBAL_ACTIONS_REM}rem`}>
-          <span class={cn("header-button", hovered("action:bottom") && "hovered")} data-scene-hover="action:bottom"><PanelBottom size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
-          <span class={cn("header-button", hovered("action:inspector") && "hovered")} data-scene-hover="action:inspector"><PanelRight size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
-          {#if threadShown > 0}
-            <span
-              class={cn("header-button overflow-hidden", hovered("action:new-tab") && "hovered")}
-              data-scene-hover="action:new-tab"
-              style:width={`${HEADER_ACTION_REM * threadShown}rem`}
-              style:margin-inline-start={`${-HEADER_ACTION_GAP_REM * (1 - threadShown)}rem`}
-              style:opacity={threadShown}
-            ><SquareArrowOutUpRight size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
-          {/if}
-          <span class={cn("header-button", hovered("action:settings") && "hovered")} data-scene-hover="action:settings"><Settings2 size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
-        </span>
-      {/if}
-    </div>
-
-    {#if mobileShell}
-      <!-- The phone's bottom bar, in the Projects section. -->
+      <!-- The phone's page over its sidebar and its tabs, which swipes uncover, and its bottom bar in the Projects section. -->
+      <WelcomePhoneDrawers sidebar={phoneSidebar} sidebarShown={chatSidebarShown(elapsed)} tabs={phoneTabs} tabsShown={chatTabsShown(elapsed)}>
+        <WelcomePhoneTopBar height={TOP_BAR_H} place={`#${channelName}`} tabCount={titleTabs.length} />
+        {@render workspace()}
+      </WelcomePhoneDrawers>
       <WelcomePhoneBottomBar current="projects" />
+    {:else}
+      <!-- The title bar's tabs, with the project's Chat showing, and its utilities, over the sidebar and the channel. -->
+      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
+      {@render workspace()}
+      <WelcomeTabMenus
+        canvasWidth={canvasW}
+        top={TAB_MENU_TOP}
+        menu={tabMenu && { left: tabPlaces[tabMenu.tab].center, grouping: tabMenu.tab === "channel" ? "new" : "join", groups: tabMenu.groups }}
+        editor={tabGroup.editing ? { left: tabPlaces.group.start } : null}
+        groupName={tabGroup.name}
+        caretOn={groupCaretOn}
+        {hovered}
+      />
     {/if}
 
     {#if mobileShell && threadShown > 0}
       <!-- The reply thread in a sheet that rises nearly full over the dimmed channel, as a phone opens it. -->
-      <div class="surface-backdrop absolute inset-0 z-40" style:opacity={threadShown}></div>
-      <div class="absolute inset-x-0 bottom-0 z-40" style:top={`${SHEET_TOP_REM}rem`}>
+      <div class={cn("surface-backdrop absolute inset-0 z-40", sheetShown === 0 && "invisible")} style:opacity={sheetShown}></div>
+      <div class={cn("absolute inset-x-0 bottom-0 z-40", sheetShown === 0 && "invisible")} style:top={`${SHEET_TOP_REM}rem`}>
         <div
+          data-cursor={CHAT_SHEET_TARGET}
           class="thread-sheet rounded-t-sheet"
           style:height={`${REPLY_THREAD_SHEET_PEEK_RATIO * 100}%`}
-          style:transform={threadShown < 1 ? `translateY(${(1 - threadShown) * 100}%)` : undefined}
+          style:transform={sheetShown < 1 ? `translateY(${(1 - sheetShown) * 100}%)` : undefined}
         >
-          <div class="sheet-handle"><span class="sheet-grabber"></span><span class="sheet-title">{t("chat.organization.thread")}</span></div>
+          <div class="sheet-handle" data-cursor={CHAT_SHEET_HANDLE_TARGET}><span class="sheet-grabber"></span><span class="sheet-title">{t("chat.organization.thread")}</span></div>
           <div class="flex min-h-0 flex-1">{@render thread(false)}</div>
         </div>
       </div>
+    {/if}
+
+    {#if mobileShell && tabGroup.editing}
+      <WelcomePhoneGroupDialog name={phoneGroupName} caretOn={groupCaretOn} press={filmTap(elapsed, CHAT_PHONE_TAB_BEATS.done)} />
     {/if}
 
     <WelcomeCursor

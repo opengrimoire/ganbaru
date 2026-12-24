@@ -104,8 +104,7 @@ function itemTitle<TView extends { id: string }>(
   if (!item) return null;
   if (item.type !== "project-view") return placeTitle(item, projectId, stores);
   if (!projectId) return null;
-  const place = item.place ? placeTitle(item.place, projectId, stores) : null;
-  return place ?? stores.projects.viewName(projectId, item.id);
+  return item.place ? placeTitle(item.place, projectId, stores) : stores.projects.viewName(projectId, item.id);
 }
 
 async function applyPlace<TView extends { id: string }>(
@@ -168,6 +167,9 @@ export function createWorkspaceLocationAdapter<TView extends { id: string }>(
     },
     itemTitle(location) {
       return itemTitle(location, primary);
+    },
+    viewTitle({ projectId, item }) {
+      return projectId && item?.type === "project-view" ? primary.projects.viewName(projectId, item.id) : null;
     },
     projectName(projectId) {
       return primary.projects.projectName(projectId);

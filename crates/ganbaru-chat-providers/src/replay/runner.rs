@@ -8,7 +8,7 @@ use super::transcript::{
     ReplayAction, ReplayBindings, ReplayCursor, ReplayMask, Transcript, load_transcript,
     mask_for_provider,
 };
-use crate::cursor::AcpProviderFlavor;
+use crate::acp::{AcpProfile, acp_profile};
 use crate::events::CanonicalRuntimeEvent;
 use crate::models::*;
 use crate::{
@@ -108,6 +108,7 @@ pub(crate) fn organizational_mcp() -> ProviderInternalMcpConfig {
         bearer_token: "replay-token".to_string(),
         organizational_authority: true,
         pre_approved_tools: Vec::new(),
+        conditional_tools: Vec::new(),
         organizational_scope: Some(crate::models::ProviderOrganizationalScope::Conversation),
     }
 }
@@ -117,21 +118,29 @@ pub(crate) fn organizational_mcp() -> ProviderInternalMcpConfig {
 pub(crate) enum ReplayProvider {
     Claude,
     Codex,
-    Cursor,
     Grok,
+    Google,
+    Github,
+    Kiro,
+    Meta,
     /// A generic ACP agent with no vendor extension.
     Acp,
     OpenCode,
+    Pi,
 }
 
 /// Every provider the harness drives, in scenario directory order.
-const REPLAY_PROVIDERS: [ReplayProvider; 6] = [
+const REPLAY_PROVIDERS: [ReplayProvider; 10] = [
     ReplayProvider::Claude,
     ReplayProvider::Codex,
-    ReplayProvider::Cursor,
     ReplayProvider::Grok,
+    ReplayProvider::Google,
+    ReplayProvider::Github,
+    ReplayProvider::Kiro,
+    ReplayProvider::Meta,
     ReplayProvider::Acp,
     ReplayProvider::OpenCode,
+    ReplayProvider::Pi,
 ];
 
 impl ReplayProvider {
@@ -140,21 +149,20 @@ impl ReplayProvider {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
-            Self::Cursor => "cursor",
             Self::Grok => "grok",
+            Self::Google => "google",
+            Self::Github => "github",
+            Self::Kiro => "kiro",
+            Self::Meta => "meta",
             Self::Acp => "acp",
             Self::OpenCode => "opencode",
+            Self::Pi => "pi",
         }
     }
 
-    /// The ACP driver flavor of an ACP provider.
-    fn acp_flavor(self) -> Option<AcpProviderFlavor> {
-        match self {
-            Self::Cursor => Some(AcpProviderFlavor::Cursor),
-            Self::Grok => Some(AcpProviderFlavor::Grok),
-            Self::Acp => Some(AcpProviderFlavor::Generic),
-            Self::Claude | Self::Codex | Self::OpenCode => None,
-        }
+    /// The profile of an ACP provider.
+    fn acp_profile(self) -> Option<&'static AcpProfile> {
+        acp_profile(self.name())
     }
 
     /// Whether the transcript is served over HTTP and server-sent events instead of stdio.
@@ -180,8 +188,8 @@ impl ReplayProvider {
         })
     }
 
-    /// The directory holding this provider's scenario transcripts. The ACP agents other than
-    /// Cursor share the Cursor driver, so their scenarios live beside Cursor's.
+    /// The directory holding this provider's scenario transcripts. The ACP agents share one
+    /// driver, so their scenarios live side by side under it.
     pub(crate) fn scenario_directory(self) -> PathBuf {
         let fixtures = |module: &str| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -190,7 +198,9 @@ impl ReplayProvider {
                 .join("fixtures")
         };
         match self {
-            Self::Grok | Self::Acp => fixtures("cursor").join(format!("{}-scenarios", self.name())),
+            Self::Grok | Self::Google | Self::Github | Self::Kiro | Self::Meta | Self::Acp => {
+                fixtures("acp").join(format!("{}-scenarios", self.name()))
+            }
             _ => fixtures(self.name()).join("scenarios"),
         }
     }
@@ -200,10 +210,11 @@ impl ReplayProvider {
         setup: &ReplaySetup<'_>,
         connection: ReplayConnection,
     ) -> ChatResult<Box<dyn ProviderDriver>> {
-        match (self, self.acp_flavor()) {
-            (_, Some(flavor)) => crate::cursor::replay::replay_driver(flavor, setup, connection),
+        match (self, self.acp_profile()) {
+            (_, Some(profile)) => crate::acp::replay::replay_driver(profile, setup, connection),
             (Self::Claude, _) => crate::claude::replay::replay_driver(setup, connection),
             (Self::Codex, _) => crate::codex::replay::replay_driver(setup, connection),
+            (Self::Pi, _) => crate::pi::replay::replay_driver(setup, connection),
             _ => Err(unsupported_transport(self)),
         }
     }
@@ -213,8 +224,9 @@ impl ReplayProvider {
         match self {
             Self::Claude => "stream-json",
             Self::Codex => "app-server",
-            Self::Cursor | Self::Grok | Self::Acp => "acp",
+            Self::Grok | Self::Google | Self::Github | Self::Kiro | Self::Meta | Self::Acp => "acp",
             Self::OpenCode => "http",
+            Self::Pi => "rpc",
         }
     }
 
@@ -232,9 +244,9 @@ impl ReplayProvider {
         executable: &Path,
         environment: std::collections::BTreeMap<String, String>,
     ) -> ChatResult<Box<dyn ProviderDriver>> {
-        match (self, self.acp_flavor()) {
-            (_, Some(flavor)) => {
-                crate::cursor::replay::recording_driver(flavor, setup, executable, environment)
+        match (self, self.acp_profile()) {
+            (_, Some(profile)) => {
+                crate::acp::replay::recording_driver(profile, setup, executable, environment)
             }
             (Self::Claude, _) => {
                 crate::claude::replay::recording_driver(setup, executable, environment)
@@ -242,6 +254,7 @@ impl ReplayProvider {
             (Self::Codex, _) => {
                 crate::codex::replay::recording_driver(setup, executable, environment)
             }
+            (Self::Pi, _) => crate::pi::replay::recording_driver(setup, executable, environment),
             _ => Err(unsupported_transport(self)),
         }
     }
@@ -644,6 +657,7 @@ pub(super) async fn run_script(
                                 interaction_mode: *interaction,
                             },
                             developer_instructions: None,
+                            for_another_person: false,
                         },
                         &context,
                     )
@@ -723,6 +737,47 @@ pub(super) async fn run_script(
                                 provider_option_id: None,
                                 updated_tool_input: None,
                             },
+                        },
+                        &context,
+                    )
+                    .await
+                    .map(|_| ())
+            }
+            ReplayStep::Answer { option } => {
+                let session_id = require_session(&session, index)?;
+                let requested = sink.latest_questions().ok_or_else(|| {
+                    ReplayFailure::new(
+                        None,
+                        None,
+                        format!("step {}: no question is open", index + 1),
+                    )
+                })?;
+                driver
+                    .resolve_user_input(
+                        ResolveUserInputRequest {
+                            command: command_context,
+                            session_id,
+                            request_id: ChatRequestId::new(format!("replay-request-{command}"))
+                                .expect("replay request id is valid"),
+                            provider_request_id: requested.request_id,
+                            answers: requested
+                                .questions
+                                .into_iter()
+                                .map(|question| UserInputAnswer {
+                                    free_form_text: question
+                                        .options
+                                        .is_empty()
+                                        .then(|| (*option).to_string()),
+                                    selected_option_ids: question
+                                        .options
+                                        .into_iter()
+                                        .filter(|choice| choice.label == *option)
+                                        .map(|choice| choice.id)
+                                        .collect(),
+                                    question_id: question.id,
+                                    attachment_ids: Vec::new(),
+                                })
+                                .collect(),
                         },
                         &context,
                     )
@@ -985,6 +1040,20 @@ impl ReplaySink {
 
     pub(crate) fn events(&self) -> Vec<CanonicalRuntimeEvent> {
         self.events.lock().unwrap().clone()
+    }
+
+    fn latest_questions(&self) -> Option<crate::events::UserInputRequestedEvent> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|event| match &event.event {
+                crate::events::CanonicalEvent::UserInputRequested(requested) => {
+                    Some(requested.clone())
+                }
+                _ => None,
+            })
     }
 
     fn latest_request(&self) -> Option<ProviderRequestId> {

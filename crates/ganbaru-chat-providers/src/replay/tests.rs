@@ -313,7 +313,7 @@ fn line_and_paragraph_separators_round_trip_through_every_jsonl_reader() {
         [
             crate::claude::replay::read_jsonl_frames(&bytes).await,
             crate::codex::replay::read_jsonl_frames(&bytes).await,
-            crate::cursor::replay::read_jsonl_frames(&bytes).await,
+            crate::acp::replay::read_jsonl_frames(&bytes).await,
         ]
     });
     for frames in readers {

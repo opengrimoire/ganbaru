@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChatAgentResolvedAccessRead } from "$lib/chat/contracts";
+import type { ChatAgentResolvedAccessRead, ProviderModel } from "$lib/chat/contracts";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
@@ -7,8 +7,7 @@ import {
   chatAccessOptions,
   chatAccessSourceLabel,
   chatAgentBehaviorLine,
-  chatAgentDefaultModelName,
-  chatScopeSourceLine,
+  chatAgentDefaultModelId,
   effectiveAccessEditsFiles,
   ownAccessAvailable,
 } from "./channel-access";
@@ -70,9 +69,10 @@ describe("chatAccessOptions", () => {
     }
   });
 
-  it("disables only Work on their own when this device cannot confine commands", () => {
+  it("disables only Work on their own and says why when this device cannot confine commands", () => {
     const options = chatAccessOptions(tEn, { ownAvailable: false, markDefault: false });
     expect(options.filter((option) => option.disabled).map((option) => option.value)).toEqual(["own"]);
+    expect(options[3]?.description).toBe("No agent in this channel can confine its commands on this device.");
   });
 
   it("marks the default level only when asked", () => {
@@ -95,20 +95,6 @@ describe("chatAccessSourceLabel", () => {
   });
 });
 
-describe("chatScopeSourceLine", () => {
-  it("names the inherited source while a scope follows its parent", () => {
-    expect(chatScopeSourceLine(tEn, "channel", null, "project")).toBe("From project");
-    expect(chatScopeSourceLine(tEn, "channel", null, "app")).toBe("From app settings");
-    expect(chatScopeSourceLine(tEn, "project", null, "app")).toBe("From app settings");
-  });
-
-  it("says the scope sets its own access once it chooses one", () => {
-    expect(chatScopeSourceLine(tEn, "channel", "read", "project")).toBe("Set for this channel");
-    expect(chatScopeSourceLine(tEn, "project", "own", "app")).toBe("Set for this project");
-    expect(chatScopeSourceLine(tEs, "project", "talk", "app")).toBe("Definido para este proyecto");
-  });
-});
-
 describe("chatAgentBehaviorLine", () => {
   it("describes the level an agent works at when nothing narrows it", () => {
     expect(chatAgentBehaviorLine(tEn, resolved(), "Claude")).toBe("Asks before every command");
@@ -118,20 +104,20 @@ describe("chatAgentBehaviorLine", () => {
   });
 
   it("names the provider and the reason for every downgrade", () => {
-    expect(chatAgentBehaviorLine(tEn, resolved({ effective: "read", downgradeReason: "cannot_ask_before_commands" }), "Cursor"))
-      .toBe("Read only here: Cursor cannot ask before commands");
+    expect(chatAgentBehaviorLine(tEn, resolved({ effective: "read", downgradeReason: "cannot_ask_before_commands" }), "xAI"))
+      .toBe("Read only here: xAI cannot ask before commands");
     expect(chatAgentBehaviorLine(tEn, resolved({ effective: "edit_only", downgradeReason: "cannot_ask_before_commands" }), "Grok"))
       .toBe("Edits files without running commands here: Grok cannot ask before commands");
     expect(chatAgentBehaviorLine(tEn, resolved({ requested: "own", effective: "ask", downgradeReason: "cannot_confine_commands" }), "Codex"))
       .toBe("Asks before every command here: Codex cannot confine commands");
-    expect(chatAgentBehaviorLine(tEs, resolved({ effective: "read", downgradeReason: "cannot_ask_before_commands" }), "Cursor"))
-      .toBe("Solo lectura aquí: Cursor no puede preguntar antes de los comandos");
+    expect(chatAgentBehaviorLine(tEs, resolved({ effective: "read", downgradeReason: "cannot_ask_before_commands" }), "xAI"))
+      .toBe("Solo lectura aquí: xAI no puede preguntar antes de los comandos");
   });
 
   it("says when an agent cannot work here at all", () => {
-    expect(chatAgentBehaviorLine(tEn, resolved({ requested: "talk", effective: null, downgradeReason: "cannot_isolate" }), "Cursor"))
-      .toBe("Cannot work here on this device: Cursor cannot work without the project's folders");
-    expect(chatAgentBehaviorLine(tEn, resolved({ effective: null }), "Cursor")).toBe("Cannot work here on this device");
+    expect(chatAgentBehaviorLine(tEn, resolved({ requested: "talk", effective: null, downgradeReason: "cannot_isolate" }), "xAI"))
+      .toBe("Cannot work here on this device: xAI cannot work without the project's folders");
+    expect(chatAgentBehaviorLine(tEn, resolved({ effective: null }), "xAI")).toBe("Cannot work here on this device");
   });
 
   it("puts a missing installation before any level", () => {
@@ -140,25 +126,19 @@ describe("chatAgentBehaviorLine", () => {
   });
 });
 
-describe("chatAgentDefaultModelName", () => {
-  const catalog = { models: [{ id: "gpt-5", displayName: "GPT-5" }], recommendedModelId: null };
+function model(id: string, displayName: string): ProviderModel {
+  return { id, displayName, description: null, contextLimit: null, availability: "available", capabilities: [], options: [] };
+}
 
-  it("uses the catalog name of the agent's model, or the recommended one when the catalog lacks it", () => {
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "gpt-5" }, catalog)).toBe("GPT-5");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "o9" }, catalog)).toBe("the model set in the provider");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "o9" }, { ...catalog, recommendedModelId: "gpt-5" })).toBe("GPT-5");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "gpt-5" }, null)).toBe("gpt-5");
+describe("chatAgentDefaultModelId", () => {
+  const catalog = { models: [model("claude-opus-5-5", "Opus 5.5")], recommendedModelId: "claude-opus-5-5" };
+
+  it("keeps the agent's own model when the catalog lacks it, so another model never stands in for it", () => {
+    expect(chatAgentDefaultModelId({ providerManagedModel: false, modelId: "claude-opus-4" }, catalog)).toBe("claude-opus-4");
   });
 
-  it("names the provider's configured model when the agent has no model and no catalog", () => {
-    expect(chatAgentDefaultModelName(tEn, null, null)).toBe("the model set in the provider");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: true, modelId: null }, null)).toBe("the model set in the provider");
-  });
-
-  it("names the recommended model when the agent has no model of its own", () => {
-    const claude = { models: [{ id: "fable", displayName: "Fable 9" }, { id: "opus", displayName: "Opus 9" }], recommendedModelId: "opus" };
-    expect(chatAgentDefaultModelName(tEn, null, claude)).toBe("Opus 9");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: true, modelId: null }, claude)).toBe("Opus 9");
-    expect(chatAgentDefaultModelName(tEn, { providerManagedModel: false, modelId: "fable" }, claude)).toBe("Fable 9");
+  it("uses the recommended model for an agent without one", () => {
+    expect(chatAgentDefaultModelId({ providerManagedModel: false, modelId: null }, catalog)).toBe("claude-opus-5-5");
+    expect(chatAgentDefaultModelId(null, null)).toBeNull();
   });
 });

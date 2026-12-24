@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { providerIcon } from "$lib/chat/provider-icons";
   import ChatIconTile from "./ChatIconTile.svelte";
   import ChatProviderIcon from "./ChatProviderIcon.svelte";
 
@@ -12,17 +13,15 @@
     size?: number;
   } = $props();
 
-  const CLAUDE_TILE_BACKGROUND = "#D97656";
-  const CLAUDE_LOGO_COLOR = "#FAFAF8";
-  const isClaude = $derived(familyId === "claude");
+  const tile = $derived(providerIcon(familyId)?.tile);
 </script>
 
-<ChatIconTile class="model-avatar" {size} {label} background={isClaude ? CLAUDE_TILE_BACKGROUND : undefined}>
+<ChatIconTile class="model-avatar" {size} {label} background={tile?.background}>
   <ChatProviderIcon
     familyId={familyId}
     {label}
     monochromeColor="#000000"
-    colorOverride={isClaude ? CLAUDE_LOGO_COLOR : null}
+    colorOverride={tile?.logo}
     size={Math.round(size * 0.58)}
   />
 </ChatIconTile>

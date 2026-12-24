@@ -8,6 +8,8 @@
 //! enrollment, and uploads a snapshot the server activates.
 
 pub mod activation;
+#[cfg(target_os = "linux")]
+mod companion;
 pub mod host;
 pub mod routes;
 pub mod state;
@@ -81,33 +83,34 @@ pub async fn run(config: AnchorConfig) -> Result<(), String> {
     let listener = TcpListener::bind(config.listen)
         .await
         .map_err(|error| format!("listen on {}: {error}", config.listen))?;
+    // The companion runs as the same user, so nothing of that user may look into this process.
+    #[cfg(target_os = "linux")]
+    crate::companion::spawn::hide_process()
+        .map_err(|error| format!("hide this process from others: {error}"))?;
     let (_stop, shutdown) = oneshot::channel();
-    serve_on(listener, &config.data_dir, shutdown).await
+    let options = ServeOptions {
+        limits: anchor_connection_limits(),
+        policy: anchor_pre_auth_policy(),
+        #[cfg(target_os = "linux")]
+        companion: companion::Launch::own(config.companion_listen),
+    };
+    serve_with(listener, &config.data_dir, shutdown, options).await
+}
+
+/// How an anchor serves.
+struct ServeOptions {
+    limits: ConnectionLimits,
+    policy: PreAuthPolicy,
+    #[cfg(target_os = "linux")]
+    companion: companion::Launch,
 }
 
 /// Serves the anchor in `data_dir` on `listener` until `shutdown`.
-pub async fn serve_on(
-    listener: TcpListener,
-    data_dir: &Path,
-    shutdown: oneshot::Receiver<()>,
-) -> Result<(), String> {
-    serve_with(
-        listener,
-        data_dir,
-        shutdown,
-        anchor_connection_limits(),
-        anchor_pre_auth_policy(),
-    )
-    .await
-}
-
-/// Serves the anchor in `data_dir` on `listener` with the given connection budget.
 async fn serve_with(
     listener: TcpListener,
     data_dir: &Path,
     shutdown: oneshot::Receiver<()>,
-    limits: ConnectionLimits,
-    policy: PreAuthPolicy,
+    options: ServeOptions,
 ) -> Result<(), String> {
     let paths = DataPaths::new(data_dir.to_path_buf());
     ganbaru_atomic_files::create_private_directories(paths.root())
@@ -148,24 +151,52 @@ async fn serve_with(
         pairing.clone(),
         VERSION,
     ));
+    #[cfg(target_os = "linux")]
+    let (trials, supervision) = {
+        let port = options.companion.listen.port();
+        let (supervisor, supervision) =
+            crate::companion::supervise(options.companion.settings(&host));
+        let host = host.clone();
+        let trials = companion::Trials {
+            host,
+            supervisor,
+            port,
+        };
+        (trials, supervision)
+    };
     let services = ServerServices {
         hub,
         admission: server_admission(&host),
-        routes: AnchorRoutes::new(Arc::new(route), bundles),
+        routes: AnchorRoutes {
+            setup: Arc::new(route),
+            bundles,
+            #[cfg(target_os = "linux")]
+            trials: trials.clone(),
+        },
     };
     let address = listener
         .local_addr()
         .map_err(|error| format!("read the listen address: {error}"))?;
     println!("Ganbaru anchor listening on {address} with certificate fingerprint {fingerprint}");
-    serve_server(
+    let serving = serve_server(
         CoordinatorListener::from(listener),
-        limits,
-        policy,
+        options.limits,
+        options.policy,
         pairing,
         services,
         shutdown,
-    )
-    .await;
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let own = state::parse_fingerprint(fingerprint.as_bytes())?;
+        tokio::select! {
+            () = serving => {}
+            () = companion::follow_log(&host, own, &trials.supervisor) => {}
+        }
+        supervision.stop().await;
+    }
+    #[cfg(not(target_os = "linux"))]
+    serving.await;
     Ok(())
 }
 

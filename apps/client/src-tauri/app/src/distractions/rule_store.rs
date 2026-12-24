@@ -6,8 +6,8 @@
 
 use crate::vault;
 use ganbaru_distractions::config::store;
-use ganbaru_sync::domains::distractions::RULES_TOPIC;
-use ganbaru_sync::manifest::vault::distractions::{BLOCK_EVENTS_TABLE, DOMAIN, USAGE_TOTALS_TABLE};
+use ganbaru_sync::domains::distractions::{RULES_TOPIC, is_rule_table};
+use ganbaru_sync::manifest::vault::distractions::DOMAIN;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Runtime};
@@ -90,14 +90,14 @@ pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, changed: &[String]
 fn rules_changed(changed: &[String]) -> bool {
     changed
         .iter()
-        .any(|name| name == RULES_TOPIC || is_rule_table(name))
+        .any(|name| name == RULES_TOPIC || is_rule_table_name(name))
 }
 
-fn is_rule_table(name: &str) -> bool {
+fn is_rule_table_name(name: &str) -> bool {
     DOMAIN
         .tables
         .iter()
-        .filter(|table| table.id != USAGE_TOTALS_TABLE && table.id != BLOCK_EVENTS_TABLE)
+        .filter(|table| is_rule_table(table.id))
         .any(|table| {
             table.name == name || table.owned_children().any(|(_, owned)| owned.table == name)
         })
@@ -116,7 +116,8 @@ mod tests {
     use ganbaru_sync::domains::distractions::RULES_TOPIC;
     use ganbaru_sync::manifest::vault::distractions::{
         APP_RULES, BLOCK_EVENTS, BLOCK_RULE_SNAPSHOTS_OWNED, CATEGORY_RULES, CUSTOM_CATEGORIES,
-        HOST_RULES, LIMIT_ENTRIES_OWNED, SETTINGS, USAGE_LIMITS, USAGE_SAMPLES_LOCAL, USAGE_TOTALS,
+        DEVICE_APPS, HOST_RULES, LIMIT_ENTRIES_OWNED, SETTINGS, USAGE_LIMITS, USAGE_SAMPLES_LOCAL,
+        USAGE_TOTALS,
     };
 
     fn names(names: &[&str]) -> Vec<String> {
@@ -140,12 +141,13 @@ mod tests {
     }
 
     #[test]
-    fn applied_usage_totals_and_block_history_do_not_republish_the_rules() {
+    fn applied_usage_block_history_and_app_lists_do_not_republish_the_rules() {
         assert!(!rules_changed(&names(&[
             USAGE_TOTALS.name,
             BLOCK_EVENTS.name,
             BLOCK_RULE_SNAPSHOTS_OWNED,
             USAGE_SAMPLES_LOCAL,
+            DEVICE_APPS.name,
             "calendar_events",
         ])));
         assert!(!rules_changed(&[]));

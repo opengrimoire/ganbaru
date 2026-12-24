@@ -626,11 +626,7 @@ pub(super) async fn create_code(
     lifetime_ms: i64,
     now_ms: i64,
 ) -> Result<InvitationCode, CollaborationError> {
-    if super::mailbox::load(pool).await?.is_none() {
-        return Err(CollaborationError::NoMailbox(
-            "codes are issued on the device that polls the person mailbox".to_string(),
-        ));
-    }
+    super::mailbox::require(pool).await?;
     check_title(&offer.title)?;
     let own = person.public_key();
     let caller =
@@ -1441,18 +1437,44 @@ pub async fn collaboration_revoke_code<R: Runtime>(
     let pool = crate::contacts::contacts_pool(&app).await?;
     let device_id = own_device_id(&app)?;
     let now_ms = Utc::now().timestamp_millis();
-    let redeemer = revoke_code(&pool, &device_id, &id, now_ms).await?;
+    revoke_and_answer(&pool, &pass, &device_id, &id, now_ms).await?;
     emit_changed(&app);
-    if let Some(redeemer) = redeemer {
-        // The next mailbox pass sends the refusal, so Revoke never waits on the redeemer's
-        // relay.
+    Ok(())
+}
+
+/// [`revoke_code`], telling a redeemer who waited for approval. The next mailbox pass sends the
+/// refusal, so the caller never waits on the redeemer's relay.
+async fn revoke_and_answer(
+    pool: &SqlitePool,
+    pass: &CollaborationPass,
+    device_id: &str,
+    id: &CodeId,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    if let Some(redeemer) = revoke_code(pool, device_id, id, now_ms).await? {
         pass.code_refusals.queue(
-            id,
+            *id,
             &redeemer,
             refusal::RefusalCause::Revoked,
             CodeRefusalReason::Revoked,
         );
         pass.wake();
+    }
+    Ok(())
+}
+
+/// Revokes every outstanding code this device issued for `target`.
+#[cfg(desktop)]
+pub(super) async fn revoke_scope_codes(
+    pool: &SqlitePool,
+    pass: &CollaborationPass,
+    target: &ScopeTarget,
+    device_id: &str,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    for code in scope_codes(pool, target, device_id, now_ms).await? {
+        let id = parse_code_id(&code.id)?;
+        revoke_and_answer(pool, pass, device_id, &id, now_ms).await?;
     }
     Ok(())
 }

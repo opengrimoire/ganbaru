@@ -18,7 +18,7 @@ use ganbaru_sync::{AuthorizationView, ContestEntry};
 use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKind, DeviceRole, Digest32, Enroll, Entry, KitCode, LateResolution,
     LateRow, ProposalRejection, RecoverySeed, ResolveLate, RowKey, Server, ServerConfig,
-    SignedProposal, TableId, VersionVector,
+    ServerMode, SignedProposal, TableId, VersionVector,
 };
 use ganbaru_sync_network::pairing::PairingManager;
 use ganbaru_sync_network::protocol::decode_sync_admin_key;
@@ -906,11 +906,12 @@ impl<H: SyncHost> Session<'_, H> {
         }
         let queued = waiting(&|entry| {
             matches!(entry, Entry::ServerConfig(config)
-                if config.server.as_ref() == Some(&server.server))
+                if config.server.as_ref().is_some_and(|named| named.same_server(&server.server)))
         });
-        if admin.view.server.as_ref() != Some(&server.server) && !queued {
+        let unnamed = unnamed_server(admin.view.server.as_ref(), &server.server);
+        if let Some(server) = unnamed.filter(|_| !queued) {
             let entry = Entry::ServerConfig(ServerConfig {
-                server: Some(server.server.clone()),
+                server: Some(server),
             });
             self.queue_proposal(admin, entry).await?;
         }
@@ -1031,10 +1032,62 @@ impl<H: SyncHost> Session<'_, H> {
     }
 }
 
+/// The configuration that names `server`, or `None` when `named` already does. A server that
+/// answers at other addresses keeps the companion the log names for its certificate.
+fn unnamed_server(named: Option<&Server>, server: &Server) -> Option<Server> {
+    if named.is_some_and(|named| named.same_server(server)) {
+        return None;
+    }
+    let companion = named
+        .filter(|named| named.certificate_fingerprint == server.certificate_fingerprint)
+        .filter(|_| server.mode == ServerMode::Anchor)
+        .and_then(|named| named.companion.clone());
+    Some(Server {
+        companion,
+        ..server.clone()
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AuthorityAction, ForceRequest};
-    use ganbaru_sync_contracts::RecoverySeed;
+    use super::{AuthorityAction, ForceRequest, unnamed_server};
+    use ganbaru_sync_contracts::{Companion, RecoverySeed, Server, ServerMode};
+
+    #[test]
+    fn entering_a_code_again_keeps_the_companion() {
+        let entered = Server {
+            mode: ServerMode::Anchor,
+            endpoints: vec!["192.0.2.1:43823".to_string()],
+            certificate_fingerprint: [1; 32],
+            companion: None,
+        };
+        let named = Server {
+            companion: Some(Companion {
+                endpoints: vec!["share.example.org:43824".to_string()],
+                certificate_fingerprint: [2; 32],
+                port: 43824,
+            }),
+            ..entered.clone()
+        };
+        assert_eq!(unnamed_server(Some(&named), &entered), None);
+        assert_eq!(unnamed_server(None, &entered), Some(entered.clone()));
+        let moved = Server {
+            endpoints: vec!["192.0.2.9:43823".to_string()],
+            ..entered.clone()
+        };
+        assert_eq!(
+            unnamed_server(Some(&named), &moved),
+            Some(Server {
+                companion: named.companion.clone(),
+                ..moved
+            })
+        );
+        let other = Server {
+            certificate_fingerprint: [3; 32],
+            ..entered
+        };
+        assert_eq!(unnamed_server(Some(&named), &other), Some(other.clone()));
+    }
 
     #[test]
     fn authority_action_debug_never_shows_the_kit() {

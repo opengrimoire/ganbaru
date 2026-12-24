@@ -10,6 +10,23 @@
 
 use std::ffi::OsString;
 
+/// The host variables that every provider program inherits.
+///
+/// A vendor's keys and sign-in tokens are never in this list: a provider receives one only when the
+/// person names it in the configuration.
+#[cfg(windows)]
+pub const BASE_VARIABLE_NAMES: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SystemRoot",
+    "WINDIR",
+    "USERPROFILE",
+    "TEMP",
+    "TMP",
+];
+#[cfg(not(windows))]
+pub const BASE_VARIABLE_NAMES: &[&str] = &["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"];
+
 /// The `PATH` to search for provider programs and to hand to them.
 pub fn search_path() -> Option<OsString> {
     #[cfg(windows)]
@@ -125,6 +142,16 @@ fn append_new_entries(launch: &str, added: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_credential_is_inherited_by_every_provider() {
+        for name in BASE_VARIABLE_NAMES {
+            assert!(
+                !ganbaru_chat_contracts::secret_names::is_secret_like_environment_name(name),
+                "{name}"
+            );
+        }
+    }
 
     fn lookup(name: &str) -> Option<String> {
         match name.to_ascii_uppercase().as_str() {

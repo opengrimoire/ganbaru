@@ -6,6 +6,7 @@ use super::super::{local_participant_id, persistence_error, u64_value};
 use ganbaru_chat::agent_runs::DeliveryKind;
 use ganbaru_chat_contracts::models::*;
 use sqlx::{Row, Sqlite, Transaction};
+use std::collections::HashMap;
 
 /// Room kept after the sources for the coverage record.
 const CONTEXT_COVERAGE_RESERVE_BYTES: usize = 512;
@@ -103,9 +104,9 @@ struct EncodedSource<'a> {
 ///
 /// The budget goes to the trigger (cut to `MAX_TRIGGER_CONTEXT_BYTES`), then the thread root (cut
 /// to `MAX_ROOT_CONTEXT_BYTES`), then the channel notes (within
-/// `MAX_CHANNEL_NOTES_CONTEXT_BYTES`), then the newest replies, then the newest channel messages.
-/// A message tier keeps whole records and stops at the first that does not fit, so what it holds
-/// is a contiguous recent run. A long agent reply is measured as its pointer record, so it
+/// `MAX_CHANNEL_NOTES_CONTEXT_BYTES`), then the newest replies people wrote, then the newest replies
+/// agents wrote, then the newest channel messages. A message tier keeps whole records and stops at
+/// the first that does not fit, so what it holds is a contiguous recent run. A long agent reply is measured as its pointer record, so it
 /// frees budget for newer sources. Output order is the channel notes newest updated first, root,
 /// replies, channel messages, and the trigger last, followed by one coverage record when any
 /// visible source was left out.
@@ -129,8 +130,8 @@ pub(super) fn pack_context_sources(
         .map_or(0, |encoded| encoded.line.len())
         + root_line.as_ref().map_or(0, |encoded| encoded.line.len());
     let notes = fitting_channel_notes(&sources.notes, &mut used)?;
-    let replies = newest_fitting_sources(&sources.replies, &mut used)?;
-    let channel_messages = newest_fitting_sources(&sources.channel_messages, &mut used)?;
+    let replies = fitting_replies(&sources.replies, &mut used)?;
+    let channel_messages = newest_fitting_sources(sources.channel_messages.iter(), &mut used)?;
     let excluded_replies = totals.replies.saturating_sub(count_value(replies.len()));
     let excluded_channel_messages = totals
         .channel_messages
@@ -203,15 +204,36 @@ fn fitting_channel_notes<'a>(
     Ok(kept)
 }
 
+/// Takes the `replies` that fit the package budget after `used` bytes, those people wrote before
+/// those agents wrote, and returns them in chronological order. A long run of agent replies then
+/// never hides what a person asked.
+fn fitting_replies<'a>(
+    replies: &'a [ContextSource],
+    used: &mut usize,
+) -> ChatResult<Vec<(&'a ContextSource, EncodedSource<'a>)>> {
+    let people =
+        newest_fitting_sources(replies.iter().filter(|reply| !reply.agent_authored), used)?;
+    let agents = newest_fitting_sources(replies.iter().filter(|reply| reply.agent_authored), used)?;
+    let mut kept: HashMap<&str, _> = people
+        .into_iter()
+        .chain(agents)
+        .map(|reply| (reply.0.id.as_str(), reply))
+        .collect();
+    Ok(replies
+        .iter()
+        .filter_map(|reply| kept.remove(reply.id.as_str()))
+        .collect())
+}
+
 /// Takes the newest `sources` whose whole records fit the package budget after `used` bytes,
 /// stopping at the first that does not fit, and returns them in chronological order. A source
 /// that travels as a pointer is measured and sent as its pointer record.
 fn newest_fitting_sources<'a>(
-    sources: &'a [ContextSource],
+    sources: impl DoubleEndedIterator<Item = &'a ContextSource>,
     used: &mut usize,
 ) -> ChatResult<Vec<(&'a ContextSource, EncodedSource<'a>)>> {
     let mut kept = Vec::new();
-    for source in sources.iter().rev() {
+    for source in sources.rev() {
         let line = if travels_as_pointer(source) {
             pointer_line(source)?
         } else {

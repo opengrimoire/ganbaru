@@ -7,6 +7,7 @@ import { chatPaneEvents } from "$lib/chat/pane-events";
 import { getChat } from "$lib/stores/chat.svelte";
 import { getPrivateConversations } from "$lib/stores/private-conversations.svelte";
 import MobileTopBarLeading from "$lib/components/mobile/MobileTopBarLeading.svelte";
+import { createWorkspaceTab, kindLocation } from "$lib/workspace-tabs/model";
 import ChatWorkspaceHeader from "./ChatWorkspaceHeader.svelte";
 
 const projectState = vi.hoisted(() => {
@@ -136,13 +137,14 @@ class ResizeObserverMock implements ResizeObserver {
 describe("ChatWorkspaceHeader", () => {
   const mounted: { target: HTMLDivElement; component: ReturnType<typeof mount> }[] = [];
 
-  // The header loads the members panel lazily; warming the module keeps the cold transform out of the interaction waits.
+  // The header loads the members dialog lazily; warming the module keeps the cold transform out of the interaction waits.
   beforeAll(async () => {
-    await import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte");
+    await import("$lib/components/chat/channels/ChatChannelSetupDialog.svelte");
   }, 30_000);
 
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
     const chat = getChat();
     chat.workingFolders = [{
       workingFolder: {
@@ -252,7 +254,10 @@ describe("ChatWorkspaceHeader", () => {
     flushSync();
     const target = document.createElement("div");
     document.body.append(target);
-    const component = mount(MobileTopBarLeading, { target });
+    const component = mount(MobileTopBarLeading, {
+      target,
+      props: { tab: createWorkspaceTab("tab-1", kindLocation("chat")), project: null },
+    });
     mounted.push({ target, component });
     flushSync();
     return target;
@@ -456,12 +461,13 @@ describe("ChatWorkspaceHeader", () => {
     expect(setup(true).querySelector("[data-chat-channel-audience='not_added']")?.textContent).toContain("Not added yet");
   });
 
-  it("opens the selected channel's members panel from the avatar stack", async () => {
+  it("manages the selected channel's members and sharing from one header button", async () => {
     const target = setup(true);
     const membersTrigger = target.querySelector<HTMLButtonElement>("[data-chat-members-trigger]");
 
     expect(membersTrigger?.querySelector(".chat-members-count")?.textContent).toBe("1");
     expect(membersTrigger?.querySelector(".chat-members-icon")?.getAttribute("aria-hidden")).toBe("true");
+    expect(target.querySelector("[data-share-entry]")).toBeNull();
     expect(membersTrigger?.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector("[data-chat-members-panel]")).toBeNull();
 
@@ -470,14 +476,15 @@ describe("ChatWorkspaceHeader", () => {
       expect(document.querySelector("[data-chat-members-panel]")).not.toBeNull();
     });
 
-    const panel = document.querySelector("[data-chat-members-panel]");
+    const panel = document.querySelector<HTMLElement>("[data-chat-members-panel]");
     expect(membersTrigger?.getAttribute("aria-expanded")).toBe("true");
     expect(panel?.getAttribute("role")).toBe("dialog");
     expect(panel?.textContent).toContain("#general");
-    expect(panel?.textContent).toContain("Project coordination");
-    expect(panel?.textContent).toContain("Owner");
+    expect(panel?.querySelector("[data-channel-name-area]")).toBeNull();
+    expect(panel?.querySelector('button[type="submit"]')).toBeNull();
+    expect(panel?.querySelector("[data-add-agents]")).not.toBeNull();
 
-    membersTrigger?.click();
+    panel?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
     await tick();
 
     expect(document.querySelector("[data-chat-members-panel]")).toBeNull();
@@ -575,7 +582,7 @@ describe("ChatWorkspaceHeader", () => {
     expect(target.querySelector("[data-chat-project-trigger]")).not.toBeNull();
   });
 
-  it("names the mobile switcher after the project and opens it at the project's channels", async () => {
+  it("names the mobile switcher after the project and opens the project sidebar from it", async () => {
     const target = setup(true, false, false, true);
     const switchers = mountTopBarLeading().querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
 
@@ -591,7 +598,8 @@ describe("ChatWorkspaceHeader", () => {
     switchers[0].click();
     await tick();
     expect(switchers[0].getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector("[data-chat-channel-picker]")).not.toBeNull();
+    expect(document.querySelector("[data-project-sidebar]")).not.toBeNull();
+    expect(document.querySelector("[data-chat-channel-picker]")).toBeNull();
   });
 
   it("names the mobile switcher after the project when no channel is selected", () => {

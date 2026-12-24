@@ -9,6 +9,7 @@ function loadedAdapter(): WorkspaceLocationAdapter {
   return {
     read: (kind) => ({ kind, projectId: "project-1", item: null }),
     itemTitle: () => "Roadmap",
+    viewTitle: () => "Notes",
     projectName: () => "Alpha",
     paneView: (location) => location.kind,
     apply: vi.fn(() => Promise.resolve()),

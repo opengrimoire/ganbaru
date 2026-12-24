@@ -156,7 +156,7 @@ impl CodexEventNormalizer {
         let object = required_object(&params, code)?;
         let title = text(object, "summary")
             .or_else(|| text(object, "message"))
-            .unwrap_or("Codex warning");
+            .unwrap_or("OpenAI warning");
         let notification = NotificationEvent {
             code: code.to_string(),
             title: bounded_text(title, MAX_PROVIDER_TEXT_BYTES),
@@ -185,7 +185,7 @@ impl CodexEventNormalizer {
         let error = object.get("error").and_then(Value::as_object);
         let message = error
             .and_then(|value| text(value, "message"))
-            .unwrap_or("Codex turn failed");
+            .unwrap_or("OpenAI turn failed");
         // A capacity error the session retries itself is recoverable even when Codex will not
         // retry it.
         let session_retries = error.is_some_and(CodexStopReason::is_capacity)
@@ -228,7 +228,7 @@ impl CodexEventNormalizer {
                 session_id: self.session_id.clone(),
                 expected: false,
                 exit_code: None,
-                reason: Some("Codex closed the thread".to_string()),
+                reason: Some("OpenAI closed the thread".to_string()),
             }),
         )?])
     }

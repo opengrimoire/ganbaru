@@ -10,6 +10,7 @@ Status: Partial. The invitation, acceptance, invitation code, and mailbox contac
 | Member with Can view or Can comment | Write beyond their level with a modified client | Invariant 3 on every replica: the operation is invalid and their writer stops being accepted |
 | Removed person | Keep reading, keep writing, rejoin with an old invitation | Invariant 8, key rotation, cutoffs and late changes, and single-use invitations; what they already hold cannot be recalled |
 | Relay operator or thief of its disk | Read, forge, replay, or drop records and mailbox messages | Records, assets, and mailbox messages are sealed and signed; the relay sees the metadata [Network and privacy](network-and-privacy.md#relay-encryption) lists and can withhold delivery |
+| Stranger who breaks into the relay beside an anchor server | Reach the vault, its keys, or the home network from there | The relay runs as a separate confined process that starts only with its [confinement](network-and-privacy.md#companion-process); it then has the powers of a relay operator |
 | Attacker on the same LAN | Impersonate a peer, probe listeners | Pinned mutual TLS, hourly discovery tags, and bounded, rate-limited frames before authentication |
 | Stranger with a leaked invitation code | Join | Invariant 9: the inviter sees the redeemer's name and verification code and must approve |
 | Contact who spams or phishes with invitations | Flood the inbox, pose as someone else | Invite trust enforced on receipt, caps, expiry, and the sender's verification code beside each invitation |
@@ -29,7 +30,7 @@ Every collaboration change keeps these, and every replica enforces them on its o
 7. **Membership authority:** membership and binds change only through anchor-sequenced entries signed by an admin key whose person held the capability.
 8. **Removal:** after a removal applies, a replica refuses the removed writers past their cutoffs, stops serving them, and seals nothing more for the space until it holds the new epoch.
 9. **Admission:** a person is admitted only through an invitation naming their key, which follows an approved code redemption when they were not a contact.
-10. **Agent ceiling:** no turn starts for another person's message without the owner's grant for that person and space, and such a turn never exceeds Ask, uses remembered approvals, or runs a command without the owner's approval.
+10. **Agent ceiling:** no turn starts for another person's message without the owner's grant for that person and space and an API key that may serve other people, and such a turn never exceeds Ask, uses remembered approvals, or runs a command without the owner's approval.
 11. **Hostile bytes:** every decoder of remote bytes is bounded, and every surface reachable before authentication is rate limited and capped.
 12. **No leaked labels:** a shared row carries no title, name, or path of a row outside its space.
 13. **Deny by default:** unknown capability bits, levels, and entry kinds grant nothing.
@@ -209,7 +210,7 @@ Only the device that polls the person mailbox and anchors the space issues an in
 
 A person's other devices, including later ones, join the person's shared spaces through personal device enrollments ([Synchronization](../sync.md)).
 
-Stopping sharing needs the owner on the anchoring device. Stopping sharing and transferring ownership both refuse a space that parents other spaces. Withdrawing an invitation queues the removal before it saves the revoked record, so a restart never leaves the invitation revoked with the invitee still admitted. A command that reports a failure cancels its queued entry, so the failure never takes effect later.
+Stopping sharing needs the owner on the anchoring device. Transferring ownership refuses a space that parents other spaces. Withdrawing an invitation queues the removal before it saves the revoked record, so a restart never leaves the invitation revoked with the invitee still admitted. A command that reports a failure cancels its queued entry, so the failure never takes effect later.
 
 ## Collaboration records
 
@@ -260,7 +261,8 @@ These hold in the current build and keep every invariant above unless a line say
 - A relay join can stall until a direct link, for example when a key epoch predates the new device's published key.
 - A removed person reads nothing new through the relay once the next key epoch is registered there. Before that, they can read what an unaware device pushes. [Network and privacy](network-and-privacy.md#relay-encryption) owns the details.
 - A relay restored from a backup accepts an older key epoch, and its credential, until an up-to-date device registers the newer one.
-- A removed or demoted admin keeps relay authority until a live admin completes a relay pass. A malicious current admin can lock the others out of the relay.
+- A removed or demoted admin keeps relay authority until a live admin completes a relay pass. On a companion relay, this ends when the server learns of the removal. A malicious current admin can lock the others out of the relay.
+- The relay beside an anchor server shows that server's public address to everyone who shares with the person. [Companion process](network-and-privacy.md#companion-process) lists what its confinement leaves open.
 - Another user of the same relay who knows a space id can claim it first, which leaves that space on direct links only.
 - Answering a contact request that arrived by mailbox shows this device's IP address to the requester's relay.
 - The mailbox caps messages per unknown sender key, not per source. One source with many keys can block new contact requests for up to 8 days. A new mailbox and card is the mitigation.

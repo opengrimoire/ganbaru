@@ -452,7 +452,7 @@ describe("welcome quick notes scene", () => {
       ["quick-notes-editor-record", B.recordTap],
       ["quick-notes-recorder-stop", B.stopTap],
       ["quick-notes-editor-close", B.journalCloseTap],
-      ["quick-notes-title-button", B.panelCloseTap],
+      ["quick-notes-panel-close", B.panelCloseTap],
     ]);
     for (const stop of clicks) {
       const press = stop.press;

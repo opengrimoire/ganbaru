@@ -284,6 +284,16 @@ describe("failure updates", () => {
     expect(cause(failure({ code: "provider_usage_limit", resetsAt: null }))).toEqual({ kind: "provider_limit" });
   });
 
+  it("reads a refusal of another person's request, before or after the work was recorded", () => {
+    expect(chatAgentUpdatePresentation(content({ type: "agent_update", updateKind: "owner_only", payload: {} })))
+      .toEqual({ kind: "owner_only" });
+    expect(cause(failure({ launchFailure: true, reason: "owner_only_agent" }, null))).toEqual({ kind: "owner_only" });
+  });
+
+  it("reads work refused because the agent's model is gone", () => {
+    expect(cause(failure({ launchFailure: true, reason: "model_not_offered" }, null))).toEqual({ kind: "model_not_offered" });
+  });
+
   it("falls back to an unknown cause for codes and payloads this build does not know", () => {
     expect(chatAgentUpdatePresentation(failure({ code: "from_a_newer_build" })))
       .toMatchObject({ kind: "failure", cause: { kind: "unknown" }, code: "from_a_newer_build" });

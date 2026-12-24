@@ -667,6 +667,7 @@ pub(super) fn internal_mcp(
         bearer_token: "a".repeat(64),
         organizational_authority: true,
         pre_approved_tools: Vec::new(),
+        conditional_tools: Vec::new(),
         organizational_scope: scope,
     }
 }

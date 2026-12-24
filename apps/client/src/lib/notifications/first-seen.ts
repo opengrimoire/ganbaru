@@ -26,16 +26,20 @@ export function firstSeenStorageKey(vaultId: string): string {
  * @param items Every listed notification.
  * @param readySources Sources whose list is complete now.
  * @param nowMs The time a new row is first seen at.
+ * @param heldKeys Keys a ready source cannot judge now, whose times stay.
  */
 export function recordFirstSeen(
   seen: FirstSeen,
   items: readonly Pick<NotificationItem, "key" | "atMs">[],
   readySources: ReadonlySet<NotificationSource>,
   nowMs: number,
+  heldKeys: ReadonlySet<string> = new Set(),
 ): FirstSeen {
   const timeless = new Set(items.filter((item) => item.atMs === null).map((item) => item.key));
   const ready: ReadonlySet<string> = readySources;
-  const kept = [...seen].filter(([key]) => timeless.has(key) || !ready.has(key.slice(0, key.indexOf(":"))));
+  const kept = [...seen].filter(([key]) => (
+    timeless.has(key) || heldKeys.has(key) || !ready.has(key.slice(0, key.indexOf(":")))
+  ));
   const added = [...timeless]
     .filter((key) => !seen.has(key) && key.length <= MAX_NOTIFICATION_KEY_LENGTH)
     .map((key): [string, number] => [key, nowMs]);

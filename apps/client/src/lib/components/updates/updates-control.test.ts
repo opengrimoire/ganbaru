@@ -57,6 +57,7 @@ function provider(instanceId: string, familyId: string, lastUsedAt: string | nul
       detail: null,
       versionAdmission: null,
       agentMinimumVersion: null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: "2026-11-17T11:00:00Z",
     modelCatalog: null,
@@ -82,7 +83,7 @@ describe("updates control", () => {
     const providers = [
       provider("claude-main", "claude"),
       provider("codex-main", "codex", "2026-11-17T10:00:00Z"),
-      provider("cursor-main", "cursor"),
+      provider("google-main", "google"),
     ];
     const entries = cliUpdateEntries([update("claude-main"), update("removed"), update("codex-main")], providers, NOW_MS);
     expect(entries.map((entry) => entry.provider.configuration.instanceId)).toEqual(["codex-main", "claude-main"]);
@@ -241,16 +242,16 @@ describe("other devices in the updates panel", () => {
 });
 
 describe("cliUpdateName", () => {
-  it("names the row by the CLI product when the label is blank or a default", () => {
-    expect(cliUpdateName("Claude Code", "", "Anthropic")).toEqual({ product: "Claude Code", instance: null });
-    expect(cliUpdateName("Claude Code", "  Claude code ", "Anthropic")).toEqual({ product: "Claude Code", instance: null });
-    expect(cliUpdateName("Codex CLI", "OpenAI", "OpenAI")).toEqual({ product: "Codex CLI", instance: null });
-    expect(cliUpdateName("Grok Build", "xai", "xAI")).toEqual({ product: "Grok Build", instance: null });
+  it("names the row by the provider when the label is blank or a default", () => {
+    expect(cliUpdateName("Anthropic", "")).toEqual({ product: "Anthropic", instance: null });
+    expect(cliUpdateName("Anthropic", "  anthropic ")).toEqual({ product: "Anthropic", instance: null });
+    expect(cliUpdateName("OpenAI", "OpenAI")).toEqual({ product: "OpenAI", instance: null });
+    expect(cliUpdateName("xAI", "xai")).toEqual({ product: "xAI", instance: null });
   });
 
-  it("keeps a label the person wrote next to the product", () => {
-    expect(cliUpdateName("Claude Code", " Work account ", "Anthropic")).toEqual({ product: "Claude Code", instance: "Work account" });
-    expect(cliUpdateName("Cursor CLI", "Cursor", "Cursor")).toEqual({ product: "Cursor CLI", instance: null });
-    expect(cliUpdateName("OpenCode", "OpenCode local", "OpenCode")).toEqual({ product: "OpenCode", instance: "OpenCode local" });
+  it("keeps a label the person wrote next to the provider", () => {
+    expect(cliUpdateName("Anthropic", " Work account ")).toEqual({ product: "Anthropic", instance: "Work account" });
+    expect(cliUpdateName("OpenCode", "OpenCode")).toEqual({ product: "OpenCode", instance: null });
+    expect(cliUpdateName("OpenCode", "OpenCode local")).toEqual({ product: "OpenCode", instance: "OpenCode local" });
   });
 });

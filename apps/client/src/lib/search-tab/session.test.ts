@@ -22,7 +22,11 @@ function fakeApi() {
 }
 
 function session(api: SearchSessionApi, places: SearchClientPlace[] = []) {
-  return new SearchSession("s1", { places: () => places, weights: () => [{ key: "project:p1", weight: 2 }] }, api);
+  return new SearchSession("s1", {
+    places: () => places,
+    weights: () => [{ key: "project:p1", weight: 2 }],
+    untitled: () => "Untitled",
+  }, api);
 }
 
 describe("search sessions", () => {
@@ -35,7 +39,7 @@ describe("search sessions", () => {
     release();
     await Promise.all([first, second]);
     expect(api.open).toHaveBeenCalledTimes(1);
-    expect(api.open).toHaveBeenCalledWith("s1", [], [{ key: "project:p1", weight: 2 }]);
+    expect(api.open).toHaveBeenCalledWith("s1", [], [{ key: "project:p1", weight: 2 }], "Untitled");
     expect(api.query).toHaveBeenCalledTimes(2);
   });
 

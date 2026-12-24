@@ -44,7 +44,7 @@ export type ContinuationGroupId = string;
 export type ModelId = string;
 export type UtcTimestamp = string;
 
-export const KNOWN_PROVIDER_FAMILIES = ["codex", "claude", "cursor", "grok", "opencode", "acp"] as const;
+export const KNOWN_PROVIDER_FAMILIES = ["codex", "claude", "google", "grok", "github", "opencode", "kiro", "meta", "pi", "acp"] as const;
 export type KnownProviderFamily = (typeof KNOWN_PROVIDER_FAMILIES)[number];
 
 export const SAFETY_MODES = ["ask_for_approval", "approve_for_me", "full_access", "custom"] as const;
@@ -164,8 +164,8 @@ export const PROVIDER_VERSION_ADMISSIONS = [
 /** Where a probed CLI version falls against the provider's compatibility range. */
 export type ProviderVersionAdmission = (typeof PROVIDER_VERSION_ADMISSIONS)[number];
 
-export const PROVIDER_AUTH_SOURCES = ["api_key", "account_login"] as const;
-/** How a provider authenticates the sessions it starts: an API key or the CLI's account login. */
+export const PROVIDER_AUTH_SOURCES = ["api_key", "account_login", "cloud_project", "model_provider"] as const;
+/** How a provider authenticates the sessions it starts: an API key, the CLI's account login, a cloud project, or the person's own model provider. */
 export type ProviderAuthSource = (typeof PROVIDER_AUTH_SOURCES)[number];
 
 export const PROVIDER_ACCOUNT_PLANS = ["subscription", "api_key", "free"] as const;

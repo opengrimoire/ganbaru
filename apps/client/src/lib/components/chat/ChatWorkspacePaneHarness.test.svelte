@@ -10,6 +10,11 @@
   export function show(): void {
     shown = true;
   }
+
+  /** Takes the pane off screen and keeps it mounted. */
+  export function hide(): void {
+    shown = false;
+  }
 </script>
 
 <ChatWorkspace />

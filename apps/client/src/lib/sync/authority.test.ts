@@ -21,6 +21,7 @@ import {
   type SyncAuthorityContext,
   syncDeviceActions,
   syncDeviceBadges,
+  syncDeviceRemovalMessage,
   syncKitCodeLines,
   syncKitFileName,
   syncKitFileText,
@@ -290,7 +291,7 @@ describe("sync outbox presentation", () => {
     expect(syncOutboxChangeLabel(t, { change: "makeAdmin", target: null, createdAtMs: 1, state: "pending", rejection: null }))
       .toBe("Make Unnamed device an admin");
     expect(syncOutboxChangeLabel(t, { change: "handover", target: null, createdAtMs: 1, state: "held", rejection: null }))
-      .toBe("Hand over the anchor");
+      .toBe("Change the main device");
     expect(syncOutboxChangeLabel(t, { change: "serverConfig", target: null, createdAtMs: 1, state: "pending", rejection: null }))
       .toBe("Change the server");
   });
@@ -304,7 +305,7 @@ describe("sync outbox presentation", () => {
     expect(syncOutboxStateLine(t, { change: "remove", target: null, createdAtMs: 1, state: "held", rejection: null }))
       .toBe("Waiting for this device to catch up");
     expect(syncOutboxStateLine(t, { change: "remove", target: null, createdAtMs: 1, state: "lapsed", rejection: null }))
-      .toBe("Waited too long for the anchor, so make this change again");
+      .toBe("Waited too long for the main device, so make this change again");
   });
 });
 
@@ -350,9 +351,9 @@ describe("sync unconfirmed changes", () => {
     );
     expect(recent?.suggestHandover).toBe(false);
     expect(recent?.lines).toEqual([
-      "The anchor has not confirmed storing 2 changes from this device yet.",
+      "The main device has not confirmed storing 2 changes from this device yet.",
       "The oldest one was made 10 min ago.",
-      "3 older versions are kept until the anchor confirms the changes that replaced them.",
+      "3 older versions are kept until the main device confirms the changes that replaced them.",
     ]);
     const old = syncUnconfirmedNotice(
       t,
@@ -363,7 +364,7 @@ describe("sync unconfirmed changes", () => {
     );
     expect(old?.suggestHandover).toBe(true);
     expect(old?.lines.at(-1)).toBe(
-      "Changes from this device have waited more than 30 days for the anchor. If the anchor is lost for good, take over the anchor from Devices.",
+      "Changes from this device have waited more than 30 days for the main device. If the main device is lost for good, make this one the main device from Devices.",
     );
     expect(syncUnconfirmedNotice(t, "en", status({ unconfirmed: 1, oldestUnconfirmedAtMs: NOW - 2_000 }), NOW, true, 1_000)?.suggestHandover)
       .toBe(true);
@@ -372,7 +373,7 @@ describe("sync unconfirmed changes", () => {
   it("reports kept versions alone without suggesting a handover", () => {
     const kept = syncUnconfirmedNotice(t, "en", status({ displacedVersions: 1 }), NOW, true);
     expect(kept).toEqual({
-      lines: ["1 older version is kept until the anchor confirms the changes that replaced them."],
+      lines: ["1 older version is kept until the main device confirms the changes that replaced them."],
       suggestHandover: false,
     });
   });
@@ -394,7 +395,7 @@ describe("sync unconfirmed changes", () => {
   it("says since when the anchor stopped answering only on an enrolled device", () => {
     const since = NOW - 10 * 60_000;
     expect(syncAnchorUnreachableLine(t, "en", status({ role: "client", anchorUnreachableSinceMs: since }), NOW))
-      .toBe("The anchor stopped answering 10 min ago.");
+      .toBe("The main device stopped answering 10 min ago.");
     expect(syncAnchorUnreachableLine(t, "en", status({ role: "client" }), NOW)).toBeNull();
   });
 });
@@ -418,5 +419,13 @@ describe("sync device list", () => {
     const tablet = device("Aphone", { kind: "mobile" });
     const sorted = syncSortedDevices([server, phone, memberDesktop, tablet, anchor, own], (entry) => syncAuthorityDeviceName(t, entry), "en");
     expect(sorted.map((entry) => entry.device.deviceId)).toEqual(["own", "anchor", "laptop", "Aphone", "phone", "box"]);
+  });
+
+  it("says to remove a device from the VPN only when this device syncs through one", () => {
+    const message = (network: "lan" | "overlay" | null) =>
+      syncDeviceRemovalMessage(t, phone, { connection: network === null ? null : { network, address: "100.64.0.7:43821" } });
+    expect(message("overlay")).toMatch(/^Remove phone from this vault\?.* If it's in your VPN, remove it there too\.$/);
+    expect(message("lan")).not.toContain("VPN");
+    expect(message(null)).not.toContain("VPN");
   });
 });

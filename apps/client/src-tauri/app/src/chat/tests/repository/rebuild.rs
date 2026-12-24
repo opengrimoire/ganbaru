@@ -350,7 +350,7 @@ fn provider_warnings_and_notices_project_as_notice_activities_with_their_code() 
                 Some("turn-missing"),
                 CanonicalEvent::RuntimeWarning(ganbaru_chat_contracts::events::NotificationEvent {
                     code: "claude_api_retry".to_string(),
-                    title: "Claude is retrying the API request".to_string(),
+                    title: "Anthropic is retrying the API request".to_string(),
                     detail: Some("Attempt 2 of 5".to_string()),
                 }),
             ),
@@ -390,7 +390,7 @@ fn provider_warnings_and_notices_project_as_notice_activities_with_their_code() 
         assert_eq!(warning.get::<String, _>("status"), "completed");
         assert_eq!(
             warning.get::<String, _>("title"),
-            "Claude is retrying the API request"
+            "Anthropic is retrying the API request"
         );
         assert_eq!(
             warning.get::<Option<String>, _>("detail").as_deref(),

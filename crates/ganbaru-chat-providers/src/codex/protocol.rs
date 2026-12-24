@@ -5,8 +5,8 @@ use super::transport::CodexRpcFailure;
 use crate::models::{
     ChatError, ChatResult, InteractionMode, MAX_DEVELOPER_INSTRUCTIONS_BYTES, ModelAvailability,
     ModelChoiceOption, ModelId, ModelOptionDefinition, ModelOptionSelection, ModelOptionValue,
-    ProviderAccountPlan, ProviderCapability, ProviderModel, SafetyMode, SendTurnRequest,
-    TurnModeSnapshot,
+    ProviderAccountPlan, ProviderAuthSource, ProviderCapability, ProviderModel, SafetyMode,
+    SendTurnRequest, TurnModeSnapshot,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -134,6 +134,24 @@ pub struct AccountReadResponse {
     pub requires_openai_auth: bool,
 }
 
+impl AccountReadResponse {
+    /// How sessions authenticate. A configuration with another model provider does not use the
+    /// OpenAI account, so nothing is known about it.
+    pub fn auth_source(&self) -> Option<ProviderAuthSource> {
+        let account = self
+            .account
+            .as_ref()
+            .filter(|_| self.requires_openai_auth)?;
+        if account.uses_api_key() {
+            Some(ProviderAuthSource::ApiKey)
+        } else if account.account_type.eq_ignore_ascii_case("chatgpt") {
+            Some(ProviderAuthSource::AccountLogin)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexAccount {
@@ -144,10 +162,14 @@ pub struct CodexAccount {
 }
 
 impl CodexAccount {
+    fn uses_api_key(&self) -> bool {
+        self.account_type.eq_ignore_ascii_case("apikey")
+    }
+
     /// The account's plan: an API key account bills per use, and a ChatGPT account names its
     /// plan, where every named plan but `free` is paid and `unknown` tells nothing.
     pub fn plan(&self) -> Option<ProviderAccountPlan> {
-        if self.account_type.eq_ignore_ascii_case("apikey") {
+        if self.uses_api_key() {
             return Some(ProviderAccountPlan::ApiKey);
         }
         match self.plan_type.as_deref().map(str::trim)? {
@@ -231,11 +253,11 @@ pub fn custom_safety_settings(
     let config = response
         .config
         .as_object()
-        .ok_or_else(|| codex_protocol_error("Codex config response"))?;
+        .ok_or_else(|| codex_protocol_error("OpenAI config response"))?;
     let approval_policy = match config.get("approval_policy") {
         None | Some(Value::Null) => Value::String("on-request".to_string()),
         Some(value) if is_valid_approval_policy(value) => value.clone(),
-        Some(_) => return Err(codex_protocol_error("Codex approval policy")),
+        Some(_) => return Err(codex_protocol_error("OpenAI approval policy")),
     };
     let approvals_reviewer = match config.get("approvals_reviewer") {
         None | Some(Value::Null) => "user".to_string(),
@@ -244,14 +266,14 @@ pub fn custom_safety_settings(
         {
             value.clone()
         }
-        Some(_) => return Err(codex_protocol_error("Codex approvals reviewer")),
+        Some(_) => return Err(codex_protocol_error("OpenAI approvals reviewer")),
     };
     if let Some(Value::String(permissions)) = config.get("default_permissions") {
         if permissions.trim().is_empty()
             || permissions.len() > 256
             || permissions.chars().any(char::is_control)
         {
-            return Err(codex_protocol_error("Codex permission profile"));
+            return Err(codex_protocol_error("OpenAI permission profile"));
         }
         return Ok(CodexCustomSafetySettings {
             approval_policy,
@@ -264,18 +286,18 @@ pub fn custom_safety_settings(
         .get("default_permissions")
         .is_some_and(|value| !value.is_null())
     {
-        return Err(codex_protocol_error("Codex permission profile"));
+        return Err(codex_protocol_error("OpenAI permission profile"));
     }
     let sandbox_mode = match config.get("sandbox_mode") {
         None | Some(Value::Null) => "workspace-write",
         Some(Value::String(value)) => value.as_str(),
-        Some(_) => return Err(codex_protocol_error("Codex sandbox mode")),
+        Some(_) => return Err(codex_protocol_error("OpenAI sandbox mode")),
     };
     let sandbox_policy = match sandbox_mode {
         "danger-full-access" => json!({ "type": "dangerFullAccess" }),
         "read-only" => json!({ "type": "readOnly", "networkAccess": false }),
         "workspace-write" => workspace_write_policy(config.get("sandbox_workspace_write"))?,
-        _ => return Err(codex_protocol_error("Codex sandbox mode")),
+        _ => return Err(codex_protocol_error("OpenAI sandbox mode")),
     };
     Ok(CodexCustomSafetySettings {
         approval_policy,
@@ -301,7 +323,7 @@ fn workspace_write_policy(value: Option<&Value>) -> ChatResult<Value> {
     let settings = match value {
         None | Some(Value::Null) => None,
         Some(Value::Object(settings)) => Some(settings),
-        Some(_) => return Err(codex_protocol_error("Codex workspace sandbox")),
+        Some(_) => return Err(codex_protocol_error("OpenAI workspace sandbox")),
     };
     let writable_roots = match settings.and_then(|settings| settings.get("writable_roots")) {
         None | Some(Value::Null) => Vec::new(),
@@ -311,17 +333,17 @@ fn workspace_write_policy(value: Option<&Value>) -> ChatResult<Value> {
                 let path = value
                     .as_str()
                     .filter(|path| Path::new(path).is_absolute())
-                    .ok_or_else(|| codex_protocol_error("Codex writable roots"))?;
+                    .ok_or_else(|| codex_protocol_error("OpenAI writable roots"))?;
                 Ok(Value::String(path.to_string()))
             })
             .collect::<ChatResult<Vec<_>>>()?,
-        Some(_) => return Err(codex_protocol_error("Codex writable roots")),
+        Some(_) => return Err(codex_protocol_error("OpenAI writable roots")),
     };
     let boolean = |key: &str, default: bool| -> ChatResult<bool> {
         match settings.and_then(|settings| settings.get(key)) {
             None | Some(Value::Null) => Ok(default),
             Some(Value::Bool(value)) => Ok(*value),
-            Some(_) => Err(codex_protocol_error("Codex workspace sandbox")),
+            Some(_) => Err(codex_protocol_error("OpenAI workspace sandbox")),
         }
     };
     Ok(json!({
@@ -482,7 +504,7 @@ pub fn turn_start_params(
     if request.prompt.len() > MAX_PROMPT_BYTES || request.prompt.contains('\0') {
         return Err(ChatError::validation(
             "prompt",
-            "Codex prompt exceeds the supported limit",
+            "OpenAI prompt exceeds the supported limit",
         ));
     }
     validate_optional_text(
@@ -498,16 +520,16 @@ pub fn turn_start_params(
         match attachment.kind.as_str() {
             "image" => {
                 let path = attachment.local_path.as_deref().ok_or_else(|| {
-                    ChatError::validation("attachments", "Codex image attachment is unavailable")
+                    ChatError::validation("attachments", "OpenAI image attachment is unavailable")
                 })?;
                 let path = Path::new(path);
                 let metadata = fs::metadata(path).map_err(|_| {
-                    ChatError::validation("attachments", "Codex image attachment is unavailable")
+                    ChatError::validation("attachments", "OpenAI image attachment is unavailable")
                 })?;
                 if !path.is_absolute() || !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
                     return Err(ChatError::validation(
                         "attachments",
-                        "Codex image attachment is invalid or oversized",
+                        "OpenAI image attachment is invalid or oversized",
                     ));
                 }
                 attachment
@@ -520,7 +542,7 @@ pub fn turn_start_params(
                         )
                     })
                     .ok_or_else(|| {
-                        ChatError::validation("attachments", "Codex image type is unsupported")
+                        ChatError::validation("attachments", "OpenAI image type is unsupported")
                     })?;
                 input.push(json!({
                     "type": "localImage",
@@ -529,19 +551,19 @@ pub fn turn_start_params(
             }
             "text_snippet" => {
                 let text = attachment.text_content.as_deref().ok_or_else(|| {
-                    ChatError::validation("attachments", "Codex text context is unavailable")
+                    ChatError::validation("attachments", "OpenAI text context is unavailable")
                 })?;
                 if text.len() > 128 * 1024 || text.contains('\0') {
                     return Err(ChatError::validation(
                         "attachments",
-                        "Codex text context exceeds the supported limit",
+                        "OpenAI text context exceeds the supported limit",
                     ));
                 }
                 input.push(json!({ "type": "text", "text": text }));
             }
             _ => {
                 return Err(ChatError::unsupported(
-                    "Codex prompt attachment kind is unsupported",
+                    "OpenAI prompt attachment kind is unsupported",
                 ));
             }
         }
@@ -549,7 +571,7 @@ pub fn turn_start_params(
     if input.is_empty() {
         return Err(ChatError::validation(
             "prompt",
-            "Codex turn requires text or an image",
+            "OpenAI turn requires text or an image",
         ));
     }
     let (effort, service_tier) = parse_model_options(&request.model_options)?;
@@ -604,12 +626,12 @@ pub fn turn_start_params(
                     "excludeSlashTmp": false,
                 }),
                 "dangerFullAccess" => json!({ "type": "dangerFullAccess" }),
-                _ => return Err(codex_protocol_error("Codex sandbox mode")),
+                _ => return Err(codex_protocol_error("OpenAI sandbox mode")),
             },
         );
     } else {
         let custom = custom_safety
-            .ok_or_else(|| codex_protocol_error("Codex custom permission configuration"))?;
+            .ok_or_else(|| codex_protocol_error("OpenAI custom permission configuration"))?;
         params.insert("approvalPolicy".to_string(), custom.approval_policy.clone());
         params.insert(
             "approvalsReviewer".to_string(),
@@ -785,7 +807,7 @@ fn parse_model_options(
     if options.len() > MAX_MODEL_OPTIONS {
         return Err(ChatError::validation(
             "modelOptions",
-            "Codex model options exceed the supported limit",
+            "OpenAI model options exceed the supported limit",
         ));
     }
     let mut effort = None;
@@ -794,7 +816,7 @@ fn parse_model_options(
         let ModelOptionValue::Choice(value) = &option.value else {
             return Err(ChatError::validation(
                 "modelOptions",
-                "Codex model options must use a single choice",
+                "OpenAI model options must use a single choice",
             ));
         };
         validate_model_id(value)?;
@@ -804,7 +826,7 @@ fn parse_model_options(
             _ => {
                 return Err(ChatError::validation(
                     "modelOptions",
-                    "Codex model option is unsupported or duplicated",
+                    "OpenAI model option is unsupported or duplicated",
                 ));
             }
         }
@@ -819,7 +841,7 @@ fn validate_model_id(value: &str) -> ChatResult<()> {
     {
         return Err(ChatError::validation(
             "modelId",
-            "Codex model identifier is invalid",
+            "OpenAI model identifier is invalid",
         ));
     }
     Ok(())
@@ -829,7 +851,7 @@ fn validate_optional_text(value: Option<&str>, max_bytes: usize, field: &str) ->
     if value.is_some_and(|value| value.len() > max_bytes || value.contains('\0')) {
         return Err(ChatError::validation(
             field,
-            "Codex text configuration exceeds the supported limit",
+            "OpenAI text configuration exceeds the supported limit",
         ));
     }
     Ok(())
@@ -842,7 +864,7 @@ fn nonempty(value: String) -> Option<String> {
 fn identifier_error(_error: String) -> ChatError {
     ChatError::new(
         crate::models::ChatErrorCode::Protocol,
-        "Codex returned an invalid identifier",
+        "OpenAI returned an invalid identifier",
         false,
     )
 }

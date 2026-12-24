@@ -181,7 +181,7 @@ impl CodexEventNormalizer {
                         task_id: item_id.as_str().to_string(),
                         parent_task_id: None,
                         status,
-                        title: text(item, "tool").unwrap_or("Codex task").to_string(),
+                        title: text(item, "tool").unwrap_or("OpenAI task").to_string(),
                         detail: text(item, "prompt")
                             .map(|value| bounded_text(value, MAX_PROVIDER_TEXT_BYTES)),
                         safe_metadata: None,
@@ -317,7 +317,7 @@ impl CodexEventNormalizer {
                     } else {
                         ActivityStatus::Active
                     },
-                    title: text(run, "eventName").unwrap_or("Codex hook").to_string(),
+                    title: text(run, "eventName").unwrap_or("OpenAI hook").to_string(),
                     detail: text(run, "statusMessage")
                         .map(|value| bounded_text(value, MAX_PROVIDER_TEXT_BYTES)),
                 }),

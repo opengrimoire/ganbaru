@@ -2,11 +2,13 @@
 
 pub mod config;
 pub mod events;
+pub mod model_lines;
 pub mod model_recommendation;
 pub mod models;
 pub mod protected_paths;
 pub mod provider_names;
 pub mod secret_names;
+pub mod unattended_starts;
 pub mod web_fetch;
 
 #[cfg(test)]
@@ -108,6 +110,7 @@ mod tests {
         let probe = serde_json::from_value::<ProviderProbeResult>(stored).unwrap();
         assert_eq!(probe.version_admission, None);
         assert_eq!(probe.agent_minimum_version, None);
+        assert_eq!(probe.update_command, None);
 
         let admitted = ProviderProbeResult {
             version_admission: Some(ProviderVersionAdmission::UntestedNewer),

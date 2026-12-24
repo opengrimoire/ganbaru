@@ -47,7 +47,7 @@ describe("readyProviderInstances", () => {
     const ready = readyProviderInstances([
       provider("claude"),
       provider("codex", { enabled: false }),
-      provider("cursor", { executable: "  " }),
+      provider("opencode", { executable: "  " }),
       provider("grok", { pendingReview: true }),
     ]);
     expect([...ready]).toEqual(["claude"]);

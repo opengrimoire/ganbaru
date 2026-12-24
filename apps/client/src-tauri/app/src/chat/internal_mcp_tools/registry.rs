@@ -141,9 +141,14 @@ impl HostTool {
         self.implemented() && self.class().offered(scope) && tool_offered
     }
 
+    /// Whether only some runs are offered a tool of a class that every run is offered.
+    pub(crate) const fn conditional(self) -> bool {
+        matches!(self, Self::RequestPush)
+    }
+
     /// Whether an organizational run calls the tool without a provider approval prompt. Only
-    /// implemented tools of the read, ask, report, and schedule classes qualify, and those classes are
-    /// offered to every run, so the list does not depend on the run's scope.
+    /// implemented tools of the read, ask, report, and schedule classes qualify. The list does
+    /// not depend on the run's scope, so it can name a conditional tool the run is not offered.
     pub(crate) const fn pre_approved(self) -> bool {
         self.implemented() && self.class().pre_approved()
     }

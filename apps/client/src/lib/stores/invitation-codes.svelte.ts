@@ -29,13 +29,13 @@ let redeemState = $state.raw<RedeemState>(CLOSED_REDEEM_STATE);
 let waiting = $state.raw<readonly WaitingCode[]>([]);
 let nextToken = 0;
 let waitingRead = 0;
-let waitingStarted = false;
+let firstWaitingRead: Promise<void> | null = null;
 
 onActiveVaultIdentityChange(() => {
   redeemState = CLOSED_REDEEM_STATE;
   waiting = [];
   waitingRead += 1;
-  if (waitingStarted) void readWaiting();
+  if (firstWaitingRead !== null) firstWaitingRead = readWaiting();
 });
 
 function newToken(): number {
@@ -93,11 +93,10 @@ export function getInvitationCodes() {
     get tooLong(): boolean { return redeemState.phase === "entering" && isCodeTextTooLong(redeemState.text); },
     /** Codes this device redeemed whose inviter has not approved yet, as far as this device knows. */
     get waiting(): readonly WaitingCode[] { return waiting; },
-    /** Reads the waiting codes once per window; calling it again changes nothing. */
-    startWaiting(): void {
-      if (waitingStarted) return;
-      waitingStarted = true;
-      void readWaiting();
+    /** Reads the waiting codes once per window and vault, and resolves once that read ended. */
+    startWaiting(): Promise<void> {
+      firstWaitingRead ??= readWaiting();
+      return firstWaitingRead;
     },
     openRedeem(): void { dispatchRedeem({ type: "open" }); },
     closeRedeem(): void { dispatchRedeem({ type: "close" }); },

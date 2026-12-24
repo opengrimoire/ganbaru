@@ -22,13 +22,13 @@ Startup shows one loading indicator until the database, Calendar, and Pomodoro r
 
 Projects, Notes, and Chat share one context model. On phones, the top bar starts with one round switcher that shows the picture of the current project, because a full group, project, and note path is not legible at phone width.
 
-- The switcher opens a full-height selector at the current level: sibling notes in Notes, the project channels in Chat, or the group projects otherwise.
-- The selector shows one hierarchy level at a time. Back moves toward the group root before it closes the selector.
+- The switcher opens a left sidebar that lists only projects, in groups. Selecting a project shows it in the current view. Pressing a group collapses or expands it.
+- Notes, channels, and direct messages are in the sidebar of their own view, not in the project sidebar.
 - The address pill names the open Chat channel, such as #general.
 
 The action row under the top bar holds only actions for the current view, and it collapses when it has none. Creation lives in the sidebars and views, not in this row. The exception is the Projects view switcher, because Projects has no sidebar list of views. Its bottom sheet lists the project views, ends with an Add view row, and lets the user rename, move, star, or remove each view. Project settings open from their own button in the row, and task settings from the view configuration button. A project's Notes and Chat views are the phone Notes and Chat workspaces scoped to that project, with the view switcher in their action row.
 
-Notes and Chat keep their sidebar as a side drawer under the current view, as in common phone note apps.
+Notes and Chat keep their sidebar as a side drawer beside the current view. The view and the drawer move together, as if they were one wide surface. The tab switcher moves the same way. The project sidebar moves the same way. In Tasks, Dashboard, Kanban, and Gantt, a swipe or the sidebar button also opens it. In Notes and Chat, only the switcher opens it, because a swipe opens the sidebar of the view. In the project Calendar view, a swipe changes the period, so only the buttons open it. A view that scrolls sideways keeps the swipe until it rests at its left edge.
 
 - A swipe to the right on the view or the sidebar button opens the drawer, with search at the top.
 - A swipe to the left, a tap on the pushed view, or Back closes it.
@@ -101,6 +101,7 @@ Layout follows the system-bar and display-cutout insets and keeps controls insid
 The app draws edge to edge. Only the surface that holds the focused field follows the keyboard:
 
 - A field on the page moves the page, so bottom-anchored controls such as the Chat composer sit directly above the keyboard.
+- The search field in the top bar moves nothing. The keyboard covers the bottom bar and the lower part of its results page, and the last results scroll above the keyboard.
 - A field in a modal dialog moves the innermost dialog. The page and dialogs behind it keep their size.
 - A full-screen dialog, such as a sheet, ends above the keyboard while one of its fields has focus.
 - A centered dialog or popover moves up only as far as needed to stay above the keyboard.

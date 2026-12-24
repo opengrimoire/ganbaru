@@ -10,6 +10,7 @@
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import Hash from "@lucide/svelte/icons/hash";
   import ListChecks from "@lucide/svelte/icons/list-checks";
+  import { agentLabel } from "$lib/chat/agents/agent-model";
   import {
     candidateIsDisabled,
     groupReferenceCandidates,
@@ -23,6 +24,7 @@
   import { keyHue } from "$lib/components/sharing/person-color";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { useChat } from "$lib/stores/chat.svelte";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { chatReferencePickerPosition } from "./reference-picker-position";
 
@@ -61,6 +63,13 @@
   } = $props();
 
   const { t } = getLocalization();
+  const chat = useChat();
+
+  /** The name a candidate shows; an agent whose model is gone says so here, not in the message that mentions it. */
+  function candidateName(candidate: ReferenceCandidate): string {
+    if (candidate.kind !== "participant") return candidate.label;
+    return agentLabel(t, { id: candidate.participant.id, displayName: candidate.label }, chat.agentsWithoutModel);
+  }
   const groups = $derived(groupReferenceCandidates(entries));
   let scroll = $state<HTMLDivElement | null>(null);
 
@@ -95,7 +104,7 @@
                 {:else if candidate.kind === "workspacePath"}{#if candidate.path.kind === "directory"}<Folder size={15} />{:else}<FileIcon size={15} />{/if}
                 {:else}<GitBranch size={15} />{/if}
               </span>
-              <span class="candidate-copy"><strong>{candidate.label}</strong><small>{candidate.description}</small></span>
+              <span class="candidate-copy"><strong>{candidateName(candidate)}</strong><small>{candidate.description}</small></span>
             </button>
           {/each}
         </div>

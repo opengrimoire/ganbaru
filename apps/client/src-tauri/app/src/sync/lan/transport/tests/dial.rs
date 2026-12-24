@@ -124,13 +124,15 @@ fn discovery_retries_dial_only_endpoints_not_tried_and_authorized() {
 fn a_single_dial_failure_keeps_its_message_and_several_are_summarized() {
     let failure = |endpoint: &str, error: &str| DialFailure::new(endpoint, error);
     assert_eq!(
-        coordinator_dial_error(vec![failure("10.0.0.5:1", "refuse device connection: x")]),
+        coordinator_dial_error(vec![failure("10.0.0.5:1", "refuse device connection: x")])
+            .to_string(),
         "refuse device connection: x"
     );
     let summary = coordinator_dial_error(vec![
         failure("10.0.0.5:1", "coordinator connection timed out"),
         failure("[fd00::5]:1", "connect to coordinator: refused"),
-    ]);
+    ])
+    .to_string();
     assert!(
         summary.starts_with("could not connect to the coordinator at any known endpoint"),
         "{summary}"
@@ -235,6 +237,7 @@ async fn a_coordinator_dial_that_reaches_no_endpoint_reports_every_attempt() {
     else {
         panic!("no endpoint is listening");
     };
+    let error = error.to_string();
     assert!(
         error.starts_with("could not connect to the coordinator at any known endpoint"),
         "{error}"

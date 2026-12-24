@@ -36,11 +36,11 @@ function familyAgentsInOrder<Agent extends RosterAgent>(
   orderedProviders: readonly ProviderInstanceRead[],
   compareNames: (left: string, right: string) => number,
 ): Agent[] {
-  const roster = familyAgentRoster(familyId, agents, compareNames);
   const catalog = orderedProviders.find((provider) => (
     provider.configuration.familyId === familyId && provider.modelCatalog !== null
   ))?.modelCatalog?.models ?? [];
-  const modelRank = new Map(sortCatalogModels(familyId, catalog, compareNames).map((model, index) => [model.id, index]));
+  const roster = familyAgentRoster(familyId, agents, catalog, compareNames);
+  const modelRank = new Map(sortCatalogModels(familyId, catalog).map((model, index) => [model.id, index]));
   const rankOf = (agent: Agent): number => {
     const modelId = agent.latestPolicy?.modelId;
     return (modelId ? modelRank.get(modelId) : undefined) ?? modelRank.size;

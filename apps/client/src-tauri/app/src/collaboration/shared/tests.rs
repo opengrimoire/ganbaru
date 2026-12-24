@@ -4,7 +4,7 @@
 use super::*;
 use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_sync_contracts::Capabilities;
+use ganbaru_sync_contracts::{Capabilities, ServerMode};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -186,4 +186,32 @@ async fn a_person_the_space_does_not_record_reads_as_without_standing() {
     let root = &read(&pool, &person(9)).await[0];
     assert_eq!(root["ownStatus"], serde_json::Value::Null);
     assert_eq!(root["otherPeople"], 1);
+}
+
+#[tokio::test]
+async fn a_vault_without_a_server_delivers_no_share() {
+    let pool = migrated_memory_pool().await;
+    shared_root(&pool, 2, "active", "project", "p1", true).await;
+    assert_eq!(delivered_scopes(&pool, "vault-1").await.unwrap(), []);
+}
+
+#[test]
+fn a_share_is_delivered_by_the_server_whose_certificate_it_names() {
+    let server = |endpoint: &str, tag: u8| Server {
+        mode: ServerMode::Relay,
+        endpoints: vec![endpoint.to_string()],
+        certificate_fingerprint: [tag; 32],
+        companion: None,
+    };
+    let own = server("home.example:43824", 1);
+    assert!(delivers_through(Some(&own), &own));
+    assert!(
+        delivers_through(Some(&server("old.example:43824", 1)), &own),
+        "an earlier address of the same server"
+    );
+    assert!(!delivers_through(
+        Some(&server("home.example:43824", 2)),
+        &own
+    ));
+    assert!(!delivers_through(None, &own));
 }

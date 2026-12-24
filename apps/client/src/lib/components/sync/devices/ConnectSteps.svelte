@@ -4,9 +4,7 @@
 </script>
 
 <script lang="ts">
-  import ExternalLink from "@lucide/svelte/icons/external-link";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick, untrack, type Snippet } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
   import { addSyncServer, SyncServerError } from "$lib/api/sync";
@@ -16,11 +14,13 @@
     recoverVaultThroughServer,
     releaseStarterVault,
   } from "$lib/api/sync-devices";
-  import CommandBox from "$lib/components/ui/CommandBox.svelte";
+  import ServerSetupSteps from "$lib/components/sync/ServerSetupSteps.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { SERVER_GUIDE_URL, syncServerErrorLabel } from "$lib/sync/server";
+  import { syncServerErrorLabel } from "$lib/sync/server";
+  import { defaultServerSetupChoice } from "$lib/sync/server-setup";
   import { cn } from "$lib/utils";
+  import { isCodeField } from "$lib/utils/masked-code";
   import { isServerWithoutVault, serverConnectError } from "$lib/vault/server-connect";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
   import NumberedStep, { stepCenteredBlockClass, stepTextIndentClass } from "$lib/components/ui/NumberedStep.svelte";
@@ -35,8 +35,9 @@
    * code can be scanned from its QR code or pasted. The server path may add the recovery kit,
    * which leaves its field when it is submitted and is kept nowhere else. When
    * `startOnEmptyServer` is set, a server that runs no vault yet receives the active vault and
-   * becomes its anchor instead. A null `source` shows `children` in the same place, so a caller can
-   * offer another way to connect and every switch grows or shrinks the panel once.
+   * becomes its anchor instead, so the steps also install one. A null `source` shows `children` in
+   * the same place, so a caller can offer another way to connect and every switch grows or shrinks
+   * the panel once.
    */
   let {
     source,
@@ -52,7 +53,7 @@
     onSubmit,
     onEdit,
     onServerActivated,
-    actions,
+    submitButton = true,
     children,
   }: {
     source: ConnectSource | null;
@@ -77,14 +78,14 @@
     onEdit: () => void;
     /** Called once the vault copied from the server is the active vault. */
     onServerActivated: () => void;
-    /** Buttons shown before the submit button, such as a dialog's Close. */
-    actions?: Snippet;
+    /** Whether the steps end with their own submit button; a dialog shows one in its footer instead. */
+    submitButton?: boolean;
     /** The panel shown while `source` is null. */
     children?: Snippet;
   } = $props();
 
-  /** The command an anchor server operator runs to print a setup code. */
-  const SERVER_SETUP_COMMAND = "ganbaru-server anchor setup";
+  /** Only a server with a full copy can hand the vault to a new device. */
+  const SERVER_ROLES = ["anchor"] as const;
 
   const { t } = getLocalization();
   const mobile = untrack(() => platform === "android");
@@ -92,6 +93,7 @@
   let serverInput = $state<HTMLInputElement | null>(null);
   let serverField = $state<ReturnType<typeof MaskedCodeInput> | null>(null);
   let kitInput = $state<HTMLInputElement | null>(null);
+  let serverChoice = $state(defaultServerSetupChoice(SERVER_ROLES[0]));
   let code = $state("");
   let serverCode = $state("");
   let kit = $state("");
@@ -109,7 +111,7 @@
   let cameraFailed = $state(false);
   const anyBusy = $derived(busy || serverBusy);
   /** A scanner submits on its own, so the submit button shows only beside a code field. */
-  const footerShown = $derived(source !== null && !scanning[source]);
+  const footerShown = $derived(submitButton && source !== null && !scanning[source]);
   const canSubmit = $derived(
     !anyBusy
       && (source === "computer"
@@ -118,10 +120,20 @@
   );
   const fieldHeight = mobile ? "h-11" : "h-8";
 
-  /** Focuses the code field of the shown source once it is on screen. */
+  /** Focuses the code field of the shown source once it is on screen, unless the steps that install a server come first. */
   export async function focusField(): Promise<void> {
+    if (source !== "server" || !startOnEmptyServer) await focusCodeField();
+  }
+
+  /** Focuses the code field of the shown source, wherever it is in the steps. */
+  async function focusCodeField(): Promise<void> {
     await tick();
     (source === "computer" ? pairingInput : source === "server" ? serverInput : null)?.focus();
+  }
+
+  /** Whether {@link submit} has a complete code to use now. */
+  export function ready(): boolean {
+    return canSubmit;
   }
 
   /** Uses the shown source's code, when it is complete and nothing is running. */
@@ -132,17 +144,9 @@
   }
 
   function submitOnEnter(event: KeyboardEvent): void {
-    if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement)) return;
+    if (event.key !== "Enter" || !isCodeField(event.target)) return;
     event.preventDefault();
     submit();
-  }
-
-  async function openServerGuide(): Promise<void> {
-    try {
-      await openUrl(SERVER_GUIDE_URL);
-    } catch (cause: unknown) {
-      console.warn("server setup guide could not be opened", cause);
-    }
   }
 
   /**
@@ -153,7 +157,7 @@
     if (anyBusy || scanning[which] === on) return;
     scanning[which] = on;
     cameraFailed = false;
-    if (!on && focus) void focusField();
+    if (!on && focus) void focusCodeField();
   }
 
   /** Attributes of the camera or field under the scan and paste tabs, which make it their tab panel on Android. */
@@ -170,7 +174,7 @@
     console.warn("the camera could not start", cause);
     scanning[which] = false;
     cameraFailed = true;
-    void focusField();
+    void focusCodeField();
   }
 
   async function scannedPairing(text: string): Promise<void> {
@@ -333,7 +337,7 @@
             <NumberedStep number={1} total={3}>
               <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">
                 {t("syncDevices.computerSteps.open")}
-                <SettingsPath trail={[t("settings.section.data")]} />
+                <SettingsPath trail={[t("settings.section.data"), t("sync.heading"), t("syncDevices.addDevice")]} />
               </p>
             </NumberedStep>
             <NumberedStep number={2} total={3}>
@@ -377,29 +381,14 @@
       </div>
     {:else if source === "server"}
       <div class="mx-auto w-full max-w-md min-w-0">
-        <ol class="flex flex-col">
-          <NumberedStep number={1} total={3}>
-            <p class="min-w-0 flex-1 pt-0.5 pb-4 text-sm leading-5 text-foreground">
-              {t("syncDevices.serverConnect.installPrefix")}
-              <button
-                type="button"
-                class="inline-flex items-baseline gap-0.5 text-primary underline underline-offset-2 hover:text-primary/80"
-                onclick={() => void openServerGuide()}
-              >
-                {t("syncDevices.serverConnect.installLink")}<ExternalLink size={12} class="self-center" aria-hidden="true" />
-              </button>
-              {t("syncDevices.serverConnect.installSuffix")}
-            </p>
-          </NumberedStep>
-          <NumberedStep number={2} total={3}>
-            <div class="min-w-0 flex-1 pt-0.5 pb-4">
-              <p class="text-sm leading-5 text-foreground">{t("syncDevices.serverConnect.run")}</p>
-              <CommandBox class="mt-2" command={SERVER_SETUP_COMMAND} />
-            </div>
-          </NumberedStep>
-          <NumberedStep number={3} total={3} beside={mobile ? "text" : "field"}>
+        <ServerSetupSteps roles={SERVER_ROLES} installed={!startOnEmptyServer} {mobile} disabled={serverBusy} bind:choice={serverChoice}>
+          {#snippet enterCode()}
             <div class="min-w-0 flex-1">
-              {#if mobile}{@render codeMode("server")}{/if}
+              {#if mobile}
+                {@render codeMode("server")}
+              {:else}
+                <p class="pt-0.5 pb-2 text-sm leading-5 text-foreground">{t("sync.server.steps.pasteCode")}</p>
+              {/if}
               <div {...codeInputPanel("server")}>
                 {#if scanning.server}
                   {@render scanner("server")}
@@ -431,8 +420,8 @@
               {/if}
               {@render cameraNotice("server")}
             </div>
-          </NumberedStep>
-        </ol>
+          {/snippet}
+        </ServerSetupSteps>
         {#if mobile && useKit}
           <p role="status" class="mt-4 text-center text-[0.8rem] leading-5 text-muted-foreground">
             {t("syncDevices.serverConnect.kitAdded")}
@@ -489,9 +478,7 @@
     {/if}
   </div>
   {#if footerShown}
-    <div class="absolute inset-x-0 bottom-0 mx-auto flex h-14 max-w-md items-end justify-end gap-2"
-    >
-      {@render actions?.()}
+    <div class="absolute inset-x-0 bottom-0 mx-auto flex h-14 max-w-md items-end justify-end">
       <button
         type="button"
         data-connect-submit

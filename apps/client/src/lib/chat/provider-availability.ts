@@ -8,7 +8,7 @@ export type ProviderAvailability =
   | { kind: "signed-out" }
   /** A configuration names a program that is no longer there. */
   | { kind: "missing-at"; path: string }
-  /** The CLI was found but no configuration uses it, such as after the person removed the automatic one. */
+  /** The CLI was found but no configuration uses it, because the person removed the automatic one or the family has none. */
   | { kind: "installed"; path: string }
   /** The device searched for the CLI and found nothing. */
   | { kind: "not-installed" }

@@ -261,7 +261,6 @@
     focusDescription={t("settings.distractions.desktop.focusDescription")}
     shortBreakDescription={t("settings.distractions.desktop.shortBreakDescription")}
     longBreakDescription={t("settings.distractions.desktop.longBreakDescription")}
-    pauseDescription={t("settings.distractions.desktop.pauseDescription")}
     onScheduleChange={requestDesktopConfigurationToggleChange}
   />
 

@@ -48,12 +48,14 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - Docked desktop explorers (Notes and Chat) belong to the frame. They take the `sidebar` color, run the full tab height, and collapse to a rail through the `explorer-dock` utilities.
 - Tabs without an explorer, such as Calendar and Projects task views, are one content surface. Sheet and mobile explorers keep the content surface color.
 - The content surface edge is a hairline border just inside its box, not a shadow ring. A border snaps to whole device pixels at fractional display scales; a shadow ring does not.
-- The edge and the active tab lift use fixed values, not editable tokens.
+- The active tab is a plain `card` fill with no outline or shadow.
+- The edge uses fixed values, not an editable token.
 
 ### Phone chrome
 
 - On phones, the top bar and every tab's action row place icon buttons on one column grid (`--mobile-chrome-column`, `--mobile-chrome-inset`). Action row icons then stack under the top bar icons.
-- Each button keeps the whole column as its touch target and paints its pressed fill through the `mobile-chrome-button` utility, with no resting circle.
+- The project picture and the tab count in the top bar are a little larger than the line icons below them, and stay shorter than the address between them.
+- Each action row button keeps the whole column as its touch target and paints its pressed fill through the `mobile-chrome-button` utility, with no resting circle.
 - A lone icon in such a button renders at `--mobile-chrome-icon-size`, so every action row reads at one scale.
 
 ### Confirmation, focus, and keyboard
@@ -96,6 +98,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - It never dims, badges, or explains. [Contacts and invitations](../features/collaboration/README.md) records why.
 - Do not use `disabled` or muted colors for this purpose, so unavailable controls stay distinct from controls disabled by state.
 - `menu-item`, `field`, and `Select` (through its `unavailable` prop) keep their normal colors and hover for such controls.
+- An implemented action that cannot run here, such as inviting people from a phone, uses `ui/UnavailableAction` instead. It dims, stays focusable, and gives its reason in a tooltip, or on a tap on a phone. An action never does nothing without a reason.
 
 ## Notices
 
@@ -114,6 +117,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 
 - Pending content inside a surface whose purpose is already clear never shows visible "Loading" text.
 - Prefer a purpose-built skeleton where the layout is known, such as Notes pages. Otherwise use `ui/Loading`, which waits briefly before it appears so fast loads never flash.
+- A dialog that reads its content shows once that content is ready, so nothing moves in after it opens. The wait is short and bounded. After the limit, the dialog shows with loaders in the missing places.
 - `ui/Loading` uses `rows` inside lists, menus, and pickers, `fill` for a pending view or pane, and `inline` inside a line of text.
 - A standalone status line, such as a connection check, uses `inline` with `showLabel` and a specific label. A `fill` pane with nothing else to explain it does the same.
 - A pending button keeps its label, shows a spinner in place of its icon, and sets `aria-busy`.
@@ -130,6 +134,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - The build moves every hand-written `:hover` rule behind `@media (hover: hover)`, because touch screens keep `:hover` on the last tapped element. On touch, a trigger highlights only through open, active, or focus states.
 - The workspace content area is one stacking layer below the shell. Floating panels inside a tab never paint above shell overlays (Quick notes, Music, title bar menus, Settings), whatever their `z-index`.
 - Confirmation dialogs portal to the body on the topmost modal layer, so they paint above the surface that asked for them.
+- A menu that closes on scroll uses `trackOutsideScroll`, so only a scroll by the person closes it. Hiding the soft keyboard also scrolls the page, and the menu that a tap opened must stay open. Such a menu takes its final place at once through `placeSelectPopover`, so the leaving keyboard reveals it.
 - A second press on the trigger of an open surface only closes it.
 - A full-screen backdrop closes on `click`, not on `pointerdown`. Otherwise the following click lands on the trigger and reopens the surface.
 
@@ -171,7 +176,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - The phone tag sheet and new tag dialog of Quick notes also keep the Calendar background, since tag colors need the neutral surface the notes sit on.
 - The settings panels opened from the Projects, Notes, and Chat toolbars keep their own section order and layout inside shared chrome.
 - Quick notes tags are created and renamed in a chip-shaped input instead of a bordered `field`, so the tag row keeps its height.
-- Phone sidebar explorers (Notes, Chat) use dense 2.5rem pill rows below the touch row height, so a long list fits on screen. Row actions open from a long press in a bottom sheet.
+- Phone sidebar explorers (Notes, Chat) use dense 2.5rem pill rows below the touch row height, so a long list fits on screen. Row actions open from a long press in a bottom sheet. The first row of the sidebar, its toolbar or its first heading, centers on the action row of the view beside it, and toolbar icons use the same columns and size as that row. The two then read as one surface while the drawer moves.
 - The Quick notes editor's formatting panel paints with the note color, so it reads as part of the note it formats.
 
 New exceptions need a product reason recorded here.

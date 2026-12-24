@@ -1,6 +1,8 @@
+use super::shortcut_watcher::watched_record;
 use super::shortcuts::{
     SHORTCUT_RESTORE_VALUE_MAX_BYTES, SavedShortcuts, is_allowed_gsettings_restore_target,
-    load_pending_restore, merge_pending_originals, unusable_restore_path, validate_saved_shortcuts,
+    load_pending_restore, lock_restore_record_within, merge_pending_originals,
+    recorded_shortcuts_are_live, unusable_restore_path, validate_saved_shortcuts,
 };
 use super::*;
 use std::collections::{HashMap, HashSet};
@@ -323,4 +325,53 @@ fn disabling_again_keeps_recorded_originals_over_disabled_values() {
             ),
         ]
     );
+}
+
+#[test]
+fn shortcuts_count_as_restored_only_when_every_recorded_value_is_live() {
+    let saved = valid_saved_shortcuts();
+    let live = |value: &str| {
+        HashMap::from([(
+            "org.gnome.desktop.wm.keybindings".to_string(),
+            HashMap::from([("close".to_string(), value.to_string())]),
+        )])
+    };
+
+    let restored = live("['<Alt>F4']");
+    assert!(recorded_shortcuts_are_live(
+        &saved,
+        Some("'Super_L'"),
+        &restored
+    ));
+    assert!(!recorded_shortcuts_are_live(&saved, Some("''"), &restored));
+    assert!(!recorded_shortcuts_are_live(&saved, None, &restored));
+    assert!(!recorded_shortcuts_are_live(
+        &saved,
+        Some("'Super_L'"),
+        &live("['']")
+    ));
+    assert!(!recorded_shortcuts_are_live(
+        &saved,
+        Some("'Super_L'"),
+        &HashMap::new()
+    ));
+}
+
+#[test]
+fn restore_record_lock_admits_one_holder_at_a_time() {
+    let path = restore_fixture_dir("locked-shortcuts");
+    let timeout = std::time::Duration::from_millis(50);
+    let held = lock_restore_record_within(&path, timeout).expect("free lock should be taken");
+    assert!(lock_restore_record_within(&path, timeout).is_err());
+    drop(held);
+    assert!(lock_restore_record_within(&path, timeout).is_ok());
+}
+
+#[test]
+fn watcher_accepts_only_an_absolute_restore_record_path() {
+    let record = "/home/user/.config/ganbaru/gnome-shortcuts-restore.json";
+    assert_eq!(watched_record(record.into()), Some(PathBuf::from(record)));
+    assert_eq!(watched_record("gnome-shortcuts-restore.json".into()), None);
+    assert_eq!(watched_record("/home/user/.config/other.json".into()), None);
+    assert_eq!(watched_record("".into()), None);
 }

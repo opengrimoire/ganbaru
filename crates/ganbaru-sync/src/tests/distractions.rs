@@ -22,8 +22,8 @@ use super::replica::{
 use super::sim::Rng;
 use crate::domains::distractions::{MAX_USAGE_DAY_SECONDS, RULES_TOPIC};
 use crate::manifest::vault::distractions::{
-    HOST_RULES, HOST_RULES_TABLE, USAGE_TOTAL_KEY_PREFIX, USAGE_TOTAL_OWNER_PREFIX, USAGE_TOTALS,
-    USAGE_TOTALS_TABLE, host_group, usage_total_group,
+    DEVICE_APPS, HOST_RULES, HOST_RULES_TABLE, USAGE_TOTAL_KEY_PREFIX, USAGE_TOTAL_OWNER_PREFIX,
+    USAGE_TOTALS, USAGE_TOTALS_TABLE, device_apps_group, host_group, usage_total_group,
 };
 use crate::manifest::{RowOwner, TableSpec};
 use crate::{ChangeNotice, HoldReason, StoreOutcome, validate};
@@ -995,6 +995,84 @@ fn an_owners_create_over_a_total_without_sync_state_applies_everywhere() {
         for replica in &mut replicas {
             assert_eq!(stored_elapsed(replica, &key).await, Some(100));
             replica.check_invariants().await;
+        }
+    });
+}
+
+/// SQL storing the app list of `device_id`.
+fn device_apps_sql(device_id: &str, apps_json: &str) -> String {
+    format!(
+        "INSERT INTO distractions_device_apps (device_id, apps_json) VALUES ({}, {})
+         ON CONFLICT (device_id) DO UPDATE SET apps_json = excluded.apps_json;",
+        quoted(device_id),
+        quoted(apps_json),
+    )
+}
+
+const SHARED_APPS: &str = r#"[{"name":"Video","packageName":"com.example.video"}]"#;
+
+#[test]
+fn a_phones_app_list_reaches_the_other_devices_without_reporting_a_rule_change() {
+    block_on(async {
+        let mut replicas = replicas(2).await;
+        let phone = device_id(0);
+        replicas[0]
+            .exec(&device_apps_sql(&phone, SHARED_APPS))
+            .await;
+        replicas[0].seal().await.unwrap();
+        let notices = pull_notices(&mut replicas, 1, 0).await;
+        assert!(
+            notices
+                .iter()
+                .all(|notice| notice.key != "distractions_device_apps"),
+            "{notices:?}"
+        );
+        assert_eq!(
+            replicas[1]
+                .scalar_text("SELECT apps_json FROM distractions_device_apps")
+                .await,
+            Some(SHARED_APPS.to_string())
+        );
+        replicas[0].exec(&device_apps_sql(&phone, "[]")).await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        assert_eq!(
+            replicas[1]
+                .scalar_text("SELECT apps_json FROM distractions_device_apps")
+                .await,
+            Some("[]".to_string())
+        );
+    });
+}
+
+#[test]
+fn an_app_list_from_another_device_or_with_invalid_apps_is_held() {
+    block_on(async {
+        // One forged operation per writer: a second one would fork its chain.
+        let mut replicas = replicas(4).await;
+        for (writer, (key, apps)) in [
+            (device_id(3), SHARED_APPS),
+            (device_id(1), "{}"),
+            (
+                device_id(2),
+                r#"[{"name":"Video","packageName":"not a package"}]"#,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let change = group_write(
+                &DEVICE_APPS,
+                &key,
+                device_apps_group::APPS,
+                Field::Text(apps.to_string()),
+            );
+            let forged = forge_change(&mut replicas[writer], change).await;
+            assert_eq!(
+                replicas[3].receive(&[forged]).await,
+                vec![HELD_INVALID],
+                "{apps}"
+            );
         }
     });
 }

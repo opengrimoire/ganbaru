@@ -67,7 +67,7 @@ fn sample() -> (Vec<ClientPlace>, NotesPlaces) {
         view("v-chat", "Chat", "p1", Some(ContentView::Chat)),
         client(PlaceKind::Project, "p2", "Garden", None),
         view("v-board", "Kanban", "p2", None),
-        client(PlaceKind::Channel, "c1", "planning", Some("view:v-chat")),
+        client(PlaceKind::Channel, "c1", "#planning", Some("view:v-chat")),
     ];
     let notes = NotesPlaces {
         folders: vec![
@@ -96,6 +96,7 @@ fn sample() -> (Vec<ClientPlace>, NotesPlaces) {
                 title: "Tasks lost".to_owned(),
             },
         ],
+        untitled: "Sin título".to_owned(),
     };
     (client, notes)
 }
@@ -182,6 +183,33 @@ fn route_words_the_query_matched_are_highlighted() {
 }
 
 #[test]
+fn a_channel_is_found_with_or_without_its_mark() {
+    let index = index(&[]);
+    assert_eq!(keys(&index, "#"), vec!["channel:c1"]);
+    assert_eq!(keys(&index, "#plan"), vec!["channel:c1"]);
+    assert_eq!(keys(&index, "planning")[0], "channel:c1");
+    let found = find(&index, "#plan");
+    assert_eq!(found.title, "#planning");
+    assert_eq!(found.highlights, vec![[0, 5]]);
+}
+
+#[test]
+fn a_word_with_a_typo_finds_places_only_when_no_title_contains_it() {
+    let (client, mut notes) = sample();
+    notes
+        .pages
+        .push(page("n-sprint", "p2", None, None, "Sprint"));
+    let index = NavigationIndex::build(&client, &notes, &[]);
+    let found = find(&index, "plannign");
+    assert_eq!(found.key, "channel:c1");
+    assert_eq!(found.highlights, vec![[1, 9]]);
+    assert_eq!(keys(&index, "cafe lanuch"), vec!["page:n1"]);
+    assert_eq!(keys(&index, "spring"), vec!["page:n1"]);
+    assert_eq!(keys(&index, "sprimt")[0], "page:n-sprint");
+    assert!(keys(&index, "cafe garden").is_empty());
+}
+
+#[test]
 fn naming_a_project_lists_its_views_first_and_never_the_project() {
     let found = keys(&index(&[]), "launch");
     assert!(
@@ -246,6 +274,27 @@ fn a_database_is_found_on_its_page_and_one_without_a_page_stays_out() {
 }
 
 #[test]
+fn places_without_a_title_are_found_and_shown_by_the_untitled_name() {
+    let (client, mut notes) = sample();
+    notes.pages.push(page("blank", "p2", None, None, "  "));
+    notes
+        .pages
+        .push(page("inside", "p2", None, Some("blank"), "Seeds"));
+    notes.databases.push(NotesDatabasePlace {
+        id: "d-blank".to_owned(),
+        page_id: "blank".to_owned(),
+        title: String::new(),
+    });
+    let index = NavigationIndex::build(&client, &notes, &[]);
+    let found = keys(&index, "sin titulo");
+    assert!(found.contains(&"page:blank".to_owned()));
+    assert!(found.contains(&"database:d-blank".to_owned()));
+    let seeds = find(&index, "seeds");
+    assert_eq!(route(&seeds), vec!["Garden", "Sin título"]);
+    assert_eq!(find(&index, "sin").highlights, vec![[0, 3]]);
+}
+
+#[test]
 fn places_of_unlisted_projects_stay_out() {
     let index = index(&[]);
     assert!(keys(&index, "secret").is_empty());
@@ -302,15 +351,33 @@ fn boosts_lift_what_was_picked_before_for_the_same_text() {
 }
 
 #[test]
-fn an_empty_query_lists_used_places_by_weight() {
-    let index = index(&[
-        weight("page:n1", 2.0),
-        weight("view:v-board", 5.0),
-        weight("project:p2", 9.0),
-        weight("page:missing", 9.0),
-    ]);
-    assert_eq!(keys(&index, ""), vec!["view:v-board", "page:n1"]);
-    assert!(keys(&NavigationIndex::default(), "").is_empty());
+fn an_empty_query_lists_the_recents_in_their_order() {
+    let index = index(&[weight("page:n4", 9.0)]);
+    let recents = |limit: Option<usize>| -> Vec<String> {
+        let request = SearchRequest {
+            recents: [
+                "page:n1",
+                "project:p2",
+                "page:missing",
+                "view:v-board",
+                "page:n1",
+                "page:n2",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            limit,
+            ..SearchRequest::default()
+        };
+        index
+            .search(&request)
+            .results
+            .into_iter()
+            .map(|result| result.key)
+            .collect()
+    };
+    assert_eq!(recents(None), vec!["page:n1", "view:v-board", "page:n2"]);
+    assert_eq!(recents(Some(2)), vec!["page:n1", "view:v-board"]);
+    assert!(keys(&index, "").is_empty());
 }
 
 #[test]

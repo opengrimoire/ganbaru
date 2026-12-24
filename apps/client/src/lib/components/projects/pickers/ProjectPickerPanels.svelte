@@ -111,8 +111,6 @@
     pointerAimingAtProjectChild = undefined,
     projectChildHoverDelay = undefined,
     mobileLayout = false,
-    initialMobileGroupId = null,
-    onProjectDrilldown = undefined,
     groupsFooter = undefined,
     onClose = undefined,
   }: {
@@ -160,8 +158,6 @@
     /** Pending close or switch of the project child panel, shared so the parent can cancel it when the pointer enters that panel. */
     projectChildHoverDelay?: HoverDelay;
     mobileLayout?: boolean;
-    initialMobileGroupId?: string | null;
-    onProjectDrilldown?: (project: Project) => MaybePromise<void>;
     /** Rows listed after the groups and the projects outside every group, such as projects shared with the person. */
     groupsFooter?: Snippet;
     onClose?: () => void;
@@ -189,7 +185,7 @@
   let projectDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
   /** Name key the backend refused per list, for a project the snapshot has not caught up with yet. */
   let refusedProjectNameByList = $state<Partial<Record<ProjectListKey, string>>>({});
-  let activeGroupId = $state<string | null>(untrack(() => mobileLayout ? initialMobileGroupId : null));
+  let activeGroupId = $state<string | null>(null);
   let activeGroupAnchorElement = $state<HTMLElement | null>(null);
   const groupSubpanelDelay = createHoverDelay();
   const projectPreviewDelay = untrack(() => projectChildHoverDelay) ?? createHoverDelay();
@@ -271,9 +267,7 @@
     createGroupOpen,
     createProjectListKey,
   }));
-  const projectRowsHaveChildren = $derived(
-    showProjectChildren || (mobileLayout && onProjectDrilldown !== undefined),
-  );
+  const projectRowsHaveChildren = $derived(showProjectChildren);
 
   const customOrder = $derived(preferences.projectsSidebarOrder === "custom");
   /** Groups drag by their row in the custom order. */
@@ -681,11 +675,6 @@
   }
 
   async function activateProject(project: Project): Promise<void> {
-    if (mobileLayout && onProjectDrilldown) {
-      await onProjectDrilldown(project);
-      projectSearch = "";
-      return;
-    }
     await onProjectSelected(project);
     projectSearch = "";
   }

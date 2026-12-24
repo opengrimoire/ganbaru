@@ -1,7 +1,8 @@
 //! Founds a shared space on the coordinator: the bind of a scope root in the log the root lives
 //! in, the personal log or the log of a shared space this device anchors, the charter of the new
-//! space, and the enrollment of every enrolled device. The collaboration share command asks for it
-//! after checking that the build opens the scope kind.
+//! space, and the enrollment of every enrolled device. The bind of a space under the personal
+//! space travels through the outbox while another device anchors the personal log. The
+//! collaboration share command asks for it after checking that the build opens the scope kind.
 
 use super::{SpaceState, Spaces, shared_session};
 use crate::authority::{self, Enrollment, ensure_admin_key, read_admin_key};
@@ -252,6 +253,9 @@ impl Spaces {
     /// holds. The admin key of the binding log signs the bind; the charter names an admin key
     /// derived from the new space's id, which leaves the admin key out, so a relay cannot link
     /// one person's spaces through a common key.
+    ///
+    /// While another device anchors the personal log, the bind of a space under it travels to that
+    /// device instead, see [`Self::place_personal_bind`], and the founding finishes once it lands.
     async fn found<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -285,6 +289,18 @@ impl Spaces {
         .await?;
         let now = now_ms()?;
         let root = root.clone();
+        let sequenced_here =
+            matches!(bind_in, BindIn::Shared(_)) || view.anchor_device_id == own_device_id;
+        if !sequenced_here {
+            if !authority::is_admin(&view, &own_device_id, &log.admin.public_key()) {
+                return Err("only an admin device founds a shared space".to_string());
+            }
+            let files = personal.files.clone();
+            let wanted = root.clone();
+            if let Some(kept) = blocking(move || files.kept_founding_for(&wanted)).await? {
+                return Ok(kept);
+            }
+        }
         let charter =
             kept_charter(personal, manager, &person, log.space, &root, &view, now).await?;
         #[cfg(test)]
@@ -303,12 +319,45 @@ impl Spaces {
         )?;
         #[cfg(test)]
         cut::at(&cut::BEFORE_BIND, &cut_key)?;
+        if !sequenced_here {
+            Self::place_personal_bind(personal, &view, &charter, bind).await?;
+            return Ok(charter);
+        }
         self.sequence_bind(personal, bind_in, &bind, now).await?;
         #[cfg(test)]
         cut::at(&cut::AFTER_BIND, &cut_key)?;
         self.finish_founding(personal, records, &own_device_id, &charter, now)
             .await?;
         Ok(charter)
+    }
+
+    /// Places the signed `bind` of the space `charter` founds in the personal outbox, which carries
+    /// it to the device `view` names the anchor of the personal log, such as a server that keeps
+    /// a full copy. This device still anchors the new space. The kept charter stays until the bind
+    /// lands or is finally refused, see [`Self::resume_foundings`]; a bind that cannot be placed
+    /// drops it.
+    async fn place_personal_bind<H: SyncHost>(
+        personal: &Session<'_, H>,
+        view: &AuthorizationView,
+        charter: &SignedCharter,
+        bind: SignedProposal,
+    ) -> Result<(), String> {
+        let placed = super::enrollment::place_requested(
+            personal,
+            view,
+            vec![crate::service::SpaceProposal::Signed(bind)],
+        )
+        .await
+        .and_then(|mut outcomes| {
+            outcomes
+                .pop()
+                .unwrap_or_else(|| Err("the bind was not placed".to_string()))
+        });
+        if let Err(error) = placed {
+            drop_founding(personal.files.space(&charter.charter.space)).await?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Founds a restricted child space rooted at `root` under `child_of.parent`, a shared space
@@ -406,10 +455,9 @@ impl Spaces {
 
     /// Resumes every founding this device kept a charter for, see
     /// [`SpaceFiles::write_founding`]. A kept charter whose bind the parent's selected log
-    /// holds finishes as [`Self::finish_founding`] does. A member's founding whose bind still
-    /// waits in the parent's outbox for the parent's anchor is kept; any other whose bind never
-    /// committed, or was finally refused, is dropped, and the scope stays unshared for a new
-    /// share.
+    /// holds finishes as [`Self::finish_founding`] does. A founding whose bind still waits in the
+    /// parent's outbox for the parent's anchor is kept; any other whose bind never committed, or
+    /// was finally refused, is dropped, and the scope stays unshared for a new share.
     /// A kept file that does not decode, or does not verify as this person's founding on this
     /// device, cannot finish either, so it is dropped and reported once.
     ///
@@ -512,7 +560,11 @@ impl Spaces {
                 .iter()
                 .any(|entry| {
                     !entry.ended()
-                        && matches!(&entry.proposal.proposal.entry, Entry::MemberChild(child) if child.charter_digest == digest)
+                        && matches!(
+                            &entry.proposal.proposal.entry,
+                            Entry::ChildSpace(child) | Entry::MemberChild(child)
+                                if child.charter_digest == digest
+                        )
                 }))
         })
         .await?;

@@ -21,8 +21,10 @@ use super::*;
 use crate::authority;
 use crate::keys::ensure_encryption_key;
 use crate::peers::admission::MemberRefusal;
-use crate::relay::fetch_relay_checkpoint;
-use crate::relay::mailbox::{MailboxConnection, MailboxInbox, create_mailbox, deposit_message};
+use crate::relay::mailbox::{
+    MailboxConnection, MailboxInbox, create_mailbox, create_mailbox_authorized, deposit_message,
+};
+use crate::relay::{Claimant, fetch_relay_checkpoint};
 use crate::service::hubs::member_hub;
 use crate::service::join::{load_records, save_records};
 use crate::service::peers::member_admission;
@@ -264,6 +266,7 @@ impl SyncDialer for NetworkDialer {
 
 /// A person's relay mailbox, opened with a key only that person holds.
 struct Mailbox {
+    relay: RelayTarget,
     id: MailboxId,
     seed: [u8; 32],
     keys: EncryptionKeyPair,
@@ -272,7 +275,14 @@ struct Mailbox {
 }
 
 impl Mailbox {
-    async fn create(relay: &TestRelay, seed: [u8; 32]) -> Self {
+    /// A mailbox of the person `seed` derives, whose vault is on `device`. A relay beside a full
+    /// copy opens it on the authority of the vault's admin key, any other relay with a setup
+    /// token.
+    async fn create(relay: &TestRelay, seed: [u8; 32], device: &Device) -> Self {
+        if relay.full_copy.is_some() {
+            relay.answer_vault_of(device).await;
+            return Self::of_vault(&relay.target, seed, device).await;
+        }
         let id = MailboxId::generate().expect("mailbox id");
         let token = RelaySetupToken::generate().expect("setup token");
         let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).expect("lifetime");
@@ -285,7 +295,28 @@ impl Mailbox {
         create_mailbox(&relay.target, id, LoopbackPolicy::Allow, &token, &owner)
             .await
             .expect("create mailbox");
+        Self::opened(&relay.target, id, seed)
+    }
+
+    /// A mailbox on the relay at `target`, opened on the authority of the admin key of the vault
+    /// on `device`, as on the server that also holds the full copy of that vault.
+    async fn of_vault(target: &RelayTarget, seed: [u8; 32], device: &Device) -> Self {
+        let id = MailboxId::generate().expect("mailbox id");
+        let owner = mailbox_owner_key(&seed, &id).expect("owner key");
+        let (space, admin) = personal_admin(device);
+        let claimant = Claimant {
+            space,
+            admin: &admin,
+        };
+        create_mailbox_authorized(target, id, LoopbackPolicy::Allow, &claimant, &owner)
+            .await
+            .expect("create mailbox");
+        Self::opened(target, id, seed)
+    }
+
+    fn opened(relay: &RelayTarget, id: MailboxId, seed: [u8; 32]) -> Self {
         Self {
+            relay: relay.clone(),
             id,
             seed,
             keys: EncryptionKeyPair::generate().expect("mailbox key"),
@@ -295,19 +326,19 @@ impl Mailbox {
     }
 
     /// Leaves `message` from `sender` here.
-    async fn deliver(&self, relay: &TestRelay, sender: &PersonKeyPair, message: &MailboxMessage) {
+    async fn deliver(&self, sender: &PersonKeyPair, message: &MailboxMessage) {
         let sealed = message
             .seal(sender, &self.id, &self.keys.public_key())
             .expect("seal");
-        deposit_message(&relay.target, self.id, LoopbackPolicy::Allow, &sealed)
+        deposit_message(&self.relay, self.id, LoopbackPolicy::Allow, &sealed)
             .await
             .expect("deposit");
     }
 
     /// The messages left since the last collection, opened and admitted once.
-    async fn collect(&mut self, relay: &TestRelay) -> Vec<MailboxMessage> {
+    async fn collect(&mut self) -> Vec<MailboxMessage> {
         let owner = mailbox_owner_key(&self.seed, &self.id).expect("owner key");
-        let mut connection = MailboxConnection::open(&relay.target, self.id, LoopbackPolicy::Allow)
+        let mut connection = MailboxConnection::open(&self.relay, self.id, LoopbackPolicy::Allow)
             .await
             .expect("open mailbox");
         connection.authenticate(&owner).await.expect("authenticate");
@@ -341,6 +372,8 @@ struct Person {
 }
 
 impl Person {
+    /// `relay` is the relay of Alice. Another person's mailbox is on it only when it is not
+    /// beside the full copy of her vault, which gives nobody else a mailbox.
     async fn new(
         network: &Network,
         relay: &TestRelay,
@@ -360,12 +393,17 @@ impl Person {
         network.attach(&device);
         link_to(&device, &laptop, "Laptop").await;
         device.pass().await;
+        let home = match &relay.guests {
+            Some(guests) if vault_id != ALICE_VAULT => guests,
+            _ => relay,
+        };
+        let mailbox = Mailbox::create(home, seed, &device).await;
         Self {
             device,
             laptop,
             seed,
             vault_id,
-            mailbox: Mailbox::create(relay, seed).await,
+            mailbox,
         }
     }
 
@@ -716,22 +754,21 @@ async fn enroll(
     let id = issued.invitation.invitation.id;
     bob.mailbox
         .deliver(
-            relay,
             &alice.key(),
             &invitation_message(&issued.invitation, now_ms()).expect("invitation message"),
         )
         .await;
 
-    let delivered = bob.mailbox.collect(relay).await;
+    let delivered = bob.mailbox.collect().await;
     let [invitation] = delivered.as_slice() else {
         panic!("expected one invitation, got {}", delivered.len());
     };
     let answer = accept(bob, invitation, &inviter.scopes).await;
     assert_eq!(join_status(bob, &id).await, JoinStatus::Waiting);
-    let mut alice_mailbox = Mailbox::create(relay, ALICE_SEED).await;
-    alice_mailbox.deliver(relay, &bob.key(), &answer).await;
+    let mut alice_mailbox = Mailbox::create(relay, ALICE_SEED, &alice.device).await;
+    alice_mailbox.deliver(&bob.key(), &answer).await;
 
-    let collected = alice_mailbox.collect(relay).await;
+    let collected = alice_mailbox.collect().await;
     let [acceptance] = collected.as_slice() else {
         panic!("expected one acceptance, got {}", collected.len());
     };
@@ -1112,8 +1149,8 @@ fn an_unreachable_anchor_serves_a_relay_grant_and_confirms_the_join_through_the_
         let stray = granted.grant(id, space, alice.device_key().public_key());
         let stray = checkpoint_grant_message(&stray, &issued.invitation.invitation, now_ms())
             .expect("stray grant message");
-        bob.mailbox.deliver(&relay, &alice.key(), &stray).await;
-        for delivered in bob.mailbox.collect(&relay).await {
+        bob.mailbox.deliver(&alice.key(), &stray).await;
+        for delivered in bob.mailbox.collect().await {
             bob.device
                 .runtime
                 .deliver_checkpoint_grant(delivered)
@@ -1125,8 +1162,8 @@ fn an_unreachable_anchor_serves_a_relay_grant_and_confirms_the_join_through_the_
         let grant = granted.grant(id, space, device.device_key);
         let message = checkpoint_grant_message(&grant, &issued.invitation.invitation, now_ms())
             .expect("grant message");
-        bob.mailbox.deliver(&relay, &alice.key(), &message).await;
-        for delivered in bob.mailbox.collect(&relay).await {
+        bob.mailbox.deliver(&alice.key(), &message).await;
+        for delivered in bob.mailbox.collect().await {
             bob.device
                 .runtime
                 .deliver_checkpoint_grant(delivered)
@@ -1218,7 +1255,7 @@ async fn propose_from(
         .expect("the proposal reached the anchor")
 }
 
-/// Once Alice stops sharing, the closed log ends: the anchor refuses a device key Bob's device
+/// Once Alice closes the space, its log ends: the anchor refuses a device key Bob's device
 /// proposes as final, and Bob's own pass ends his join of the closed space and purges it with
 /// the outbox that held the same proposal, so the proposal is never sent and the shared rows
 /// leave his device while Alice keeps hers.
@@ -1244,10 +1281,28 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
             .runtime
             .request_stop_sharing(space)
             .expect("request stop sharing");
-        settle_until(alice, &bob, "Bob learning of the close", || async {
-            bob.view(space).await.closed_revision.is_some()
-        })
-        .await;
+        // Bob's device stays away meanwhile, so it still holds the space when the log closes. The
+        // close waits for the removal, since a space anybody else holds refuses it.
+        let bob_key = bob.key().public_key();
+        for _ in 0..SETTLE_ROUNDS {
+            alice.device.pass().await;
+            if alice.access(space, &bob_key).await.devices.is_empty() {
+                break;
+            }
+        }
+        queue_close(
+            &alice.device,
+            ALICE_VAULT,
+            space,
+            issued.invitation.invitation.charter_digest(),
+        );
+        for _ in 0..SETTLE_ROUNDS {
+            alice.device.pass().await;
+            if alice.view(space).await.closed_revision.is_some() {
+                break;
+            }
+        }
+        assert!(alice.view(space).await.closed_revision.is_some());
 
         let keys = bob.device.host.key_store().expect("key store");
         let encryption = ensure_encryption_key(keys.as_ref(), BOB_VAULT).expect("encryption key");
@@ -1276,11 +1331,16 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
         assert!(outbox().add(device_key).expect("queue the device key"));
         assert_eq!(outbox().pending().len(), 1);
 
-        // Bob's own pass ends his join of the closed space and purges it with its outbox, so
-        // the proposal is never sent.
+        // Bob's own passes learn of the end, end his join of the space, and purge it with its
+        // outbox, so the proposal is never sent.
         let from = network.dials().len();
-        bob.device.pass().await;
-        alice.device.pass().await;
+        for _ in 0..SETTLE_ROUNDS {
+            bob.device.pass().await;
+            alice.device.pass().await;
+            if !path.exists() {
+                break;
+            }
+        }
         let proposed = |from| {
             network
                 .dials_by(&bob.device, from)
@@ -1312,12 +1372,12 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
     });
 }
 
-/// A member who keeps pushing after the close gets nothing in: the operations Bob's device
-/// wrote while the anchor was unreachable, pushed over his admitted link once Alice closed the
-/// space, are refused at admission, since the close took his device out of the space, and
-/// never reach her rows.
+/// A member who keeps pushing after Alice stopped sharing gets nothing in: the operations
+/// Bob's device wrote while the anchor was unreachable, pushed over his admitted link, are
+/// refused at admission, since stopping took his device out of the space, and never reach her
+/// rows.
 #[test]
-fn operations_a_member_pushes_into_a_closed_space_are_refused() {
+fn operations_a_member_pushes_after_sharing_stopped_are_refused() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();
@@ -1345,7 +1405,9 @@ fn operations_a_member_pushes_into_a_closed_space_are_refused() {
             .request_stop_sharing(space)
             .expect("request stop sharing");
         alice.device.pass().await;
-        assert!(alice.view(space).await.closed_revision.is_some());
+        let bob_key = bob.key().public_key();
+        assert!(!alice.access(space, &bob_key).await.member);
+        assert!(alice.view(space).await.closed_revision.is_none());
 
         let pulled = member_hub(&bob.device.host, &bob.device.runtime)
             .respond(ControlMessage::SyncPull {
@@ -1386,6 +1448,54 @@ fn operations_a_member_pushes_into_a_closed_space_are_refused() {
         }
         assert_eq!(alice.device.count("project_tasks", "task-late").await, 0);
         assert_eq!(alice.device.count("project_tasks", "task-alice").await, 1);
+    });
+}
+
+/// Alice stops sharing and invites Carol before any pass ran: the stop takes Bob out, who was
+/// in the space when she asked, and Carol, invited after it, stays. Inviting Carol the same way
+/// again after a second stop admits her again.
+#[test]
+fn a_person_invited_right_after_sharing_stopped_stays() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let inviter = Inviter::new(&network, &relay).await;
+        let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
+        join(&inviter, &mut bob, &relay, Capabilities::COMMENT).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let bob_key = bob.key().public_key();
+        let carol = PersonKeyPair::from_seed(&[23; 32])
+            .expect("person seed")
+            .public_key();
+        let runtime = &alice.device.runtime;
+        for round in ["first", "second"] {
+            runtime
+                .request_stop_sharing(space)
+                .expect("request stop sharing");
+            if round == "second" {
+                for _ in 0..4 {
+                    alice.device.pass().await;
+                }
+                assert!(!alice.access(space, &carol).await.member);
+            }
+            // A ledger without the first invitation, as withdrawing it leaves it.
+            let mut records = alice.records().await;
+            let admit = inviter
+                .issue(alice, &mut records.ledger, &carol, Capabilities::COMMENT)
+                .await
+                .expect("Alice invites Carol")
+                .admit;
+            runtime
+                .request_space_proposal(space, SpaceProposal::Signed(admit))
+                .expect("queue the admission");
+            for _ in 0..4 {
+                alice.device.pass().await;
+            }
+            assert!(!alice.access(space, &bob_key).await.member);
+            assert!(alice.access(space, &carol).await.member, "{round}");
+            assert!(!runtime.stopping(space));
+        }
     });
 }
 

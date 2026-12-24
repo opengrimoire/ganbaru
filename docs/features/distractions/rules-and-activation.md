@@ -84,3 +84,5 @@ The extension never sends complete page text directly to a remote model. Determi
 Built-in presets may cover social media, streaming, news, sports, adult content, gambling, gaming, shopping, dating, and trading. News stays disabled by default, because it often overlaps legitimate research.
 
 Presets are maintained rule bundles, not a browsing catalog. Users can disable a broad preset and create a precise custom stack when it causes false positives.
+
+A preset matches listed sites, and keywords in the host or subreddit name. Avoiding a false positive on a common site is more important than catching every distracting site. A keyword must therefore be unlikely inside ordinary words, or the preset must list exceptions for known harmless matches, such as `cryptography` for the `crypto` keyword. NSFW subreddit keywords are broad on purpose, because Reddit itself is a distraction during Focus.

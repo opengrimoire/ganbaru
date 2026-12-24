@@ -25,6 +25,15 @@ fn no_runtime_registers_removed_path_authority_commands() {
 #[test]
 fn mobile_runtime_registers_portable_core_commands() {
     for command in [
+        "chat::organization::access::chat_read_app_agent_settings",
+        "chat::organization::access::chat_update_app_agent_settings",
+        "chat::organization::access::chat_read_project_agent_settings",
+        "chat::organization::access::chat_update_project_agent_settings",
+        "chat::organization::access::chat_read_channel_agent_settings",
+        "chat::organization::access::chat_update_channel_agent_settings",
+        "chat::organization::access::chat_add_channel_agent",
+        "chat::organization::access::chat_remove_channel_agent",
+        "chat::organization::access::chat_preview_channel_membership_removal",
         "vault::vault_use_default",
         "vault::vault_pick_open",
         "vault::vault_lock::vault_lock_status",
@@ -97,6 +106,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "crate::sync::commands::sync_quarantine_device",
         "crate::sync::commands::sync_quarantine_lift",
         "crate::sync::commands::sync_authority",
+        "crate::sync::server::sync_server_delivers",
         "crate::sync::server::sync_server_status",
         "crate::sync::commands::sync_contests",
         "crate::sync::commands::sync_records_resume",
@@ -148,6 +158,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "navigation::navigation_search_update",
         "navigation::navigation_search_query",
         "navigation::navigation_search_close",
+        "navigation::navigation_filter_names",
         "chat::channels::chat_list_navigation_channels",
         "chat::channels::chat_search_reference_items",
         "chat::conflicts::chat_conflicts",
@@ -245,6 +256,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "crate::sync::commands::sync_late_change_discard",
         "crate::sync::server::sync_add_server",
         "crate::sync::server::sync_remove_server",
+        "crate::sync::companion::",
         "crate::sync::commands::sync_remove_device",
         "distractions::state_files::",
         "distractions::usage::",
@@ -297,7 +309,6 @@ fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_on
         "crate::collaboration::commands::collaboration_decline",
         "crate::collaboration::hidden::collaboration_hide_invitations",
         "crate::collaboration::scoped::collaboration_scope_access",
-        "crate::collaboration::scoped::collaboration_share_summary",
         "crate::collaboration::private_chat::collaboration_private_conversations",
         "crate::collaboration::private_chat::starts::collaboration_start_direct_conversation",
         "crate::collaboration::private_chat::starts::collaboration_start_private_channel",
@@ -309,6 +320,7 @@ fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_on
         "crate::collaboration::agent_grants::collaboration_set_agent_grant",
         "crate::collaboration::agent_grants::collaboration_revoke_agent_grant",
         "crate::collaboration::shared::collaboration_shared_scopes",
+        "crate::collaboration::shared::collaboration_delivered_scopes",
     ];
     let desktop: Vec<&str> = DESKTOP_RUNTIME
         .lines()

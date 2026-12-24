@@ -28,6 +28,8 @@ Review:
 - License compatibility.
 - Whether a small local implementation is safer.
 
+Every shipped package must have a license that is compatible with AGPL-3.0. `pnpm -w run check` fails when a package has no compatible license, or when `third-party-notices/` does not match the shipped packages. To update the Rust and npm notices, run `pnpm --dir apps/client run generate:third-party-notices`. Edit `third-party-notices/other.txt` by hand for Android libraries and other software that these registries do not hold. Add each name with its license to the list at the top, and to the heading of each text that applies to it.
+
 Prefer an official package when it has clear governance and equal capability. Popularity alone is not evidence of safety. Remove unused packages and features. Do not keep broad optional dependencies for possible future work.
 
 A crate that parses peer-supplied bytes also needs a review of its decoder for unbounded recursion, allocation, arithmetic overflow, and panics. When the decoder is not safe on hostile input, peer bytes reach it only through a first-party bounding wrapper. [Dependency audit posture](dependency-audits.md) records reviews of individual crates.

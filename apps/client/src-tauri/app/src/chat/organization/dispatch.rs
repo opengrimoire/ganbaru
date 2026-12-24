@@ -10,8 +10,11 @@ use super::continuation::{self, CandidateRun, ContinuationKey, TransitionInput};
 use super::delegation;
 use super::inputs::place_delivered_reply;
 use super::instruction_files;
+use super::model_choice::read_agent_family;
 use super::provider_agents::{DeviceProviders, read_device_providers};
-use super::{chat_pool, identifier_error, now_timestamp, persistence_error, u64_value};
+use super::{
+    chat_pool, identifier_error, local_participant_id, now_timestamp, persistence_error, u64_value,
+};
 use ganbaru_chat::agent_runs::{
     AttemptReason, ContextDelivery, DeliveredSource, DeliveryKind, FullPackage, LaunchSettlement,
     RunAttempt, RunLaunch,
@@ -20,8 +23,9 @@ use ganbaru_chat::coordination::access::{access_ceiling, effective_access_level_
 use ganbaru_chat::coordination::reports::{AnsweredQuestion, read_answered_question};
 use ganbaru_chat::coordination::revocation::PARENT_AUTHORITY_REVOKED_REASON;
 use ganbaru_chat::repository::state_writes::narrowed_sources_sql;
-use ganbaru_chat_contracts::model_recommendation::newest_model_of_line;
+use ganbaru_chat_contracts::model_lines::newest_model_of_line;
 use ganbaru_chat_contracts::models::*;
+use ganbaru_chat_providers::account_use::owner_only_error;
 use sqlx::{Row, SqlitePool};
 
 /// Claims and runs the queued dispatch job of `assignment_id`. A dispatch that settled the
@@ -112,6 +116,8 @@ async fn claim_and_dispatch(
 /// names another device, this device releases its device-local dispatch job `claim_token` and
 /// writes nothing replicated. When the gate revoked uncovered work, the revocation is drained so
 /// the run stops; a dispatch still continues, and its launch refuses the revoked authorization.
+/// When the provider's account may not serve the person who asked, the dispatch fails with that
+/// reason, and a message for a running turn stays pending.
 async fn turn_may_start(
     app: &tauri::AppHandle,
     pool: &SqlitePool,
@@ -121,7 +127,16 @@ async fn turn_may_start(
 ) -> ChatResult<bool> {
     use super::shared_revocation::{TurnGate, shared_turn_gate};
     let now = now_timestamp()?;
-    match shared_turn_gate(pool, assignment_id.as_str(), device_id, now.as_str()).await? {
+    let providers = read_device_providers(app);
+    match shared_turn_gate(
+        pool,
+        assignment_id.as_str(),
+        device_id,
+        &providers,
+        now.as_str(),
+    )
+    .await?
+    {
         TurnGate::Proceed => Ok(true),
         TurnGate::AnotherExecutor => {
             if let Some(token) = claim_token {
@@ -141,7 +156,35 @@ async fn turn_may_start(
             super::access::drain_revocations(app, pool).await;
             Ok(claim_token.is_some())
         }
+        TurnGate::AccountRefused => {
+            let Some(token) = claim_token else {
+                return Ok(false);
+            };
+            let error = owner_only_error();
+            match settle_dispatch_error(pool, assignment_id, token, &error).await? {
+                DispatchSettlement::Failed => Err(error),
+                DispatchSettlement::Waiting => Ok(false),
+            }
+        }
     }
+}
+
+/// Whether the requester `participant_id` of some work is someone other than this person. An
+/// agent asks on behalf of the person it works for, and only this person's agents can ask here.
+async fn asked_by_another_person(pool: &SqlitePool, participant_id: &str) -> ChatResult<bool> {
+    let mut conn = pool.acquire().await.map_err(persistence_error)?;
+    if local_participant_id(&mut *conn).await? == participant_id {
+        return Ok(false);
+    }
+    let is_agent: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chat_participants
+                       WHERE id = ? AND participant_kind = 'ai_agent')",
+    )
+    .bind(participant_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(persistence_error)?;
+    Ok(!is_agent)
 }
 
 /// The run a dispatch launched and how its launch ended.
@@ -569,7 +612,13 @@ async fn dispatch_claimed_assignment(
                 .get(&claim.provider_instance_id)
                 .and_then(|device| device.model_catalog.clone())
         });
-    let model = dispatch_model(&claim.model_selection, catalog.as_ref());
+    let family = read_agent_family(
+        &mut *pool.acquire().await.map_err(persistence_error)?,
+        agent_id.as_str(),
+    )
+    .await?
+    .unwrap_or_default();
+    let model = dispatch_model(&family, &claim.model_selection, catalog.as_ref())?;
     // Instruction files join before the key is computed, so a changed file starts a fresh
     // native session that receives it. Talk work reads no files, so it joins none.
     let instructions = if has_native_target {
@@ -768,6 +817,7 @@ async fn dispatch_claimed_assignment(
         model_label: model.label,
     };
     let run_id = ChatAgentRunId::new(new_id("agent-run")?).map_err(identifier_error)?;
+    let for_another_person = asked_by_another_person(pool, &requester_participant_id).await?;
     let sent = super::super::turns::send_turn(
         app,
         db_url,
@@ -775,6 +825,7 @@ async fn dispatch_claimed_assignment(
             command: request,
             origin: ganbaru_chat::agent_runs::TurnOrigin::Assignment {
                 developer_instructions,
+                for_another_person,
                 run: Box::new(ganbaru_chat::agent_runs::AgentRunBinding {
                     run_id: run_id.clone(),
                     assignment_id: assignment_id.clone(),
@@ -1306,7 +1357,7 @@ async fn fail_assignment_dispatch(
             &mut transaction,
             assignment_id,
             ganbaru_chat::agent_runs::LaunchAttempt::Claim(claim_token),
-            &error.message,
+            error,
             &now,
         )
         .await?;
@@ -1542,45 +1593,59 @@ struct DispatchModel {
     label: Option<String>,
 }
 
+/// The reason of the failure of work whose model its provider no longer offers.
+const MODEL_NOT_OFFERED_REASON: &str = "model_not_offered";
+
 /// Chooses the model a dispatch runs from the `frozen` selection of its assignment and the
-/// `catalog` this device last discovered for the provider. A model line the catalog does not
-/// offer by that id, such as `sol`, runs the line's newest model. A selection without a model,
-/// or with a model the catalog does not offer, runs the catalog's recommended model under its
-/// name; without
-/// a catalog the named model runs as frozen, since the provider is the only authority on what it
-/// offers.
+/// `catalog` this device last discovered for the provider of `family`. A model line the catalog
+/// does not offer by that id, such as `sol`, runs the line's newest model, and a selection without
+/// a model runs the catalog's recommended one.
+///
+/// Work whose model the catalog lacks is refused, since running another model would answer as an
+/// agent the person did not ask. Only a current catalog that lists models can say so: without one
+/// the named model runs as frozen, since the provider is the only authority on what it offers.
 fn dispatch_model(
+    family: &str,
     frozen: &ChatModelSelection,
     catalog: Option<&ProviderModelCatalog>,
-) -> DispatchModel {
+) -> ChatResult<DispatchModel> {
     let Some(model_id) = frozen.model_id.as_ref() else {
-        return recommended_model(frozen.model_options.clone(), catalog);
+        return Ok(recommended_model(frozen.model_options.clone(), catalog));
     };
-    let Some(catalog) = catalog else {
-        return DispatchModel {
-            selection: frozen.clone(),
-            label: Some(model_id.as_str().to_string()),
-        };
-    };
-    match catalog.models.iter().find(|model| &model.id == model_id) {
-        Some(model) => DispatchModel {
+    let models = catalog.map_or(&[][..], |catalog| &catalog.models);
+    if let Some(model) = models.iter().find(|model| &model.id == model_id) {
+        return Ok(DispatchModel {
             selection: frozen.clone(),
             label: Some(model.display_name.clone()),
-        },
-        None => match newest_model_of_line(model_id.as_str(), &catalog.models)
-            .and_then(|id| catalog.models.iter().find(|model| model.id == id))
-        {
-            Some(model) => DispatchModel {
-                selection: ChatModelSelection {
-                    provider_managed_model: false,
-                    model_id: Some(model.id.clone()),
-                    model_options: frozen.model_options.clone(),
-                },
-                label: Some(model.display_name.clone()),
-            },
-            None => recommended_model(Vec::new(), Some(catalog)),
-        },
+        });
     }
+    let newest = newest_model_of_line(family, model_id.as_str(), models)
+        .and_then(|id| models.iter().find(|model| model.id == id));
+    if let Some(model) = newest {
+        return Ok(DispatchModel {
+            selection: ChatModelSelection {
+                provider_managed_model: false,
+                model_id: Some(model.id.clone()),
+                model_options: frozen.model_options.clone(),
+            },
+            label: Some(model.display_name.clone()),
+        });
+    }
+    if catalog.is_some_and(|catalog| !catalog.stale && !catalog.models.is_empty()) {
+        let mut error = ChatError::new(
+            ChatErrorCode::ConfigurationInvalid,
+            format!("The model {} is no longer offered", model_id.as_str()),
+            true,
+        );
+        error.details = Some(Box::new(
+            serde_json::json!({ "reason": MODEL_NOT_OFFERED_REASON }),
+        ));
+        return Err(error);
+    }
+    Ok(DispatchModel {
+        selection: frozen.clone(),
+        label: Some(model_id.as_str().to_string()),
+    })
 }
 
 /// The `catalog`'s recommended model with `model_options`, or no model at all, so the provider

@@ -9,6 +9,11 @@
     hovered?: boolean;
     /** The name the scene's pointer finds the tab by. */
     cursor?: string;
+    /**
+     * The tab group the tab is in: its name, empty while it has none, its color, and whether the tab is its first,
+     * which the group's label comes before. The scene finds the label by `cursor`.
+     */
+    group?: { name: string; color: string; start: boolean; cursor?: string };
   }
 
   /** The tab strip's icon size and stroke, as the title bar draws them. */
@@ -17,8 +22,11 @@
   /** A utility button's width and the gap between two, in pixels, as the title bar draws them. */
   const UTILITY_BUTTON_PX = 28;
   const UTILITY_GAP_PX = 2;
-  /** The utilities after the Focus ring: the sync devices control, Quick notes, Music, and Settings. */
-  const UTILITIES_AFTER_RING = 4;
+  /** The utilities after the Focus ring: the sync devices control, Quick notes, Music, notifications, and Settings. */
+  const UTILITIES_AFTER_RING = 5;
+
+  /** The desktop title bar's height in pixels, as `--titlebar-h` sets it. */
+  export const WELCOME_TITLE_BAR_PX = 34;
 
   /** The Focus ring's size and strokes in the title bar, for a scene that draws a running ring. */
   export const WELCOME_TITLE_RING_SIZE = ICON_SIZE + 0.5;
@@ -30,6 +38,7 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Bell from "@lucide/svelte/icons/bell";
   import Calendar from "@lucide/svelte/icons/calendar";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import Plus from "@lucide/svelte/icons/plus";
@@ -46,8 +55,9 @@
 
   /**
    * A desktop welcome scene's title bar, drawn as the title bar draws it: the open tabs and the new tab button, then
-   * the Focus ring, the sync devices control, Quick notes, Music, and Settings. The theme switch is left out, since the welcome
-   * screens do not introduce it. A tab in the Novel project carries the project's icon beside the name of its place.
+   * the Focus ring, the sync devices control, Quick notes, Music, notifications, and Settings. The theme switch is left
+   * out, since the welcome screens do not introduce it. A tab in the Novel project carries the project's icon beside the
+   * name of its place.
    */
   let {
     height,
@@ -61,8 +71,6 @@
     quickNotesHovered = false,
     quickNotesCursor,
     musicOpen = false,
-    musicHovered = false,
-    musicCursor,
   }: {
     /** The bar's height in pixels. */
     height: number;
@@ -83,31 +91,53 @@
     /** The name the scene's pointer finds the Quick notes button by. */
     quickNotesCursor?: string;
     musicOpen?: boolean;
-    /** Whether the pointer is on the Music button. */
-    musicHovered?: boolean;
-    /** The name the scene's pointer finds the Music button by. */
-    musicCursor?: string;
   } = $props();
 
   const { t } = getLocalization();
 </script>
 
+<!-- One group's line runs under its label and tabs, so each part but the last also covers the gap after it. It stops just short of both ends. -->
+{#snippet groupLine(color: string, part: "start" | "middle" | "end")}
+  <span
+    class={cn(
+      "pointer-events-none title-group-line absolute h-(--tab-group-line)",
+      part === "start" ? "left-(--tab-group-line-inset)" : "left-0",
+      part === "end" ? "right-(--tab-group-line-inset)" : "-right-(--tab-gap)",
+    )}
+    style:background-color={color}
+  ></span>
+{/snippet}
+
 <div class="flex shrink-0 items-center gap-2 bg-sidebar" style:height={`${height}px`} style:padding-right={`${endPadding}px`}>
-  <div class="flex min-w-0 flex-1 items-center gap-0.5 pl-1.5">
-    <div class="flex min-w-0 items-center gap-0.5 overflow-hidden">
-      {#each tabs as tab (tab.place)}
+  <div class="flex h-full min-w-0 flex-1 items-center gap-(--tab-gap) pl-1.5">
+    <div class="flex h-full min-w-0 items-center gap-(--tab-gap) overflow-hidden">
+      {#each tabs as tab, index (tab.place)}
+        {#if tab.group?.start}
+          <span
+            data-cursor={tab.group.cursor}
+            class={cn(
+              "title-group-label relative flex shrink-0 items-center justify-center rounded-md text-sm font-medium",
+              tab.group.name && "max-w-40 px-2.5",
+            )}
+            style:--group-color={tab.group.color}
+          >
+            <span class="truncate">{tab.group.name}</span>
+            {@render groupLine(tab.group.color, "start")}
+          </span>
+        {/if}
         <span
           data-cursor={tab.cursor}
           data-active={tab.active ? "" : undefined}
           class={cn(
             "title-tab relative flex items-center rounded-md text-sm font-medium",
             tab.active
-              ? "bg-card text-foreground shadow-(--tab-active-shadow) dark:text-white"
+              ? "bg-card text-foreground dark:text-white"
               : tab.hovered
                 ? "bg-sidebar-accent text-sidebar-accent-foreground"
                 : "text-sidebar-foreground/70",
           )}
         >
+          {#if tab.group}{@render groupLine(tab.group.color, tabs[index + 1]?.group ? "middle" : "end")}{/if}
           <span class="title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
             {#if tab.place === null}
               <Calendar class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
@@ -145,7 +175,8 @@
     </span>
     <WelcomeTitleIcon icon={RefreshCw} />
     <WelcomeTitleIcon icon={StickyNote} open={quickNotesOpen} hovered={quickNotesHovered} cursor={quickNotesCursor} />
-    <WelcomeTitleIcon icon={Music} open={musicOpen} hovered={musicHovered} cursor={musicCursor} />
+    <WelcomeTitleIcon icon={Music} open={musicOpen} />
+    <WelcomeTitleIcon icon={Bell} />
     <WelcomeTitleIcon icon={Settings} />
   </div>
 </div>
@@ -157,7 +188,17 @@
     flex: 0 1 auto;
     width: 12.5rem;
     min-width: 2.25rem;
-    height: 28px;
+    height: var(--tab-height);
+  }
+  .title-group-label {
+    min-width: 28px;
+    height: var(--tab-height);
+    background-color: color-mix(in srgb, var(--group-color) 24%, transparent);
+    color: color-mix(in srgb, var(--group-color) 65%, var(--foreground));
+  }
+  /* On the bar's bottom edge, below the centered tab it belongs to. */
+  .title-group-line {
+    bottom: calc((var(--tab-height) - var(--titlebar-h)) / 2);
   }
   .title-tab-close {
     width: 18px;

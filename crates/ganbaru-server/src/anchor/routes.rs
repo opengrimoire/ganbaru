@@ -11,7 +11,7 @@ use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
 use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DeviceRole, SpaceId, device_id_matches};
 use ganbaru_sync_network::pairing::{PinnedCharter, certificate_fingerprint};
 use ganbaru_sync_network::protocol::anchor::{
-    self, AnchorSpace, NO_VAULT_CODE, SETUP_REFUSED_CODE,
+    self, AnchorSpace, NO_VAULT_CODE, NOT_ADMIN_CODE, SETUP_REFUSED_CODE,
 };
 use ganbaru_sync_network::protocol::relay::RelaySetupToken;
 use ganbaru_sync_network::protocol::{
@@ -22,6 +22,7 @@ use ganbaru_sync_network::protocol::{
 use ganbaru_sync_replica::anchor_link::local_compatibility;
 use ganbaru_sync_replica::authority::{Enrollment, admin_enroll_entry, ensure_admin_key, propose};
 use ganbaru_sync_replica::hub::SyncHub;
+use ganbaru_sync_replica::peers::admission::MemberRefusal;
 use ganbaru_sync_replica::serve::bundles::MemberBundles;
 use ganbaru_sync_replica::serve::{
     COORDINATOR_BUSY_CODE, Peer, PreAuthGate, Routes, ServerStream, send_error, timeout_control,
@@ -84,19 +85,47 @@ impl JoinRequest {
 /// The routes of an anchor listener.
 #[derive(Clone)]
 pub struct AnchorRoutes {
-    setup: Arc<SetupRoute>,
-    bundles: MemberBundles,
+    pub(super) setup: Arc<SetupRoute>,
+    pub(super) bundles: MemberBundles,
+    #[cfg(target_os = "linux")]
+    pub(super) trials: super::companion::Trials,
 }
 
 impl AnchorRoutes {
-    pub fn new(setup: Arc<SetupRoute>, bundles: MemberBundles) -> Self {
-        Self { setup, bundles }
+    /// Answers the device `device_id`, which asked for a trial of the companion.
+    async fn try_companion(
+        &self,
+        stream: &mut ServerStream,
+        device_id: &str,
+    ) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        let outcome = self.trials.start(device_id).await?;
+        // Nothing confines a companion on other systems, whoever asks.
+        #[cfg(not(target_os = "linux"))]
+        let outcome = {
+            let _ = device_id;
+            Some(anchor::CompanionOutcome::Refused {
+                reason: anchor::CompanionReason::Unsupported,
+            })
+        };
+        match outcome {
+            Some(outcome) => {
+                let answer = ControlMessage::AnchorCompanion { outcome };
+                timeout_control(write_control(stream, &answer)).await
+            }
+            None => {
+                let message = "only an admin device can turn sharing through this server on";
+                send_error(stream, NOT_ADMIN_CODE, message, false).await
+            }
+        }
     }
 }
-
 impl Routes for AnchorRoutes {
     fn handles(&self, request: &ControlMessage) -> bool {
-        matches!(request, ControlMessage::AnchorHello { .. }) || MemberBundles::handles(request)
+        matches!(
+            request,
+            ControlMessage::AnchorHello { .. } | ControlMessage::AnchorCompanionStart { .. }
+        ) || MemberBundles::handles(request)
     }
 
     async fn serve(
@@ -120,9 +149,22 @@ impl Routes for AnchorRoutes {
         let (Some(admission), Some(recheck), Some(certificate)) =
             (peer.admission, peer.admission_source, peer.certificate)
         else {
-            return Err("a snapshot copy needs an enrolled device".to_string());
+            return Err("this request needs an enrolled device".to_string());
         };
         let fingerprint = certificate_fingerprint(certificate.as_ref());
+        if matches!(request, ControlMessage::AnchorCompanionStart { .. }) {
+            let device_id = match admission.certificate(&fingerprint) {
+                Ok(_) if admission.is_held(&fingerprint) => Err(MemberRefusal::Held),
+                known => known,
+            };
+            return match device_id {
+                Ok(device_id) => self.try_companion(stream, device_id).await,
+                Err(refusal) => {
+                    let (code, message) = (refusal.code(), refusal.describe());
+                    send_error(stream, code, message, refusal.retryable()).await
+                }
+            };
+        }
         self.bundles
             .serve(
                 stream,

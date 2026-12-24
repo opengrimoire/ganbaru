@@ -11,7 +11,7 @@ use super::mailbox::{self, PersonMailbox};
 use super::scoped::{
     InvitationOffer, InvitingDevice, ScopeTarget, access_view, deliver_invitation,
     issue_invitation, people_sources, plan_remove, require_capability, set_restricted, share,
-    share_keeping_separate, share_summary, stop_sharing_space, transfer_ownership,
+    stop_sharing_space, transfer_ownership, withdraw_pending,
 };
 use crate::contacts::collaboration as records_store;
 use crate::sync::host::{HeadlessHost, SyncHost};
@@ -21,7 +21,7 @@ use ganbaru_collaboration::{ChildSpaces, IssuedState, ShareableScopes};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, RelayAddress};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync_contracts::mailbox::MailboxId;
-use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair, ScopeKind, SpaceId};
+use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair, ScopeKind};
 use ganbaru_sync_replica::service::test_support::run_pass;
 use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use sqlx::SqlitePool;
@@ -382,20 +382,6 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     .execute(&pool)
     .await
     .expect("insert a database block");
-    sqlx::query(
-        "INSERT INTO notes_databases (id, block_id, parent_type, parent_page_id)
-         VALUES ('database-a', 'database-block', 'page_id', 'page-a')",
-    )
-    .execute(&pool)
-    .await
-    .expect("insert a database");
-    sqlx::query(
-        "INSERT INTO notes_relation_edges (source_page_id, source_property_id, target_page_id, sync_key)
-         VALUES ('page-a', 'relation', 'page-b', 'relation-edge')",
-    )
-    .execute(&pool)
-    .await
-    .expect("insert a relation edge");
     spawned_pass(&host, &runtime).await.expect("founding pass");
     let project = ScopeTarget {
         kind: ScopeKind::Project,
@@ -406,23 +392,6 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         root_key: key.to_string(),
     };
     let scopes = ShareableScopes::for_tests(&[ScopeKind::Project, ScopeKind::NotesFolder]);
-
-    let before = share_summary(&pool, &folder("folder-a"), None)
-        .await
-        .expect("summarize the folder");
-    let wire = serde_json::to_value(&before).expect("serialize the summary");
-    assert_eq!(wire["pages"], 1, "{wire}");
-    assert_eq!(wire["databases"], 1, "{wire}");
-    assert_eq!(wire["outsideLinks"], 1, "{wire}");
-    assert_eq!(wire["tasks"], 0, "{wire}");
-    assert_eq!(wire["channels"], 0, "{wire}");
-    assert_eq!(wire["files"], 0, "{wire}");
-    assert_eq!(wire["assetBytes"], 0, "{wire}");
-    assert_eq!(wire["capped"], false, "{wire}");
-    let whole = serde_json::to_value(share_summary(&pool, &project, None).await.expect("summary"))
-        .expect("serialize the summary");
-    assert_eq!(whole["pages"], 2, "{whole}");
-    assert_eq!(whole["outsideLinks"], 0, "{whole}");
 
     // Before the project is shared the folders live in the personal space, so restricting one
     // has no parent to follow.
@@ -673,16 +642,6 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     assert_eq!(following["anchoredHere"], true, "{following}");
     assert_eq!(following["childSpacesOpen"], true, "{following}");
     assert_eq!(following["isOwner"], true, "{following}");
-    assert_eq!(
-        serde_json::to_value(
-            share_summary(&pool, &folder("folder-a"), None)
-                .await
-                .expect("summary")
-        )
-        .expect("serialize the summary"),
-        wire,
-        "the shared folder counts the rows its share moved"
-    );
 
     with_passes(
         &host,
@@ -884,10 +843,10 @@ async fn grant_after_passes(
 /// A project holding a folder shared with a guest and a folder kept to its own people is
 /// shared: the project's new member reaches the first folder through the project and never the
 /// second, the guest keeps the folder alone, and the joined folder lists inside the project.
-/// Stopping the project share waits until the joined folder stops, a member the project removes
-/// leaves the folder while its guest stays, and once the folder stops the project stops too. The
-/// share forgets the task activity naming personal events and adopts history that names no
-/// actor, and a build that does not share projects changes neither.
+/// A member the project removes leaves the folder while its guest stays. Stopping the project
+/// takes its people out of it and of the folder, whose guest stays, and inviting somebody shares
+/// the project again. The share forgets the task activity naming personal events and adopts
+/// history that names no actor, and a build that does not share projects changes neither.
 #[tokio::test]
 async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people_out() {
     let (person_pkcs8, alice) = PersonKeyPair::generate().expect("person key");
@@ -895,6 +854,10 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
     let bob = PersonKeyPair::generate().expect("guest key").1.public_key();
     let carol = PersonKeyPair::generate()
         .expect("member key")
+        .1
+        .public_key();
+    let dave = PersonKeyPair::generate()
+        .expect("second member key")
         .1
         .public_key();
     let directory = TestDirectory::new("collaboration-project-adoption-flow");
@@ -958,14 +921,13 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
         kind: ScopeKind::Project,
         root_key: "shared".to_string(),
     };
-    let refused = share_keeping_separate(
+    let refused = share(
         &pool,
         &runtime,
         &project,
         &own,
         &ShareableScopes::for_tests(&[ScopeKind::NotesPage]),
         ChildSpaces::released(),
-        &[],
     )
     .await;
     assert!(matches!(refused, Err(CollaborationError::NotShareable(_))));
@@ -1046,7 +1008,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
         )
         .await
         .expect("share a folder before the project");
-        assert!(earlier.is_empty());
+        assert!(earlier.earlier_shares.is_empty());
         access_after_passes(&host, &runtime, &pool, target, &alice, |view| {
             view["sharing"] == "shared"
         })
@@ -1058,32 +1020,16 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
     })
     .await;
 
-    let summary = serde_json::to_value(
-        share_summary(&pool, &project, Some(&own))
-            .await
-            .expect("summarize the project"),
-    )
-    .expect("serialize the summary");
-    assert_eq!(
-        summary["earlierShares"],
-        serde_json::json!([
-            { "kind": "notes_folder", "rootKey": "folder-guest", "title": "folder-guest", "others": 1, "effect": "joins" },
-            { "kind": "notes_folder", "rootKey": "folder-private", "title": "folder-private", "others": 0, "effect": "joins" },
-        ]),
-        "{summary}"
-    );
-
     let outcome = with_passes(
         &host,
         &runtime,
-        share_keeping_separate(
+        share(
             &pool,
             &runtime,
             &project,
             &own,
             &scopes,
             ChildSpaces::released(),
-            &[(ScopeKind::NotesFolder, "folder-private".to_string())],
         ),
     )
     .await
@@ -1094,7 +1040,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
         effects[0]["effect"], "joined",
         "the anchor sequenced the link before the command answered: {effects}"
     );
-    assert_eq!(effects[1]["effect"], "kept_separate", "{effects}");
+    assert_eq!(effects[1]["effect"], "joined", "{effects}");
     assert_eq!(
         outcome["removedAgents"], 1,
         "the share takes off the local agent no member can resolve: {outcome}"
@@ -1130,7 +1076,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
         [(
             published.clone(),
             "Planner".to_string(),
-            "Claude Code".to_string()
+            "Anthropic".to_string()
         )],
         "the founding publishes the roster agent with no grants"
     );
@@ -1195,7 +1141,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
             ),
             (
                 serde_json::json!("folder-private"),
-                serde_json::json!("not_joined")
+                serde_json::json!("joined")
             ),
         ],
         "the shared project shows which earlier shares follow it: {shared_view}"
@@ -1215,7 +1161,6 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
         Some(None),
         "the project's member reaches the folder through the project alone"
     );
-    assert_eq!(grant_of(&pool, &private_folder, &carol).await, None);
     assert_eq!(grant_of(&pool, &project, &bob).await, None);
     let guest = grant_of(&pool, &guest_folder, &bob).await;
     assert!(
@@ -1235,19 +1180,12 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
     ));
 
     let now = || chrono::Utc::now().timestamp_millis();
-    assert!(
-        matches!(
-            stop_sharing_space(&pool, &project, &own, now()).await,
-            Err(CollaborationError::HasChildSpaces(_))
-        ),
-        "a joined share keeps the project shared, as a folder founded inside it does"
-    );
     let folder_view = access(&pool, &guest_folder, &alice).await;
     assert_eq!(folder_view["sharing"], "shared", "{folder_view}");
     assert_eq!(folder_view["isChild"], true, "{folder_view}");
     assert_eq!(folder_view["restricted"], false, "{folder_view}");
     let private_view = access(&pool, &private_folder, &alice).await;
-    assert_eq!(private_view["isChild"], false, "{private_view}");
+    assert_eq!(private_view["isChild"], true, "{private_view}");
 
     let caller = require_capability(&pool, &project, &own, Capabilities::NONE, now())
         .await
@@ -1266,36 +1204,62 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
         "the guest the folder admitted itself keeps their access"
     );
 
-    let folder_space = stop_sharing_space(&pool, &guest_folder, &own, now())
+    grant_after_passes(&host, &runtime, &pool, &project, &carol, |grant| {
+        grant.is_none()
+    })
+    .await;
+    invite(&host, &runtime, &pool, &alice, &project, dave, &scopes).await;
+    grant_after_passes(&host, &runtime, &pool, &guest_folder, &dave, |grant| {
+        grant.is_some()
+    })
+    .await;
+    let keys = host.key_store().expect("key store");
+    let device = ganbaru_sync_replica::writer::ensure_device_key(keys.as_ref(), VAULT_ID)
+        .expect("device key");
+    let space = stop_sharing_space(&pool, &project, &own, now())
         .await
-        .expect("stop sharing the joined folder");
-    runtime
-        .request_stop_sharing(folder_space)
-        .expect("ask the pass to stop sharing the folder");
-    let mut stopping = stop_sharing_space(&pool, &project, &own, now()).await;
-    for _ in 0..MAX_PASSES {
-        if !matches!(stopping, Err(CollaborationError::HasChildSpaces(_))) {
-            break;
-        }
-        spawned_pass(&host, &runtime).await.expect("sync pass");
-        stopping = stop_sharing_space(&pool, &project, &own, now()).await;
-    }
-    let space = stopping.expect("stop sharing the project once its joined share stopped");
+        .expect("stop sharing the project with shares inside it");
+    with_passes(
+        &host,
+        &runtime,
+        withdraw_pending(&pool, &runtime, space, &device, now()),
+    )
+    .await
+    .expect("withdraw the pending invitations");
     runtime
         .request_stop_sharing(space)
         .expect("ask the pass to stop sharing");
-    let closed = |space: SpaceId| {
+    for target in [&project, &guest_folder] {
+        grant_after_passes(&host, &runtime, &pool, target, &dave, |grant| {
+            grant.is_none()
+        })
+        .await;
+    }
+    assert_eq!(
+        grant_of(&pool, &guest_folder, &bob).await,
+        guest,
+        "stopping the project keeps the people of a share inside it"
+    );
+    let stopped = access(&pool, &project, &alice).await;
+    assert_eq!(stopped["sharing"], "shared", "{stopped}");
+    assert!(
+        stopped["invitations"]
+            .as_array()
+            .expect("invitations")
+            .iter()
+            .all(|invitation| invitation["state"] == "revoked"),
+        "{stopped}"
+    );
+    assert!(
         runtime
             .space_statuses()
             .iter()
-            .any(|status| status.space == space && status.closed)
-    };
-    for _ in 0..MAX_PASSES {
-        if closed(space) {
-            break;
-        }
-        spawned_pass(&host, &runtime).await.expect("sync pass");
-    }
-    assert!(closed(space), "the project share closes");
-    assert!(closed(folder_space), "the joined folder stays closed");
+            .all(|status| status.space != space || !status.closed),
+        "the project stays open to its owner"
+    );
+    invite(&host, &runtime, &pool, &alice, &project, dave, &scopes).await;
+    grant_after_passes(&host, &runtime, &pool, &project, &dave, |grant| {
+        grant.is_some()
+    })
+    .await;
 }

@@ -356,7 +356,6 @@ async fn require_reached_row(
 
 /// Refuses adding agent `agent_id` to a conversation in a shared space, where only people and
 /// published agents may be members.
-#[cfg(any(desktop, test))]
 pub(crate) fn require_shareable_member(
     home: ConversationHome,
     agent_id: &ChatParticipantId,
@@ -374,7 +373,6 @@ pub(crate) fn require_shareable_member(
 /// Refuses agent instructions for a channel or project in a shared space. Instructions steer
 /// agents that run on one person's device, so like assignment instructions they stay personal,
 /// and the write rules of a shared space accept only empty ones.
-#[cfg(any(desktop, test))]
 pub(crate) fn require_personal_instructions(
     home: ConversationHome,
     instructions: &str,

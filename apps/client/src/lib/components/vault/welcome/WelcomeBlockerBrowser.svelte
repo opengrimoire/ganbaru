@@ -94,7 +94,7 @@
 
 <div class="h-full rounded-3xl bg-foreground/6 p-1.5">
   <div class="relative flex h-full flex-col overflow-hidden rounded-2xl bg-background text-foreground">
-    <div class="flex h-8 shrink-0 items-end gap-1 bg-foreground/5 px-1.5">
+    <div class="flex h-7 shrink-0 items-end gap-1 bg-foreground/5 px-1.5">
       {#if CONTROLS_LEADING}{@render controls()}{/if}
       {#each frame.tabs as tab, index (index)}
         <span
@@ -121,7 +121,7 @@
           </span>
         </span>
       {/each}
-      <span class="mb-1 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground" data-cursor={BLOCKER_CURSOR_TARGETS.newTab}>
+      <span class="mb-0.5 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground" data-cursor={BLOCKER_CURSOR_TARGETS.newTab}>
         <Plus size={12} strokeWidth={1.8} aria-hidden="true" />
       </span>
       <span class="flex-1"></span>

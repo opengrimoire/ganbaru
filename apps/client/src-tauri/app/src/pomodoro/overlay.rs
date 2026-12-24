@@ -8,6 +8,8 @@ use tauri::{Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, 
 use crate::system_command::{fixed_command_output, fixed_command_status};
 
 mod enforcement;
+#[cfg(target_os = "linux")]
+pub(crate) mod shortcut_watcher;
 pub(crate) mod shortcuts;
 
 use enforcement::{
@@ -337,13 +339,19 @@ impl PomodoroOverlayState {
         kind: OverlayKind,
         visual_state: OverlayVisualState,
         context: crate::pomodoro::FocusNativeContext,
+        block_system_shortcuts: bool,
     ) -> Result<(), String> {
         if self.is_shut_down() {
             return Err("the application is shutting down".to_string());
         }
         self.close_locked(app);
 
-        let mut enforcement = start_overlay_enforcement(app, &[], POMODORO_OVERLAY_MAIN_LABEL);
+        let mut enforcement = start_overlay_enforcement(
+            app,
+            &[],
+            POMODORO_OVERLAY_MAIN_LABEL,
+            block_system_shortcuts,
+        );
 
         if let Some(cookie) = screensaver_inhibit() {
             enforcement.push_cleanup(move || {
@@ -353,17 +361,19 @@ impl PomodoroOverlayState {
         }
 
         #[cfg(target_os = "linux")]
-        match shortcuts::disable_overlay_shortcuts(app) {
-            Ok(cleanup) => {
-                enforcement.push_cleanup(move || {
-                    cleanup.restore();
-                    Ok(())
-                });
+        if block_system_shortcuts {
+            match shortcuts::disable_overlay_shortcuts(app) {
+                Ok(cleanup) => {
+                    let mut cleanup = Some(cleanup);
+                    enforcement.push_cleanup(move || {
+                        cleanup.take().map_or(Ok(()), |cleanup| cleanup.restore())
+                    });
+                }
+                Err(err) => {
+                    eprintln!("failed to disable Linux overlay shortcuts: {err}");
+                }
             }
-            Err(err) => {
-                eprintln!("failed to disable Linux overlay shortcuts: {err}");
-            }
-        };
+        }
 
         let session = OverlaySession {
             labels: Vec::new(),
@@ -1002,7 +1012,12 @@ fn reconcile_overlay_windows(
     Ok(labels)
 }
 
-fn show_overlay(app: tauri::AppHandle, kind: OverlayKind, scope: (u64, i64)) -> Result<(), String> {
+fn show_overlay(
+    app: tauri::AppHandle,
+    kind: OverlayKind,
+    scope: (u64, i64),
+    block_system_shortcuts: bool,
+) -> Result<(), String> {
     let context = crate::pomodoro::capture_native_context(&app)
         .map_err(|error| format!("Read native Focus overlay context: {error}"))?;
     if context.vault_generation != scope.0 || context.revision != scope.1 {
@@ -1014,7 +1029,13 @@ fn show_overlay(app: tauri::AppHandle, kind: OverlayKind, scope: (u64, i64)) -> 
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let visual_state = kind.initial_visual_state();
-    overlay_state.begin_locked(&app, kind, visual_state, context.clone())?;
+    overlay_state.begin_locked(
+        &app,
+        kind,
+        visual_state,
+        context.clone(),
+        block_system_shortcuts,
+    )?;
     let background_color = visual_state.background_color();
 
     let app_for_setup = app.clone();
@@ -1221,6 +1242,7 @@ pub(crate) fn show_break_overlay(
     break_end_esc_presses: Option<u32>,
     break_extension_limit: Option<u32>,
     scope: (u64, i64),
+    block_system_shortcuts: bool,
 ) -> Result<(), String> {
     show_overlay(
         app,
@@ -1230,6 +1252,7 @@ pub(crate) fn show_break_overlay(
             extension_limit: normalize_break_extension_limit(break_extension_limit),
         },
         scope,
+        block_system_shortcuts,
     )
 }
 
@@ -1253,6 +1276,7 @@ pub(crate) fn show_idle_overlay(
     app: tauri::AppHandle,
     idle_seconds: u32,
     scope: (u64, i64),
+    block_system_shortcuts: bool,
 ) -> Result<bool, String> {
     show_overlay(
         app,
@@ -1260,6 +1284,7 @@ pub(crate) fn show_idle_overlay(
             seconds: idle_seconds,
         },
         scope,
+        block_system_shortcuts,
     )?;
     Ok(true)
 }
@@ -1277,6 +1302,7 @@ pub(crate) fn show_pomodoro_completion_overlay(
     app: tauri::AppHandle,
     kind: String,
     scope: (u64, i64),
+    block_system_shortcuts: bool,
 ) -> Result<bool, String> {
     show_overlay(
         app,
@@ -1284,6 +1310,7 @@ pub(crate) fn show_pomodoro_completion_overlay(
             visual_state: completion_visual_state_from_kind(&kind)?,
         },
         scope,
+        block_system_shortcuts,
     )?;
     Ok(true)
 }

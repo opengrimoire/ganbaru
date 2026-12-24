@@ -1,6 +1,7 @@
 //! Bounded JSONL transport for Claude Code's bidirectional SDK protocol.
 
 use crate::DriverOperationContext;
+use crate::jsonl::{read_bounded_line, write_messages};
 use crate::live_session::{ConnectionKill, ProcessSlot, WriterShutdown};
 use crate::models::{ChatError, ChatErrorCode, ChatResult};
 use crate::process::ProviderProcessHandle;
@@ -11,7 +12,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -33,27 +34,27 @@ impl ClaudeTransportFailure {
         let (code, message, recoverable) = match self {
             Self::Cancelled => (
                 ChatErrorCode::Cancelled,
-                format!("Claude {operation} was cancelled"),
+                format!("Anthropic {operation} was cancelled"),
                 true,
             ),
             Self::Timeout => (
                 ChatErrorCode::Timeout,
-                format!("Claude {operation} timed out"),
+                format!("Anthropic {operation} timed out"),
                 true,
             ),
             Self::Closed => (
                 ChatErrorCode::TransportUnavailable,
-                format!("Claude became unavailable during {operation}"),
+                format!("Anthropic became unavailable during {operation}"),
                 true,
             ),
             Self::Malformed(reason) => (
                 ChatErrorCode::Protocol,
-                format!("Claude returned an invalid {operation} response: {reason}"),
+                format!("Anthropic returned an invalid {operation} response: {reason}"),
                 false,
             ),
             Self::Remote(message) => (
                 ChatErrorCode::Protocol,
-                format!("Claude rejected {operation}: {message}"),
+                format!("Anthropic rejected {operation}: {message}"),
                 true,
             ),
         };
@@ -194,6 +195,7 @@ impl ClaudeJsonlConnection {
             outbound_receiver,
             shutdown_receiver,
             pending.clone(),
+            ClaudeTransportFailure::Closed,
         ));
         Self {
             client: ClaudeJsonlClient {
@@ -221,7 +223,7 @@ impl ClaudeJsonlConnection {
         self.inbound.take().ok_or_else(|| {
             ChatError::new(
                 ChatErrorCode::Conflict,
-                "Claude inbound stream was already claimed",
+                "Anthropic inbound stream was already claimed",
                 false,
             )
         })
@@ -349,52 +351,6 @@ async fn read_messages<R>(
     let _ = inbound.send(ClaudeInboundMessage::Closed).await;
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct BoundedLine {
-    pub byte_length: usize,
-    pub oversized: bool,
-}
-
-pub(super) async fn read_bounded_line<R>(
-    reader: &mut R,
-    output: &mut Vec<u8>,
-    max_payload_bytes: usize,
-) -> std::io::Result<Option<BoundedLine>>
-where
-    R: AsyncBufRead + Unpin,
-{
-    let mut byte_length = 0_usize;
-    loop {
-        let (consumed, found_newline) = {
-            let available = reader.fill_buf().await?;
-            if available.is_empty() {
-                if byte_length == 0 {
-                    return Ok(None);
-                }
-                return Ok(Some(BoundedLine {
-                    byte_length,
-                    oversized: byte_length > max_payload_bytes,
-                }));
-            }
-            let newline = available.iter().position(|byte| *byte == b'\n');
-            let consumed = newline.map_or(available.len(), |index| index + 1);
-            let remaining = max_payload_bytes
-                .saturating_add(1)
-                .saturating_sub(output.len());
-            output.extend_from_slice(&available[..consumed.min(remaining)]);
-            (consumed, newline.is_some())
-        };
-        byte_length = byte_length.saturating_add(consumed);
-        reader.consume(consumed);
-        if found_newline {
-            return Ok(Some(BoundedLine {
-                byte_length,
-                oversized: byte_length > max_payload_bytes.saturating_add(1),
-            }));
-        }
-    }
-}
-
 fn route_control_response(value: &Value, pending: &PendingResponses) -> bool {
     let Some(object) = value.as_object() else {
         return false;
@@ -419,7 +375,7 @@ fn route_control_response(value: &Value, pending: &PendingResponses) -> bool {
                 response
                     .get("error")
                     .and_then(Value::as_str)
-                    .unwrap_or("Claude rejected the request")
+                    .unwrap_or("Anthropic rejected the request")
                     .chars()
                     .take(2_048)
                     .collect(),
@@ -431,33 +387,4 @@ fn route_control_response(value: &Value, pending: &PendingResponses) -> bool {
         let _ = sender.send(result);
     }
     true
-}
-
-/// Writes queued frames until shutdown, a closed queue, or a write failure.
-///
-/// The task sleeps until a frame or the shutdown signal arrives. Shutdown wins over a
-/// queued frame, and a dropped shutdown sender counts as shutdown.
-pub(super) async fn write_messages<W>(
-    mut writer: W,
-    mut outbound: mpsc::Receiver<Vec<u8>>,
-    mut shutdown: oneshot::Receiver<()>,
-    pending: PendingResponses,
-) where
-    W: AsyncWrite + Send + Unpin + 'static,
-{
-    loop {
-        let message = tokio::select! {
-            biased;
-            _ = &mut shutdown => break,
-            message = outbound.recv() => match message {
-                Some(message) => message,
-                None => break,
-            },
-        };
-        if writer.write_all(&message).await.is_err() || writer.flush().await.is_err() {
-            break;
-        }
-    }
-    let _ = writer.shutdown().await;
-    pending.close(ClaudeTransportFailure::Closed);
 }

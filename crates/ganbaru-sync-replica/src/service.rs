@@ -79,8 +79,8 @@ use crate::writer::{
 use crate::writer::{RestorePhase, SequencedCheck, restore_phase};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::{
-    ChangeMark, ChangeNotice, ClockWarning, DomainChanges, Engine, SealReport, SpaceContext,
-    SyncStatus, compaction_limit, hold, local,
+    AuthorizationTotals, ChangeMark, ChangeNotice, ClockWarning, DomainChanges, Engine, SealReport,
+    SpaceContext, SyncStatus, compaction_limit, hold, local,
 };
 use ganbaru_sync_contracts::{
     DevicePublicKey, OlderSide, Seq, SpaceId, VersionVector, WriterId, hlc,
@@ -648,7 +648,7 @@ impl RuntimeState {
 
     /// Asks the pass of the shared space `space`, on the device that anchors it, to stop
     /// sharing it, see [`ganbaru_sync::Engine::stop_sharing`], and wakes the service. Each pass
-    /// takes one bounded step until the space closes; its status then reports it closed.
+    /// takes one bounded step until nobody the space admitted remains.
     #[cfg(desktop)]
     pub fn request_stop_sharing(&self, space: SpaceId) -> Result<(), String> {
         self.stopping
@@ -659,7 +659,7 @@ impl RuntimeState {
         Ok(())
     }
 
-    /// Whether this device was asked to stop sharing `space` and the space has not closed yet.
+    /// Whether this device was asked to stop sharing `space` and people may still remain.
     #[cfg(desktop)]
     fn stopping(&self, space: SpaceId) -> bool {
         self.stopping
@@ -667,7 +667,7 @@ impl RuntimeState {
             .is_ok_and(|stopping| stopping.contains(&space))
     }
 
-    /// Forgets the stop request of `space` once the space closed.
+    /// Forgets the stop request of `space` once nobody it admitted remains.
     #[cfg(desktop)]
     fn stopped(&self, space: SpaceId) {
         if let Ok(mut stopping) = self.stopping.lock() {
@@ -1694,6 +1694,12 @@ struct ServiceState {
     server_assets: AssetMemory,
     /// Whether the anchor server's protocol was checked since it last failed to answer.
     server_version_checked: bool,
+    /// How this device reaches the companion of the anchor server from inside its network.
+    companion_route: Option<Arc<crate::relay::InnerRoute>>,
+    /// The anchor server that delivers to other people, told when it leaves.
+    deliveries: server::Deliveries,
+    /// The authorization records the host last heard about.
+    announced_records: Option<AuthorizationTotals>,
     /// The head of the active writer the hub last confirmed holding with the same hash, which
     /// bounds compaction of this installation's own writers.
     confirmed: Option<(WriterId, Seq)>,
@@ -2211,10 +2217,16 @@ impl ServiceState {
             self.started = true;
         }
         let captures = session.pending_captures().await?;
-        session
+        let sealed = session
             .seal_pending(&mut self.writer, &mut self.stalled_captures)
             .await?;
-        self.spaces.seal(&session, &self.records, captures).await?;
+        let settled = self
+            .spaces
+            .seal(&session, &self.records, captures, sealed.left)
+            .await?;
+        if !settled {
+            self.stalled_captures = None;
+        }
         self.hold_expiry = session.next_hold_expiry().await?;
         view.set_phase(SyncPhase::Idle);
         if !session.ensure_writer(&mut self.writer).await? {
@@ -2955,21 +2967,26 @@ impl ServiceState {
     }
 
     async fn apply_if_due<H: SyncHost>(&mut self, session: &Session<'_, H>) -> Result<(), String> {
-        let (stored, records) = {
+        let (stored, totals) = {
             let mut conn = acquire(&session.pool).await?;
             let stored = session
                 .engine
                 .stored_vector(&mut conn, &session.ctx)
                 .await
                 .map_err(|error| format!("read sync log: {error}"))?;
-            let records = session
+            let totals = session
                 .engine
                 .authorization_totals(&mut conn, &session.ctx)
                 .await
-                .map_err(|error| format!("read authorization storage: {error}"))?
-                .envelopes;
-            (stored, records)
+                .map_err(|error| format!("read authorization storage: {error}"))?;
+            (stored, totals)
         };
+        // The log reads the records as soon as they are stored, whether or not an apply works.
+        if self.announced_records != Some(totals) {
+            session.host.authorization_moved();
+            self.announced_records = Some(totals);
+        }
+        let records = totals.envelopes;
         let pending = session.pending_captures().await?;
         if !self.applied.due(&stored, records, pending) {
             return Ok(());
@@ -3188,7 +3205,8 @@ async fn seal_quiesced_with<H: SyncHost>(
             .await
             .map_err(|error| format!("end sync delete holds: {error}"))?;
     }
-    session.seal_pending(&mut writer, &mut None).await
+    session.seal_pending(&mut writer, &mut None).await?;
+    Ok(())
 }
 
 /// Whether a missing person key may be requested from the coordinator.

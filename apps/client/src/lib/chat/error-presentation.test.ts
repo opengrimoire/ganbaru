@@ -12,6 +12,7 @@ import {
   chatErrorMessage,
   chatErrorReason,
   providerProbeMessage,
+  storedChatErrorMessage,
 } from "./error-presentation";
 
 function catalogText(catalog: unknown, key: string): unknown {
@@ -22,6 +23,15 @@ function catalogText(catalog: unknown, key: string): unknown {
   }
   return current;
 }
+
+describe("storedChatErrorMessage", () => {
+  it("translates a stored reason and leaves diagnostic text to the caller", () => {
+    expect(storedChatErrorMessage("channel_shared")).toBe(en.chatErrors.reasons.channelShared);
+    expect(storedChatErrorMessage("Restore the channel")).toBeNull();
+    expect(storedChatErrorMessage("toString")).toBeNull();
+    expect(storedChatErrorMessage(null)).toBeNull();
+  });
+});
 
 describe("chatErrorMessage", () => {
   it("has a message for every Chat error code in every catalog", () => {
@@ -61,12 +71,22 @@ describe("chatErrorMessage", () => {
       .toBe(en.chat.channels.nameTaken);
   });
 
+  it("says that only the owner can prompt an agent on a personal account", () => {
+    expect(chatErrorMessage({ code: "permission", details: { reason: "owner_only_agent" } }, "Fallback"))
+      .toBe(en.chatErrors.reasons.ownerOnlyAgent);
+  });
+
   it("asks the owner by name to allow an agent mentioned without a grant", () => {
     const refusal = { code: "permission", details: { reason: "agent_not_granted", ownerName: "Ana" } };
     expect(chatErrorMessage(refusal, "Fallback")).toBe("Ask Ana to allow their agent here.");
     expect(chatErrorMessage({ code: "permission", details: { reason: "agent_not_granted", ownerName: " " } }))
       .toBe(en.chatErrors.reasons.agentNotGrantedUnknownOwner);
     expect(es.chatErrors.reasons.agentNotGranted("Ana")).toContain("Ana");
+  });
+
+  it("says that the model is gone instead of the code's message", () => {
+    expect(chatErrorMessage({ code: "configuration_invalid", details: { reason: "model_not_offered" } }, "Fallback"))
+      .toBe(en.chatErrors.reasons.modelNotOffered);
   });
 
   it("ignores unknown reasons and falls through to the code", () => {

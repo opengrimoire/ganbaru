@@ -319,10 +319,13 @@ impl MacPresentationLeaseState {
     }
 }
 
+/// Starts the platform guards. The guards that keep system shortcuts from leaving the overlay start
+/// only with `block_system_shortcuts`.
 pub(crate) fn start_overlay_enforcement(
     app: &tauri::AppHandle,
     labels: &[String],
     primary_label: &str,
+    block_system_shortcuts: bool,
 ) -> OverlayEnforcementGuard {
     let guard = OverlayEnforcementGuard::new(labels, primary_label);
 
@@ -334,9 +337,11 @@ pub(crate) fn start_overlay_enforcement(
             Ok(power_guard) => guard.push_guard(power_guard),
             Err(err) => eprintln!("failed to start Windows overlay power guard: {err}"),
         }
-        match windows::WindowsShortcutHookGuard::start() {
-            Ok(shortcut_guard) => guard.push_guard(shortcut_guard),
-            Err(err) => eprintln!("failed to start Windows overlay shortcut guard: {err}"),
+        if block_system_shortcuts {
+            match windows::WindowsShortcutHookGuard::start() {
+                Ok(shortcut_guard) => guard.push_guard(shortcut_guard),
+                Err(err) => eprintln!("failed to start Windows overlay shortcut guard: {err}"),
+            }
         }
         guard
     }
@@ -344,9 +349,11 @@ pub(crate) fn start_overlay_enforcement(
     #[cfg(target_os = "macos")]
     {
         let mut guard = guard;
-        match macos::MacPresentationGuard::start(app) {
-            Ok(presentation_guard) => guard.push_guard(presentation_guard),
-            Err(err) => eprintln!("failed to start macOS overlay presentation guard: {err}"),
+        if block_system_shortcuts {
+            match macos::MacPresentationGuard::start(app) {
+                Ok(presentation_guard) => guard.push_guard(presentation_guard),
+                Err(err) => eprintln!("failed to start macOS overlay presentation guard: {err}"),
+            }
         }
         match macos::MacPowerAssertionGuard::start() {
             Ok(power_guard) => guard.push_guard(power_guard),
@@ -357,7 +364,7 @@ pub(crate) fn start_overlay_enforcement(
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        let _ = app;
+        let _ = (app, block_system_shortcuts);
         guard
     }
 }

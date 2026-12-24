@@ -42,24 +42,69 @@ export interface ServerUpdateStep {
 }
 
 /** What the commands need to know about the server and the release it should run. */
-export interface ServerUpdateTarget {
+export interface ServerInstallTarget {
   role: ServerRole;
   /** The release to install, or null when no version is known, which leaves the guide's placeholder. */
   version: string | null;
   architecture: ServerArchitecture;
 }
 
+/** What the update commands need to know about a server that runs already. */
+export interface ServerUpdateTarget extends ServerInstallTarget {
+  /** Whether a server with a full copy also delivers to other people, whose port its container must publish. */
+  delivers: boolean;
+}
+
 /** The placeholder the server guide writes in place of a release version. */
 export const SERVER_VERSION_PLACEHOLDER = "<version>";
 
-const IMAGE = "ghcr.io/opengrimoire/ganbaru-server:latest";
+/** The published container image, on its newest release. */
+export const SERVER_IMAGE = "ghcr.io/opengrimoire/ganbaru-server:latest";
+/** The port a server listens on unless it is configured otherwise. */
+export const SERVER_PORT = 43823;
+/** The port a server with a full copy delivers to other people on. */
+export const SERVER_DELIVERY_PORT = 43824;
 const RELEASE_DOWNLOADS = "https://github.com/opengrimoire/ganbaru/releases/download/app-v";
-const SERVICE = "ganbaru-server";
+/** The name of the server's container, service, and system user. */
+export const SERVER_SERVICE = "ganbaru-server";
 
 /** Whether `version` is safe to place in a shell command and a download address. */
 function plainVersion(version: string | null): string {
   const trimmed = version?.trim() ?? "";
   return /^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(trimmed) ? trimmed : SERVER_VERSION_PLACEHOLDER;
+}
+
+/** The commands that download and check a release binary and put it in place. */
+export function serverBinaryCommands(
+  target: Pick<ServerInstallTarget, "version" | "architecture">,
+): { download: string; install: string } {
+  const version = plainVersion(target.version);
+  const file = `ganbaru-server_${version}_linux_${target.architecture}`;
+  return {
+    download: `base=${RELEASE_DOWNLOADS}${version} && curl -LO "$base/${file}" -LO "$base/SHA256SUMS" && sha256sum --check --ignore-missing SHA256SUMS`,
+    install: `sudo install -m 755 ${file} /usr/local/bin/ganbaru-server`,
+  };
+}
+
+/**
+ * The command that lets devices reach `port` through whichever firewall tool the server has, and does nothing without
+ * one, so nobody has to know whether there is a firewall. It looks for the tools as root, because some systems hide
+ * them from other users.
+ */
+export function serverOpenPortCommand(port: number): string {
+  const ufw = `if command -v ufw >/dev/null; then ufw allow ${port}/tcp; fi`;
+  const firewalld = `if command -v firewall-cmd >/dev/null; then firewall-cmd --permanent --add-port=${port}/tcp && firewall-cmd --reload; fi`;
+  return `sudo sh -c '${ufw}; ${firewalld}'`;
+}
+
+/** The command that stops and removes the server's Docker container, which keeps its data folder. */
+export const SERVER_DOCKER_REMOVE_COMMAND = `sudo docker stop ${SERVER_SERVICE} && sudo docker rm ${SERVER_SERVICE}`;
+
+/** The command that starts the server as a Docker container with its data folder, and with the delivery port if it `delivers`. */
+export function serverDockerRunCommand(role: ServerRole, delivers: boolean): string {
+  const ports = delivers ? [SERVER_PORT, SERVER_DELIVERY_PORT] : [SERVER_PORT];
+  const published = ports.map((port) => `-p ${port}:${port}`).join(" ");
+  return `sudo docker run -d --name ${SERVER_SERVICE} --restart unless-stopped ${published} -v /srv/ganbaru-server:/data ${SERVER_IMAGE} ${role}`;
 }
 
 /**
@@ -77,24 +122,17 @@ export function serverUpdateSteps(kind: ServerInstallKind, target: ServerUpdateT
       ];
     case "docker":
       return [
-        { id: "dockerPull", command: `sudo docker pull ${IMAGE}` },
-        { id: "dockerRemove", command: `sudo docker stop ${SERVICE} && sudo docker rm ${SERVICE}` },
-        {
-          id: "dockerRun",
-          command: `sudo docker run -d --name ${SERVICE} --restart unless-stopped -p 43823:43823 -v /srv/ganbaru-server:/data ${IMAGE} ${target.role}`,
-        },
+        { id: "dockerPull", command: `sudo docker pull ${SERVER_IMAGE}` },
+        { id: "dockerRemove", command: SERVER_DOCKER_REMOVE_COMMAND },
+        { id: "dockerRun", command: serverDockerRunCommand(target.role, target.delivers) },
         { id: "checkVersion", command: null },
       ];
     case "binary": {
-      const version = plainVersion(target.version);
-      const file = `ganbaru-server_${version}_linux_${target.architecture}`;
+      const binary = serverBinaryCommands(target);
       return [
-        {
-          id: "binaryDownload",
-          command: `base=${RELEASE_DOWNLOADS}${version} && curl -LO "$base/${file}" -LO "$base/SHA256SUMS" && sha256sum --check --ignore-missing SHA256SUMS`,
-        },
-        { id: "binaryInstall", command: `sudo install -m 755 ${file} /usr/local/bin/ganbaru-server` },
-        { id: "binaryRestart", command: `sudo systemctl restart ${SERVICE}` },
+        { id: "binaryDownload", command: binary.download },
+        { id: "binaryInstall", command: binary.install },
+        { id: "binaryRestart", command: `sudo systemctl restart ${SERVER_SERVICE}` },
         { id: "checkVersion", command: null },
       ];
     }

@@ -6,6 +6,7 @@
   import Layers from "@lucide/svelte/icons/layers";
   import ListFilter from "@lucide/svelte/icons/list-filter";
   import MessageSquare from "@lucide/svelte/icons/message-square";
+  import PanelLeft from "@lucide/svelte/icons/panel-left";
   import Settings from "@lucide/svelte/icons/settings";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
@@ -31,7 +32,7 @@
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ProjectNavigator from "./ProjectNavigator.svelte";
-  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import ProjectSidebarPanel from "./ProjectSidebarPanel.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
   import ProjectMobileViewSwitcher from "./ProjectMobileViewSwitcher.svelte";
@@ -85,6 +86,10 @@
   const { t } = getLocalization();
 
   let projectNavigatorOpen = $state(false);
+  /** Whether the phone shows its project sidebar, which stands in for the navigator there. */
+  let projectSidebarOpen = $state(false);
+  /** Calendar pages its days with the same swipe, and a Notes or Chat view swipes open its own sidebar. */
+  const swipeOpens = $derived(projects.activeTaskView !== null && projects.activeTaskView !== "calendar");
   let mobileCustomizationMenuOpen = $state(false);
   let projectNavigatorMode = $state<ProjectNavigatorPanelMode>("groups");
   /**
@@ -200,13 +205,7 @@
   }
 
   function refreshProjectNavigatorPanelGeometry(): void {
-    if (!projectNavigatorOpen) return;
-    if (mobileLayout) {
-      projectNavigatorPanelStyle = "";
-      projectNavigatorPanelMaxHeight = 0;
-      return;
-    }
-    if (!projectNavigatorAnchorElement) return;
+    if (!projectNavigatorOpen || !projectNavigatorAnchorElement) return;
     const rect = projectNavigatorAnchorElement.getBoundingClientRect();
     const bounds = projectNavigatorBounds();
     const geometry = projectNavigatorPanelGeometry({
@@ -228,7 +227,6 @@
   }
 
   function openProjectNavigator(mode: ProjectNavigatorPanelMode, anchor: HTMLElement | null): void {
-    closeMobileMenus();
     projectNavigatorMode = mode;
     projectNavigatorAnchorElement = anchor;
     projectNavigatorOpen = true;
@@ -326,6 +324,15 @@
       || headerSpacerElement.getBoundingClientRect().width >= requiredWidth;
   }
 
+  function openProjectSidebar(): void {
+    projectSidebarOpen = true;
+  }
+
+  // A swipe opens the sidebar too, over a menu that may still be open.
+  $effect(() => {
+    if (projectSidebarOpen) closeMobileMenus();
+  });
+
   const mobileTopBarLeading = getMobileTopBarLeading();
   $effect(() => {
     if (!mobileLayout) return;
@@ -336,10 +343,9 @@
 <!-- The phone draws the project switcher at the start of its top bar. -->
 {#snippet topBarSwitcher()}
   <MobileContextSwitcher
-    bind:triggerElement={projectTriggerElement}
     title={selectedProject.name}
-    expanded={projectNavigatorOpen}
-    onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
+    expanded={projectSidebarOpen}
+    onclick={openProjectSidebar}
   >
     {#snippet icon()}
       <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
@@ -348,6 +354,14 @@
 {/snippet}
 
 <svelte:window onpointerdown={handleProjectWindowPointerDown} />
+
+{#if mobileLayout}
+  <ProjectSidebarPanel
+    bind:open={projectSidebarOpen}
+    {swipeOpens}
+    {onProjectSelected}
+  />
+{/if}
 
 <div
   bind:this={projectHeaderElement}
@@ -370,6 +384,16 @@
   >
     {#if mobileLayout}
       <div class="flex h-12 min-w-0 flex-1 items-center">
+        <button
+          type="button"
+          class={toolbarIconButtonClass(false)}
+          aria-label={t("notes.expandExplorerSidebar")}
+          title={t("notes.expandExplorerSidebar")}
+          data-project-sidebar-button
+          onclick={openProjectSidebar}
+        >
+          <PanelLeft size={16} strokeWidth={1.75} />
+        </button>
         <ProjectMobileViewSwitcher projectId={selectedProject.id} {onSelectView} />
       </div>
     {:else}
@@ -431,53 +455,31 @@
     </div>
     {/if}
     {#if projectNavigatorOpen}
-      {#if mobileLayout}
-        <ProjectPickerMobileDialog
-          label={t("projects.navigator.pickerLabel")}
-          closeLabel={t("projects.navigator.closePicker")}
+      <div
+        bind:this={projectNavigatorPanelElement}
+        class="fixed z-80"
+        style={projectNavigatorPanelStyle}
+        role="dialog"
+        tabindex="-1"
+        aria-label={t("projects.navigator.pickerLabel")}
+        onpointerenter={projectNavigatorHover.enterPanel}
+        onpointerleave={projectNavigatorHover.leave}
+        onpointerdown={projectNavigatorHover.pin}
+        onkeydown={projectNavigatorHover.pin}
+      >
+        <ProjectNavigator
+          {selectedProjectId}
+          {showInactiveProjects}
+          panelMode={projectNavigatorMode}
+          panelMaxHeight={projectNavigatorPanelMaxHeight}
+          onShowInactiveProjectsChange={onShowInactiveProjectsChange}
+          onProjectSelected={() => {
+            closeProjectNavigator();
+            onProjectSelected();
+          }}
           onClose={closeProjectNavigator}
-        >
-          <ProjectNavigator
-            {selectedProjectId}
-            {showInactiveProjects}
-            panelMode="groups"
-            initialMobileGroupId={projectNavigatorMode === "projects" ? selectedGroup?.id ?? null : null}
-            onShowInactiveProjectsChange={onShowInactiveProjectsChange}
-            onProjectSelected={() => {
-              closeProjectNavigator();
-              onProjectSelected();
-            }}
-            mobileLayout
-            onClose={closeProjectNavigator}
-          />
-        </ProjectPickerMobileDialog>
-      {:else}
-        <div
-          bind:this={projectNavigatorPanelElement}
-          class="fixed z-80"
-          style={projectNavigatorPanelStyle}
-          role="dialog"
-          tabindex="-1"
-          aria-label={t("projects.navigator.pickerLabel")}
-          onpointerenter={projectNavigatorHover.enterPanel}
-          onpointerleave={projectNavigatorHover.leave}
-          onpointerdown={projectNavigatorHover.pin}
-          onkeydown={projectNavigatorHover.pin}
-        >
-          <ProjectNavigator
-            {selectedProjectId}
-            {showInactiveProjects}
-            panelMode={projectNavigatorMode}
-            panelMaxHeight={projectNavigatorPanelMaxHeight}
-            onShowInactiveProjectsChange={onShowInactiveProjectsChange}
-            onProjectSelected={() => {
-              closeProjectNavigator();
-              onProjectSelected();
-            }}
-            onClose={closeProjectNavigator}
-          />
-        </div>
-      {/if}
+        />
+      </div>
     {/if}
   </div>
   {#if mobileLayout}
@@ -495,7 +497,6 @@
           aria-haspopup="menu"
           aria-expanded={mobileCustomizationMenuOpen}
           onclick={() => {
-            projectNavigatorOpen = false;
             mobileCustomizationMenuOpen = !mobileCustomizationMenuOpen;
           }}
         >
@@ -538,7 +539,6 @@
         iconSize={16}
         onOpen={() => {
           closeMobileMenus();
-          projectNavigatorOpen = false;
           onToggleToolbarPanel("members");
         }}
       />
@@ -551,7 +551,6 @@
         aria-expanded={projectToolbarPanel === "settings"}
         onclick={() => {
           closeMobileMenus();
-          projectNavigatorOpen = false;
           onToggleToolbarPanel("settings");
         }}
       >

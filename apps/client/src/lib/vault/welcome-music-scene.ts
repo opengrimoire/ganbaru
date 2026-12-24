@@ -646,8 +646,8 @@ export const MUSIC_SAVE_TARGET = "music-save";
 /** The target on the builder's way back to the player: the window's close button, or a phone page's back button. */
 export const MUSIC_BACK_TARGET = "music-back";
 
-/** The desktop pointer's target on the title bar's Music button. */
-export const MUSIC_TITLE_BUTTON_TARGET = "music-title-button";
+/** The desktop pointer's target on the dimmed app above the Music modal, where a click closes it. */
+export const MUSIC_BACKDROP_TARGET = "music-backdrop";
 
 /** The touch's targets on a phone review's Add to playlist and on the close button of the sheet it opens. */
 export const MUSIC_ADD_TARGET = "music-add-to-playlist";
@@ -711,14 +711,14 @@ function pickerStops(beats: MusicSceneBeats): WelcomeCursorScript {
 
 /**
  * The desktop pointer's path through the scene. It checks each track's playlist card and clicks Save and continue,
- * closes the builder onto the player and the Music panel from the title bar, drags the event out by its growing bottom
+ * closes the builder onto the player and the Music modal from the dimmed app around it, drags the event out by its growing bottom
  * edge, then in the event panel picks the project, opens Music and each picker after the panel scrolls it into view,
  * and clicks Save. The panel focuses its title on its own, so the title is typed without a click, where a phone taps
  * it. Playlist cards are labels, so the pointer shows its hand over them; every other control keeps the arrow.
  */
 export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
   ...builderStops(false),
-  cursorClick(MUSIC_TITLE_BUTTON_TARGET, D.closeTap, { after: D.backTap }),
+  cursorClick(MUSIC_BACKDROP_TARGET, D.closeTap, { after: D.backTap }),
   ...createStops(D),
   cursorClick("panel-project", D.projectTap, { after: D.createEnd }),
   cursorRest("panel-group", D.groupTap),

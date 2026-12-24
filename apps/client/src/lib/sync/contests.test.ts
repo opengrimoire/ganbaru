@@ -142,7 +142,7 @@ describe("sync kit points", () => {
     expect(syncKitPointLabel(t, point({ kind: "head" }))).toBe("The current device list");
     expect(syncKitPointLabel(t, point({ kind: "candidate", target: intruder }))).toBe("The takeover by Intruder");
     expect(syncKitPointLabel(t, point({ kind: "continuation", anchor: laptop }))).toBe(
-      "Changes Laptop made during the contest",
+      "Changes Laptop made during the conflict",
     );
   });
 });
@@ -172,7 +172,7 @@ describe("sync contest presentation", () => {
     expect(syncContestCauseLine(t, contest())).toContain("More than one device");
     expect(syncContestCauseLine(t, contest({ cause: "writerFork" }))).toContain("used in two places");
     const taken = contest({ cause: "taken", frozenAt: null, candidates: [theirs] });
-    expect(syncContestCauseLine(t, taken)).toBe("Intruder took over the anchor from this computer. If it is not yours, block it.");
+    expect(syncContestCauseLine(t, taken)).toBe("Intruder took over from this computer as the main device. If it is not yours, block it.");
   });
 
   it("details how a candidate was signed, enrolled, withdrawn, and blocked", () => {
@@ -184,7 +184,7 @@ describe("sync contest presentation", () => {
       "Signed with the recovery kit",
       "Enrolled at revision 2 with a recovery key",
       "Withdrawn in favor of This device",
-      "Blocked by the anchor",
+      "Blocked by the main device",
     ]);
     expect(syncCandidateDetails(t, contest(), candidate(HASH_B, laptop, { targetEnrolledRevision: null }))).toEqual([
       "Forced takeover with an admin key",

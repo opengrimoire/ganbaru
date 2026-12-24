@@ -4,17 +4,17 @@
     {
       "name": "Projects",
       "module": "src/lib/components/projects/ProjectsView.svelte",
-      "maxSourceModules": 459
+      "maxSourceModules": 466
     },
     {
       "name": "Notes",
       "module": "src/lib/components/notes/NotesView.svelte",
-      "maxSourceModules": 459
+      "maxSourceModules": 466
     },
     {
       "name": "Chat",
       "module": "src/lib/components/chat/ChatWorkspace.svelte",
-      "maxSourceModules": 459
+      "maxSourceModules": 466
     }
   ],
   "noVaultStartup": {
@@ -326,6 +326,7 @@
     ],
     "forbiddenModules": [
       "src/lib/components/settings/sections/DataSection.svelte",
+      "src/lib/components/vault/AboutInformationDialog.svelte",
       "src/lib/components/settings/distractions/DistractionsLimitEditor.svelte",
       "src/lib/components/settings/sections/NotesTransferSettingsPanel.svelte",
       "src/lib/components/notes/transfer/NotesHtmlImportDialog.svelte",
@@ -367,14 +368,14 @@
     {
       "name": "entry",
       "roots": ["src/main.ts"],
-      "maxRawBytes": 792484,
+      "maxRawBytes": 798851,
       "maxGzipBytes": 245381
     },
     {
       "name": "app",
       "roots": ["src/App.svelte"],
-      "maxRawBytes": 5711149,
-      "maxGzipBytes": 1704608
+      "maxRawBytes": 5756834,
+      "maxGzipBytes": 1720384
     }
   ]
 }

@@ -554,6 +554,7 @@ fn declared_capabilities_include_native_plan_and_plan_selects_the_native_agent()
             interaction_mode: InteractionMode::Plan,
         },
         developer_instructions: None,
+        for_another_person: false,
     })
     .unwrap();
     assert_eq!(plan_prompt.agent.as_deref(), Some("plan"));
@@ -584,7 +585,8 @@ fn server_commands_are_bounded_and_dispatched_only_as_plain_slash_requests() {
         "modelId": null,
         "modelOptions": [],
         "modes": { "safetyMode": "ask_for_approval", "interactionMode": "build" },
-        "developerInstructions": null
+        "developerInstructions": null,
+        "forAnotherPerson": false
     }))
     .unwrap();
     assert_eq!(

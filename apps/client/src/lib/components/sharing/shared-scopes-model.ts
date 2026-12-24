@@ -85,10 +85,14 @@ export interface SharedBadge {
   pending: boolean;
 }
 
-/** The badge of a row, or null for a private root and for a root the person no longer holds access to. */
+/**
+ * The badge of a row, or null for a private root, a root the person no longer holds access to, and an own root nobody
+ * else has access to, such as one whose sharing stopped.
+ */
 export function sharedBadge(index: SharedScopeIndex, scope: ScopeRef): SharedBadge | null {
   const root = sharedScopeOf(index, scope);
   if (root === null || root.ownStatus === "removed") return null;
+  if (root.isOwner && root.otherPeople === 0 && root.sharing !== "pending") return null;
   return { owned: root.isOwner, otherPeople: root.otherPeople, pending: root.sharing === "pending" };
 }
 

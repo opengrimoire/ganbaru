@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { JOIN_ENDS, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
+import { SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
 
@@ -21,23 +21,15 @@ function texts(section: unknown): string[] {
 }
 
 describe("invitations inbox text", () => {
-  it.each(catalogs)("names every shared scope kind and join end in %s", (_language, collaboration) => {
+  it.each(catalogs)("names every shared scope kind in %s", (_language, collaboration) => {
     for (const kind of SHARED_SCOPE_KINDS) expect(collaboration.inbox.scopeKind[kind].length).toBeGreaterThan(0);
-    for (const end of JOIN_ENDS) {
-      const text = end === "refused" ? collaboration.inbox.progress.refused("Ana") : collaboration.inbox.progress[end];
-      expect(text.length).toBeGreaterThan(0);
-    }
   });
 
   it.each(catalogs)("keeps descriptions to one sentence in %s", (_language, collaboration) => {
     const { inbox } = collaboration;
     const descriptions = [
-      inbox.redeem.description,
       inbox.redeem.verificationHint,
       inbox.redeem.redeemedDescription("Ana"),
-      inbox.approvals.description,
-      inbox.empty.receivedDescription,
-      inbox.empty.sentDescription,
       inbox.row.confirmLeaveMessage,
       inbox.transfers.confirmMessage("Plan"),
     ];
@@ -46,12 +38,11 @@ describe("invitations inbox text", () => {
 
   it.each(catalogs)("puts names, items, and counts into the wording in %s", (_language, collaboration) => {
     const { inbox, notify } = collaboration;
-    expect(inbox.row.from("Ana")).toContain("Ana");
+    expect(inbox.row.sharedBy("Plan", "Ana")).toMatch(/Plan.*Ana/);
     expect(inbox.row.confirmLeave("Plan")).toContain("Plan");
     expect(inbox.progress.refused("Ana")).toContain("Ana");
     expect(inbox.approvals.redeemedBy("Ana", "Plan")).toMatch(/Ana.*Plan/);
     expect(inbox.approvals.undelivered("Ana")).toContain("Ana");
-    expect(inbox.approvals.verification("123")).toContain("123");
     expect(inbox.transfers.received("Ana", "Plan")).toMatch(/Ana.*Plan/);
     expect(inbox.redeem.waiting("Ana")).toContain("Ana");
     expect(inbox.badge(3)).toContain("3");

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 /// Warning code of a Claude API request the CLI is retrying.
 const API_RETRY_WARNING_CODE: &str = "claude_api_retry";
-const API_RETRY_TITLE: &str = "Claude is retrying the API request";
+const API_RETRY_TITLE: &str = "Anthropic is retrying the API request";
 /// Latest reset instant accepted, 9999-12-31T23:59:59Z, the last one RFC 3339 can write.
 const MAX_RESET_EPOCH_SECONDS: i64 = 253_402_300_799;
 /// Byte limit of each string Claude reports about a rate limit.

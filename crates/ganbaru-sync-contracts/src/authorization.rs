@@ -159,6 +159,8 @@ const PERSON_REMOVAL: u8 = 1 << 1;
 const PERSON_NARROWING: u8 = 1 << 2;
 const SERVER_RELAY: u8 = 0;
 const SERVER_ANCHOR: u8 = 1;
+const COMPANION_ABSENT: u8 = 0;
+const COMPANION_PRESENT: u8 = 1;
 
 /// An authorization record or proposal that cannot be signed, decoded, or validated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -490,6 +492,31 @@ pub struct Server {
     pub endpoints: Vec<String>,
     /// SHA-256 of the server's DER certificate.
     pub certificate_fingerprint: [u8; TLS_FINGERPRINT_BYTES],
+    /// The relay an anchor runs beside itself for spaces shared with other people. A relay has
+    /// none.
+    pub companion: Option<Companion>,
+}
+
+impl Server {
+    /// Whether `other` is the same server at the same addresses, whichever companion each names.
+    pub fn same_server(&self, other: &Self) -> bool {
+        self.mode == other.mode
+            && self.endpoints == other.endpoints
+            && self.certificate_fingerprint == other.certificate_fingerprint
+    }
+}
+
+/// The relay that an anchor runs beside itself, with its own addresses and certificate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Companion {
+    /// Addresses as `host:port` where other people reach it, from 1 to
+    /// [`MAX_SERVER_ENDPOINTS`].
+    pub endpoints: Vec<String>,
+    /// SHA-256 of the companion's DER certificate.
+    pub certificate_fingerprint: [u8; TLS_FINGERPRINT_BYTES],
+    /// The port it listens on, never 0. The vault's own devices also reach it at the hosts of
+    /// the anchor on this port.
+    pub port: u16,
 }
 
 /// Sets or removes the space's server configuration.
@@ -680,6 +707,43 @@ pub struct SpaceParent {
     pub parent: SpaceId,
     /// Whether the space's people follow the parent's.
     pub membership: SpaceMembership,
+}
+
+fn validate_server_endpoints(endpoints: &[String]) -> Result<(), CodecError> {
+    if endpoints.is_empty() || endpoints.len() > MAX_SERVER_ENDPOINTS {
+        return Err(CodecError::Bounds("server endpoints"));
+    }
+    if !endpoints
+        .iter()
+        .all(|endpoint| validate_server_endpoint(endpoint))
+    {
+        return Err(CodecError::Malformed("server endpoint"));
+    }
+    Ok(())
+}
+
+fn write_server_endpoints(writer: &mut Writer, endpoints: &[String]) {
+    writer.u8(endpoints.len() as u8);
+    for endpoint in endpoints {
+        writer.bytes_u8(endpoint.as_bytes());
+    }
+}
+
+fn read_server_endpoints(reader: &mut Reader<'_>) -> Result<Vec<String>, CodecError> {
+    let count = usize::from(reader.u8()?);
+    if count > MAX_SERVER_ENDPOINTS {
+        return Err(CodecError::Bounds("server endpoints"));
+    }
+    let mut endpoints = Vec::with_capacity(count);
+    for _ in 0..count {
+        let endpoint = reader.bytes_u8(MAX_SERVER_ENDPOINT_BYTES, "server endpoint")?;
+        endpoints.push(
+            std::str::from_utf8(endpoint)
+                .map_err(|_| CodecError::Malformed("server endpoint"))?
+                .to_string(),
+        );
+    }
+    Ok(endpoints)
 }
 
 fn write_end(writer: &mut Writer, expires_at_ms: Option<i64>) {
@@ -923,16 +987,15 @@ impl Entry {
             }
             Self::ServerConfig(config) => {
                 if let Some(server) = &config.server {
-                    if server.endpoints.is_empty() || server.endpoints.len() > MAX_SERVER_ENDPOINTS
-                    {
-                        return Err(CodecError::Bounds("server endpoints").into());
-                    }
-                    if !server
-                        .endpoints
-                        .iter()
-                        .all(|endpoint| validate_server_endpoint(endpoint))
-                    {
-                        return Err(CodecError::Malformed("server endpoint").into());
+                    validate_server_endpoints(&server.endpoints)?;
+                    if let Some(companion) = &server.companion {
+                        if server.mode != ServerMode::Anchor {
+                            return Err(CodecError::Malformed("server companion").into());
+                        }
+                        validate_server_endpoints(&companion.endpoints)?;
+                        if companion.port == 0 {
+                            return Err(CodecError::Malformed("server companion").into());
+                        }
                     }
                 }
             }
@@ -1049,11 +1112,17 @@ impl Entry {
             Self::ServerConfig(config) => {
                 if let Some(server) = &config.server {
                     writer.u8(server.mode.as_u8());
-                    writer.u8(server.endpoints.len() as u8);
-                    for endpoint in &server.endpoints {
-                        writer.bytes_u8(endpoint.as_bytes());
-                    }
+                    write_server_endpoints(&mut writer, &server.endpoints);
                     writer.raw(&server.certificate_fingerprint);
+                    match &server.companion {
+                        Some(companion) => {
+                            writer.u8(COMPANION_PRESENT);
+                            write_server_endpoints(&mut writer, &companion.endpoints);
+                            writer.raw(&companion.certificate_fingerprint);
+                            writer.u16(companion.port);
+                        }
+                        None => writer.u8(COMPANION_ABSENT),
+                    }
                 }
             }
             Self::ChildSpace(child) | Self::MemberChild(child) => {
@@ -1241,24 +1310,19 @@ impl Entry {
                 } else {
                     let mode = ServerMode::from_u8(reader.u8()?)
                         .ok_or(CodecError::Malformed("server mode"))?;
-                    let count = usize::from(reader.u8()?);
-                    if count > MAX_SERVER_ENDPOINTS {
-                        return Err(CodecError::Bounds("server endpoints").into());
-                    }
-                    let mut endpoints = Vec::with_capacity(count);
-                    for _ in 0..count {
-                        let endpoint =
-                            reader.bytes_u8(MAX_SERVER_ENDPOINT_BYTES, "server endpoint")?;
-                        endpoints.push(
-                            std::str::from_utf8(endpoint)
-                                .map_err(|_| CodecError::Malformed("server endpoint"))?
-                                .to_string(),
-                        );
-                    }
                     Some(Server {
                         mode,
-                        endpoints,
+                        endpoints: read_server_endpoints(&mut reader)?,
                         certificate_fingerprint: reader.array()?,
+                        companion: match reader.u8()? {
+                            COMPANION_ABSENT => None,
+                            COMPANION_PRESENT => Some(Companion {
+                                endpoints: read_server_endpoints(&mut reader)?,
+                                certificate_fingerprint: reader.array()?,
+                                port: reader.u16()?,
+                            }),
+                            _ => return Err(CodecError::Malformed("server companion").into()),
+                        },
                     })
                 };
                 Self::ServerConfig(ServerConfig { server })

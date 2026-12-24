@@ -1,12 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
-  import { getMusicContextAssignments, getMusicPlaylistSummaries } from "$lib/music/platform-library";
   import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
-  import { pomodoroPresetChoices, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
-  import { getPreferences } from "$lib/stores/preferences.svelte";
   import {
     projectLifecycleLabel,
   } from "$lib/projects/display";
@@ -46,17 +43,9 @@
     ProjectStatus,
     ProjectStatusCategory,
   } from "$lib/projects/types";
-  import {
-    completeMusicAssignmentDrafts,
-    musicAssignmentDraftsEqual,
-    persistedMusicAssignmentDrafts,
-  } from "$lib/music/assignment-draft";
-  import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
-  import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import ProjectSettingsCustomFieldsSection from "./ProjectSettingsCustomFieldsSection.svelte";
-  import ProjectSettingsDefaultsSection from "./ProjectSettingsDefaultsSection.svelte";
   import ProjectSettingsDeleteDialogs from "./ProjectSettingsDeleteDialogs.svelte";
   import ProjectSettingsIdentitySection from "./ProjectSettingsIdentitySection.svelte";
   import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
@@ -84,6 +73,7 @@
     onClose,
     onRevealInactive,
     onDirtyChange,
+    onMembersSettled,
   }: {
     projectId: string;
     presentation?: "side" | "popover";
@@ -94,22 +84,16 @@
     onClose: () => void;
     onRevealInactive: () => void;
     onDirtyChange: (dirty: boolean) => void;
+    /** Called once the members section can show everything it reads, so a dialog can reveal the panel in one piece. */
+    onMembersSettled?: () => void;
   } = $props();
 
   const projects = useProjects();
   const theme = getTheme();
   const { t } = getLocalization();
-  const musicAssignmentsAvailable = platformHasCapability(
-    BUILD_PLATFORM_PROFILE,
-    "music.context-assignments",
-  );
   const workingFoldersAvailable = platformHasCapability(
     BUILD_PLATFORM_PROFILE,
     "projects.working-folders",
-  );
-  const idleDetectionAvailable = platformHasCapability(
-    BUILD_PLATFORM_PROFILE,
-    "pomodoro.native-idle-detection",
   );
 
   const PROJECT_STATUS_CATEGORIES: ProjectStatusCategory[] = ["not_started", "active", "blocked", "done"];
@@ -118,7 +102,6 @@
   const NEW_TAG_FIRST_COLOR = PROJECT_TAG_DEFAULT_COLOR;
   type SelectOption = { value: string; label: string };
 
-  const preferences = getPreferences();
   const session = createProjectSettingsSession({
     projects,
     onRevealInactive: () => onRevealInactive(),
@@ -143,22 +126,11 @@
   let newPriorityRowElement = $state<HTMLDivElement | undefined>();
   let newTagRowElement = $state<HTMLDivElement | undefined>();
   let newCustomFieldRowElement = $state<HTMLDivElement | undefined>();
-  let musicAssignments = $state<MusicContextAssignmentDraft[]>(completeMusicAssignmentDrafts([]));
-  let savedMusicAssignments = $state<MusicContextAssignmentDraft[]>(completeMusicAssignmentDrafts([]));
-  let musicPlaylists = $state<MusicPlaylistSummary[]>([]);
-  let musicAssignmentsProjectId = $state<string | null>(null);
-  let musicAssignmentsLoading = $state(false);
-  let musicAssignmentsError = $state<string | null>(null);
-  let musicLoadGeneration = 0;
 
   const selectedProject = $derived(projects.projectById(projectId));
   const selectedProjectId = $derived(selectedProject?.id ?? null);
   const editAccessContext = getProjectEditAccessContext();
   const settingsAccess = $derived(editAccessContext.of(selectedProjectId));
-  /** Experimental presets stay listed while the saved project uses one, so its choice remains selectable. */
-  const pomodoroOptions = $derived(
-    pomodoroPresetChoices(preferences.focusAdaptivePresetEnabled, selectedProject?.defaultPomodoroPresetKey),
-  );
   const visibleProjectGroups = $derived.by(() => projects.visibleGroups());
   const statuses = $derived(structure.statuses);
   const priorities = $derived(structure.priorities);
@@ -193,12 +165,8 @@
   const draftReady = $derived(
     Boolean(selectedProject && sessionState.projectDraftId === selectedProject.id),
   );
-  const musicAssignmentsDirty = $derived(
-    Boolean(selectedProject && musicAssignmentsProjectId === selectedProject.id)
-      && !musicAssignmentDraftsEqual(musicAssignments, savedMusicAssignments),
-  );
   const settingsDirty = $derived.by(() => selectedProject
-    ? session.dirty(selectedProject, sessionCollections()) || musicAssignmentsDirty || structure.dirty || workingFoldersDirty
+    ? session.dirty(selectedProject, sessionCollections()) || structure.dirty || workingFoldersDirty
     : false);
   const customFields = createProjectSettingsCustomFieldController({
     state: sessionState,
@@ -270,7 +238,6 @@
   });
 
   onDestroy(() => {
-    musicLoadGeneration += 1;
     resetReorderDrags();
     onDirtyChange(false);
   });
@@ -283,38 +250,6 @@
     pendingDeleteTagId = null;
     customFields.resetTransientState();
     resetReorderDrags();
-    if (musicAssignmentsAvailable) {
-      void loadMusicAssignments(project.id);
-    } else {
-      musicAssignments = completeMusicAssignmentDrafts([]);
-      savedMusicAssignments = completeMusicAssignmentDrafts([]);
-      musicPlaylists = [];
-      musicAssignmentsProjectId = null;
-      musicAssignmentsLoading = false;
-      musicAssignmentsError = null;
-    }
-  }
-
-  async function loadMusicAssignments(projectId: string): Promise<void> {
-    const generation = ++musicLoadGeneration;
-    musicAssignmentsLoading = true;
-    musicAssignmentsError = null;
-    const [assignmentsResult, playlistsResult] = await Promise.allSettled([
-      getMusicContextAssignments("project-default", projectId),
-      getMusicPlaylistSummaries(Date.now(), 0, 500),
-    ]);
-    if (generation !== musicLoadGeneration || selectedProject?.id !== projectId) return;
-    if (assignmentsResult.status === "fulfilled") {
-      savedMusicAssignments = completeMusicAssignmentDrafts(assignmentsResult.value);
-      musicAssignments = completeMusicAssignmentDrafts(assignmentsResult.value);
-      musicAssignmentsProjectId = projectId;
-    }
-    if (playlistsResult.status === "fulfilled") musicPlaylists = playlistsResult.value;
-    const failures = [assignmentsResult, playlistsResult]
-      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-      .map((result) => result.reason instanceof Error ? result.reason.message : String(result.reason));
-    musicAssignmentsError = failures.length > 0 ? failures.join(" ") : null;
-    musicAssignmentsLoading = false;
   }
 
   function sessionCollections() {
@@ -355,7 +290,6 @@
     if (selectedProject) {
       structure.load(canonicalCollections(selectedProject.id));
       session.discard(selectedProject, sessionCollections(), initialCreateColors());
-      musicAssignments = completeMusicAssignmentDrafts(savedMusicAssignments);
       workingFoldersSection?.discardDraft();
       customFields.resetTransientState();
       pendingDeleteStatusId = null;
@@ -390,14 +324,6 @@
     if (PROJECT_STATUS_CATEGORIES.includes(value as ProjectStatusCategory)) {
       sessionState.newStatusCategory = value as ProjectStatusCategory;
     }
-  }
-
-  function pomodoroPresetLabel(preset: PomodoroPresetKey): string {
-    if (preset === "creative") return t("projects.pomodoro.creative");
-    if (preset === "balanced") return t("projects.pomodoro.balanced");
-    if (preset === "deep") return t("projects.pomodoro.deep");
-    if (preset === "extended") return t("projects.pomodoro.extended");
-    return t("projects.pomodoro.adaptive");
   }
 
   function statusDraftState(): StatusDraftState {
@@ -816,20 +742,14 @@
     if (!selectedProject || sessionState.projectSettingsSaving || settingsOperationsBusy()) return;
     const savingProjectId = selectedProject.id;
     const folderDraft = workingFoldersSection;
-    const musicUpdate = musicAssignmentsDirty
-      ? { assignments: persistedMusicAssignmentDrafts(musicAssignments), updatedAt: Date.now() }
-      : undefined;
     const saved = await session.save(
       selectedProject,
       new Set(visibleProjectGroups.map((group) => group.id)),
       sessionCollections(),
-      musicUpdate,
+      undefined,
       async () => {
         await structure.save(sessionState);
         await folderDraft?.saveDraft();
-      },
-      () => {
-        if (musicUpdate) savedMusicAssignments = completeMusicAssignmentDrafts(musicAssignments);
       },
     );
     if (saved) {
@@ -901,16 +821,16 @@
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
           <div bind:this={membersSectionElement}>
-            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} bind:changesFlash={memberChangesFlash} bind:delivery={memberDelivery} />
+            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} bind:changesFlash={memberChangesFlash} bind:delivery={memberDelivery} onSettled={onMembersSettled} />
           </div>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
           <ProjectSettingsAgentsSection projectId={selectedProject.id} canEdit={settingsAccess.tasks} onClose={closeProjectSettings} />
 
-          <div class="h-px bg-border/70" aria-hidden="true"></div>
-
           {#if workingFoldersAvailable}
+            <div class="h-px bg-border/70" aria-hidden="true"></div>
+
             <ProjectSettingsWorkingFoldersSection
               bind:this={workingFoldersSection}
               projectId={selectedProject.id}
@@ -918,36 +838,7 @@
               onDirtyChange={(dirty) => { workingFoldersDirty = dirty; }}
               onBusyChange={(busy) => { workingFoldersBusy = busy; }}
             />
-
-            <div class="h-px bg-border/70" aria-hidden="true"></div>
           {/if}
-
-          <ProjectSettingsDefaultsSection
-            {pomodoroOptions}
-            {pomodoroPresetLabel}
-            bind:projectDefaultEventNameDraft={sessionState.projectDraft.defaultEventName}
-            bind:projectEventTimeModeDraft={sessionState.projectDraft.defaultEventTimeMode}
-            bind:projectDurationDraft={sessionState.projectDraft.defaultEventDurationMinutes}
-            bind:projectPomodoroModeDraft={sessionState.projectDraft.defaultPomodoroMode}
-            bind:projectPomodoroPresetDraft={sessionState.projectDraft.defaultPomodoroPresetKey}
-            bind:projectPomodoroFocusDraft={sessionState.projectDraft.defaultPomodoroFocusMinutes}
-            bind:projectPomodoroShortBreakDraft={sessionState.projectDraft.defaultPomodoroShortBreakMinutes}
-            bind:projectPomodoroLongBreakDraft={sessionState.projectDraft.defaultPomodoroLongBreakMinutes}
-            bind:projectPomodoroLongBreakAfterFocusDraft={sessionState.projectDraft.defaultPomodoroLongBreakAfterFocusCount}
-            bind:projectIdleSettingsSourceDraft={sessionState.projectDraft.defaultIdleSettingsSource}
-            bind:projectIdlePauseEnabledDraft={sessionState.projectDraft.defaultIdlePauseEnabled}
-            bind:projectIdleThresholdMinutesDraft={sessionState.projectDraft.defaultIdleThresholdMinutes}
-            {musicAssignments}
-            {musicPlaylists}
-            onMusicAssignmentsChange={(assignments) => { musicAssignments = assignments; }}
-            loadingMusicPlaylists={musicAssignmentsLoading}
-            {musicAssignmentsError}
-            musicAssignmentsDisabled={sessionState.projectSettingsSaving || musicAssignmentsProjectId !== selectedProject.id}
-            {musicAssignmentsAvailable}
-            {idleDetectionAvailable}
-            projectEditable={settingsAccess.structure}
-            onRetryMusicAssignments={() => (selectedProject ? loadMusicAssignments(selectedProject.id) : undefined)}
-          />
 
           <ProjectSettingsActionsSection project={selectedProject} projectEditable={settingsAccess.structure} />
         {:else}

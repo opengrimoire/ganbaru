@@ -128,7 +128,7 @@ pub(crate) async fn send_turn(
     };
     let provider =
         crate::chat::settings_commands::read_provider(&app, &request.provider_instance_id)?;
-    validate_provider_selection(&provider, &request)?;
+    validate_provider_selection(&provider, &request, matches!(origin, TurnOrigin::Direct))?;
     let mut configuration = crate::chat::settings::approved_runtime(&app, &provider.configuration)?;
     let inspection_driver = ProviderDriverRegistry.create_driver(configuration.clone())?;
     let (target, authorized) = resolve_turn_target(
@@ -385,6 +385,7 @@ pub(crate) async fn send_turn(
                     model_options: request.model_options.clone(),
                     modes: request.modes,
                     developer_instructions: origin.developer_instructions().map(str::to_string),
+                    for_another_person: origin.for_another_person(),
                 },
                 reservation,
                 operation_context("send-turn", TURN_OPERATION_TIMEOUT),

@@ -1,9 +1,10 @@
+import { hexToRgb, rgbToHex } from "$lib/color/math";
 import { BOTTOM_SHEET_PROJECTION_MS, BOTTOM_SHEET_SETTLE_MS, bottomSheetReleaseVelocity } from "$lib/mobile/bottom-sheet";
 
 /** The screen edge a side drawer rests at: the sidebar at the start, the tabs at the end. */
 export type SideDrawerSide = "start" | "end";
 
-/** Where a side drawer rests: hidden under the page, or revealed with the page pushed aside. */
+/** Where a side drawer rests: past the screen edge beside the page, or on screen with the page pushed aside. */
 export type SideDrawerRest = "open" | "closed";
 
 /**
@@ -15,15 +16,17 @@ export interface SideDrawerSample {
   time: number;
 }
 
-/** Duration of the drawer settling open or closed after a release or a button, in milliseconds. */
+/** Duration of the drawer settling open or closed after a release, in milliseconds. */
 export const SIDE_DRAWER_SETTLE_MS = BOTTOM_SHEET_SETTLE_MS;
 /** Curve of that settle, which carries on from the finger's speed and eases into place. */
 export const SIDE_DRAWER_SETTLE_EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+/** Duration of the drawer opening or closing from a button, a tap on the page, or Back, in milliseconds. */
+export const SIDE_DRAWER_TRAVEL_MS = 400;
+/** Curve of that travel, which starts from a standstill, so it eases in as well as out. */
+export const SIDE_DRAWER_TRAVEL_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 /** Release speed, in CSS pixels per millisecond, past which a flick decides the rest by its direction alone. */
 export const SIDE_DRAWER_FLING_VELOCITY = 0.4;
-/** Darkness over the sidebar while the page still covers it, fading as the drawer opens. */
-export const SIDE_DRAWER_SIDEBAR_SHADE = 0.6;
-/** Darkness over the pushed page once the drawer is open. */
+/** Strength of the shade over the pushed page, and behind the drawer's content, once the drawer is open. */
 export const SIDE_DRAWER_PAGE_SHADE = 0.3;
 /** How much a drag must favor the horizontal axis before the drawer takes it from vertical scrolling. */
 const SIDE_DRAWER_AXIS_RATIO = 1.2;
@@ -74,6 +77,25 @@ export function settleSideDrawer(offset: number, velocity: number, width: number
   if (velocity <= -SIDE_DRAWER_FLING_VELOCITY) return "closed";
   const projected = offset + velocity * BOTTOM_SHEET_PROJECTION_MS;
   return projected >= width / 2 ? "open" : "closed";
+}
+
+/**
+ * Return the shade color that, at `SIDE_DRAWER_PAGE_SHADE` over the `page` color, gives the `drawer` color. A drawer color
+ * the shade cannot reach gets the nearest one, and colors that are not hex get black.
+ */
+export function sideDrawerPageShadeColor(page: string, drawer: string): string {
+  const from = hexToRgb(page);
+  const to = hexToRgb(drawer);
+  if (!from || !to) return "#000000";
+  const channel = (start: number, end: number) =>
+    clamp(Math.round((end - start * (1 - SIDE_DRAWER_PAGE_SHADE)) / SIDE_DRAWER_PAGE_SHADE), 0, 255);
+  return rgbToHex(channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b));
+}
+
+/** Return the page shade color for the theme now on screen. */
+export function themedSideDrawerPageShadeColor(): string {
+  const theme = getComputedStyle(document.documentElement);
+  return sideDrawerPageShadeColor(theme.getPropertyValue("--cal-bg").trim(), theme.getPropertyValue("--sidebar").trim());
 }
 
 /** Return how open the drawer is from its offset, from 0 closed to 1 open. */

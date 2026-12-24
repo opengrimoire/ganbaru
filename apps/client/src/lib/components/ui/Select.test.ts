@@ -56,6 +56,24 @@ describe("Select floating interaction", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("stays open while the form settles under a hiding keyboard and closes when the person scrolls it", async () => {
+    const form = createHost();
+    component = mount(Select, {
+      target: form,
+      props: { inline: true, ariaLabel: "Status", value: "todo", onChange: vi.fn(), options: [{ value: "todo", label: "To do" }] },
+    });
+    form.querySelector<HTMLButtonElement>("button")?.click();
+    await tick();
+    form.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(root.querySelector('[role="listbox"]')).not.toBeNull();
+
+    form.dispatchEvent(new Event("touchmove", { bubbles: true }));
+    form.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(root.querySelector('[role="listbox"]')).toBeNull();
+  });
+
   it("explains an option through a help icon's tooltip while its name stays the option's text", async () => {
     const form = createHost();
     component = mount(Select, {

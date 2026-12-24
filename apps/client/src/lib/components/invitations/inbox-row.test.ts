@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
 import { OFF_SYNC_STATUS, SYNC_STATES, type SyncStatusView } from "$lib/api/sync";
-import { calendarDaysUntil, isJoinPaused, pendingCodeAnswer, pendingInvitationAnswer, isTransferWithdrawing, pendingTransferAnswer, sentAttentionCount } from "./inbox-row";
+import { calendarDaysUntil, expiryText, isJoinPaused, pendingCodeAnswer, pendingInvitationAnswer, isTransferWithdrawing, pendingTransferAnswer } from "./inbox-row";
 
 describe("join pause", () => {
   const here = { kind: "joining", here: true } as const;
@@ -55,15 +56,17 @@ describe("calendarDaysUntil", () => {
   });
 });
 
-describe("sentAttentionCount", () => {
-  it("counts redemptions to answer and approvals still to send", () => {
-    const invitation = { id: "x", expiresAt: null, text: "code" };
-    const approvals = [
-      { state: "redeemed" },
-      { state: "approved" },
-      { state: "approved", invitation },
-    ];
-    expect(sentAttentionCount(approvals)).toBe(2);
-    expect(sentAttentionCount([])).toBe(0);
+describe("expiryText", () => {
+  const t: Translate = ((key, ...args) => translateFromPartialCatalog({}, key, ...args)) as Translate;
+  const now = new Date(2026, 10, 20, 9).getTime();
+
+  it("names today and past ends as today, and later ends by the day", () => {
+    expect(expiryText(t, new Date(2026, 10, 20, 23).toISOString(), now)).toBe("Expires today");
+    expect(expiryText(t, new Date(2026, 10, 19, 23).toISOString(), now)).toBe("Expires today");
+    expect(expiryText(t, new Date(2026, 10, 23, 1).toISOString(), now)).toContain("3 days");
+  });
+
+  it("says nothing about an offer without an end", () => {
+    expect(expiryText(t, null, now)).toBeNull();
   });
 });

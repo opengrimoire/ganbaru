@@ -3,6 +3,7 @@
   import type { EventColor } from "$lib/calendar/types";
   import PictureAvatar from "$lib/components/ui/PictureAvatar.svelte";
   import { drawnPictureIcon, type PictureIcon } from "$lib/profile/picture-icon";
+  import { readyProjectPicture } from "$lib/projects/ready-pictures.svelte";
   import type { ProjectImage } from "$lib/projects/types";
   import { projectPictureFiles } from "$lib/stores/project-picture-files.svelte";
 
@@ -23,10 +24,12 @@
   imagePath={place.image?.shown ? place.image.path : null}
   icon={drawnPictureIcon(place.icon, place.image?.shown ?? false)}
   loadImageUrl={projectIconAssetUrl}
+  readyImage={readyProjectPicture}
   imageRevision={projectPictureFiles.revision}
   crop={place.image?.crop}
   color={place.color ?? null}
   {size}
   decorative
+  bordered={false}
   class={className}
 />

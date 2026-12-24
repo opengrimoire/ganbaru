@@ -95,7 +95,9 @@ A channel picker control can list archived channels after the active ones, marke
 
 ### Channel dialog
 
-One channel dialog, opened from the sidebar, edits the name, topic, personal section, and members together.
+One dialog manages a channel. The sidebar opens it as Edit channel, with the name, topic, personal section, people, and agents. The people button in the channel header opens the same dialog with only the people and agents.
+
+Changes to people and agents apply at once. Save covers the name, topic, and section. The dialog also shares the channel, so Chat has no separate Share button. The first invitation or code shows what the channel carries before anything is shared. The gear next to Agents opens the channel's agent settings in the same dialog.
 
 A channel name holds only lowercase letters of any script, marks, numbers, underscores, and dashes. This follows Slack, so agents read and write names without symbols. Other characters become dashes as the user types. A name is unique in its project, ignoring case.
 

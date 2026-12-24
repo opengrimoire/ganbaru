@@ -37,22 +37,29 @@ The app can tell only whether the extension has connected, not whether a browser
 
 Phase and budget rules each follow their own freshness contract.
 
-- A phase snapshot expires at its accepted validity deadline, or when its published remaining time elapses, even if its heartbeat is fresh.
+- A phase snapshot expires at its accepted validity deadline, or when the running phase reaches its published end, even if its heartbeat is fresh.
 - Budget snapshots come from native accounting. The host rejects an exhausted result whose limit configuration changed, whose local day ended, whose timestamp is in the future, or whose arithmetic is inconsistent.
 
-If the host is unavailable, the extension shows a disconnected state and stops enforcing at once. If the app stops publishing state, the host stops enforcing once the snapshot expires. The extension does not guess whether the browser, registration, app, or vault caused the failure.
+If the host is unavailable, the popup says that it cannot connect, and the extension stops enforcing at once. If the app stops publishing state, the host stops enforcing once the snapshot expires. The extension does not guess whether the browser, registration, app, or vault caused the failure.
 
 - Browser start triggers a fresh state request.
 - The extension polls every 30 seconds, so app start and phase changes arrive without a browser restart.
-- `Recheck now` flushes usage, refreshes state, and reevaluates tabs.
+- Opening the popup asks for fresh state. Open tabs are reevaluated when the phase or the rules changed.
 
 ## Block page
 
-The block page is deliberately quiet. It shows the normalized host, the rule or exhausted budget, remaining focus time when relevant, and a close-tab action. It has no feeds, rewards, streaks, statistics, browsing history, or quick bypass. Access changes happen in Ganbaru settings, where their scope is explicit. The page uses only extension-owned assets.
+The block page is deliberately quiet. It shows the normalized host, whether a daily or weekly limit blocked it, the time left in the current phase, and a close-tab action. It checks by itself whether the site is still blocked and returns to the site when it is not. It has no feeds, rewards, streaks, statistics, browsing history, or quick bypass. Access changes happen in Ganbaru settings, where their scope is explicit. The page uses only extension-owned assets.
 
 ## Popup
 
-The popup shows connection, active phase, remaining time, the most recent blocked host, and recheck or open-app actions. It is a status and recovery surface, not a second settings app.
+The popup answers one question: how the session goes. It is a status surface, not a second settings app. It does not repeat what is blocked, because the user chose those rules and the block page already explains a block.
+
+- A ring shows the phase and its remaining time. A paused session keeps its time, and an open app without a session shows an empty ring.
+- The app publishes the instant when a running phase ends, and the popup counts down to it. A published remaining time would age between writes and make the countdown jump.
+- When the app is closed or the host does not answer, one message says what to do.
+- The session stays visible while website blocking is off.
+
+The popup reads this state through `get_popup_state`. The request carries no page address. The popup follows the browser language (English or Spanish) and the browser light or dark preference.
 
 ## Safety allowlist
 

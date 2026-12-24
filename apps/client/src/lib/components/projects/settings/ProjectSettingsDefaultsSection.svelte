@@ -29,6 +29,7 @@
     type ProjectDurationPresetValue,
     type ProjectDurationUnit,
   } from "$lib/projects/settings/duration";
+  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
@@ -39,7 +40,6 @@
   } from "$lib/stores/preference-options";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { cn } from "$lib/utils";
-  import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
   import ProjectSettingsPlaylistRows from "./ProjectSettingsPlaylistRows.svelte";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
@@ -104,6 +104,8 @@
   /** The idle values the project follows: the global Focus settings, or its own. */
   const shownIdlePauseEnabled = $derived(usesGlobalIdleSettings ? preferences.focusIdlePauseOnEventCreate : projectIdlePauseEnabledDraft);
   const shownIdleThresholdMinutes = $derived(usesGlobalIdleSettings ? preferences.focusIdleThresholdMinutes : projectIdleThresholdMinutesDraft);
+
+  let confirmingIdlePauseOff = $state(false);
 
   type SelectOption = { value: string; label: string; summary?: string };
   type PomodoroSelectValue = "none" | PomodoroPresetKey | "custom";
@@ -380,6 +382,12 @@
     projectIdleSettingsSourceDraft = checked ? "global" : "custom";
   }
 
+  /** Turning idle pause off asks first, as the Focus settings do. */
+  function setIdlePauseEnabled(checked: boolean): void {
+    if (checked) projectIdlePauseEnabledDraft = true;
+    else confirmingIdlePauseOff = true;
+  }
+
   function setIdleThresholdMinutes(value: string): void {
     const minutes = Number(value);
     if (Number.isInteger(minutes) && isFocusIdleThresholdMinutes(minutes)) {
@@ -463,7 +471,6 @@
 </script>
 
 <section class="flex flex-col gap-1.5">
-  <ProjectSettingsSectionHeading label={t("projects.settings.defaults")} />
   <div class="flex flex-col gap-1.5">
     <fieldset class="contents" disabled={!projectEditable}>
     <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
@@ -561,9 +568,7 @@
         label={t("projects.settings.idlePauseDefault")}
         checked={shownIdlePauseEnabled}
         disabled={usesGlobalIdleSettings}
-        onChange={(checked) => {
-          projectIdlePauseEnabledDraft = checked;
-        }}
+        onChange={setIdlePauseEnabled}
       />
 
       <div class={cn("flex flex-col", !usesGlobalIdleSettings && !shownIdlePauseEnabled && "cursor-not-allowed opacity-50")}>
@@ -596,6 +601,22 @@
     {/if}
   </div>
 </section>
+
+{#if confirmingIdlePauseOff}
+  <ConfirmDialog
+    title={t("settings.focus.idlePauseConfirmTitle")}
+    message={t("settings.focus.idlePauseConfirmMessage")}
+    confirmLabel={t("settings.focus.turnOff")}
+    cancelLabel={t("settings.focus.keepOn")}
+    onConfirm={() => {
+      projectIdlePauseEnabledDraft = false;
+      confirmingIdlePauseOff = false;
+    }}
+    onCancel={() => {
+      confirmingIdlePauseOff = false;
+    }}
+  />
+{/if}
 
 <style>
   .project-pomodoro-number {

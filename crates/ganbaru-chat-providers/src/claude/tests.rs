@@ -7,6 +7,7 @@ use super::session::{PendingClaudeRequestKind, route_control_request};
 use super::support::diagnostic_confirms_resume_not_found;
 use crate::events::{CanonicalEvent, CanonicalRuntimeEvent};
 use crate::models::*;
+#[cfg(unix)]
 use crate::package_cli::PackageExecutable;
 use crate::{DriverCancellation, DriverFuture, DriverOperationContext, ProviderEventSink};
 use serde::Deserialize;

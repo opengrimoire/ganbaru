@@ -1,5 +1,7 @@
 use super::*;
-use crate::acp::tests::support::{TestDirectory, meta_configuration};
+#[cfg(unix)]
+use crate::acp::tests::support::TestDirectory;
+use crate::acp::tests::support::meta_configuration;
 use crate::vendor_cli::ensure_supported_version;
 
 fn configuration(environment: &[(&str, &str)]) -> ProviderInstanceConfig {

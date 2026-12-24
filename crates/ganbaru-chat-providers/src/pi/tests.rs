@@ -1,9 +1,10 @@
 //! Launch arguments and session rules of the Pi driver. The replay scripts cover whole turns.
 
 use super::PiProviderDriver;
+#[cfg(unix)]
+use super::cli::uses_api_key;
 use super::cli::{
     PiLaunch, PiLaunchSession, continuation_group, extension_environment, launch_arguments,
-    uses_api_key,
 };
 use super::protocol::resume_cursor;
 use super::transport::PiRpcConnection;

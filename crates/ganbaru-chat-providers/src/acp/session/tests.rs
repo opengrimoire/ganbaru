@@ -1,6 +1,8 @@
+#[cfg(unix)]
+use super::callbacks::create_acp_terminal;
 use super::callbacks::{
-    TerminalInvocation, create_acp_terminal, plan_write_refusal, refuse_git_metadata_write,
-    terminal_invocation, validate_terminal_command, windows_command_shell,
+    TerminalInvocation, plan_write_refusal, refuse_git_metadata_write, terminal_invocation,
+    validate_terminal_command, windows_command_shell,
 };
 use super::{
     AcpTerminalCallbacks, AcpTerminalState, TerminalStreamDecoder, append_terminal_bytes,

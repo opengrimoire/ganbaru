@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use crate::acp::executable::AcpProviderAbout;
 use crate::vendor_cli::ensure_supported_version;
 use serde_json::json;

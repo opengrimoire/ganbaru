@@ -295,7 +295,7 @@ The policy of a confined command:
 - It writes only the working folder, `/dev/null`, and a private temporary directory that is also its home. It has no network.
 - It executes system programs, the working folder, and toolchains on `PATH`, and reads `/etc` and `/proc`.
 - Toolchain homes such as Cargo and pnpm stay read-only, because a later unconfined build would run what a command wrote there. So offline builds work and installs fail. Cargo registry credentials stay unreadable.
-- A toolchain home that is, holds, or lies inside the home directory, the folder, `~/.ssh`, or `~/.gnupg` is left out. A `PATH` entry that contains the home directory or the folder is dropped.
+- A toolchain home that is, holds, or lies inside the home directory, the folder, `~/.ssh`, or `~/.gnupg` is left out. A `PATH` entry that contains the home directory or the folder is dropped. One inside the folder gets no grant of its own.
 - The environment is cleared to `PATH`, the temporary home, locale and terminal variables, and the agent's variables. No loader variable reaches the helper. Ganbaru refuses a configured environment that names the variables it sets.
 
 A confined command can still write `.git` in the folder and plant a hook or configuration that a later Git run executes. Ganbaru detects this but does not prevent or revert it:

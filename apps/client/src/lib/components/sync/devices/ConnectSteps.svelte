@@ -376,7 +376,7 @@
       </div>
     {:else if source === "server"}
       <div class="mx-auto w-full max-w-md min-w-0">
-        <ServerSetupSteps roles={SERVER_ROLES} installed={!startOnEmptyServer} disabled={serverBusy} bind:choice={serverChoice}>
+        <ServerSetupSteps roles={SERVER_ROLES} installed={!startOnEmptyServer} {mobile} disabled={serverBusy} bind:choice={serverChoice}>
           {#snippet enterCode()}
             <div class="min-w-0 flex-1">
               {#if mobile}

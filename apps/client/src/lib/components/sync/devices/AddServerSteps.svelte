@@ -93,7 +93,7 @@
   }
 </script>
 
-<ServerSetupSteps bind:this={steps} roles={SERVER_ROLES} bind:choice disabled={request.phase === "adding"}>
+<ServerSetupSteps bind:this={steps} roles={SERVER_ROLES} bind:choice {mobile} disabled={request.phase === "adding"}>
   {#snippet enterCode()}
     <div class="min-w-0 flex-1">
       <p class="pt-0.5 pb-2 text-sm leading-5 text-foreground">{t("sync.server.steps.pasteCode")}</p>

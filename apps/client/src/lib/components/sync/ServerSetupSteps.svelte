@@ -20,6 +20,7 @@
     choice = $bindable(),
     installed = false,
     disabled = false,
+    mobile = false,
     enterCode,
   }: {
     /** The roles the server can run as here, the recommended one first. The place is asked only when there are several. */
@@ -28,6 +29,8 @@
     /** Whether the server already runs, so the steps skip installing it. */
     installed?: boolean;
     disabled?: boolean;
+    /** Whether this is a phone, where text fields are taller. */
+    mobile?: boolean;
     /** The last step, for a screen that takes the code. */
     enterCode?: Snippet;
   } = $props();
@@ -99,7 +102,7 @@
       <label class="block text-sm leading-5 text-foreground" for={`${id}-address`}>{t("sync.serverSetup.steps.address")}</label>
       <input
         id={`${id}-address`}
-        class="field mt-2 h-8 w-full px-3 font-mono text-sm"
+        class={["field mt-2 w-full px-3 font-mono text-sm", mobile ? "h-11" : "h-8"]}
         type="text"
         dir="ltr"
         autocomplete="off"

@@ -7,7 +7,8 @@
 //! person's configuration signs, and the changed paths, and at confirmation snapshots again and
 //! commits that exact tree on the recorded parent with the person's identity and signing. Every
 //! run is a confirmed agent request (see [`crate::git::hardened::GitOrigin::Requested`]), so no hook,
-//! filter, or signing program from the repository's own configuration runs.
+//! filter, or signing program from the repository's own configuration runs. The folder's
+//! trust only decides whether it may keep its files outside the directory that holds `.git`.
 
 use super::super::{
     GitCall, GitFolder, GitOutput, GitStorage, MAX_GIT_OUTPUT_BYTES, run, run_bounded,

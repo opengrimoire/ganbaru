@@ -639,7 +639,7 @@ impl GitCall {
                 GitPolicy::user(trust).changing_work_tree()
             }
             Self::Requested => GitPolicy::requested(),
-            Self::RequestedChange => GitPolicy::requested().changing_work_tree(),
+            Self::RequestedChange => GitPolicy::requested_change(trust),
         }
     }
 

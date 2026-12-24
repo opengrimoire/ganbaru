@@ -1027,3 +1027,68 @@ async fn a_local_remote_with_a_hook_name_no_option_carries_is_unsupported() {
         }
     }
 }
+
+/// A folder that keeps its files in another directory records a commit for a push request only
+/// once the folder is trusted, and the run still skips the folder's own programs.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worktree_commit_of_files_kept_elsewhere_follows_the_folder_trust() {
+    use super::super::GitFolderTrust;
+    use super::super::hardened::folder_configuration;
+    use super::{GitWorktreeCommitError, advance_branch, commit_tree, worktree_commit};
+
+    let fixture = PushFixture::new().await;
+    let parent = fixture.head().await;
+    let files = TestDirectory::new("files");
+    fixture
+        .git(&["config", "core.worktree", files.text()])
+        .await;
+    fs::write(files.path().join("one.txt"), "changed").expect("file should write");
+    let marker = files.path().join("marker");
+    write_marker_hook(
+        &fixture.work.path().join(".git/hooks/post-index-change"),
+        &marker,
+        "post-index-change",
+    );
+
+    let refused = worktree_commit(fixture.folder(), &parent).await;
+    assert!(
+        matches!(&refused, Err(GitWorktreeCommitError::Failed(error))
+            if error.code == ChatErrorCode::Permission),
+        "the commit waits for trust: {refused:?}"
+    );
+
+    let configuration = folder_configuration(fixture.work.path().to_path_buf())
+        .await
+        .expect("configuration should digest");
+    let trusted = GitFolder::new(
+        fixture.work.path(),
+        GitFolderTrust::Trusted(configuration.git),
+    );
+    let worktree = worktree_commit(trusted, &parent)
+        .await
+        .expect("a trusted folder should commit");
+    assert_eq!(worktree.changed_paths, ["one.txt"]);
+    let object_id = commit_tree(
+        trusted,
+        &parent,
+        &worktree.tree_id,
+        "test: elsewhere",
+        worktree.signed,
+    )
+    .await
+    .expect("the commit should be made");
+    advance_branch(trusted, "main", &object_id, &parent)
+        .await
+        .expect("the branch should follow");
+    assert_eq!(fixture.head().await, object_id);
+    assert!(!marker.exists(), "no folder hook runs");
+
+    fixture.git(&["config", "core.pager", "other"]).await;
+    let changed = worktree_commit(trusted, &object_id).await;
+    assert!(
+        matches!(&changed, Err(GitWorktreeCommitError::Failed(error))
+            if error.code == ChatErrorCode::Permission),
+        "trust ends when the configuration changes: {changed:?}"
+    );
+}

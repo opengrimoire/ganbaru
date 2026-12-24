@@ -166,6 +166,17 @@ impl GitPolicy {
         }
     }
 
+    /// The policy of a confirmed agent request that records files in an index. It
+    /// runs untrusted like [`Self::requested`]; `trust` only settles whether the
+    /// folder may keep its files somewhere else.
+    pub const fn requested_change(trust: GitFolderTrust) -> Self {
+        Self {
+            trust,
+            changes_work_tree: true,
+            ..Self::requested()
+        }
+    }
+
     /// The same policy for a run that changes files or an index.
     pub const fn changing_work_tree(self) -> Self {
         Self {
@@ -200,10 +211,11 @@ impl GitPolicy {
 }
 
 /// Reads the effective configuration and settles a trusted policy against
-/// the folder's current digest. Returns the policy to run with and the
-/// listing its hardening needs. For an untrusted run it also carries the
-/// repository entries of populated submodules, and for a run that silences
-/// hooks every hook that those submodules read.
+/// the folder's current digest. A requested run stays untrusted, and its trust
+/// only settles where the folder may keep its files. Returns the policy to run
+/// with and the listing its hardening needs. For an untrusted run it also
+/// carries the repository entries of populated submodules, and for a run that
+/// silences hooks every hook that those submodules read.
 fn resolve_policy(
     root: &Path,
     policy: GitPolicy,
@@ -212,6 +224,7 @@ fn resolve_policy(
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<(GitPolicy, Vec<GitConfigEntry>), GitRunError> {
     let started = Instant::now();
+    let recorded = policy.trust;
     let policy = if policy.is_requested() {
         policy.untrusted()
     } else {
@@ -226,8 +239,9 @@ fn resolve_policy(
         deadline.saturating_sub(started.elapsed()),
         cancel,
     )?;
-    let policy = match policy.trust {
-        GitFolderTrust::Untrusted => policy,
+    let trusted = match recorded {
+        GitFolderTrust::Untrusted => false,
+        GitFolderTrust::Trusted(_) if policy.is_requested() && !policy.changes_work_tree => false,
         GitFolderTrust::Trusted(expected) => {
             match digest::git_configuration(
                 root,
@@ -236,15 +250,14 @@ fn resolve_policy(
                 deadline.saturating_sub(started.elapsed()),
                 cancel,
             ) {
-                Ok(current) if current.digest == expected => policy,
-                Ok(_) | Err(GitRunError::Configuration | GitRunError::OutputTooLarge) => {
-                    policy.untrusted()
-                }
+                Ok(current) => current.digest == expected,
+                Err(GitRunError::Configuration | GitRunError::OutputTooLarge) => false,
                 Err(error) => return Err(error),
             }
         }
     };
-    if policy.changes_work_tree && policy.trust == GitFolderTrust::Untrusted {
+    let policy = if trusted { policy } else { policy.untrusted() };
+    if policy.changes_work_tree && !trusted {
         require_files_in_place(
             root,
             &entries,

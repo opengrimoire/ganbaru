@@ -7,6 +7,7 @@ use crate::block_storage::{BlockRowInsert, insert_block_row, replace_block_paylo
 use crate::models::{
     NoteBlockRow, NoteLoadedPage, NoteMovePage, NotePageDto, NoteParent, page_parent_columns,
 };
+use crate::page_lifecycle::PageLifecycleWrite;
 use crate::validation::{plain_text_from_payload, require_uuid, validate_parent};
 use crate::{data_sources, page_history, reads};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -135,7 +136,7 @@ pub async fn move_page(
 
 /// The project a page keeps if a move places it at the workspace: the folder's project when
 /// it moves into a folder, otherwise the project it belongs to before the move.
-async fn workspace_move_project_tx(
+pub(super) async fn workspace_move_project_tx(
     tx: &mut Transaction<'_, Sqlite>,
     page_id: &str,
     folder_id: Option<&str>,
@@ -174,20 +175,18 @@ pub async fn trash_page(
         return Err("notes page not found".to_string());
     }
     page_history::record_page_snapshot_tx(&mut tx, page_id, "trash_page").await?;
-    let child_parents = load_external_child_page_block_parents(&mut tx, page_id).await?;
+    let page_ids = page_subtrees_tx(&mut tx, std::slice::from_ref(&page_id)).await?;
+    let child_parents = load_external_child_page_block_parents(&mut tx, &page_ids).await?;
     let root_child_page_block_visible = if in_trash {
         false
     } else {
         repair_page_parent_for_active_restore(&mut tx, page_id).await?
     };
     super::database_lifecycle::set_page_trash(&mut tx, page_id, in_trash).await?;
-    if in_trash {
-        sqlx::query("UPDATE notes_pages SET archived = 0 WHERE id = ?")
-            .bind(page_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| format!("clear trashed Notes page archive state: {e}"))?;
-    }
+    // A restore returns a page trashed while archived to Archive, where its block stays hidden.
+    let root_child_page_block_visible = root_child_page_block_visible
+        && crate::page_lifecycle::load_page_lifecycle_tx(&mut tx, page_id).await?
+            == Some(crate::page_lifecycle::PageLifecycle::Live);
     set_root_child_page_block_visibility(&mut tx, page_id, root_child_page_block_visible).await?;
     for parent in child_parents {
         touch_parent_block(&mut tx, &parent).await?;
@@ -200,7 +199,14 @@ pub async fn trash_page(
     reads::get_page(pool, page_id, true).await
 }
 
+/// Permanently deletes every trashed page whose retention ended.
 pub async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<Vec<String>, String> {
+    let expired_page_ids = expired_trashed_page_ids(pool).await?;
+    purge_trashed_pages(pool, expired_page_ids).await
+}
+
+/// The trashed pages whose retention ended, oldest first.
+pub async fn expired_trashed_page_ids(pool: &SqlitePool) -> Result<Vec<String>, String> {
     let retention_modifier = format!("-{TRASH_RETENTION_DAYS} days");
     let expired_page_ids: Vec<String> = sqlx::query_scalar(
         "SELECT id
@@ -214,6 +220,15 @@ pub async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<Vec<String
     .fetch_all(pool)
     .await
     .map_err(|e| format!("list expired trashed notes pages: {e}"))?;
+    Ok(expired_page_ids)
+}
+
+/// Permanently deletes each page of `page_ids` that is still in the trash, returning every
+/// deleted page id.
+pub async fn purge_trashed_pages(
+    pool: &SqlitePool,
+    expired_page_ids: Vec<String>,
+) -> Result<Vec<String>, String> {
     let mut deleted_page_ids = Vec::new();
     for page_id in expired_page_ids {
         let still_trashed: Option<i64> =
@@ -230,6 +245,136 @@ pub async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<Vec<String
     deleted_page_ids.sort();
     deleted_page_ids.dedup();
     Ok(deleted_page_ids)
+}
+
+/// Every page a permanent delete of `page_id` removes, so a caller can check each one before
+/// it deletes, not only the page it names.
+pub async fn permanent_delete_cascade(
+    pool: &SqlitePool,
+    page_id: &str,
+) -> Result<Vec<String>, String> {
+    let page_id = page_id.trim();
+    require_uuid(page_id, "page_id")?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("begin permanent notes page delete read: {e}"))?;
+    let page_ids = page_subtrees_tx(&mut tx, std::slice::from_ref(&page_id)).await?;
+    tx.rollback()
+        .await
+        .map_err(|e| format!("end permanent notes page delete read: {e}"))?;
+    Ok(page_ids)
+}
+
+/// Every page deleting `project_id` removes, trashed and archived ones included, so a caller
+/// can check each one before it deletes.
+pub async fn project_delete_cascade(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<Vec<String>, String> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("begin project notes delete read: {e}"))?;
+    let roots = project_root_pages_tx(&mut tx, project_id).await?;
+    let page_ids = page_subtrees_tx(&mut tx, &roots).await?;
+    tx.rollback()
+        .await
+        .map_err(|e| format!("end project notes delete read: {e}"))?;
+    Ok(page_ids)
+}
+
+/// How many pages a person loses when `project_id` is deleted: its pages outside Trash, nested
+/// and archived ones included, without database rows.
+pub async fn count_project_pages(pool: &SqlitePool, project_id: &str) -> Result<i64, String> {
+    let page_ids = project_delete_cascade(pool, project_id).await?;
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notes_pages
+         WHERE id IN (SELECT value FROM json_each(?))
+           AND in_trash = 0 AND parent_type <> 'data_source_id'",
+    )
+    .bind(id_list(&page_ids)?)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("count project notes pages: {e}"))
+}
+
+/// Deletes every page of `project_id` with everything nested in them, as part of deleting the
+/// project. Foreign keys alone would also remove them, but would keep the `child_page` blocks
+/// that pages moved into the project left behind in pages outside it. Returns the deleted page
+/// ids.
+pub async fn delete_project_pages_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    project_id: &str,
+) -> Result<Vec<String>, String> {
+    let roots = project_root_pages_tx(tx, project_id).await?;
+    let page_ids = page_subtrees_tx(tx, &roots).await?;
+    delete_pages_tx(tx, &page_ids).await?;
+    Ok(page_ids)
+}
+
+/// The workspace pages of `project_id`, which are the only ones that store it.
+async fn project_root_pages_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    project_id: &str,
+) -> Result<Vec<String>, String> {
+    sqlx::query_scalar("SELECT id FROM notes_pages WHERE project_id = ? ORDER BY id ASC")
+        .bind(project_id.trim())
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| format!("list project notes pages: {e}"))
+}
+
+/// `ids` as the JSON array the page lists below are bound as.
+fn id_list<T: serde::Serialize>(ids: &[T]) -> Result<String, String> {
+    serde_json::to_string(ids).map_err(|e| format!("encode notes page ids: {e}"))
+}
+
+/// The pages of `roots` with everything nested in them: nested pages, pages under their blocks,
+/// and the rows of databases they hold.
+pub(super) async fn page_subtrees_tx<T: serde::Serialize>(
+    tx: &mut Transaction<'_, Sqlite>,
+    roots: &[T],
+) -> Result<Vec<String>, String> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE page_subtree(id, depth) AS (
+            SELECT id, 0 FROM notes_pages WHERE id IN (SELECT value FROM json_each(?1))
+            UNION
+            SELECT child.id, parent.depth + 1
+            FROM notes_pages AS child
+            JOIN page_subtree AS parent ON child.parent_page_id = parent.id
+            WHERE parent.depth < ?2
+            UNION
+            SELECT child.id, parent.depth + 1
+            FROM notes_pages AS child
+            JOIN notes_blocks AS parent_block ON child.parent_block_id = parent_block.id
+            JOIN page_subtree AS parent ON parent_block.page_id = parent.id
+            WHERE parent.depth < ?2
+            UNION
+            SELECT child_block.id, parent.depth + 1
+            FROM notes_blocks AS child_block
+            JOIN page_subtree AS parent ON child_block.page_id = parent.id
+            WHERE child_block.type = 'child_page' AND parent.depth < ?2
+              AND EXISTS (
+                  SELECT 1 FROM notes_pages AS nested
+                  WHERE nested.id = child_block.id AND nested.child_block_id = child_block.id
+              )
+            UNION
+            SELECT row_page.id, parent.depth + 1
+            FROM notes_pages AS row_page
+            JOIN notes_data_sources AS source ON source.id = row_page.parent_data_source_id
+            JOIN notes_databases AS db ON db.id = source.database_id
+            JOIN notes_blocks AS db_block ON db_block.id = db.block_id
+            JOIN page_subtree AS parent ON db_block.page_id = parent.id
+            WHERE parent.depth < ?2
+         )
+         SELECT DISTINCT id FROM page_subtree ORDER BY id ASC",
+    )
+    .bind(id_list(roots)?)
+    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| format!("load notes page subtrees: {e}"))
 }
 
 pub async fn permanently_delete_page(
@@ -253,144 +398,41 @@ pub async fn permanently_delete_page(
         Some(_) => return Err("notes page must be in trash before permanent delete".to_string()),
         None => return Err("notes page not found".to_string()),
     }
-    let deleted_page_ids: Vec<String> = sqlx::query_scalar(
-        "WITH RECURSIVE page_subtree(id, depth) AS (
-            SELECT id, 0 FROM notes_pages WHERE id = ?
-            UNION
-            SELECT child.id, parent.depth + 1
-            FROM notes_pages AS child
-            JOIN page_subtree AS parent ON child.parent_page_id = parent.id
-            WHERE parent.depth < ?
-            UNION
-            SELECT child.id, parent.depth + 1
-            FROM notes_pages AS child
-            JOIN notes_blocks AS parent_block ON child.parent_block_id = parent_block.id
-            JOIN page_subtree AS parent ON parent_block.page_id = parent.id
-            WHERE parent.depth < ?
-            UNION
-            SELECT child_block.id, parent.depth + 1
-            FROM notes_blocks AS child_block
-            JOIN page_subtree AS parent ON child_block.page_id = parent.id
-            WHERE child_block.type = 'child_page' AND parent.depth < ?
-              AND EXISTS (
-                  SELECT 1 FROM notes_pages AS nested
-                  WHERE nested.id = child_block.id AND nested.child_block_id = child_block.id
-              )
-            UNION
-            SELECT row_page.id, parent.depth + 1
-            FROM notes_pages AS row_page
-            JOIN notes_data_sources AS source ON source.id = row_page.parent_data_source_id
-            JOIN notes_databases AS db ON db.id = source.database_id
-            JOIN notes_blocks AS db_block ON db_block.id = db.block_id
-            JOIN page_subtree AS parent ON db_block.page_id = parent.id
-            WHERE parent.depth < ?
-         )
-         SELECT DISTINCT id FROM page_subtree ORDER BY id ASC",
-    )
-    .bind(page_id)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| format!("load permanent notes page delete subtree: {e}"))?;
-    let child_parents = load_external_child_page_block_parents(&mut tx, page_id).await?;
+    let deleted_page_ids = page_subtrees_tx(&mut tx, std::slice::from_ref(&page_id)).await?;
     data_sources::rollups::invalidate_rollup_cache_for_page_tx(&mut tx, page_id).await?;
-    sqlx::query(
-        "WITH RECURSIVE page_subtree(id, depth) AS (
-            SELECT id, 0 FROM notes_pages WHERE id = ?
-            UNION
-            SELECT child.id, parent.depth + 1
-            FROM notes_pages AS child
-            JOIN page_subtree AS parent ON child.parent_page_id = parent.id
-            WHERE parent.depth < ?
-            UNION
-            SELECT child.id, parent.depth + 1
-            FROM notes_pages AS child
-            JOIN notes_blocks AS parent_block ON child.parent_block_id = parent_block.id
-            JOIN page_subtree AS parent ON parent_block.page_id = parent.id
-            WHERE parent.depth < ?
-            UNION
-            SELECT child_block.id, parent.depth + 1
-            FROM notes_blocks AS child_block
-            JOIN page_subtree AS parent ON child_block.page_id = parent.id
-            WHERE child_block.type = 'child_page' AND parent.depth < ?
-              AND EXISTS (
-                  SELECT 1 FROM notes_pages AS nested
-                  WHERE nested.id = child_block.id AND nested.child_block_id = child_block.id
-              )
-            UNION
-            SELECT row_page.id, parent.depth + 1
-            FROM notes_pages AS row_page
-            JOIN notes_data_sources AS source ON source.id = row_page.parent_data_source_id
-            JOIN notes_databases AS db ON db.id = source.database_id
-            JOIN notes_blocks AS db_block ON db_block.id = db.block_id
-            JOIN page_subtree AS parent ON db_block.page_id = parent.id
-            WHERE parent.depth < ?
-         )
-         DELETE FROM notes_blocks
-         WHERE type = 'child_page' AND id IN (SELECT id FROM page_subtree)",
-    )
-    .bind(page_id)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| format!("delete notes child page blocks permanently: {e}"))?;
-    sqlx::query(
-        "WITH RECURSIVE page_subtree(id, depth) AS (
-            SELECT id, 0 FROM notes_pages WHERE id = ?
-            UNION
-            SELECT child.id, parent.depth + 1
-            FROM notes_pages AS child
-            JOIN page_subtree AS parent ON child.parent_page_id = parent.id
-            WHERE parent.depth < ?
-            UNION
-            SELECT child.id, parent.depth + 1
-            FROM notes_pages AS child
-            JOIN notes_blocks AS parent_block ON child.parent_block_id = parent_block.id
-            JOIN page_subtree AS parent ON parent_block.page_id = parent.id
-            WHERE parent.depth < ?
-            UNION
-            SELECT child_block.id, parent.depth + 1
-            FROM notes_blocks AS child_block
-            JOIN page_subtree AS parent ON child_block.page_id = parent.id
-            WHERE child_block.type = 'child_page' AND parent.depth < ?
-              AND EXISTS (
-                  SELECT 1 FROM notes_pages AS nested
-                  WHERE nested.id = child_block.id AND nested.child_block_id = child_block.id
-              )
-            UNION
-            SELECT row_page.id, parent.depth + 1
-            FROM notes_pages AS row_page
-            JOIN notes_data_sources AS source ON source.id = row_page.parent_data_source_id
-            JOIN notes_databases AS db ON db.id = source.database_id
-            JOIN notes_blocks AS db_block ON db_block.id = db.block_id
-            JOIN page_subtree AS parent ON db_block.page_id = parent.id
-            WHERE parent.depth < ?
-         )
-         DELETE FROM notes_pages
-         WHERE id IN (SELECT id FROM page_subtree)",
-    )
-    .bind(page_id)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| format!("delete notes pages permanently: {e}"))?;
-    for parent in child_parents {
-        touch_parent_block(&mut tx, &parent).await?;
-        touch_page(&mut tx, &parent.page_id).await?;
-    }
+    delete_pages_tx(&mut tx, &deleted_page_ids).await?;
     tx.commit()
         .await
         .map_err(|e| format!("commit permanent notes page delete: {e}"))?;
     Ok(deleted_page_ids)
+}
+
+/// Deletes `page_ids`, which hold whole subtrees, with the `child_page` blocks naming them in
+/// any page, and marks the pages outside the list that held such a block as edited.
+async fn delete_pages_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    page_ids: &[String],
+) -> Result<(), String> {
+    let external_parents = load_external_child_page_block_parents(tx, page_ids).await?;
+    let ids = id_list(page_ids)?;
+    sqlx::query(
+        "DELETE FROM notes_blocks
+         WHERE type = 'child_page' AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&ids)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| format!("delete notes child page blocks permanently: {e}"))?;
+    sqlx::query("DELETE FROM notes_pages WHERE id IN (SELECT value FROM json_each(?))")
+        .bind(&ids)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| format!("delete notes pages permanently: {e}"))?;
+    for parent in external_parents {
+        touch_parent_block(tx, &parent).await?;
+        touch_page(tx, &parent.page_id).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn repair_page_parent_for_active_restore(
@@ -537,56 +579,20 @@ pub(super) async fn set_root_child_page_block_visibility(
     Ok(())
 }
 
+/// The containers outside `page_ids` of the `child_page` blocks that name one of `page_ids`,
+/// which hold whole subtrees.
 pub(super) async fn load_external_child_page_block_parents(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    page_id: &str,
+    page_ids: &[String],
 ) -> Result<Vec<ParentTarget>, String> {
     let rows = sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
-        "WITH RECURSIVE page_subtree(id, depth) AS (
-            SELECT id, 0 FROM notes_pages WHERE id = ?
-            UNION
-            SELECT child.id, parent.depth + 1
-            FROM notes_pages AS child
-            JOIN page_subtree AS parent ON child.parent_page_id = parent.id
-            WHERE parent.depth < ?
-            UNION
-            SELECT child.id, parent.depth + 1
-            FROM notes_pages AS child
-            JOIN notes_blocks AS parent_block ON child.parent_block_id = parent_block.id
-            JOIN page_subtree AS parent ON parent_block.page_id = parent.id
-            WHERE parent.depth < ?
-            UNION
-            SELECT child_block.id, parent.depth + 1
-            FROM notes_blocks AS child_block
-            JOIN page_subtree AS parent ON child_block.page_id = parent.id
-            WHERE child_block.type = 'child_page' AND parent.depth < ?
-              AND EXISTS (
-                  SELECT 1 FROM notes_pages AS nested
-                  WHERE nested.id = child_block.id AND nested.child_block_id = child_block.id
-              )
-            UNION
-            SELECT row_page.id, parent.depth + 1
-            FROM notes_pages AS row_page
-            JOIN notes_data_sources AS source ON source.id = row_page.parent_data_source_id
-            JOIN notes_databases AS db ON db.id = source.database_id
-            JOIN notes_blocks AS db_block ON db_block.id = db.block_id
-            JOIN page_subtree AS parent ON db_block.page_id = parent.id
-            WHERE parent.depth < ?
-         )
-         SELECT DISTINCT block.page_id,
-                         block.parent_type,
-                         block.parent_page_id,
-                         block.parent_block_id
-         FROM notes_blocks AS block
-         WHERE block.type = 'child_page'
-           AND block.id IN (SELECT id FROM page_subtree)
-           AND block.page_id NOT IN (SELECT id FROM page_subtree)",
+        "SELECT DISTINCT page_id, parent_type, parent_page_id, parent_block_id
+         FROM notes_blocks
+         WHERE type = 'child_page'
+           AND id IN (SELECT value FROM json_each(?1))
+           AND page_id NOT IN (SELECT value FROM json_each(?1))",
     )
-    .bind(page_id)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
-    .bind(crate::structure::MAX_CONTENT_WALK_DEPTH)
+    .bind(id_list(page_ids)?)
     .fetch_all(&mut **tx)
     .await
     .map_err(|e| format!("load external notes child page block parents: {e}"))?;
@@ -627,19 +633,17 @@ pub async fn archive_page(
     } else {
         repair_page_parent_for_active_restore(&mut tx, page_id).await?
     };
-    let result = sqlx::query(
-        "UPDATE notes_pages
-         SET archived = ?,
-             last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ? AND in_trash = 0",
-    )
-    .bind(if archived { 1_i64 } else { 0_i64 })
-    .bind(page_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| format!("archive notes page: {e}"))?;
-    if result.rows_affected() == 0 {
-        return Err("notes page not found".to_string());
+    let request = if archived {
+        crate::page_lifecycle::PageMove::Archive
+    } else {
+        crate::page_lifecycle::PageMove::Unarchive
+    };
+    match crate::page_lifecycle::move_page_lifecycle_tx(&mut tx, page_id, &request).await? {
+        PageLifecycleWrite::Applied | PageLifecycleWrite::AlreadyInState => {}
+        // A trashed page is outside the page tree, so Archive cannot reach it.
+        PageLifecycleWrite::Rejected { .. } | PageLifecycleWrite::Missing => {
+            return Err("notes page not found".to_string());
+        }
     }
     sqlx::query(PAGE_BLOCK_VISIBILITY_SQL)
         .bind(if root_child_page_block_visible {

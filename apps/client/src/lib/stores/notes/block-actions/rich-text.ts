@@ -47,6 +47,7 @@ interface NotesRichTextBlockActionsContext extends NotesCompoundEditContext {
     blockIds: readonly string[],
     extraBlocks?: readonly NotesBlock[],
     focusSelection?: NotesTextSelection | null,
+    includeChildLists?: boolean,
   ) => NotesUndoSnapshot | null;
   recordUndo: (options: Omit<NotesUndoRecordOptions, "id">) => void;
 }
@@ -107,7 +108,8 @@ export function createNotesRichTextBlockActions(
     blockId: string,
     selection: NotesTextSelection | null = null,
   ): NotesUndoSnapshot | null {
-    return context.createUndoSnapshotForBlocks(blockId, [blockId], [], selection);
+    // These edits change block content only, so the snapshots leave the unchanged sibling lists out.
+    return context.createUndoSnapshotForBlocks(blockId, [blockId], [], selection, false);
   }
 
   function record(

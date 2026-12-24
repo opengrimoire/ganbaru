@@ -8,13 +8,13 @@ export const MUSIC_SYNC_TABLES: ReadonlySet<string> = new Set([
   "music_source_collections",
   "music_source_collection_items",
   "music_playlists",
-  "music_playlist_intended_uses",
   "music_playlist_memberships",
   "music_snoozes",
   "music_soundscapes",
   "music_soundscape_presets",
   "music_soundscape_preset_sounds",
   "music_context_assignments",
+  "music_root_device_links",
 ]);
 
 /** Replicated table whose recovery offers restore a deleted playlist as a new playlist. */
@@ -31,7 +31,7 @@ export function touchesMusic(tables: readonly string[]): boolean {
 export type MusicSyncAppliedListen = (onApplied: (tables: string[]) => void) => Promise<() => void>;
 
 /**
- * Runs `onChange` whenever sync applies Music rows from a linked device.
+ * Runs `onChange` whenever sync applies Music rows from an enrolled device.
  *
  * @returns A function that stops listening, safe to call before the subscription resolves.
  */

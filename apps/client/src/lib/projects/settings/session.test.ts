@@ -9,7 +9,6 @@ function project(overrides: Partial<Project> = {}): Project {
     id: "project-1",
     groupId: "group-1",
     name: "Project",
-    icon: "lucide:folder",
     color: 8,
     orderKey: "1000",
     status: "active",
@@ -128,26 +127,7 @@ describe("project settings session", () => {
     expect(updateStatus).toHaveBeenCalledOnce();
     expect(session.state.statusNameDrafts[currentStatus.id]).toBe("In progress");
     expect(session.state.projectSettingsSaving).toBe(false);
-    expect(session.state.projectSettingsError).toContain("status failed");
-  });
-
-  it("restores the locked Routine identity while retaining editable defaults", () => {
-    const session = createProjectSettingsSession({
-      projects: {} as ReturnType<typeof getProjects>,
-      translate: translate(),
-      onRevealInactive: () => undefined,
-    });
-    const routine = project({ id: "project-routine-eat", groupId: "group-routine", name: "Eating" });
-    session.load(routine, emptyCollections);
-    session.state.projectDraft.name = "Renamed";
-    session.state.projectDraft.groupId = "group-2";
-    session.state.projectDraft.defaultEventName = "Lunch";
-
-    session.synchronizeLockedIdentity(routine);
-
-    expect(session.state.projectDraft.name).toBe("Eating");
-    expect(session.state.projectDraft.groupId).toBe("group-routine");
-    expect(session.state.projectDraft.defaultEventName).toBe("Lunch");
+    expect(session.state.projectSettingsError).toBe("projects.settings.saveFailed");
   });
 
   it("saves soundtrack-only edits through the project transaction", async () => {

@@ -1,14 +1,10 @@
-//! Derived sync keys for Notes rows identified by other rows, and the conversion pass run at vault
-//! open.
+//! Derived sync keys for Notes rows identified by other rows.
 //!
 //! Rows whose identity is a composite of other ids carry a `sync_key` that every device derives
-//! from the same identity, so the same row written on two devices addresses one sync row. The
-//! migrations that create these tables leave `pending:` placeholders, which [`convert`] rewrites
-//! to the derived keys before sync captures are seeded.
+//! from the same identity, so the same row written on two devices addresses one sync row.
 
-use ganbaru_sync_contracts::{PENDING_KEY_PREFIX, derived_key};
+use ganbaru_sync_contracts::derived_key;
 use serde_json::Value;
-use sqlx::{Row, SqliteConnection, SqlitePool};
 
 /// A Notes table whose `sync_key` is derived from its identity columns.
 #[derive(Debug, Clone, Copy)]
@@ -65,9 +61,6 @@ pub const DERIVED_KEY_TABLES: &[DerivedKeyTable] = &[
     COMMENT_REACTIONS,
 ];
 
-/// Matches placeholder keys.
-const PENDING_CONDITION: &str = "substr(sync_key, 1, length(?1)) = ?1";
-
 impl DerivedKeyTable {
     /// The derived key of the row with identity `parts`.
     pub fn key(&self, parts: &[&str]) -> Result<String, String> {
@@ -94,78 +87,4 @@ impl DerivedKeyTable {
 /// The derived-key table named `table`, if it has one.
 pub fn derived_key_table(table: &str) -> Option<&'static DerivedKeyTable> {
     DERIVED_KEY_TABLES.iter().find(|entry| entry.table == table)
-}
-
-/// Rewrites every placeholder key in one transaction. Returns the rewritten count.
-///
-/// The pass is idempotent, so a vault that is already converted is left unchanged.
-pub async fn convert(pool: &SqlitePool) -> Result<u64, String> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|error| format!("begin Notes key conversion: {error}"))?;
-    let mut converted = 0;
-    for table in DERIVED_KEY_TABLES {
-        converted += convert_table(&mut tx, table).await?;
-    }
-    tx.commit()
-        .await
-        .map_err(|error| format!("commit Notes key conversion: {error}"))?;
-    Ok(converted)
-}
-
-async fn convert_table(
-    connection: &mut SqliteConnection,
-    table: &DerivedKeyTable,
-) -> Result<u64, String> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT rowid, {} FROM {} WHERE {PENDING_CONDITION} ORDER BY rowid",
-        table.columns.join(", "),
-        table.table
-    )))
-    .bind(PENDING_KEY_PREFIX)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(|error| format!("load {} placeholder keys: {error}", table.table))?;
-    for row in &rows {
-        let rowid: i64 = row
-            .try_get(0)
-            .map_err(|error| format!("read {} rowid: {error}", table.table))?;
-        let parts = (1..=table.columns.len())
-            .map(|index| row.try_get::<String, _>(index))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("read {} identity: {error}", table.table))?;
-        let parts = parts.iter().map(String::as_str).collect::<Vec<_>>();
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE {} SET sync_key = ?1 WHERE rowid = ?2",
-            table.table
-        )))
-        .bind(table.key(&parts)?)
-        .bind(rowid)
-        .execute(&mut *connection)
-        .await
-        .map_err(|error| format!("write {} key: {error}", table.table))?;
-    }
-    Ok(rows.len() as u64)
-}
-
-/// Refuses a vault where any Notes key is still a placeholder, so sync never publishes one.
-pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
-    for table in DERIVED_KEY_TABLES {
-        let remaining: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM {} WHERE {PENDING_CONDITION}",
-            table.table
-        )))
-        .bind(PENDING_KEY_PREFIX)
-        .fetch_one(pool)
-        .await
-        .map_err(|error| format!("check {} keys: {error}", table.table))?;
-        if remaining > 0 {
-            return Err(format!(
-                "{} still has {remaining} placeholder keys; run the Notes conversion first",
-                table.table
-            ));
-        }
-    }
-    Ok(())
 }

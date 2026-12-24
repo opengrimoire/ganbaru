@@ -4,8 +4,9 @@ use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::local_refresh::{RelinkArtworkCache, RelinkMediaEvidence, inspect_for_relink};
+use super::local_refresh::{RelinkMediaEvidence, inspect_for_relink};
 use super::*;
+use crate::artwork::ArtworkFolderCache;
 
 const MAX_RELINK_DECISIONS: usize = 10_000;
 /// Files and folders a relink scan visits before it stops with an error. Far above any music library, it keeps a mistaken pick such as a whole disk from running unbounded.
@@ -73,7 +74,7 @@ pub(crate) async fn scan_plan(
     scan_limit: usize,
 ) -> MusicLibraryResult<MusicRelinkPlanSummary> {
     let mut directories = VecDeque::from([PathBuf::new()]);
-    let mut artwork_cache = RelinkArtworkCache::new();
+    let mut artwork_cache = ArtworkFolderCache::default();
     let mut visited_entries = 0_usize;
     while let Some(relative_directory) = directories.pop_front() {
         if !plan_is_planning(pool, &request.plan_id).await? {

@@ -11,10 +11,12 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { hasOnlyShortcutModifier } from "$lib/keyboard-shortcuts";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getInvitations } from "$lib/stores/invitations.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import {
     beginLazyComponentLoad,
+    lazyLoadCanStart,
     rejectLazyComponentLoad,
     resolveLazyComponentLoad,
     type LazyComponentLoadState,
@@ -33,16 +35,12 @@
     DistractionsLimitEditorTarget,
     DistractionsSettingsTab,
     NotesTransferOperation,
-    ContactsSettingsTab,
     ChatProviderSetupTarget,
-    ChatSettingsSubsection,
     SectionId,
     SettingsDetailKind,
-    SettingsDraftKind,
   } from "$lib/settings/types";
   import { settingsSectionsForShell } from "./section-catalog";
   import SettingsSectionRenderer from "$lib/components/settings/SettingsSectionRenderer.svelte";
-  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { captureFocusReturn } from "$lib/modal-focus";
@@ -56,21 +54,11 @@
     onClose,
     initialSection,
     initialDistractionsTab,
-    initialContactsTab,
-    initialChatSubsection,
-    initialChatTeammateId,
-    initialChatChannelId,
-    initialChatCreateTeammate,
     presentation,
   }: {
     onClose: () => void;
     initialSection?: SectionId;
     initialDistractionsTab?: DistractionsSettingsTab;
-    initialContactsTab?: ContactsSettingsTab;
-    initialChatSubsection?: ChatSettingsSubsection;
-    initialChatTeammateId?: string;
-    initialChatChannelId?: string;
-    initialChatCreateTeammate?: boolean;
     presentation?: "dialog" | "mobile";
   } = $props();
 
@@ -78,6 +66,10 @@
   const viewport = getViewport();
   const mobileBackStack = getMobileBackStack();
   const { t } = getLocalization();
+  const invitations = getInvitations();
+  const ATTENTION_DESCRIPTION_ID = `settings-attention-${crypto.randomUUID()}`;
+  /** Icon and chevron size, in pixels, of the mobile category rows; the mobile header aligns to it. */
+  const MOBILE_CATEGORY_ICON_SIZE = 19;
   const mobilePresentation = $derived(
     (presentation ?? (BUILD_PLATFORM_PROFILE.shell === "mobile" ? "mobile" : "dialog"))
       === "mobile",
@@ -86,19 +78,18 @@
   // Close Settings while a theme is open in the floating editor so the modal
   // backdrop does not block interaction with the app.
   $effect(() => {
-    if (!mobilePresentation && themeEditor.editingId) requestSettingsClose();
+    if (!mobilePresentation && themeEditor.editingId) onClose();
   });
 
   const sections = $derived(settingsSectionsForShell(mobilePresentation ? "mobile" : "desktop"));
 
-  const initialActiveSection = untrack(() => initialSection ?? "appearance");
-  const initialActiveChatSubsection = untrack(() => initialChatSubsection ?? "teammates");
-  const initialMobileSectionOpen = untrack(() => initialSection !== undefined);
+  /** The requested section when this shell lists it, so a desktop-only target opens the category list instead. */
+  const availableInitialSection = untrack(() =>
+    sections.find((section) => section.id === initialSection)?.id ?? null);
+  const initialActiveSection = availableInitialSection ?? "appearance";
+  const initialMobileSectionOpen = availableInitialSection !== null;
   let activeSection = $state<SectionId>(initialActiveSection);
   let mobileSectionOpen = $state(initialMobileSectionOpen);
-  let activeChatSubsection = $state<ChatSettingsSubsection>(initialActiveChatSubsection);
-  let openDraft = $state<SettingsDraftKind | null>(null);
-  let pendingDraftNavigation = $state<(() => void) | null>(null);
   let detailView = $state<SettingsDetailView | null>(null);
   let detailLoadState = $state<LazyComponentLoadState<
     SettingsDetailKind,
@@ -112,52 +103,55 @@
   let detailScrollbarInsetTop = $state(0);
   let detailScrollbarInsetBottom = $state(0);
   let settingsScrollEl: HTMLElement | undefined = $state();
-  let MobileThemeEditor = $state<MobileThemeEditorComponent | null>(null);
-  let mobileThemeEditorLoading = $state(false);
-  let mobileThemeEditorLoadError = $state("");
-  let mobileThemeEditorLoadGeneration = 0;
+  let mobileThemeEditorLoad = $state.raw<LazyComponentLoadState<"editor", MobileThemeEditorComponent> | null>(null);
+  const MobileThemeEditor = $derived(
+    mobileThemeEditorLoad?.status === "ready" ? mobileThemeEditorLoad.component : null,
+  );
+  const mobileThemeEditorLoadError = $derived(
+    mobileThemeEditorLoad?.status === "failed"
+      ? t("common.viewLoadFailed", t("settings.theme.editor.dialogLabel"))
+      : "",
+  );
   const useTopNav = $derived(!mobilePresentation && viewport.below("compact"));
   const useIconRail = $derived(!useTopNav && viewport.below("regular"));
   const settingsScrollbarInset = $derived(useTopNav ? 12 : useIconRail ? 16 : 24);
   const settingsContentPaddingClass = $derived(useTopNav ? "px-3 py-4" : useIconRail ? "px-5 py-5" : "p-8");
-  const chatTeammatesUsesInternalScroll = $derived(
-    !mobilePresentation && activeSection === "chat" && activeChatSubsection === "teammates",
-  );
+  /** Every Agents tab is a two-column view whose columns scroll on their own. */
+  const agentsUsesInternalScroll = $derived(!mobilePresentation && activeSection === "agents");
 
   $effect(() => {
     if (!mobilePresentation || !mobileSectionOpen) return;
     return mobileBackStack.activate({
-      handle: detailView ? closeDetailView : requestMobileSectionClose,
+      handle: detailView ? closeDetailView : closeMobileSection,
     });
   });
 
   $effect(() => {
     const shouldPrepare = mobilePresentation
       && ((mobileSectionOpen && activeSection === "appearance") || themeEditor.editingId);
-    if (!shouldPrepare || MobileThemeEditor || mobileThemeEditorLoading) return;
-    void prepareMobileThemeEditor();
+    if (!shouldPrepare || mobileThemeEditorLoad !== null) return;
+    void untrack(() => prepareMobileThemeEditor());
   });
 
+  /**
+   * Loads the mobile theme editor once on its own. A failure stays until `retry` loads again or the person dismisses
+   * it, which lets the next view that needs the editor start one new load.
+   */
   async function prepareMobileThemeEditor(retry = false): Promise<void> {
-    if (MobileThemeEditor || mobileThemeEditorLoading) return;
-    const generation = ++mobileThemeEditorLoadGeneration;
-    mobileThemeEditorLoading = true;
-    mobileThemeEditorLoadError = "";
+    if (!lazyLoadCanStart(mobileThemeEditorLoad, retry)) return;
+    const loading = beginLazyComponentLoad(mobileThemeEditorLoad, "editor");
+    mobileThemeEditorLoad = loading;
     try {
       const component = await (retry
         ? retryMobileThemeEditor()
         : loadMobileThemeEditor());
-      if (generation === mobileThemeEditorLoadGeneration) {
-        MobileThemeEditor = component;
+      if (mobileThemeEditorLoad) {
+        mobileThemeEditorLoad = resolveLazyComponentLoad(mobileThemeEditorLoad, "editor", loading.requestId, component);
       }
     } catch (error) {
-      if (generation !== mobileThemeEditorLoadGeneration) return;
-      mobileThemeEditorLoadError = error instanceof Error ? error.message : String(error);
+      if (mobileThemeEditorLoad?.requestId !== loading.requestId) return;
+      mobileThemeEditorLoad = rejectLazyComponentLoad(mobileThemeEditorLoad, "editor", loading.requestId, error);
       console.error("Failed to load the mobile theme editor", error);
-    } finally {
-      if (generation === mobileThemeEditorLoadGeneration) {
-        mobileThemeEditorLoading = false;
-      }
     }
   }
 
@@ -168,36 +162,8 @@
   }
 
   async function cancelUnloadedThemeEditor(): Promise<void> {
-    mobileThemeEditorLoadError = "";
+    if (mobileThemeEditorLoad?.status === "failed") mobileThemeEditorLoad = null;
     await themeEditor.cancel();
-  }
-
-  function requestSettingsNavigation(navigate: () => void): void {
-    if (!openDraft) {
-      navigate();
-      return;
-    }
-    pendingDraftNavigation = navigate;
-  }
-
-  function requestSettingsClose(): void {
-    requestSettingsNavigation(onClose);
-  }
-
-  function cancelDraftNavigation(): void {
-    pendingDraftNavigation = null;
-  }
-
-  function discardDraftAndContinue(): void {
-    const navigate = pendingDraftNavigation;
-    pendingDraftNavigation = null;
-    openDraft = null;
-    navigate?.();
-  }
-
-  function updateDraftState(draft: SettingsDraftKind | null): void {
-    openDraft = draft;
-    if (!draft) pendingDraftNavigation = null;
   }
 
   /** Loads a Settings detail component and resolves once the load state settles; failures land in the load state. */
@@ -291,19 +257,13 @@
       return;
     }
     if (section === activeSection && !detailView) return;
-    requestSettingsNavigation(() => {
-      activeSection = section;
-      detailView = null;
-      detailLoadState = null;
-      detailScrollEl = undefined;
-      detailScrollbarInsetTop = 0;
-      detailScrollbarInsetBottom = 0;
-      scrollSettingsToTop();
-    });
-  }
-
-  function requestMobileSectionClose(): void {
-    requestSettingsNavigation(closeMobileSection);
+    activeSection = section;
+    detailView = null;
+    detailLoadState = null;
+    detailScrollEl = undefined;
+    detailScrollbarInsetTop = 0;
+    detailScrollbarInsetBottom = 0;
+    scrollSettingsToTop();
   }
 
   function closeMobileSection(): void {
@@ -334,8 +294,7 @@
   }
 
   function openChatProviderSetup(target: ChatProviderSetupTarget): void {
-    activeSection = "chat";
-    activeChatSubsection = "providers";
+    activeSection = "agents";
     detailView = { kind: "chat-provider", target };
     detailScrollEl = undefined;
     detailScrollbarInsetTop = 0;
@@ -360,12 +319,11 @@
       (first ?? modalPanel)?.focus();
     });
     function handleKeydown(e: KeyboardEvent) {
-      if (pendingDraftNavigation) return;
       trapModalFocus(e);
       if (!mobilePresentation && hasOnlyShortcutModifier(e) && e.key === ",") {
         e.preventDefault();
         e.stopPropagation();
-        requestSettingsClose();
+        onClose();
         return;
       }
       if (!mobilePresentation && activeSection === "shortcuts" && hasOnlyShortcutModifier(e) && e.key.toLowerCase() === "f") {
@@ -388,10 +346,10 @@
           return;
         }
         if (mobilePresentation && mobileSectionOpen) {
-          requestMobileSectionClose();
+          closeMobileSection();
           return;
         }
-        requestSettingsClose();
+        onClose();
         return;
       }
       // Keep the modal from leaking shortcuts to underlying panels.
@@ -405,6 +363,22 @@
   });
 </script>
 
+{#snippet attentionBadge(sectionId: SectionId)}
+  {#if sectionId === "contacts" && invitations.attention > 0}
+    <span class="ms-auto inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-panel-detail leading-4 font-semibold text-primary-foreground tabular-nums" title={t("collaboration.inbox.badge", invitations.attention)}>
+      <span aria-hidden="true">{invitations.attention}</span>
+      <span class="sr-only">{t("collaboration.inbox.badge", invitations.attention)}</span>
+    </span>
+  {/if}
+{/snippet}
+
+<!-- The icon rail has no room for a count, so it shows a dot; the rail button names the count through `aria-describedby`, since its own label hides its content. -->
+{#snippet attentionDot(sectionId: SectionId)}
+  {#if sectionId === "contacts" && invitations.attention > 0}
+    <span class="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+  {/if}
+{/snippet}
+
 {#if mobilePresentation}
   <div
     bind:this={modalPanel}
@@ -414,14 +388,15 @@
     aria-modal="true"
     aria-label={t("settings.title")}
     tabindex="-1"
-    class="fixed inset-0 z-80 flex flex-col bg-background text-foreground outline-none"
+    class="keyboard-skirt fixed inset-0 z-80 flex flex-col bg-background text-foreground outline-none"
     style="padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
   >
     {#if mobileSectionOpen}
-      <header class="flex min-h-14 shrink-0 items-center gap-1 border-b border-border px-1">
+      <!-- Inside a section the header only offers Back; closing Settings stays on the category screen. -->
+      <header class="flex min-h-14 shrink-0 items-center gap-1 border-b border-border pl-1 pr-3">
         <button
           type="button"
-          onclick={detailView ? closeDetailView : requestMobileSectionClose}
+          onclick={detailView ? closeDetailView : closeMobileSection}
           aria-label={detailView
             ? t("mobile.settings.backToSection")
             : t("mobile.settings.backToCategories")}
@@ -432,14 +407,6 @@
         <h2 class="min-w-0 flex-1 truncate px-2 text-base font-semibold">
           {activeSectionLabel()}
         </h2>
-        <button
-          type="button"
-          onclick={requestSettingsClose}
-          aria-label={t("settings.close")}
-          class="flex min-h-12 min-w-12 items-center justify-center rounded-xl active:bg-accent"
-        >
-          <X size={21} aria-hidden="true" />
-        </button>
       </header>
 
       <section
@@ -480,43 +447,40 @@
             <SettingsSectionRenderer
               {activeSection}
               {initialDistractionsTab}
-              {initialContactsTab}
-              {activeChatSubsection}
-              {initialChatTeammateId}
-              {initialChatChannelId}
-              {initialChatCreateTeammate}
               onOpenDistractionsLimitEditor={openDistractionsLimitEditor}
               onOpenNotesTransferPanel={openNotesTransferPanel}
               onOpenChatProviderSetup={openChatProviderSetup}
-              onChatSubsectionChange={(subsection: ChatSettingsSubsection) => {
-                activeChatSubsection = subsection;
-                scrollSettingsToTop();
-              }}
-              onRequestNavigation={requestSettingsNavigation}
-              onDraftStateChange={updateDraftState}
             />
           </div>
         {/if}
       </section>
     {:else}
-      <header class="flex min-h-14 shrink-0 items-center gap-2 border-b border-border px-2">
-        <h2 class="min-w-0 flex-1 truncate px-2 text-lg font-semibold">
-          {t("settings.title")}
-        </h2>
-        <button
-          type="button"
-          onclick={requestSettingsClose}
-          aria-label={t("settings.close")}
-          class="flex min-h-12 min-w-12 items-center justify-center rounded-xl active:bg-accent"
-        >
-          <X size={22} aria-hidden="true" />
-        </button>
+      <!-- The header mirrors the category list's padding, width, and reserved scrollbar gutter: the title starts at the row icons (row padding plus the centered icon's inset) and the close button, as wide as the chevron plus the row padding on both sides, centers on the row chevrons. -->
+      <header class="flex min-h-14 shrink-0 items-center overflow-hidden border-b border-border px-3 [scrollbar-gutter:stable]">
+        <div class="mx-auto flex w-full max-w-xl items-center gap-2">
+          <h2
+            class="min-w-0 flex-1 truncate text-lg font-semibold"
+            style:padding-left={`calc(0.75rem + (2.25rem - ${MOBILE_CATEGORY_ICON_SIZE}px) / 2)`}
+          >
+            {t("settings.title")}
+          </h2>
+          <button
+            type="button"
+            onclick={onClose}
+            aria-label={t("settings.close")}
+            class="flex shrink-0 items-center justify-center rounded-xl active:bg-accent"
+            style:width={`calc(2 * 0.75rem + ${MOBILE_CATEGORY_ICON_SIZE}px)`}
+            style:height={`calc(2 * 0.75rem + ${MOBILE_CATEGORY_ICON_SIZE}px)`}
+          >
+            <X size={22} aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       <nav
         aria-label={t("mobile.settings.categoriesLabel")}
         use:scrollEdgeFadeAction
-        class="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+        class="min-h-0 flex-1 overflow-y-auto px-3 py-3 [scrollbar-gutter:stable]"
       >
         <div class="mx-auto flex w-full max-w-xl flex-col gap-1">
           {#each sections as section}
@@ -527,10 +491,11 @@
               class="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 text-left text-[0.95rem] font-medium active:bg-accent"
             >
               <span class="flex size-9 shrink-0 items-center justify-center">
-                <Icon size={19} strokeWidth={1.75} aria-hidden="true" />
+                <Icon size={MOBILE_CATEGORY_ICON_SIZE} strokeWidth={1.75} aria-hidden="true" />
               </span>
               <span class="min-w-0 flex-1">{t(section.labelKey)}</span>
-              <ChevronRight size={19} class="shrink-0 text-muted-foreground" aria-hidden="true" />
+              {@render attentionBadge(section.id)}
+              <ChevronRight size={MOBILE_CATEGORY_ICON_SIZE} class="shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           {/each}
         </div>
@@ -547,7 +512,7 @@
   )}
   onclick={(e) => {
     e.stopPropagation();
-    requestSettingsClose();
+    onClose();
   }}
 >
   <div class="surface-backdrop absolute inset-0"></div>
@@ -587,12 +552,13 @@
             >
               <Icon size={14} strokeWidth={1.75} class="shrink-0" />
               <span>{t(section.labelKey)}</span>
+              {@render attentionBadge(section.id)}
             </button>
           {/each}
         </nav>
         <button
           type="button"
-          onclick={requestSettingsClose}
+          onclick={onClose}
           aria-label={t("settings.close")}
           data-app-tooltip-disabled="true"
           class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -609,17 +575,17 @@
       >
         <div class={cn("flex items-center", useIconRail ? "justify-center" : "justify-between")}>
           {#if !useIconRail}
-            <span class="flex h-7 min-w-0 items-center gap-2.5 px-3 text-[0.866667rem] font-semibold text-muted-foreground">
+            <span class="flex h-(--control-height) min-w-0 items-center gap-2.5 px-3 text-[0.866667rem] font-semibold text-muted-foreground">
               <SettingsIcon size={15} strokeWidth={1.75} class="shrink-0" />
               <span class="truncate">{t("settings.title")}</span>
             </span>
           {/if}
           <button
             type="button"
-            onclick={requestSettingsClose}
+            onclick={onClose}
             aria-label={t("settings.close")}
             data-app-tooltip-disabled="true"
-            class="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            class="flex size-(--control-height) items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <X size={14} strokeWidth={2} />
           </button>
@@ -632,9 +598,10 @@
                 selectSection(section.id);
               }}
               aria-label={t(section.labelKey)}
+              aria-describedby={section.id === "contacts" && invitations.attention > 0 ? ATTENTION_DESCRIPTION_ID : undefined}
               data-app-tooltip-disabled="true"
               class={cn(
-                "flex items-center rounded-md text-left text-[0.866667rem] font-medium",
+                "relative flex items-center rounded-md text-left text-[0.866667rem] font-medium",
                 useIconRail ? "h-9 justify-center px-0" : "gap-2.5 px-3 py-1.5",
                 activeSection === section.id
                   ? "bg-accent text-accent-foreground"
@@ -643,7 +610,13 @@
             >
               <Icon size={15} strokeWidth={1.75} class="shrink-0" />
               {#if !useIconRail}
-                <span>{t(section.labelKey)}</span>
+                <span class="min-w-0 flex-1">{t(section.labelKey)}</span>
+                {@render attentionBadge(section.id)}
+              {:else}
+                {@render attentionDot(section.id)}
+              {/if}
+              {#if section.id === "contacts" && invitations.attention > 0}
+                <span id={ATTENTION_DESCRIPTION_ID} class="sr-only">{t("collaboration.inbox.badge", invitations.attention)}</span>
               {/if}
             </button>
           {/each}
@@ -657,7 +630,7 @@
         data-settings-content
         class={cn(
           "h-full min-h-0 bg-background/40 dark:bg-black/20",
-          detailView || activeSection === "shortcuts" || chatTeammatesUsesInternalScroll
+          detailView || activeSection === "shortcuts" || agentsUsesInternalScroll
             ? "overflow-hidden"
             : "hide-scrollbar overflow-y-auto",
           detailView ? "p-0" : settingsContentPaddingClass,
@@ -729,20 +702,9 @@
           <SettingsSectionRenderer
             {activeSection}
             {initialDistractionsTab}
-            {initialContactsTab}
-            {activeChatSubsection}
-            {initialChatTeammateId}
-            {initialChatChannelId}
-            {initialChatCreateTeammate}
             onOpenDistractionsLimitEditor={openDistractionsLimitEditor}
             onOpenNotesTransferPanel={openNotesTransferPanel}
             onOpenChatProviderSetup={openChatProviderSetup}
-            onChatSubsectionChange={(subsection: ChatSettingsSubsection) => {
-              activeChatSubsection = subsection;
-              scrollSettingsToTop();
-            }}
-            onRequestNavigation={requestSettingsNavigation}
-            onDraftStateChange={updateDraftState}
           />
         {/if}
       </section>
@@ -753,7 +715,7 @@
           stickyBottom={detailScrollbarInsetBottom}
           wheelPassthrough
         />
-      {:else if activeSection !== "shortcuts" && !chatTeammatesUsesInternalScroll}
+      {:else if activeSection !== "shortcuts" && !agentsUsesInternalScroll}
         <CalendarScrollbar
           scrollContainer={settingsScrollEl}
           stickyTop={settingsScrollbarInset}
@@ -765,27 +727,6 @@
   </div>
 </div>
 
-{#if pendingDraftNavigation}
-  {#if openDraft === "profile"}
-    <ConfirmDialog
-      title={t("settings.profileIdentity.discardChangesTitle")}
-      message={t("settings.profileIdentity.discardChangesMessage")}
-      confirmLabel={t("settings.profileIdentity.discardChanges")}
-      cancelLabel={t("settings.profileIdentity.keepEditing")}
-      onConfirm={discardDraftAndContinue}
-      onCancel={cancelDraftNavigation}
-    />
-  {:else}
-    <ConfirmDialog
-      title={t("settings.chat.teammates.discardDraftTitle")}
-      message={t("settings.chat.teammates.discardDraftMessage")}
-      confirmLabel={t("settings.chat.teammates.discardDraft")}
-      cancelLabel={t("settings.chat.teammates.keepEditing")}
-      onConfirm={discardDraftAndContinue}
-      onCancel={cancelDraftNavigation}
-    />
-  {/if}
-{/if}
 
 {/if}
 
@@ -805,7 +746,6 @@
         {#if mobileThemeEditorLoadError}
           <Notice
             class="text-sm"
-            title={t("common.viewLoadFailed", t("settings.theme.editor.dialogLabel"))}
             message={mobileThemeEditorLoadError}
             onRetry={retryMobileThemeEditorLoad}
             onDismiss={() => void cancelUnloadedThemeEditor()}

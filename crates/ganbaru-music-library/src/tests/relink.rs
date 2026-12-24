@@ -80,7 +80,7 @@ async fn seed_location(
     location_id: &str,
     relative_path: &str,
 ) {
-    let mut artwork = local_refresh::RelinkArtworkCache::new();
+    let mut artwork = crate::artwork::ArtworkFolderCache::default();
     let evidence =
         local_refresh::inspect_for_relink(old_root.path(), relative_path, &mut artwork).unwrap();
     sqlx::query(

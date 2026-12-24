@@ -15,6 +15,7 @@
   import { tick } from "svelte";
   import NotesDatabaseDateCell from "./NotesDatabaseDateCell.svelte";
   import NotesDatabaseNumberCell from "./NotesDatabaseNumberCell.svelte";
+  import NotesDatabasePeopleCell from "./NotesDatabasePeopleCell.svelte";
   import NotesDatabasePropertyValue from "./NotesDatabasePropertyValue.svelte";
   import NotesDatabaseRelationCell from "./NotesDatabaseRelationCell.svelte";
 
@@ -124,6 +125,12 @@
       {#if selected}<span class="size-2 shrink-0 rounded-full" style={`${notesBlockColorStyle(NOTES_TEXT_COLORS.find((entry) => entry === color) ?? "default")}; background-color: var(--notes-block-color);`}></span>{/if}
     {/snippet}
   </Select>
+{:else if column.type === "people"}
+  <div class={cn("relative min-w-0", page ? "w-full" : "h-8 w-full")}>
+    <NotesDatabasePeopleCell {row} {column} appearance={page ? "property" : "cell"} {disabled}
+      onSave={(next) => onSave(next)}
+      triggerProps={{ "data-table-cell": "true", "data-row-index": rowIndex, "data-column-index": columnIndex, "onkeydown": (event) => onNavigate(event, rowIndex, columnIndex) }} />
+  </div>
 {:else if column.type === "relation"}
   <NotesDatabaseRelationCell
     {row}
@@ -174,7 +181,7 @@
     data-table-cell="true" data-collection-cell-primary
     data-row-index={rowIndex}
     data-column-index={columnIndex}
-    class={cn("h-8 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1 text-foreground outline-none", page && pageTextClass)}
+    class={cn("h-8 w-full min-w-0 truncate rounded-sm border border-transparent bg-transparent px-1 text-foreground outline-none", page && pageTextClass)}
     value={String(value)}
     inputmode="text"
     aria-label={column.name}

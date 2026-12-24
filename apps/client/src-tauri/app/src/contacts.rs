@@ -1,17 +1,21 @@
 //! Contacts: the local person identity, signed contact cards, contacts with trust scopes,
-//! blocked contacts, and contact requests exchanged over the LAN handoff transport.
+//! blocked contacts, and contact requests exchanged over the LAN sync transport or a relay
+//! mailbox.
 //!
 //! The person's private key never enters the vault; it lives in native credential storage on
 //! desktop and in an app-private file on Android. Everything else is vault SQLite state.
 
 pub(crate) mod card;
+pub(crate) mod collaboration;
 pub(crate) mod identity;
+#[cfg(any(desktop, test))]
+pub(crate) mod mailbox;
 pub(crate) mod requests;
 pub(crate) mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-use crate::vault::handoff::protocol::QrMatrix;
+use crate::sync::lan::protocol::QrMatrix;
 use ganbaru_contacts::TrustKind;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -34,6 +38,12 @@ pub enum ContactsError {
     CardRevoked(String),
     /// The recipient could not be reached through the hint in the card.
     RecipientUnreachable(String),
+    /// The recipient's mailbox takes no more messages, or no more from this network, for now.
+    #[cfg_attr(mobile, allow(dead_code))]
+    MailboxFull(String),
+    /// Only a mailbox reaches the recipient, and this person has none for the answer.
+    #[cfg_attr(mobile, allow(dead_code))]
+    OwnMailboxMissing(String),
     /// The row changed since the frontend last read it.
     RevisionConflict(String),
     Failed(String),
@@ -55,6 +65,8 @@ impl ContactsError {
             | Self::InvalidCard(message)
             | Self::CardRevoked(message)
             | Self::RecipientUnreachable(message)
+            | Self::MailboxFull(message)
+            | Self::OwnMailboxMissing(message)
             | Self::RevisionConflict(message)
             | Self::Failed(message) => message,
         }
@@ -80,8 +92,10 @@ pub struct CardView {
     pub verification_code: String,
     pub display_name: String,
     pub color: u8,
-    /// Empty when nobody can reach this person right now.
+    /// Empty when nobody can reach this person over the LAN right now.
     pub endpoint_hint: String,
+    /// Whether the card names a relay mailbox, which takes requests while no LAN path answers.
+    pub has_mailbox: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,6 +111,8 @@ pub struct LocalCardView {
 #[serde(rename_all = "camelCase")]
 pub struct ParsedCardView {
     pub display_name: String,
+    /// The full name the card shares, absent when the person shares none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub verification_code: String,
     pub public_key: String,
@@ -113,6 +129,8 @@ pub struct ContactView {
     pub id: String,
     pub public_key: String,
     pub display_name: String,
+    /// The full name the contact's card shares, absent when they share none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub state: ContactState,
     pub invite_trust: TrustKind,
@@ -134,6 +152,8 @@ pub struct ContactRequestView {
     pub public_key: String,
     pub contact_id: String,
     pub display_name: String,
+    /// The full name the request's card shares, absent when the person shares none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub verification_code: String,
     pub invite_trust: TrustKind,
@@ -159,6 +179,15 @@ pub struct ContactsSnapshot {
 #[serde(rename_all = "camelCase")]
 pub struct SendContactRequest {
     pub card_text: String,
+    pub invite_trust: TrustKind,
+    pub message_trust: TrustKind,
+}
+
+/// A contact request to a person this person shares a space with, by their person key.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMemberContactRequest {
+    pub public_key: String,
     pub invite_trust: TrustKind,
     pub message_trust: TrustKind,
 }
@@ -221,7 +250,7 @@ pub(crate) async fn person_identity_exists<R: Runtime>(app: &AppHandle<R>) -> bo
 /// coordinates its own devices. Without a LAN address the card stays unreachable, as before.
 async fn ensure_card_endpoint<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(desktop)]
-    if let Err(error) = crate::vault::handoff::ensure_desktop_coordinator(app).await {
+    if let Err(error) = crate::sync::lan::ensure_desktop_coordinator(app).await {
         eprintln!("contact card delivery listener is unavailable: {error}");
     }
     #[cfg(not(desktop))]
@@ -318,13 +347,16 @@ pub async fn contacts_parse_card<R: Runtime>(
             .is_some();
     Ok(ParsedCardView {
         display_name: signed.card.display_name.clone(),
+        full_name: Some(signed.card.full_name.clone()).filter(|name| !name.is_empty()),
         color: signed.card.color,
         verification_code: signed.verification_code(),
         contact_id: signed.card.public_key.contact_id(),
-        has_endpoint: signed.card.coordinator_fingerprint.is_some()
-            && signed.card.endpoint_hint.parse().is_ok_and(|endpoint| {
-                ganbaru_handoff::dial::validate_dial_endpoint(endpoint).is_ok()
-            }),
+        // Only desktops deliver through a mailbox.
+        has_endpoint: (cfg!(desktop) && signed.card.mailbox.is_some())
+            || (signed.card.coordinator_fingerprint.is_some()
+                && signed.card.endpoint_hint.parse().is_ok_and(|endpoint| {
+                    ganbaru_sync_network::dial::validate_dial_endpoint(endpoint).is_ok()
+                })),
         is_self: identity.is_some_and(|identity| identity.public_key == signed.card.public_key),
         existing_state: existing.and_then(|row| ContactState::parse(&row.state)),
         pending_sent,
@@ -361,6 +393,39 @@ pub async fn contacts_send_request<R: Runtime>(
     snapshot(&app, &pool).await
 }
 
+/// Sends a contact request to a person this person shares a space with, from the signed card
+/// they publish in that space's member directory. The request then follows the same path as one
+/// sent from a pasted card.
+#[tauri::command]
+pub async fn contacts_send_member_request<R: Runtime>(
+    app: AppHandle<R>,
+    request: SendMemberContactRequest,
+) -> Result<ContactsSnapshot, ContactsError> {
+    let person = ganbaru_contacts::PersonPublicKey::from_text(&request.public_key)
+        .map_err(|error| ContactsError::InvalidCard(format!("person key: {error}")))?;
+    ensure_card_endpoint(&app).await;
+    let pool = contacts_pool(&app).await?;
+    let identity = identity::ensure_identity(&app, &pool).await?;
+    let now_ms = crate::vault::now_utc().timestamp_millis();
+    let card = crate::collaboration::member_cards::member_card_of(&pool, &person, now_ms)
+        .await?
+        .ok_or_else(|| {
+            ContactsError::InvalidCard(
+                "this person publishes no contact card in a space you share".to_string(),
+            )
+        })?;
+    requests::send_request(
+        &app,
+        &pool,
+        &identity,
+        &card.text(),
+        request.invite_trust,
+        request.message_trust,
+    )
+    .await?;
+    snapshot(&app, &pool).await
+}
+
 #[tauri::command]
 pub async fn contacts_accept_request<R: Runtime>(
     app: AppHandle<R>,
@@ -376,8 +441,22 @@ pub async fn contacts_accept_request<R: Runtime>(
         store::now(),
     )
     .await?;
+    wake_mailbox_pass(&app);
     snapshot(&app, &pool).await
 }
+
+/// Has the mailbox pass send an answer that is owed through a mailbox without waiting its
+/// interval.
+#[cfg(desktop)]
+fn wake_mailbox_pass<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Manager;
+    app.state::<crate::collaboration::CollaborationPass>()
+        .wake();
+}
+
+/// Android polls no mailbox and owes no answer through one.
+#[cfg(mobile)]
+fn wake_mailbox_pass<R: Runtime>(_app: &AppHandle<R>) {}
 
 #[tauri::command]
 pub async fn contacts_decline_request<R: Runtime>(
@@ -389,10 +468,10 @@ pub async fn contacts_decline_request<R: Runtime>(
         &pool,
         &request.id,
         request.expected_revision,
-        RequestDirection::Received,
-        RequestState::Declined,
+        requests::RequestClosure::Decline,
     )
     .await?;
+    wake_mailbox_pass(&app);
     snapshot(&app, &pool).await
 }
 
@@ -406,8 +485,7 @@ pub async fn contacts_cancel_request<R: Runtime>(
         &pool,
         &request.id,
         request.expected_revision,
-        RequestDirection::Sent,
-        RequestState::Expired,
+        requests::RequestClosure::Cancel,
     )
     .await?;
     snapshot(&app, &pool).await

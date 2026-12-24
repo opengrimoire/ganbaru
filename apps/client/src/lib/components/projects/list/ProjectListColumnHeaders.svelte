@@ -2,6 +2,7 @@
   import ProjectListPropertyMenu from "./ProjectListPropertyMenu.svelte";
   import ProjectListPropertyDraft from "./ProjectListPropertyDraft.svelte";
   import { getProjectListTableContext } from "./table-context";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type {
     ProjectTaskListColumn,
@@ -38,6 +39,9 @@
 
   const { t } = getLocalization();
   const context = getProjectListTableContext();
+  const editAccess = getProjectEditAccessContext();
+  /** Adding a property defines a custom field, which only the project's managers do. */
+  const fieldsEditable = $derived(editAccess.of(context?.query.projectId ?? null).structure);
   let addButton: HTMLButtonElement | undefined = $state();
   let adding = $state(false);
   const addAnchor = $derived(adding ? addButton?.parentElement ?? null : null);
@@ -63,7 +67,7 @@
     {@render columnHeaderCell(taskListColumnLabel(column), column)}
   {/each}
   <div class="grid min-h-(--collection-table-row-height) min-w-0 place-items-center self-stretch text-muted-foreground">
-    {#if context}
+    {#if context && fieldsEditable}
       {@const query = context.query}
       <CollectionAddPropertyButton bind:element={addButton} open={adding} disabled={query.propertySaving || query.presentationSaving || query.listColumnsSaving}
         onclick={() => { adding = !adding; }} />

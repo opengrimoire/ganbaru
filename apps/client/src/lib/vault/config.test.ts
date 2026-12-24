@@ -63,6 +63,23 @@ describe("ensureConfigLoaded", () => {
     await expect(ensureConfigLoaded()).rejects.toThrow("permission denied");
   });
 
+  it("reads the vault again after a failed load, so a busy database can be retried", async () => {
+    const busy = { kind: "databaseBusy", message: "read portable preferences: pool timed out" };
+    let reads = 0;
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd !== "vault_read_config") return Promise.reject(new Error(`unexpected command: ${cmd}`));
+      reads += 1;
+      return reads === 1 ? Promise.reject(busy) : Promise.resolve('{"profile":{"name":"Ada"}}');
+    }) as unknown as Mock);
+    const { ensureConfigLoaded, getConfigKey } = await loadModule();
+
+    await expect(ensureConfigLoaded()).rejects.toBe(busy);
+    await ensureConfigLoaded();
+
+    expect(reads).toBe(2);
+    expect(getConfigKey("profile.name", "")).toBe("Ada");
+  });
+
   it("treats malformed JSON from the backend as an empty config", async () => {
     setReadResponse("not json");
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);

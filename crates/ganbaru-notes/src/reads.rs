@@ -214,35 +214,74 @@ pub async fn page_breadcrumb(
 ) -> Result<Vec<NotePageBreadcrumbItemDto>, String> {
     let page_id = page_id.trim();
     require_uuid(page_id, "page_id")?;
+    read_breadcrumb(pool, page_id).await
+}
+
+/// One page on a breadcrumb, named by the page below it, with no title when its row is missing.
+#[derive(sqlx::FromRow)]
+struct BreadcrumbRow {
+    child_id: Option<String>,
+    id: String,
+    title: Option<String>,
+    in_trash: Option<i64>,
+    archived: Option<i64>,
+}
+
+/// Reads the pages above `page_id` in one statement, outermost first and ending with the page
+/// itself. The breadcrumb stops at a shared root this device holds without the pages above it, at
+/// a page whose row is missing, and where a parent repeats.
+async fn read_breadcrumb<'e>(
+    executor: impl sqlx::Executor<'e, Database = Sqlite>,
+    page_id: &str,
+) -> Result<Vec<NotePageBreadcrumbItemDto>, String> {
+    let rows: Vec<BreadcrumbRow> = sqlx::query_as(
+        "WITH RECURSIVE ancestry(child_id, id) AS (
+             VALUES (NULL, ?)
+             UNION
+             SELECT page.id, page.parent_page_id
+             FROM ancestry
+             JOIN notes_pages AS page ON page.id = ancestry.id
+             WHERE page.parent_type = 'page_id'
+               AND page.parent_page_id IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM collaboration_shells
+                   WHERE root_id = page.id AND root_kind = 'notes_page'
+               )
+         )
+         SELECT ancestry.child_id, ancestry.id, page.title, page.in_trash, page.archived
+         FROM ancestry
+         LEFT JOIN notes_pages AS page ON page.id = ancestry.id",
+    )
+    .bind(page_id)
+    .fetch_all(executor)
+    .await
+    .map_err(|error| format!("load notes page breadcrumb: {error}"))?;
+    let mut parents = rows
+        .into_iter()
+        .map(|row| (row.child_id.clone(), row))
+        .collect::<HashMap<_, _>>();
     let mut crumbs = Vec::new();
     let mut seen = HashSet::new();
-    let mut cursor = Some(page_id.to_string());
-    while let Some(current_page_id) = cursor {
-        if !seen.insert(current_page_id.clone()) {
+    let mut child_id = None;
+    while let Some(row) = parents.remove(&child_id) {
+        if !seen.insert(row.id.clone()) {
             break;
         }
-        let Some(row) = load_page_row_including_trashed(pool, &current_page_id).await? else {
-            crumbs.push(NotePageBreadcrumbItemDto::missing(current_page_id));
-            break;
-        };
         let current = row.id == page_id;
-        if current && (row.in_trash != 0 || row.archived != 0) {
-            return Err("notes page not found".to_string());
-        }
-        let parent_page_id = if row.parent_type == "page_id" {
-            row.parent_page_id.clone()
-        } else {
-            None
-        };
-        let crumb = if row.in_trash != 0 {
-            NotePageBreadcrumbItemDto::unavailable(row, "trashed")
-        } else if row.archived != 0 {
-            NotePageBreadcrumbItemDto::unavailable(row, "archived")
-        } else {
-            NotePageBreadcrumbItemDto::active(row, current)
-        };
-        crumbs.push(crumb);
-        cursor = parent_page_id;
+        child_id = Some(row.id.clone());
+        crumbs.push(match row.title {
+            None => NotePageBreadcrumbItemDto::missing(row.id),
+            Some(_) if current && (row.in_trash != Some(0) || row.archived != Some(0)) => {
+                return Err("notes page not found".to_string());
+            }
+            Some(title) if row.in_trash != Some(0) => {
+                NotePageBreadcrumbItemDto::unavailable(row.id, title, "trashed")
+            }
+            Some(title) if row.archived != Some(0) => {
+                NotePageBreadcrumbItemDto::unavailable(row.id, title, "archived")
+            }
+            Some(title) => NotePageBreadcrumbItemDto::active(row.id, title, current),
+        });
     }
     crumbs.reverse();
     Ok(crumbs)
@@ -266,8 +305,46 @@ pub async fn page_location(pool: &SqlitePool, page_id: &str) -> Result<Vec<Strin
     page_ancestry_location(pool, page_id).await
 }
 
+/// Read the project a page belongs to, through its containing pages and blocks when it is nested, or `None` for a
+/// page outside every project. A missing page is an error.
+pub async fn page_project_id(pool: &SqlitePool, page_id: &str) -> Result<Option<String>, String> {
+    let project: Option<Option<String>> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {} FROM notes_pages AS page WHERE page.id = ?",
+        crate::structure::page_project_sql("page")
+    )))
+    .bind(page_id.trim())
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("load notes page project: {e}"))?;
+    project.ok_or_else(|| "notes page not found".to_string())
+}
+
+/// Read the project the page holding data source `data_source_id` belongs to, or `None` when
+/// that page is outside every project. A missing data source is an error.
+pub async fn data_source_project_id(
+    pool: &SqlitePool,
+    data_source_id: &str,
+) -> Result<Option<String>, String> {
+    let page_id: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT COALESCE(database.parent_page_id, database_block.page_id)
+         FROM notes_data_sources AS data_source
+         JOIN notes_databases AS database ON database.id = data_source.database_id
+         LEFT JOIN notes_blocks AS database_block ON database_block.id = database.id
+         WHERE data_source.id = ?",
+    )
+    .bind(data_source_id.trim())
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("load notes data source page: {e}"))?;
+    match page_id.ok_or_else(|| "notes data source not found".to_string())? {
+        Some(page_id) => page_project_id(pool, &page_id).await,
+        None => Ok(None),
+    }
+}
+
 /// Read the projects that share a project group with the project an active page belongs to: the page's own project
-/// and the active projects beside it. A page outside every project has none.
+/// and the active projects beside it. A project outside every group shares no group, so it lists only itself, and a
+/// page outside every project has none.
 pub async fn page_project_group_project_ids(
     pool: &SqlitePool,
     page_id: &str,
@@ -284,9 +361,14 @@ pub async fn page_project_group_project_ids(
     sqlx::query_scalar::<_, String>(
         "SELECT peer.id
          FROM projects AS owner
-         JOIN projects AS peer ON peer.group_id = owner.group_id
-         WHERE owner.id = ? AND (peer.status = 'active' OR peer.id = owner.id)
-         ORDER BY peer.order_key, peer.name, peer.id",
+         LEFT JOIN collaboration_placements AS owner_placement ON owner_placement.id = owner.id
+         JOIN projects AS peer
+         LEFT JOIN collaboration_placements AS peer_placement ON peer_placement.id = peer.id
+         WHERE owner.id = ?
+           AND (peer.id = owner.id
+                OR (peer_placement.group_id = owner_placement.group_id
+                    AND peer.status = 'active' AND peer_placement.hidden = 0))
+         ORDER BY COALESCE(peer_placement.order_key, ''), peer.name, peer.id",
     )
     .bind(project_id)
     .fetch_all(pool)
@@ -393,6 +475,36 @@ async fn ancestry_pages(pool: &SqlitePool, page_id: &str) -> Result<Vec<Location
     .map_err(|e| format!("load notes page location: {e}"))
 }
 
+/// The ids of the pages strictly above `page_id`, following page, block, and row data source parents, so a caller
+/// can tell whether a page lies inside another page's subtree. A missing page has none.
+pub async fn page_ancestor_ids(pool: &SqlitePool, page_id: &str) -> Result<Vec<String>, String> {
+    sqlx::query_scalar::<_, String>(
+        "WITH RECURSIVE path(page_id, depth) AS (
+           SELECT ?, 0
+           UNION
+           SELECT COALESCE(
+                    page.parent_page_id,
+                    (SELECT parent_block.page_id FROM notes_blocks AS parent_block
+                     WHERE parent_block.id = page.parent_block_id),
+                    (SELECT database_block.page_id
+                     FROM notes_data_sources AS data_source
+                     JOIN notes_blocks AS database_block ON database_block.id = data_source.database_id
+                     WHERE data_source.id = page.parent_data_source_id)
+                  ),
+                  path.depth + 1
+           FROM path
+           JOIN notes_pages AS page ON page.id = path.page_id
+           WHERE path.depth < ?
+         )
+         SELECT page_id FROM path WHERE depth > 0 AND page_id IS NOT NULL ORDER BY depth",
+    )
+    .bind(page_id.trim())
+    .bind(crate::structure::MAX_TREE_DEPTH)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("load notes page ancestors: {e}"))
+}
+
 /// Read a folder and its ancestors, outermost first, each with the project that owns it.
 async fn folder_location(
     pool: &SqlitePool,
@@ -419,19 +531,23 @@ async fn folder_location(
     .map_err(|e| format!("load notes folder location: {e}"))
 }
 
-/// Read a project's group and name, or nothing when the project no longer exists.
+/// Read a project's group and name, only its name when it is outside every group, or nothing when the project no
+/// longer exists.
 async fn project_location(pool: &SqlitePool, project_id: &str) -> Result<Vec<String>, String> {
-    let names = sqlx::query_as::<_, (String, String)>(
+    let names = sqlx::query_as::<_, (Option<String>, String)>(
         "SELECT project_group.name, project.name
          FROM projects AS project
-         JOIN project_groups AS project_group ON project_group.id = project.group_id
+         LEFT JOIN collaboration_placements AS placement ON placement.id = project.id
+         LEFT JOIN project_groups AS project_group ON project_group.id = placement.group_id
          WHERE project.id = ?",
     )
     .bind(project_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| format!("load notes project location: {e}"))?;
-    Ok(names.map_or_else(Vec::new, |(group, project)| vec![group, project]))
+    Ok(names.map_or_else(Vec::new, |(group, project)| {
+        group.into_iter().chain([project]).collect()
+    }))
 }
 
 #[cfg(test)]
@@ -599,23 +715,6 @@ async fn load_active_ancestor_page_rows(
         .map_err(|e| format!("list notes sidebar ancestor pages: {e}"))
 }
 
-async fn load_page_row_including_trashed(
-    pool: &SqlitePool,
-    page_id: &str,
-) -> Result<Option<NotePageRow>, String> {
-    sqlx::query_as::<_, NotePageRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {}
-         FROM notes_pages
-         WHERE id = ?
-         LIMIT 1",
-        crate::structure::page_row_columns("notes_pages")
-    )))
-    .bind(page_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("load notes page metadata: {e}"))
-}
-
 async fn load_active_parent_page_ids_with_children(
     pool: &SqlitePool,
     page_ids: &[String],
@@ -715,7 +814,7 @@ pub async fn open_page(pool: &SqlitePool, page_id: &str) -> Result<NotePageOpenD
     .await
     .map_err(|error| format!("load notes page: {error}"))?
     .ok_or_else(|| "notes page not found".to_string())?;
-    let breadcrumb = page_breadcrumb_tx(&mut transaction, page_id).await?;
+    let breadcrumb = read_breadcrumb(&mut *transaction, page_id).await?;
     let rows = sqlx::query_as::<_, NoteBlockRow>(concat!(
         "SELECT ",
         crate::note_block_row_columns!("notes_blocks"),
@@ -849,48 +948,6 @@ fn normalize_block_ids(ids: &[String], label: &str) -> Result<Vec<String>, Strin
         }
     }
     Ok(normalized)
-}
-
-async fn page_breadcrumb_tx(
-    transaction: &mut sqlx::Transaction<'_, Sqlite>,
-    page_id: &str,
-) -> Result<Vec<NotePageBreadcrumbItemDto>, String> {
-    let mut crumbs = Vec::new();
-    let mut seen = HashSet::new();
-    let mut cursor = Some(page_id.to_string());
-    while let Some(current_page_id) = cursor {
-        if !seen.insert(current_page_id.clone()) {
-            break;
-        }
-        let row = sqlx::query_as::<_, NotePageRow>(sqlx::AssertSqlSafe(format!(
-            "SELECT {} FROM notes_pages WHERE id = ?",
-            crate::structure::page_row_columns("notes_pages")
-        )))
-        .bind(&current_page_id)
-        .fetch_optional(&mut **transaction)
-        .await
-        .map_err(|error| format!("load notes page breadcrumb: {error}"))?;
-        let Some(row) = row else {
-            crumbs.push(NotePageBreadcrumbItemDto::missing(current_page_id));
-            break;
-        };
-        let current = row.id == page_id;
-        if current && (row.in_trash != 0 || row.archived != 0) {
-            return Err("notes page not found".to_string());
-        }
-        cursor = (row.parent_type == "page_id")
-            .then(|| row.parent_page_id.clone())
-            .flatten();
-        crumbs.push(if row.in_trash != 0 {
-            NotePageBreadcrumbItemDto::unavailable(row, "trashed")
-        } else if row.archived != 0 {
-            NotePageBreadcrumbItemDto::unavailable(row, "archived")
-        } else {
-            NotePageBreadcrumbItemDto::active(row, current)
-        });
-    }
-    crumbs.reverse();
-    Ok(crumbs)
 }
 
 pub async fn block_frontier(

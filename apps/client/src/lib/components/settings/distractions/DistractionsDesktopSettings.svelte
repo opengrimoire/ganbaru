@@ -261,7 +261,6 @@
     focusDescription={t("settings.distractions.desktop.focusDescription")}
     shortBreakDescription={t("settings.distractions.desktop.shortBreakDescription")}
     longBreakDescription={t("settings.distractions.desktop.longBreakDescription")}
-    pauseDescription={t("settings.distractions.desktop.pauseDescription")}
     onScheduleChange={requestDesktopConfigurationToggleChange}
   />
 
@@ -273,7 +272,7 @@
       !distractions.desktopEnabled && "opacity-50",
     )}
   >
-    <div class="h-px shrink-0 scale-y-50 bg-border" aria-hidden="true"></div>
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.desktop.blocklist")}</h2>

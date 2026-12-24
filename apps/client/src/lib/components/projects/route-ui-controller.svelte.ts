@@ -1,5 +1,5 @@
 import type { ProjectTask } from "$lib/projects/types";
-import type { ProjectToolbarPanel } from "$lib/projects/toolbar";
+import { projectToolbarPanelSettingsScope, type ProjectToolbarPanel } from "$lib/projects/toolbar";
 
 /** Owns route overlays, settings close guards, selection, and global keyboard policy. */
 export class ProjectRouteUiController {
@@ -16,7 +16,7 @@ export class ProjectRouteUiController {
   #pendingSettingsAction: (() => void) | null = null;
 
   runAfterSettingsClose(action: () => void): void {
-    if (this.toolbarPanel === "settings" && this.settingsDirty) {
+    if (projectToolbarPanelSettingsScope(this.toolbarPanel) !== null && this.settingsDirty) {
       this.#pendingSettingsAction = action;
       this.discardConfirmOpen = true;
       return;
@@ -25,8 +25,8 @@ export class ProjectRouteUiController {
   }
 
   setToolbarPanel(panel: ProjectToolbarPanel | null): void {
+    if (panel !== this.toolbarPanel || projectToolbarPanelSettingsScope(panel) === null) this.settingsDirty = false;
     this.toolbarPanel = panel;
-    if (panel !== "settings") this.settingsDirty = false;
   }
 
   toggleToolbarPanel(panel: ProjectToolbarPanel): void {

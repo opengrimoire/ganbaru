@@ -5,13 +5,15 @@ import {
   chatLayoutDecision,
   chatLayoutPrimaryActions,
   chatInspectorResizeMaximum,
+  chatReplyThreadResizeMaximum,
   chatScrollBehavior,
   clampPanelSizeToWholePixel,
   fittedChatBottomPanelHeight,
   fittedChatInspectorWidth,
-  middleTruncate,
+  fittedChatReplyThreadWidth,
   panelSizeWithCollapseSnap,
   panelWidthFromKey,
+  type ChatColumnResizeInput,
   type ChatLayoutVariant,
 } from "./responsive-layout";
 
@@ -177,20 +179,6 @@ describe("Chat responsive layout", () => {
     expect(conversation.activeSurface).toBe("conversation");
   });
 
-  it("middle-truncates long Unicode labels without losing either end", () => {
-    expect(middleTruncate("proyecto-非常に長い-workspace-folder", 15)).toBe("proyect…-folder");
-    expect(middleTruncate("short", 15)).toBe("short");
-  });
-
-  it("bounds long Spanish labels and workspace paths without splitting Unicode", () => {
-    const spanish = "Configuración del espacio de trabajo de investigación internacional";
-    const path = "proyectos/🚀-lanzamiento/investigación/documentación/decisiones-arquitectónicas.md";
-    expect(Array.from(middleTruncate(spanish, 24))).toHaveLength(24);
-    expect(middleTruncate(spanish, 24)).toMatch(/^Configuració.*ternacional$/);
-    expect(Array.from(middleTruncate(path, 30))).toHaveLength(30);
-    expect(middleTruncate(path, 30)).toMatch(/^proyectos\/.*tectónicas\.md$/);
-  });
-
   it("supports keyboard-only separator increments, bounds, and reset", () => {
     const resize = (key: string, direction: "standard" | "reversed" = "standard") => panelWidthFromKey({
       current: 260,
@@ -260,6 +248,35 @@ describe("Chat responsive layout", () => {
       minimum: 240,
       maximum: 960,
     })).toBe(480);
+  });
+
+  it("lets the reply thread grow while the conversation keeps its narrower minimum beside it", () => {
+    const maximum = (input: Partial<ChatColumnResizeInput>) => chatReplyThreadResizeMaximum({
+      containerWidth: 1_400,
+      railVisible: true,
+      minimum: 280,
+      maximum: 800,
+      ...input,
+    });
+    expect(maximum({})).toBe(800);
+    expect(maximum({ containerWidth: 1_000 })).toBe(424);
+    expect(maximum({ containerWidth: 1_000, fontScale: 1.5 })).toBe(280);
+    expect(maximum({ railReservedWidth: 0, additionalReservedWidth: 520 })).toBe(560);
+    expect(maximum({ conversationMinimum: 440, containerWidth: 1_000 })).toBe(304);
+  });
+
+  it("fits the reply thread to a comfortable reading width inside its resize bounds", () => {
+    const fitted = (input: Partial<ChatColumnResizeInput>) => fittedChatReplyThreadWidth({
+      containerWidth: 1_400,
+      railVisible: true,
+      minimum: 280,
+      maximum: 800,
+      ...input,
+    });
+    expect(fitted({})).toBe(448);
+    expect(fitted({ containerWidth: 1_920 })).toBe(560);
+    expect(fitted({ containerWidth: 1_000 })).toBe(400);
+    expect(fitted({ containerWidth: 1_000, railVisible: false, fontScale: 1.5 })).toBe(476);
   });
 
   it("fits each outer panel to its content role and available space", () => {

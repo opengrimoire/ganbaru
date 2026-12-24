@@ -5,7 +5,7 @@
   import { listDatabaseRollbacks, pendingFlaggedRollbacks } from "$lib/vault/state";
 
   /**
-   * Tells the user at startup that a handoff replaced this vault with drastically less data, and
+   * Tells the user at startup that a snapshot copy from another device replaced this vault with drastically less data, and
    * opens Settings > Data, where the kept copy can be restored or its notice dismissed.
    */
   const { t } = getLocalization();
@@ -14,7 +14,7 @@
 
   async function checkFlaggedRollbacks(): Promise<void> {
     try {
-      visible = pendingFlaggedRollbacks(await listDatabaseRollbacks()).length > 0;
+      visible = pendingFlaggedRollbacks((await listDatabaseRollbacks()).restorable).length > 0;
     } catch (cause: unknown) {
       console.error("Failed to list kept vault copies:", cause);
     }

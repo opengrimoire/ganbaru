@@ -138,11 +138,6 @@
     onClose={() => settingsLauncher.close()}
     initialSection={settingsLauncher.targetSection}
     initialDistractionsTab={settingsLauncher.targetDistractionsTab}
-    initialContactsTab={settingsLauncher.targetContactsTab}
-    initialChatSubsection={settingsLauncher.targetChatSubsection}
-    initialChatTeammateId={settingsLauncher.targetChatTeammateId}
-    initialChatChannelId={settingsLauncher.targetChatChannelId}
-    initialChatCreateTeammate={settingsLauncher.targetChatCreateTeammate}
   />
 {/if}
 

@@ -25,9 +25,11 @@
   import CollectionPropertyIcon from "$lib/components/collections/CollectionPropertyIcon.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { projectCustomFieldUsesOptions, uniqueProjectCustomFieldName } from "$lib/projects/custom-fields";
+  import { PROJECT_TASK_FILTER_DEFAULTS } from "$lib/projects/list/view";
   import { customFieldIdFromTaskListColumn } from "$lib/projects/tasks/list-columns";
   import {
     projectColumnCalculationOptions,
@@ -44,6 +46,7 @@
   import ProjectListColumnFilters from "./ProjectListColumnFilters.svelte";
   import ProjectListPropertyOptionsEditor from "./ProjectListPropertyOptionsEditor.svelte";
   import { projectListColumnKind } from "./property-kinds";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
 
   /** Column header menu for the Projects task table, laid out like the Notes table column menu. */
   let { column, label }: { column: ProjectTaskListResizableColumn; label: string } = $props();
@@ -56,6 +59,9 @@
   const field = $derived(column === "name" ? undefined : query?.customFields.find((candidate) => candidate.id === customFieldIdFromTaskListColumn(column)));
   const kind = $derived(projectListColumnKind(column, field));
   const pending = $derived(Boolean(query?.propertySaving || query?.presentationSaving || query?.listColumnsSaving));
+  const editAccess = getProjectEditAccessContext();
+  /** Custom field definitions belong to the project, which only its managers change. */
+  const fieldsEditable = $derived(editAccess.of(query?.projectId ?? null).structure);
   const sortMode = $derived(projectListColumnSortMode(column));
   const groupMode = $derived(projectListColumnGroupMode(column));
   const optionField = $derived(field && projectCustomFieldUsesOptions(field.fieldType) ? field : undefined);
@@ -87,17 +93,18 @@
     query.sortDirection = direction;
   }
 
-  /** Group tasks by this column, or return to sections when it already drives the grouping. */
+  /** Group tasks by this column; when it already drives the grouping, return to the default, or to sections from the default. */
   function toggleGrouping(): void {
     if (!query || !groupMode) return;
-    query.groupBy = query.groupBy === groupMode ? "section" : groupMode;
+    if (query.groupBy !== groupMode) query.groupBy = groupMode;
+    else query.groupBy = groupMode === PROJECT_TASK_FILTER_DEFAULTS.groupBy ? "section" : PROJECT_TASK_FILTER_DEFAULTS.groupBy;
   }
 
   /** Rename the custom field; rejections are shown by the name field, which keeps the draft. */
   async function rename(name: string): Promise<void> {
     if (!field) return;
     const target = field;
-    if (query?.customFields.some((candidate) => candidate.id !== target.id && candidate.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error(t("projects.columns.nameExists"));
+    if (query?.customFields.some((candidate) => candidate.id !== target.id && candidate.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new LocalizedError(t("projects.columns.nameExists"));
     await projects.updateCustomField(target, { name });
   }
 
@@ -126,11 +133,11 @@
     triggerClass="h-auto justify-start rounded-none px-2 font-normal" triggerAttributes={{ "data-collection-cell-primary": "" }} bind:triggerElement={trigger}>
     {#snippet leading()}{#if preferences.projectsShowPropertyIcons}<CollectionPropertyIcon icon={field?.icon ?? null} {kind} class="size-3.5 shrink-0 text-muted-foreground" />{/if}{/snippet}
     <div class="grid gap-0">
-      <CollectionPropertyNameField propertyId={column} name={field?.name ?? label} icon={field?.icon ?? null} {kind} editable={Boolean(field)} onRename={rename} onIconChange={field ? changeIcon : undefined} />
+      <CollectionPropertyNameField propertyId={column} name={field?.name ?? label} icon={field?.icon ?? null} {kind} editable={Boolean(field) && fieldsEditable} onRename={rename} onIconChange={field && fieldsEditable ? changeIcon : undefined} />
       {#if optionField || dateColumn || numberColumn}
         <CollectionMenu label={t("collections.property.editProperty")} kind="properties" icon={Settings2} fullWidth disabled={pending}>
           {#if optionField}
-            {#key optionField.id}<ProjectListPropertyOptionsEditor field={optionField} disabled={pending} />{/key}
+            {#key optionField.id}<ProjectListPropertyOptionsEditor field={optionField} disabled={pending || !fieldsEditable} />{/key}
           {/if}
           {#if dateColumn}
             <CollectionMenuSelect label={t("projects.columns.dateFormat")} icon={CalendarCog} value={query.listPresentation.dateFormats[column] ?? "locale"} disabled={pending}
@@ -176,10 +183,10 @@
       {#if column !== "name"}
         <CollectionMenuItem icon={ArrowLeft} label={t("collections.property.moveLeft")} disabled={pending || index <= 0} onclick={() => void query.moveColumn(column, -1)} />
         <CollectionMenuItem icon={ArrowRight} label={t("collections.property.moveRight")} disabled={pending || index < 0 || index >= query.listColumns.length - 1} onclick={() => void query.moveColumn(column, 1)} />
-        <CollectionMenuItem icon={ArrowLeftToLine} label={t("collections.property.insertLeft")} disabled={pending} onclick={() => { insertSide = "left"; }} />
+        <CollectionMenuItem icon={ArrowLeftToLine} label={t("collections.property.insertLeft")} disabled={pending || !fieldsEditable} onclick={() => { insertSide = "left"; }} />
       {/if}
-      <CollectionMenuItem icon={ArrowRightToLine} label={t("collections.property.insertRight")} disabled={pending} onclick={() => { insertSide = "right"; }} />
-      {#if field}
+      <CollectionMenuItem icon={ArrowRightToLine} label={t("collections.property.insertRight")} disabled={pending || !fieldsEditable} onclick={() => { insertSide = "right"; }} />
+      {#if field && fieldsEditable}
         <CollectionMenuItem icon={Copy} label={t("collections.property.duplicate")} disabled={pending} onclick={duplicate} />
         <CollectionMenuItem icon={Trash2} label={t("collections.property.delete")} destructive disabled={pending} onclick={() => { pendingDelete = field ?? null; }} />
       {/if}

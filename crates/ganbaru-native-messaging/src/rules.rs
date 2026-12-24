@@ -1,10 +1,10 @@
 //! Pure browser decisions and stable rule fingerprints.
 
 use crate::config::{
-    BUILT_IN_CATEGORIES_JSON, BuiltInCategory, DistractionsConfig, DistractionsMode,
+    BUILT_IN_CATEGORIES_JSON, BuiltInCategory, DistractionsConfig, DistractionsMode, UsageLimit,
     UsageLimitEntry, built_in_category, normalize_host_rule, usage_limit_entry_source_keys,
 };
-use crate::snapshot::LimitState;
+use crate::snapshot::{LimitState, LimitStateItem};
 
 /// A rule result whose display label never determines its persistence semantics.
 #[derive(Debug, PartialEq, Eq)]
@@ -161,51 +161,64 @@ fn decide_url_limit(
     if is_safety_allowed_host(host) || !config.limits.enabled {
         return HostDecision::Allowed;
     }
-    let Some(limit_state) = limit_state else {
-        return HostDecision::Allowed;
+    let exhausted = host_limits(host, config, limit_state).find(|(_, total)| {
+        total.exhausted && total.used_seconds >= total.limit_seconds && total.remaining_seconds == 0
+    });
+    match exhausted {
+        Some((limit, total)) if total.period == "week" => {
+            HostDecision::WeeklyLimit(limit.name.clone())
+        }
+        Some((limit, _)) => HostDecision::DailyLimit(limit.name.clone()),
+        None => HostDecision::Allowed,
+    }
+}
+
+/// Enabled usage limits that include `host`, each with a published total that still matches the
+/// configured minutes. A limit with a daily and a weekly budget appears once for each.
+pub(super) fn host_limits<'a>(
+    host: &'a str,
+    config: &'a DistractionsConfig,
+    limit_state: Option<&'a LimitState>,
+) -> impl Iterator<Item = (&'a UsageLimit, &'a LimitStateItem)> {
+    let applies = config.limits.enabled && !is_safety_allowed_host(host);
+    limit_state
+        .filter(|state| {
+            applies
+                && state.configuration_digest.is_some()
+                && state.configuration_digest == config.limit_configuration_digest
+        })
+        .into_iter()
+        .flat_map(move |state| {
+            config
+                .limits
+                .items
+                .iter()
+                .filter(move |limit| {
+                    limit.enabled
+                        && limit
+                            .entries
+                            .iter()
+                            .any(|entry| limit_entry_matches_host(entry, host))
+                })
+                .flat_map(move |limit| {
+                    state
+                        .limits
+                        .iter()
+                        .filter(move |total| total_matches_limit(total, limit))
+                        .map(move |total| (limit, total))
+                })
+        })
+}
+
+/// Whether a published total belongs to `limit` and was computed for its current minutes.
+fn total_matches_limit(total: &LimitStateItem, limit: &UsageLimit) -> bool {
+    let minutes = match total.period.as_str() {
+        "day" => limit.minutes_per_day,
+        "week" => limit.minutes_per_week,
+        _ => None,
     };
-    if limit_state.configuration_digest.is_none()
-        || limit_state.configuration_digest != config.limit_configuration_digest
-    {
-        return HostDecision::Allowed;
-    }
-    for limit in &config.limits.items {
-        if !limit.enabled {
-            continue;
-        }
-        let Some(total) = limit_state
-            .limits
-            .iter()
-            .find(|total| total.id == limit.id && total.exhausted)
-        else {
-            continue;
-        };
-        let minutes = if total.period == "day" {
-            limit.minutes_per_day
-        } else if total.period == "week" {
-            limit.minutes_per_week
-        } else {
-            None
-        };
-        if total.used_seconds < total.limit_seconds
-            || total.remaining_seconds != 0
-            || !minutes.is_some_and(|minutes| minutes.checked_mul(60) == Some(total.limit_seconds))
-        {
-            continue;
-        }
-        if limit
-            .entries
-            .iter()
-            .any(|entry| limit_entry_matches_host(entry, host))
-        {
-            return if total.period == "week" {
-                HostDecision::WeeklyLimit(limit.name.clone())
-            } else {
-                HostDecision::DailyLimit(limit.name.clone())
-            };
-        }
-    }
-    HostDecision::Allowed
+    total.id == limit.id
+        && minutes.is_some_and(|minutes| minutes.checked_mul(60) == Some(total.limit_seconds))
 }
 
 fn limit_entry_matches_host(entry: &UsageLimitEntry, host: &str) -> bool {
@@ -217,16 +230,28 @@ fn limit_entry_matches_host(entry: &UsageLimitEntry, host: &str) -> bool {
 
 fn category_matches_url(host: &str, url: Option<&str>, category: &BuiltInCategory) -> bool {
     if category
+        .allowed_hosts
+        .iter()
+        .any(|allowed_host| host_matches_rule(host, allowed_host))
+    {
+        return false;
+    }
+    if category
         .hosts
         .iter()
         .any(|category_host| host_matches_rule(host, category_host))
     {
         return true;
     }
+    // The space keeps the text around a removed word from joining into a new keyword.
+    let searched_host = category
+        .allowed_domain_words
+        .iter()
+        .fold(host.to_string(), |text, word| text.replace(word, " "));
     if category
         .domain_keywords
         .iter()
-        .any(|keyword| host.contains(keyword))
+        .any(|keyword| searched_host.contains(keyword))
     {
         return true;
     }
@@ -236,10 +261,11 @@ fn category_matches_url(host: &str, url: Option<&str>, category: &BuiltInCategor
     let Some(subreddit) = url.and_then(reddit_subreddit_from_url) else {
         return false;
     };
-    category
-        .reddit_subreddit_keywords
-        .iter()
-        .any(|keyword| subreddit.contains(keyword))
+    category.reddit_subreddits.contains(&subreddit)
+        || category
+            .reddit_subreddit_keywords
+            .iter()
+            .any(|keyword| subreddit.contains(keyword))
 }
 
 pub(super) fn feed_fingerprint(hash: &mut u64, value: &str) {
@@ -271,10 +297,10 @@ pub(super) fn rules_fingerprint(
     feed_fingerprint(&mut hash, BUILT_IN_CATEGORIES_JSON);
     feed_fingerprint(&mut hash, config.mode.as_str());
     feed_fingerprint_bool(&mut hash, config.enabled);
-    feed_fingerprint_bool(&mut hash, config.block_during_focus);
-    feed_fingerprint_bool(&mut hash, config.block_during_short_breaks);
-    feed_fingerprint_bool(&mut hash, config.block_during_long_breaks);
-    feed_fingerprint_bool(&mut hash, config.pause_during_focus_pause);
+    feed_fingerprint_bool(&mut hash, config.blocking.block_during_focus);
+    feed_fingerprint_bool(&mut hash, config.blocking.block_during_short_breaks);
+    feed_fingerprint_bool(&mut hash, config.blocking.block_during_long_breaks);
+    feed_fingerprint_bool(&mut hash, config.blocking.pause_during_focus_pause);
     feed_fingerprint_list(&mut hash, "category", &config.blocked_category_ids);
     feed_fingerprint(&mut hash, "custom_stack");
     for stack in &config.custom_category_stacks {

@@ -1,7 +1,7 @@
 import { HOST_NAME } from "./host-config.js";
+import { createActiveUsageTracker } from "./active-usage.js";
 import { decisionUrl, hostFromUrl, isSupportedPageUrl } from "./page-url.js";
 
-const STATUS_STORAGE_KEY = "status";
 const BLOCKED_PAGE_STORAGE_PREFIX = "blockedPage:";
 const ACTIVE_USAGE_STORAGE_KEY = "activeUsage";
 const USAGE_IDLE_THRESHOLD_SECONDS = 60;
@@ -69,7 +69,12 @@ async function clearActiveUsage() {
   await activeUsageStore().remove(ACTIVE_USAGE_STORAGE_KEY);
 }
 
-async function updateStatus(status) {
+/**
+ * Rechecks the open tabs when the session or the rules changed since the last answer.
+ *
+ * @param {Record<string, unknown> | undefined} status Answer of the native host.
+ */
+function applyStatus(status) {
   const nextEnforcementStateKey = [
     status?.active === true ? "1" : "0",
     status?.paused === true ? "1" : "0",
@@ -81,36 +86,10 @@ async function updateStatus(status) {
     && (status?.connected === true || isActiveEnforcementPhase(status));
   lastEnforcementStateKey = nextEnforcementStateKey;
 
-  await chrome.storage.local.set({
-    [STATUS_STORAGE_KEY]: {
-      connected: status?.connected === true,
-      active: status?.active === true,
-      paused: status?.paused === true,
-      pauseReason: typeof status?.pauseReason === "string" ? status.pauseReason : null,
-      phase: typeof status?.phase === "string" ? status.phase : "inactive",
-      remainingSeconds: typeof status?.remainingSeconds === "number" ? status.remainingSeconds : null,
-      reason: typeof status?.reason === "string" ? status.reason : null,
-      rulesFingerprint: typeof status?.rulesFingerprint === "string" ? status.rulesFingerprint : null,
-      lastBlockedHost: typeof status?.lastBlockedHost === "string" ? status.lastBlockedHost : null,
-      matchedRuleName: typeof status?.matchedRuleName === "string" ? status.matchedRuleName : null,
-      updatedAt: new Date().toISOString(),
-    },
-  });
   if (shouldRecheckOpenTabs) {
     void recheckOpenTabs();
     void recheckBlockedPages();
   }
-}
-
-async function forceRecheckStatus() {
-  await refreshActiveUsage({ forceFlush: true });
-  const state = await sendNativeMessage({ type: "get_state" });
-  await updateStatus(state);
-  await Promise.all([
-    recheckOpenTabs(),
-    recheckBlockedPages(),
-  ]);
-  return state;
 }
 
 function localDateString(timestampMs) {
@@ -170,26 +149,23 @@ async function recordUsageInterval(usage, endedAt) {
   }
 }
 
-async function refreshActiveUsage({ forceFlush = false } = {}) {
-  const now = Date.now();
-  const usage = await readActiveUsage();
-  const target = await queryTrackableFocusedTab();
+const activeUsageTracker = createActiveUsageTracker({
+  readActiveUsage,
+  writeActiveUsage,
+  clearActiveUsage,
+  queryTarget: queryTrackableFocusedTab,
+  recordInterval: recordUsageInterval,
+  now: () => Date.now(),
+});
 
-  if (!usage) {
-    if (target) await writeActiveUsage({ ...target, startedAtMs: now });
-    return;
-  }
-
-  const sameHost = target?.host === usage.host;
-  if (forceFlush || !sameHost) {
-    await recordUsageInterval(usage, now);
-    if (target) {
-      await writeActiveUsage({ ...target, startedAtMs: now });
-    } else {
-      await clearActiveUsage();
-    }
-    return;
-  }
+/**
+ * Starts or finishes the focused website interval after a tab, window, or idle change.
+ *
+ * @param {{ forceFlush?: boolean }} [options] Whether to report the running interval even when the host is unchanged.
+ * @returns {Promise<void>}
+ */
+function refreshActiveUsage(options = {}) {
+  return activeUsageTracker.refresh(options);
 }
 
 function blockedPageStore() {
@@ -207,6 +183,8 @@ async function storeBlockedPageState(originalUrl, decision) {
         ? decision.remainingSeconds
         : null,
       matchedRuleName: typeof decision.matchedRuleName === "string" ? decision.matchedRuleName : null,
+      phase: typeof decision.phase === "string" ? decision.phase : "inactive",
+      paused: decision.paused === true,
       createdAt: Date.now(),
     },
   });
@@ -246,10 +224,7 @@ async function refreshBlockedPage(blockedPageId) {
     host,
     logEvent: false,
   });
-  await updateStatus({
-    ...decision,
-    lastBlockedHost: decision?.blocked ? host : null,
-  });
+  applyStatus(decision);
 
   const remainingSeconds = typeof decision?.remainingSeconds === "number"
     ? decision.remainingSeconds
@@ -322,10 +297,7 @@ async function decideAndRedirect(tabId, url) {
   if (typeof lastRedirectAtMs === "number" && Date.now() - lastRedirectAtMs < 3000) return;
 
   const decision = await sendNativeMessage({ type: "decide_url", url: decisionUrl(url), host });
-  await updateStatus({
-    ...decision,
-    lastBlockedHost: decision?.blocked ? host : null,
-  });
+  applyStatus(decision);
 
   if (!decision || decision.blocked !== true) return;
   recentRedirects.set(redirectKey, Date.now());
@@ -401,21 +373,15 @@ if (chrome.idle?.onStateChanged) {
   });
 }
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message !== "object") return false;
 
   if (message.type === "get_status") {
     sendNativeMessage({ type: "get_state" })
-      .then(async (state) => {
-        await updateStatus(state);
+      .then((state) => {
+        applyStatus(state);
         sendResponse(state);
       });
-    return true;
-  }
-
-  if (message.type === "force_recheck") {
-    forceRecheckStatus()
-      .then((state) => sendResponse(state));
     return true;
   }
 
@@ -431,22 +397,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "close_tab") {
-    if (sender.tab?.id) {
-      chrome.tabs.remove(sender.tab.id);
-      sendResponse({ ok: true });
-      return false;
-    }
-  }
-
   return false;
 });
 
-void sendNativeMessage({ type: "get_state" }).then(updateStatus);
+void sendNativeMessage({ type: "get_state" }).then(applyStatus);
 void refreshActiveUsage();
 chrome.alarms.create("ganbaru-state-poll", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== "ganbaru-state-poll") return;
   void refreshActiveUsage({ forceFlush: true });
-  void sendNativeMessage({ type: "get_state" }).then(updateStatus);
+  void sendNativeMessage({ type: "get_state" }).then(applyStatus);
 });

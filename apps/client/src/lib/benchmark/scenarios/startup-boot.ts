@@ -34,11 +34,12 @@ export const startupBootScenario: BenchmarkScenario = {
   async seed(
     dataset: BenchmarkDatasetProfile,
     context: BenchmarkScenarioContext,
+    signal: AbortSignal,
   ): Promise<BenchmarkSeedHandle> {
-    return seedCalendarDataset(dataset, context);
+    return seedCalendarDataset(dataset, context, signal);
   },
 
-  async cleanup(_seedHandle: { calendarId: string }): Promise<void> {
+  async cleanup(_seedHandle: BenchmarkSeedHandle): Promise<void> {
     // The isolated benchmark DB is deleted after the run.
   },
 };

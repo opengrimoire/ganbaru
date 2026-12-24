@@ -176,6 +176,29 @@ describe("notes collaboration-history boundary validation", () => {
       expect(snapshot.block_count).toBe(4);
       expect(snapshot.reason).toBe("update_block");
       expect(snapshot.created_by.id).toBe("70707070-7070-4070-8070-707070707070");
+      expect(snapshot.author).toBeNull();
+    });
+
+  it("parses the author label of a page history snapshot and refuses a malformed one", () => {
+      const dto = (author: unknown) => ({
+        object: "page_history_snapshot",
+        id: "88888888-8888-4888-8888-888888888888",
+        page_id: basePage.id,
+        title: "Draft",
+        icon: null,
+        cover: null,
+        block_count: 1,
+        reason: "remote_change",
+        created_by: { object: "user", id: "unattributed" },
+        author,
+        created_time: "2026-07-01T12:00:00.000Z",
+        page_last_edited_time: "2026-07-01T11:59:00.000Z",
+      });
+      expect(parseNotesPageHistorySnapshot(dto({ name: "Bea", hue: 210, own: false })).author)
+        .toEqual({ name: "Bea", hue: 210, own: false });
+      expect(parseNotesPageHistorySnapshot(dto({ name: null, hue: null, own: false })).author?.name).toBeNull();
+      expect(() => parseNotesPageHistorySnapshot(dto({ name: "Bea", hue: -1, own: false }))).toThrow();
+      expect(() => parseNotesPageHistorySnapshot(dto({ name: "Bea", hue: 1 }))).toThrow();
     });
 
   it("rejects invalid page history snapshot block counts", () => {

@@ -2,7 +2,12 @@
   import type { WorkspaceShownPane } from "$lib/workspace-tabs/shown-panes";
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { DEFAULT_SPLIT_RATIO, MIN_SPLIT_RATIO, type WorkspaceTabSplit } from "$lib/workspace-tabs/model";
+  import {
+    DEFAULT_SPLIT_RATIO,
+    MIN_SPLIT_RATIO,
+    type WorkspacePaneScope,
+    type WorkspaceTabSplit,
+  } from "$lib/workspace-tabs/model";
   import {
     SPLIT_DIVIDER_SIZE,
     SPLIT_KEYBOARD_STEP,
@@ -12,6 +17,7 @@
     type WorkspaceSplitArea,
     type WorkspaceSplitLayout,
   } from "$lib/workspace-tabs/split-layout";
+  import { EMPTY_KEPT_PANES, nextKeptPanes, type KeptPanesState } from "$lib/workspace-tabs/kept-panes";
   import WorkspacePane from "./WorkspacePane.svelte";
 
   let {
@@ -20,6 +26,8 @@
     focusedTabId,
     onFocusPane,
     onResize,
+    reloads = { primary: 0, secondary: 0 },
+    keptViewLimit = 0,
     content,
     area = $bindable({ width: 0, height: 0 }),
   }: {
@@ -29,6 +37,10 @@
     focusedTabId: string;
     onFocusPane: (tabId: string) => void;
     onResize: (ratio: number) => void;
+    /** How many times each pane scope's view was reloaded; a reload mounts the view anew. */
+    reloads?: Readonly<Record<WorkspacePaneScope, number>>;
+    /** The most views that stay mounted and hidden after leaving the screen, so switching back to one rebuilds nothing. */
+    keptViewLimit?: number;
     content: Snippet<[WorkspaceShownPane]>;
     /** The size of the area the panes share, which decides how a split can show. */
     area?: WorkspaceSplitArea;
@@ -56,10 +68,31 @@
       ? DEFAULT_SPLIT_RATIO
       : fitSplitRatio(dragRatio ?? split?.ratio ?? DEFAULT_SPLIT_RATIO, extent, minSplitPaneLength(layout)),
   );
-  /** What a pane's view is mounted for, so switching between tabs of one view keeps that view mounted. */
-  const paneKey = (pane: WorkspaceShownPane): string => `${pane.scope}:${pane.view}`;
-  /** Panes in a fixed DOM order, so swapping sides or changing the split never moves or remounts a view. */
-  const stablePanes = $derived([...panes].sort((a, b) => paneKey(a).localeCompare(paneKey(b))));
+  /**
+   * What a pane's view is mounted for, so switching between tabs of one view keeps that view mounted. New tabs show
+   * nothing, so each keys by its own tab and two of them can show side by side. A reload of a scope mounts its view anew.
+   */
+  const paneKey = (pane: WorkspaceShownPane): string =>
+    pane.view === null ? `new:${pane.tabId}` : `${pane.scope}:${pane.view}:${reloads[pane.scope]}`;
+  /**
+   * What was shown and kept after the last change of the shown panes. It advances in the same derivation that renders
+   * the panes, so a view leaving the screen is kept in the same update instead of being destroyed first.
+   */
+  let keptState: KeptPanesState = EMPTY_KEPT_PANES;
+  const keptPanes = $derived.by(() => {
+    keptState = nextKeptPanes(keptState, panes, keptViewLimit, paneKey);
+    return keptState.kept;
+  });
+  /**
+   * Shown and kept panes in a fixed DOM order, so swapping sides, changing the split, or hiding a view never moves or
+   * remounts one.
+   */
+  const stablePanes = $derived(
+    [
+      ...panes.map((pane) => ({ key: paneKey(pane), pane, kept: false })),
+      ...keptPanes.map(({ key, pane }) => ({ key, pane, kept: true })),
+    ].sort((a, b) => a.key.localeCompare(b.key)),
+  );
 
   function paneIndex(pane: WorkspaceShownPane): number {
     return panes.findIndex((candidate) => candidate.tabId === pane.tabId);
@@ -126,14 +159,14 @@
   class:workspace-split-resizing={dragRatio !== null}
   data-split-layout={layout}
 >
-  {#each stablePanes as pane (paneKey(pane))}
-    {@const index = paneIndex(pane)}
-    {@const focused = pane.tabId === focusedTabId}
+  {#each stablePanes as { key, pane, kept } (key)}
+    {@const index = kept ? panes.length : paneIndex(pane)}
+    {@const focused = !kept && pane.tabId === focusedTabId}
     <WorkspacePane
       {focused}
       scope={pane.scope}
-      hidden={layout === "single" && panes.length > 1 && !focused}
-      painted={pane.view === "calendar"}
+      hidden={kept || (layout === "single" && panes.length > 1 && !focused)}
+      painted={pane.view === null || pane.view === "calendar" || pane.view === "projects"}
       order={index * 2}
       basis={paneBasis(pane)}
       onFocus={() => onFocusPane(pane.tabId)}

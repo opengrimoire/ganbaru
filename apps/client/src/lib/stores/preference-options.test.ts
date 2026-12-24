@@ -38,6 +38,7 @@ import {
   DEFAULT_TITLE_BAR_VISIBILITY,
   DEFAULT_LANGUAGE_PREFERENCE,
   TITLE_BAR_CONTROL_IDS,
+  TITLE_BAR_ICON_IDS,
   clampFocusIdleThresholdMinutes,
   clampFontScale,
   getFontFamilyById,
@@ -54,6 +55,7 @@ import {
   parseFocusBreakSoundIntervalSeconds,
   parseFocusPauseNotificationIntervalMinutes,
   parseLanguagePreference,
+  parseTitleBarOrder,
   parseTitleBarVisibility,
   normalizeProfileDisplayName,
   normalizeProfileFullName,
@@ -455,6 +457,32 @@ describe("focus preferences", () => {
     expect(clampFocusIdleThresholdMinutes(Number.NaN)).toBe(
       DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
     );
+  });
+});
+
+describe("title bar icon order", () => {
+  it("starts with the default order", () => {
+    for (const stored of [undefined, null, "bad", { music: 0 }, []]) {
+      expect(parseTitleBarOrder(stored)).toEqual(TITLE_BAR_ICON_IDS);
+    }
+  });
+
+  it("keeps a complete stored order", () => {
+    const stored = [...TITLE_BAR_ICON_IDS].reverse();
+    expect(parseTitleBarOrder(stored)).toEqual(stored);
+  });
+
+  it("drops unknown and repeated ids", () => {
+    const stored = ["settings", "calendar", 4, ...TITLE_BAR_ICON_IDS];
+    expect(parseTitleBarOrder(stored)).toEqual(["settings", ...TITLE_BAR_ICON_IDS.filter((id) => id !== "settings")]);
+  });
+
+  it("places an icon the stored order misses after the one it follows by default", () => {
+    const stored = [...TITLE_BAR_ICON_IDS].reverse().filter((id) => id !== "music" && id !== "updates");
+    const order = parseTitleBarOrder(stored);
+    expect(order[0]).toBe("updates");
+    expect(order.indexOf("music")).toBe(order.indexOf("quickNotes") + 1);
+    expect([...order].sort()).toEqual([...TITLE_BAR_ICON_IDS].sort());
   });
 });
 

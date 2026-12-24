@@ -1,7 +1,7 @@
 use crate::chat::credentials::{
     CredentialStore, CredentialStoreAvailability, CredentialStoreError, CredentialStoreErrorCode,
     CredentialStoreOperation, SecretValue, materialize_provider_environment,
-    provider_credential_reference,
+    provider_credential_reference, require_no_stored_sign_in_tokens, require_storable_variable,
 };
 use ganbaru_chat_contracts::models::{
     ChatErrorCode, CredentialReferenceId, ProviderInstanceConfig, ProviderInstanceId,
@@ -25,8 +25,6 @@ fn provider_configuration() -> ProviderInstanceConfig {
         "launchArguments": [],
         "environment": {},
         "credentialReferences": {},
-        "visibleModelIds": [],
-        "favoriteModelIds": [],
         "providerConfig": { "schemaVersion": 1, "value": {} }
     }))
     .unwrap()
@@ -124,8 +122,6 @@ fn serialized_provider_configuration_contains_only_opaque_references() {
         "launchArguments": [],
         "environment": {},
         "credentialReferences": { "API_TOKEN": "credential-1" },
-        "visibleModelIds": [],
-        "favoriteModelIds": [],
         "providerConfig": { "schemaVersion": 1, "value": {} }
     });
     let configuration: ProviderInstanceConfig = serde_json::from_value(input).unwrap();
@@ -158,6 +154,76 @@ fn materialized_environment_reads_secrets_without_persisting_values() {
     );
     assert!(resolved.credential_references.is_empty());
     assert!(!configuration.environment.contains_key("API_TOKEN"));
+}
+
+/// A Grok instance whose xAI key is a stored secret authenticates with that key once its
+/// configuration is resolved for launch, and with the account login before then.
+#[test]
+fn a_stored_xai_key_makes_grok_authenticate_with_the_api_key() {
+    use ganbaru_chat_contracts::models::{ProviderAuthSource, ProviderFamilyId};
+    use ganbaru_chat_providers::ProviderDriverRegistry;
+
+    let store = MemoryCredentialStore::default();
+    let mut configuration = provider_configuration();
+    configuration.family_id = ProviderFamilyId::new("grok").unwrap();
+    configuration.executable = "grok".to_string();
+    let reference =
+        provider_credential_reference(&configuration.instance_id, "XAI_API_KEY").unwrap();
+    store
+        .replace(&reference, &SecretValue::new(SENTINEL_SECRET).unwrap())
+        .unwrap();
+    configuration
+        .credential_references
+        .insert("XAI_API_KEY".to_string(), reference);
+
+    assert_eq!(
+        ProviderDriverRegistry.auth_source(&configuration),
+        Some(ProviderAuthSource::AccountLogin)
+    );
+    let resolved = materialize_provider_environment(&configuration, &store).unwrap();
+    assert_eq!(
+        resolved.environment.get("XAI_API_KEY").map(String::as_str),
+        Some(SENTINEL_SECRET)
+    );
+    assert_eq!(
+        ProviderDriverRegistry.auth_source(&resolved),
+        Some(ProviderAuthSource::ApiKey)
+    );
+    assert_eq!(
+        ProviderDriverRegistry.auth_source(&provider_configuration()),
+        None
+    );
+}
+
+/// A vendor account's sign-in token is refused as text and as a stored secret, before the store is
+/// read, while an API key stays usable both ways.
+#[test]
+fn vendor_sign_in_tokens_are_never_kept_by_ganbaru() {
+    const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+    let store = RecordingCredentialStore::default();
+    let mut as_text = provider_configuration();
+    as_text
+        .environment
+        .insert(TOKEN.to_string(), SENTINEL_SECRET.to_string());
+    let mut as_secret = provider_configuration();
+    as_secret.credential_references.insert(
+        TOKEN.to_string(),
+        provider_credential_reference(&as_secret.instance_id, TOKEN).unwrap(),
+    );
+    for configuration in [as_text, as_secret] {
+        let error = materialize_provider_environment(&configuration, &store).unwrap_err();
+        assert!(error.message.contains(TOKEN));
+        assert!(!error.message.contains(SENTINEL_SECRET));
+    }
+    assert!(store.reads.lock().unwrap().is_empty());
+    assert!(require_storable_variable(TOKEN).is_err());
+
+    let mut inherited = provider_configuration();
+    inherited
+        .environment
+        .insert(TOKEN.to_string(), format!("inherit:{TOKEN}"));
+    assert!(require_no_stored_sign_in_tokens(&inherited).is_ok());
+    assert!(require_storable_variable("ANTHROPIC_API_KEY").is_ok());
 }
 
 #[derive(Clone, Debug, Default)]

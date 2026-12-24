@@ -8,11 +8,10 @@ use sqlx::SqlitePool;
 pub(crate) type PortableRow = (String, String);
 
 /// Reads every portable row.
-pub(crate) async fn load_portable_rows(pool: &SqlitePool) -> Result<Vec<PortableRow>, String> {
+pub(crate) async fn load_portable_rows(pool: &SqlitePool) -> Result<Vec<PortableRow>, sqlx::Error> {
     sqlx::query_as::<_, PortableRow>("SELECT key, value FROM vault_preferences ORDER BY key")
         .fetch_all(pool)
         .await
-        .map_err(|error| format!("read portable preferences: {error}"))
 }
 
 /// Builds the nested preference object from the valid portable rows and device entries.
@@ -151,5 +150,18 @@ mod tests {
         let device = json!({ KEY: false });
         let local_choice = compose(&[row(KEY, "true")], device.as_object().unwrap());
         assert!(!behavior_from_view(&local_choice).confirm_multiline_terminal_paste);
+    }
+
+    #[test]
+    fn synced_notification_content_row_has_no_effect() {
+        const KEY: &str = "chat.behavior.notificationIncludeContent";
+
+        let synced_only = compose(&[row(KEY, "true")], &Map::new());
+        assert_eq!(value_at(&synced_only, KEY), None);
+        assert!(!behavior_from_view(&synced_only).notification_include_content);
+
+        let device = json!({ KEY: true });
+        let local_choice = compose(&[], device.as_object().unwrap());
+        assert!(behavior_from_view(&local_choice).notification_include_content);
     }
 }

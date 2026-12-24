@@ -339,7 +339,7 @@ function parseNotesHtmlExportDiagnostic(
       record.asset_id,
       `HTML export result.diagnostics[${index}].asset_id`,
     ),
-    comment_id: readNullableUuidString(
+    comment_id: readNullableString(
       record.comment_id,
       `HTML export result.diagnostics[${index}].comment_id`,
     ),

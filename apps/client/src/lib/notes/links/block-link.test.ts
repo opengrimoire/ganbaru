@@ -72,9 +72,9 @@ describe("notes block links", () => {
   });
 
   it("builds and parses discussion links with backend thread ids", () => {
-    const discussionId = "0123abcd-4567-0123-c0de-0123456789ab";
+    const discussionId = "notes-thread:0123456789abcdef0123456789abcdef:0123abcd-4567-0123-c0de-0123456789ab";
     const link = buildNotesDiscussionLink("http://localhost:1420/?view=calendar", { pageId, discussionId });
-    expect(link).toBe(`http://localhost:1420/?view=notes#notes?page=${pageId}&discussion=${discussionId}`);
+    expect(link).toBe(`http://localhost:1420/?view=notes#notes?page=${pageId}&${new URLSearchParams({ discussion: discussionId }).toString()}`);
     expect(parseNotesLinkHash(new URL(link).hash)).toEqual({ pageId, discussionId });
     expect(parseNotesBlockLinkHash(new URL(link).hash)).toBeNull();
   });

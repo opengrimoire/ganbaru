@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { blockPlainText } from "$lib/notes/blocks/factory";
+  import { blockEditableRichText } from "$lib/notes/blocks/factory";
+  import { notesStoredTextMap } from "$lib/notes/collaboration/stored-text";
   import {
     notesResolveSuggestionAnchor,
     openNotesSuggestionCount,
@@ -23,6 +24,7 @@
   let proposedDraft = $state("");
   let lastDraftKey = $state("");
   let actionBusyId = $state<string | null>(null);
+  let savingDraft = $state(false);
   const draft = $derived(notes.activeSuggestionDraft);
   const openSuggestionCount = $derived(openNotesSuggestionCount(notes.suggestions));
   const panelOpen = $derived(embedded || open);
@@ -57,21 +59,27 @@
 
   function isSuggestionTargetMissing(suggestion: NotesSuggestion): boolean {
     const block = notes.blockById(suggestion.block_id);
-    return !block || !notesResolveSuggestionAnchor(suggestion, blockPlainText(block));
+    return !block || !notesResolveSuggestionAnchor(suggestion, notesStoredTextMap(blockEditableRichText(block)).stored);
   }
 
   function suggestionErrorMessage(message: string): string {
     return message === "target_missing"
       ? t("notes.suggestionTargetMissing")
-      : t("notes.loadSuggestionsFailed", message);
+      : t("notes.loadSuggestionsFailed");
   }
 
+  /** Saves the open draft once, ignoring further saves while one is in flight. */
   async function saveSuggestionDraft(): Promise<void> {
     const currentDraft = draft;
-    if (!currentDraft || proposedDraft === currentDraft.original_text) return;
-    await notes.createSuggestion(proposedDraft);
-    proposedDraft = "";
-    lastDraftKey = "";
+    if (savingDraft || !currentDraft || proposedDraft === currentDraft.original_text) return;
+    savingDraft = true;
+    try {
+      await notes.createSuggestion(proposedDraft);
+      proposedDraft = "";
+      lastDraftKey = "";
+    } finally {
+      savingDraft = false;
+    }
   }
 
   async function runSuggestionAction(
@@ -138,7 +146,7 @@
       </div>
 
       {#if notes.suggestionsError}
-        <Notice class="mt-2 text-[0.8rem]" message={suggestionErrorMessage(notes.suggestionsError)} />
+        <Notice class="mt-2 text-[0.8rem]" message={suggestionErrorMessage(notes.suggestionsError)} copy={notes.suggestionsError === "target_missing" ? false : notes.suggestionsError} />
       {/if}
 
       {#if draft}
@@ -166,7 +174,7 @@
             <button
               class="rounded-md bg-primary px-2.5 py-1.5 text-[0.8rem] font-medium text-primary-foreground disabled:opacity-50"
               type="button"
-              disabled={proposedDraft === draft.original_text}
+              disabled={savingDraft || proposedDraft === draft.original_text}
               onclick={() => {
                 void saveSuggestionDraft();
               }}

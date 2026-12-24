@@ -1,0 +1,20 @@
+[package]
+name = "ganbaru-navigation"
+version = "0.1.0"
+description = "Ganbaru place search for the search tab: text folding, matching, ranking, and bounded sessions"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

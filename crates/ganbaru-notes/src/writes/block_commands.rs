@@ -39,7 +39,7 @@ pub async fn append_block_children(
 }
 
 /// Append validated children inside the caller's durable editor transaction.
-pub(super) async fn append_block_children_tx(
+pub(crate) async fn append_block_children_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     request: NoteAppendBlockChildren,
     record_history: bool,
@@ -202,7 +202,7 @@ pub async fn trash_block(
 }
 
 /// Preserve the complete trash-owned graph inside a compound edit.
-pub(super) async fn trash_block_tx(
+pub(crate) async fn trash_block_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     block_id: &str,
     in_trash: bool,

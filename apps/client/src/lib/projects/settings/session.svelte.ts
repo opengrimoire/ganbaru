@@ -3,6 +3,7 @@ import {
   emptyProjectDraft,
   projectDraftDirty,
   projectDraftFromProject,
+  projectLifecycleChangeFromDraft,
   projectUpdateFromDraft,
   type ProjectDraft,
   type ProjectDraftError,
@@ -25,8 +26,8 @@ import {
   type NewCustomFieldOptionDraft,
   type CustomFieldDraftError,
 } from "./custom-field-drafts";
-import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { userErrorMessage } from "$lib/i18n/user-errors";
 import { getProjects, type ProjectsStore } from "$lib/stores/projects.svelte";
 import {
   PROJECT_TAG_DEFAULT_COLOR,
@@ -188,13 +189,6 @@ export function createProjectSettingsSession(options: ProjectSettingsSessionOpti
     state.newCustomFieldOptionName = "";
   }
 
-  function synchronizeLockedIdentity(project: Project): void {
-    if (!projectHasLockedSystemIdentity(project)) return;
-    if (state.projectDraftId !== project.id || state.projectDraft.name === project.name) return;
-    state.projectDraft.name = project.name;
-    state.projectDraft.groupId = project.groupId;
-  }
-
   function discard(
     project: Project,
     collections: ProjectSettingsSessionCollections,
@@ -254,7 +248,7 @@ export function createProjectSettingsSession(options: ProjectSettingsSessionOpti
 
   function projectDraftErrorMessage(error: ProjectDraftError): string {
     if (error === "name_required") return t("projects.settings.nameRequired");
-    if (error === "group_required") return t("projects.settings.groupRequired");
+    if (error === "group_unavailable") return t("projects.settings.groupUnavailable");
     return t("projects.settings.invalidDuration");
   }
 
@@ -330,6 +324,7 @@ export function createProjectSettingsSession(options: ProjectSettingsSessionOpti
       return false;
     }
 
+    const lifecycleChange = projectLifecycleChangeFromDraft(project.id, state.projectDraft);
     const shouldRevealInactive = shouldUpdateProject && state.projectDraft.status !== "active";
     state.projectSettingsSaving = true;
     state.projectSettingsError = null;
@@ -343,6 +338,10 @@ export function createProjectSettingsSession(options: ProjectSettingsSessionOpti
             musicAssignmentsUpdatedAt: musicUpdate.updatedAt,
           } : {}),
         });
+        if (lifecycleChange) {
+          await projects.setProjectStatus(project, lifecycleChange.next, lifecycleChange.expected);
+          state.projectDraft.openedStatus = lifecycleChange.next;
+        }
         onProjectSaved?.();
       }
       for (const draft of statusResult.drafts) {
@@ -426,10 +425,7 @@ export function createProjectSettingsSession(options: ProjectSettingsSessionOpti
       if (shouldRevealInactive) options.onRevealInactive();
       return true;
     } catch (error) {
-      state.projectSettingsError = t(
-        "projects.settings.saveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      state.projectSettingsError = userErrorMessage(error, t("projects.settings.saveFailed"));
       return false;
     } finally {
       state.projectSettingsSaving = false;
@@ -440,7 +436,6 @@ export function createProjectSettingsSession(options: ProjectSettingsSessionOpti
     state,
     load,
     discard,
-    synchronizeLockedIdentity,
     dirty,
     setCustomFieldDraftError,
     save,

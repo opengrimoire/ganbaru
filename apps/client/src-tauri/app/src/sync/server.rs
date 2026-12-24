@@ -3,13 +3,15 @@
 //! through the replica relay API; the server configuration entry runs through the service as an
 //! authority action, and an anchor server is set up in `anchor_server`.
 
-use ganbaru_handoff::protocol::relay::RELAY_PROTOCOL_VERSION;
+use crate::sync::lan::pairing::PairingManager;
 use ganbaru_sync::local;
-use ganbaru_sync_contracts::ServerMode;
 use ganbaru_sync_contracts::ids::hex;
+use ganbaru_sync_contracts::{Server, ServerMode};
+use ganbaru_sync_network::protocol::anchor::CompanionReason;
+use ganbaru_sync_replica::companion_setup::refusal;
 use ganbaru_sync_replica::relay::{RelayError, RelayProblem, RelayTarget, probe};
 use serde::Serialize;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 use super::authority::{authorization, own_is_admin};
 use super::host::{AppHost, SyncHost};
@@ -22,13 +24,13 @@ use super::commands::run_authority;
 #[cfg(desktop)]
 use super::service::{AuthorityAction, SyncRuntime, blocking};
 #[cfg(desktop)]
-use ganbaru_handoff::protocol::anchor::{ANCHOR_SETUP_TEXT_PREFIX, AnchorSetupCode};
-#[cfg(desktop)]
-use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TEXT_PREFIX, RelaySetupCode};
-#[cfg(desktop)]
 use ganbaru_sync::Engine;
 #[cfg(desktop)]
-use ganbaru_sync_contracts::{AdminKeyPair, Server, SpaceId};
+use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
+#[cfg(desktop)]
+use ganbaru_sync_network::protocol::anchor::{ANCHOR_SETUP_TEXT_PREFIX, AnchorSetupCode};
+#[cfg(desktop)]
+use ganbaru_sync_network::protocol::relay::{RELAY_SETUP_TEXT_PREFIX, RelaySetupCode};
 #[cfg(desktop)]
 use ganbaru_sync_replica::anchor_link::ServerTarget;
 #[cfg(desktop)]
@@ -54,19 +56,19 @@ use tauri::State;
     )
 )]
 pub enum SyncServerError {
-    /// The user did not confirm that the server cryptography has had no external review.
-    Unacknowledged,
     /// The text is not a server setup code.
     InvalidCode,
     /// The anchor server refused the setup secret, which is wrong, used, or expired.
     SetupRefused,
+    /// No address of the anchor server accepted a connection.
+    Unreachable,
     /// The anchor server speaks an older protocol than this device.
     ServerNeedsUpdate,
     /// The anchor server speaks a newer protocol than this device.
     DeviceNeedsUpdate,
     /// The server anchors the vault, so another device takes the anchor before it goes.
     ServerIsAnchor,
-    /// The active vault has not joined a sync space.
+    /// The active vault has no sync space, and could not found one in time.
     NotSyncing,
     /// This device does not hold a live admin key of the space.
     NotAdmin,
@@ -98,6 +100,11 @@ impl From<AnchorSetupError> for SyncServerError {
             AnchorSetupError::ServerNeedsUpdate => Self::ServerNeedsUpdate,
             AnchorSetupError::DeviceNeedsUpdate => Self::DeviceNeedsUpdate,
             AnchorSetupError::Refused => Self::SetupRefused,
+            AnchorSetupError::NoVault => String::from("the server runs no vault yet").into(),
+            AnchorSetupError::Unreachable(detail) => {
+                eprintln!("sync server: could not reach the server: {detail}");
+                Self::Unreachable
+            }
             AnchorSetupError::Other(detail) => detail.into(),
         }
     }
@@ -137,7 +144,8 @@ pub struct SyncServerProbe {
     pub protocol_version: Option<u16>,
     /// Whether this build speaks that protocol version.
     pub compatible: bool,
-    /// Why the probe failed, `None` when the relay answered.
+    /// Why the probe failed, or which side needs an update when the relay answered with a
+    /// version this build does not speak; `None` when it answered in a version this build speaks.
     pub problem: Option<RelayProblem>,
 }
 
@@ -145,11 +153,14 @@ impl SyncServerProbe {
     /// The probe result of `outcome`.
     fn of(outcome: Result<u16, RelayError>) -> Self {
         match outcome {
-            Ok(version) => Self {
-                protocol_version: Some(version),
-                compatible: version == RELAY_PROTOCOL_VERSION,
-                problem: None,
-            },
+            Ok(version) => {
+                let problem = RelayProblem::of_answered_version(version);
+                Self {
+                    protocol_version: Some(version),
+                    compatible: problem.is_none(),
+                    problem,
+                }
+            }
             Err(error) => {
                 eprintln!("sync server probe: {}", error.detail);
                 Self {
@@ -175,6 +186,19 @@ pub struct SyncServerView {
     pub can_manage: bool,
     /// A probe of a relay, `None` for an anchor server.
     pub probe: Option<SyncServerProbe>,
+    /// The delivery to other people that an anchor server runs, `None` while it is off.
+    pub companion: Option<SyncCompanionView>,
+}
+
+/// The delivery to other people that a full copy runs beside itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncCompanionView {
+    /// Addresses other people use, as `host:port`.
+    pub endpoints: Vec<String>,
+    pub probe: SyncServerProbe,
+    /// Why the server does not run it, `None` while it answers or when the server did not say.
+    pub reason: Option<CompanionReason>,
 }
 
 /// What removing the server did at the relay: the configuration removal always waits for the
@@ -249,11 +273,39 @@ pub(super) async fn admin_context<R: Runtime>(
     }
     let keys = AppHost::of(app).key_store()?;
     let admin_vault = vault_id.clone();
-    let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault))
+    let space = space_id(app).await?;
+    let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault, &space))
         .await?
         .ok_or(SyncServerError::NotAdmin)?;
-    let space = space_id(app).await?;
     Ok((view, AdminContext { space, admin }))
+}
+
+/// The relay the active vault shares through, with the space and this desktop's admin key, which
+/// together answer for a mailbox the relay creates without a setup code.
+#[cfg(desktop)]
+pub(crate) struct VaultRelay {
+    /// The relay for sharing of the vault: its relay, or the companion of its anchor server.
+    pub target: RelayTarget,
+    /// The vault's space, whose admins the relay takes claims from.
+    pub space: SpaceId,
+    /// This desktop's admin key of the space.
+    pub admin: AdminKeyPair,
+}
+
+/// The relay of the active vault with this desktop's admin key. Refuses with `NotSyncing` before
+/// the vault syncs, `NotAdmin` on a desktop that is not a live admin, and `NoServer` when the
+/// space names no server or an anchor server that delivers to nobody else.
+#[cfg(desktop)]
+pub(crate) async fn vault_relay<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<VaultRelay, SyncServerError> {
+    let (view, context) = admin_context(app).await?;
+    let target = RelayTarget::for_sharing(&view).ok_or(SyncServerError::NoServer)?;
+    Ok(VaultRelay {
+        target,
+        space: context.space,
+        admin: context.admin,
+    })
 }
 
 /// A connection to the active vault's database with its sync space.
@@ -303,25 +355,109 @@ async fn newest_space_key<R: Runtime>(
 }
 
 /// On a live admin desktop, adds the server a pasted setup code names to the active vault.
-/// `acknowledged_unreviewed` confirms the user accepted that the server cryptography has had no
-/// external review. `take_anchor` asks an anchor server to take the anchor once it can; a relay
-/// ignores it.
+/// `take_anchor` asks an anchor server to take the anchor once it can; a relay ignores it.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn sync_add_server<R: Runtime>(
     app: AppHandle<R>,
     runtime: State<'_, SyncRuntime>,
     code: String,
-    acknowledged_unreviewed: bool,
     take_anchor: bool,
 ) -> Result<SyncServerAdded, SyncServerError> {
-    if !acknowledged_unreviewed {
-        return Err(SyncServerError::Unacknowledged);
-    }
-    match parse_setup_code(&code)? {
+    let code = parse_setup_code(&code)?;
+    let started = start_syncing(&app, &runtime).await?;
+    let added = match code {
         SetupCode::Relay(code) => add_relay(&app, &runtime, code).await,
         SetupCode::Anchor(code) => add_anchor_server(&app, &runtime, &code, take_anchor).await,
+    };
+    if added.is_err()
+        && let Some(marker) = started
+    {
+        // The space stays founded; without its server this desktop stops syncing again.
+        remove_sync_marker(&marker);
     }
+    added
+}
+
+/// How long a desktop that syncs with nothing waits for its space and first key epoch. Founding
+/// records everything the vault already holds before it seals the key, so a large vault needs
+/// more than one pass.
+#[cfg(desktop)]
+const FOUNDING_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+#[cfg(desktop)]
+const FOUNDING_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+#[cfg(desktop)]
+fn remove_sync_marker(marker: &std::path::Path) {
+    if let Err(error) = std::fs::remove_file(marker) {
+        eprintln!("sync: remove the server sync marker: {error}");
+    }
+}
+
+/// Makes the active vault sync when nothing does yet: marks it as syncing through a server and
+/// waits until the service founded its space and opened a key epoch. Returns the marker it wrote,
+/// so a failed add can remove it, or `None` when the vault already syncs. A vault that has a space
+/// but syncs through nothing starts again only on the device that anchors it: a copy removed from
+/// another device's space stays unsynced, since that space is no longer its to sequence.
+#[cfg(desktop)]
+async fn start_syncing<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime: &SyncRuntime,
+) -> Result<Option<std::path::PathBuf>, SyncServerError> {
+    let host = AppHost::of(app);
+    if host.sync_enabled()? {
+        return Ok(None);
+    }
+    if let Some(view) = authorization(app).await?
+        && view.anchor_device_id != host.device_id()?
+    {
+        return Err(SyncServerError::NotSyncing);
+    }
+    let files = host.sync_files(&host.active_vault_id()?)?;
+    let marker = files.server_sync_path();
+    blocking(move || files.mark_server_sync()).await?;
+    match wait_for_space_key(app, runtime).await {
+        Ok(()) => Ok(Some(marker)),
+        Err(error) => {
+            remove_sync_marker(&marker);
+            Err(error)
+        }
+    }
+}
+
+/// Waits until the active vault has an authorization and an open key epoch. The service commits
+/// the authorization well before it seals the first epoch, so the authorization alone does not
+/// mean the space can be used.
+#[cfg(desktop)]
+async fn wait_for_space_key<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime: &SyncRuntime,
+) -> Result<(), SyncServerError> {
+    let deadline = tokio::time::Instant::now() + FOUNDING_WAIT;
+    loop {
+        runtime.sync_now();
+        tokio::time::sleep(FOUNDING_POLL).await;
+        if authorization(app).await?.is_some() {
+            match newest_space_key(app).await {
+                Ok(_) => return Ok(()),
+                Err(SyncServerError::NoKeys | SyncServerError::NotSyncing) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(SyncServerError::NotSyncing);
+        }
+    }
+}
+
+/// Makes the active vault sync when nothing does yet, so a person with one computer and no server
+/// of their own can share and join.
+#[cfg(desktop)]
+pub(crate) async fn ensure_syncing<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime: &SyncRuntime,
+) -> Result<(), SyncServerError> {
+    start_syncing(app, runtime).await.map(drop)
 }
 
 /// Claims the relay `code` names for the active vault's space and proposes the server
@@ -357,6 +493,7 @@ async fn add_relay<R: Runtime>(
         mode: ServerMode::Relay,
         endpoints: code.endpoints,
         certificate_fingerprint: code.certificate_fingerprint,
+        companion: None,
     };
     if let Err(error) = run_authority(runtime, AuthorityAction::SetServer(Some(server))).await {
         if let Err(cleanup) =
@@ -450,14 +587,55 @@ pub async fn sync_server_status<R: Runtime>(
         certificate_fingerprint: hex(&server.certificate_fingerprint),
         can_manage,
         probe,
+        companion: companion_view(&app, server, can_manage).await?,
+    }))
+}
+
+/// Whether the active vault's server is a full copy that also delivers to other people. Reads
+/// only local state.
+#[tauri::command]
+pub async fn sync_server_delivers<R: Runtime>(app: AppHandle<R>) -> Result<bool, SyncServerError> {
+    let view = authorization(&app).await?;
+    Ok(view
+        .and_then(|view| view.server)
+        .is_some_and(|server| server.companion.is_some()))
+}
+
+/// Probes the companion `server` names. When it does not answer, an admin device asks the server
+/// for the reason, which also makes the server try again.
+async fn companion_view<R: Runtime>(
+    app: &AppHandle<R>,
+    server: &Server,
+    can_manage: bool,
+) -> Result<Option<SyncCompanionView>, SyncServerError> {
+    let Some(companion) = &server.companion else {
+        return Ok(None);
+    };
+    let target = RelayTarget {
+        endpoints: companion.endpoints.clone(),
+        certificate_fingerprint: companion.certificate_fingerprint,
+    };
+    let space = space_id(app).await?;
+    let probe = SyncServerProbe::of(probe(&target, space, RELAY_LOOPBACK).await);
+    let reason = if can_manage && probe.protocol_version.is_none() {
+        let manager = app.state::<PairingManager>().inner().clone();
+        refusal(&manager, server, RELAY_LOOPBACK).await
+    } else {
+        None
+    };
+    Ok(Some(SyncCompanionView {
+        endpoints: companion.endpoints.clone(),
+        probe,
+        reason,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ganbaru_sync_network::protocol::relay::RELAY_PROTOCOL_VERSION;
     #[cfg(desktop)]
-    use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TOKEN_BYTES, RelaySetupToken};
+    use ganbaru_sync_network::protocol::relay::{RELAY_SETUP_TOKEN_BYTES, RelaySetupToken};
 
     #[test]
     fn server_errors_reach_the_frontend_as_codes() {
@@ -481,6 +659,9 @@ mod tests {
         assert_eq!(answered.problem, None);
         let newer = SyncServerProbe::of(Ok(RELAY_PROTOCOL_VERSION + 1));
         assert!(!newer.compatible);
+        assert_eq!(newer.problem, Some(RelayProblem::DeviceNeedsUpdate));
+        let older = SyncServerProbe::of(Ok(RELAY_PROTOCOL_VERSION - 1));
+        assert_eq!(older.problem, Some(RelayProblem::RelayNeedsUpdate));
         let silent = SyncServerProbe::of(Err(RelayError::new(
             RelayProblem::Unreachable,
             "no address answered",
@@ -530,6 +711,10 @@ mod tests {
         assert_eq!(
             SyncServerError::from(AnchorSetupError::Refused),
             SyncServerError::SetupRefused
+        );
+        assert_eq!(
+            SyncServerError::from(AnchorSetupError::Unreachable("timed out".to_string())),
+            SyncServerError::Unreachable
         );
         assert_eq!(
             SyncServerError::from(AnchorSetupError::Other("reset".to_string())),

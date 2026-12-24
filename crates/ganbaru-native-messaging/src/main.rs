@@ -1,20 +1,23 @@
 use chrono::{DateTime, SecondsFormat, Utc};
+use ganbaru_distractions_authority::ActivePhase;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 mod config;
 mod events;
+mod popup_state;
 mod rules;
 mod snapshot;
 mod spool;
 
 use config::{is_protected_app_name, normalize_app_name, normalize_host_rule};
 use events::log_block_event;
+use popup_state::{PopupState, popup_state_at};
 use rules::{decide_url_with_limits, feed_fingerprint, host_from_url, rules_fingerprint};
 use snapshot::{
-    StateSnapshot, config_dir_candidates, is_valid_local_date, load_snapshot, runtime_status,
-    should_enforce,
+    RuntimeStatus, StateSnapshot, config_dir_candidates, is_valid_local_date, load_snapshot,
+    runtime_status, should_enforce,
 };
 use spool::{UsageSample, record_usage_sample};
 
@@ -65,6 +68,9 @@ struct NativeResponse {
     matched_rule_name: Option<String>,
     reason: Option<String>,
     environment_name: &'static str,
+    /// Answer to `get_popup_state`, absent from every other response.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    popup_state: Option<PopupState>,
 }
 
 fn main() {
@@ -85,6 +91,7 @@ fn main() {
             matched_rule_name: None,
             reason: Some(reason),
             environment_name: "Ganbaru",
+            popup_state: None,
         },
     };
 
@@ -108,12 +115,13 @@ fn run() -> Result<NativeResponse, String> {
     {
         eprintln!("failed to record extension connection: {err}");
     }
-    let mut response = response_from_snapshot(&snapshot);
+    let status = runtime_status(&snapshot);
+    let mut response = response_from_snapshot(&snapshot, &status);
 
     if request.message_type == "decide_url" {
         if let Some(host) = normalized_request_host(&request) {
             response.host = Some(host.clone());
-            let regular_rules_active = should_enforce(&snapshot, &response);
+            let regular_rules_active = should_enforce(&snapshot.config, &status);
             let decision = decide_url_with_limits(
                 &host,
                 request.url.as_deref(),
@@ -143,6 +151,8 @@ fn run() -> Result<NativeResponse, String> {
             }
             Err(reason) => response.reason = Some(reason),
         }
+    } else if request.message_type == "get_popup_state" {
+        response.popup_state = Some(popup_state_at(&snapshot, now_utc()));
     } else if request.message_type != "get_state" {
         response.reason = Some(format!(
             "unsupported message type '{}'",
@@ -232,32 +242,28 @@ fn write_native_message(response: &NativeResponse) -> Result<(), String> {
     stdout.flush().map_err(|e| e.to_string())
 }
 
-fn response_from_snapshot(snapshot: &StateSnapshot) -> NativeResponse {
-    let (active, phase, remaining_seconds, reason) = runtime_status(snapshot);
-    let paused = snapshot
-        .runtime
-        .as_ref()
-        .is_some_and(|runtime| active && runtime.paused);
-    let pause_reason = snapshot.runtime.as_ref().and_then(|runtime| {
-        (active && runtime.paused)
-            .then(|| runtime.pause_reason.clone())
-            .flatten()
-    });
+fn response_from_snapshot(snapshot: &StateSnapshot, status: &RuntimeStatus) -> NativeResponse {
+    let active = status.active_phase();
     NativeResponse {
         message_type: "decision",
         host_name: native_host_name(),
         connected: snapshot.config_dir.is_some(),
-        active,
-        paused,
-        pause_reason,
-        phase,
-        remaining_seconds,
+        active: active.is_some(),
+        paused: active.is_some_and(ActivePhase::is_paused),
+        pause_reason: active
+            .and_then(ActivePhase::pause_reason)
+            .map(|reason| reason.as_str().to_string()),
+        phase: active
+            .map_or("inactive", |active| active.phase.as_str())
+            .to_string(),
+        remaining_seconds: status.remaining_seconds,
         rules_fingerprint: rules_fingerprint(&snapshot.config, snapshot.limit_state.as_ref()),
         blocked: false,
         host: None,
         matched_rule_name: None,
-        reason,
+        reason: status.reason.map(|reason| reason.as_str().to_string()),
         environment_name: "Ganbaru",
+        popup_state: None,
     }
 }
 

@@ -1,16 +1,6 @@
 <script lang="ts">
-  import FolderOpen from "@lucide/svelte/icons/folder-open";
-  import FolderInput from "@lucide/svelte/icons/folder-input";
-  import Folder from "@lucide/svelte/icons/folder";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import Minus from "@lucide/svelte/icons/minus";
-  import Square from "@lucide/svelte/icons/square";
-  import X from "@lucide/svelte/icons/x";
-  import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
-  import WindowResizeHandles from "$lib/components/WindowResizeHandles.svelte";
-  import { isCloseWindowShortcut } from "$lib/windows/title-bar-shortcuts";
+  import { onMount, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     clearPreVaultLanguagePreference,
@@ -23,13 +13,15 @@
     pickOpenVault,
     pickCreateVault,
     useDefaultVault,
-    type VaultErrorAction,
     type VaultDefaultLocation,
     type VaultInfo,
   } from "$lib/vault/state";
-  import VaultSetupContent from "./VaultSetupContent.svelte";
+  import { WELCOME_LINK_CLASS } from "$lib/vault/welcome-layout";
+  import { WELCOME_DATA_STEP } from "$lib/vault/welcome-steps";
+  import OnboardingWindowFrame from "./OnboardingWindowFrame.svelte";
   import VaultWelcomeContent from "./VaultWelcomeContent.svelte";
-  import { onboardingPrimaryAction } from "$lib/vault/onboarding-primary-action";
+  import WelcomeDataStep from "./welcome/WelcomeDataStep.svelte";
+  import { NO_VAULT_SETUP_ERRORS, recordVaultSetupFailure, vaultSetupErrorText, type VaultSetupErrors } from "./vault-setup-errors";
 
   let {
     initialError = null,
@@ -39,21 +31,18 @@
     onReady: (info: VaultInfo, preparation: Promise<void>) => void | Promise<void>;
   } = $props();
 
-  const appWindow = getCurrentWindow();
   const localization = getLocalization();
   const { t } = localization;
   const fallbackDefaultPath = import.meta.env.DEV
     ? "Documents/Ganbaru Dev"
     : "Documents/Ganbaru";
-  type SetupError = { raw: unknown; action: VaultErrorAction };
-
   let defaultLocation = $state<VaultDefaultLocation | null>(null);
   let busy = $state<"default" | "change" | "import" | null>(null);
-  let setupError = $state<SetupError | null>(null);
-  let isMaximized = $state(true);
-  let welcomeComplete = $state(false);
+  let setupErrors = $state.raw<VaultSetupErrors>(NO_VAULT_SETUP_ERRORS);
+  /** A vault that failed to open at startup skips the language screen and lands on the data screen with the error. */
+  let step = $state(untrack(() => (initialError ? WELCOME_DATA_STEP : 0)));
   const error = $derived(
-    setupError ? formatVaultError(setupError.raw, setupError.action, t) : null,
+    vaultSetupErrorText(setupErrors, (failure) => formatVaultError(failure.raw, failure.action, t)),
   );
 
   function safeStorage(): Storage | undefined {
@@ -66,52 +55,18 @@
   }
 
   onMount(() => {
-    let cleanupResize: (() => void) | undefined;
-    let disposed = false;
-    function handleGlobalShortcut(event: KeyboardEvent): void {
-      if (!isCloseWindowShortcut(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      requestQuit();
+    if (initialError) {
+      setupErrors = recordVaultSetupFailure(setupErrors, "attempt", { raw: initialError, action: "startup" });
     }
-
-    setupError = initialError ? { raw: initialError, action: "startup" } : null;
     void loadDefaultLocation();
-    void appWindow.isMaximized().then((value) => {
-      if (!disposed) isMaximized = value;
-    });
-    void appWindow.onResized(() => {
-      if (disposed) return;
-      void appWindow.isMaximized().then((value) => {
-        if (!disposed) isMaximized = value;
-      });
-    }).then((unlisten) => {
-      if (disposed) {
-        unlisten();
-        return;
-      }
-      cleanupResize = unlisten;
-    });
-    window.addEventListener("keydown", handleGlobalShortcut, { capture: true });
-
-    return () => {
-      disposed = true;
-      cleanupResize?.();
-      window.removeEventListener("keydown", handleGlobalShortcut, { capture: true });
-    };
   });
-
-  function requestQuit(): void {
-    void invoke("force_quit");
-  }
 
   async function loadDefaultLocation(): Promise<void> {
     try {
       defaultLocation = await getDefaultVaultLocation();
     } catch (err) {
       console.warn("Could not load the default vault location:", err);
-      setupError = { raw: err, action: "general" };
+      setupErrors = recordVaultSetupFailure(setupErrors, "location", { raw: err, action: "general" });
     }
   }
 
@@ -147,115 +102,46 @@
       }
     } catch (err) {
       console.warn(`Could not ${mode} the vault:`, err);
-      setupError = { raw: err, action: mode };
+      setupErrors = recordVaultSetupFailure(setupErrors, "attempt", { raw: err, action: mode });
     } finally {
       busy = null;
     }
   }
 </script>
 
-{#snippet setupActions()}
-  <div class="grid gap-2">
-    <button
-      use:onboardingPrimaryAction
-      type="button"
-      onclick={() => void chooseVault("default")}
-      disabled={busy !== null}
-      class="flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      {#if busy === "default"}
-        <LoaderCircle size={16} strokeWidth={2} class="animate-spin" />
-      {:else}
-        <Folder size={16} strokeWidth={1.8} />
-      {/if}
-      <span>{t("vaultSetup.useDefaultFolder")}</span>
-    </button>
-
-    <div class="grid gap-2 min-[560px]:grid-cols-2">
-      <button
-        type="button"
-        onclick={() => void chooseVault("change")}
-        disabled={busy !== null}
-        class="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {#if busy === "change"}
-          <LoaderCircle size={16} strokeWidth={2} class="animate-spin" />
-        {:else}
-          <FolderOpen size={16} strokeWidth={1.8} />
-        {/if}
-        <span>{t("vaultSetup.changeFolder")}</span>
-      </button>
-
-      <button
-        type="button"
-        onclick={() => void chooseVault("import")}
-        disabled={busy !== null}
-        class="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {#if busy === "import"}
-          <LoaderCircle size={16} strokeWidth={2} class="animate-spin" />
-        {:else}
-          <FolderInput size={16} strokeWidth={1.8} />
-        {/if}
-        <span>{t("vaultSetup.importFolder")}</span>
-      </button>
-    </div>
-  </div>
+{#snippet dataStep()}
+  <WelcomeDataStep
+    headline={t("vaultSetup.title")}
+    location={defaultLocation?.path ?? fallbackDefaultPath}
+    locationLabel={t("vaultSetup.defaultLocation")}
+    places={defaultLocation?.places}
+    {error}
+    choices={dataChoices}
+  />
 {/snippet}
 
-<main
-  class="setup-shell app-shell relative h-screen w-screen overflow-hidden bg-background text-foreground"
->
-  <div class="flex h-full min-h-0 flex-col">
-    <header
-      data-tauri-drag-region
-      class="flex h-(--titlebar-h) shrink-0 items-center justify-end bg-background text-foreground"
-    >
-      <div data-tauri-drag-region class="min-w-0 flex-1 self-stretch"></div>
-      <div class="flex h-full">
-        <button
-          type="button"
-          aria-label={t("common.minimize")}
-          onclick={() => void appWindow.minimize()}
-          class="flex h-full w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <Minus size={14} strokeWidth={1.8} />
-        </button>
-        <button
-          type="button"
-          aria-label={isMaximized ? t("common.restore") : t("common.maximize")}
-          onclick={() => void appWindow.toggleMaximize()}
-          class="flex h-full w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <Square size={12} strokeWidth={1.8} />
-        </button>
-        <button
-          type="button"
-          aria-label={t("window.close")}
-          onclick={requestQuit}
-          class="flex h-full w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground"
-        >
-          <X size={15} strokeWidth={2} />
-        </button>
-      </div>
-    </header>
+{#snippet dataChoices()}
+  <button type="button" onclick={() => void chooseVault("change")} disabled={busy !== null} class={WELCOME_LINK_CLASS}>
+    {t("vaultSetup.changeFolder")}
+    {#if busy === "change"}<LoaderCircle size={14} strokeWidth={2} class="animate-spin" aria-hidden="true" />{/if}
+  </button>
+  <button type="button" onclick={() => void chooseVault("import")} disabled={busy !== null} class={WELCOME_LINK_CLASS}>
+    {t("vaultSetup.importFolder")}
+    {#if busy === "import"}<LoaderCircle size={14} strokeWidth={2} class="animate-spin" aria-hidden="true" />{/if}
+  </button>
+{/snippet}
 
-    <div class="min-h-0 flex-1 bg-background">
-      {#if !welcomeComplete}
-        <VaultWelcomeContent onContinue={() => { welcomeComplete = true; }} />
-      {:else}
-        <VaultSetupContent
-          intro={t("vaultSetup.intro")}
-          developmentWarning={defaultLocation?.developmentBuild
-            ? t("vaultSetup.developmentBuildWarning", defaultLocation.folderName)
-            : null}
-          location={defaultLocation?.path ?? fallbackDefaultPath}
-          actions={setupActions}
-          {error}
-        />
-      {/if}
-    </div>
-  </div>
-
-  <WindowResizeHandles disabled={isMaximized} />
-</main>
+<OnboardingWindowFrame class="setup-shell app-shell">
+  <VaultWelcomeContent
+    stage="setup"
+    bind:step
+    data={dataStep}
+    last={{
+      label: t("vaultSetup.useDefaultFolder"),
+      onClick: () => void chooseVault("default"),
+      busy: busy === "default",
+      disabled: busy !== null,
+    }}
+    lastBackDisabled={busy !== null}
+  />
+</OnboardingWindowFrame>

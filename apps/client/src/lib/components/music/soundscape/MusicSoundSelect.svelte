@@ -5,6 +5,7 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Search from "@lucide/svelte/icons/search";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
   import { soundChoicesEqual, type MusicSoundChoice } from "$lib/music/sound-choice";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
@@ -14,7 +15,8 @@
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { pickSelectPopoverGeometry, type SelectPopoverGeometry } from "$lib/utils/select-popover-position";
+  import type { SelectPopoverGeometry } from "$lib/utils/select-popover-position";
+  import { placeSelectPopover } from "$lib/utils/select-popover-placement";
   import AudioLinesXIcon from "./AudioLinesXIcon.svelte";
   import MusicSoundscapeIcon from "./MusicSoundscapeIcon.svelte";
 
@@ -36,6 +38,7 @@
   } = $props();
 
   const localization = getLocalization();
+  const viewport = getViewport();
   const { t } = localization;
   const soundscape = getSoundscapeStore();
   const id = $props.id();
@@ -95,16 +98,9 @@
   /** Match the playlist chooser's width and keep the menu within the viewport. */
   function position(): void {
     if (!trigger) return;
-    geometry = pickSelectPopoverGeometry({
-      triggerRect: trigger.getBoundingClientRect(),
-      boundaryRect: {
-        top: 8,
-        left: 8,
-        right: window.innerWidth - 8,
-        bottom: window.innerHeight - 8,
-        width: window.innerWidth - 16,
-        height: window.innerHeight - 16,
-      },
+    geometry = placeSelectPopover({
+      trigger,
+      popover: popover ?? undefined,
       contentHeight: Math.min(popover?.scrollHeight ?? POPOVER_MAX_HEIGHT_PX, POPOVER_MAX_HEIGHT_PX),
       contentWidth: POPOVER_WIDTH_PX,
       horizontalAlign: "end",
@@ -151,6 +147,13 @@
 
   $effect(() => {
     if (!open) return;
+    // The trigger can move on every frame of the soft keyboard's slide.
+    viewport.visibleBottom;
+    void tick().then(() => { if (open) position(); });
+  });
+
+  $effect(() => {
+    if (!open) return;
     const pointer = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
       if (!trigger?.contains(event.target) && !popover?.contains(event.target)) close();
@@ -188,12 +191,12 @@
     aria-controls={open ? id : undefined}
     aria-label={label}
     class={cn(
-      "flex h-7 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent",
+      "flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent",
       triggerClass,
       missing && "text-warning-foreground ring-1 ring-warning/55",
     )}
   >
-    {#if missing}<AlertTriangle size={14} class="shrink-0 text-warning" />
+    {#if missing}<AlertTriangle size={14} class="shrink-0 text-muted-foreground" />
     {:else if selectedPreset}<span class="grid size-3.5 shrink-0 place-items-center text-muted-foreground"><MusicSoundscapeIcon icon={selectedPreset.icon} size={14} /></span>
     {:else}<AudioLinesXIcon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />{/if}
     <span class="min-w-0 flex-1 truncate">

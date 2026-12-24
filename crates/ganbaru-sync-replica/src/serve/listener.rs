@@ -7,6 +7,7 @@
 //! policy and admission, keyed by the address each connection arrived on. A phone's member
 //! listener binds the IPv4 socket alone.
 
+use ganbaru_sync_network::protocol::send_at_once;
 #[cfg(desktop)]
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
@@ -53,7 +54,7 @@ impl CoordinatorListener {
         let ipv6 = match bind(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port))) {
             Ok(listener) => Some(listener),
             Err(error) => {
-                eprintln!("vault handoff coordinator listens on IPv4 only: {error}");
+                eprintln!("sync coordinator listens on IPv4 only: {error}");
                 None
             }
         };
@@ -74,13 +75,15 @@ impl CoordinatorListener {
     /// Accepts the next connection from either socket. Both accept futures are cancel safe, so
     /// the one that loses the race drops nothing.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
-        let Some(ipv6) = &self.ipv6 else {
-            return self.ipv4.accept().await;
+        let (socket, source) = match &self.ipv6 {
+            None => self.ipv4.accept().await?,
+            Some(ipv6) => tokio::select! {
+                accepted = self.ipv4.accept() => accepted?,
+                accepted = ipv6.accept() => accepted?,
+            },
         };
-        tokio::select! {
-            accepted = self.ipv4.accept() => accepted,
-            accepted = ipv6.accept() => accepted,
-        }
+        send_at_once(&socket);
+        Ok((socket, source))
     }
 }
 

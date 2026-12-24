@@ -81,6 +81,28 @@ pub fn placement<R: OrderedRow>(
     }
 }
 
+/// Order keys to write so `id` sits at `index` among `others`, or `None` when the gap has no
+/// room left and the whole group must be re-keyed through [`placement`].
+///
+/// `others` may be a contiguous part of the group: it must hold the lower neighbor at
+/// `index - 1`, every following row whose key equals the lower neighbor's key, and the first row
+/// after that run when the group has one. The result is then the same as [`placement`] gives for
+/// the whole group.
+pub fn gap_placement<R: OrderedRow>(
+    others: &[R],
+    index: usize,
+    id: &str,
+) -> Result<Option<Vec<(String, OrderKey)>>, OrderPlacementError> {
+    if index > others.len() {
+        return Err(OrderPlacementError::IndexOutOfRange);
+    }
+    match place_in_gap(others, index, id) {
+        Ok(updates) => Ok(Some(updates)),
+        Err(OrderKeyError::Exhausted) => Ok(None),
+        Err(error) => Err(OrderPlacementError::Key(error)),
+    }
+}
+
 /// Order keys to write so the group sorts as `desired`.
 ///
 /// `current` holds every row of the group sorted by `(order_key, id)`, and `desired` lists the

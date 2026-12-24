@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use ganbaru_sync_contracts::{Field, GroupId, GroupValue, RowKey, TableId, Value};
+use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
@@ -12,9 +13,9 @@ use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::distractions::{
     ADAPTER, APP_RULES_TABLE, BLOCK_EVENTS_TABLE, BLOCK_RULE_SNAPSHOTS, CUSTOM_CATEGORIES_TABLE,
-    DOMAIN, HOST_RULES_TABLE, LIMIT_ENTRIES, SETTINGS_TABLE, USAGE_LIMITS_TABLE,
-    USAGE_TOTALS_TABLE, app_group, block_event_group, custom_category_group, host_group,
-    limit_group, settings_group, usage_total_group,
+    DEVICE_APPS_TABLE, DOMAIN, HOST_RULES_TABLE, LIMIT_ENTRIES, SETTINGS_TABLE, USAGE_LIMITS_TABLE,
+    USAGE_TOTALS_TABLE, app_group, block_event_group, custom_category_group, device_apps_group,
+    host_group, limit_group, settings_group, usage_total_group,
 };
 
 /// Most characters of an enumerated value: a mode, list kind, or platform.
@@ -53,6 +54,13 @@ pub const MAX_MATCH_NAMES: usize = 64;
 
 /// Most characters of the JSON array of desktop match names: every name escaped in full.
 pub const MAX_MATCH_NAMES_JSON_CHARS: usize = 2 + MAX_MATCH_NAMES * (2 * MAX_APP_NAME_CHARS + 3);
+
+/// Most apps of one phone's shared list, the native limit on listed apps.
+pub const MAX_DEVICE_APPS: usize = 512;
+
+/// Most characters of the JSON array of one phone's apps. Writers keep the text within as many
+/// bytes and leave out the apps past it.
+pub const MAX_DEVICE_APPS_JSON_CHARS: usize = 128 * 1024;
 
 /// Largest event palette index of a limit entry color.
 pub const MAX_COLOR: i64 = 31;
@@ -178,12 +186,36 @@ pub fn is_android_package_name(value: &str) -> bool {
 /// The desktop match names of a JSON array, or `None` when the text is not an array of at most
 /// [`MAX_MATCH_NAMES`] non-blank names.
 pub fn parse_match_names(json: &str) -> Option<Vec<String>> {
-    let names: Vec<String> = serde_json::from_str(json).ok()?;
+    let names: Vec<String> = ganbaru_sync_contracts::json::parse(json).ok()?;
     let valid = names.len() <= MAX_MATCH_NAMES
         && names
             .iter()
             .all(|name| !name.trim().is_empty() && name.chars().count() <= MAX_APP_NAME_CHARS);
     valid.then_some(names)
+}
+
+/// One app of a phone's shared list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceApp {
+    /// App name shown on the phone.
+    pub name: String,
+    /// Android package name.
+    pub package_name: String,
+}
+
+/// The apps of a phone's shared list, or `None` when the text is not an array of at most
+/// [`MAX_DEVICE_APPS`] apps, each with a non-blank name within [`MAX_APP_NAME_CHARS`] and an
+/// Android package name.
+pub fn parse_device_apps(json: &str) -> Option<Vec<DeviceApp>> {
+    let apps: Vec<DeviceApp> = ganbaru_sync_contracts::json::parse(json).ok()?;
+    let valid = apps.len() <= MAX_DEVICE_APPS
+        && apps.iter().all(|app| {
+            !app.name.trim().is_empty()
+                && app.name.chars().count() <= MAX_APP_NAME_CHARS
+                && is_android_package_name(&app.package_name)
+        });
+    valid.then_some(apps)
 }
 
 /// Whether `id` is a custom category, usage limit, or limit entry id: ASCII letters, digits,
@@ -284,6 +316,13 @@ fn validate_host_rule(value: &Value) -> Result<(), AdapterError> {
         return Err(AdapterError("distraction host"));
     }
     Ok(())
+}
+
+fn validate_device_apps(value: &Value) -> Result<(), AdapterError> {
+    match value.fields() {
+        [Field::Text(apps)] if parse_device_apps(apps).is_some() => Ok(()),
+        _ => Err(AdapterError("distraction device apps")),
+    }
 }
 
 /// Whether `date` is a real `yyyy-mm-dd` Gregorian date from year 1 on, the form usage writers
@@ -507,6 +546,8 @@ impl DomainAdapter for DistractionsAdapter {
             validate_block_event(value)
         } else if table == BLOCK_EVENTS_TABLE && group == block_event_group::SNAPSHOT {
             validate_block_snapshot(value)
+        } else if table == DEVICE_APPS_TABLE && group == device_apps_group::APPS {
+            validate_device_apps(value)
         } else {
             Ok(())
         }
@@ -593,13 +634,19 @@ impl MaterializeHook for DistractionsHook {
     }
 }
 
-/// `hooks` with the rules hook on every rule table of the domain. Usage totals and block events
-/// carry no rules, and their readers query them when they need them, so they report nothing.
+/// Whether a table of the domain carries rules. Usage totals, block events, and the app lists of
+/// phones do not: their readers query them when they need them, so a change to one republishes
+/// nothing.
+pub fn is_rule_table(table: TableId) -> bool {
+    ![USAGE_TOTALS_TABLE, BLOCK_EVENTS_TABLE, DEVICE_APPS_TABLE].contains(&table)
+}
+
+/// `hooks` with the rules hook on every rule table of the domain.
 pub fn with_hooks(hooks: Hooks) -> Hooks {
     DOMAIN
         .tables
         .iter()
-        .filter(|table| table.id != USAGE_TOTALS_TABLE && table.id != BLOCK_EVENTS_TABLE)
+        .filter(|table| is_rule_table(table.id))
         .fold(hooks, |hooks, table| {
             hooks.with(table.id, Box::new(DistractionsHook))
         })
@@ -970,5 +1017,41 @@ mod tests {
         );
         assert_eq!(named(USAGE_LIMITS_TABLE, limit_group::NAME), "Games");
         assert_eq!(named(CATEGORY_RULES_TABLE, custom_category_group::NAME), "");
+    }
+
+    #[test]
+    fn a_phone_app_list_holds_only_named_apps_with_android_packages() {
+        let list = |apps: &[(&str, &str)]| {
+            let apps: Vec<DeviceApp> = apps
+                .iter()
+                .map(|(name, package_name)| DeviceApp {
+                    name: (*name).into(),
+                    package_name: (*package_name).into(),
+                })
+                .collect();
+            serde_json::to_string(&apps).unwrap()
+        };
+        let video = ("Vidéo", "com.example.video");
+        assert_eq!(parse_device_apps("[]"), Some(Vec::new()));
+        assert_eq!(parse_device_apps(&list(&[video])).unwrap()[0].name, "Vidéo");
+        assert!(parse_device_apps(&list(&vec![video; MAX_DEVICE_APPS])).is_some());
+        assert!(parse_device_apps(&list(&vec![video; MAX_DEVICE_APPS + 1])).is_none());
+
+        let longest = "é".repeat(MAX_APP_NAME_CHARS);
+        assert!(parse_device_apps(&list(&[(&longest, video.1)])).is_some());
+        for invalid in [
+            (format!("{longest}é").as_str(), video.1),
+            (" ", video.1),
+            ("Video", ""),
+            ("Video", "not a package"),
+        ] {
+            assert!(
+                parse_device_apps(&list(&[video, invalid])).is_none(),
+                "{invalid:?}"
+            );
+        }
+        for text in ["", "{}", "null", r#"[{"name":"Video"}]"#] {
+            assert!(parse_device_apps(text).is_none(), "{text}");
+        }
     }
 }

@@ -1,0 +1,190 @@
+import { describe, expect, it } from "vitest";
+import {
+  projectsCellMenuPlace,
+  projectsListScrollPx,
+  projectsSettingsOffsets,
+  projectsSettingsPlays,
+  type Box,
+  type ListLayout,
+  type SettingsLayout,
+} from "./welcome-projects-layout";
+import { welcomeSwipeFit } from "./welcome-cursor";
+import { PROJECTS_TIMELINE, projectsTimeline } from "./welcome-projects-scene";
+import { welcomeTimelineSlot } from "./welcome-timeline";
+
+function box(top: number, left: number, width: number, height: number): Box {
+  return { top, left, width, height };
+}
+
+function listLayout(overrides: Partial<ListLayout> = {}): ListLayout {
+  return {
+    viewportWidth: 300,
+    contentWidth: 600,
+    status: box(0, 100, 50, 20),
+    subtaskStatus: null,
+    priority: box(0, 400, 80, 20),
+    menuWidth: 120,
+    statusMenuHeight: 80,
+    priorityMenuHeight: 60,
+    ...overrides,
+  };
+}
+
+function settingsLayout(overrides: Partial<SettingsLayout> = {}): SettingsLayout {
+  return {
+    viewport: box(0, 0, 300, 200),
+    contentHeight: 1300,
+    controls: {
+      duration: box(500, 0, 200, 30),
+      pomodoro: box(540, 0, 200, 30),
+      focus: box(800, 0, 200, 30),
+      "short-break": box(840, 0, 200, 30),
+      "long-break": box(1100, 0, 200, 30),
+    },
+    save: null,
+    durationMenuHeight: 100,
+    pomodoroMenuHeight: 100,
+    durationMenuWidth: 100,
+    pomodoroMenuWidth: 100,
+    playlistMenuHeight: 100,
+    ...overrides,
+  };
+}
+
+describe("projectsListScrollPx", () => {
+  it("stays put for a status already in view and eases toward the priority", () => {
+    const layout = listLayout();
+    expect(projectsListScrollPx(layout, { status: 1, priority: 0 })).toBe(0);
+    expect(projectsListScrollPx(layout, { status: 1, priority: 0.5 })).toBe(96);
+    expect(projectsListScrollPx(layout, { status: 1, priority: 1 })).toBe(192);
+  });
+
+  it("scrolls to the status first, then only the rest of the way to the priority", () => {
+    const layout = listLayout({ status: box(0, 300, 50, 20) });
+    expect(projectsListScrollPx(layout, { status: 0.5, priority: 0 })).toBe(31);
+    expect(projectsListScrollPx(layout, { status: 1, priority: 0 })).toBe(62);
+    expect(projectsListScrollPx(layout, { status: 1, priority: 1 })).toBe(192);
+  });
+
+  it("never scrolls past the end of the list", () => {
+    const layout = listLayout({ priority: box(0, 560, 80, 20) });
+    expect(projectsListScrollPx(layout, { status: 1, priority: 1 })).toBe(300);
+  });
+
+  it("swipes each scroll on a phone as far as its reach of the list's width while the cell stays in view", () => {
+    const layout = listLayout();
+    expect(projectsListScrollPx(layout, { status: 1, priority: 0 }, true)).toBe(88);
+    expect(projectsListScrollPx(layout, { status: 1, priority: 1 }, true)).toBe(268);
+    const far = listLayout({ priority: box(0, 560, 80, 20) });
+    expect(projectsListScrollPx(far, { status: 1, priority: 1 }, true)).toBe(300);
+  });
+});
+
+describe("projectsCellMenuPlace", () => {
+  const base = { menuWidth: 120, menuHeight: 80, scrollX: 0, scrollY: 0, canvasW: 400, canvasH: 400 };
+
+  it("opens below the cell when the menu fits there", () => {
+    expect(projectsCellMenuPlace({ ...base, cell: box(100, 50, 60, 20) })).toEqual({ left: 50, top: 126 });
+  });
+
+  it("follows the list's scroll", () => {
+    expect(projectsCellMenuPlace({ ...base, cell: box(100, 50, 60, 20), scrollX: 30, scrollY: 10 }))
+      .toEqual({ left: 20, top: 116 });
+  });
+
+  it("opens above a cell near the bottom of the canvas", () => {
+    expect(projectsCellMenuPlace({ ...base, cell: box(350, 50, 60, 20) })).toEqual({ left: 50, top: 264 });
+  });
+
+  it("keeps the menu inside the canvas edges", () => {
+    expect(projectsCellMenuPlace({ ...base, cell: box(100, 380, 60, 20) }).left).toBe(272);
+    expect(projectsCellMenuPlace({ ...base, cell: box(100, -20, 60, 20) }).left).toBe(8);
+  });
+});
+
+describe("projectsSettingsOffsets", () => {
+  it("swipes a phone's settings further than the least scroll, by the finger's reach, keeping each control in view", () => {
+    const layout = settingsLayout();
+    const least = projectsSettingsOffsets(layout);
+    const swiped = projectsSettingsOffsets(layout, true);
+    expect(swiped.pomodoro).toBeGreaterThan(least.pomodoro);
+    for (const target of ["duration", "pomodoro", "focus", "short-break", "long-break"] as const) {
+      const control = layout.controls[target];
+      expect(swiped[target]).toBeGreaterThanOrEqual(least[target]);
+      expect(control.top - swiped[target]).toBeGreaterThanOrEqual(0);
+      expect(control.top + control.height - swiped[target]).toBeLessThanOrEqual(layout.viewport.height);
+    }
+  });
+
+  it("scrolls the least that brings each control into view", () => {
+    expect(projectsSettingsOffsets(settingsLayout())).toEqual({
+      duration: 338,
+      pomodoro: 378,
+      focus: 638,
+      "short-break": 678,
+      "long-break": 938,
+    });
+  });
+
+  it("brings a Save that scrolls along into view with the last control", () => {
+    const layout = settingsLayout({ save: box(1150, 200, 80, 30) });
+    for (const touch of [false, true]) {
+      const offsets = projectsSettingsOffsets(layout, touch);
+      expect(offsets["short-break"]).toBe(projectsSettingsOffsets(settingsLayout(), touch)["short-break"]);
+      expect(1180 - offsets["long-break"]).toBeLessThanOrEqual(layout.viewport.height);
+      expect(layout.controls["long-break"].top).toBeGreaterThanOrEqual(offsets["long-break"]);
+    }
+  });
+
+  it("never scrolls past the end of the settings", () => {
+    const offsets = projectsSettingsOffsets(settingsLayout({ contentHeight: 500 }));
+    expect(offsets["long-break"]).toBe(300);
+  });
+
+  it("keeps the settings where they rest for a control that already shows whole, on desktop and on a phone", () => {
+    const layout = settingsLayout({ controls: { ...settingsLayout().controls, pomodoro: box(505, 0, 200, 30) } });
+    for (const touch of [false, true]) {
+      const offsets = projectsSettingsOffsets(layout, touch);
+      expect(offsets.pomodoro).toBe(offsets.duration);
+    }
+  });
+
+  it("stays at the top for controls that already show there, scrolling only once one needs it", () => {
+    const controls = { ...settingsLayout().controls, duration: box(50, 0, 200, 30), pomodoro: box(90, 0, 200, 30) };
+    const offsets = projectsSettingsOffsets(settingsLayout({ controls }));
+    expect(offsets.duration).toBe(0);
+    expect(offsets.pomodoro).toBe(0);
+    expect(offsets.focus).toBe(638);
+  });
+});
+
+describe("projectsSettingsPlays", () => {
+  const offsets = { duration: 338, pomodoro: 338, focus: 638, "short-break": 600, "long-break": 600 };
+
+  it("skips every scroll with nowhere to go and keeps the beats for the rest on desktop", () => {
+    expect(projectsSettingsPlays(offsets, 200, 0.75)).toEqual({
+      duration: { kind: "beats" },
+      pomodoro: { kind: "skip" },
+      focus: { kind: "beats" },
+      "short-break": { kind: "beats" },
+      "long-break": { kind: "skip" },
+    });
+  });
+
+  it("swipes a phone's settings with the drags each distance needs, either way, and skips the same scrolls", () => {
+    const plays = projectsSettingsPlays(offsets, 200, 0.75, true);
+    expect(plays.duration).toEqual({ kind: "swipe", fit: welcomeSwipeFit(338, { extent: 200, anchor: 0.75, forward: true }) });
+    expect(plays["short-break"]).toEqual({ kind: "swipe", fit: welcomeSwipeFit(38, { extent: 200, anchor: 0.75, forward: false }) });
+    expect(plays.pomodoro).toEqual({ kind: "skip" });
+    expect(plays["long-break"]).toEqual({ kind: "skip" });
+  });
+
+  it("removes the time of each skipped scroll from the scene", () => {
+    const timeline = projectsTimeline(projectsSettingsPlays(offsets, 200, 0.75));
+    const skipped = (["pomodoro", "long-break"] as const).map((key) => {
+      const slot = welcomeTimelineSlot(timeline, key);
+      return (slot?.base.end ?? 0) - (slot?.base.start ?? 0);
+    });
+    expect(timeline.end).toBe(PROJECTS_TIMELINE.end - skipped.reduce((sum, length) => sum + length, 0));
+  });
+});

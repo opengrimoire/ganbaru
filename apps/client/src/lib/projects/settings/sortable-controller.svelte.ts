@@ -11,7 +11,7 @@ export function createProjectSettingsSortableController<T extends { id: string }
   const mover = createProjectSettingsMoveController(options);
   const drag = createSortableDrag({
     getIds: (id) => mover.siblings(id).map((entry) => entry.id),
-    canStart: () => !mover.pending,
+    canStart: () => !mover.pending && (options.canReorder?.() ?? true),
     commit: mover.moveToIndex,
   });
 

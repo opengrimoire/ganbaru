@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use ganbaru_sync_contracts::bounds::{
-    MAX_GROUP_BYTES, MAX_OPERATIONS_PER_CHAIN, MAX_OPERATIONS_PER_GROUP,
+    MAX_GROUP_BYTES, MAX_HEADER_BYTES, MAX_OPERATIONS_PER_CHAIN, MAX_OPERATIONS_PER_GROUP,
 };
 use ganbaru_sync_contracts::{Content, Envelope, Operation, WriterId, ends_group};
 
@@ -804,5 +804,121 @@ fn a_planned_row_brings_every_row_nested_under_it() {
             .cloned()
             .collect();
         assert_eq!(planned, expected);
+    });
+}
+
+/// Bytes of one boundary task id. A move of such a task takes [`MOVE_BYTES`] of the header.
+const BOUNDARY_ID_BYTES: usize = 115;
+/// Header bytes of one task move: its table, key, action, mask, and one group hash.
+const MOVE_BYTES: usize = 2 + 1 + BOUNDARY_ID_BYTES + 1 + 8 + 32;
+/// Moves whose header without dependencies passes the bound by one byte, so that one shorter
+/// task id makes them fill it to its last byte.
+const FILLING_MOVES: usize = 412;
+/// Nests every boundary task under the parent, as changes that only hold together.
+const MOVE_ALL_SQL: &str =
+    "UPDATE project_tasks SET parent_task_id = 'task-p' WHERE id LIKE 'task-0%';";
+
+const _: () = assert!(29 + FILLING_MOVES * MOVE_BYTES == MAX_HEADER_BYTES + 1);
+
+/// An author whose sealed operations need no dependencies, holding `tasks` boundary root tasks,
+/// and a reader with the same rows. The first `short` tasks have an id one byte shorter.
+async fn boundary_tasks(tasks: usize, short: usize) -> (Replica, Replica) {
+    let mut sql = project_sql();
+    sql.push_str(&task_sql(PARENT, "Parent", 1));
+    for index in 0..tasks {
+        let digits = BOUNDARY_ID_BYTES - "task-".len() - usize::from(index < short);
+        let position = u32::try_from(index + 2).unwrap();
+        sql.push_str(&task_sql(
+            &format!("task-{index:0digits$}"),
+            "Child",
+            position,
+        ));
+    }
+    let mut author = Replica::new(0, 112).await;
+    let mut reader = Replica::new(1, 112).await;
+    author.exec(&sql).await;
+    while author.seal().await.unwrap().more {}
+    reader.pull(&mut author).await;
+    (author, reader)
+}
+
+/// Header bytes, changes, and group flag of each operation.
+fn header_shapes(ops: &[Vec<u8>]) -> Vec<(usize, usize, bool)> {
+    ops.iter()
+        .map(|bytes| {
+            let envelope = Envelope::decode(bytes).unwrap();
+            let operation = envelope.operation().unwrap();
+            let Content::Changes(changes) = &operation.content else {
+                panic!("the operation carries changes");
+            };
+            (
+                envelope.header.len(),
+                changes.len(),
+                operation.header.group_continues,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_group_that_fills_headers_to_the_bound_seals_and_applies_whole() {
+    let header = |changes: usize| 29 + changes * MOVE_BYTES;
+    // Tasks, tasks with a shorter id, and the operations their move seals as.
+    let cases = [
+        // Moves one byte past the bound leave the last one for the next operation.
+        (
+            FILLING_MOVES + 1,
+            0,
+            vec![
+                (header(FILLING_MOVES - 1), FILLING_MOVES - 1, true),
+                (header(2), 2, false),
+            ],
+        ),
+        // A continuing operation whose header takes every byte of the bound.
+        (
+            FILLING_MOVES + 1,
+            1,
+            vec![
+                (MAX_HEADER_BYTES, FILLING_MOVES, true),
+                (header(1), 1, false),
+            ],
+        ),
+        // A last operation one byte past the bound splits as well.
+        (
+            FILLING_MOVES,
+            0,
+            vec![
+                (header(FILLING_MOVES - 1), FILLING_MOVES - 1, true),
+                (header(1), 1, false),
+            ],
+        ),
+        // The fullest last operation.
+        (
+            FILLING_MOVES,
+            1,
+            vec![(MAX_HEADER_BYTES, FILLING_MOVES, false)],
+        ),
+    ];
+    block_on(async {
+        for (tasks, short, shapes) in cases {
+            let (mut author, mut reader) = boundary_tasks(tasks, short).await;
+            let known = reader.stored_vector().await;
+            author.exec(MOVE_ALL_SQL).await;
+            author.seal().await.unwrap();
+            let ops = new_ops(&mut author, &known).await;
+            assert_eq!(header_shapes(&ops), shapes, "{tasks} tasks, {short} short");
+
+            assert_eq!(take(&mut reader, &ops).await, ops.len());
+            let parents = task_parents(&mut author).await;
+            assert_eq!(
+                parents
+                    .iter()
+                    .filter(|row| row.ends_with(&format!(">{PARENT}")))
+                    .count(),
+                tasks
+            );
+            assert_eq!(task_parents(&mut reader).await, parents);
+            reader.check_invariants().await;
+        }
     });
 }

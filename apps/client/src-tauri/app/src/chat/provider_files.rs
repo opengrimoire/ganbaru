@@ -17,6 +17,10 @@ use std::sync::{
 const MAX_PROVIDER_FILE_BYTES: u64 = 1024 * 1024;
 /// Extensions OpenCode accepts for a configuration file named by `OPENCODE_CONFIG`.
 const OPENCODE_CONFIG_EXTENSIONS: &[&str] = &["json", "jsonc"];
+/// The CLI rejects settings without a schema version. Sessions keep Contributor mode off while
+/// the file is missing, and a file that does not name it can turn it on.
+const META_STARTING_CONFIGURATION: &str =
+    "{\n  \"schema_version\": 1,\n  \"contributor_mode_enabled\": false\n}\n";
 static PROVIDER_FILE_WRITE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -53,6 +57,7 @@ pub struct ProviderFileRead {
     pub revision: String,
 }
 
+/// The pending edits of one provider file, written together in a single save.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveProviderFileRequest {
@@ -70,6 +75,8 @@ struct ProviderFileSpec {
     path: PathBuf,
     /// Whether saving may create missing parent folders. Only paths in the provider home may.
     create_parent: bool,
+    /// The text the editor shows while the file is missing.
+    starting_text: &'static str,
 }
 
 #[tauri::command]
@@ -79,12 +86,17 @@ pub fn chat_read_provider_files(
 ) -> ChatResult<Vec<ProviderFileRead>> {
     let provider = read_provider(&app, &instance_id)?;
     crate::chat::settings::require_runtime_approved_on_device(&app, &provider.configuration)?;
-    provider_file_specs(&provider.configuration)?
+    let private_home =
+        crate::chat::settings::configured_private_home(&app, &provider.configuration)?;
+    provider_file_specs(&provider.configuration, private_home.as_deref())?
         .into_iter()
         .map(read_provider_file)
         .collect()
 }
 
+/// Writes the edited text of a provider file, after checking that the file still has the
+/// revision the edit started from. Returns the file the provider reads after the save, which is
+/// another one when the save emptied an override file.
 #[tauri::command]
 pub fn chat_save_provider_file(
     app: tauri::AppHandle,
@@ -98,10 +110,15 @@ pub fn chat_save_provider_file(
         .map_err(|_| provider_file_error())?;
     let provider = read_provider(&app, &request.instance_id)?;
     crate::chat::settings::require_runtime_approved_on_device(&app, &provider.configuration)?;
-    let spec = provider_file_specs(&provider.configuration)?
-        .into_iter()
-        .find(|spec| spec.file_id == request.file_id)
-        .ok_or_else(|| ChatError::validation("fileId", "Provider file is not supported"))?;
+    let private_home =
+        crate::chat::settings::configured_private_home(&app, &provider.configuration)?;
+    let find_spec = || {
+        provider_file_specs(&provider.configuration, private_home.as_deref())?
+            .into_iter()
+            .find(|spec| spec.file_id == request.file_id)
+            .ok_or_else(|| ChatError::validation("fileId", "Provider file is not supported"))
+    };
+    let spec = find_spec()?;
     let current = read_provider_file(spec.clone())?;
     if current.revision != request.expected_revision {
         return Err(ChatError::new(
@@ -111,28 +128,96 @@ pub fn chat_save_provider_file(
         ));
     }
     write_text_file_atomically(&spec.path, &request.contents, spec.create_parent)?;
-    read_provider_file(spec)
+    read_provider_file(find_spec()?)
 }
 
+/// The files a provider instance reads: its configuration and user instructions, in the
+/// private home that its launches use when it has one.
 fn provider_file_specs(
     configuration: &ProviderInstanceConfig,
+    private_home: Option<&Path>,
 ) -> ChatResult<Vec<ProviderFileSpec>> {
     let family = configuration.family_id.as_str();
-    let home = provider_home(configuration)?;
+    // A generic ACP agent has no documented configuration location Ganbaru could name.
+    if family == "acp" {
+        return Ok(Vec::new());
+    }
+    let home = match private_home {
+        Some(home) => home.to_path_buf(),
+        None => provider_home(configuration)?,
+    };
     let mut specs = match family {
-        "codex" => standard_pair(&home, "config.toml", ProviderFileFormat::Toml, "AGENTS.md"),
+        // Codex skips a blank override file.
+        "codex" => vec![
+            configuration_spec(
+                "configuration",
+                home.join("config.toml"),
+                ProviderFileFormat::Toml,
+            ),
+            instructions_spec(
+                first_file(&home, &["AGENTS.override.md", "AGENTS.md"], has_text)
+                    .unwrap_or_else(|| home.join("AGENTS.md")),
+            ),
+        ],
         "claude" => standard_pair(
             &home,
             "settings.json",
             ProviderFileFormat::Json,
             "CLAUDE.md",
         ),
-        "cursor" => vec![configuration_spec(
-            "configuration",
-            home.join("cli-config.json"),
-            ProviderFileFormat::Json,
-        )],
+        // The CLI combines both instruction files, so the dialog edits the one in use.
+        "google" => vec![
+            configuration_spec(
+                "configuration",
+                home.join("antigravity-cli").join("settings.json"),
+                ProviderFileFormat::Json,
+            ),
+            instructions_spec(
+                first_file(&home, &["GEMINI.md", "AGENTS.md"], has_text)
+                    .unwrap_or_else(|| home.join("GEMINI.md")),
+            ),
+        ],
         "grok" => standard_pair(&home, "config.toml", ProviderFileFormat::Toml, "AGENTS.md"),
+        // The CLI strips comments from its settings.
+        "github" => standard_pair(
+            &home,
+            "settings.json",
+            ProviderFileFormat::Jsonc,
+            "copilot-instructions.md",
+        ),
+        "kiro" => standard_pair(
+            &home,
+            "settings/cli.json",
+            ProviderFileFormat::Json,
+            "steering/AGENTS.md",
+        ),
+        "meta" => vec![
+            ProviderFileSpec {
+                starting_text: META_STARTING_CONFIGURATION,
+                ..configuration_spec(
+                    "configuration",
+                    home.join("settings.json"),
+                    ProviderFileFormat::Json,
+                )
+            },
+            instructions_spec(home.join("AGENTS.md")),
+        ],
+        // Pi reads only the first of these that exists, even a blank one.
+        "pi" => vec![
+            configuration_spec(
+                "configuration",
+                home.join("settings.json"),
+                ProviderFileFormat::Json,
+            ),
+            instructions_spec(
+                first_file(
+                    &home,
+                    &["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"],
+                    Path::is_file,
+                )
+                .unwrap_or_else(|| home.join("AGENTS.md")),
+            ),
+        ],
         "opencode" => opencode_specs(configuration, &home)?,
         _ => {
             return Err(ChatError::unsupported(
@@ -142,6 +227,20 @@ fn provider_file_specs(
     };
     specs.sort_by(|left, right| left.file_id.cmp(&right.file_id));
     Ok(specs)
+}
+
+/// The first of `names` in `home` whose path is `in_use`.
+fn first_file(home: &Path, names: &[&str], in_use: fn(&Path) -> bool) -> Option<PathBuf> {
+    names
+        .iter()
+        .map(|name| home.join(name))
+        .find(|path| in_use(path))
+}
+
+/// Whether `path` is a file with text. A file that cannot be read counts, so the dialog reports
+/// the problem instead of offering another file.
+fn has_text(path: &Path) -> bool {
+    path.is_file() && read_bounded_utf8(path).map_or(true, |text| !text.trim().is_empty())
 }
 
 fn standard_pair(
@@ -156,13 +255,7 @@ fn standard_pair(
             home.join(configuration_name),
             configuration_format,
         ),
-        ProviderFileSpec {
-            file_id: "instructions".to_string(),
-            kind: ProviderFileKind::Instructions,
-            format: ProviderFileFormat::Markdown,
-            path: home.join(instructions_name),
-            create_parent: true,
-        },
+        instructions_spec(home.join(instructions_name)),
     ]
 }
 
@@ -177,59 +270,72 @@ fn configuration_spec(
         format,
         path,
         create_parent: true,
+        starting_text: "",
     }
 }
 
+fn instructions_spec(path: PathBuf) -> ProviderFileSpec {
+    ProviderFileSpec {
+        file_id: "instructions".to_string(),
+        kind: ProviderFileKind::Instructions,
+        format: ProviderFileFormat::Markdown,
+        path,
+        create_parent: true,
+        starting_text: "",
+    }
+}
+
+/// OpenCode files: the file `OPENCODE_CONFIG` names, the configuration in the instance's home,
+/// and the global configuration, which OpenCode loads first even when the instance has its own
+/// home.
 fn opencode_specs(
     configuration: &ProviderInstanceConfig,
     home: &Path,
 ) -> ChatResult<Vec<ProviderFileSpec>> {
+    let mut specs = Vec::new();
     if let Some(custom_path) = configured_environment(configuration, "OPENCODE_CONFIG") {
         let path = opencode_config_path(&custom_path)?;
-        return Ok(vec![
-            ProviderFileSpec {
-                create_parent: false,
-                ..configuration_spec("configuration", path.clone(), json_format(&path))
-            },
-            ProviderFileSpec {
-                file_id: "instructions".to_string(),
-                kind: ProviderFileKind::Instructions,
-                format: ProviderFileFormat::Markdown,
-                path: home.join("AGENTS.md"),
-                create_parent: true,
-            },
-        ]);
+        specs.push(ProviderFileSpec {
+            create_parent: false,
+            ..configuration_spec("custom_configuration", path.clone(), json_format(&path))
+        });
     }
+    opencode_folder_specs(home, "configuration", &mut specs);
+    let global = opencode_global_folder(configuration);
+    if global != home {
+        opencode_folder_specs(&global, "global_configuration", &mut specs);
+    }
+    specs.push(instructions_spec(home.join("AGENTS.md")));
+    Ok(specs)
+}
 
-    let json = home.join("opencode.json");
-    let jsonc = home.join("opencode.jsonc");
-    let mut specs = Vec::new();
-    if json.exists() || !jsonc.exists() {
-        specs.push(configuration_spec(
-            "configuration",
-            json,
-            ProviderFileFormat::Json,
-        ));
+/// The `opencode.json` and `opencode.jsonc` of `folder`: whichever exist, or the JSON file when
+/// neither does.
+fn opencode_folder_specs(folder: &Path, file_id: &str, specs: &mut Vec<ProviderFileSpec>) {
+    let json = folder.join("opencode.json");
+    let jsonc = folder.join("opencode.jsonc");
+    let shows_json = json.exists() || !jsonc.exists();
+    if shows_json {
+        specs.push(configuration_spec(file_id, json, ProviderFileFormat::Json));
     }
     if jsonc.exists() {
-        specs.push(configuration_spec(
-            if specs.is_empty() {
-                "configuration"
-            } else {
-                "configuration_jsonc"
-            },
-            jsonc,
-            ProviderFileFormat::Jsonc,
-        ));
+        let id = if shows_json {
+            format!("{file_id}_jsonc")
+        } else {
+            file_id.to_string()
+        };
+        specs.push(configuration_spec(&id, jsonc, ProviderFileFormat::Jsonc));
     }
-    specs.push(ProviderFileSpec {
-        file_id: "instructions".to_string(),
-        kind: ProviderFileKind::Instructions,
-        format: ProviderFileFormat::Markdown,
-        path: home.join("AGENTS.md"),
-        create_parent: true,
-    });
-    Ok(specs)
+}
+
+/// The folder of OpenCode's global configuration: `opencode` under the XDG configuration home.
+fn opencode_global_folder(configuration: &ProviderInstanceConfig) -> PathBuf {
+    configured_environment(configuration, "XDG_CONFIG_HOME")
+        .or_else(|| process_environment("XDG_CONFIG_HOME"))
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| user_home().join(".config"))
+        .join("opencode")
 }
 
 /// Resolves an `OPENCODE_CONFIG` value, which must name a JSON or JSONC file.
@@ -256,7 +362,14 @@ fn opencode_config_path(value: &str) -> ChatResult<PathBuf> {
     Ok(path)
 }
 
-fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResult<PathBuf> {
+/// The folder that holds a provider's user configuration and instruction files: the instance's
+/// provider home, then the provider's own home variable, then its default under the user home.
+///
+/// # Errors
+///
+/// Returns an unsupported error for a family without documented files, or a validation error
+/// when the resolved path is not absolute.
+pub(crate) fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResult<PathBuf> {
     let family = configuration.family_id.as_str();
     let configured = configuration
         .provider_home
@@ -274,23 +387,39 @@ fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResult<PathBuf> 
             .or_else(|| process_environment("CLAUDE_CONFIG_DIR"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".claude")),
-        "cursor" => user_home().join(".cursor"),
+        // No option or variable moves this folder.
+        "google" => user_home().join(".gemini"),
         "grok" => configured
             .map(str::to_string)
             .or_else(|| configured_environment(configuration, "GROK_HOME"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".grok")),
+        "github" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "COPILOT_HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".copilot")),
+        "kiro" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "KIRO_HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".kiro")),
+        // The CLI keeps its folder name inside the folder that `XDG_CONFIG_HOME` names.
+        "meta" => configured_environment(configuration, "XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".config"))
+            .join("muse"),
+        "pi" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "PI_CODING_AGENT_DIR"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".pi").join("agent")),
         "opencode" => configured
             .map(PathBuf::from)
             .or_else(|| {
                 configured_environment(configuration, "OPENCODE_CONFIG_DIR").map(PathBuf::from)
             })
-            .or_else(|| {
-                configured_environment(configuration, "XDG_CONFIG_HOME")
-                    .map(PathBuf::from)
-                    .map(|path| path.join("opencode"))
-            })
-            .unwrap_or_else(|| user_home().join(".config").join("opencode")),
+            .unwrap_or_else(|| opencode_global_folder(configuration)),
         _ => return Err(ChatError::unsupported("Provider files are unavailable")),
     };
     resolve_absolute_path(value.to_string_lossy().as_ref(), "providerHome")
@@ -314,7 +443,8 @@ fn process_environment(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn user_home() -> PathBuf {
+/// The user's home folder, from `HOME` or `USERPROFILE`.
+pub(crate) fn user_home() -> PathBuf {
     #[cfg(windows)]
     let names = ["USERPROFILE", "HOME"];
     #[cfg(not(windows))]
@@ -351,7 +481,7 @@ fn read_provider_file(spec: ProviderFileSpec) -> ChatResult<ProviderFileRead> {
     let contents = if exists {
         read_bounded_utf8(&spec.path)?
     } else {
-        String::new()
+        spec.starting_text.to_string()
     };
     Ok(ProviderFileRead {
         file_id: spec.file_id,
@@ -577,13 +707,12 @@ mod tests {
             launch_arguments: Vec::new(),
             environment: BTreeMap::new(),
             credential_references: BTreeMap::new(),
-            visible_model_ids: Vec::new(),
-            favorite_model_ids: Vec::new(),
             provider_config: VersionedJson {
                 schema_version: 1,
                 value: serde_json::json!({}),
             },
             internal_mcp: None,
+            private_home: None,
             unknown_fields: BTreeMap::new(),
         }
     }
@@ -595,9 +724,12 @@ mod tests {
             ("codex", "config.toml", Some("AGENTS.md")),
             ("claude", "settings.json", Some("CLAUDE.md")),
             ("grok", "config.toml", Some("AGENTS.md")),
+            ("github", "settings.json", Some("copilot-instructions.md")),
+            ("kiro", "settings/cli.json", Some("steering/AGENTS.md")),
+            ("pi", "settings.json", Some("AGENTS.md")),
         ];
         for (family, config_name, instruction_name) in cases {
-            let specs = provider_file_specs(&configuration(family, &root)).unwrap();
+            let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
             assert!(specs.iter().any(|spec| spec.path == root.join(config_name)));
             assert!(
                 specs
@@ -608,18 +740,107 @@ mod tests {
     }
 
     #[test]
-    fn cursor_exposes_only_its_documented_cli_configuration() {
-        let specs = provider_file_specs(&configuration("cursor", Path::new("/ignored"))).unwrap();
-        assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].file_id, "configuration");
-        assert!(specs[0].path.ends_with(".cursor/cli-config.json"));
+    fn meta_files_follow_the_configuration_folder_of_the_instance() {
+        let mut meta = configuration("meta", Path::new("/unused"));
+        meta.environment
+            .insert("XDG_CONFIG_HOME".into(), "/configuration".into());
+        let paths = provider_file_specs(&meta, None)
+            .unwrap()
+            .into_iter()
+            .map(|spec| spec.path)
+            .collect::<Vec<_>>();
+        let home = resolve_absolute_path("/configuration/muse", "home").unwrap();
+        assert_eq!(paths, [home.join("settings.json"), home.join("AGENTS.md")]);
+    }
+
+    #[test]
+    fn google_files_are_the_cli_settings_and_one_instruction_file() {
+        let specs =
+            provider_file_specs(&configuration("google", Path::new("/unused")), None).unwrap();
+        let home = resolve_absolute_path("~/.gemini", "home").unwrap();
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].path, home.join("antigravity-cli/settings.json"));
+        assert_eq!(specs[1].kind, ProviderFileKind::Instructions);
+        assert_eq!(specs[1].path.parent(), Some(home.as_path()));
+    }
+
+    #[test]
+    fn generic_acp_agents_expose_no_provider_files() {
+        let specs =
+            provider_file_specs(&configuration("acp", Path::new("/provider-home")), None).unwrap();
+        assert!(specs.is_empty());
+    }
+
+    #[test]
+    fn a_missing_meta_configuration_starts_with_contributor_mode_off() {
+        let root = TestDirectory::new("meta-starting-text");
+        let mut meta = configuration("meta", root.path());
+        meta.environment.insert(
+            "XDG_CONFIG_HOME".into(),
+            root.path().to_string_lossy().into_owned(),
+        );
+        let spec = provider_file_specs(&meta, None)
+            .unwrap()
+            .into_iter()
+            .find(|spec| spec.kind == ProviderFileKind::Configuration)
+            .unwrap();
+        let missing = read_provider_file(spec.clone()).unwrap();
+        assert!(!missing.exists);
+        let document: serde_json::Value = serde_json::from_str(&missing.contents).unwrap();
+        assert_eq!(
+            document,
+            serde_json::json!({ "schema_version": 1, "contributor_mode_enabled": false })
+        );
+
+        write_text_file_atomically(&spec.path, "", true).unwrap();
+        assert_eq!(read_provider_file(spec).unwrap().contents, "");
+    }
+
+    #[test]
+    fn grok_files_follow_the_private_home_of_an_api_key_instance() {
+        let private = Path::new("/config/ganbaru/chat-provider-homes/vault/instance");
+        let specs = provider_file_specs(
+            &configuration("grok", Path::new("/provider-home")),
+            Some(private),
+        )
+        .unwrap();
+        assert!(specs.iter().all(|spec| spec.path.starts_with(private)));
+    }
+
+    #[test]
+    fn opencode_with_its_own_home_also_shows_the_global_configuration() {
+        let root = TestDirectory::new("opencode-global");
+        let mut opencode = configuration("opencode", &root.path().join("instance"));
+        opencode.environment.insert(
+            "XDG_CONFIG_HOME".to_string(),
+            root.path().join("config").to_string_lossy().into_owned(),
+        );
+        let specs = provider_file_specs(&opencode, None).unwrap();
+        let global = specs
+            .iter()
+            .find(|spec| spec.file_id == "global_configuration")
+            .unwrap();
+        assert_eq!(
+            global.path,
+            root.path()
+                .join("config")
+                .join("opencode")
+                .join("opencode.json")
+        );
+        opencode.provider_home = None;
+        let specs = provider_file_specs(&opencode, None).unwrap();
+        assert!(
+            specs
+                .iter()
+                .all(|spec| !spec.file_id.starts_with("global_"))
+        );
     }
 
     #[test]
     fn opencode_honors_its_config_directory_and_explicit_config_file() {
         let root = TestDirectory::new("opencode");
         let mut configured_home = configuration("opencode", root.path());
-        let specs = provider_file_specs(&configured_home).unwrap();
+        let specs = provider_file_specs(&configured_home, None).unwrap();
         assert!(
             specs
                 .iter()
@@ -636,10 +857,10 @@ mod tests {
             "OPENCODE_CONFIG".to_string(),
             custom.to_string_lossy().into_owned(),
         );
-        let specs = provider_file_specs(&configured_home).unwrap();
+        let specs = provider_file_specs(&configured_home, None).unwrap();
         let config = specs
             .iter()
-            .find(|spec| spec.kind == ProviderFileKind::Configuration)
+            .find(|spec| spec.file_id == "custom_configuration")
             .unwrap();
         assert_eq!(config.path, custom);
         assert_eq!(config.format, ProviderFileFormat::Jsonc);
@@ -689,14 +910,14 @@ mod tests {
             configuration
                 .environment
                 .insert("OPENCODE_CONFIG".to_string(), target.to_string());
-            let error = provider_file_specs(&configuration).unwrap_err();
+            let error = provider_file_specs(&configuration, None).unwrap_err();
             assert_eq!(error.code, ChatErrorCode::Validation, "{target}");
         }
         configuration.environment.insert(
             "OPENCODE_CONFIG".to_string(),
             "~/work/opencode.JSON".to_string(),
         );
-        assert!(provider_file_specs(&configuration).is_ok());
+        assert!(provider_file_specs(&configuration, None).is_ok());
     }
 
     #[test]
@@ -708,19 +929,20 @@ mod tests {
             "OPENCODE_CONFIG".to_string(),
             target.to_string_lossy().into_owned(),
         );
-        let spec = provider_file_specs(&opencode)
+        let spec = provider_file_specs(&opencode, None)
             .unwrap()
             .into_iter()
-            .find(|spec| spec.kind == ProviderFileKind::Configuration)
+            .find(|spec| spec.file_id == "custom_configuration")
             .unwrap();
         assert!(!spec.create_parent);
         let error = write_text_file_atomically(&spec.path, "{}", spec.create_parent).unwrap_err();
         assert_eq!(error.code, ChatErrorCode::Validation);
         assert!(!root.path().join("absent").exists());
 
-        let home_spec = provider_file_specs(&configuration("codex", &root.path().join("new-home")))
-            .unwrap()
-            .remove(0);
+        let home_spec =
+            provider_file_specs(&configuration("codex", &root.path().join("new-home")), None)
+                .unwrap()
+                .remove(0);
         write_text_file_atomically(&home_spec.path, "", home_spec.create_parent).unwrap();
         assert!(home_spec.path.exists());
         #[cfg(unix)]
@@ -757,6 +979,56 @@ mod tests {
         assert!(shown.starts_with('~'));
         assert!(!shown.contains(user_home().to_string_lossy().as_ref()));
         assert!(shown.ends_with("config.toml"));
+    }
+
+    /// Name of the instruction file the dialog shows for `configuration`.
+    fn instructions_name(configuration: &ProviderInstanceConfig) -> String {
+        let mut names = provider_file_specs(configuration, None)
+            .unwrap()
+            .into_iter()
+            .filter(|spec| spec.kind == ProviderFileKind::Instructions)
+            .map(|spec| read_provider_file(spec).unwrap().name)
+            .collect::<Vec<_>>();
+        assert_eq!(names.len(), 1);
+        names.remove(0)
+    }
+
+    #[test]
+    fn codex_shows_its_override_file_only_while_it_has_text() {
+        let root = TestDirectory::new("codex-override");
+        let codex = configuration("codex", root.path());
+        fs::write(root.path().join("AGENTS.md"), "Use pnpm.").unwrap();
+        assert_eq!(instructions_name(&codex), "AGENTS.md");
+        fs::write(root.path().join("AGENTS.override.md"), "  \n").unwrap();
+        assert_eq!(instructions_name(&codex), "AGENTS.md");
+        fs::write(root.path().join("AGENTS.override.md"), "Use npm.").unwrap();
+        assert_eq!(instructions_name(&codex), "AGENTS.override.md");
+    }
+
+    #[test]
+    fn pi_shows_the_first_instruction_file_that_exists() {
+        let root = TestDirectory::new("pi-instructions");
+        let pi = configuration("pi", root.path());
+        assert_eq!(instructions_name(&pi), "AGENTS.md");
+        fs::write(root.path().join("CLAUDE.md"), "Use pnpm.").unwrap();
+        assert_eq!(instructions_name(&pi), "CLAUDE.md");
+        fs::write(root.path().join("AGENTS.md"), "Use pnpm.").unwrap();
+        assert_eq!(instructions_name(&pi), "AGENTS.md");
+        fs::write(root.path().join("AGENTS.override.md"), "").unwrap();
+        assert_eq!(instructions_name(&pi), "AGENTS.override.md");
+    }
+
+    #[test]
+    fn an_instruction_file_in_use_wins_over_a_blank_one() {
+        let root = TestDirectory::new("instructions-in-use");
+        let names = ["GEMINI.md", "AGENTS.md"];
+        let shown = || first_file(root.path(), &names, has_text);
+        assert_eq!(shown(), None);
+        fs::write(root.path().join("GEMINI.md"), "\n").unwrap();
+        fs::write(root.path().join("AGENTS.md"), "Use pnpm.").unwrap();
+        assert_eq!(shown(), Some(root.path().join("AGENTS.md")));
+        fs::write(root.path().join("GEMINI.md"), "Use pnpm.").unwrap();
+        assert_eq!(shown(), Some(root.path().join("GEMINI.md")));
     }
 
     #[test]

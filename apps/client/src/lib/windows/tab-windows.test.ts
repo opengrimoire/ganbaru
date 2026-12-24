@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { View } from "$lib/navigation";
-import { createWorkspaceTab, kindLocation, type WorkspaceTab } from "$lib/workspace-tabs/model";
+import {
+  MAX_WORKSPACE_TABS,
+  WORKSPACE_TAB_GROUP_COLORS,
+  createWorkspaceTab,
+  kindLocation,
+  type WorkspaceTab,
+} from "$lib/workspace-tabs/model";
 import {
   MAIN_WINDOW_LABEL,
   createTabWindowLabel,
   dragEndedOutsideWindow,
   isTabWindowLabel,
+  parseTabGroupClaim,
+  parseTabGroupDragEnded,
+  parseTabGroupDragStarted,
+  parseTabGroupRelease,
+  parseTabGroupTransfer,
   parseTabWindowClaim,
   parseTabWindowDragEnded,
   parseTabWindowDragStarted,
@@ -144,6 +155,44 @@ describe("tab window drag announcements", () => {
     expect(parseTabWindowDragEnded({ ...ended, screen: undefined }, MAIN_WINDOW_LABEL)).toBeNull();
     expect(parseTabWindowDragEnded({ ...ended, screen: { x: Number.NaN, y: 0 } }, MAIN_WINDOW_LABEL)).toBeNull();
     expect(parseTabWindowDragEnded({ ...ended, screen: { x: 1 } }, MAIN_WINDOW_LABEL)).toBeNull();
+  });
+});
+
+describe("tab group messages", () => {
+  const route = { targetLabel: MAIN_WINDOW_LABEL, sourceLabel: SECONDARY, vaultId: "vault-1" };
+  const group = { id: "g", title: "Work", color: WORKSPACE_TAB_GROUP_COLORS[0], collapsed: false };
+  const started = { sourceLabel: SECONDARY, vaultId: "vault-1", group, tabCount: 2, grabX: 4, grabY: 6, width: 60 };
+
+  it("reads a group drag another window started and ended", () => {
+    expect(parseTabGroupDragStarted(JSON.parse(JSON.stringify(started)) as unknown, MAIN_WINDOW_LABEL)).toEqual(started);
+    const ended = { sourceLabel: SECONDARY, vaultId: "vault-1", groupId: "g" };
+    expect(parseTabGroupDragEnded(ended, MAIN_WINDOW_LABEL)).toEqual(ended);
+    expect(parseTabGroupDragStarted(started, SECONDARY)).toBeNull();
+    expect(parseTabGroupDragEnded(ended, SECONDARY)).toBeNull();
+    expect(parseTabGroupDragEnded({ ...ended, groupId: "" }, MAIN_WINDOW_LABEL)).toBeNull();
+  });
+
+  it("rejects a group drag with a malformed group, size, or grab point", () => {
+    for (const change of [{ group: { id: "g" } }, { tabCount: 0 }, { tabCount: 1.5 }, { tabCount: MAX_WORKSPACE_TABS + 1 }, { grabX: -1 }]) {
+      expect(parseTabGroupDragStarted({ ...started, ...change }, MAIN_WINDOW_LABEL)).toBeNull();
+    }
+  });
+
+  it("accepts a transfer only with a whole group", () => {
+    const tabs = [{ ...tab("g1", "notes"), groupId: "g" }, { ...tab("g2", "chat"), groupId: "g" }];
+    const moved = { tabs, activeTabId: "g2", closed: [], splits: [], groups: [group] };
+    expect(parseTabGroupTransfer({ ...route, moved }, KINDS)).toEqual({ ...route, moved });
+    expect(parseTabGroupTransfer({ ...route, moved }, ["notes"])).toBeNull();
+    expect(parseTabGroupTransfer({ ...route, sourceLabel: MAIN_WINDOW_LABEL, moved }, KINDS)).toBeNull();
+    expect(parseTabGroupTransfer({ ...route }, KINDS)).toBeNull();
+  });
+
+  it("requires the group on a claim and its tabs on a release", () => {
+    expect(parseTabGroupClaim({ ...route, groupId: "g" })).toEqual({ ...route, groupId: "g" });
+    expect(parseTabGroupClaim(route)).toBeNull();
+    expect(parseTabGroupRelease({ ...route, groupId: "g", tabIds: ["g1"] })).toEqual({ ...route, groupId: "g", tabIds: ["g1"] });
+    expect(parseTabGroupRelease({ ...route, groupId: "g", tabIds: [] })).toBeNull();
+    expect(parseTabGroupRelease({ ...route, groupId: "g", tabIds: ["g1", 2] })).toBeNull();
   });
 });
 

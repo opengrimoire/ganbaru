@@ -59,7 +59,6 @@ const TEXT_BACKED_CUSTOM_FIELD_TYPES = new Set<ProjectCustomFieldType>([
   "url",
   "phone",
   "email",
-  "person",
   "files",
 ]);
 
@@ -71,6 +70,11 @@ const OPTION_BACKED_CUSTOM_FIELD_TYPES = new Set<ProjectCustomFieldType>([
 
 export function projectCustomFieldUsesTextValue(fieldType: ProjectCustomFieldType): boolean {
   return TEXT_BACKED_CUSTOM_FIELD_TYPES.has(fieldType);
+}
+
+/** Whether a text-backed field's cell leads with an icon that names its kind, such as a link or an email address. */
+export function projectCustomFieldHasCellIcon(fieldType: ProjectCustomFieldType): boolean {
+  return projectCustomFieldUsesTextValue(fieldType) && fieldType !== "text";
 }
 
 export function projectCustomFieldUsesOptions(fieldType: ProjectCustomFieldType): boolean {

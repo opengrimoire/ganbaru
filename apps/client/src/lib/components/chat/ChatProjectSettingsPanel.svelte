@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import Archive from "@lucide/svelte/icons/archive";
+  import ChatProjectAgentSettings from "$lib/components/chat/agents/ChatProjectAgentSettings.svelte";
   import ProjectSettingsPanelShell from "$lib/components/projects/settings/ProjectSettingsPanelShell.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -103,7 +105,10 @@
     onClose();
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   function handleWindowKeydown(event: KeyboardEvent): void {
+    if (!paneShown()) return;
     if (event.key !== "Escape") return;
     if (isAppFloatingSurfaceTarget(event.target) || document.querySelector(APP_FLOATING_SURFACE_SELECTOR)) return;
     event.preventDefault();
@@ -161,6 +166,8 @@
         popoverBoundaryElement={panelElement}
         class="w-44"
       />
+      <div class="h-px bg-border/70" aria-hidden="true"></div>
+      <ChatProjectAgentSettings {projectId} />
       <div class="h-px bg-border/70" aria-hidden="true"></div>
       <div class="flex flex-wrap justify-start gap-2 px-1 py-1">
         <button

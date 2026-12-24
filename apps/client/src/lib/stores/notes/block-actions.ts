@@ -116,6 +116,8 @@ export interface NotesBlockLocalMutationCapabilities {
 
 export interface NotesBlockPersistenceCapabilities {
   readCanonicalRevision?: (id: string) => string | undefined;
+  captureToken?: () => number;
+  mergedSince?: (blockId: string, token: number) => boolean;
   retryEditorMutations?: () => Promise<void>;
   enqueueEditorMutation: (mutation: () => Promise<void>) => Promise<void>;
   awaitSelectedPageReady: () => Promise<void>;
@@ -123,6 +125,11 @@ export interface NotesBlockPersistenceCapabilities {
   scheduleBlockSave: (blockId: string, update: NotesBlockUpdate) => void;
   flushBlockSave: (blockId: string) => Promise<void>;
   flushPendingBlockSaves: () => Promise<void>;
+  /**
+   * Checks a block move into another page before it is queued: "stays" when it remains in its space, "handled" when
+   * the copy across spaces flow took it over or refused it.
+   */
+  offerBlockSpaceMove?: (block: NotesBlock, pageId: string) => Promise<"stays" | "handled">;
 }
 
 export interface NotesBlockUndoCapabilities {
@@ -139,6 +146,7 @@ export interface NotesBlockUndoCapabilities {
     blockIds: readonly string[],
     extraBlocks?: readonly NotesBlock[],
     focusSelection?: NotesTextSelection | null,
+    includeChildLists?: boolean,
   ) => NotesUndoSnapshot | null;
   recordUndo: (options: Omit<NotesUndoRecordOptions, "id">) => void;
 }
@@ -285,6 +293,8 @@ export function createNotesBlockActions(context: NotesBlockActionsContext): Note
     recordUndo: (before, after) => context.recordUndo({ kind: "paste", before, after }),
     reconcileIdentity: context.reconcileDatabaseIdentity,
     reconcileCanonicalBlocks: context.reconcileCanonicalBlocks,
+    captureToken: context.captureToken,
+    mergedSince: context.mergedSince,
   });
   const tableActions = createNotesTableBlockActions({
     ...context,

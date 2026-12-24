@@ -298,7 +298,9 @@
     transition: none;
   }
 
-  .mobile-event-block {
+  /* A resting event lets the grid scroll under the finger; the touch hold blocks scrolling once a
+     drag starts. The event being edited takes the touch directly, so it never pans. */
+  .mobile-event-block.event-editing {
     touch-action: none;
   }
 

@@ -5,6 +5,7 @@ const PROJECT_B: &str = "62626262-6262-4262-8262-626262626262";
 const FOLDER_A: &str = "71717171-7171-4171-8171-717171717171";
 const FOLDER_B: &str = "72727272-7272-4272-8272-727272727272";
 const FOLDER_C: &str = "73737373-7373-4373-8373-737373737373";
+const PAGE_D: &str = "44444444-4444-4444-8444-444444444444";
 
 async fn seed_projects(pool: &SqlitePool) {
     sqlx::query("INSERT INTO project_groups (id, name, order_key) VALUES ('notes-folders', 'Notes folders', 'a1')")
@@ -12,8 +13,9 @@ async fn seed_projects(pool: &SqlitePool) {
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, group_id, name, order_key)
-         VALUES (?, 'notes-folders', 'Project A', 'a1'), (?, 'notes-folders', 'Project B', 'a2')",
+        "INSERT INTO projects (id, name) VALUES (?1, 'Project A'), (?2, 'Project B');
+         INSERT INTO collaboration_placements (id, group_id, order_key)
+         VALUES (?1, 'notes-folders', 'a1'), (?2, 'notes-folders', 'a2')",
     )
     .bind(PROJECT_A)
     .bind(PROJECT_B)
@@ -185,12 +187,108 @@ fn folder_page_moves_keep_notion_parent_and_child_page_block_consistent() {
         assert_eq!(moved_back["page"]["folder_id"], FOLDER_A);
         assert!(reads::get_block(&pool, PAGE_A, false).await.is_err());
 
-        let duplicate = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
-            .await
-            .unwrap();
+        let duplicate = writes::duplicate_page(
+            &pool,
+            PAGE_A,
+            NoteDuplicatePage {
+                title: None,
+                destination: None,
+            },
+        )
+        .await
+        .unwrap();
         let duplicate = serde_json::to_value(duplicate).unwrap();
         assert_eq!(duplicate["page"]["parent"]["type"], "workspace");
         assert_eq!(duplicate["page"]["folder_id"], FOLDER_A);
+    });
+}
+
+#[test]
+fn duplicate_page_places_the_copy_at_a_destination_and_leaves_the_original() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        seed_projects(&pool).await;
+        create_folder(&pool, FOLDER_A, PROJECT_A, None, "Research").await;
+        create_folder(&pool, FOLDER_B, PROJECT_B, None, "Elsewhere").await;
+        create_project_page(&pool, PAGE_A, BLOCK_A, "Source", None).await;
+        create_project_page(&pool, PAGE_B, BLOCK_B, "Parent page", None).await;
+        let copy = |destination: NoteMovePage| {
+            let pool = pool.clone();
+            async move {
+                writes::duplicate_page(
+                    &pool,
+                    PAGE_A,
+                    NoteDuplicatePage {
+                        title: None,
+                        destination: Some(destination),
+                    },
+                )
+                .await
+                .map(|copy| serde_json::to_value(copy).unwrap())
+            }
+        };
+
+        let nested = copy(NoteMovePage {
+            parent: page_parent(PAGE_B),
+            folder_id: None,
+        })
+        .await
+        .unwrap();
+        let nested_id = nested["page"]["id"].as_str().unwrap().to_string();
+        assert_ne!(nested_id, PAGE_A);
+        assert_eq!(nested["page"]["parent"]["page_id"], PAGE_B);
+        assert_ne!(nested["blocks"]["results"][0]["id"], BLOCK_A);
+        let parent_blocks = serde_json::to_value(
+            reads::block_children(&pool, PAGE_B, None, Some(10))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(parent_blocks["results"][1]["id"], nested_id.as_str());
+        assert_eq!(parent_blocks["results"][1]["type"], "child_page");
+
+        let filed = copy(NoteMovePage {
+            parent: workspace_parent(),
+            folder_id: Some(FOLDER_A.to_string()),
+        })
+        .await
+        .unwrap();
+        assert_eq!(filed["page"]["parent"]["type"], "workspace");
+        assert_eq!(filed["page"]["folder_id"], FOLDER_A);
+
+        let other_project = copy(NoteMovePage {
+            parent: workspace_parent(),
+            folder_id: Some(FOLDER_B.to_string()),
+        })
+        .await
+        .unwrap();
+        let other_id = other_project["page"]["id"].as_str().unwrap();
+        assert_eq!(
+            reads::page_project_id(&pool, other_id)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(PROJECT_B)
+        );
+
+        let original =
+            serde_json::to_value(reads::load_page(&pool, PAGE_A).await.unwrap()).unwrap();
+        assert_eq!(original["page"]["parent"]["type"], "workspace");
+        assert!(original["page"]["folder_id"].is_null());
+        assert_eq!(
+            reads::page_project_id(&pool, PAGE_A)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(PROJECT_A)
+        );
+
+        let under_itself = copy(NoteMovePage {
+            parent: page_parent(PAGE_A),
+            folder_id: None,
+        })
+        .await;
+        assert!(under_itself.is_err());
     });
 }
 
@@ -228,27 +326,45 @@ fn deleting_folder_promotes_children_and_pages_without_deleting_notes() {
 }
 
 #[test]
-fn deleting_project_keeps_its_pages_and_content_as_workspace_pages() {
+fn deleting_project_deletes_its_pages_with_everything_nested_in_them() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
         seed_projects(&pool).await;
         create_folder(&pool, FOLDER_A, PROJECT_A, None, "Research").await;
+        create_folder(&pool, FOLDER_B, PROJECT_B, None, "Kept").await;
         create_project_page(&pool, PAGE_A, BLOCK_A, "Folder page", Some(FOLDER_A)).await;
         writes::create_page(
             &pool,
             NotePageCreate {
-                id: PAGE_B.to_string(),
-                title: "Nested page".to_string(),
-                parent: page_parent(PAGE_A),
-                folder_id: None,
-                project_id: None,
-                first_block_id: BLOCK_B.to_string(),
+                id: PAGE_C.to_string(),
+                title: "Other page".to_string(),
+                parent: workspace_parent(),
+                folder_id: Some(FOLDER_B.to_string()),
+                project_id: Some(PROJECT_B.to_string()),
+                first_block_id: BLOCK_C.to_string(),
                 after_block_id: None,
                 properties: None,
             },
         )
         .await
         .unwrap();
+        for (id, block, parent) in [(PAGE_B, BLOCK_B, PAGE_A), (PAGE_D, BLOCK_D, PAGE_C)] {
+            writes::create_page(
+                &pool,
+                NotePageCreate {
+                    id: id.to_string(),
+                    title: "Nested page".to_string(),
+                    parent: page_parent(parent),
+                    folder_id: None,
+                    project_id: None,
+                    first_block_id: block.to_string(),
+                    after_block_id: None,
+                    properties: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
         comments::create_comment(
             &pool,
             NoteCommentCreate {
@@ -256,47 +372,66 @@ fn deleting_project_keeps_its_pages_and_content_as_workspace_pages() {
                 parent: Some(page_parent(PAGE_A)),
                 discussion_id: None,
                 anchor: None,
-                rich_text: vec![rich_text("Keep me")],
+                rich_text: vec![rich_text("Goes with the page")],
                 attachments: None,
             },
         )
         .await
         .unwrap();
-        let content_counts = "SELECT (SELECT COUNT(*) FROM notes_pages WHERE in_trash = 0),
-                (SELECT COUNT(*) FROM notes_blocks WHERE in_trash = 0),
-                (SELECT COUNT(*) FROM notes_comments),
-                (SELECT COUNT(*) FROM notes_page_history_snapshots)";
-        let before: (i64, i64, i64, i64) = sqlx::query_as(content_counts)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-
-        sqlx::query("DELETE FROM projects WHERE id = ?")
-            .bind(PROJECT_A)
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        let after: (i64, i64, i64, i64) = sqlx::query_as(content_counts)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(after, before);
-        let root: (String, Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT parent_type, project_id, folder_id FROM notes_pages WHERE id = ?",
+        // The page moves into the deleted project and leaves its block behind in the other one.
+        writes::move_page(
+            &pool,
+            PAGE_D,
+            NoteMovePage {
+                parent: workspace_parent(),
+                folder_id: Some(FOLDER_A.to_string()),
+            },
         )
-        .bind(PAGE_A)
+        .await
+        .unwrap();
+        writes::trash_page(&pool, PAGE_D, true).await.unwrap();
+
+        let mut doomed = [PAGE_A, PAGE_B, PAGE_D].map(str::to_string);
+        doomed.sort();
+        assert_eq!(
+            writes::project_delete_cascade(&pool, PROJECT_A)
+                .await
+                .unwrap(),
+            doomed
+        );
+        assert_eq!(
+            writes::count_project_pages(&pool, PROJECT_A).await.unwrap(),
+            2,
+            "a trashed page is not counted"
+        );
+
+        let mut tx = pool.begin().await.unwrap();
+        assert_eq!(
+            writes::delete_project_pages_tx(&mut tx, PROJECT_A)
+                .await
+                .unwrap(),
+            doomed
+        );
+        tx.commit().await.unwrap();
+
+        let pages: Vec<String> = sqlx::query_scalar("SELECT id FROM notes_pages")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(pages, [PAGE_C]);
+        let leftovers: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM notes_blocks WHERE page_id <> ?1 OR type = 'child_page'),
+                    (SELECT COUNT(*) FROM notes_comments),
+                    (SELECT COUNT(*) FROM notes_page_history_snapshots WHERE page_id <> ?1)",
+        )
+        .bind(PAGE_C)
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(root, ("workspace".to_string(), None, None));
-        let nested = serde_json::to_value(reads::load_page(&pool, PAGE_B).await.unwrap()).unwrap();
-        assert_eq!(nested["page"]["parent"]["page_id"], PAGE_A);
-        assert!(nested["page"]["project_id"].is_null());
+        assert_eq!(leftovers, (0, 0, 0));
+        assert!(reads::load_page(&pool, PAGE_C).await.is_ok());
     });
 }
-
-const PAGE_D: &str = "44444444-4444-4444-8444-444444444444";
 
 async fn create_nested_page(
     pool: &SqlitePool,

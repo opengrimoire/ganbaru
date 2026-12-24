@@ -26,6 +26,8 @@ struct QueueRow {
     availability: String,
     root_id: Option<String>,
     relative_path: Option<String>,
+    artwork_override: Option<String>,
+    original_artwork_identity: Option<String>,
     membership_id: Option<String>,
     weight: Option<String>,
     enabled: Option<i64>,
@@ -164,12 +166,17 @@ fn local_backend(path: &str, media_kind: Option<&str>) -> SessionBackend {
     }
 }
 
+/// Joins a library path to the folder of its root on this device.
+///
+/// A colon is an ordinary file name character everywhere except on Windows, where it can name a
+/// drive or an alternate data stream.
 fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String> {
     let root = root?;
     let relative = relative?;
     if relative.is_empty()
         || relative.starts_with(['/', '\\'])
-        || relative.contains(['\0', ':'])
+        || relative.contains('\0')
+        || (cfg!(windows) && relative.contains(':'))
         || relative
             .split(['/', '\\'])
             .any(|part| part.is_empty() || part == "." || part == "..")
@@ -224,13 +231,30 @@ fn row_availability(
     })
 }
 
+/// Where the cover of an item is stored, or `None` when only the media file itself can hold it.
+///
+/// The managed cover the user chose wins over the image the library scan found near the track. A
+/// scanned identity names that image by its path inside the library root of the track.
+fn artwork_location(
+    root: Option<&String>,
+    artwork_override: Option<String>,
+    original_identity: Option<&str>,
+) -> Option<String> {
+    artwork_override
+        .filter(|reference| !reference.is_empty())
+        .or_else(|| resolve_path(root, original_identity?.strip_prefix("sidecar:")))
+}
+
 fn row_entry(
     row: QueueRow,
     roots: &BTreeMap<String, String>,
 ) -> MusicLibraryResult<SessionQueueEntry> {
-    let path = resolve_path(
-        row.root_id.as_ref().and_then(|root| roots.get(root)),
-        row.relative_path.as_deref(),
+    let root = row.root_id.as_ref().and_then(|root| roots.get(root));
+    let path = resolve_path(root, row.relative_path.as_deref());
+    let artwork_path = artwork_location(
+        root,
+        row.artwork_override,
+        row.original_artwork_identity.as_deref(),
     );
     let local = row.source_kind == "local-file";
     let input = if local {
@@ -269,7 +293,7 @@ fn row_entry(
             artist: row.artist,
             album: row.album,
             path,
-            artwork_path: None,
+            artwork_path,
             video_id: row.youtube_video_id,
             playlist_id: None,
             start_ms: row.start_ms.and_then(|value| u64::try_from(value).ok()),
@@ -297,7 +321,7 @@ fn row_query(playlist_id: Option<&str>, now_ms: i64) -> QueryBuilder<Sqlite> {
          COALESCE(NULLIF(item.title_override, ''), item.original_title) AS title,
          COALESCE(NULLIF(item.artist_override, ''), NULLIF(item.original_artist, '')) AS artist,
          COALESCE(NULLIF(item.album_override, ''), NULLIF(item.original_album, '')) AS album,
-         item.availability,
+         item.availability, item.artwork_override, item.original_artwork_identity,
          (SELECT root_id FROM music_local_locations WHERE item_id = item.id AND availability = 'available'
           ORDER BY updated_at_ms DESC, id LIMIT 1) AS root_id,
          (SELECT relative_path FROM music_local_locations WHERE item_id = item.id AND availability = 'available'

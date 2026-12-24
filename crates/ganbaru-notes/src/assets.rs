@@ -26,6 +26,7 @@ const ASSET_SOURCE_TYPES: &[&str] = &[
 ];
 const ASSET_STORAGE_STATES: &[&str] = &["available", "missing"];
 
+#[derive(Clone, Copy)]
 pub struct ManagedAssetWrite<'a> {
     pub relative_path: &'a str,
     pub original_name: Option<&'a str>,
@@ -125,22 +126,107 @@ pub enum AssetRecording {
     /// A sync apply: references only asset rows that already exist and skips a malformed
     /// reference, since asset rows replicate on their own and a remote row is never refused.
     Existing,
+    /// A sync apply on a row homed in a shared space: as [`AssetRecording::Existing`], and a
+    /// valid reference to an asset row this vault lacks records that row, marked imported. The
+    /// asset row of another person's vault never replicates into this one, while its bytes
+    /// travel by the space's reach and are verified against the same digest, type, and size.
+    Shared,
 }
 
 impl AssetRecording {
     /// `parsed`, or nothing when a sync apply meets a malformed reference.
     fn lenient<T: Default>(self, parsed: Result<T, String>) -> Result<T, String> {
         match (self, parsed) {
-            (Self::Existing, Err(_)) => Ok(T::default()),
+            (Self::Existing | Self::Shared, Err(_)) => Ok(T::default()),
             (_, parsed) => parsed,
         }
     }
+
+    /// How a sync apply records the references of a row, by whether its home is a shared space.
+    pub fn synced(shared: bool) -> Self {
+        if shared { Self::Shared } else { Self::Existing }
+    }
+}
+
+/// SQL condition, over a `notes_assets` row aliased `a` and the table id bound as `?1`, true for
+/// an unverified derived row: one a shared-space reference recorded on apply (imported, its
+/// bytes never read here, never captured, and never published), whose content is another
+/// person's claim rather than this vault's.
+const UNVERIFIED_DERIVED_ASSET: &str = "a.source_type = 'imported'
+    AND a.storage_state = 'missing'
+    AND NOT EXISTS (SELECT 1 FROM sync_rows WHERE table_id = ?1 AND row_key = a.id)
+    AND NOT EXISTS (SELECT 1 FROM sync_capture WHERE table_id = ?1 AND row_key = a.id)";
+
+fn assets_table_param() -> i64 {
+    i64::from(ganbaru_sync::manifest::vault::notes::ASSETS_TABLE.0)
+}
+
+/// Records the asset row a shared-space reference names when this vault holds no row under its
+/// id or path. A reference that fails validation records nothing. The row starts missing, since
+/// its bytes have not been read here; reading verified bytes marks it available, and a local
+/// write of the same bytes replaces it, see [`upsert_managed_asset_tx`].
+async fn derive_shared_asset_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    asset: &ManagedAssetWrite<'_>,
+) -> Result<(), String> {
+    let derived = ManagedAssetWrite {
+        source_type: ASSET_SOURCE_IMPORTED,
+        storage_state: ASSET_STATE_AVAILABLE,
+        missing_at: None,
+        ..*asset
+    };
+    let Ok(kind) = validate_managed_asset(&derived) else {
+        return Ok(());
+    };
+    if !names_its_own_file(&derived) {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO notes_assets (
+            id, asset_path, kind, source_type, original_name, content_type, byte_size, sha256,
+            storage_state, missing_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(derived.relative_path.trim())
+    .bind(kind)
+    .bind(derived.source_type)
+    .bind(
+        derived
+            .original_name
+            .map(str::trim)
+            .filter(|name| !name.is_empty()),
+    )
+    .bind(derived.content_type.trim())
+    .bind(derived.byte_size)
+    .bind(derived.sha256.trim())
+    .bind(ASSET_STATE_MISSING)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| format!("record shared notes asset: {e}"))?;
+    Ok(())
+}
+
+/// Whether `asset`'s path is the file sync stores its bytes under, `{sha256}.{ext}` with the
+/// extension of its content type, so a reference cannot pair one file with another digest or a
+/// content type that contradicts the file's name.
+fn names_its_own_file(asset: &ManagedAssetWrite<'_>) -> bool {
+    let relative_path = asset.relative_path.trim();
+    let Some((directory, file)) = relative_path.rsplit_once('/') else {
+        return false;
+    };
+    ganbaru_sync::assets::file_name(asset.sha256.trim(), asset.content_type.trim())
+        .is_ok_and(|expected| expected == file && !directory.is_empty())
 }
 
 /// The asset row `asset` names, recorded first on a local write. A sync apply resolves only a
 /// row that exists, by the id its reference derives, and only when that row's own path and
 /// digest derive the same id, so a replicated row whose id disagrees with its content is never
-/// referenced.
+/// referenced. On a shared-space row the apply first records a missing row, see
+/// [`AssetRecording::Shared`].
 async fn record_asset_tx(
     tx: &mut Transaction<'_, Sqlite>,
     asset: ManagedAssetWrite<'_>,
@@ -152,6 +238,9 @@ async fn record_asset_tx(
     let Ok(id) = managed_asset_id(asset.relative_path, asset.sha256) else {
         return Ok(None);
     };
+    if recording == AssetRecording::Shared {
+        derive_shared_asset_tx(tx, &id, &asset).await?;
+    }
     let row: Option<(String, String, String)> =
         sqlx::query_as("SELECT id, asset_path, sha256 FROM notes_assets WHERE id = ?")
             .bind(&id)
@@ -258,6 +347,7 @@ pub async fn upsert_managed_asset_tx(
             asset_path: relative_path.to_string(),
         });
     }
+    let replaced = replace_unverified_derived_tx(tx, &id, &asset).await?;
     let row = sqlx::query(
         "INSERT INTO notes_assets (
             id,
@@ -300,6 +390,16 @@ pub async fn upsert_managed_asset_tx(
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| format!("record notes asset: {e}"))?;
+    if replaced {
+        // Deleting the derived row dropped the references other rows held to it. Refreshing
+        // them records assets again, so this call is boxed to bound the recursive future.
+        Box::pin(crate::sync_apply::refresh_after_apply(
+            tx,
+            ganbaru_sync::manifest::vault::notes::ASSETS_TABLE,
+            std::slice::from_ref(&id),
+        ))
+        .await?;
+    }
     Ok(ManagedAssetRecord {
         id: row
             .try_get("id")
@@ -308,6 +408,52 @@ pub async fn upsert_managed_asset_tx(
             .try_get("asset_path")
             .map_err(|e| format!("read notes asset path: {e}"))?,
     })
+}
+
+/// Removes the unverified derived row under `id` when a local write of verified bytes describes
+/// them otherwise, so the local path, content type, and size replace another person's claim.
+/// The row was never captured or published, so the local insert that follows seals as its
+/// creation. Returns whether a row was removed.
+async fn replace_unverified_derived_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    asset: &ManagedAssetWrite<'_>,
+) -> Result<bool, String> {
+    let sql = format!(
+        "DELETE FROM notes_assets AS a
+         WHERE a.id = ?2 AND {UNVERIFIED_DERIVED_ASSET}
+           AND (a.asset_path IS NOT ?3 OR a.content_type IS NOT ?4 OR a.byte_size IS NOT ?5)"
+    );
+    let removed = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(assets_table_param())
+        .bind(id)
+        .bind(asset.relative_path.trim())
+        .bind(asset.content_type.trim())
+        .bind(asset.byte_size)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| format!("replace derived notes asset: {e}"))?;
+    Ok(removed.rows_affected() > 0)
+}
+
+/// Deletes the unverified derived asset rows that no reference or project history pin names
+/// any more, so references churned through a shared space leave no rows behind. A reference
+/// that returns derives its row again.
+pub(crate) async fn prune_unverified_derived_assets(
+    conn: &mut sqlx::SqliteConnection,
+) -> Result<(), String> {
+    let sql = format!(
+        "DELETE FROM notes_assets AS a
+         WHERE {UNVERIFIED_DERIVED_ASSET}
+           AND NOT EXISTS (SELECT 1 FROM notes_asset_references WHERE asset_id = a.id)
+           AND NOT EXISTS (SELECT 1 FROM notes_project_history_asset_pins WHERE asset_id = a.id)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(assets_table_param())
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| format!("prune derived notes assets: {e}"))?;
+    Ok(())
 }
 
 /// Records whether the file of the asset row a reference to `relative_path` names is present.
@@ -376,8 +522,8 @@ pub async fn refresh_synced_page_asset_references_tx(
     page_id: &str,
     icon: Option<&Value>,
     cover: Option<&Value>,
+    recording: AssetRecording,
 ) -> Result<(), String> {
-    let recording = AssetRecording::Existing;
     replace_page_asset_reference_tx(tx, page_id, PageAsset::Icon, icon, recording).await?;
     replace_page_asset_reference_tx(tx, page_id, PageAsset::Cover, cover, recording).await
 }
@@ -407,16 +553,9 @@ pub async fn refresh_synced_block_asset_reference_tx(
     page_id: &str,
     block_type: &str,
     payload: &Value,
+    recording: AssetRecording,
 ) -> Result<(), String> {
-    record_block_asset_reference_tx(
-        tx,
-        block_id,
-        page_id,
-        block_type,
-        payload,
-        AssetRecording::Existing,
-    )
-    .await
+    record_block_asset_reference_tx(tx, block_id, page_id, block_type, payload, recording).await
 }
 
 async fn record_block_asset_reference_tx(
@@ -502,6 +641,7 @@ pub async fn sync_current_data_source_property_asset_references_tx(
 pub async fn refresh_synced_data_source_property_asset_references_tx(
     tx: &mut Transaction<'_, Sqlite>,
     data_source_id: &str,
+    recording: AssetRecording,
 ) -> Result<(), String> {
     let schema_properties =
         crate::property_storage::load_active_data_source_properties(tx, data_source_id.trim())
@@ -511,7 +651,7 @@ pub async fn refresh_synced_data_source_property_asset_references_tx(
         tx,
         data_source_id,
         &schema_properties,
-        AssetRecording::Existing,
+        recording,
     )
     .await
 }
@@ -624,15 +764,9 @@ pub async fn refresh_synced_comment_asset_references_tx(
     page_id: &str,
     comment_id: &str,
     attachments: &[Value],
+    recording: AssetRecording,
 ) -> Result<(), String> {
-    record_comment_asset_references_tx(
-        tx,
-        page_id,
-        comment_id,
-        attachments,
-        AssetRecording::Existing,
-    )
-    .await
+    record_comment_asset_references_tx(tx, page_id, comment_id, attachments, recording).await
 }
 
 async fn record_comment_asset_references_tx(

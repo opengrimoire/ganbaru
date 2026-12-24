@@ -9,20 +9,19 @@ use super::transport::AppDialer;
 use super::vault_assets::ActiveVaultAssets;
 use super::writer::SyncKeyStore;
 use crate::db::DatabaseState;
+use crate::sync::lan::pairing::PairingManager;
+use crate::sync::lan::transport::CoordinatorDialReport;
 use crate::vault::WritableVaultPath;
-use crate::vault::handoff::pairing::PairingManager;
-use crate::vault::handoff::transport::CoordinatorDialReport;
 #[cfg(any(mobile, test))]
 use crate::vault::process_managers::ProcessManagers;
 use crate::vault::write_fence::VaultWriteFence;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
-use ganbaru_handoff::pairing::{CoordinatorPin, PinnedCharter};
-use ganbaru_handoff::protocol::decode_sync_charter;
 use ganbaru_sync::manifest::vault::VAULT_MANIFEST;
 use ganbaru_sync::{ChangeNotice, Engine, Hooks, SpaceContext};
-#[cfg(desktop)]
-use ganbaru_sync_contracts::{AdminPublicKey, RecoveryPublicKeys};
-use ganbaru_sync_contracts::{SignedCharter, SpaceId};
+use ganbaru_sync_contracts::{AdminPublicKey, DevicePublicKey, DeviceRole, RecoveryPublicKeys};
+use ganbaru_sync_contracts::{ScopeKind, SignedCharter, SpaceId, SpaceKind};
+use ganbaru_sync_network::pairing::{CoordinatorPin, PinnedCharter};
+use ganbaru_sync_network::protocol::decode_sync_charter;
 use ganbaru_sync_replica::assets::AssetStore;
 use ganbaru_sync_replica::recovery::RecoveryRestorers;
 use ganbaru_sync_replica::service::transport::SyncDialer;
@@ -116,7 +115,7 @@ pub(crate) fn charter_trust(
     Ok((charter, person_key))
 }
 
-/// Prefers the pinned charter, because the pin is what the user last confirmed by linking. A
+/// Prefers the pinned charter, because the pin is what the user last confirmed by enrolling. A
 /// live database with another charter belongs to a log the pinned coordinator reset, so its
 /// records stay out of the copy. `None` when neither exists, as before a space is founded.
 pub(crate) fn staged_trust(
@@ -212,45 +211,92 @@ pub(crate) async fn prepare_staged_copy<R: Runtime>(
 
 /// Refusal of a recovery kit that does not belong to the vault a server runs. The webview maps
 /// it to a localized message, so the text is stable.
-#[cfg(desktop)]
 pub(crate) const RECOVERY_KIT_MISMATCH: &str =
     "this recovery kit does not belong to the vault on this server";
 
 /// The two admin keys the server answered before the kit's public key left this device.
-#[cfg(desktop)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AnsweredKitKeys {
     pub kit_admin_key: AdminPublicKey,
     pub recovery_admin_key: AdminPublicKey,
 }
 
-/// What a recovered copy must prove before it activates.
-#[cfg(desktop)]
+/// Refusal of a vault copy from a server whose log does not enroll this device with the keys it
+/// joined with. The webview maps it to a localized message, so the text is stable.
+pub(crate) const JOINED_COPY_MISMATCH: &str =
+    "the vault on this server does not enroll this device";
+
+/// The keys a device joined a server's vault with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct JoinedKeys {
+    pub device_id: String,
+    pub device_key: DevicePublicKey,
+    pub admin_key: AdminPublicKey,
+}
+
+/// What ties a copy from a server to this device beyond its charter.
+#[derive(Clone, Debug)]
+pub(crate) enum CopyProof {
+    /// The log names the recovery kit through a key the server answered.
+    Kit {
+        keys: RecoveryPublicKeys,
+        answered: AnsweredKitKeys,
+    },
+    /// The log enrolls this device as an admin with the keys it joined with.
+    Joined(JoinedKeys),
+}
+
+impl CopyProof {
+    /// The stable refusal of a copy that does not satisfy this proof.
+    pub(crate) fn mismatch(&self) -> &'static str {
+        match self {
+            Self::Kit { .. } => RECOVERY_KIT_MISMATCH,
+            Self::Joined(_) => JOINED_COPY_MISMATCH,
+        }
+    }
+
+    fn holds(&self, view: &ganbaru_sync::AuthorizationView) -> bool {
+        match self {
+            Self::Kit { keys, answered } => {
+                let kit = keys.admin;
+                let paired = (view.kit_admin_key == kit && answered.kit_admin_key == kit)
+                    || (view.recovery_admin_key == kit && answered.recovery_admin_key == kit);
+                paired && ganbaru_sync_replica::authority::log_names_kit(view, keys)
+            }
+            Self::Joined(joined) => view.devices.iter().any(|device| {
+                device.device_id == joined.device_id
+                    && device.removed_revision.is_none()
+                    && device.device_key == joined.device_key
+                    && device.role == DeviceRole::Admin(joined.admin_key)
+            }),
+        }
+    }
+}
+
+/// What a copy from a server must prove before it activates.
 #[derive(Clone, Debug)]
 pub(crate) struct RecoveryBinding {
     pub charter: SignedCharter,
     pub person_key: PersonPublicKey,
-    pub kit: RecoveryPublicKeys,
-    pub answered: AnsweredKitKeys,
+    pub proof: CopyProof,
 }
 
-/// Why a recovered copy did not prove it belongs to the kit.
-#[cfg(desktop)]
+/// Why a copy from a server did not prove it belongs to this device.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RecoveredCopyError {
     /// The staged charter differs, no authorization log survives verification, or the log does
-    /// not name the kit through a key the server answered.
+    /// not satisfy the binding's proof.
     Mismatch,
-    /// I/O and SQLite errors, which say nothing about the kit.
+    /// I/O and SQLite errors, which say nothing about the vault.
     Failed(String),
 }
 
-/// Verifies the recovered copy of `vault_id` staged at `staging` against `binding`: its log must
-/// verify under the charter the recovery enrolled under and name the kit through a key the
-/// server answered, the kit key as the kit key or the recovery key as the recovery key. A server
-/// that learned the kit's admin key from the enrollment cannot move it into the other slot of
-/// a log it forged.
-#[cfg(desktop)]
+/// Verifies the copy of `vault_id` staged at `staging` against `binding`: its log must verify
+/// under the charter the enrollment was signed under and satisfy the proof. A kit proof needs the
+/// log to name the kit through a key the server answered, the kit key as the kit key or the
+/// recovery key as the recovery key, so a server that learned the kit's admin key from the
+/// enrollment cannot move it into the other slot of a log it forged. A joined proof needs the log
+/// to enroll this device as an admin with the keys it joined with.
 pub(crate) async fn verify_recovered_copy(
     staging: &std::path::Path,
     vault_id: &str,
@@ -273,7 +319,6 @@ pub(crate) async fn verify_recovered_copy(
 }
 
 /// Checks the open recovered copy `conn` of `vault_id`, see [`verify_recovered_copy`].
-#[cfg(desktop)]
 async fn verify_recovered_log(
     conn: &mut sqlx::SqliteConnection,
     vault_id: &str,
@@ -312,17 +357,15 @@ async fn verify_recovered_log(
             RecoveredCopyError::Failed(format!("read the recovered copy's sync log: {error}"))
         })?
         .ok_or(RecoveredCopyError::Mismatch)?;
-    let kit = binding.kit.admin;
-    let answered = &binding.answered;
-    let paired = (view.kit_admin_key == kit && answered.kit_admin_key == kit)
-        || (view.recovery_admin_key == kit && answered.recovery_admin_key == kit);
-    if view.charter != binding.charter.hash()
-        || !ganbaru_sync_replica::authority::log_names_kit(&view, &binding.kit)
-        || !paired
-    {
+    if view.charter != binding.charter.hash() || !binding.proof.holds(&view) {
         return Err(RecoveredCopyError::Mismatch);
     }
-    Ok(())
+    ganbaru_sync_replica::carry_forward::reverify_staged_shared(
+        &engine, conn, None, ctx.space, now_ms,
+    )
+    .await
+    .map(drop)
+    .map_err(|error| RecoveredCopyError::Failed(format!("verify the recovered copy: {error}")))
 }
 
 /// The installed charter of the live vault `vault_id` with its owner's person key.
@@ -330,7 +373,7 @@ async fn live_charter(
     conn: &mut sqlx::SqliteConnection,
     vault_id: &str,
 ) -> Result<Option<CharterTrust>, String> {
-    let Some(ctx) = ganbaru_sync::local::space_context(conn, vault_id)
+    let Some(ctx) = ganbaru_sync::local::initialized_space_context(conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {
@@ -349,16 +392,6 @@ async fn connect_for_sync_in(
     config_dir: PathBuf,
 ) -> Result<SqlitePool, String> {
     crate::db::connect_vault_for_sync_in(pools, &config_dir).await
-}
-
-/// Refuses Projects, Calendar, Notes, and Chat placeholder keys and unconverted Chat
-/// attachment files.
-async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
-    ganbaru_projects::conversion::assert_converted(pool).await?;
-    ganbaru_calendar::conversion::assert_converted(pool).await?;
-    ganbaru_notes::sync_keys::assert_converted(pool).await?;
-    ganbaru_chat::conversion::assert_converted(pool).await?;
-    ganbaru_chat::attachment_files::assert_converted(pool).await
 }
 
 /// Repairs the Notes structure around the keys waiting in `notes_sync_repair_pending` and
@@ -394,7 +427,7 @@ async fn discover_members(
     vault_id: &str,
     fingerprints: &[(String, [u8; 32])],
 ) -> BTreeMap<String, Vec<String>> {
-    crate::vault::handoff::discovery::discover_members(vault_id, fingerprints)
+    crate::sync::lan::discovery::discover_members(vault_id, fingerprints)
         .await
         .into_iter()
         .map(|(device_id, endpoints)| {
@@ -441,6 +474,17 @@ async fn recover_if_key_protection_lost<H: SyncHost>(host: &H, protection: Arc<K
     }
 }
 
+/// The application version and platform this build reports to the own vault's enrolled devices.
+fn app_build() -> ganbaru_sync_network::protocol::PeerBuild {
+    ganbaru_sync_network::protocol::PeerBuild {
+        app_version: env!("GANBARU_APP_VERSION").to_string(),
+        #[cfg(target_os = "android")]
+        platform: ganbaru_sync_network::protocol::BuildPlatform::Android,
+        #[cfg(not(target_os = "android"))]
+        platform: ganbaru_sync_network::protocol::BuildPlatform::Desktop,
+    }
+}
+
 /// The Tauri app as a sync host. It derefs to the app handle, so managed state reads as on the
 /// handle.
 pub(crate) struct AppHost<R: Runtime>(pub(crate) AppHandle<R>);
@@ -469,6 +513,10 @@ impl<R: Runtime> Deref for AppHost<R> {
 impl<R: Runtime> SyncHost for AppHost<R> {
     type WritablePath = WritableVaultPath;
 
+    fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
+        Some(app_build())
+    }
+
     fn config_dir(&self) -> Result<PathBuf, String> {
         self.path()
             .app_config_dir()
@@ -481,13 +529,16 @@ impl<R: Runtime> SyncHost for AppHost<R> {
 
     #[cfg(desktop)]
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        Ok(Arc::new(super::writer::KeyringStore))
+        Ok(Arc::new(super::writer::KeyringStore::new(
+            self.device_id()?,
+        )))
     }
 
     #[cfg(mobile)]
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
         Ok(Arc::new(super::writer::FileKeyStore::new(
             self.sync_directory()?,
+            self.device_id()?,
             crate::vault::process_managers::process_managers().key_wrapper(),
         )))
     }
@@ -513,10 +564,6 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
         crate::contacts::identity::person_key_matching(self, public_key).await
-    }
-
-    async fn assert_converted(&self, pool: &SqlitePool) -> Result<(), String> {
-        assert_converted(pool).await
     }
 
     async fn repair_notes(&self, pool: &SqlitePool) -> Result<Vec<String>, String> {
@@ -546,6 +593,9 @@ impl<R: Runtime> SyncHost for AppHost<R> {
 
     fn emit_applied(&self, tables: Vec<String>) {
         crate::distractions::rule_store::on_sync_changes(self, &tables);
+        crate::chat::authority_epoch::on_sync_changes(self, &tables);
+        #[cfg(desktop)]
+        crate::collaboration::on_sync_changes(self, &tables);
         emit_applied(self, tables);
     }
 
@@ -567,7 +617,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
             self.stop_serving_members().await;
             return Vec::new();
         }
-        let endpoints = match crate::vault::handoff::ensure_member_listener(self).await {
+        let endpoints = match crate::sync::lan::ensure_member_listener(self).await {
             Ok(endpoints) => endpoints,
             Err(error) => {
                 eprintln!("sync: member listener: {error}");
@@ -583,7 +633,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     async fn stop_serving_members(&self) {
-        self.state::<crate::vault::handoff::MemberListenerLifecycle>()
+        self.state::<crate::sync::lan::MemberListenerLifecycle>()
             .stop()
             .await;
     }
@@ -595,6 +645,14 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         fingerprints: &[(String, [u8; 32])],
     ) -> BTreeMap<String, Vec<String>> {
         discover_members(vault_id, fingerprints).await
+    }
+
+    async fn space_founded(
+        &self,
+        pool: &SqlitePool,
+        charter: &SignedCharter,
+    ) -> Result<(), String> {
+        prepare_founded_space(pool, charter).await
     }
 
     #[cfg(mobile)]
@@ -626,6 +684,20 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         }
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let _ = (role, dial, reasons);
+    }
+
+    #[cfg(desktop)]
+    async fn mailbox_awaits_update(&self) -> bool {
+        let Ok(pool) = self.connect_for_sync().await else {
+            return false;
+        };
+        match crate::collaboration::mailbox::deferred_count(&pool).await {
+            Ok(count) => count > 0,
+            Err(error) => {
+                eprintln!("sync: {error}");
+                false
+            }
+        }
     }
 
     fn device_id(&self) -> Result<String, String> {
@@ -689,8 +761,7 @@ impl HeadlessHost {
     /// unless the process already loaded it. The host reads only the app config directory and
     /// the active vault it points at.
     pub(crate) fn open_with(config_dir: &Path, managers: &ProcessManagers) -> Result<Self, String> {
-        let device_id = crate::vault::ensure_device_id_in(config_dir)?;
-        managers.load_pairing(config_dir, device_id)?;
+        managers.load_pairing(config_dir)?;
         Ok(Self(Arc::new(HeadlessParts {
             config_dir: config_dir.to_path_buf(),
             pairing: managers.pairing().clone(),
@@ -717,6 +788,10 @@ impl HeadlessHost {
 impl SyncHost for HeadlessHost {
     type WritablePath = WritableVaultPath;
 
+    fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
+        Some(app_build())
+    }
+
     fn config_dir(&self) -> Result<PathBuf, String> {
         Ok(self.0.config_dir.clone())
     }
@@ -728,6 +803,7 @@ impl SyncHost for HeadlessHost {
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
         Ok(Arc::new(super::writer::FileKeyStore::new(
             self.sync_directory()?,
+            self.device_id()?,
             self.0.key_protection.clone(),
         )))
     }
@@ -767,10 +843,6 @@ impl SyncHost for HeadlessHost {
         .await
     }
 
-    async fn assert_converted(&self, pool: &SqlitePool) -> Result<(), String> {
-        assert_converted(pool).await
-    }
-
     async fn repair_notes(&self, pool: &SqlitePool) -> Result<Vec<String>, String> {
         repair_notes(pool).await
     }
@@ -801,6 +873,14 @@ impl SyncHost for HeadlessHost {
         fingerprints: &[(String, [u8; 32])],
     ) -> BTreeMap<String, Vec<String>> {
         discover_members(vault_id, fingerprints).await
+    }
+
+    async fn space_founded(
+        &self,
+        pool: &SqlitePool,
+        charter: &SignedCharter,
+    ) -> Result<(), String> {
+        prepare_founded_space(pool, charter).await
     }
 
     async fn recover_lost_keys(&self) {
@@ -835,4 +915,26 @@ impl SyncHost for HeadlessHost {
     fn replicated_asset_path(&self) -> Result<WritableVaultPath, String> {
         crate::vault::writable_vault_path_in(&self.0.config_dir, &self.0.write_fence)
     }
+}
+
+/// Writes the rows a shared space this vault's person just founded starts with: for a project,
+/// the founder's agents its roster names, published into the space so its baseline carries
+/// them, see [`crate::collaboration::agent_grants::publish_founded_project_agents`]. Other
+/// spaces start with nothing.
+async fn prepare_founded_space(pool: &SqlitePool, charter: &SignedCharter) -> Result<(), String> {
+    let SpaceKind::Shared { root, .. } = &charter.charter.kind else {
+        return Ok(());
+    };
+    if root.kind != ScopeKind::Project {
+        return Ok(());
+    }
+    crate::collaboration::agent_grants::publish_founded_project_agents(
+        pool,
+        &charter.charter.space,
+        &charter.charter.founder,
+        root.key.as_str(),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| format!("publish the founded project's agents: {error:?}"))
 }

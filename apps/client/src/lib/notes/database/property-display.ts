@@ -5,6 +5,7 @@ import type { NotesDataSourceNumberFormat, NotesPage } from "$lib/notes/types";
 import { notesDatabaseDateBoundaryOrder, notesDatabaseIsDateBoundaryValid, notesDatabaseDateValue, notesDatabaseIsTimeZoneValid, type NotesDatabaseDateValue } from "./date";
 import { notesDatabaseTableCellText, type NotesDatabaseTableColumn } from "./table";
 import { notesDatabaseMatchingPayload } from "./table";
+import { notesPeopleNames } from "./people-names.svelte";
 
 export type NotesDatabaseDateFormat = "locale" | "iso" | "relative";
 export type NotesDatabaseTimeFormat = "locale" | "12_hour" | "24_hour" | "hidden";
@@ -110,10 +111,7 @@ export function notesDatabasePropertyDisplayText(row: NotesPage, column: NotesDa
     }
     case "created_by":
     case "last_edited_by": return isRecord(payload) ? typeof payload.name === "string" && payload.name ? payload.name : typeof payload.id === "string" ? payload.id : "" : "";
-    case "people": return Array.isArray(payload) ? formatList(context.locale, payload.filter(isRecord).flatMap((person) => {
-      const name = typeof person.name === "string" && person.name ? person.name : typeof person.id === "string" ? person.id : "";
-      return name ? [name] : [];
-    })) : "";
+    case "people": return formatList(context.locale, notesPeopleNames(payload));
     case "files": return formatList(context.locale, notesDatabasePropertyFiles(row, column).map((file) => file.name));
     case "formula":
     case "rollup": {

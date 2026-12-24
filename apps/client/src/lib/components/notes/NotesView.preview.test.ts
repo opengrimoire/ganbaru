@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { createRawSnippet, mount, tick, unmount } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { applyBlockUpdate, blockPlainText, createBlockUpdate } from "$lib/notes/blocks/factory";
 import { notesBlockOutlineFromBlock } from "$lib/notes/blocks/outline";
 import { createProvisionalNotesPage } from "$lib/notes/pages/creation";
-import { parseNotesLinkHash } from "$lib/notes/links/block-link";
 import type { NotesBlockHydrationRequest, NotesBlockUpdate, NotesChildPageFromBlockCreate, NotesDataSourceTableView, NotesDatabaseCreateRequest, NotesDatabaseReference, NotesLocalUser, NotesPageCreate, NotesPageOpenResponse, NotesWorkspaceShell, NotesWorkspaceShellRequest } from "$lib/notes/types";
 import type { NotesPageOpenMode } from "$lib/notes/pages/open-mode";
 import type { NotesCompoundEdit, NotesCompoundEditResult } from "$lib/api/notes/compound-edits";
@@ -22,6 +21,14 @@ const backend = vi.hoisted(() => ({
   otherProjectCursor: null as string | null,
   projectsLoaded: true,
   projectsReady: vi.fn(async (): Promise<void> => undefined),
+  /** Projects with a Notes view, each with that view's id. */
+  projectNotesViews: new Map<string, string>(),
+  selectView: vi.fn(),
+}));
+
+vi.mock("$lib/build-info", () => ({
+  BUILD_REF: "0.0.0+test",
+  GITHUB_REPOSITORY: "opengrimoire/ganbaru",
 }));
 
 vi.mock("$lib/api/notes/compound-edits", () => ({
@@ -50,6 +57,7 @@ vi.mock("$lib/api/notes/compound-edits", () => ({
 
 vi.mock("$lib/api/notes", async (importOriginal) => ({
   ...await importOriginal<typeof import("$lib/api/notes")>(),
+  getNotesPageSharedRoots: async () => [],
   openNotesPage: backend.open,
   createNotesChildPageFromBlock: backend.createChild,
   createNotesPage: backend.createPage,
@@ -90,10 +98,10 @@ vi.mock("$lib/api/notes", async (importOriginal) => ({
 }));
 vi.mock("$lib/stores/projects.svelte", async () => {
   const { SvelteMap } = await import("svelte/reactivity");
-  const group = { id: "group", name: "Group", icon: "folder" };
-  const otherGroup = { id: "other-group", name: "Other group", icon: "folder" };
-  const project = { id: "project", groupId: group.id, name: "Project", icon: "folder", status: "active" };
-  const otherProject = { id: "other-project", groupId: otherGroup.id, name: "Other project", icon: "folder", status: "active" };
+  const group = { id: "group", name: "Group" };
+  const otherGroup = { id: "other-group", name: "Other group" };
+  const project = { id: "project", groupId: group.id, name: "Project", status: "active" };
+  const otherProject = { id: "other-project", groupId: otherGroup.id, name: "Other project", status: "active" };
   const selection = new SvelteMap([["projectId", project.id]]);
   const projects = [project, otherProject];
   const groups = [group, otherGroup];
@@ -107,9 +115,17 @@ vi.mock("$lib/stores/projects.svelte", async () => {
     projectById: (id: string) => projects.find((project) => project.id === id),
     groupById: (id: string) => groups.find((group) => group.id === id),
     visibleGroups: () => groups,
+    firstSidebarProjectId: () => project.id,
     projectsForGroup: (id: string) => projects.filter((project) => project.groupId === id),
     projectsForGroupIncludingInactive: (id: string) => projects.filter((project) => project.groupId === id),
     isProjectStarred: () => false,
+    views: [], contentViewTypes: [],
+    viewsForProject: (projectId: string) => {
+      const id = backend.projectNotesViews.get(projectId);
+      return id ? [{ id, projectId, viewType: "notes" }] : [];
+    },
+    selectView: backend.selectView,
+    selectProject: async (id: string | null): Promise<void> => { store.selectedProjectId = id; },
   };
   return { getProjects: () => store, useProjects: () => store, getProjectsStore: () => store };
 });
@@ -187,6 +203,15 @@ function databaseInPage(owner: NotesPageOpenResponse, title = "Planning") {
 }
 
 describe("Notes preview ownership", () => {
+  // Transforming the view and its lazily loaded database surfaces costs seconds once per file,
+  // so it happens here instead of inside the timeout of whichever test touches them first.
+  beforeAll(async () => {
+    await Promise.all([
+      import("./NotesView.svelte"),
+      import("$lib/components/notes/blocks/NotesChildDatabaseBlock.svelte"),
+      import("$lib/components/notes/database/NotesDatabaseTableView.svelte"),
+    ]);
+  }, 60_000);
   let component: ReturnType<typeof mount> | undefined;
   afterEach(async () => {
     if (component) await unmount(component);
@@ -202,7 +227,9 @@ describe("Notes preview ownership", () => {
     backend.projectsLoaded = true;
     backend.projectsReady.mockResolvedValue(undefined);
     backend.databaseReference.mockReset();
-    window.history.replaceState(null, "", window.location.pathname);
+    backend.projectNotesViews.clear();
+    const { getNavigation } = await import("$lib/stores/navigation.svelte");
+    getNavigation().navigate("calendar");
   });
 
   async function setup(openMode: NotesPageOpenMode = "full", emptyChildWithCover = false, parentBodyId?: string, parentPageId = "parent") {
@@ -356,7 +383,7 @@ describe("Notes preview ownership", () => {
       title.value = "Unsaved title";
       title.dispatchEvent(new Event("input", { bubbles: true }));
       title.blur();
-      await vi.waitFor(() => expect(document.body.textContent).toContain("Rename failed"));
+      await vi.waitFor(() => expect(document.body.textContent).toContain("The change could not be saved."));
       expect(blockPlainText(notes.blockById(blockId)!)).toBe("");
       expect(title.value).toBe("");
     } finally {
@@ -369,8 +396,11 @@ describe("Notes preview ownership", () => {
     const { notes, other } = await setup();
     notes.explorerCollapsed = false;
     await tick();
+    // Named by their written label, without the initials an avatar draws before it.
+    const label = (button: HTMLElement): string => [...button.childNodes].map((node) =>
+      node instanceof Element && node.matches(".picture-avatar") ? "" : node instanceof HTMLElement ? label(node) : node.textContent).join("").trim();
     const namedButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.trim() === name);
+      .find((button) => label(button) === name);
     namedButton("Group")!.click();
     await vi.waitFor(() => expect(namedButton("Other group")).toBeDefined());
     namedButton("Other group")!.click();
@@ -541,16 +571,12 @@ describe("Notes preview ownership", () => {
     expect(document.querySelector("[data-notes-page-peek]")).toBeNull();
   }, 15_000);
 
-  it("opens a database hash as a dedicated surface and returns to the note without a second page read", async () => {
+  it("opens a database link as a dedicated surface and returns to the note without a second page read", async () => {
     const { notes, parent } = await setup("full", false, crypto.randomUUID(), crypto.randomUUID());
     await notes.selectPage(null);
     const { blockId } = databaseInPage(parent);
-    const hash = `#notes?page=${parent.page.id}&block=${blockId}`;
-    window.history.replaceState(null, "", hash);
-    const target = parseNotesLinkHash(hash);
-    if (!target) throw new Error("Expected a Notes database link");
     const pageReads = backend.open.mock.calls.length;
-    expect(await notes.openNotesLink(target)).toBe(true);
+    expect(await notes.openNotesLink({ pageId: parent.page.id, blockId })).toBe(true);
     await vi.waitFor(() => expect(document.querySelector("[data-notes-database-page] input[aria-label='Database title']")).not.toBeNull());
     expect(document.querySelector("[data-notes-editor-scroll]")).toBeNull();
     expect(backend.open).toHaveBeenCalledTimes(pageReads + 1);
@@ -559,7 +585,6 @@ describe("Notes preview ownership", () => {
     header.querySelector<HTMLButtonElement>('button[aria-label="Main note"]')!.click();
     await vi.waitFor(() => expect(document.querySelector("[data-notes-editor-scroll]")).not.toBeNull());
     expect(backend.open).toHaveBeenCalledTimes(pageReads + 1);
-    expect(parseNotesLinkHash(window.location.hash)).toEqual({ pageId: parent.page.id });
   }, 15_000);
 
   it("settles pending owner writes before database navigation and retains the draft if saving fails", async () => {
@@ -589,7 +614,7 @@ describe("Notes preview ownership", () => {
     expect(await notes.openDatabase(blockId)).toBe(false);
     expect(notes.selectedDatabaseBlockId).toBeNull();
     expect(blockPlainText(notes.blockById(draftId)!)).toBe("Retained body");
-    expect(notes.editorSaveError).toBe("Save failed");
+    expect(notes.editorBanner).toEqual({ kind: "save-failed", error: "Save failed" });
     backend.saveBlock.mockImplementation(saveBlock);
     await notes.retryEditorMutations();
   });
@@ -652,14 +677,14 @@ describe("Notes preview ownership", () => {
     expect(backend.open.mock.calls.filter(([id]) => id === other.page.id)).toHaveLength(1);
   });
 
-  it("opens the selected project's first note beside the Projects sidebar instead of following an earlier project's note", async () => {
+  it("opens the selected project's first note in a Projects place instead of following an earlier project's note", async () => {
     const { notes, other } = await setup();
     const { getProjects } = await import("$lib/stores/projects.svelte");
     await unmount(component!);
     getProjects().selectedProjectId = "other-project";
     const { default: NotesView } = await import("./NotesView.svelte");
-    const projectSidebar = createRawSnippet<[() => void]>(() => ({ render: () => "<aside></aside>" }));
-    component = mount(NotesView, { target: document.body, props: { projectSidebar } });
+    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
+    component = mount(NotesView, { target: document.body, props: { inProject: true, projectViews } });
     await tick();
     document.querySelector(`[data-notes-pane="${notes.mainPaneId}"]`)?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(getProjects().selectedProjectId).toBe("other-project");
@@ -670,13 +695,47 @@ describe("Notes preview ownership", () => {
     }));
   });
 
-  it("keeps a peek at another project's note open beside the Projects sidebar without changing the project", async () => {
+  /** Show Notes as the view of a project that owns the open note, instead of on its own. */
+  async function showInProject(): Promise<void> {
+    await unmount(component!);
+    const { default: NotesView } = await import("./NotesView.svelte");
+    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
+    component = mount(NotesView, { target: document.body, props: { inProject: true, projectViews } });
+    await tick(); await tick();
+  }
+
+  it("takes a project's tab to the project of a note opened from it", async () => {
+    const { notes, other } = await setup();
+    const { getProjects } = await import("$lib/stores/projects.svelte");
+    const { getNavigation } = await import("$lib/stores/navigation.svelte");
+    backend.projectNotesViews.set("other-project", "other-notes");
+    await showInProject();
+    await notes.selectPage(other.page.id, { openMode: "full" });
+    await vi.waitFor(() => expect(getProjects().selectedProjectId).toBe("other-project"));
+    await tick(); await tick();
+    expect(backend.selectView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "other-notes" }));
+    expect(notes.selectedPageId).toBe(other.page.id);
+    expect(getNavigation().current).toBe("calendar");
+  });
+
+  it("opens a note on its own when its project cannot show Notes here", async () => {
+    const { notes, other } = await setup();
+    const { getProjects } = await import("$lib/stores/projects.svelte");
+    const { getNavigation } = await import("$lib/stores/navigation.svelte");
+    await showInProject();
+    await notes.selectPage(other.page.id, { openMode: "full" });
+    await vi.waitFor(() => expect(getNavigation().current).toBe("notes"));
+    expect(notes.selectedPageId).toBe(other.page.id);
+    expect(getProjects().selectedProjectId).toBe("project");
+  });
+
+  it("keeps a peek at another project's note open in a Projects place without changing the project", async () => {
     const { notes, parent, other } = await setup();
     const { getProjects } = await import("$lib/stores/projects.svelte");
     await unmount(component!);
     const { default: NotesView } = await import("./NotesView.svelte");
-    const projectSidebar = createRawSnippet<[() => void]>(() => ({ render: () => "<aside></aside>" }));
-    component = mount(NotesView, { target: document.body, props: { projectSidebar } });
+    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
+    component = mount(NotesView, { target: document.body, props: { inProject: true, projectViews } });
     await tick();
     const shellReads = backend.workspaceRequests.length;
     await notes.selectPage(other.page.id, { openMode: "side" });
@@ -812,7 +871,7 @@ describe("Notes preview ownership", () => {
     expect(document.querySelector("[data-notes-main-page]")?.textContent).toContain("Main note content");
     rejectLoad(new Error("Read failed"));
     await failure; await tick();
-    expect(document.querySelector("[data-notes-page-peek] [role='alert']")?.textContent).toContain("Read failed");
+    expect(document.querySelector("[data-notes-page-peek] [role='alert']")?.textContent).toContain("Notes could not be loaded.");
     [...document.querySelectorAll<HTMLButtonElement>("[data-notes-page-peek] button")].find((button) => button.textContent?.trim() === "Close")!.click();
     await vi.waitFor(() => {
       expect(notes.selectedPageId).toBe(parent.page.id);
@@ -850,7 +909,7 @@ describe("Notes preview ownership", () => {
     await expect(notes.selectPage(child.page.id, { openMode: "full" })).rejects.toThrow("Read failed");
     await tick();
     const pane = document.querySelector("[data-notes-main-page]")!;
-    expect(pane.querySelector("[role='alert']")?.textContent).toContain("Read failed");
+    expect(pane.querySelector("[role='alert']")?.textContent).toContain("Notes could not be loaded.");
     expect(pane.querySelector('[data-notes-skeleton="page"]')).toBeNull();
     expect([...pane.querySelectorAll<HTMLButtonElement>("button")].some((button) => button.textContent?.trim() === "Close")).toBe(false);
     expect(pane.querySelector("[data-notice-dismiss]")).toBeNull();
@@ -958,7 +1017,7 @@ describe("Notes preview ownership", () => {
     expect(blockPlainText(preview.store.blockById("child-body")!)).toBe("Unsaved child");
     await main.updateBlockText("parent-body", "Main remains editable");
     await main.flushPendingWrites();
-    expect(main.editorSaveError).toBeNull();
+    expect(main.editorBanner.kind).toBe("none");
     await preview.store.retryEditorMutations();
     await notes.closeContextualPage();
     expect(notes.previewPane).toBeNull();

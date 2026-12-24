@@ -7,7 +7,6 @@ import { notifyNotesSyncChanged } from "./sync-events";
 
 /** Replicated Notes tables, as sync names them in applied notices, conflicts, and recovery offers. */
 export const NOTES_SYNC_TABLES: ReadonlySet<string> = new Set([
-  "notes_local_users",
   "notes_folders",
   "notes_pages",
   "notes_page_aliases",

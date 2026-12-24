@@ -1,4 +1,4 @@
-//! Conflicts on theme content: editor saves of one theme on linked devices that did not see each
+//! Conflicts on theme content: editor saves of one theme on enrolled devices that did not see each
 //! other. Every replica shows the same winner; resolving keeps one version and seals a write that
 //! covers every version, so the conflict closes on every device. Keeping both is done by
 //! duplicating the theme before picking a version.

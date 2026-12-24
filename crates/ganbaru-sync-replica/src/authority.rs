@@ -1,8 +1,13 @@
 //! The anchor's authority over a vault's space: the keys it founds the space with, the charter,
 //! the admin-signed proposals it places in its outbox, and the sequencing of proposals through
 //! the engine.
+//!
+//! Engine sealing and sequencing futures are about 10 KB each in debug builds and every sync
+//! pass reaches them through several nested calls, so each is boxed where this module awaits it
+//! to keep the pass inside a worker thread's default stack.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use super::keys::KitKeys;
 use super::outbox::{Outbox, is_final};
@@ -10,11 +15,12 @@ use super::writer::{
     SelectedHead, SequencedCheck, SyncKey, SyncKeyStore, WriterRecord, ensure_device_key,
     sequenced_check,
 };
+#[cfg(desktop)]
+use crate::relay::relay_timely;
+#[cfg(desktop)]
+use crate::service::ProposalOrigin;
+use crate::service::blocking;
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_handoff::discovery::DiscoveryKey;
-use ganbaru_handoff::protocol::{
-    DeviceKind as HandoffDeviceKind, MAX_SYNC_FORWARDED_PROPOSALS, encode_sync_proposal,
-};
 use ganbaru_sync::{
     AuthorizationView, ContestEntry, ContestRejection, Engine, HandoverPoint, LocalWriter,
     SpaceContext, SpaceKeyHolder,
@@ -27,7 +33,11 @@ use ganbaru_sync_contracts::{
     SignedCharter, SignedProposal, SpaceId, VersionVector, sign_charter, sign_device_proposal,
     sign_proposal,
 };
-use sqlx::SqliteConnection;
+use ganbaru_sync_network::discovery::DiscoveryKey;
+use ganbaru_sync_network::protocol::{
+    DeviceKind as NetworkDeviceKind, MAX_SYNC_FORWARDED_PROPOSALS, encode_sync_proposal,
+};
+use sqlx::{SqliteConnection, SqlitePool};
 
 /// The keys an anchor founds a space with: its device key, the admin key it signs proposals
 /// with, and the public keys of the recovery kit, whose admin key the charter names and whose
@@ -38,19 +48,27 @@ pub struct AnchorKeys {
     pub recovery: RecoveryPublicKeys,
 }
 
+/// Serializes every step that reads or replaces the vault's recovery kit, its seed in the key
+/// store and its public keys in the vault database: the kit commands, kit regeneration and
+/// rotation, and founding the charter that names the kit. Without it, a kit the user creates
+/// while the vault first links could differ from the kit the charter names. Holders never await
+/// the sync service loop while they hold it, because the loop takes it too.
+pub static RECOVERY_KIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Reads the anchor keys of a vault, creating each missing one once. Only founding a charter
 /// calls this. `stored_kit` is the kit the vault database keeps, as for a kit created before the
-/// vault linked, and founds the space as it is. Without one, a kit that waits unsaved in the key
+/// vault enrolled, and founds the space as it is. Without one, a kit that waits unsaved in the key
 /// store founds it, and otherwise a new kit is created and waits for the user to save it. The
 /// caller stores the returned kit's public keys in the vault database. Key stores may block, so
 /// callers run this off the async runtime.
 pub fn ensure_anchor_keys(
     keys: &dyn SyncKeyStore,
     vault_id: &str,
+    space: &SpaceId,
     stored_kit: Option<RecoveryPublicKeys>,
 ) -> Result<AnchorKeys, String> {
     let device = ensure_device_key(keys, vault_id)?;
-    let admin = ensure_admin_key(keys, vault_id)?;
+    let admin = ensure_admin_key(keys, vault_id, space)?;
     let recovery = match stored_kit {
         Some(kit) => kit,
         None => match pending_recovery_seed(keys, vault_id)? {
@@ -84,42 +102,37 @@ pub fn recovery_public_keys(seed: &RecoverySeed) -> Result<RecoveryPublicKeys, S
         .map_err(|error| format!("derive the recovery keys: {error}"))
 }
 
-/// Reads the admin key of a vault, creating it once. A desktop that links to a coordinator
-/// sends its public half at pairing, so an admin can later promote it without another link.
-/// Key stores may block, so callers run this off the async runtime.
-pub fn ensure_admin_key(keys: &dyn SyncKeyStore, vault_id: &str) -> Result<AdminKeyPair, String> {
-    match read_admin_key(keys, vault_id)? {
-        Some(admin) => Ok(admin),
-        None => {
-            let (pkcs8, admin) = AdminKeyPair::generate()
-                .map_err(|error| format!("create sync admin key: {error}"))?;
-            keys.write(vault_id, SyncKey::Admin, &pkcs8)?;
-            Ok(admin)
-        }
-    }
+/// The admin key this installation signs proposals of `space` with, derived from the vault's
+/// root secret, which is created once when it is missing. The key is the same after a Reset of
+/// the space. A desktop that links to a coordinator sends its public half at pairing, so an
+/// admin can later promote it without another link. Key stores may block, so callers run this
+/// off the async runtime.
+pub fn ensure_admin_key(
+    keys: &dyn SyncKeyStore,
+    vault_id: &str,
+    space: &SpaceId,
+) -> Result<AdminKeyPair, String> {
+    keys.ensure_admin_key(vault_id, space)
 }
 
-/// Reads the admin key of a vault without creating one, `None` when this installation has none.
-/// Key stores may block, so callers run this off the async runtime.
+/// The admin key of `space` without creating the root secret, `None` when this installation
+/// has none. Holding the key grants nothing: the log names the admin keys it accepts. Key
+/// stores may block, so callers run this off the async runtime.
 pub fn read_admin_key(
     keys: &dyn SyncKeyStore,
     vault_id: &str,
+    space: &SpaceId,
 ) -> Result<Option<AdminKeyPair>, String> {
-    keys.read(vault_id, SyncKey::Admin)?
-        .map(|pkcs8| {
-            AdminKeyPair::from_pkcs8(&pkcs8)
-                .map_err(|error| format!("decode sync admin key: {error}"))
-        })
-        .transpose()
+    keys.admin_key(vault_id, space)
 }
 
 /// What the first anchor founds a space with besides its keys.
 pub struct Founding<'a> {
-    /// Handoff device id of the anchor.
+    /// Device id of the anchor.
     pub device_id: &'a str,
     /// Fingerprint of the TLS certificate the anchor presents.
     pub tls_fingerprint: [u8; TLS_FINGERPRINT_BYTES],
-    /// Discovery key the vault's linked devices share.
+    /// Discovery key the vault's enrolled devices share.
     pub discovery_key: [u8; DISCOVERY_KEY_BYTES],
     /// Vault owner's person key, which signs the charter.
     pub person: &'a PersonKeyPair,
@@ -147,6 +160,8 @@ pub async fn ensure_charter(
     let charter = sign_charter(
         &Charter {
             space: ctx.space,
+            founder: founding.person.public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: founding.device_id.to_string(),
             anchor_device_key: anchor.device.public_key(),
             anchor_tls_fingerprint: founding.tls_fingerprint,
@@ -165,7 +180,55 @@ pub async fn ensure_charter(
     Ok(charter)
 }
 
-/// A linked device the anchor enrolls as a member.
+/// Founds the space of the vault `vault_id` with the recovery kit it keeps, or with the kit
+/// that waits unsaved in `keys`, or with a new kit, and returns the charter, which may be one
+/// installed meanwhile. The vault database keeps the founding kit's public keys.
+///
+/// The whole read, seed, store, and charter sequence holds [`RECOVERY_KIT_LOCK`], so a kit the
+/// user creates meanwhile either lands before it, and founds the charter, or after it, and is
+/// refused because the charter names a kit. The caller holds no pool connection, because a
+/// kit command holding the lock waits for one.
+pub async fn found_with_recovery_kit(
+    engine: &Engine,
+    pool: &SqlitePool,
+    ctx: &SpaceContext,
+    keys: Arc<dyn SyncKeyStore>,
+    vault_id: &str,
+    founding: &Founding<'_>,
+) -> Result<SignedCharter, String> {
+    let _kit = RECOVERY_KIT_LOCK.lock().await;
+    let stored = {
+        let mut conn = acquire(pool).await?;
+        ganbaru_sync::local::recovery_kit_keys(&mut conn)
+            .await
+            .map_err(|error| format!("read the sync recovery kit: {error}"))?
+    };
+    let vault = vault_id.to_string();
+    let space = ctx.space;
+    let mut anchor =
+        blocking(move || ensure_anchor_keys(keys.as_ref(), &vault, &space, stored)).await?;
+    let mut conn = acquire(pool).await?;
+    if stored.is_none() {
+        // The lock already keeps the kit commands out; the vault database still keeps a kit
+        // stored by any other writer rather than one founding derived.
+        anchor.recovery = ganbaru_sync::local::store_recovery_kit_keys_if_absent(
+            &mut conn,
+            &anchor.recovery,
+            founding.now_ms,
+        )
+        .await
+        .map_err(|error| format!("store the sync recovery kit: {error}"))?;
+    }
+    ensure_charter(engine, &mut conn, ctx, &anchor, founding).await
+}
+
+async fn acquire(pool: &SqlitePool) -> Result<sqlx::pool::PoolConnection<sqlx::Sqlite>, String> {
+    pool.acquire()
+        .await
+        .map_err(|error| format!("acquire sync connection: {error}"))
+}
+
+/// An enrolled device the anchor enrolls as a member.
 pub struct Enrollment {
     pub device_id: String,
     pub device_key: DevicePublicKey,
@@ -174,16 +237,16 @@ pub struct Enrollment {
     pub device_kind: DeviceKind,
 }
 
-/// The authorization form factor of a handoff device kind. An unknown kind enrolls as mobile,
+/// The authorization form factor of a LAN device kind. An unknown kind enrolls as mobile,
 /// which can never hold an admin role.
-pub fn device_kind(kind: HandoffDeviceKind) -> DeviceKind {
+pub fn device_kind(kind: NetworkDeviceKind) -> DeviceKind {
     match kind {
-        HandoffDeviceKind::Computer => DeviceKind::Desktop,
-        HandoffDeviceKind::Phone | HandoffDeviceKind::Unknown => DeviceKind::Mobile,
+        NetworkDeviceKind::Computer => DeviceKind::Desktop,
+        NetworkDeviceKind::Phone | NetworkDeviceKind::Unknown => DeviceKind::Mobile,
     }
 }
 
-/// The entry that enrolls a linked device as a member.
+/// The entry that enrolls an enrolled device as a member.
 pub fn enroll_entry(enrollment: Enrollment) -> Entry {
     Entry::Enroll(Enroll {
         device_id: enrollment.device_id,
@@ -195,6 +258,18 @@ pub fn enroll_entry(enrollment: Enrollment) -> Entry {
     })
 }
 
+/// The entry that enrolls a desktop as an admin holding `admin_key`.
+pub fn admin_enroll_entry(enrollment: Enrollment, admin_key: AdminPublicKey) -> Entry {
+    Entry::Enroll(Enroll {
+        device_id: enrollment.device_id,
+        device_key: enrollment.device_key,
+        tls_fingerprint: enrollment.tls_fingerprint,
+        label: enrollment.label,
+        device_kind: enrollment.device_kind,
+        role: DeviceRole::Admin(admin_key),
+    })
+}
+
 /// The entry that removes a device.
 pub fn remove_entry(device_id: &str) -> Entry {
     Entry::Remove(Remove {
@@ -202,19 +277,19 @@ pub fn remove_entry(device_id: &str) -> Entry {
     })
 }
 
-/// The membership changes a reconciliation of linked devices with the space wants.
+/// The membership changes a reconciliation of enrolled devices with the space wants.
 #[derive(Default)]
 pub struct Reconciliation {
-    /// Linked devices the space does not know.
+    /// Enrolled devices the space does not know.
     pub enroll: Vec<Enrollment>,
-    /// Enrolled devices that are no longer linked.
+    /// Enrolled devices that are no longer enrolled.
     pub remove: Vec<String>,
 }
 
 /// Places a proposal signed by `admin` in the outbox for each change of `changes` that no
 /// proposal exists for yet, waiting or finally rejected, matched by change kind and device id.
 /// A finally rejected change is not proposed again while its rejection stays in the outbox, so
-/// a removed device that links again stays removed. An outbox full of waiting proposals leaves
+/// a removed device that enrolls again stays removed. An outbox full of waiting proposals leaves
 /// the remaining changes for a later pass instead of failing it. Returns how many proposals it
 /// added.
 pub fn queue_reconciliation(
@@ -298,7 +373,7 @@ pub async fn sequence(
     .await
 }
 
-/// [`sequence`] on a linked anchor: a removal's cutoffs cover at least `covered`, the stored
+/// [`sequence`] on an enrolled anchor: a removal's cutoffs cover at least `covered`, the stored
 /// vector the coordinator last reported, since the anchor may store less of a device it
 /// quarantined than the coordinator and members already applied. A device key entry of a device
 /// in `quarantined` is refused, so a device this installation distrusts receives no envelope.
@@ -322,10 +397,92 @@ pub async fn sequence_covering(
         Entry::Remove(_) => *DiscoveryKey::generate()?.as_bytes(),
         _ => current_discovery_key(engine, conn, ctx).await?,
     };
-    engine
-        .sequence_proposal_covering(conn, ctx, proposal, discovery_key, covered, writer, now_ms)
+    Box::pin(engine.sequence_proposal_covering(
+        conn,
+        ctx,
+        proposal,
+        discovery_key,
+        covered,
+        writer,
+        now_ms,
+    ))
+    .await
+    .map_err(|error| format!("sequence sync proposal: {error}"))
+}
+
+/// Why the anchor refuses `proposal` because of how it arrived, before its own rules: the checks
+/// a link makes of the device it authenticates, on what the selected log says of the author. The
+/// relay authenticates no device, so a relayed proposal stands for the devices that hold the key
+/// that signed it, and one no enrolled device holds (a recovery kit's, for example) waits for a
+/// link. A carried enrollment proves its own authority and may carry nothing else.
+#[cfg(desktop)]
+pub(crate) async fn origin_refusal(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    origin: &ProposalOrigin,
+    proposal: &SignedProposal,
+    quarantined: &BTreeSet<String>,
+    now_ms: u64,
+) -> Result<Option<ProposalRejection>, String> {
+    match origin {
+        ProposalOrigin::Direct { .. } => return Ok(None),
+        ProposalOrigin::Enrollment => {
+            let enrollment = matches!(proposal.proposal.entry, Entry::PersonDevice(_));
+            return Ok((!enrollment).then_some(ProposalRejection::NotAdmin));
+        }
+        ProposalOrigin::Relayed => {}
+    }
+    if !relay_timely(proposal.proposal.created_at_ms, millis(now_ms)?) {
+        return Ok(Some(ProposalRejection::NotPermitted));
+    }
+    let engine_error = |error| format!("check a relayed proposal: {error}");
+    let view = engine
+        .authorization(conn, ctx)
         .await
-        .map_err(|error| format!("sequence sync proposal: {error}"))
+        .map_err(engine_error)?
+        .ok_or("a relayed proposal has no authorization state")?;
+    if let Entry::PersonDevice(device) = &proposal.proposal.entry {
+        // The person's device key certifies a device the log does not hold yet, so any device
+        // of that person may have signed the certificate and carried it.
+        let certified = &device.certificate.certificate;
+        let Some(access) = engine
+            .person_access(conn, ctx, &certified.person_key)
+            .await
+            .map_err(engine_error)?
+            .filter(|access| access.member)
+        else {
+            return Ok(Some(ProposalRejection::NotPermitted));
+        };
+        let distrusted = quarantined.contains(&certified.device_id)
+            || access.devices.iter().any(|id| quarantined.contains(id));
+        return Ok(distrusted.then_some(ProposalRejection::DeviceQuarantined));
+    }
+    let admin = proposal.proposal.admin_author();
+    let device_key = proposal.proposal.device_author();
+    let authors: Vec<_> = view
+        .devices
+        .iter()
+        .filter(|device| match (&admin, &device_key) {
+            (Some(admin), _) => device.role == DeviceRole::Admin(*admin),
+            (None, Some(key)) => device.device_key == *key,
+            (None, None) => false,
+        })
+        .collect();
+    if authors
+        .iter()
+        .any(|device| quarantined.contains(&device.device_id))
+    {
+        return Ok(Some(ProposalRejection::DeviceQuarantined));
+    }
+    let leaving = engine
+        .pending_removal_devices(conn, ctx)
+        .await
+        .map_err(engine_error)?;
+    let live = authors
+        .iter()
+        .any(|device| device.removed_revision.is_none() && !leaving.contains(&device.device_id));
+    Ok((!live).then_some(ProposalRejection::NotAdmin))
 }
 
 /// Sequences every waiting proposal of the anchor's outbox in order, records final rejections,
@@ -370,10 +527,11 @@ pub async fn sequence_outbox(
 /// A single proposal larger than this still travels alone.
 const FORWARD_BUDGET_BYTES: usize = 768 * 1024;
 
-/// On a hub that is not the anchor, answers a proposal a linked device sent: the revision when
-/// the selected chain holds it, the final rejection the anchor gave it, or `NotAnchor` after
-/// keeping it in the outbox for the anchor to collect. A full outbox keeps nothing, and the
-/// sender keeps the proposal in its own outbox either way.
+/// On a hub that is not the anchor, answers a proposal an enrolled device sent: the revision when
+/// the selected chain holds it, the final rejection the anchor gave it, `NewerEntry` while the
+/// anchor's Ganbaru is older than it, or `NotAnchor` after keeping it in the outbox for the
+/// anchor to collect. A full outbox keeps nothing, and the sender keeps the proposal in its own
+/// outbox either way.
 pub async fn hold_for_anchor(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -381,16 +539,21 @@ pub async fn hold_for_anchor(
     outbox: &mut Outbox,
     proposal: SignedProposal,
 ) -> Result<Result<u64, ProposalRejection>, String> {
-    let hash = proposal.hash();
+    // A child anchor claim lands in the log as the proposal it carries.
     if let Some(revision) = engine
-        .proposal_revision(conn, ctx, &hash)
+        .proposal_revision(conn, ctx, &proposal.sequenced().hash())
         .await
         .map_err(|error| format!("read sync proposal revision: {error}"))?
     {
         return Ok(Ok(revision));
     }
-    if let Some(rejection) = outbox.get(&hash).and_then(|entry| entry.rejection) {
-        return Ok(Err(rejection));
+    if let Some(entry) = outbox.get(&proposal.hash()) {
+        if let Some(rejection) = entry.rejection() {
+            return Ok(Err(rejection));
+        }
+        if entry.awaits_anchor_update() {
+            return Ok(Err(ProposalRejection::NewerEntry));
+        }
     }
     if outbox.has_room() {
         outbox.add(proposal)?;
@@ -439,7 +602,8 @@ pub async fn collect_forwards(
 }
 
 /// Sequences the proposals a hub forwarded through the anchor's writer and returns the final
-/// rejections, which the next forward reports so the hub stops holding them. Accepted
+/// rejections, which the next forward reports so the hub stops holding them, and the
+/// `NewerEntry` answers, which mark them waiting for this anchor's update there. Accepted
 /// proposals need no report: the hub finds them in the chain once it applies the entries.
 /// Removal cutoffs cover at least `covered`, the hub's stored vector, and device key entries of
 /// devices in `quarantined` are refused, as in [`sequence_covering`].
@@ -467,7 +631,7 @@ pub async fn sequence_forwarded(
             now_ms,
         )
         .await?
-            && is_final(rejection)
+            && (is_final(rejection) || rejection == ProposalRejection::NewerEntry)
         {
             rejected.push((proposal.hash(), rejection));
         }
@@ -589,7 +753,7 @@ fn queue_new_kit(
             return Err("save the waiting recovery kit before replacing it".to_string());
         }
         let proposed = outbox.entries().iter().any(|entry| {
-            entry.rejection.is_none()
+            entry.rejection().is_none()
                 && matches!(
                     &entry.proposal.proposal.entry,
                     Entry::SetRole(SetRole::Recovery { recovery_admin_key })
@@ -671,9 +835,9 @@ pub fn forget_recovery_seed(
 
 /// Deletes the recovery seed of a vault without a sync space once the user saved its kit. The
 /// seed is kept unless `stored`, the kit keys the vault database keeps for charter creation at
-/// first link, are the keys it derives, because forgetting it could leave a founding kit nobody
+/// first enrollment, are the keys it derives, because forgetting it could leave a founding kit nobody
 /// holds. Key stores may block, so callers run this off the async runtime.
-pub fn forget_unlinked_recovery_seed(
+pub fn forget_unsynced_recovery_seed(
     keys: &dyn SyncKeyStore,
     vault_id: &str,
     stored: Option<RecoveryPublicKeys>,
@@ -770,24 +934,23 @@ pub fn recovery_enrollment(
     now_ms: u64,
 ) -> Result<SignedProposal, String> {
     let recovery = kit_admin(kit_code)?;
-    let entry = Entry::Enroll(Enroll {
-        role: DeviceRole::Admin(admin_key),
-        device_id: enrollment.device_id,
-        device_key: enrollment.device_key,
-        tls_fingerprint: enrollment.tls_fingerprint,
-        label: enrollment.label,
-        device_kind: enrollment.device_kind,
-    });
-    propose(space, charter, &recovery, entry, now_ms)
+    propose(
+        space,
+        charter,
+        &recovery,
+        admin_enroll_entry(enrollment, admin_key),
+        now_ms,
+    )
 }
 
 /// The enrolled devices other than `own_device_id`, the anchor, and servers that are not removed and
-/// for which `linked` is false. An admin hub proposes their removal, because the coordinator
-/// links every device of the space.
-pub fn unlinked_devices(
+/// for which `removed` is true. An admin hub proposes their removal. Only an explicit removal
+/// counts: a device can join through an anchor server without ever pairing with this hub, so an
+/// absent pairing is not a removal.
+pub fn unpaired_devices(
     view: &AuthorizationView,
     own_device_id: &str,
-    linked: impl Fn(&str) -> bool,
+    removed: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     view.devices
         .iter()
@@ -796,22 +959,22 @@ pub fn unlinked_devices(
                 && device.kind != DeviceKind::Server
                 && device.device_id != view.anchor_device_id
                 && device.device_id != own_device_id
-                && !linked(&device.device_id)
+                && removed(&device.device_id)
         })
         .map(|device| device.device_id.clone())
         .collect()
 }
 
-/// The devices the selected log removed that `linked` still reports as linked. The coordinator
-/// unlinks them, so pairing never serves a device the log removed, whichever admin proposed the
+/// The devices the selected log removed that `enrolled` still reports as enrolled. The coordinator
+/// removes them, so pairing never serves a device the log removed, whichever admin proposed the
 /// removal.
-pub fn removed_linked_devices(
+pub fn removed_paired_devices(
     view: &AuthorizationView,
-    linked: impl Fn(&str) -> bool,
+    enrolled: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     view.devices
         .iter()
-        .filter(|device| device.removed_revision.is_some() && linked(&device.device_id))
+        .filter(|device| device.removed_revision.is_some() && enrolled(&device.device_id))
         .map(|device| device.device_id.clone())
         .collect()
 }
@@ -899,6 +1062,129 @@ async fn current_discovery_key(
         .ok_or_else(|| "the sync space has no charter".to_string())
 }
 
+/// Domain tag of the discovery keys an anchor pass derives for its own person entries.
+const ROTATED_DISCOVERY_KEY_DOMAIN: &[u8] = b"ganbaru-sync-rotated-discovery-key-v1";
+
+/// Fresh discovery keys for the person entries one anchor pass sequences. Each key is SHA-256
+/// over a domain tag, a random seed drawn once, and the key's index, so drawing a key cannot
+/// fail while every key stays unpredictable to the devices a removal leaves behind.
+pub struct RotatedDiscoveryKeys {
+    seed: [u8; DISCOVERY_KEY_BYTES],
+    next: u64,
+}
+
+impl RotatedDiscoveryKeys {
+    /// Draws the seed from the system random source.
+    pub fn generate() -> Result<Self, String> {
+        Ok(Self {
+            seed: *DiscoveryKey::generate()?.as_bytes(),
+            next: 0,
+        })
+    }
+
+    /// The next key, never one this source returned before.
+    pub fn next_key(&mut self) -> [u8; DISCOVERY_KEY_BYTES] {
+        use sha2::{Digest as _, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(ROTATED_DISCOVERY_KEY_DOMAIN);
+        hasher.update(self.seed);
+        hasher.update(self.next.to_be_bytes());
+        self.next += 1;
+        hasher.finalize().into()
+    }
+}
+
+/// Most mirror rounds one call of [`maintain_people`] runs. Each round sequences at most
+/// [`ganbaru_sync::MAX_MIRRORED_PER_PASS`] entries, so a parent with more changed people than
+/// this covers is finished by the next pass.
+pub const MAX_MIRROR_ROUNDS: usize = 16;
+
+/// What one call of [`maintain_people`] did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PeopleMaintenance {
+    /// Revisions the anchor sequenced, mirrored grants first, then ended ones.
+    pub revisions: Vec<u64>,
+    /// Whether mirrored grants remain for the next pass because the round bound cut it short.
+    pub more: bool,
+}
+
+/// On the anchor of a space, first ends the direct grants of the people the parent removed and
+/// narrows those of an explicit child to what the parent still grants, then mirrors the people
+/// of its parent into an inheriting space, round after round while a round fills
+/// [`ganbaru_sync::MAX_MIRRORED_PER_PASS`], and then removes the direct grants whose end dates
+/// passed at `now_ms`. A space that does not inherit mirrors nothing. A parent removal
+/// that waits for an earlier key rotation leaves the rest for a later pass, reported as `more`.
+/// A rejection, such as [`ProposalRejection::NotAnchor`] on a device that does not anchor the
+/// space, stops the step and is returned; entries sequenced before it stay sealed.
+pub async fn maintain_people(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: &mut LocalWriter<'_>,
+    now_ms: u64,
+) -> Result<Result<PeopleMaintenance, ProposalRejection>, String> {
+    let mut keys = RotatedDiscoveryKeys::generate()?;
+    let mut done = PeopleMaintenance::default();
+    let ended =
+        Box::pin(engine.end_parent_removed(conn, ctx, writer, now_ms, &mut || keys.next_key()))
+            .await
+            .map_err(|error| format!("end access the parent removed: {error}"))?;
+    match ended {
+        Ok(revisions) => done.revisions.extend(revisions),
+        Err(ProposalRejection::RotationPending) => {
+            done.more = true;
+            return Ok(Ok(done));
+        }
+        Err(rejection) => return Ok(Err(rejection)),
+    }
+    let narrowed =
+        Box::pin(engine.narrow_to_parent(conn, ctx, writer, now_ms, &mut || keys.next_key()))
+            .await
+            .map_err(|error| format!("narrow access to the parent: {error}"))?;
+    match narrowed {
+        Ok(revisions) => {
+            done.more |= revisions.len() >= ganbaru_sync::MAX_MIRRORED_PER_PASS;
+            done.revisions.extend(revisions);
+        }
+        Err(ProposalRejection::RotationPending) => {
+            done.more = true;
+            return Ok(Ok(done));
+        }
+        Err(rejection) => return Ok(Err(rejection)),
+    }
+    let mut rounds = 0;
+    loop {
+        let mirrored =
+            Box::pin(engine.mirror_inherited(conn, ctx, writer, now_ms, &mut || keys.next_key()))
+                .await
+                .map_err(|error| format!("mirror inherited access: {error}"))?;
+        let revisions = match mirrored {
+            Ok(revisions) => revisions,
+            Err(rejection) => return Ok(Err(rejection)),
+        };
+        let full = revisions.len() >= ganbaru_sync::MAX_MIRRORED_PER_PASS;
+        done.revisions.extend(revisions);
+        rounds += 1;
+        if !full {
+            break;
+        }
+        if rounds >= MAX_MIRROR_ROUNDS {
+            done.more = true;
+            break;
+        }
+    }
+    let ended = Box::pin(engine.end_expired(conn, ctx, writer, now_ms, &mut || keys.next_key()))
+        .await
+        .map_err(|error| format!("end expired access: {error}"))?;
+    match ended {
+        Ok(revisions) => {
+            done.revisions.extend(revisions);
+            Ok(Ok(done))
+        }
+        Err(rejection) => Ok(Err(rejection)),
+    }
+}
+
 /// Compares the anchor high-water `record` names with the selected head of the space. A space
 /// without a charter, or a record without a high-water, is current.
 pub async fn restore_check(
@@ -972,8 +1258,7 @@ pub async fn seal_handover_here(
         }),
         now_ms,
     )?;
-    engine
-        .seal_handover(conn, ctx, &proposal, old_anchor_vector, writer, now_ms)
+    Box::pin(engine.seal_handover(conn, ctx, &proposal, old_anchor_vector, writer, now_ms))
         .await
         .map_err(|error| format!("seal sync handover: {error}"))
 }
@@ -1243,17 +1528,17 @@ async fn force_handover_with(
     outbox.prune(engine, conn, ctx).await?;
     outbox.withdraw_gated()?;
     outbox.add_gated(follow_up, gate)?;
-    let mut revision = match engine
-        .seal_handover(conn, ctx, &handover, None, writer, now_ms)
-        .await
-        .map_err(|error| format!("seal sync handover: {error}"))?
-    {
-        Ok(revision) => revision,
-        Err(rejection) => {
-            outbox.withdraw_gated()?;
-            return Ok(Err(rejection));
-        }
-    };
+    let mut revision =
+        match Box::pin(engine.seal_handover(conn, ctx, &handover, None, writer, now_ms))
+            .await
+            .map_err(|error| format!("seal sync handover: {error}"))?
+        {
+            Ok(revision) => revision,
+            Err(rejection) => {
+                outbox.withdraw_gated()?;
+                return Ok(Err(rejection));
+            }
+        };
     #[cfg(test)]
     if CRASH_AFTER_FORCED_SEAL.with(std::cell::Cell::get) {
         return Err("the test stopped the forced handover after its seal".to_string());
@@ -1304,6 +1589,20 @@ pub fn device_key_proposal(
     keys: &dyn SpaceKeyHolder,
     now_ms: u64,
 ) -> Result<SignedProposal, String> {
+    device_key_proposal_offering(space, charter, device_id, keys, None, now_ms)
+}
+
+/// The proposal that publishes the device encryption key of `keys` for the device `device_id`
+/// with the admin key `offered` the desktop offers for a take of a Chat channel space, signed
+/// by that device's key.
+pub fn device_key_proposal_offering(
+    space: SpaceId,
+    charter: Digest32,
+    device_id: &str,
+    keys: &dyn SpaceKeyHolder,
+    offered: Option<AdminPublicKey>,
+    now_ms: u64,
+) -> Result<SignedProposal, String> {
     let device = keys.device_key();
     sign_device_proposal(
         &Proposal {
@@ -1314,6 +1613,7 @@ pub fn device_key_proposal(
             entry: Entry::DeviceKey(DeviceKey {
                 device_id: device_id.to_string(),
                 encryption_key: keys.encryption_key(),
+                admin_key: offered,
             }),
         },
         device,
@@ -1353,6 +1653,24 @@ pub async fn publish_device_key(
     outbox: &mut Outbox,
     now_ms: u64,
 ) -> Result<DeviceKeyPublication, String> {
+    publish_device_key_offering(engine, conn, ctx, writer, keys, None, outbox, now_ms).await
+}
+
+/// Publishes the device encryption key of `keys` as [`publish_device_key`] does, with the
+/// admin key `offered` a desktop offers for a take of a Chat channel space. The entry is
+/// published again when the log names another offered key, unless the device already holds
+/// `offered` as its admin role, as it does after its take.
+#[allow(clippy::too_many_arguments)]
+pub async fn publish_device_key_offering(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: &mut LocalWriter<'_>,
+    keys: &dyn SpaceKeyHolder,
+    offered: Option<AdminPublicKey>,
+    outbox: &mut Outbox,
+    now_ms: u64,
+) -> Result<DeviceKeyPublication, String> {
     let Some(view) = engine
         .authorization(conn, ctx)
         .await
@@ -1370,15 +1688,29 @@ pub async fn publish_device_key(
     let Some(device) = live else {
         return Ok(DeviceKeyPublication::Current);
     };
-    if device.encryption_key == Some(encryption_key) {
+    let offered = offered.filter(|key| device.role != DeviceRole::Admin(*key));
+    let offer_current = match offered {
+        None => true,
+        Some(key) => engine
+            .channel_admins(conn, ctx)
+            .await
+            .map_err(|error| format!("read the channel admins: {error}"))?
+            .is_some_and(|admins| {
+                admins.offered.get(&device_id).map(|offer| offer.key) == Some(key)
+            }),
+    };
+    if device.encryption_key == Some(encryption_key) && offer_current {
         return Ok(DeviceKeyPublication::Current);
     }
-    let proposal = device_key_proposal(ctx.space, view.charter, &device_id, keys, now_ms)?;
+    let proposal =
+        device_key_proposal_offering(ctx.space, view.charter, &device_id, keys, offered, now_ms)?;
     if view.anchor_device_id != device_id {
         let queued = outbox
             .find(|entry| {
                 matches!(entry, Entry::DeviceKey(queued)
-                    if queued.device_id == device_id && queued.encryption_key == encryption_key)
+                    if queued.device_id == device_id
+                        && queued.encryption_key == encryption_key
+                        && queued.admin_key == offered)
             })
             .is_some();
         if !queued && outbox.has_room() {
@@ -1486,8 +1818,7 @@ pub async fn complete_rotation(
     writer: &mut LocalWriter<'_>,
     now_ms: u64,
 ) -> Result<Result<Option<u64>, ProposalRejection>, String> {
-    engine
-        .complete_rotation(conn, ctx, writer, now_ms)
+    Box::pin(engine.complete_rotation(conn, ctx, writer, now_ms))
         .await
         .map_err(|error| format!("seal sync key epoch: {error}"))
 }
@@ -1523,8 +1854,7 @@ pub async fn yield_here(
     writer: &mut LocalWriter<'_>,
     now_ms: u64,
 ) -> Result<Result<u64, ContestRejection>, String> {
-    engine
-        .seal_yield(conn, ctx, admin, handover, writer, now_ms)
+    Box::pin(engine.seal_yield(conn, ctx, admin, handover, writer, now_ms))
         .await
         .map_err(|error| format!("seal sync yield: {error}"))
 }
@@ -1542,8 +1872,7 @@ pub async fn object_here(
     now_ms: u64,
 ) -> Result<Result<u64, ContestRejection>, String> {
     let discovery_key = *DiscoveryKey::generate()?.as_bytes();
-    engine
-        .seal_objection(conn, ctx, admin, handover, discovery_key, writer, now_ms)
+    Box::pin(engine.seal_objection(conn, ctx, admin, handover, discovery_key, writer, now_ms))
         .await
         .map_err(|error| format!("seal sync objection: {error}"))
 }

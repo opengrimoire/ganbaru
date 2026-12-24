@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { tick } from "svelte";
   import type { CalendarEvent } from "$lib/calendar/types";
   import type { DayNameFormat } from "$lib/calendar/utils";
@@ -26,7 +27,7 @@
     type MonthDayLayoutItem,
     type MonthMoreLabelFormatter,
   } from "./month-event-layout";
-  import { formatNumber } from "$lib/i18n/formatters";
+  import { formatDateLabel, formatNumber } from "$lib/i18n/formatters";
   import { getMeetingIndicatorState } from "./event-indicators";
   import Video from "@lucide/svelte/icons/video";
   import MapPin from "@lucide/svelte/icons/map-pin";
@@ -76,7 +77,6 @@
 
   interface MonthMoreModalState {
     day: Date;
-    events: CalendarEvent[];
   }
 
   /**
@@ -260,27 +260,34 @@
   }
 
   function formatMonthMoreModalTitle(day: Date): string {
-    return new Intl.DateTimeFormat(locale, {
+    return formatDateLabel(locale, day, {
       weekday: "long",
       month: "long",
       day: "numeric",
       year: "numeric",
-    }).format(day);
+    });
   }
 
-  function openMonthMoreModal(day: Date, events: CalendarEvent[]): void {
-    monthMoreModal = {
-      day: new Date(day),
-      events: [...events],
-    };
+  function openMonthMoreModal(day: Date): void {
+    monthMoreModal = { day: new Date(day) };
   }
+
+  // The modal lists the live events of its day, so an edit or delete made from it shows at once.
+  const monthMoreEvents = $derived(
+    monthMoreModal
+      ? sortDayCellEvents(eventsByDay.get(formatDatePart(monthMoreModal.day)) ?? EMPTY_DAY)
+      : EMPTY_DAY,
+  );
 
   function closeMonthMoreModal(): void {
     onRequestPanelClose?.();
     monthMoreModal = undefined;
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   function handleMonthMoreModalKeydown(e: KeyboardEvent): void {
+    if (!paneShown()) return;
     if (!monthMoreModal) return;
     if (e.target instanceof Element && e.target.closest(".panel-root, .confirm-dialog") !== null) return;
     if (e.key === "Escape") {
@@ -305,7 +312,7 @@
 
   const monthMoreModalWidthPx = $derived.by(() => {
     if (!monthMoreModal) return MONTH_MORE_MODAL_MIN_WIDTH_PX;
-    const longestLabelLength = monthMoreModal.events.reduce(
+    const longestLabelLength = monthMoreEvents.reduce(
       (max, event) => Math.max(max, monthMoreEventLabel(event).length),
       0,
     );
@@ -460,7 +467,7 @@
                       --month-more-color: {moreColor};
                       color: var(--month-more-color);
                     "
-                    onclick={(e) => { e.stopPropagation(); openMonthMoreModal(day, dayEvents); }}
+                    onclick={(e) => { e.stopPropagation(); openMonthMoreModal(day); }}
                   >
                     {item.label}
                   </button>
@@ -522,7 +529,7 @@
           style="max-height: min(62vh, 34rem);"
         >
           <div class="flex min-w-0 flex-col gap-1.5">
-            {#each monthMoreModal.events as evt (evt.id)}
+            {#each monthMoreEvents as evt (evt.id)}
               {@const evtColors = preferences.calendarDimPastEvents && modalPast
                 ? getPastEventColor(evt.color, theme)
                 : !modalInMonth

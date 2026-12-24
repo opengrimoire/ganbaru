@@ -5,7 +5,6 @@
 
 pub mod calendars;
 pub mod conflicts;
-pub mod conversion;
 pub mod description;
 pub mod events;
 pub mod geo;

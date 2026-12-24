@@ -4,16 +4,19 @@ use super::driver::{
     CLAUDE_STDERR_LIMIT_BYTES, NEXT_SESSION_ID, NEXT_UUID, SESSION_FORCE_STOP,
     SESSION_GRACEFUL_STOP, VERSION_OUTPUT_LIMIT_BYTES,
 };
-use super::home::*;
 use super::protocol::*;
 use super::transport::ClaudeJsonlConnection;
 use crate::DriverOperationContext;
 use crate::models::*;
+use crate::package_cli::PackageExecutable;
 use crate::process::{ProviderProcessConfig, spawn_provider_process};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::SystemTime;
 use tokio::io::AsyncReadExt;
 
 pub(super) enum SessionOpenInput {
@@ -68,6 +71,14 @@ impl SessionOpenInput {
         matches!(self, Self::Resume(_))
     }
 
+    /// The instructions the session places in its system prompt, as the request carries them.
+    pub(super) fn developer_instructions(&self) -> Option<&str> {
+        match self {
+            Self::Fresh(request) => request.developer_instructions.as_deref(),
+            Self::Resume(request) => request.developer_instructions.as_deref(),
+        }
+    }
+
     pub(super) fn resume_cursor(
         &self,
         instance_id: &ProviderInstanceId,
@@ -83,7 +94,7 @@ impl SessionOpenInput {
                 if cursor.session_uuid != request.provider_thread_id.as_str() {
                     return Err(ChatError::validation(
                         "resumeCursor",
-                        "Claude resume cursor does not match the provider session",
+                        "Anthropic resume cursor does not match the provider session",
                     ));
                 }
                 Ok(cursor)
@@ -98,7 +109,7 @@ impl SessionOpenInput {
         if &request.continuation_group_id != actual {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Claude config directory is incompatible with this thread. Fork the thread to continue.",
+                "Anthropic config directory is incompatible with this thread. Fork the thread to continue.",
                 true,
             ));
         }
@@ -118,8 +129,112 @@ pub(super) async fn initialize(
     decode_initialize(response)
 }
 
+/// Probed versions remembered per process; a device runs a handful of Claude executables.
+const MAX_VERSION_CACHE_ENTRIES: usize = 16;
+
+static VERSION_CACHE: OnceLock<Mutex<VersionCache>> = OnceLock::new();
+
+/// Size and modification time of one file a Claude launch executes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FileStamp {
+    path: PathBuf,
+    length: u64,
+    modified: SystemTime,
+}
+
+impl FileStamp {
+    fn read(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        Some(Self {
+            path: path.to_path_buf(),
+            length: metadata.len(),
+            modified: metadata.modified().ok()?,
+        })
+    }
+}
+
+/// Identity of a probed launch: the executable, its prefix arguments, and the stamps of the
+/// executable and of every prefix argument naming an existing file, such as the script a
+/// `node` launcher runs, so replacing either file probes again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct VersionCacheKey {
+    executable: PathBuf,
+    prefix_arguments: Vec<String>,
+    stamps: Vec<FileStamp>,
+}
+
+impl VersionCacheKey {
+    /// Builds the key, or none when a file's metadata cannot be read, which bypasses the cache.
+    fn read(executable: &PackageExecutable) -> Option<Self> {
+        let mut stamps = vec![FileStamp::read(&executable.executable)?];
+        for argument in &executable.prefix_arguments {
+            let path = Path::new(argument);
+            if path.is_absolute() && path.is_file() {
+                stamps.push(FileStamp::read(path)?);
+            }
+        }
+        Some(Self {
+            executable: executable.executable.clone(),
+            prefix_arguments: executable.prefix_arguments.clone(),
+            stamps,
+        })
+    }
+}
+
+/// Successful probes, oldest first; failures are never stored.
+#[derive(Debug, Default)]
+struct VersionCache {
+    entries: VecDeque<(VersionCacheKey, ClaudeVersion)>,
+}
+
+impl VersionCache {
+    fn get(&self, key: &VersionCacheKey) -> Option<ClaudeVersion> {
+        self.entries
+            .iter()
+            .find(|(entry, _)| entry == key)
+            .map(|(_, version)| *version)
+    }
+
+    fn insert(&mut self, key: VersionCacheKey, version: ClaudeVersion) {
+        self.entries.retain(|(entry, _)| {
+            entry.executable != key.executable || entry.prefix_arguments != key.prefix_arguments
+        });
+        if self.entries.len() >= MAX_VERSION_CACHE_ENTRIES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, version));
+    }
+}
+
+fn version_cache() -> std::sync::MutexGuard<'static, VersionCache> {
+    VERSION_CACHE
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Probes the Claude version once per unchanged executable.
+///
+/// The result is reused until the size or modification time of the executable or of a
+/// launched script changes. A metadata failure probes without caching.
+pub(super) async fn cached_probe_version(
+    executable: &PackageExecutable,
+    working_directory: &Path,
+    environment: std::collections::BTreeMap<String, String>,
+) -> ChatResult<ClaudeVersion> {
+    let key = VersionCacheKey::read(executable);
+    if let Some(version) = key.as_ref().and_then(|key| version_cache().get(key)) {
+        return Ok(version);
+    }
+    let version = probe_version(executable, working_directory, environment).await?;
+    if let Some(key) = key {
+        version_cache().insert(key, version);
+    }
+    Ok(version)
+}
+
 pub(super) async fn probe_version(
-    executable: &ResolvedClaudeExecutable,
+    executable: &PackageExecutable,
     working_directory: &Path,
     environment: std::collections::BTreeMap<String, String>,
 ) -> ChatResult<ClaudeVersion> {
@@ -131,13 +246,15 @@ pub(super) async fn probe_version(
         working_directory: working_directory.to_path_buf(),
         environment,
         stderr_limit_bytes: CLAUDE_STDERR_LIMIT_BYTES,
+        purpose: crate::process::ProviderProcessPurpose::Probe,
+        provider_instance_label: None,
     })?;
     let mut stdout = process.take_stdout()?.take(VERSION_OUTPUT_LIMIT_BYTES);
     let mut output = Vec::new();
     stdout.read_to_end(&mut output).await.map_err(|_| {
         ChatError::new(
             ChatErrorCode::TransportUnavailable,
-            "Claude version output could not be read",
+            "Anthropic version output could not be read",
             true,
         )
     })?;
@@ -189,11 +306,14 @@ pub(super) fn canonical_verified_workspace(
     if !path.is_absolute() || !path.is_dir() {
         return Err(ChatError::validation(
             "workspace",
-            "Claude workspace binding is invalid",
+            "Anthropic workspace binding is invalid",
         ));
     }
     std::fs::canonicalize(path).map_err(|_| {
-        ChatError::validation("workspace", "Claude workspace could not be canonicalized")
+        ChatError::validation(
+            "workspace",
+            "Anthropic workspace could not be canonicalized",
+        )
     })
 }
 
@@ -250,7 +370,7 @@ pub(super) fn now_utc() -> ChatResult<UtcTimestamp> {
     UtcTimestamp::new(now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)).map_err(|_| {
         ChatError::new(
             ChatErrorCode::Internal,
-            "Claude timestamp could not be created",
+            "Anthropic timestamp could not be created",
             false,
         )
     })
@@ -276,7 +396,7 @@ pub(super) fn diagnostic_confirms_resume_not_found(value: &str) -> bool {
 pub(super) fn resume_not_found_error(diagnostic: &str) -> ChatError {
     let mut error = ChatError::new(
         ChatErrorCode::ResumeNotFound,
-        "Claude continuation was not found; fork the thread to start a fresh native session",
+        "Anthropic continuation was not found; fork the thread to start a fresh native session",
         true,
     );
     error.details = Some(Box::new(json!({
@@ -301,12 +421,12 @@ pub(super) fn probe_state_for_error(code: ChatErrorCode) -> ProbeState {
 
 pub(super) fn probe_detail(code: ChatErrorCode) -> &'static str {
     match probe_state_for_error(code) {
-        ProbeState::ExecutableMissing => "Claude executable is unavailable",
-        ProbeState::UnsupportedVersion => "Claude SDK protocol version is unsupported",
-        ProbeState::AuthenticationRequired => "Claude authentication is required",
-        ProbeState::ConfigurationInvalid => "Claude configuration is invalid",
-        ProbeState::TransportUnavailable => "Claude SDK transport is unavailable",
-        ProbeState::Healthy => "Claude is ready",
+        ProbeState::ExecutableMissing => "Anthropic executable is unavailable",
+        ProbeState::UnsupportedVersion => "Anthropic SDK protocol version is unsupported",
+        ProbeState::AuthenticationRequired => "Anthropic authentication is required",
+        ProbeState::ConfigurationInvalid => "Anthropic configuration is invalid",
+        ProbeState::TransportUnavailable => "Anthropic SDK transport is unavailable",
+        ProbeState::Healthy => "Anthropic is ready",
     }
 }
 
@@ -321,7 +441,7 @@ pub(super) fn operation_receipt(operation_id: &str, detail: &str) -> DriverOpera
 pub(super) fn protocol_identifier_error(label: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::Protocol,
-        format!("Claude returned an invalid {label} identifier"),
+        format!("Anthropic returned an invalid {label} identifier"),
         false,
     )
 }
@@ -329,7 +449,7 @@ pub(super) fn protocol_identifier_error(label: &str) -> ChatError {
 pub(super) fn driver_state_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Claude driver state is unavailable",
+        "Anthropic driver state is unavailable",
         false,
     )
 }

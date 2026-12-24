@@ -7,15 +7,11 @@
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
-    beginLazyComponentLoad,
-    rejectLazyComponentLoad,
-    resolveLazyComponentLoad,
-    type LazyComponentLoadState,
-  } from "$lib/lazy-component-loader";
-  import {
-    COMPACT_IDENTITY_EMOJI_SCALE,
+    COMPACT_IDENTITY_AVATAR_SIZE,
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
+    MOBILE_CHROME_AVATAR_SIZE,
+    MOBILE_CHROME_ICON_SIZE,
   } from "$lib/icon-sizing";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
@@ -37,22 +33,21 @@
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import ProjectSidebarPanel from "$lib/components/projects/ProjectSidebarPanel.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
-  import {
-    loadNotesOptionalComponent,
-    retryNotesOptionalComponent,
-    type LoadedNotesOptionalComponent,
-  } from "./component-registry";
   import NotesHierarchyPickerPanel from "$lib/components/notes/navigation/NotesHierarchyPickerPanel.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import NotesProjectNavigator from "$lib/components/notes/navigation/NotesProjectNavigator.svelte";
-  import Notice from "$lib/components/ui/Notice.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
+  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
   type NotesNavigatorMode = ProjectNavigatorPanelMode | "notes";
 
@@ -69,6 +64,7 @@
     onShowHome,
     onOpenExplorer = undefined,
     projectViewSwitcher = undefined,
+    projectViews = undefined,
     projectSettingsOpen,
     onToggleProjectSettings,
     pageActionsTarget = $bindable<HTMLElement | null>(null),
@@ -85,8 +81,10 @@
     onShowHome: () => void;
     /** Opens the phone explorer panel over an open note. */
     onOpenExplorer?: () => void;
-    /** Phone switcher between the views of the project that hosts Notes, kept in the action row on every surface. */
+    /** Phone switcher between the project's views, kept in the action row on every surface when Notes shows inside a project. */
     projectViewSwitcher?: Snippet;
+    /** Desktop strip of the project's views, placed before the page actions when Notes shows inside a project. */
+    projectViews?: Snippet;
     projectSettingsOpen: boolean;
     onToggleProjectSettings: () => void;
     pageActionsTarget?: HTMLElement | null;
@@ -99,11 +97,12 @@
   const { t } = getLocalization();
   const identityIconSize = COMPACT_IDENTITY_ICON_SIZE;
   const identityIconStrokeWidth = COMPACT_IDENTITY_ICON_STROKE_WIDTH;
-  const projectIdentityEmojiScale = COMPACT_IDENTITY_EMOJI_SCALE;
   const newPageShortcut = $derived(formatShortcut("Mod + N"));
   const newPageTitle = $derived(`${t("notes.newPage")} (${newPageShortcut})`);
 
   let navigatorOpen = $state(false);
+  /** Whether the phone shows its project sidebar, which stands in for the project navigator there. */
+  let projectSidebarOpen = $state(false);
   let navigatorMode = $state<NotesNavigatorMode>("groups");
   let notesNavigatorParent = $state<NotesHierarchyParent>({ kind: "root" });
   let notesNavigatorTitle = $state("");
@@ -118,7 +117,6 @@
   let groupTriggerElement = $state<HTMLButtonElement | null>(null);
   let projectTriggerElement = $state<HTMLButtonElement | null>(null);
   let noteTriggerElement = $state<HTMLButtonElement | null>(null);
-  let contextSwitcherElement = $state<HTMLButtonElement | null>(null);
   let navigatorPanelElement = $state<HTMLDivElement | null>(null);
   let navigatorPanelStyle = $state("");
   let navigatorPanelMaxHeight = $state(0);
@@ -132,10 +130,6 @@
     if (!navigatorOpen) navigatorHover.cancel();
   });
   $effect(() => () => navigatorHover.cancel());
-  let mobileProjectPickerLoadState = $state<LazyComponentLoadState<
-    "mobile-project-picker",
-    LoadedNotesOptionalComponent
-  > | null>(null);
   interface NavigatorBounds {
     left: number;
     right: number;
@@ -158,8 +152,8 @@
   const selectedDatabaseBlock = $derived(notes.selectedDatabaseBlock);
   const databaseSelected = $derived(notes.viewMode === "pages" && notes.selectedDatabaseBlockId != null);
   /**
-   * The mobile action row carries Back, page actions, and the hosting project's view switcher, so it collapses on the
-   * project explorer only when Notes is not hosted.
+   * The mobile action row carries Back, page actions, and the project's view switcher, so it collapses on the
+   * project explorer only when Notes shows outside a project.
    */
   const mobileActionRowVisible = $derived(
     mobileLayout && (selectedPageTitle !== null || databaseSelected || projectViewSwitcher !== undefined),
@@ -182,11 +176,7 @@
   const showSelectedPagePath = $derived(selectedPagePath.length > 0);
 
   function openPageInNewTab(pageId: string, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", {
-      kind: "notes",
-      projectId: selectedProjectId,
-      item: { type: "notes-page", id: pageId },
-    }, intent);
+    openPlaceInTab("notes", selectedProjectId, { type: "notes-page", id: pageId }, intent);
     if (!intent.background) navigatorOpen = false;
   }
 
@@ -257,8 +247,14 @@
     navigatorPanelMaxHeight = geometry.height;
   }
 
+  /**
+   * The project crumb lists its group's projects; a project outside every group has no group crumb, so its crumb lists
+   * the groups, which end with the projects outside every group.
+   */
+  const projectCrumbMode = $derived<ProjectNavigatorPanelMode>(selectedGroup ? "projects" : "groups");
+
   function triggerForMode(mode: NotesNavigatorMode): HTMLButtonElement | null {
-    if (mode === "groups") return groupTriggerElement;
+    if (mode === "groups") return selectedGroup ? groupTriggerElement : projectTriggerElement;
     if (mode === "projects") return projectTriggerElement;
     return noteTriggerElement ?? projectTriggerElement;
   }
@@ -270,7 +266,6 @@
     navigatorMode = mode;
     navigatorAnchorElement = anchor;
     navigatorOpen = true;
-    if (mobileLayout) requestMobileProjectPicker();
     refreshNavigatorPanelGeometry();
     requestAnimationFrame(refreshNavigatorPanelGeometry);
   }
@@ -374,26 +369,6 @@
     openNavigator(mode);
   }
 
-  /** Opens the phone navigator where the user is: the open note's siblings, or the project list from project home. */
-  function toggleMobileContextNavigator(): void {
-    if (navigatorOpen) {
-      navigatorOpen = false;
-      return;
-    }
-    const currentNode = selectedPagePath.at(-1);
-    if (currentNode) {
-      openHierarchyNavigator(currentNode, contextSwitcherElement);
-    } else if (selectedProject) {
-      openNavigator("projects", contextSwitcherElement);
-    } else {
-      notesNavigatorParent = { kind: "root" };
-      notesNavigatorTitle = t("notes.noteNavigatorLabel");
-      notesNavigatorAncestors = [];
-      notesNavigatorSourceKey = "root";
-      openNavigator("notes", contextSwitcherElement);
-    }
-  }
-
   function closeMobileDatabase(): void {
     navigatorOpen = false;
     notes.closeDatabase();
@@ -405,7 +380,7 @@
       onShowHome();
       return;
     }
-    toggleNavigator("projects");
+    toggleNavigator(projectCrumbMode);
   }
 
   function handleWindowPointerDown(event: PointerEvent): void {
@@ -430,49 +405,6 @@
     });
   }
 
-  async function openMobileProject(project: Project): Promise<void> {
-    await projects.selectProject(project.id);
-    onProjectSelected();
-    notesNavigatorParent = { kind: "root" };
-    notesNavigatorTitle = project.name;
-    notesNavigatorAncestors = [];
-    navigatorMode = "notes";
-  }
-
-  function requestMobileProjectPicker(): void {
-    if (
-      mobileProjectPickerLoadState?.status === "loading"
-      || mobileProjectPickerLoadState?.status === "ready"
-    ) return;
-    const shouldRetry = mobileProjectPickerLoadState?.status === "failed";
-    const loadingState = beginLazyComponentLoad(
-      mobileProjectPickerLoadState,
-      "mobile-project-picker",
-    );
-    mobileProjectPickerLoadState = loadingState;
-    const request = shouldRetry
-      ? retryNotesOptionalComponent("mobile-project-picker")
-      : loadNotesOptionalComponent("mobile-project-picker");
-    void request.then((component) => {
-      if (!mobileProjectPickerLoadState) return;
-      mobileProjectPickerLoadState = resolveLazyComponentLoad(
-        mobileProjectPickerLoadState,
-        "mobile-project-picker",
-        loadingState.requestId,
-        component,
-      );
-    }).catch((error: unknown) => {
-      if (!mobileProjectPickerLoadState) return;
-      mobileProjectPickerLoadState = rejectLazyComponentLoad(
-        mobileProjectPickerLoadState,
-        "mobile-project-picker",
-        loadingState.requestId,
-        error,
-      );
-      console.error("load Notes mobile project picker failed", error);
-    });
-  }
-
   $effect(() => {
     if (!navigatorOpen) return;
     const viewportWidth = viewport.width;
@@ -481,34 +413,35 @@
     void viewportHeight;
     requestAnimationFrame(refreshNavigatorPanelGeometry);
   });
+
+  const mobileTopBarLeading = getMobileTopBarLeading();
+  const SwitcherIcon = contextSwitcherKindIcon("notes");
+
+  $effect(() => {
+    if (!mobileLayout) return;
+    return mobileTopBarLeading.provide(topBarSwitcher);
+  });
 </script>
 
-{#snippet mobileHeader()}
+<!-- The phone draws the context switcher at the start of its top bar. -->
+{#snippet topBarSwitcher()}
   <MobileContextSwitcher
-    bind:triggerElement={contextSwitcherElement}
     title={selectedProject?.name ?? t("notes.title")}
-    expanded={navigatorOpen}
-    onclick={toggleMobileContextNavigator}
+    expanded={projectSidebarOpen}
+    onclick={() => { navigatorOpen = false; projectSidebarOpen = true; }}
   >
     {#snippet icon()}
       {#if selectedProject}
-        <ProjectIcon
-          name={selectedProject.icon}
-          size={identityIconSize}
-          strokeWidth={identityIconStrokeWidth}
-          emojiScale={projectIdentityEmojiScale}
-        />
+        <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
       {:else}
-        <NotesPageIcon
-          icon={null}
-          size={identityIconSize}
-          strokeWidth={identityIconStrokeWidth}
-          emojiScale={NOTES_PAGE_CHROME_EMOJI_SCALE}
-        />
+        <SwitcherIcon size={MOBILE_CHROME_ICON_SIZE} strokeWidth={1.5} />
       {/if}
     {/snippet}
   </MobileContextSwitcher>
-  <div class="flex h-12 min-w-0 max-w-full items-center gap-0 text-identity font-medium">
+{/snippet}
+
+{#snippet mobileHeader()}
+  <div class="flex h-12 min-w-0 flex-1 items-center gap-0 font-semibold">
     {#if (selectedPageTitle || databaseSelected) && onOpenExplorer}
       <button
         type="button"
@@ -561,7 +494,7 @@
     onpointerleave={navigatorHover.leave}
     onclick={(event) => openDatabaseNavigator(event.currentTarget, true)}
   >
-    <Database size={identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" />
+    <Database size={mobileLayout ? 20 : identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" />
     <span class={cn("truncate text-foreground", mobileLayout ? "min-w-0" : "max-w-48")}>{selectedDatabaseTitle}</span>
     <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="notes" class="shrink-0 text-muted-foreground" />
   </button>
@@ -634,6 +567,10 @@
 
 <svelte:window onpointerdown={handleWindowPointerDown} />
 
+{#if mobileLayout}
+  <ProjectSidebarPanel bind:open={projectSidebarOpen} {onProjectSelected} />
+{/if}
+
 <div
   bind:this={notesHeaderElement}
   class={cn(
@@ -649,9 +586,11 @@
     bind:this={notesIdentityElement}
     class={cn(
       "relative",
-      mobileLayout || databaseSelected
-        ? "min-w-0 flex-1 overflow-hidden"
-        : "min-w-36 min-[760px]:max-w-xl",
+      mobileLayout
+        ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
+        : databaseSelected
+          ? "min-w-0 flex-1 overflow-hidden"
+          : "min-w-36 min-[760px]:max-w-xl",
     )}
   >
     {#if mobileLayout}
@@ -661,34 +600,30 @@
       "flex h-7 min-w-0 max-w-full items-center gap-0.5 text-identity font-medium",
       databaseSelected ? "overflow-x-auto" : "overflow-hidden",
     )}>
-      {#if selectedProject && selectedGroup}
-        <button
-          bind:this={groupTriggerElement}
-          type="button"
-          class={cn(
-            "flex min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-accent",
-            databaseSelected && "shrink-0",
-            "h-7",
-            navigatorOpen && navigatorMode === "groups" && "bg-accent",
-          )}
-          aria-label={t("projects.navigator.open")}
-          aria-expanded={navigatorOpen && navigatorMode === "groups"}
-          onpointerenter={(event) => {
-            navigatorHover.enterTrigger(event, () => openNavigator("groups"));
-          }}
-          onpointerleave={navigatorHover.leave}
-          onclick={() => toggleNavigator("groups")}
-        >
-          <ProjectIcon
-            name={selectedGroup.icon}
-            size={identityIconSize}
-            strokeWidth={identityIconStrokeWidth}
-            emojiScale={projectIdentityEmojiScale}
-            class="shrink-0"
-          />
-          <span class="min-w-0 truncate text-foreground">{selectedGroup.name}</span>
-        </button>
-        <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
+      {#if selectedProject}
+        {#if selectedGroup}
+          <button
+            bind:this={groupTriggerElement}
+            type="button"
+            class={cn(
+              "flex min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-accent",
+              databaseSelected && "shrink-0",
+              "h-7",
+              navigatorOpen && navigatorMode === "groups" && "bg-accent",
+            )}
+            aria-label={t("projects.navigator.open")}
+            aria-expanded={navigatorOpen && navigatorMode === "groups"}
+            onpointerenter={(event) => {
+              navigatorHover.enterTrigger(event, () => openNavigator("groups"));
+            }}
+            onpointerleave={navigatorHover.leave}
+            onclick={() => toggleNavigator("groups")}
+          >
+            <ProjectAvatar place={selectedGroup} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
+            <span class="min-w-0 truncate text-foreground">{selectedGroup.name}</span>
+          </button>
+          <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
+        {/if}
         <button
           bind:this={projectTriggerElement}
           type="button"
@@ -696,23 +631,17 @@
             "flex min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-accent",
             databaseSelected && "shrink-0",
             "h-7",
-            navigatorOpen && navigatorMode === "projects" && "bg-accent",
+            navigatorOpen && navigatorMode === projectCrumbMode && "bg-accent",
           )}
           aria-label={selectedPageTitle ? t("notes.showProjectHome") : t("projects.navigator.open")}
-          aria-expanded={navigatorOpen && navigatorMode === "projects"}
+          aria-expanded={navigatorOpen && navigatorMode === projectCrumbMode}
           onpointerenter={(event) => {
-            navigatorHover.enterTrigger(event, () => openNavigator("projects"));
+            navigatorHover.enterTrigger(event, () => openNavigator(projectCrumbMode));
           }}
           onpointerleave={navigatorHover.leave}
           onclick={handleProjectTriggerClick}
         >
-          <ProjectIcon
-            name={selectedProject.icon}
-            size={identityIconSize}
-            strokeWidth={identityIconStrokeWidth}
-            emojiScale={projectIdentityEmojiScale}
-            class="shrink-0"
-          />
+          <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
           <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
           {#if !showSelectedPagePath}
             <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="notes" class="shrink-0 text-muted-foreground" />
@@ -775,55 +704,25 @@
     {/if}
     {#if navigatorOpen}
       {#if mobileLayout}
-        {#if mobileProjectPickerLoadState?.status === "ready" && mobileProjectPickerLoadState.component.kind === "mobile-project-picker"}
-          {@const ProjectPickerMobileDialog = mobileProjectPickerLoadState.component.dialog}
-          {@const ProjectPickerPanels = mobileProjectPickerLoadState.component.panels}
-          <ProjectPickerMobileDialog
-            label={navigatorMode === "notes" ? t("notes.noteNavigatorLabel") : t("projects.navigator.pickerLabel")}
-            closeLabel={t("common.close")}
+        <!-- On the phone only the database crumb opens the navigator, for the notes beside the open database. -->
+        <ProjectPickerMobileDialog
+          label={t("notes.noteNavigatorLabel")}
+          closeLabel={t("common.close")}
+          onClose={() => { navigatorOpen = false; }}
+        >
+          <NotesHierarchyPickerPanel
+            projectId={selectedProjectId}
+            parent={notesNavigatorParent}
+            frameStyle="height:100%;max-height:100%"
+            className="relative"
+            zIndexClass=""
+            mobileLayout
+            title={notesNavigatorTitle || selectedProject?.name}
+            initialMobileAncestors={notesNavigatorAncestors}
             onClose={() => { navigatorOpen = false; }}
-          >
-            {#if navigatorMode === "notes"}
-              <NotesHierarchyPickerPanel
-                projectId={selectedProjectId}
-                parent={notesNavigatorParent}
-                frameStyle="height:100%;max-height:100%"
-                className="relative"
-                zIndexClass=""
-                mobileLayout
-                title={notesNavigatorTitle || selectedProject?.name}
-                initialMobileAncestors={notesNavigatorAncestors}
-                onBack={() => { navigatorMode = "projects"; }}
-                onClose={() => { navigatorOpen = false; }}
-                onPageSelected={() => { navigatorOpen = false; }}
-              />
-            {:else}
-              <ProjectPickerPanels
-                {selectedProjectId}
-                selectedGroupId={selectedGroup?.id ?? null}
-                mode="groups"
-                {showInactiveProjects}
-                showInactiveToggle
-                showOrderMenu
-                showLifecycleBadges
-                {onShowInactiveProjectsChange}
-                onProjectSelected={openMobileProject}
-                onProjectDrilldown={openMobileProject}
-                mobileLayout
-                initialMobileGroupId={navigatorMode === "projects" ? selectedGroup?.id ?? null : null}
-                onClose={() => { navigatorOpen = false; }}
-              />
-            {/if}
-          </ProjectPickerMobileDialog>
-        {:else if mobileProjectPickerLoadState?.status === "failed"}
-          <Notice
-            layout="floating"
-            message={t("common.viewLoadFailed", navigatorMode === "notes" ? t("notes.noteNavigatorLabel") : t("projects.navigator.pickerLabel"))}
-            copy={false}
-            onRetry={requestMobileProjectPicker}
-            onDismiss={() => { navigatorOpen = false; }}
+            onPageSelected={() => { navigatorOpen = false; }}
           />
-        {/if}
+        </ProjectPickerMobileDialog>
       {:else}
         <div
           bind:this={navigatorPanelElement}
@@ -872,6 +771,10 @@
     {/if}
   </div>
   {#if !mobileLayout}<div class="flex-1"></div>{/if}
+  {#if projectViews && !mobileLayout}
+    {@render projectViews()}
+    <div class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-project-view-divider></div>
+  {/if}
   <div class={cn("flex shrink-0 items-center", mobileLayout ? "gap-0" : "gap-1")}>
     <div bind:this={pageActionsTarget} class={cn("flex shrink-0 items-center", mobileLayout ? "gap-0" : "gap-1")} data-notes-page-actions-slot></div>
     {#if selectedProject && !mobileLayout}

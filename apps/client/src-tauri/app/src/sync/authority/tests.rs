@@ -7,13 +7,13 @@ use ganbaru_sync_contracts::{
     LateResolution, LateRow, ProposalRejection, Remove, ResolveLate, RowKey, SetRole, SpaceId,
 };
 use ganbaru_sync_replica::authority::propose;
-use ganbaru_sync_replica::outbox::OutboxEntry;
+use ganbaru_sync_replica::outbox::{OutboxEntry, OutboxState};
 use ganbaru_sync_replica::service::peers::coordinator_allowed;
 
 use super::super::host::{StagedTrust, staged_trust};
 use super::*;
+use crate::sync::lan::pairing::{CoordinatorPin, PinnedCharter};
 use crate::sync::pinned_trust;
-use crate::vault::handoff::pairing::{CoordinatorPin, PinnedCharter};
 
 const VAULT_ID: &str = "vault-authority";
 const AT_MS: u64 = 1_800_000_000_000;
@@ -49,6 +49,7 @@ fn view(devices: Vec<EnrolledDevice>) -> AuthorizationView {
         recovery_admin_key: AdminPublicKey::from_bytes([3; 32]),
         kit_admin_key: AdminPublicKey::from_bytes([3; 32]),
         retired_admin_keys: BTreeSet::new(),
+        offered_admin_keys: BTreeSet::new(),
         devices,
         discovery_key: [4; 32],
         previous_discovery_key: None,
@@ -56,6 +57,8 @@ fn view(devices: Vec<EnrolledDevice>) -> AuthorizationView {
         recovery_encryption_key: None,
         pending_removal: None,
         server: None,
+        closed_revision: None,
+        owner: ganbaru_contacts::PersonPublicKey::from_bytes([3; 32]),
     }
 }
 
@@ -76,10 +79,9 @@ fn entry(change: Entry, created_ms: u64) -> OutboxEntry {
             created_ms,
         )
         .expect("proposal"),
-        rejection: None,
-        held: None,
-        after: None,
-        released_from: None,
+        state: OutboxState::Pending {
+            released_from: None,
+        },
     }
 }
 
@@ -96,7 +98,7 @@ fn sync_authority_view_lists_roles_anchor_quarantine_and_labels() {
         device("device-b", DeviceKind::Desktop, DeviceRole::Member, None),
     ]);
     let quarantined = BTreeSet::from(["device-c".to_string()]);
-    let authority = authority_view(&view, &names(), &quarantined, false);
+    let authority = authority_view(&view, &names(), "Laptop", &quarantined, false);
 
     assert_eq!(authority.anchor_device_id, "device-a");
     assert_eq!((authority.epoch, authority.revision), (2, 9));
@@ -137,7 +139,30 @@ fn sync_authority_view_lists_roles_anchor_quarantine_and_labels() {
 fn sync_authority_view_reports_a_frozen_epoch() {
     let mut frozen = view(Vec::new());
     frozen.frozen_at = Some(7);
-    assert!(authority_view(&frozen, &names(), &BTreeSet::new(), true).frozen);
+    assert!(authority_view(&frozen, &names(), "Laptop", &BTreeSet::new(), true).frozen);
+}
+
+#[test]
+fn sync_authority_view_names_a_founding_device_with_its_own_label() {
+    let mut founder = device("device-b", DeviceKind::Desktop, DeviceRole::Member, None);
+    founder.label = None;
+    let mut peer = device("device-c", DeviceKind::Mobile, DeviceRole::Member, None);
+    peer.label = None;
+    let authority = authority_view(
+        &view(vec![founder, peer]),
+        &names(),
+        "Laptop",
+        &BTreeSet::new(),
+        false,
+    );
+    let [own, other] = authority.devices.as_slice() else {
+        panic!("two devices");
+    };
+    assert_eq!(own.device.device_label.as_deref(), Some("Laptop"));
+    assert_eq!(
+        other.device.device_label, None,
+        "only this device falls back to its own label"
+    );
 }
 
 #[test]
@@ -148,7 +173,10 @@ fn sync_outbox_views_name_the_change_its_target_and_its_state_newest_first() {
         }),
         AT_MS,
     );
-    rejected.rejection = Some(ProposalRejection::NamesAnchor);
+    rejected.state = OutboxState::Rejected {
+        rejection: ProposalRejection::NamesAnchor,
+        released_from: None,
+    };
     let mut held = entry(
         Entry::SetRole(SetRole::Device {
             device_id: "device-c".to_string(),
@@ -156,7 +184,10 @@ fn sync_outbox_views_name_the_change_its_target_and_its_state_newest_first() {
         }),
         AT_MS + 1,
     );
-    held.held = Some(2);
+    held.state = OutboxState::Held {
+        epoch: 2,
+        released_from: None,
+    };
     let pending = entry(
         Entry::SetRole(SetRole::Recovery {
             recovery_admin_key: admin(8).public_key(),
@@ -206,6 +237,21 @@ fn sync_outbox_views_name_the_change_its_target_and_its_state_newest_first() {
 }
 
 #[test]
+fn sync_outbox_views_show_a_lapsed_proposal_apart_from_a_refused_one() {
+    let mut lapsed = entry(
+        Entry::Remove(Remove {
+            device_id: "device-a".to_string(),
+        }),
+        AT_MS,
+    );
+    lapsed.state = OutboxState::Lapsed;
+    let views = outbox_views(&[lapsed], &names());
+    let wire = serde_json::to_value(&views[0]).expect("serialize outbox entry");
+    assert_eq!(wire["state"], "lapsed");
+    assert!(wire["rejection"].is_null());
+}
+
+#[test]
 fn sync_late_views_mark_rows_a_pending_proposal_already_decides() {
     let engine = Engine::vault();
     let table = engine
@@ -249,7 +295,10 @@ fn sync_late_views_mark_rows_a_pending_proposal_already_decides() {
         }),
         AT_MS + 1,
     );
-    sequenced.held = Some(2);
+    sequenced.state = OutboxState::Held {
+        epoch: 2,
+        released_from: None,
+    };
 
     let mut changes = vec![
         late("note-decided", LateKind::Tombstone, None),
@@ -307,6 +356,8 @@ fn charter_trust_at(created_ms: i64) -> crate::sync::CharterTrust {
     let charter = ganbaru_sync_contracts::sign_charter(
         &ganbaru_sync_contracts::Charter {
             space: SpaceId::personal(VAULT_ID),
+            founder: person.public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
             anchor_device_id: "device-a".to_string(),
             anchor_device_key: DevicePublicKey::from_bytes([7; 32]),
             anchor_tls_fingerprint: [0; 32],
@@ -332,7 +383,7 @@ fn pin(vault_id: &str, trust: Option<&crate::sync::CharterTrust>) -> Coordinator
         last_endpoint: None,
         reported_endpoints: Vec::new(),
         charter: trust.map(|(charter, person_key)| PinnedCharter {
-            charter: crate::vault::handoff::protocol::encode_sync_charter(charter),
+            charter: crate::sync::lan::protocol::encode_sync_charter(charter),
             person_key: person_key.to_text(),
         }),
     }

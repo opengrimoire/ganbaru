@@ -1,6 +1,6 @@
 <script lang="ts">
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import {
     beginLazyComponentLoad,
     rejectLazyComponentLoad,
@@ -8,6 +8,7 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import FilePlus2 from "@lucide/svelte/icons/file-plus-corner";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderInput from "@lucide/svelte/icons/folder-input";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
@@ -16,10 +17,14 @@
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import ShareMenuItem from "$lib/components/sharing/ShareMenuItem.svelte";
+  import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
+  import { TOUCH_MENUS } from "$lib/components/ui/picker-presentation";
   import {
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
@@ -66,10 +71,12 @@
     onRename,
     onMove,
     onDelete,
+    onShare = undefined,
     onReorder = undefined,
     canMoveUp = false,
     canMoveDown = false,
     navigationDragging = false,
+    actionsRequest = 0,
     navigationDropState = "none",
     onNavigationDragStart = undefined,
     onNavigationDragEnd = undefined,
@@ -91,11 +98,15 @@
     onRename: (name: string) => boolean | Promise<boolean>;
     onMove: (parentFolderId: string | null) => void;
     onDelete: () => void;
+    /** Opens the Share dialog beside `anchor`; leaving it out hides the Share item. */
+    onShare?: (anchor: HTMLElement | null) => void;
     /** Moves the folder one place among its siblings in the custom order; left out in other orders. */
     onReorder?: (step: -1 | 1) => void;
     canMoveUp?: boolean;
     canMoveDown?: boolean;
     navigationDragging?: boolean;
+    /** Opens the row actions each time this changes to a new number, as a still touch hold does on release; 0 asks for nothing. */
+    actionsRequest?: number;
     navigationDropState?: "none" | "valid" | "invalid";
     onNavigationDragStart?: (event: DragEvent) => void;
     onNavigationDragEnd?: (event: DragEvent) => void;
@@ -115,6 +126,8 @@
   let nameDraft = $state("");
   let renameHistory = $state(createInlineRenameHistory(""));
   let pendingName = $state<string | null>(null);
+  /** Names the latest rename; an earlier rename that settles later leaves the newer pending name and draft alone. */
+  let renameRequest: symbol | null = null;
   let renameInput = $state<HTMLInputElement | null>(null);
   let handledRenameRequestId = 0;
   let shouldSuppressFolderActivation = false;
@@ -202,8 +215,34 @@
     });
   }
 
+  // A request made before the row mounted belongs to an earlier copy of it.
+  let appliedActionsRequest = untrack(() => actionsRequest);
+  $effect(() => {
+    const request = actionsRequest;
+    if (request === appliedActionsRequest) return;
+    appliedActionsRequest = request;
+    if (request !== 0) untrack(openMenuAtRow);
+  });
+
+  /** Open the row actions below the row, as a touch hold does. */
+  function openMenuAtRow(): void {
+    if (editing || !rowElement) return;
+    const rect = rowElement.getBoundingClientRect();
+    menuStyle = notesRowContextMenuStyle(notesRowContextMenuGeometry({
+      clientX: rect.left,
+      clientY: rect.bottom,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    }));
+    menuOpen = true;
+  }
+
   function closeMenu(): void {
     menuOpen = false;
+    moveMenuOpen = false;
+  }
+
+  function closeMoveMenu(): void {
     moveMenuOpen = false;
   }
 
@@ -252,15 +291,17 @@
     menuOpen = false;
     nameDraft = name || folder.name;
     if (!name || name === folder.name) return;
+    const request = Symbol("folder rename");
+    renameRequest = request;
     pendingName = name;
-    void Promise.resolve(onRename(name)).then((renamed) => {
+    const settle = (renamed: boolean): void => {
+      if (renameRequest !== request) return;
+      renameRequest = null;
       if (renamed) return;
       pendingName = null;
-      nameDraft = previousName;
-    }).catch(() => {
-      pendingName = null;
-      nameDraft = previousName;
-    });
+      if (!editing) nameDraft = previousName;
+    };
+    void Promise.resolve(onRename(name)).then(settle, () => settle(false));
   }
 
   function beginRename(): void {
@@ -332,7 +373,7 @@
   ondragover={onNavigationDragOver}
   ondragleave={onNavigationDragLeave}
   ondrop={onNavigationDrop}
-  use:dismissOnOutside={{ enabled: menuOpen, onDismiss: closeMenu }}
+  use:dismissOnOutside={{ enabled: menuOpen && !TOUCH_MENUS, onDismiss: closeMenu }}
 >
   {#if editing}
     <div class="notes-folder-row-content explorer-row flex min-w-0 items-center gap-1.5 rounded-md bg-accent/50 px-2 py-1.5 text-foreground">
@@ -368,6 +409,7 @@
           <FolderOpen size={explorerRowIconSize} class="explorer-row-icon" strokeWidth={explorerRowIconStrokeWidth} />
         {/if}
         <span class="min-w-0 flex-1 truncate" use:overflowTooltip={visibleName}>{visibleName}</span>
+        <SharedBadge scope={{ kind: "notes_folder", rootKey: folder.id }} />
       </button>
       <span class="explorer-row-trailing">
         {#if favorited}
@@ -378,21 +420,7 @@
     </div>
   {/if}
 
-  {#if menuOpen}
-    <div
-      class="notes-folder-action-menu surface-floating fixed z-50 flex min-w-40 flex-col overflow-hidden"
-      style={menuStyle}
-      role="menu"
-      tabindex="-1"
-      onkeydown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        closeMenu();
-        rowElement?.querySelector<HTMLButtonElement>(".explorer-row-action")?.focus();
-      }}
-      data-app-floating-surface
-    >
-      <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
+  {#snippet menuRows()}
         <button
           class="menu-item"
           type="button"
@@ -437,40 +465,31 @@
           <Pencil />
           <span>{t("notes.renameFolder")}</span>
         </button>
+        {#if onShare}
+          <ShareMenuItem
+            scope={{ kind: "notes_folder", rootKey: folder.id }}
+            onShare={() => {
+              closeMenu();
+              onShare?.(rowElement?.querySelector<HTMLElement>(".explorer-row-action") ?? rowElement);
+            }}
+          />
+        {/if}
         {#if moveTargets.length > 0}
           <button
             class="menu-item"
             type="button"
-            aria-expanded={moveMenuOpen}
+            aria-expanded={TOUCH_MENUS ? undefined : moveMenuOpen}
             onclick={() => {
               moveMenuOpen = !moveMenuOpen;
             }}
           >
             <FolderInput />
-            <span>{t("notes.moveFolderTo")}</span>
+            <span class="min-w-0 flex-1 truncate">{t("notes.moveFolderTo")}</span>
+            {#if TOUCH_MENUS}<ChevronRight aria-hidden="true" />{/if}
           </button>
-          {#if moveMenuOpen}
+          {#if moveMenuOpen && !TOUCH_MENUS}
             <div class="notes-folder-move-menu border-y border-border bg-muted/25 py-1" use:scrollEdgeFadeAction>
-              {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
-                {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
-                <NotesDestinationPickerList
-                  targets={moveTargets}
-                  searchLabel={t("notes.moveDestinationSearch")}
-                  searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
-                  recentLabel={t("notes.recentDestinations")}
-                  pagesLabel={t("notes.folders")}
-                  emptyLabel={t("notes.noFolderMoveTargets")}
-                  optionLabel={(target) => t("notes.moveFolderToTarget", target.title)}
-                  onSelect={moveToTarget}
-                  onClose={() => {
-                    moveMenuOpen = false;
-                  }}
-                />
-              {:else if destinationPickerLoadState?.status === "failed"}
-                <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.moveFolderTo"))} copy={false} onRetry={() => requestDestinationPicker(true)} />
-              {:else}
-                <Loading layout="rows" rows={3} label={t("notes.moveFolderTo")} />
-              {/if}
+              {@render moveDestinations()}
             </div>
           {/if}
         {/if}
@@ -488,6 +507,50 @@
           <Trash2 />
           <span>{t("notes.deleteFolder")}</span>
         </button>
+  {/snippet}
+
+  {#snippet moveDestinations()}
+    {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
+      {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
+      <NotesDestinationPickerList
+        fill={TOUCH_MENUS}
+        targets={moveTargets}
+        searchLabel={t("notes.moveDestinationSearch")}
+        searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
+        recentLabel={t("notes.recentDestinations")}
+        pagesLabel={t("notes.folders")}
+        emptyLabel={t("notes.noFolderMoveTargets")}
+        optionLabel={(target) => t("notes.moveFolderToTarget", target.title)}
+        onSelect={moveToTarget}
+        onClose={closeMoveMenu}
+      />
+    {:else if destinationPickerLoadState?.status === "failed"}
+      <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.moveFolderTo"))} copy={false} onRetry={() => requestDestinationPicker(true)} />
+    {:else}
+      <Loading layout="rows" rows={3} label={t("notes.moveFolderTo")} />
+    {/if}
+  {/snippet}
+
+  {#if menuOpen && TOUCH_MENUS}
+    <ActionSheet title={moveMenuOpen ? t("notes.moveFolderTo") : visibleName} onClose={closeMenu} onBack={moveMenuOpen ? closeMoveMenu : undefined} class="notes-folder-action-menu">
+      {#if moveMenuOpen}{@render moveDestinations()}{:else}{@render menuRows()}{/if}
+    </ActionSheet>
+  {:else if menuOpen}
+    <div
+      class="notes-folder-action-menu surface-floating fixed z-50 flex min-w-40 flex-col overflow-hidden"
+      style={menuStyle}
+      role="menu"
+      tabindex="-1"
+      onkeydown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        closeMenu();
+        rowElement?.querySelector<HTMLButtonElement>(".explorer-row-action")?.focus();
+      }}
+      data-app-floating-surface
+    >
+      <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
+        {@render menuRows()}
       </div>
     </div>
   {/if}

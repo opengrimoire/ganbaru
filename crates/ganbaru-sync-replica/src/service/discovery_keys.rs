@@ -3,7 +3,7 @@
 //! coordinator discovery, and Android background passes read them without opening the database.
 
 use crate::peers::discovery_keys::DiscoveryKeys;
-use ganbaru_handoff::discovery::DiscoveryKey;
+use ganbaru_sync_network::discovery::DiscoveryKey;
 use std::sync::{Mutex, PoisonError};
 
 static PUBLISHED: Mutex<Option<DiscoveryKeys>> = Mutex::new(None);

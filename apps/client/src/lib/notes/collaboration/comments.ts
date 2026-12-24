@@ -7,6 +7,7 @@ import type {
   NotesRichText,
 } from "$lib/notes/types";
 import { richTextPlainText, richTextRangeSlice } from "$lib/notes/rich-text/core";
+import { notesStoredTextMap } from "./stored-text";
 
 const COMMENT_ANCHOR_CONTEXT_LENGTH = 48;
 
@@ -154,6 +155,33 @@ export function notesResolveCommentAnchor(
     end: bestStart + anchor.text.length,
     text: anchor.text,
   };
+}
+
+/**
+ * Build a comment anchor from a block's rich text. The anchor holds the stored text, which has no mention
+ * titles, so a title never reaches the anchor rows that replicate; offsets are stored offsets.
+ */
+export function notesCommentAnchorDraftFromRichText(
+  items: readonly NotesRichText[],
+  start: number,
+  end: number,
+): NotesCommentAnchorCreate | null {
+  const map = notesStoredTextMap(items);
+  return notesCommentAnchorDraft(map.stored, map.toStored(start), map.toStored(end));
+}
+
+/** Resolve the anchors of a block's threads against its stored text and return them in on-screen offsets. */
+export function notesCommentAnchorsForRichText(
+  threads: readonly NotesCommentThread[],
+  blockId: string,
+  items: readonly NotesRichText[],
+): NotesResolvedCommentAnchor[] {
+  const map = notesStoredTextMap(items);
+  return notesCommentAnchorsForBlock(threads, blockId, map.stored).map((anchor) => ({
+    ...anchor,
+    start: map.toDisplay(anchor.start, "start"),
+    end: map.toDisplay(anchor.end, "end"),
+  }));
 }
 
 export function notesCommentAnchorsForBlock(

@@ -1,15 +1,31 @@
+import {
+  CALENDAR_ZOOM_PERCENT_LEVELS,
+  calendarGridMinutesForHourHeight,
+  calendarZoomHourHeightForPercent,
+} from "$lib/calendar/zoom-levels";
+import {
+  CALENDAR_ZOOM_HOUR_HEIGHTS,
+  minuteAtViewportPoint,
+  scrollTopKeepingMinuteAt,
+  type PinchScrollFrame,
+} from "$lib/calendar/pinch-zoom";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 
 const STORAGE_KEY = "ganbaru-calendar-zoom";
 export const CALENDAR_ZOOM_FRAME_EVENT = "ganbaru-calendar-zoom-frame";
-const DEFAULT_HOUR_HEIGHT = 50;
-export const CALENDAR_ZOOM_PERCENT_LEVELS = [50, 75, 100, 125, 150, 200, 300, 400] as const;
-const ZOOM_LEVELS: readonly number[] = CALENDAR_ZOOM_PERCENT_LEVELS.map(
-  (percent) => (DEFAULT_HOUR_HEIGHT * percent) / 100,
-);
+const ZOOM_LEVELS = CALENDAR_ZOOM_HOUR_HEIGHTS;
 const DEFAULT_INDEX = CALENDAR_ZOOM_PERCENT_LEVELS.indexOf(100);
 const ANIMATION_DURATION_MS = 150;
+/** How long a released pinch takes to settle on its zoom level. */
+const PINCH_SETTLE_MS = 220;
+
+/** A point of the scroll view that keeps showing the same time while the zoom changes. */
+export interface ZoomAnchor {
+  /** Distance of the point below the top of the scroll view. */
+  pointY: number;
+  frame: PinchScrollFrame;
+}
 
 function findClosestIndex(height: number): number {
   let best = 0;
@@ -31,17 +47,6 @@ function loadSaved(): number {
   const parsed = parseFloat(saved);
   if (Number.isNaN(parsed)) return ZOOM_LEVELS[DEFAULT_INDEX];
   return parsed;
-}
-
-function deriveGridMinutes(height: number): number {
-  if (height >= 120) return 5;
-  if (height >= 60) return 10;
-  if (height >= 40) return 15;
-  return 30;
-}
-
-export function calendarZoomGridMinutesForPercent(percent: number): number {
-  return deriveGridMinutes((DEFAULT_HOUR_HEIGHT * percent) / 100);
 }
 
 function easeOutCubic(t: number): number {
@@ -66,39 +71,30 @@ function createCalendarZoom({ persists }: CalendarZoomOptions) {
   // Animation state
   let animating = $state(false);
   let animStartTime = 0;
+  let animDuration = ANIMATION_DURATION_MS;
   let animFromHeight = 0;
   let animToHeight = 0;
-  let animFromScroll = 0;
-  let animToScroll = 0;
-
-  function computeScrollForHeight(
-    height: number,
-    centerMinute: number,
-    viewportHeight: number,
-  ): number {
-    const centerOffset = (viewportHeight - stickyHeaderHeight) / 2;
-    const targetScrollTop = (centerMinute / 60) * height - centerOffset;
-    const maxScroll = Math.max(0, 24 * height - viewportHeight);
-    return Math.max(0, Math.min(targetScrollTop, maxScroll));
-  }
+  /** The time kept under the anchor point while the animation runs. */
+  let animMinute = 0;
+  let animAnchor: ZoomAnchor | null = null;
 
   function animateTick() {
     const scrollContainer = scrollRef;
-    if (!scrollContainer) {
+    const anchor = animAnchor;
+    if (!scrollContainer || !anchor) {
       zoomRaf = 0;
       animating = false;
       return;
     }
 
     const elapsed = performance.now() - animStartTime;
-    const t = Math.min(1, elapsed / ANIMATION_DURATION_MS);
+    const t = Math.min(1, elapsed / animDuration);
     const eased = easeOutCubic(t);
 
     const currentHeight = animFromHeight + (animToHeight - animFromHeight) * eased;
-    const currentScroll = animFromScroll + (animToScroll - animFromScroll) * eased;
 
     scrollContainer.style.setProperty("--hour-h", String(currentHeight));
-    scrollContainer.scrollTop = currentScroll;
+    scrollContainer.scrollTop = scrollTopKeepingMinuteAt(animMinute, anchor.pointY, currentHeight, anchor.frame);
     scrollContainer.dispatchEvent(new CustomEvent(CALENDAR_ZOOM_FRAME_EVENT));
 
     if (t < 1) {
@@ -109,25 +105,32 @@ function createCalendarZoom({ persists }: CalendarZoomOptions) {
     }
   }
 
-  function startOrRetargetAnimation(toHeight: number) {
+  /** The middle of the scroll view below the sticky header, which keeps its time for button and key zooms. */
+  function centerAnchor(scrollContainer: HTMLElement): ZoomAnchor {
+    const viewportHeight = scrollContainer.clientHeight;
+    return {
+      pointY: (viewportHeight - stickyHeaderHeight) / 2,
+      frame: { hoursTop: 0, viewportHeight },
+    };
+  }
+
+  function startOrRetargetAnimation(
+    toHeight: number,
+    anchor?: ZoomAnchor,
+    duration: number = ANIMATION_DURATION_MS,
+  ) {
     const scrollContainer = scrollRef;
     if (!scrollContainer) return;
 
-    const viewportHeight = scrollContainer.clientHeight;
-    const centerOffset = (viewportHeight - stickyHeaderHeight) / 2;
-
+    const keep = anchor ?? centerAnchor(scrollContainer);
     // Start from the rendered height, which may be mid-animation.
     const fromHeight = getRenderedHourHeight(scrollContainer);
-    const fromScroll = scrollContainer.scrollTop;
 
-    // Keep the minute at the viewport center fixed across the zoom.
-    const centerMinute = (fromScroll + centerOffset) / fromHeight * 60;
-    const toScroll = computeScrollForHeight(toHeight, centerMinute, viewportHeight);
-
+    animMinute = minuteAtViewportPoint(scrollContainer.scrollTop, keep.pointY, fromHeight, keep.frame);
+    animAnchor = keep;
     animFromHeight = fromHeight;
     animToHeight = toHeight;
-    animFromScroll = fromScroll;
-    animToScroll = toScroll;
+    animDuration = duration;
     animStartTime = performance.now();
     animating = true;
 
@@ -194,7 +197,7 @@ function createCalendarZoom({ persists }: CalendarZoomOptions) {
       return hourHeight;
     },
     get gridMinutes() {
-      return deriveGridMinutes(hourHeight);
+      return calendarGridMinutesForHourHeight(hourHeight);
     },
     get isAnimating() {
       return gestureActive || animating;
@@ -229,6 +232,51 @@ function createCalendarZoom({ persists }: CalendarZoomOptions) {
         }
       }
     },
+    /** The registered scroll view whose hours zoom, if one is showing. */
+    get scrollContainer(): HTMLElement | null {
+      return scrollRef;
+    },
+    /**
+     * Starts following a pinch: stops any zoom animation where it is and holds off the settled
+     * height until {@link pinchEnd}.
+     *
+     * @returns The hour height on screen, or null when no scroll view is registered.
+     */
+    pinchStart(): number | null {
+      const scrollContainer = scrollRef;
+      if (!scrollContainer) return null;
+      if (zoomRaf) {
+        cancelAnimationFrame(zoomRaf);
+        zoomRaf = 0;
+      }
+      clearTimeout(commitTimer);
+      commitTimer = 0;
+      animating = false;
+      gestureActive = true;
+      return getRenderedHourHeight(scrollContainer);
+    },
+    /** Shows `height` while pinching, with `minute` kept under the point `anchor` names. */
+    pinchMove(height: number, minute: number, anchor: ZoomAnchor): void {
+      const scrollContainer = scrollRef;
+      if (!scrollContainer) return;
+      scrollContainer.style.setProperty("--hour-h", String(height));
+      scrollContainer.scrollTop = scrollTopKeepingMinuteAt(minute, anchor.pointY, height, anchor.frame);
+      scrollContainer.dispatchEvent(new CustomEvent(CALENDAR_ZOOM_FRAME_EVENT));
+    },
+    /** Ends a pinch by gliding to the zoom level at `index`, keeping the time under `anchor` in place. */
+    pinchEnd(index: number, anchor: ZoomAnchor): void {
+      levelIndex = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, index));
+      const height = ZOOM_LEVELS[levelIndex];
+      persist(height);
+      if (!scrollRef) {
+        gestureActive = false;
+        hourHeight = height;
+        return;
+      }
+      startOrRetargetAnimation(height, anchor, PINCH_SETTLE_MS);
+      clearTimeout(commitTimer);
+      commitTimer = window.setTimeout(commitZoom, PINCH_SETTLE_MS + 50);
+    },
     get canZoomIn() {
       return hourHeight < ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
     },
@@ -243,7 +291,7 @@ function createCalendarZoom({ persists }: CalendarZoomOptions) {
       return Math.round((hourHeight / ZOOM_LEVELS[DEFAULT_INDEX]) * 100);
     },
     setZoomPercent(percent: number) {
-      setZoomIndex(findClosestIndex((DEFAULT_HOUR_HEIGHT * percent) / 100));
+      setZoomIndex(findClosestIndex(calendarZoomHourHeightForPercent(percent)));
     },
     /** Zoom one level with smooth animation. */
     zoomStep(direction: 1 | -1) {

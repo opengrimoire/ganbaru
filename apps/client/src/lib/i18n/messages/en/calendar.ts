@@ -15,9 +15,12 @@ export const calendar = {
     zoomIn: "Zoom in",
     zoomInTitle: "Zoom in (Shift + +)",
     goToToday: (shortcut: string) => `Go to today (${shortcut})`,
+    options: "Calendar options",
+    projects: "Project events",
+    withoutProject: "No project",
+    eventDefaults: "Event defaults",
     calendars: "Calendars",
     readOnly: "read-only",
-    settings: "Settings",
   },
   timePicker: {
     durationHours: (hours: string, singular: boolean) => `${hours} ${singular ? "hr" : "hrs"}`,
@@ -72,19 +75,10 @@ export const calendar = {
   },
   notification: {
     titleFallback: "Calendar event",
-    startingNow: "Starting now",
-    startsInMinutes: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "minute" : "minutes"}`,
-    startsInHours: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "hour" : "hours"}`,
-    startsInDays: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "day" : "days"}`,
-    startsInHoursMinutes: (hours: number, minutes: number) =>
-      `Starts in ${hours} ${hours === 1 ? "hour" : "hours"} ${minutes} ${minutes === 1 ? "minute" : "minutes"
-      }`,
     allDay: "All day",
     allDayOn: (date: string) => `All day on ${date}`,
     datedTimeRange: (date: string, range: string) => `${date} ${range}`,
+    dateTime: (date: string, time: string) => `${date}, ${time}`,
   },
   notifications: {
     title: "Notifications",
@@ -191,7 +185,6 @@ export const calendar = {
     markOptional: "Mark optional",
     removeAttendee: "Remove attendee",
     addEmail: "Add email...",
-    pickAttendees: "Add from contacts",
   },
   timezone: {
     title: "Timezones",
@@ -252,15 +245,13 @@ export const calendar = {
     searchProjects: "Search projects...",
     createGroup: "Create a group",
     createProject: "Create project",
+    newGroup: "New group",
+    newProject: "New project",
     noProjectsFound: "No projects found",
     tasks: "Tasks",
-    searchTasks: "Search tasks...",
-    noProjectTasks: "No active tasks in this project",
-    linkedTaskCount: (count: number) => `${count} linked`,
-    removeLinkedTask: (task: string) => `Remove linked task ${task}`,
-    taskLinksRecurring: "Task links are available for single events.",
     music: "Music",
     musicPlaylist: "Playlist",
+    musicLoadFailed: "Could not load the music settings.",
     musicSound: "Soundscape",
     musicPhasePlaylist: (phase: string) => `${phase} playlist`,
     musicPhaseSound: (phase: string) => `${phase} soundscape`,
@@ -273,7 +264,6 @@ export const calendar = {
     },
     comingSoon: "Coming soon",
     readOnly: "Read only",
-    readOnlyHyphen: "Read-only",
     actionEndEvent: "end event",
     actionArchive: "archive",
     actionDelete: "delete",
@@ -282,10 +272,10 @@ export const calendar = {
     deleteArchive: "Archive",
     deleteDelete: "Delete",
     deleteRemove: "Remove",
-    pressAgainToEndEvent: (shortcut: string) => `Press again to end event (${shortcut})`,
-    pressAgainToArchive: (shortcut: string) => `Press again to archive (${shortcut})`,
-    pressAgainToDelete: (shortcut: string) => `Press again to delete (${shortcut})`,
-    pressAgainToRemove: (shortcut: string) => `Press again to remove (${shortcut})`,
+    pressAgainToEndEvent: (shortcut?: string) => (shortcut ? `Press again to end event (${shortcut})` : "Press again to end event"),
+    pressAgainToArchive: (shortcut?: string) => (shortcut ? `Press again to archive (${shortcut})` : "Press again to archive"),
+    pressAgainToDelete: (shortcut?: string) => (shortcut ? `Press again to delete (${shortcut})` : "Press again to delete"),
+    pressAgainToRemove: (shortcut?: string) => (shortcut ? `Press again to remove (${shortcut})` : "Press again to remove"),
     deleteShortcut: (label: string, shortcut: string) => `${label} (${shortcut})`,
     readOnlyShortcut: (shortcut: string, action: string) =>
       `Read-only (${shortcut} to ${action})`,
@@ -345,7 +335,7 @@ export const calendar = {
     saveUncertain: "Save could not be confirmed. Retry to check its result.",
     deleteUncertain: "Delete or Undo could not be confirmed. Retry to check the original operation.",
     deleteRefreshPending: "The operation was saved. Retry to refresh the calendar.",
-    deleteFailed: (message: string) => `Delete or Undo failed: ${message}`,
+    deleteFailed: "Could not delete or undo the change.",
     previewFailed: "Could not preview this change",
     historyUnavailable: "The recorded Focus timeline could not be loaded. Try a shorter Calendar range or retry.",
     eventsUnreadable: (count: number) =>
@@ -354,8 +344,7 @@ export const calendar = {
       `${count} ${count === 1 ? "event" : "events"} in this range ${count === 1 ? "is" : "are"} not shown because the range holds more than the Calendar can display.`,
     eventsLoadFailed: "Calendar events could not be loaded.",
     saved: "Saved",
-    unknownSaveError: "Unknown save error",
-    saveFailed: (message: string) => `Save failed: ${message}`,
+    saveFailed: "Could not save the change.",
     tooManyChangedOccurrences:
       "This event has too many changed occurrences. Remove some changes to repeated occurrences and try again.",
     valueTooLarge:

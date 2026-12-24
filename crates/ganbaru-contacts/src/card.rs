@@ -1,11 +1,16 @@
 //! Signed contact card encoding.
 //!
 //! Binary layout, big endian: magic (4) | version (1) | public key (32) | name length (1) and
-//! name | color (1) | nonce (16) | hint length (1) and hint | fingerprint flag (1) and optional
-//! fingerprint (32) | issued at milliseconds (8) | signature (64) over everything before it.
+//! name | color (1) | full name length (1) and full name, empty when the person shares none |
+//! nonce (16) | hint length (1) and hint | fingerprint flag (1) and optional fingerprint (32) |
+//! encryption key (32) | mailbox flag (1) and optional mailbox (relay address length (1) and
+//! address | relay TLS pin (32) | mailbox id (16)) | issued at milliseconds (8) | signature (64)
+//! over everything before it. The longest card is 672 bytes.
 
 use crate::display_text::{DisplayTextError, validate_display_text};
+use crate::encryption::{ENCRYPTION_KEY_BYTES, PersonEncryptionKey};
 use crate::identity::{PUBLIC_KEY_BYTES, PersonKeyPair, PersonPublicKey, SIGNATURE_BYTES, verify};
+use crate::relay::RelayAddress;
 use crate::request::CARD_NONCE_BYTES;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -18,13 +23,23 @@ pub const CARD_MAGIC: &[u8; 4] = b"GBC\x01";
 /// Prefix of the pasteable text form.
 pub const CARD_TEXT_PREFIX: &str = "GANB-";
 /// Upper bound on a binary card.
-pub const MAX_CARD_BYTES: usize = 512;
+pub const MAX_CARD_BYTES: usize = 704;
 /// Upper bound on the display name in bytes.
 pub const MAX_DISPLAY_NAME_BYTES: usize = 100;
+/// Upper bound on the full name in bytes: the 50 characters of the profile full name at four
+/// bytes each.
+pub const MAX_FULL_NAME_BYTES: usize = 200;
 /// Upper bound on the endpoint hint in bytes.
 pub const MAX_ENDPOINT_HINT_BYTES: usize = 64;
+/// Upper bound on a mailbox relay address in bytes.
+pub const MAX_RELAY_ADDRESS_BYTES: usize = 64;
+/// Length of the SHA-256 pin of a relay's TLS certificate.
+pub const RELAY_PIN_BYTES: usize = 32;
+/// Length of a mailbox id.
+pub const MAILBOX_ID_BYTES: usize = 16;
+/// Card format version. A card of any other version is refused.
+pub const CARD_VERSION: u8 = 1;
 
-const CARD_VERSION: u8 = 1;
 const FINGERPRINT_BYTES: usize = 32;
 const MAX_COLOR: u8 = 31;
 /// Groups in a code compared live while both devices wait, such as device enrollment: 60 bits,
@@ -75,14 +90,31 @@ pub struct ContactCard {
     pub display_name: String,
     /// Palette slot of the person's avatar color.
     pub color: u8,
+    /// Full name from the profile, empty when the person shares none.
+    pub full_name: String,
     /// Nonce that new contact requests must echo; regenerating the card rotates it.
     pub nonce: [u8; CARD_NONCE_BYTES],
     /// Reachable coordinator endpoint, or empty when the person cannot receive requests.
     pub endpoint_hint: String,
     /// SHA-256 fingerprint of the coordinator's TLS certificate when a hint is present.
     pub coordinator_fingerprint: Option<[u8; FINGERPRINT_BYTES]>,
+    /// X25519 key that messages to this person are sealed to.
+    pub encryption_key: PersonEncryptionKey,
+    /// Relay mailbox that accepts sealed messages for this person, when one is configured.
+    pub mailbox: Option<CardMailbox>,
     /// Signing time in Unix milliseconds.
     pub issued_at_ms: i64,
+}
+
+/// Where a person's relay mailbox can be reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardMailbox {
+    /// Relay host and port, checked to be a dialable external address when built.
+    pub relay_address: RelayAddress,
+    /// SHA-256 fingerprint of the relay's TLS certificate.
+    pub relay_pin: [u8; RELAY_PIN_BYTES],
+    /// Random id of the mailbox on that relay; rotated by issuing a new card.
+    pub mailbox_id: [u8; MAILBOX_ID_BYTES],
 }
 
 /// A card with its verified encoding.
@@ -115,10 +147,22 @@ fn validate_fields(card: &ContactCard) -> Result<(), CardError> {
     if card.endpoint_hint.len() > MAX_ENDPOINT_HINT_BYTES {
         return Err(CardError::Bounds);
     }
-    if card.color > MAX_COLOR {
+    if card.color > MAX_COLOR || card.full_name.len() > MAX_FULL_NAME_BYTES {
         return Err(CardError::Bounds);
     }
-    match validate_display_text(&card.display_name, MAX_DISPLAY_NAME_BYTES) {
+    display_text_error(validate_display_text(
+        &card.display_name,
+        MAX_DISPLAY_NAME_BYTES,
+    ))?;
+    if card.full_name.is_empty() {
+        return Ok(());
+    }
+    display_text_error(validate_display_text(&card.full_name, MAX_FULL_NAME_BYTES))
+}
+
+/// The card error of a display text check.
+fn display_text_error(result: Result<(), DisplayTextError>) -> Result<(), CardError> {
+    match result {
         Ok(()) => Ok(()),
         Err(DisplayTextError::TooLong) => Err(CardError::Bounds),
         Err(DisplayTextError::Empty | DisplayTextError::DisallowedCharacter) => {
@@ -135,6 +179,8 @@ fn encode_unsigned(card: &ContactCard) -> Vec<u8> {
     bytes.push(card.display_name.len() as u8);
     bytes.extend_from_slice(card.display_name.as_bytes());
     bytes.push(card.color);
+    bytes.push(card.full_name.len() as u8);
+    bytes.extend_from_slice(card.full_name.as_bytes());
     bytes.extend_from_slice(&card.nonce);
     bytes.push(card.endpoint_hint.len() as u8);
     bytes.extend_from_slice(card.endpoint_hint.as_bytes());
@@ -142,6 +188,17 @@ fn encode_unsigned(card: &ContactCard) -> Vec<u8> {
         Some(fingerprint) => {
             bytes.push(1);
             bytes.extend_from_slice(&fingerprint);
+        }
+        None => bytes.push(0),
+    }
+    bytes.extend_from_slice(card.encryption_key.as_bytes());
+    match &card.mailbox {
+        Some(mailbox) => {
+            bytes.push(1);
+            bytes.push(mailbox.relay_address.as_str().len() as u8);
+            bytes.extend_from_slice(mailbox.relay_address.as_str().as_bytes());
+            bytes.extend_from_slice(&mailbox.relay_pin);
+            bytes.extend_from_slice(&mailbox.mailbox_id);
         }
         None => bytes.push(0),
     }
@@ -154,6 +211,9 @@ pub fn sign_card(card: &ContactCard, key: &PersonKeyPair) -> Result<SignedCard, 
     validate_fields(card)?;
     if card.public_key != key.public_key() {
         return Err(CardError::Signature);
+    }
+    if card.encryption_key != key.encryption_key_pair().public_key() {
+        return Err(CardError::Field);
     }
     let mut bytes = encode_unsigned(card);
     let signature = key.sign(&bytes);
@@ -212,6 +272,7 @@ pub fn decode_card(bytes: &[u8]) -> Result<SignedCard, CardError> {
         .map_err(|_| CardError::Bounds)?;
     let display_name = cursor.take_string(MAX_DISPLAY_NAME_BYTES)?;
     let color = cursor.take_u8()?;
+    let full_name = cursor.take_string(MAX_FULL_NAME_BYTES)?;
     let mut nonce = [0u8; CARD_NONCE_BYTES];
     nonce.copy_from_slice(cursor.take(CARD_NONCE_BYTES)?);
     let endpoint_hint = cursor.take_string(MAX_ENDPOINT_HINT_BYTES)?;
@@ -221,6 +282,24 @@ pub fn decode_card(bytes: &[u8]) -> Result<SignedCard, CardError> {
             let mut fingerprint = [0u8; FINGERPRINT_BYTES];
             fingerprint.copy_from_slice(cursor.take(FINGERPRINT_BYTES)?);
             Some(fingerprint)
+        }
+        _ => return Err(CardError::Format),
+    };
+    let encryption_key = PersonEncryptionKey::from_slice(cursor.take(ENCRYPTION_KEY_BYTES)?)
+        .map_err(|_| CardError::Field)?;
+    let mailbox = match cursor.take_u8()? {
+        0 => None,
+        1 => {
+            let relay_address = RelayAddress::parse(&cursor.take_string(MAX_RELAY_ADDRESS_BYTES)?)?;
+            let mut relay_pin = [0u8; RELAY_PIN_BYTES];
+            relay_pin.copy_from_slice(cursor.take(RELAY_PIN_BYTES)?);
+            let mut mailbox_id = [0u8; MAILBOX_ID_BYTES];
+            mailbox_id.copy_from_slice(cursor.take(MAILBOX_ID_BYTES)?);
+            Some(CardMailbox {
+                relay_address,
+                relay_pin,
+                mailbox_id,
+            })
         }
         _ => return Err(CardError::Format),
     };
@@ -237,9 +316,12 @@ pub fn decode_card(bytes: &[u8]) -> Result<SignedCard, CardError> {
         public_key,
         display_name,
         color,
+        full_name,
         nonce,
         endpoint_hint,
         coordinator_fingerprint,
+        encryption_key,
+        mailbox,
         issued_at_ms,
     };
     validate_fields(&card)?;

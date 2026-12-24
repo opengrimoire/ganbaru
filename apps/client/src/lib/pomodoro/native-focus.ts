@@ -23,15 +23,28 @@ export interface FocusSegment {
   actualEndMs: number | null; chosenDurationMs: number; status: PersistedSegment["status"];
   endReason: string | null; pauses: FocusPause[];
 }
-export interface FocusSnapshot {
-  revision: number; observedAtMs: number; mode: FocusMode; run: FocusRun | null; segment: FocusSegment | null;
+/** Idle, suspend, and return facts exist only beside the mode they belong to. */
+export type FocusModeState =
+  | { mode: "stopped" }
+  | { mode: "running" }
+  | { mode: "expired" }
+  | { mode: "manual_pause"; pausedPromptsDismissed: boolean }
+  | {
+    mode: "idle_pause"; idleStartedAtMs: number; idleDetectedAtMs: number;
+    /** Visibility acknowledged by the current controller; unseen warnings cannot trigger idle failure. */
+    idleOverlayVisibleAtMs: number | null; pausedPromptsDismissed: boolean;
+  }
+  | { mode: "idle_failed"; idleStartedAtMs: number; idleDetectedAtMs: number; focusFailedAtMs: number; pausedPromptsDismissed: boolean }
+  | { mode: "suspended"; suspendStartedAtMs: number; suspendReturnedAtMs: number; pausedPromptsDismissed: boolean }
+  | { mode: "return_wait"; returnStartedAtMs: number; pausedPromptsDismissed: boolean };
+interface FocusSnapshotBase {
+  revision: number; observedAtMs: number; run: FocusRun | null; segment: FocusSegment | null;
   changedSegments: FocusSegment[]; phaseDeadlineMs: number | null; remainingMs: number; elapsedMs: number;
   completedFocusCount: number; skipNextBreak: boolean; focusExtensionUsed: boolean; breakExtensionMs: number;
-  dismissedOccurrenceId: string | null; automaticAdmissionSuppressed: boolean; pausedPromptsDismissed: boolean;
-  idleStartedAtMs: number | null; idleDetectedAtMs: number | null; idleOverlayVisibleAtMs: number | null; focusFailedAtMs: number | null;
-  suspendStartedAtMs: number | null; suspendReturnedAtMs: number | null; returnStartedAtMs: number | null;
+  dismissedOccurrenceId: string | null; automaticAdmissionSuppressed: boolean;
   activitySourceUnavailable: boolean; effectiveIdleTimeoutMinutes: number | null;
 }
+export type FocusSnapshot = FocusSnapshotBase & FocusModeState;
 export interface FocusProjection { vaultId: string | null; vaultGeneration: number; snapshot: FocusSnapshot | null; error: string | null }
 export interface FocusCommand { commandId: string; expectedRevision: number; intent: FocusIntent }
 export interface FocusRequest { vaultId: string; vaultGeneration: number; command: FocusCommand }
@@ -71,21 +84,44 @@ const run = record<FocusRun>({
   startedAtMs: instant, plannedStartMs: instant, plannedEndMs: instant, endedAtMs: nullable(instant),
   inheritedFocusMs: integer, inheritedPhaseMs: integer, configuration: isValidPomodoroConfig,
 });
-const snapshotFields = record<FocusSnapshot>({
-  revision: integer, observedAtMs: instant, mode: choice(["stopped", "running", "manual_pause", "idle_pause", "idle_failed", "suspended", "return_wait", "expired"]),
+const snapshotFields = record<FocusSnapshotBase>({
+  revision: integer, observedAtMs: instant,
   run: nullable(run), segment: nullable(segment), changedSegments: list(segment, MAX_CHANGED_SEGMENTS),
   phaseDeadlineMs: nullable(instant), remainingMs: integer, elapsedMs: integer, completedFocusCount: integer,
   skipNextBreak: boolean, focusExtensionUsed: boolean, breakExtensionMs: integer, dismissedOccurrenceId: nullable(text),
-  automaticAdmissionSuppressed: boolean, pausedPromptsDismissed: boolean, idleStartedAtMs: nullable(instant),
-  idleDetectedAtMs: nullable(instant), idleOverlayVisibleAtMs: nullable(instant), focusFailedAtMs: nullable(instant), suspendStartedAtMs: nullable(instant),
-  suspendReturnedAtMs: nullable(instant), returnStartedAtMs: nullable(instant), activitySourceUnavailable: boolean,
+  automaticAdmissionSuppressed: boolean, activitySourceUnavailable: boolean,
   effectiveIdleTimeoutMinutes: nullable(integer),
 });
+type ModeStateOf<M extends FocusMode> = Extract<FocusModeState, { mode: M }>;
+const modeName = <M extends FocusMode>(mode: M): Validator<M> => (value): value is M => value === mode;
+const modeStates: { [M in FocusMode]: Validator<ModeStateOf<M>> } = {
+  stopped: record<ModeStateOf<"stopped">>({ mode: modeName("stopped") }),
+  running: record<ModeStateOf<"running">>({ mode: modeName("running") }),
+  expired: record<ModeStateOf<"expired">>({ mode: modeName("expired") }),
+  manual_pause: record<ModeStateOf<"manual_pause">>({ mode: modeName("manual_pause"), pausedPromptsDismissed: boolean }),
+  idle_pause: record<ModeStateOf<"idle_pause">>({
+    mode: modeName("idle_pause"), idleStartedAtMs: instant, idleDetectedAtMs: instant,
+    idleOverlayVisibleAtMs: nullable(instant), pausedPromptsDismissed: boolean,
+  }),
+  idle_failed: record<ModeStateOf<"idle_failed">>({
+    mode: modeName("idle_failed"), idleStartedAtMs: instant, idleDetectedAtMs: instant,
+    focusFailedAtMs: instant, pausedPromptsDismissed: boolean,
+  }),
+  suspended: record<ModeStateOf<"suspended">>({
+    mode: modeName("suspended"), suspendStartedAtMs: instant, suspendReturnedAtMs: instant, pausedPromptsDismissed: boolean,
+  }),
+  return_wait: record<ModeStateOf<"return_wait">>({ mode: modeName("return_wait"), returnStartedAtMs: instant, pausedPromptsDismissed: boolean }),
+};
+const focusModes = Object.keys(modeStates) as FocusMode[];
+const modeState: Validator<FocusModeState> = (value): value is FocusModeState => {
+  if (typeof value !== "object" || value === null || !("mode" in value)) return false;
+  const mode = focusModes.find((candidate) => candidate === value.mode);
+  return mode !== undefined && modeStates[mode](value);
+};
 const snapshot: Validator<FocusSnapshot> = (value): value is FocusSnapshot => {
-  if (!snapshotFields(value)) return false;
-  if (value.idleOverlayVisibleAtMs !== null && (value.idleDetectedAtMs === null
-    || value.idleOverlayVisibleAtMs < value.idleDetectedAtMs
-    || value.idleOverlayVisibleAtMs > value.observedAtMs)) return false;
+  if (!snapshotFields(value) || !modeState(value)) return false;
+  if (value.mode === "idle_pause" && value.idleOverlayVisibleAtMs !== null
+    && (value.idleOverlayVisibleAtMs < value.idleDetectedAtMs || value.idleOverlayVisibleAtMs > value.observedAtMs)) return false;
   if (value.segment && value.segment.runId !== value.run?.id) return false;
   if (value.mode !== "stopped" && (!value.run || !value.segment)) return false;
   if (value.mode === "running" && (value.run?.endedAtMs !== null
@@ -116,6 +152,25 @@ export function parseFocusNotice(value: unknown): FocusNotice {
   return value;
 }
 
+/**
+ * Whether two projections hold the same native state, so accepting the second would change nothing shown.
+ *
+ * @param previous The accepted projection, or null before the first one.
+ * @param next A projection native code returned.
+ */
+export function focusProjectionsEqual(previous: FocusProjection | null, next: FocusProjection): boolean {
+  return previous !== null && JSON.stringify(previous) === JSON.stringify(next);
+}
+
+/**
+ * Whether a run is open: started, not ended, and neither stopped nor expired.
+ *
+ * @param snapshot The accepted native snapshot, if any.
+ */
+export function focusRunIsOpen(snapshot: FocusSnapshot | null | undefined): boolean {
+  return Boolean(snapshot?.run && snapshot.run.endedAtMs === null && snapshot.mode !== "stopped" && snapshot.mode !== "expired");
+}
+
 /** Older responses cannot restore previous vaults, revisions, or countdown bases. */
 export function focusProjectionIsCurrent(previous: FocusProjection | null, next: FocusProjection): boolean {
   if (!previous || next.vaultGeneration > previous.vaultGeneration) return true;
@@ -140,6 +195,18 @@ export function focusSnapshotAgeMs(snapshot: FocusSnapshot | null | undefined, w
   return snapshot ? Math.max(0, wallNowMs - snapshot.observedAtMs) : 0;
 }
 
+/** How often Focus displays redraw between snapshots, which also steps the paused ring's pulse. */
+export const FOCUS_VISUAL_INTERVAL_MS = 180;
+
+/** One cycle of the paused ring's pulse, one step per visual interval: a rest, a fade, a hold, and a return. */
+const PAUSED_PULSE = [0, 0, 0, 0, 0, 0.067, 0.25, 0.5, 0.75, 0.933, 1, 1, 1, 1, 1, 1, 0.933, 0.75, 0.5, 0.25, 0.067, 0] as const;
+
+/** How far the paused ring's pulse has faded at `visualNowMs`, from 0 to 1. */
+export function focusPausedPulseAmount(visualNowMs: number): number {
+  const step = Math.floor(Math.max(0, visualNowMs) / FOCUS_VISUAL_INTERVAL_MS) % PAUSED_PULSE.length;
+  return PAUSED_PULSE[step];
+}
+
 /** Interpolate the remaining time for display without passing the accepted event end. */
 export function focusDisplayRemainingSeconds(snapshot: FocusSnapshot, visualElapsedMs: number): number {
   const elapsed = Math.max(0, visualElapsedMs);
@@ -161,8 +228,7 @@ export function focusDisplayRemainingSeconds(snapshot: FocusSnapshot, visualElap
 export function focusNeedsVisualClock(snapshot: FocusSnapshot | null | undefined): boolean {
   if (!snapshot) return false;
   return (snapshot.run !== null && snapshot.run.endedAtMs === null)
-    || snapshot.idleStartedAtMs !== null
-    || snapshot.returnStartedAtMs !== null;
+    || snapshot.mode === "idle_pause" || snapshot.mode === "idle_failed" || snapshot.mode === "return_wait";
 }
 
 /** A delayed native reply cannot make the visual counter credit extra phase work. */
@@ -182,4 +248,28 @@ export function focusSegmentForRail(segment: FocusSegment, occurrenceId: string)
       startedAt: new Date(pause.startedAtMs).toISOString(), endedAt: pause.endedAtMs === null ? null : new Date(pause.endedAtMs).toISOString(), reason: pause.reason,
     })),
   };
+}
+
+/** Bounds the closed segments one window keeps beside the live one. */
+const MAX_RAIL_SEGMENTS = 128;
+
+/**
+ * Merge one accepted snapshot into the segments the Calendar rail overlays on recorded history.
+ *
+ * A window reads only the latest revision, so it can miss the one that closed a segment. The snapshot's own
+ * segment is therefore the only one that may stay active. Any other active entry is dropped, and recorded
+ * history supplies its closed form.
+ *
+ * @param segments Segments merged from earlier snapshots of the same vault generation.
+ * @param snapshot The newly accepted native snapshot.
+ * @returns At most {@link MAX_RAIL_SEGMENTS} segments, with no more than one active.
+ */
+export function mergeFocusRailSegments(segments: readonly PersistedSegment[], snapshot: FocusSnapshot): PersistedSegment[] {
+  const occurrenceId = snapshot.run?.occurrenceId ?? "";
+  const merged = new Map(segments.map((segment) => [segment.id, segment]));
+  for (const changed of snapshot.changedSegments) merged.set(changed.id, focusSegmentForRail(changed, occurrenceId));
+  if (snapshot.segment) merged.set(snapshot.segment.id, focusSegmentForRail(snapshot.segment, occurrenceId));
+  return [...merged.values()]
+    .filter((segment) => segment.status !== "active" || segment.id === snapshot.segment?.id)
+    .slice(-MAX_RAIL_SEGMENTS);
 }

@@ -15,7 +15,7 @@ const SQLITE_OK: c_int = 0;
 const SQLITE_TRACE_STMT: c_uint = 0x01;
 const EMPTY_PROJECTS_SQL_READS: usize = 6;
 const EMPTY_PROJECTS_SQL_WRITES: usize = 0;
-const EMPTY_PROJECTS_RESPONSE_BYTES: usize = 23_658;
+const EMPTY_PROJECTS_RESPONSE_BYTES: usize = 403;
 const EMPTY_NOTES_SQL_READS: usize = 7;
 const EMPTY_NOTES_SQL_WRITES: usize = 0;
 const EMPTY_NOTES_RESPONSE_BYTES: usize = 349;
@@ -46,9 +46,9 @@ struct SqlStatementCounts {
 }
 
 #[derive(Debug, Default)]
-struct SqlTraceState {
+pub(crate) struct SqlTraceState {
     counts: SqlStatementCounts,
-    statements: Vec<String>,
+    pub(crate) statements: Vec<String>,
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -71,14 +71,16 @@ impl FirstUseContractMetrics {
 /// `finish` before dropping it. Cancellation intentionally leaves the raw Arc
 /// reference live because SQLite may still hold the callback context; leaking in
 /// that exceptional test path is safer than reclaiming a potentially live pointer.
-struct SqlTrace {
+/// The pool must hold at most one connection, so the connection that installs the
+/// trace is the one every traced statement runs on.
+pub(crate) struct SqlTrace {
     pool: SqlitePool,
     state: Arc<Mutex<SqlTraceState>>,
     context: *const Mutex<SqlTraceState>,
 }
 
 impl SqlTrace {
-    async fn start(pool: &SqlitePool) -> Self {
+    pub(crate) async fn start(pool: &SqlitePool) -> Self {
         let state = Arc::new(Mutex::new(SqlTraceState::default()));
         let context = Arc::into_raw(Arc::clone(&state));
         let mut connection = pool.acquire().await.expect("acquire trace connection");
@@ -96,7 +98,7 @@ impl SqlTrace {
         }
     }
 
-    async fn finish(self) -> SqlTraceState {
+    pub(crate) async fn finish(self) -> SqlTraceState {
         let mut connection = self
             .pool
             .acquire()
@@ -313,6 +315,8 @@ async fn assert_no_user_content(pool: &SqlitePool) {
         "notes_blocks",
         "notes_folders",
         "notes_page_templates",
+        "projects",
+        "project_groups",
         "project_tasks",
     ] {
         let count: i64 =
@@ -344,10 +348,12 @@ fn assert_no_optional_project_queries(statements: &[String]) {
         "project_checklist_items",
         "project_tags",
         "project_task_tag_links",
+        "project_task_people",
         "project_custom_fields",
         "project_custom_field_options",
         "project_custom_field_values",
         "project_custom_field_option_values",
+        "project_custom_field_person_values",
         "project_task_dependencies",
         "project_task_event_links",
         "project_task_change_events",
@@ -363,6 +369,15 @@ fn assert_no_optional_project_queries(statements: &[String]) {
     }
 }
 
+/// Gives the vault two projects, `project-first` ahead of `project-second`.
+async fn insert_two_projects(pool: &SqlitePool) {
+    for (id, name) in [("project-first", "First"), ("project-second", "Second")] {
+        ganbaru_db::test_support::insert_test_project(pool, id, name)
+            .await
+            .expect("insert fixture project");
+    }
+}
+
 #[test]
 fn empty_projects_first_use_has_a_fixed_backend_contract() {
     tauri::async_runtime::block_on(async {
@@ -370,8 +385,10 @@ fn empty_projects_first_use_has_a_fixed_backend_contract() {
         assert_no_user_content(&pool).await;
 
         let (response, metrics, statements) = traced_projects_workspace(&pool, None).await;
-        assert_eq!(response["resolved_project_id"], "project-routine-learning");
-        assert_eq!(response["snapshot"]["tasks"], serde_json::json!([]));
+        assert_eq!(response["resolved_project_id"], serde_json::Value::Null);
+        for rows in ["groups", "projects", "tasks"] {
+            assert_eq!(response["snapshot"][rows], serde_json::json!([]), "{rows}");
+        }
         assert_no_optional_project_queries(&statements);
         assert_eq!(
             metrics,
@@ -391,10 +408,11 @@ fn empty_projects_first_use_has_a_fixed_backend_contract() {
 fn projects_first_use_resolves_invalid_preferred_project_without_repair() {
     tauri::async_runtime::block_on(async {
         let pool = migrated_empty_pool().await;
+        insert_two_projects(&pool).await;
         let (response, metrics, statements) =
             traced_projects_workspace(&pool, Some("missing-project")).await;
 
-        assert_eq!(response["resolved_project_id"], "project-routine-learning");
+        assert_eq!(response["resolved_project_id"], "project-first");
         assert_eq!(
             metrics.commands,
             vec![FirstUseIpcCommand::ProjectsLoadWorkspace]
@@ -408,10 +426,11 @@ fn projects_first_use_resolves_invalid_preferred_project_without_repair() {
 fn projects_first_use_keeps_a_valid_saved_project() {
     tauri::async_runtime::block_on(async {
         let pool = migrated_empty_pool().await;
+        insert_two_projects(&pool).await;
         let (response, metrics, statements) =
-            traced_projects_workspace(&pool, Some("project-routine-sleep")).await;
+            traced_projects_workspace(&pool, Some("project-second")).await;
 
-        assert_eq!(response["resolved_project_id"], "project-routine-sleep");
+        assert_eq!(response["resolved_project_id"], "project-second");
         assert_eq!(
             metrics.commands,
             vec![FirstUseIpcCommand::ProjectsLoadWorkspace]
@@ -422,27 +441,16 @@ fn projects_first_use_keeps_a_valid_saved_project() {
 }
 
 #[test]
-fn project_refresh_does_not_restore_a_deleted_built_in() {
+fn project_refresh_only_reads() {
     tauri::async_runtime::block_on(async {
         let pool = migrated_empty_pool().await;
-        sqlx::query("DELETE FROM projects WHERE id = 'project-routine-reading'")
-            .execute(&pool)
-            .await
-            .expect("remove built-in Reading project");
+        insert_two_projects(&pool).await;
         let trace = SqlTrace::start(&pool).await;
         let refresh =
-            ganbaru_projects::workspace::refresh_workspace(&pool, Some("project-routine-learning"))
-                .await;
+            ganbaru_projects::workspace::refresh_workspace(&pool, Some("project-first")).await;
         let trace = trace.finish().await;
         refresh.expect("refresh Projects workspace");
 
-        let restored: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM projects WHERE id = 'project-routine-reading'",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("count Reading project after refresh");
-        assert_eq!(restored, 0);
         assert_eq!(trace.counts.writes, 0);
         assert!(
             trace
@@ -451,77 +459,6 @@ fn project_refresh_does_not_restore_a_deleted_built_in() {
                 .all(|statement| !statement.contains("SELECT EXISTS(SELECT 1 FROM project_groups")),
         );
         assert_no_optional_project_queries(&trace.statements);
-    });
-}
-
-#[test]
-fn projects_first_use_does_not_restore_a_deleted_built_in() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_empty_pool().await;
-        sqlx::query("DELETE FROM projects WHERE id = 'project-routine-reading'")
-            .execute(&pool)
-            .await
-            .expect("remove built-in Reading project");
-
-        let (response, metrics, statements) = traced_projects_workspace(&pool, None).await;
-        let projects = response["snapshot"]["projects"]
-            .as_array()
-            .expect("Projects rows");
-        assert!(
-            projects
-                .iter()
-                .all(|project| project["id"] != "project-routine-reading")
-        );
-        assert_eq!(metrics.sql.writes, 0);
-        assert_no_optional_project_queries(&statements);
-    });
-}
-
-#[test]
-fn projects_first_use_keeps_authored_built_in_values() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_empty_pool().await;
-        sqlx::query("UPDATE project_groups SET name = 'Renamed' WHERE id = 'group-routine'")
-            .execute(&pool)
-            .await
-            .expect("rename Routine group");
-        sqlx::query(
-            "UPDATE projects
-             SET name = 'Meals', order_key = 'b00', icon = 'utensils', color = 11,
-                 status = 'hidden', default_event_name = 'Lunch'
-             WHERE id = 'project-routine-eat'",
-        )
-        .execute(&pool)
-        .await
-        .expect("customize Eating project");
-
-        let (_response, metrics, statements) = traced_projects_workspace(&pool, None).await;
-        let group: String =
-            sqlx::query_scalar("SELECT name FROM project_groups WHERE id = 'group-routine'")
-                .fetch_one(&pool)
-                .await
-                .expect("load Routine group");
-        let row: (String, String, String, i64, String, Option<String>) = sqlx::query_as(
-            "SELECT name, order_key, icon, color, status, default_event_name
-             FROM projects WHERE id = 'project-routine-eat'",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("load Eating project");
-        assert_eq!(group, "Renamed");
-        assert_eq!(
-            row,
-            (
-                "Meals".to_string(),
-                "b00".to_string(),
-                "utensils".to_string(),
-                11,
-                "hidden".to_string(),
-                Some("Lunch".to_string()),
-            ),
-        );
-        assert_eq!(metrics.sql.writes, 0);
-        assert_no_optional_project_queries(&statements);
     });
 }
 
@@ -546,7 +483,6 @@ fn empty_notes_first_use_has_a_fixed_backend_contract() {
         for optional_table in [
             "notes_database_views",
             "notes_page_templates",
-            "notes_local_users",
             "notes_page_history",
             "notes_project_history",
             "notes_history_maintenance_state",

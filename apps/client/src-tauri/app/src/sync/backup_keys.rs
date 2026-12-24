@@ -15,7 +15,7 @@ use super::host::{AppHost, SyncHost};
 
 /// The space of a vault and how many devices other than this one its log enrolled.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LinkSummary {
+pub(crate) struct EnrollmentSummary {
     /// The vault's personal space.
     pub(crate) space: SpaceId,
     /// Devices other than this one that the selected log enrolled, removed ones included,
@@ -70,13 +70,13 @@ pub(crate) async fn restore_keys(
     })
 }
 
-/// The link summary of the vault `vault_id` whose database `conn` opens, seen from the device
+/// The enrollment summary of the vault `vault_id` whose database `conn` opens, seen from the device
 /// `device_id`.
-pub(crate) async fn link_summary(
+pub(crate) async fn enrollment_summary(
     conn: &mut SqliteConnection,
     vault_id: &str,
     device_id: &str,
-) -> Result<LinkSummary, String> {
+) -> Result<EnrollmentSummary, String> {
     let other_devices = space_state(conn, vault_id)
         .await?
         .map(|(_, view)| {
@@ -86,7 +86,7 @@ pub(crate) async fn link_summary(
                 .count()
         })
         .unwrap_or(0);
-    Ok(LinkSummary {
+    Ok(EnrollmentSummary {
         space: SpaceId::personal(vault_id),
         other_devices,
     })

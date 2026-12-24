@@ -9,14 +9,13 @@
   import FocusSection from "$lib/components/settings/sections/FocusSection.svelte";
   import DistractionsSection from "$lib/components/settings/distractions/DistractionsSection.svelte";
   import MobileDataSection from "$lib/components/settings/mobile/MobileDataSection.svelte";
+  import NotificationsSection from "$lib/components/settings/sections/NotificationsSection.svelte";
   import type { SettingsSectionRendererProps } from "./section-renderer-contracts";
 
   let {
     activeSection,
     initialDistractionsTab,
-    initialContactsTab,
     onOpenDistractionsLimitEditor,
-    onDraftStateChange,
   }: SettingsSectionRendererProps = $props();
 
 </script>
@@ -24,15 +23,15 @@
 {#if activeSection === "appearance"}
   <AppearanceSection />
 {:else if activeSection === "profile"}
-  <ProfileSection {onDraftStateChange} />
+  <ProfileSection />
 {:else if activeSection === "contacts"}
-  <ContactsSection initialTab={initialContactsTab} />
+  <ContactsSection />
 {:else if activeSection === "calendars"}
   <CalendarsSection fileTransfersAvailable={__GANBARU_BUILD_PLATFORM__ === "android"} />
 {:else if activeSection === "projects"}
   <ProjectsSection />
 {:else if activeSection === "notes"}
-  <NotesSection transfersAvailable={false} notificationsAvailable={false} />
+  <NotesSection transfersAvailable={false} />
 {:else if activeSection === "chat"}
   {#await import("$lib/components/settings/mobile/MobileChatSection.svelte") then module}
     {@const MobileChatSection = module.default}
@@ -59,11 +58,15 @@
   />
 {:else if activeSection === "data"}
   <MobileDataSection />
-{:else if activeSection === "updates"}
-  {#await import("$lib/components/settings/mobile/MobileUpdatesSection.svelte") then module}
-    {@const MobileUpdatesSection = module.default}
-    <MobileUpdatesSection />
-  {/await}
+{:else if activeSection === "notifications"}
+  <NotificationsSection platform="phone" />
 {:else if activeSection === "about"}
-  <AboutSection />
+  <AboutSection>
+    {#snippet build()}
+      {#await import("$lib/components/settings/mobile/MobileAboutBuildSection.svelte") then module}
+        {@const MobileAboutBuildSection = module.default}
+        <MobileAboutBuildSection />
+      {/await}
+    {/snippet}
+  </AboutSection>
 {/if}

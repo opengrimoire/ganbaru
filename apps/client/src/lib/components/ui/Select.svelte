@@ -2,29 +2,38 @@
   import { flushSync, tick, type Snippet } from "svelte";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Check from "@lucide/svelte/icons/check";
-  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import type { HTMLButtonAttributes } from "svelte/elements";
   import { cn } from "$lib/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalKeyboardLayer } from "$lib/modal-focus";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { portal } from "$lib/utils/portal";
+  import { trackOutsideScroll } from "$lib/utils/outside-scroll";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import ResetButton from "./ResetButton.svelte";
   import ShortcutDescription from "./ShortcutDescription.svelte";
   import {
-    pickSelectPopoverGeometry,
+    measureNaturalWidth,
     type SelectPopoverGeometry,
     type SelectPopoverHorizontalAlign,
-    type SelectPopoverRect,
   } from "$lib/utils/select-popover-position";
+  import { placeSelectPopover } from "$lib/utils/select-popover-placement";
 
   interface Option {
     value: string;
     label: string;
     summary?: string;
+    /** Explains the option in a tooltip on a small help icon after its label, for a choice whose name alone is not enough. */
+    help?: string;
+    /** Says what choosing the option does, on its own wrapping line under the label in the menu. */
+    description?: string;
     /** Keep unavailable choices visible without allowing selection. */
     disabled?: boolean;
     /** Optional inline style applied to the option label (e.g. for font previews). */
     style?: string;
+    /** Short count shown in a pill after the label, such as items waiting in a section. */
+    badge?: string;
   }
 
   let {
@@ -39,6 +48,7 @@
     onReset,
     inline = false,
     showSelectedSummary = true,
+    showSelectedBadge = true,
     showActiveCheck = true,
     alignOptionSummaryEnd = false,
     popoverAlign = "start",
@@ -57,6 +67,8 @@
     triggerProps = {},
     textSize = "compact",
     textWeight = "medium",
+    onOpen,
+    optionKeys,
   }: {
     value: string;
     options: readonly Option[];
@@ -69,6 +81,8 @@
     onReset?: () => void;
     inline?: boolean;
     showSelectedSummary?: boolean;
+    /** Shows the selected option's badge in the trigger as well as in the menu. */
+    showSelectedBadge?: boolean;
     showActiveCheck?: boolean;
     alignOptionSummaryEnd?: boolean;
     popoverAlign?: SelectPopoverHorizontalAlign;
@@ -76,7 +90,8 @@
     disabled?: boolean;
     /** Keeps the final look of a control whose behavior is not implemented yet; see `control-unavailable`. */
     unavailable?: boolean;
-    appearance?: "default" | "quiet";
+    /** `soft` is a filled secondary button with its label and chevron centered, like panel footer actions. `text` shows the value as underlined text in the surrounding font, for a choice inside a sentence or heading. */
+    appearance?: "default" | "quiet" | "soft" | "text";
     class?: string;
     /** Label for an action picker that does not retain a selected value. */
     triggerLabel?: string;
@@ -92,13 +107,19 @@
     /** Native trigger metadata and focus/navigation handlers for labels and editable grids. */
     triggerProps?: Omit<HTMLButtonAttributes, "children" | "onclick" | "class" | "disabled">;
     /** Text size of the trigger and menu: compact for settings controls, collection to match collection tables and panels. */
-    textSize?: "compact" | "collection";
+    /** `inherit` takes the font size of the surrounding element, for a trigger sized like its neighbors. */
+    textSize?: "compact" | "collection" | "inherit";
     /** Weight of the trigger value: medium for settings controls, normal when it continues a sentence-like label row. */
     textWeight?: "medium" | "normal";
+    /** Runs as the menu opens, for options the caller refreshes on demand. */
+    onOpen?: () => void;
+    /** Maps an unmodified key to the option it picks while the menu is open, matching shortcuts shown in summaries. */
+    optionKeys?: Readonly<Record<string, string>>;
   } = $props();
 
   const { t } = getLocalization();
-  const textClass = $derived(textSize === "collection" ? "text-collection" : "text-[0.8rem]");
+  const viewport = getViewport();
+  const textClass = $derived(textSize === "collection" ? "text-collection" : textSize === "inherit" ? "" : "text-[0.8rem]");
 
   const ESTIMATED_DROPDOWN_HEIGHT = 240;
   const DEFAULT_POPOVER_GEOMETRY: SelectPopoverGeometry = {
@@ -126,62 +147,16 @@
     : options.filter((option) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const current = $derived(options.find((o) => o.value === value));
 
-  function toRect(rect: DOMRect): SelectPopoverRect {
-    return {
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-      left: rect.left,
-      width: rect.width,
-      height: rect.height,
-    };
-  }
-
-  function getBoundaryRect(): SelectPopoverRect {
-    if (!triggerEl) {
-      return {
-        top: 0,
-        right: window.innerWidth,
-        bottom: window.innerHeight,
-        left: 0,
-        width: window.innerWidth,
-        height: window.innerHeight,
-      };
-    }
-    const boundaryEl = popoverBoundaryElement
-      ?? triggerEl.closest<HTMLElement>("[data-settings-content]")
-      ?? triggerEl.closest<HTMLElement>("[data-settings-modal-panel]");
-    const viewportRect: SelectPopoverRect = {
-      top: 0,
-      right: window.innerWidth,
-      bottom: window.innerHeight,
-      left: 0,
-      width: window.innerWidth,
-      height: window.innerHeight,
-    };
-    if (!boundaryEl) return viewportRect;
-    const boundary = boundaryEl.getBoundingClientRect();
-    const top = Math.max(viewportRect.top, boundary.top);
-    const right = Math.min(viewportRect.right, boundary.right);
-    const bottom = Math.min(viewportRect.bottom, boundary.bottom);
-    const left = Math.max(viewportRect.left, boundary.left);
-    return {
-      top,
-      right,
-      bottom,
-      left,
-      width: Math.max(0, right - left),
-      height: Math.max(0, bottom - top),
-    };
-  }
-
   function computePosition() {
     if (!triggerEl) return;
-    popoverGeometry = pickSelectPopoverGeometry({
-      triggerRect: toRect(triggerEl.getBoundingClientRect()),
-      boundaryRect: getBoundaryRect(),
+    popoverGeometry = placeSelectPopover({
+      trigger: triggerEl,
+      popover: popoverEl,
+      boundary: popoverBoundaryElement
+        ?? triggerEl.closest<HTMLElement>("[data-settings-content]")
+        ?? triggerEl.closest<HTMLElement>("[data-settings-modal-panel]"),
       contentHeight: popoverEl ? popoverEl.offsetHeight - (scrollEl?.clientHeight ?? 0) + (scrollEl?.scrollHeight ?? 0) : ESTIMATED_DROPDOWN_HEIGHT,
-      contentWidth: popoverEl?.scrollWidth,
+      contentWidth: popoverEl ? measureNaturalWidth(popoverEl) : undefined,
       horizontalAlign: popoverAlign,
     });
     popoverReady = true;
@@ -204,6 +179,7 @@
     }
     popoverReady = false;
     open = true;
+    onOpen?.();
     await tick();
     computePosition();
     await tick();
@@ -234,6 +210,13 @@
       e.stopPropagation();
       flushSync(() => { open = false; });
       triggerEl?.focus({ preventScroll: true });
+      return;
+    }
+    const keyedOption = optionKeys?.[e.key];
+    if (keyedOption !== undefined && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof HTMLInputElement)) {
+      e.preventDefault();
+      e.stopPropagation();
+      select(keyedOption);
       return;
     }
     const buttons = [...(popoverEl?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])];
@@ -269,6 +252,8 @@
   $effect(() => {
     if (!open) return;
     visibleOptions;
+    // The trigger can move on every frame of the soft keyboard's slide.
+    viewport.visibleBottom;
     void tick().then(() => { if (open) computePosition(); });
   });
 
@@ -281,30 +266,34 @@
       if (popoverEl?.contains(target)) return;
       open = false;
     }
-    function handleScroll(e: Event) {
-      if (e.target instanceof Node && popoverEl?.contains(e.target)) return;
-      open = false;
-    }
     function handleResize() {
       computePosition();
     }
     // The open menu owns the keyboard as its own layer, so it keeps working inside modal dialogs.
     const deactivateKeyboard = activateModalKeyboardLayer(handleKeydown);
     window.addEventListener("mousedown", handleClickOutside, true);
-    window.addEventListener("scroll", handleScroll, true);
+    const stopScrollTracking = trackOutsideScroll({
+      isInside: (node) => popoverEl?.contains(node) ?? false,
+      onUserScroll: () => { open = false; },
+      onLayoutScroll: computePosition,
+    });
     window.addEventListener("resize", handleResize);
     return () => {
       deactivateKeyboard();
       window.removeEventListener("mousedown", handleClickOutside, true);
-      window.removeEventListener("scroll", handleScroll, true);
+      stopScrollTracking();
       window.removeEventListener("resize", handleResize);
     };
   });
 </script>
 
 
+{#snippet optionBadge(badge: string)}
+  <span class="shrink-0 rounded-full bg-secondary px-1.5 text-[0.65rem] font-semibold leading-4 tabular-nums text-secondary-foreground">{badge}</span>
+{/snippet}
+
 {#snippet selectControl()}
-  <div class={cn("relative min-w-0 w-44 max-[480px]:flex-1", className)}>
+  <div class={cn(appearance === "text" ? "relative inline-block min-w-0 max-w-full" : "relative min-w-0 w-44 max-[480px]:flex-1", className)}>
     <button
       bind:this={triggerEl}
       {...triggerProps}
@@ -323,28 +312,40 @@
       aria-controls={open ? menuId : undefined}
       aria-disabled={unavailable ? "true" : undefined}
       aria-label={ariaLabel ?? label}
-      class={cn(
-        "flex h-7 w-full max-w-full items-center gap-2 rounded-md text-foreground transition-colors disabled:cursor-not-allowed max-[480px]:w-full",
-        textWeight === "medium" ? "font-medium" : "font-normal",
-        unavailable && "control-unavailable",
-        textClass,
-        appearance === "quiet"
-          ? "justify-end px-1.5 hover:bg-accent/60 disabled:opacity-45 disabled:hover:bg-transparent"
-          : "justify-between border border-border bg-transparent px-2.5 hover:bg-accent disabled:hover:bg-transparent",
-      )}
+      class={appearance === "text"
+        ? cn(
+          "inline max-w-full rounded-sm text-inherit underline decoration-1 underline-offset-4 transition-[text-decoration-thickness] hover:decoration-2 disabled:cursor-not-allowed",
+          unavailable && "control-unavailable",
+        )
+        : cn(
+          "flex h-(--control-height) w-full max-w-full items-center gap-2 rounded-md text-foreground transition-colors disabled:cursor-not-allowed max-[480px]:w-full",
+          textWeight === "medium" ? "font-medium" : "font-normal",
+          unavailable && "control-unavailable",
+          textClass,
+          appearance === "soft"
+            ? "h-8 justify-center rounded-lg bg-secondary px-2.5 hover:bg-accent disabled:opacity-45 disabled:hover:bg-secondary"
+            : appearance === "quiet"
+            ? "justify-end px-1.5 hover:bg-accent/60 disabled:opacity-45 disabled:hover:bg-transparent"
+            : "justify-between border border-border bg-transparent px-2.5 hover:bg-accent disabled:hover:bg-transparent",
+        )}
     >
-      <span class={cn("flex min-w-0 flex-1 items-center gap-1.5", appearance === "quiet" && contentAlign === "end" && "justify-end text-right")}>
-        {#if leading && current}{@render leading(current.value)}{/if}
-        <span class="truncate" style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
-        {#if showSelectedSummary && current?.summary}
-          <span class="shrink-0 text-[0.733333rem] text-muted-foreground">{current.summary}</span>
-        {/if}
-      </span>
-      <ChevronDown
-        size={13}
-        strokeWidth={2}
-        class={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
-      />
+      {#if appearance === "text"}
+        <span style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
+      {:else}
+        <span class={cn("flex min-w-0 items-center gap-1.5", appearance === "soft" ? "flex-initial" : "flex-1", appearance === "quiet" && contentAlign === "end" && "justify-end text-right")}>
+          {#if leading && current}{@render leading(current.value)}{/if}
+          <span class="truncate" style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
+          {#if showSelectedBadge && current?.badge}{@render optionBadge(current.badge)}{/if}
+          {#if showSelectedSummary && current?.summary}
+            <span class="shrink-0 text-[0.733333rem] text-muted-foreground">{current.summary}</span>
+          {/if}
+        </span>
+        <ChevronDown
+          size={13}
+          strokeWidth={2}
+          class={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
+        />
+      {/if}
     </button>
     {#if open}
       <div
@@ -385,16 +386,27 @@
                 "min-w-0 flex-1",
                 alignOptionSummaryEnd
                   ? "grid grid-cols-[minmax(max-content,1fr)_max-content] items-center gap-4"
-                  : "flex items-center gap-1.5",
+                  : option.description
+                    ? "grid gap-0.5 py-0.5"
+                    : "flex items-center gap-1.5",
               )}
             >
-              {#if leading}{@render leading(option.value)}{/if}
-              <span class="truncate" style={option.style}>{option.label}</span>
-              {#if option.summary}
+              <span class="flex min-w-0 items-center gap-1.5">
+                {#if leading}{@render leading(option.value)}{/if}
+                <span class="truncate" style={option.style}>{option.label}</span>{#if option.help}<span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={option.help} data-app-tooltip={option.help}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>{/if}{#if option.badge}{@render optionBadge(option.badge)}{/if}
+              </span>
+              {#if option.summary && alignOptionSummaryEnd}
+                <!-- The active check sits just before an end-aligned summary, which stays flush with the edge. -->
+                <span class="flex min-w-0 items-center gap-1.5 justify-self-end">
+                  {#if showActiveCheck && isActive}<Check size={12} strokeWidth={2.5} class="shrink-0" />{/if}
+                  <span class="max-w-72 truncate text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
+                </span>
+              {:else if option.summary}
                 <span class="max-w-72 truncate justify-self-end text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
               {/if}
+              {#if option.description}<span class="max-w-72 text-panel-detail wrap-anywhere text-muted-foreground">{option.description}</span>{/if}
             </span>
-            {#if showActiveCheck && isActive}
+            {#if showActiveCheck && isActive && !(option.summary && alignOptionSummaryEnd)}
               <Check size={12} strokeWidth={2.5} class="shrink-0" />
             {/if}
           </button>
@@ -424,20 +436,7 @@
     <div class="flex items-center justify-end gap-1.5 max-[480px]:justify-between">
       {@render selectControl()}
       {#if onReset}
-        <button
-          onclick={onReset}
-          disabled={!canReset}
-          aria-label={t("common.reset")}
-          data-app-tooltip-disabled="true"
-          class={cn(
-            "flex h-7 w-7 items-center justify-center rounded-md border border-border bg-secondary text-secondary-foreground transition-colors",
-            canReset
-              ? "hover:bg-accent hover:text-accent-foreground"
-              : "cursor-not-allowed opacity-40",
-          )}
-        >
-          <RotateCcw size={12} strokeWidth={2.25} />
-        </button>
+        <ResetButton {canReset} {onReset} />
       {/if}
     </div>
   </div>

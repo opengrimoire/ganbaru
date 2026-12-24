@@ -5,6 +5,7 @@ import {
 import {
   replacePlainTextPreservingRichText,
 } from "$lib/notes/rich-text/core";
+import { notesStoredTextMap } from "./stored-text";
 import type {
   NotesBlock,
   NotesRichText,
@@ -126,13 +127,43 @@ export function notesSuggestionAnchorsForBlock(
     .sort((left, right) => left.start - right.start || right.end - left.end);
 }
 
+/**
+ * Build a suggestion draft from a block's rich text. The draft holds the stored text, which has no mention
+ * titles, so a title never reaches the suggestion rows that replicate; offsets are stored offsets.
+ */
+export function notesSuggestionDraftFromRichText(
+  blockId: string,
+  items: readonly NotesRichText[],
+  start: number,
+  end: number,
+): NotesSuggestionDraft | null {
+  const map = notesStoredTextMap(items);
+  return notesSuggestionDraft(blockId, map.stored, map.toStored(start), map.toStored(end));
+}
+
+/** Resolve the suggestions of a block against its stored text and return them in on-screen offsets. */
+export function notesSuggestionAnchorsForRichText(
+  suggestions: readonly NotesSuggestion[],
+  blockId: string,
+  items: readonly NotesRichText[],
+): NotesResolvedSuggestionAnchor[] {
+  const map = notesStoredTextMap(items);
+  return notesSuggestionAnchorsForBlock(suggestions, blockId, map.stored).map((anchor) => ({
+    ...anchor,
+    start: map.toDisplay(anchor.start, "start"),
+    end: map.toDisplay(anchor.end, "end"),
+  }));
+}
+
 export function notesApplySuggestionToBlock(
   block: NotesBlock,
   suggestion: NotesSuggestion,
 ): NotesSuggestionApplyPlan | null {
   const text = blockPlainText(block);
-  const anchor = notesResolveSuggestionAnchor(suggestion, text);
-  if (!anchor) return null;
+  const map = notesStoredTextMap(blockEditableRichText(block));
+  const stored = notesResolveSuggestionAnchor(suggestion, map.stored);
+  if (!stored) return null;
+  const anchor = { ...stored, start: map.toDisplay(stored.start, "start"), end: map.toDisplay(stored.end, "end") };
   const nextText = `${text.slice(0, anchor.start)}${suggestion.proposed_text}${text.slice(anchor.end)}`;
   const selectionStart = anchor.start;
   const selectionEnd = anchor.start + suggestion.proposed_text.length;

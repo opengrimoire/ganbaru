@@ -1,13 +1,9 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
-  import { getMusicContextAssignments, getMusicPlaylistSummaries } from "$lib/music/platform-library";
+  import { onDestroy, tick, untrack } from "svelte";
   import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
-  import type { PomodoroPresetKey } from "$lib/pomodoro/rhythm";
-  import {
-    PROJECT_POMODORO_PRESET_ORDER,
-  } from "$lib/projects/default-pomodoro";
   import {
     projectLifecycleLabel,
   } from "$lib/projects/display";
@@ -47,23 +43,24 @@
     ProjectStatus,
     ProjectStatusCategory,
   } from "$lib/projects/types";
-  import {
-    completeMusicAssignmentDrafts,
-    musicAssignmentDraftsEqual,
-    persistedMusicAssignmentDrafts,
-  } from "$lib/music/assignment-draft";
-  import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
-  import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import ProjectSettingsCustomFieldsSection from "./ProjectSettingsCustomFieldsSection.svelte";
-  import ProjectSettingsDefaultsSection from "./ProjectSettingsDefaultsSection.svelte";
   import ProjectSettingsDeleteDialogs from "./ProjectSettingsDeleteDialogs.svelte";
   import ProjectSettingsIdentitySection from "./ProjectSettingsIdentitySection.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
+  import ProjectSettingsAgentsSection from "./ProjectSettingsAgentsSection.svelte";
   import ProjectSettingsMembersSection from "./ProjectSettingsMembersSection.svelte";
   import ProjectSettingsWorkingFoldersSection from "$lib/components/projects/settings/ProjectSettingsWorkingFoldersSection.svelte";
-  import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
+  import { projectListKey, UNGROUPED_PROJECT_LIST_KEY } from "$lib/projects/lists";
+  import type { ProjectListOption } from "./ProjectSettingsIdentitySection.svelte";
   import ProjectSettingsPanelShell from "./ProjectSettingsPanelShell.svelte";
+  import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
+  import type { DeliverySubject } from "$lib/components/invitations/connectivity";
+  import { getSharing } from "$lib/stores/sharing.svelte";
+  import { cn } from "$lib/utils";
+  import ProjectSettingsActionsSection from "./ProjectSettingsActionsSection.svelte";
+  import type { ProjectSettingsPanelScope, ProjectSettingsSection } from "$lib/projects/toolbar";
   import ProjectSettingsPrioritiesSection from "./ProjectSettingsPrioritiesSection.svelte";
   import ProjectSettingsStatusesSection from "./ProjectSettingsStatusesSection.svelte";
   import ProjectSettingsTagsSection from "./ProjectSettingsTagsSection.svelte";
@@ -71,31 +68,32 @@
   let {
     projectId,
     presentation = "side",
+    scope = "project",
+    initialSection = null,
     onClose,
     onRevealInactive,
     onDirtyChange,
+    onMembersSettled,
   }: {
     projectId: string;
     presentation?: "side" | "popover";
+    /** Which half of the project draft the panel edits: the project itself, or the task structure its task views share. */
+    scope?: ProjectSettingsPanelScope;
+    /** The section to open at, scrolled into view once, or null to open at the top. */
+    initialSection?: ProjectSettingsSection | null;
     onClose: () => void;
     onRevealInactive: () => void;
     onDirtyChange: (dirty: boolean) => void;
+    /** Called once the members section can show everything it reads, so a dialog can reveal the panel in one piece. */
+    onMembersSettled?: () => void;
   } = $props();
 
   const projects = useProjects();
   const theme = getTheme();
   const { t } = getLocalization();
-  const musicAssignmentsAvailable = platformHasCapability(
-    BUILD_PLATFORM_PROFILE,
-    "music.context-assignments",
-  );
   const workingFoldersAvailable = platformHasCapability(
     BUILD_PLATFORM_PROFILE,
     "projects.working-folders",
-  );
-  const idleDetectionAvailable = platformHasCapability(
-    BUILD_PLATFORM_PROFILE,
-    "pomodoro.native-idle-detection",
   );
 
   const PROJECT_STATUS_CATEGORIES: ProjectStatusCategory[] = ["not_started", "active", "blocked", "done"];
@@ -117,31 +115,32 @@
   let pendingDeletePriorityId = $state<string | null>(null);
   let pendingDeleteTagId = $state<string | null>(null);
   let settingsScrollElement = $state<HTMLElement | undefined>();
+  /** Whether a member change asked for in the members section waits for the anchor on another computer. */
+  let memberChangesWait = $state(false);
+  /** Bumped by the members section when a member change waits for the anchor, which flashes the footer line. */
+  let memberChangesFlash = $state(0);
+  /** How the project's changes travel, read by the members section, for the footer line that names a server problem. */
+  let memberDelivery = $state<DeliverySubject | null>(null);
+  const sharing = getSharing();
   let newStatusRowElement = $state<HTMLDivElement | undefined>();
   let newPriorityRowElement = $state<HTMLDivElement | undefined>();
   let newTagRowElement = $state<HTMLDivElement | undefined>();
   let newCustomFieldRowElement = $state<HTMLDivElement | undefined>();
-  let musicAssignments = $state<MusicContextAssignmentDraft[]>(completeMusicAssignmentDrafts([]));
-  let savedMusicAssignments = $state<MusicContextAssignmentDraft[]>(completeMusicAssignmentDrafts([]));
-  let musicPlaylists = $state<MusicPlaylistSummary[]>([]);
-  let musicAssignmentsProjectId = $state<string | null>(null);
-  let musicAssignmentsLoading = $state(false);
-  let musicAssignmentsError = $state<string | null>(null);
-  let musicLoadGeneration = 0;
 
   const selectedProject = $derived(projects.projectById(projectId));
   const selectedProjectId = $derived(selectedProject?.id ?? null);
-  const selectedProjectIdentityLocked = $derived(
-    selectedProject ? projectHasLockedSystemIdentity(selectedProject) : false,
-  );
+  const editAccessContext = getProjectEditAccessContext();
+  const settingsAccess = $derived(editAccessContext.of(selectedProjectId));
   const visibleProjectGroups = $derived.by(() => projects.visibleGroups());
   const statuses = $derived(structure.statuses);
   const priorities = $derived(structure.priorities);
   const projectTags = $derived(structure.tags);
   const projectCustomFields = $derived(structure.customFields);
-  const projectGroupOptions = $derived<SelectOption[]>(
-    visibleProjectGroups.map((group) => ({ value: group.id, label: group.name })),
-  );
+  /** Every visible group, then the choice to keep the project outside every group. */
+  const projectGroupOptions = $derived<ProjectListOption[]>([
+    ...visibleProjectGroups.map((group) => ({ value: projectListKey(group.id), label: group.name })),
+    { value: UNGROUPED_PROJECT_LIST_KEY, label: t("projects.navigator.noGroup") },
+  ]);
   const lifecycleOptions = $derived<SelectOption[]>(
     PROJECT_LIFECYCLE_STATUSES.map((status) => ({
       value: status,
@@ -166,12 +165,8 @@
   const draftReady = $derived(
     Boolean(selectedProject && sessionState.projectDraftId === selectedProject.id),
   );
-  const musicAssignmentsDirty = $derived(
-    Boolean(selectedProject && musicAssignmentsProjectId === selectedProject.id)
-      && !musicAssignmentDraftsEqual(musicAssignments, savedMusicAssignments),
-  );
   const settingsDirty = $derived.by(() => selectedProject
-    ? session.dirty(selectedProject, sessionCollections()) || musicAssignmentsDirty || structure.dirty || workingFoldersDirty
+    ? session.dirty(selectedProject, sessionCollections()) || structure.dirty || workingFoldersDirty
     : false);
   const customFields = createProjectSettingsCustomFieldController({
     state: sessionState,
@@ -187,38 +182,43 @@
   const statusSortable = createProjectSettingsSortableController({
     getEntries: () => statuses,
     moveEntry: structure.moveStatus,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.statusReorderFailed"),
-    saveFailedMessage: (message) => t("projects.settings.statusSaveFailed", message),
+    saveFailedMessage: () => t("projects.settings.statusSaveFailed"),
   });
   const prioritySortable = createProjectSettingsSortableController({
     getEntries: () => priorities,
     moveEntry: structure.movePriority,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.priorityReorderFailed"),
-    saveFailedMessage: (message) => t("projects.settings.prioritySaveFailed", message),
+    saveFailedMessage: () => t("projects.settings.prioritySaveFailed"),
   });
   const tagSortable = createProjectSettingsSortableController({
     getEntries: () => projectTags,
     moveEntry: structure.moveTag,
+    canReorder: () => settingsAccess.tasks,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.settings.tagReorderFailed"),
-    saveFailedMessage: (message) => t("projects.settings.tagSaveFailed", message),
+    saveFailedMessage: () => t("projects.settings.tagSaveFailed"),
   });
   const customFieldSortable = createProjectSettingsSortableController({
     getEntries: () => projectCustomFields,
     moveEntry: structure.moveCustomField,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.customFields.reorderFailed"),
-    saveFailedMessage: (message) => t("projects.customFields.saveFailed", message),
+    saveFailedMessage: () => t("projects.customFields.saveFailed"),
   });
   const customFieldOptionSortable = createProjectSettingsSortableController({
     getEntries: () => projectCustomFields.flatMap(customFieldOptions),
     getEntriesForEntry: (option) => structure.optionsForField(option.fieldId),
     moveEntry: structure.moveCustomFieldOption,
+    canReorder: () => settingsAccess.structure,
     setError: (error) => { sessionState.projectSettingsError = error; },
     reorderFailedMessage: () => t("projects.customFields.optionReorderFailed"),
-    saveFailedMessage: (message) => t("projects.customFields.optionSaveFailed", message),
+    saveFailedMessage: () => t("projects.customFields.optionSaveFailed"),
   });
 
   $effect(() => {
@@ -231,17 +231,13 @@
     }
   });
 
+  /** Reports the unsaved state without tracking what the parent reads while handling it, so its own state cannot loop back here. */
   $effect(() => {
-    if (!selectedProject || !selectedProjectIdentityLocked) return;
-    session.synchronizeLockedIdentity(selectedProject);
-  });
-
-  $effect(() => {
-    onDirtyChange(settingsDirty);
+    const dirty = settingsDirty;
+    untrack(() => onDirtyChange(dirty));
   });
 
   onDestroy(() => {
-    musicLoadGeneration += 1;
     resetReorderDrags();
     onDirtyChange(false);
   });
@@ -254,38 +250,6 @@
     pendingDeleteTagId = null;
     customFields.resetTransientState();
     resetReorderDrags();
-    if (musicAssignmentsAvailable) {
-      void loadMusicAssignments(project.id);
-    } else {
-      musicAssignments = completeMusicAssignmentDrafts([]);
-      savedMusicAssignments = completeMusicAssignmentDrafts([]);
-      musicPlaylists = [];
-      musicAssignmentsProjectId = null;
-      musicAssignmentsLoading = false;
-      musicAssignmentsError = null;
-    }
-  }
-
-  async function loadMusicAssignments(projectId: string): Promise<void> {
-    const generation = ++musicLoadGeneration;
-    musicAssignmentsLoading = true;
-    musicAssignmentsError = null;
-    const [assignmentsResult, playlistsResult] = await Promise.allSettled([
-      getMusicContextAssignments("project-default", projectId),
-      getMusicPlaylistSummaries(Date.now(), 0, 500),
-    ]);
-    if (generation !== musicLoadGeneration || selectedProject?.id !== projectId) return;
-    if (assignmentsResult.status === "fulfilled") {
-      savedMusicAssignments = completeMusicAssignmentDrafts(assignmentsResult.value);
-      musicAssignments = completeMusicAssignmentDrafts(assignmentsResult.value);
-      musicAssignmentsProjectId = projectId;
-    }
-    if (playlistsResult.status === "fulfilled") musicPlaylists = playlistsResult.value;
-    const failures = [assignmentsResult, playlistsResult]
-      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-      .map((result) => result.reason instanceof Error ? result.reason.message : String(result.reason));
-    musicAssignmentsError = failures.length > 0 ? failures.join(" ") : null;
-    musicAssignmentsLoading = false;
   }
 
   function sessionCollections() {
@@ -326,7 +290,6 @@
     if (selectedProject) {
       structure.load(canonicalCollections(selectedProject.id));
       session.discard(selectedProject, sessionCollections(), initialCreateColors());
-      musicAssignments = completeMusicAssignmentDrafts(savedMusicAssignments);
       workingFoldersSection?.discardDraft();
       customFields.resetTransientState();
       pendingDeleteStatusId = null;
@@ -361,14 +324,6 @@
     if (PROJECT_STATUS_CATEGORIES.includes(value as ProjectStatusCategory)) {
       sessionState.newStatusCategory = value as ProjectStatusCategory;
     }
-  }
-
-  function pomodoroPresetLabel(preset: PomodoroPresetKey): string {
-    if (preset === "creative") return t("projects.pomodoro.creative");
-    if (preset === "balanced") return t("projects.pomodoro.balanced");
-    if (preset === "deep") return t("projects.pomodoro.deep");
-    if (preset === "extended") return t("projects.pomodoro.extended");
-    return t("projects.pomodoro.adaptive");
   }
 
   function statusDraftState(): StatusDraftState {
@@ -418,6 +373,17 @@
     });
     scrollProjectSettingsRowIntoView(settingsScrollElement, rowElement);
   }
+
+  let membersSectionElement = $state<HTMLDivElement | undefined>();
+  /** Whether the panel already opened at `initialSection`, so later renders leave the scroll to the person. */
+  let openedAtSection = false;
+
+  $effect(() => {
+    const section = membersSectionElement;
+    if (openedAtSection || initialSection !== "members" || !section || !settingsScrollElement) return;
+    openedAtSection = true;
+    void tick().then(() => section.scrollIntoView({ block: "start" }));
+  });
 
   async function scrollToNewStatusRow(): Promise<void> {
     await scrollToSettingsRow(newStatusRowElement);
@@ -535,10 +501,7 @@
       sessionState.statusCategoryDrafts = remainingCategories;
       sessionState.statusColorDrafts = remainingColors;
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.statusDeleteFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.statusDeleteFailed"));
     }
   }
 
@@ -602,10 +565,7 @@
       sessionState.priorityNameDrafts = remainingNames;
       sessionState.priorityColorDrafts = remainingColors;
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.priorityDeleteFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.priorityDeleteFailed"));
     }
   }
 
@@ -627,10 +587,7 @@
       );
       await scrollToNewPriorityRow();
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.prioritySaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.prioritySaveFailed"));
     }
   }
 
@@ -653,10 +610,7 @@
       );
       await scrollToNewStatusRow();
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.statusSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.statusSaveFailed"));
     }
   }
 
@@ -694,10 +648,7 @@
       );
       await scrollToNewTagRow();
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.tagSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.tagSaveFailed"));
     }
   }
 
@@ -706,10 +657,7 @@
     try {
       await structure.moveTag(tag, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.tagSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.tagSaveFailed"));
     }
   }
 
@@ -735,10 +683,7 @@
       sessionState.tagNameDrafts = remainingNames;
       sessionState.tagColorDrafts = remainingColors;
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.tagDeleteFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.tagDeleteFailed"));
     }
   }
 
@@ -753,10 +698,7 @@
     try {
       await structure.moveCustomField(field, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.customFields.saveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.customFields.saveFailed"));
     }
   }
 
@@ -770,10 +712,7 @@
     try {
       await structure.moveCustomFieldOption(option, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.customFields.optionSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.customFields.optionSaveFailed"));
     }
   }
 
@@ -786,10 +725,7 @@
     try {
       await structure.moveStatus(status, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.statusSaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.statusSaveFailed"));
     }
   }
 
@@ -798,10 +734,7 @@
     try {
       await structure.movePriority(priority, direction);
     } catch (error) {
-      sessionState.projectSettingsError = t(
-        "projects.settings.prioritySaveFailed",
-        error instanceof Error ? error.message : String(error),
-      );
+      sessionState.projectSettingsError = userErrorMessage(error, t("projects.settings.prioritySaveFailed"));
     }
   }
 
@@ -809,20 +742,14 @@
     if (!selectedProject || sessionState.projectSettingsSaving || settingsOperationsBusy()) return;
     const savingProjectId = selectedProject.id;
     const folderDraft = workingFoldersSection;
-    const musicUpdate = musicAssignmentsDirty
-      ? { assignments: persistedMusicAssignmentDrafts(musicAssignments), updatedAt: Date.now() }
-      : undefined;
     const saved = await session.save(
       selectedProject,
       new Set(visibleProjectGroups.map((group) => group.id)),
       sessionCollections(),
-      musicUpdate,
+      undefined,
       async () => {
         await structure.save(sessionState);
         await folderDraft?.saveDraft();
-      },
-      () => {
-        if (musicUpdate) savedMusicAssignments = completeMusicAssignmentDrafts(musicAssignments);
       },
     );
     if (saved) {
@@ -850,34 +777,60 @@
   saving={sessionState.projectSettingsSaving}
   busy={settingsOperationsBusy()}
   error={sessionState.projectSettingsError}
-  title={t("projects.settings.title")}
+  title={scope === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle")}
   discardLabel={t("projects.settings.discard")}
-  closeLabel={t("projects.settings.close")}
+  closeLabel={scope === "project" ? t("projects.settings.close") : t("projects.settings.taskClose")}
   saveLabel={t("projects.settings.save")}
   onDiscard={discardProjectSettings}
   onClose={closeProjectSettings}
   onSave={() => { void saveProjectSettings(); }}
   bind:scrollElement={settingsScrollElement}
 >
+  {#snippet status()}
+    {#if scope === "project"}
+      <!-- A server problem and the wait for the owner's computer share this line, and the problem comes first. -->
+      {#snippet waitLine()}
+        {#if memberChangesWait}
+          {#key memberChangesFlash}
+            <p class={cn("min-w-0 truncate rounded-md px-1.5 py-0.5 text-panel-detail text-muted-foreground", memberChangesFlash > 0 && "attention-flash")} role="status" title={t("collaboration.share.changesWait")}>{t("collaboration.share.changesWait")}</p>
+          {/key}
+        {/if}
+      {/snippet}
+      {#if memberDelivery !== null}
+        <ConnectivityLine class="min-w-0 text-panel-detail" delivery={memberDelivery.delivery} isOwner={memberDelivery.isOwner} onRefresh={sharing.refresh} onBeforeOpen={closeProjectSettings} fallback={waitLine} />
+      {:else}
+        {@render waitLine()}
+      {/if}
+    {/if}
+  {/snippet}
+        {#if scope === "project"}
           <ProjectSettingsIdentitySection
             projectId={selectedProject.id}
             bind:projectNameDraft={sessionState.projectDraft.name}
             bind:projectGroupDraft={sessionState.projectDraft.groupId}
             bind:projectStatusDraft={sessionState.projectDraft.status}
+            bind:projectColorDraft={sessionState.projectDraft.color}
+            bind:projectImageDraft={sessionState.projectDraft.image}
             bind:projectIconDraft={sessionState.projectDraft.icon}
             {projectGroupOptions}
             {lifecycleOptions}
-            identityLocked={selectedProjectIdentityLocked}
+            projectEditable={settingsAccess.structure}
             {setLifecycleStatus}
           />
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
-          <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} />
+          <div bind:this={membersSectionElement}>
+            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} bind:changesFlash={memberChangesFlash} bind:delivery={memberDelivery} onSettled={onMembersSettled} />
+          </div>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
+          <ProjectSettingsAgentsSection projectId={selectedProject.id} canEdit={settingsAccess.tasks} onClose={closeProjectSettings} />
+
           {#if workingFoldersAvailable}
+            <div class="h-px bg-border/70" aria-hidden="true"></div>
+
             <ProjectSettingsWorkingFoldersSection
               bind:this={workingFoldersSection}
               projectId={selectedProject.id}
@@ -885,41 +838,11 @@
               onDirtyChange={(dirty) => { workingFoldersDirty = dirty; }}
               onBusyChange={(busy) => { workingFoldersBusy = busy; }}
             />
-
-            <div class="h-px bg-border/70" aria-hidden="true"></div>
           {/if}
 
-          <ProjectSettingsDefaultsSection
-            theme={theme.current}
-            pomodoroOptions={PROJECT_POMODORO_PRESET_ORDER}
-            {pomodoroPresetLabel}
-            projectDefaultEventNamePlaceholder={selectedProjectIdentityLocked ? selectedProject.name : undefined}
-            bind:projectColorDraft={sessionState.projectDraft.color}
-            bind:projectDefaultEventNameDraft={sessionState.projectDraft.defaultEventName}
-            bind:projectEventTimeModeDraft={sessionState.projectDraft.defaultEventTimeMode}
-            bind:projectDurationDraft={sessionState.projectDraft.defaultEventDurationMinutes}
-            bind:projectPomodoroModeDraft={sessionState.projectDraft.defaultPomodoroMode}
-            bind:projectPomodoroPresetDraft={sessionState.projectDraft.defaultPomodoroPresetKey}
-            bind:projectPomodoroFocusDraft={sessionState.projectDraft.defaultPomodoroFocusMinutes}
-            bind:projectPomodoroShortBreakDraft={sessionState.projectDraft.defaultPomodoroShortBreakMinutes}
-            bind:projectPomodoroLongBreakDraft={sessionState.projectDraft.defaultPomodoroLongBreakMinutes}
-            bind:projectPomodoroLongBreakAfterFocusDraft={sessionState.projectDraft.defaultPomodoroLongBreakAfterFocusCount}
-            bind:projectIdleSettingsSourceDraft={sessionState.projectDraft.defaultIdleSettingsSource}
-            bind:projectIdlePauseEnabledDraft={sessionState.projectDraft.defaultIdlePauseEnabled}
-            bind:projectIdleThresholdMinutesDraft={sessionState.projectDraft.defaultIdleThresholdMinutes}
-            {musicAssignments}
-            {musicPlaylists}
-            onMusicAssignmentsChange={(assignments) => { musicAssignments = assignments; }}
-            loadingMusicPlaylists={musicAssignmentsLoading}
-            {musicAssignmentsError}
-            musicAssignmentsDisabled={sessionState.projectSettingsSaving || musicAssignmentsProjectId !== selectedProject.id}
-            {musicAssignmentsAvailable}
-            {idleDetectionAvailable}
-            onRetryMusicAssignments={() => (selectedProject ? loadMusicAssignments(selectedProject.id) : undefined)}
-          />
-
-          <div class="h-px bg-border/70" aria-hidden="true"></div>
-
+          <ProjectSettingsActionsSection project={selectedProject} projectEditable={settingsAccess.structure} />
+        {:else}
+          <fieldset class="contents" disabled={!settingsAccess.tasks}>
           <ProjectSettingsTagsSection
             theme={theme.current}
             tags={projectTags}
@@ -941,9 +864,11 @@
             {setNewTagColor}
             {submitTag}
           />
+          </fieldset>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
+          <fieldset class="contents" disabled={!settingsAccess.structure}>
           <ProjectSettingsCustomFieldsSection
             {projectCustomFields}
             {customFieldOptions}
@@ -1034,6 +959,8 @@
             {setNewPriorityColor}
             {submitPriority}
           />
+          </fieldset>
+        {/if}
 </ProjectSettingsPanelShell>
 {/if}
 

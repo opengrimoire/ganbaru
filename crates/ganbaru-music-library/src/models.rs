@@ -126,26 +126,19 @@ string_enum!(MusicWeight {
     MoreOften => "more-often",
     MuchMoreOften => "much-more-often",
 });
-string_enum!(MusicIntendedUse {
-    General => "general",
-    Focus => "focus",
-    Reading => "reading",
-    Relaxation => "relaxation",
-    Energizing => "energizing",
-});
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 string_enum!(MusicSoundscapeSourceKind {
     GeneratedNoise => "generated-noise",
     LocalLoop => "local-loop",
     BundledLoop => "bundled-loop",
 });
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 string_enum!(MusicGeneratedNoiseKind {
     White => "white",
     Pink => "pink",
     Brown => "brown",
 });
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 string_enum!(MusicSoundscapeAvailability {
     Available => "available",
     Missing => "missing",
@@ -296,7 +289,6 @@ pub struct MusicPlaylist {
     pub shuffle_enabled: bool,
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
-    pub intended_uses: Vec<MusicIntendedUse>,
     /// Playlists sort by `(order_key, id)` compared byte-wise.
     pub order_key: String,
     pub created_at_ms: i64,
@@ -479,18 +471,6 @@ pub struct MusicItemRepairApply {
     pub applied_at: i64,
 }
 
-/// Source collection save. The row key and identity key derive from the kind and its root or
-/// playlist id.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicCollectionWrite {
-    pub kind: MusicCollectionKind,
-    pub name: String,
-    pub local_root_id: Option<String>,
-    pub youtube_playlist_id: Option<String>,
-    pub updated_at_ms: i64,
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicPlaylistCreate {
@@ -501,7 +481,6 @@ pub struct MusicPlaylistCreate {
     #[serde(default)]
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
-    pub intended_uses: Vec<MusicIntendedUse>,
     pub created_at_ms: i64,
 }
 
@@ -515,7 +494,6 @@ pub struct MusicPlaylistUpdate {
     #[serde(default)]
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
-    pub intended_uses: Vec<MusicIntendedUse>,
     pub expected_version: i64,
     pub updated_at_ms: i64,
 }
@@ -655,7 +633,7 @@ pub struct MusicRecentSelection {
     pub selected_at_ms: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapeDefinition {
@@ -672,7 +650,7 @@ pub struct MusicSoundscapeDefinition {
     pub version: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapeWrite {
@@ -688,7 +666,7 @@ pub struct MusicSoundscapeWrite {
 }
 
 /// One sound in a preset and the share of the preset level it plays at.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapePresetSound {
@@ -698,7 +676,7 @@ pub struct MusicSoundscapePresetSound {
 }
 
 /// A named, ordered mix of soundscape sounds, the only thing a soundscape plays.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapePreset {
@@ -715,7 +693,7 @@ pub struct MusicSoundscapePreset {
     pub version: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapePresetWrite {
@@ -728,7 +706,7 @@ pub struct MusicSoundscapePresetWrite {
     pub updated_at_ms: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapeState {
@@ -740,7 +718,7 @@ pub struct MusicSoundscapeState {
     pub version: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapeStateWrite {
@@ -1004,7 +982,6 @@ pub struct MusicPlaylistSummary {
     pub shuffle_enabled: bool,
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
-    pub intended_uses: Vec<MusicIntendedUse>,
     pub order_key: String,
     pub total_count: i64,
     pub eligible_count: i64,
@@ -1224,7 +1201,6 @@ pub struct MusicInterchangePlaylist {
     pub shuffle_enabled: bool,
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
-    pub intended_uses: Vec<MusicIntendedUse>,
     /// Memberships in playlist order.
     pub memberships: Vec<MusicInterchangeMembership>,
 }

@@ -1,10 +1,12 @@
-use sqlx::SqlitePool;
+use super::placement::{PROJECT_ROW_ORDER, PROJECT_ROW_SELECT};
+use sqlx::{AssertSqlSafe, SqlitePool};
 
+use super::custom_fields::CUSTOM_FIELD_VALUES_SQL;
 use super::models::*;
 pub use super::task_views::{load_task_detail, load_task_view};
 use super::views::load_all_views;
 
-/// Loads the workspace. Loads are read-only: commands protect the built-in Routine rows, and no load repairs them.
+/// Loads the workspace without changing it.
 pub async fn load_workspace(
     pool: &SqlitePool,
     preferred_project_id: Option<&str>,
@@ -36,8 +38,10 @@ fn resolved_project_id(
         .iter()
         .filter(|project| project.status == "active")
         .min_by(|left, right| {
-            left.order_key
-                .cmp(&right.order_key)
+            right
+                .placed
+                .cmp(&left.placed)
+                .then_with(|| left.order_key.cmp(&right.order_key))
                 .then_with(|| left.id.cmp(&right.id))
         })
         .or_else(|| projects.first())
@@ -54,9 +58,9 @@ async fn load_projects_workspace(
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load project groups: {e}"))?;
-    let projects = sqlx::query_as::<_, ProjectRow>(
-        "SELECT * FROM projects ORDER BY group_id ASC, order_key ASC, id ASC",
-    )
+    let projects = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(format!(
+        "{PROJECT_ROW_SELECT} {PROJECT_ROW_ORDER}"
+    )))
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load projects: {e}"))?;
@@ -116,6 +120,7 @@ async fn load_projects_core_snapshot(
         checklist_items: Vec::new(),
         tags: Vec::new(),
         task_tag_links: Vec::new(),
+        task_people: Vec::new(),
         custom_fields: Vec::new(),
         custom_field_options: Vec::new(),
         custom_field_values: Vec::new(),
@@ -154,6 +159,7 @@ pub async fn load_optional_data(
         checklist_items: Vec::new(),
         tags: Vec::new(),
         task_tag_links: Vec::new(),
+        task_people: Vec::new(),
         custom_fields: Vec::new(),
         custom_field_options: Vec::new(),
         custom_field_values: Vec::new(),
@@ -188,6 +194,7 @@ pub async fn load_optional_data(
             .fetch_all(pool)
             .await
             .map_err(|e| format!("load project task tag links: {e}"))?;
+            result.task_people = load_project_task_people(pool, project_id).await?;
             result.dependencies = sqlx::query_as::<_, ProjectTaskDependencyRow>(
                 "SELECT project_task_dependencies.*
                  FROM project_task_dependencies
@@ -233,17 +240,17 @@ pub async fn load_optional_data(
             .fetch_all(pool)
             .await
             .map_err(|e| format!("load project custom field options: {e}"))?;
-            result.custom_field_values = sqlx::query_as::<_, ProjectCustomFieldValueRow>(
-                "SELECT project_custom_field_values.*
-                 FROM project_custom_field_values
-                 JOIN project_tasks ON project_tasks.id = project_custom_field_values.task_id
-                 WHERE project_tasks.project_id = ?
-                 ORDER BY project_custom_field_values.updated_at ASC, project_custom_field_values.sync_key ASC",
-            )
-            .bind(project_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("load project custom field values: {e}"))?;
+            result.custom_field_values =
+                sqlx::query_as::<_, ProjectCustomFieldValueRow>(sqlx::AssertSqlSafe(format!(
+                    "{CUSTOM_FIELD_VALUES_SQL}
+                     JOIN project_tasks ON project_tasks.id = value.task_id
+                     WHERE project_tasks.project_id = ?
+                     ORDER BY value.updated_at ASC, value.sync_key ASC"
+                )))
+                .bind(project_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| format!("load project custom field values: {e}"))?;
             result.custom_field_option_values =
                 sqlx::query_as::<_, ProjectCustomFieldOptionValueRow>(
                     "SELECT value.task_id, value.field_id, selected.option_id
@@ -323,4 +330,22 @@ pub(super) async fn load_project_custom_emojis(
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load project custom emoji: {e}"))
+}
+
+/// The people of every role on every task of project `project_id`, oldest first.
+async fn load_project_task_people(
+    pool: &sqlx::SqlitePool,
+    project_id: &str,
+) -> Result<Vec<ProjectTaskPersonRow>, String> {
+    sqlx::query_as::<_, ProjectTaskPersonRow>(
+        "SELECT people.task_id, people.role, people.participant_id, people.created_at
+         FROM project_task_people AS people
+         JOIN project_tasks ON project_tasks.id = people.task_id
+         WHERE project_tasks.project_id = ?
+         ORDER BY people.created_at ASC, people.role ASC, people.participant_id ASC",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("load project task people: {e}"))
 }

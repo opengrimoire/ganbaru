@@ -4,7 +4,7 @@ use crate::models::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use sqlx::{AssertSqlSafe, Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, Sqlite, SqliteExecutor, SqlitePool, Transaction};
 use std::{collections::BTreeMap, path::Path};
 
 const EXPORT_VERSION: i64 = 1;
@@ -157,7 +157,9 @@ pub async fn export_graph(
     })
 }
 
-pub async fn project_history_source_rows(
+/// Every row version history can store, read without a project scope.
+#[cfg(test)]
+pub(crate) async fn project_history_source_rows(
     pool: &SqlitePool,
 ) -> Result<BTreeMap<String, Vec<Value>>, String> {
     let excluded = [
@@ -166,7 +168,6 @@ pub async fn project_history_source_rows(
         "notes_data_source_rollup_cache",
         "notes_link_facts",
         "notes_link_facts_state",
-        "notes_local_users",
         "notes_page_history_settings",
         "notes_page_history_snapshots",
         "notes_page_template_blocks",
@@ -228,10 +229,13 @@ async fn discover_notes_tables(pool: &SqlitePool) -> Result<Vec<ExportTable>, St
     Ok(tables)
 }
 
-async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, String> {
+async fn table_columns(
+    executor: impl SqliteExecutor<'_>,
+    table: &str,
+) -> Result<Vec<String>, String> {
     let sql = format!("PRAGMA table_info({})", quote_identifier(table));
     let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
-        .fetch_all(pool)
+        .fetch_all(executor)
         .await
         .map_err(|e| format!("inspect Notes graph export table {table}: {e}"))?;
     rows.into_iter()
@@ -242,23 +246,37 @@ async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, St
         .collect()
 }
 
-async fn export_table_rows(pool: &SqlitePool, table: &ExportTable) -> Result<Vec<Value>, String> {
-    if table.columns.is_empty() {
-        return Ok(Vec::new());
-    }
-    let args = table
-        .columns
+/// The exported JSON object of one row, as a SQL expression.
+fn row_json_expression(table: &str, columns: &[String]) -> String {
+    let args = columns
         .iter()
         .flat_map(|column| {
             [
                 quote_string_literal(column),
-                column_value_expression(&table.name, column),
+                column_value_expression(table, column),
             ]
         })
         .collect::<Vec<_>>()
         .join(", ");
+    format!("json_object({args})")
+}
+
+fn decode_rows(table: &str, rows: Vec<String>) -> Result<Vec<Value>, String> {
+    rows.into_iter()
+        .map(|row_json| {
+            serde_json::from_str(&row_json)
+                .map_err(|e| format!("decode Notes graph row from {table}: {e}"))
+        })
+        .collect()
+}
+
+async fn export_table_rows(pool: &SqlitePool, table: &ExportTable) -> Result<Vec<Value>, String> {
+    if table.columns.is_empty() {
+        return Ok(Vec::new());
+    }
     let sql = format!(
-        "SELECT json_object({args}) AS row_json FROM {} ORDER BY {}",
+        "SELECT {} AS row_json FROM {} ORDER BY {}",
+        row_json_expression(&table.name, &table.columns),
         quote_identifier(&table.name),
         order_by_columns(&table.name, &table.columns)
     );
@@ -266,22 +284,46 @@ async fn export_table_rows(pool: &SqlitePool, table: &ExportTable) -> Result<Vec
         .fetch_all(pool)
         .await
         .map_err(|e| format!("export Notes graph table {}: {e}", table.name))?;
-    rows.into_iter()
-        .map(|row_json| {
-            serde_json::from_str(&row_json)
-                .map_err(|e| format!("decode Notes graph row from {}: {e}", table.name))
-        })
-        .collect()
+    decode_rows(&table.name, rows)
+}
+
+/// Exports the rows of one table that match a condition, in the form and order of a whole table
+/// export. `tie_break` names the columns that order rows the export order leaves equal, or is
+/// empty when that order is total. The condition and the tie break are SQL and never user input.
+pub(crate) async fn selected_table_rows(
+    tx: &mut Transaction<'_, Sqlite>,
+    table: &'static str,
+    condition: &str,
+    tie_break: &'static str,
+    binds: &[&str],
+) -> Result<Vec<Value>, String> {
+    let columns = table_columns(&mut **tx, table).await?;
+    if columns.is_empty() {
+        return Err(format!("Notes graph table {table} is missing"));
+    }
+    let separator = if tie_break.is_empty() { "" } else { ", " };
+    let sql = format!(
+        "SELECT {} AS row_json FROM {} WHERE {condition} ORDER BY {}{separator}{tie_break}",
+        row_json_expression(table, &columns),
+        quote_identifier(table),
+        order_by_columns(table, &columns)
+    );
+    let mut query = sqlx::query_scalar::<_, String>(AssertSqlSafe(sql.as_str()));
+    for bind in binds {
+        query = query.bind(*bind);
+    }
+    let rows = query
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| format!("select Notes graph rows from {table}: {e}"))?;
+    decode_rows(table, rows)
 }
 
 fn should_skip_table(name: &str) -> bool {
     name.starts_with("notes_search_fts")
         || name.starts_with("notes_history_")
         || name.starts_with("notes_project_history_")
-        || matches!(
-            name,
-            "notes_blocks_next" | "notes_pages_next" | "notes_page_history_snapshots_next"
-        )
+        || name == "notes_search_dirty"
 }
 
 fn table_family(name: &str) -> TableFamily {
@@ -301,7 +343,6 @@ fn table_family(name: &str) -> TableFamily {
     if matches!(
         name,
         "notes_undo_state"
-            | "notes_local_users"
             | "notes_comment_thread_reads"
             | "notes_comment_thread_mutes"
             | "notes_page_notification_settings"

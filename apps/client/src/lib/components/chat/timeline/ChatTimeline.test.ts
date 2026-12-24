@@ -10,6 +10,9 @@ import type {
 } from "$lib/chat/contracts";
 import { getChat } from "$lib/stores/chat.svelte";
 import ChatTimeline from "./ChatTimeline.svelte";
+import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
+
+localChatParticipant.id = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 
 const timestamp = "2026-07-29T12:00:00.000Z";
 
@@ -62,7 +65,7 @@ describe("ChatTimeline", () => {
     vi.unstubAllGlobals();
   });
 
-  it("offers reaction, copy, and more actions in the floating user message toolbar", async () => {
+  it("offers copy and more actions, and no reactions, in the floating toolbar of a message that stays on this device", async () => {
     const chat = getChat();
     chat.timelineItems = [message("user-message", null, "user", "Please check this")];
     const target = mountTimeline();
@@ -70,7 +73,6 @@ describe("ChatTimeline", () => {
 
     const actions = [...target.querySelectorAll<HTMLButtonElement>(".chat-user-message .message-action-controls button")];
     expect(actions.map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Add reaction",
       "Copy",
       "More Chat actions",
     ]);
@@ -90,7 +92,7 @@ describe("ChatTimeline", () => {
     expect(target.querySelector(".chat-process-toggle")?.textContent).not.toContain("Ran commands");
     const answerActions = target.querySelector(".chat-participant-header + .message-action-controls");
     expect(answerActions?.querySelector('button[aria-label="Copy"]')).not.toBeNull();
-    expect(answerActions?.querySelector('button[aria-label="Add reaction"]')).not.toBeNull();
+    expect(answerActions?.querySelector('button[aria-label="Add reaction"]')).toBeNull();
     expect(answerActions?.textContent?.trim()).toBe("");
     expect(answerActions?.textContent).not.toContain("2s");
     expect(answerActions?.closest(".chat-timeline-row")?.querySelector(".chat-participant-header")).not.toBeNull();
@@ -109,25 +111,6 @@ describe("ChatTimeline", () => {
     target.querySelector<HTMLElement>(".chat-timeline-scroller")?.dispatchEvent(new Event("pointerleave"));
     await tick();
     expect(answerActions?.classList.contains("visible")).toBe(false);
-  });
-
-  it("renders and removes the local participant from a selected reaction", async () => {
-    const chat = getChat();
-    chat.timelineItems = [message("reaction-message", null, "user", "React to this")];
-    chat.toggleSessionMessageReaction("timeline:reaction-message", "emoji:✅", "Alice");
-    const target = mountTimeline();
-    await tick();
-
-    const reaction = target.querySelector<HTMLButtonElement>(".message-reaction-chip");
-    expect(reaction?.textContent).toContain("1");
-    expect(reaction?.getAttribute("aria-pressed")).toBe("true");
-    expect(reaction?.dataset.appTooltip).toBe("You reacted");
-    expect(reaction?.compareDocumentPosition(target.querySelector(".message-action-controls")!))
-      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-
-    reaction?.click();
-    await tick();
-    expect(target.querySelector(".message-reaction-chip")).toBeNull();
   });
 
   it("groups completed tools with the current live tool and preserves their nested rows", async () => {
@@ -161,12 +144,15 @@ describe("ChatTimeline", () => {
 
     chat.timelineItems = [
       chat.timelineItems[0] as ChatTimelineItemRead,
-      activity("read", "turn-1", "dynamic_tool_call", "Read", {
-        sequence: 3,
-        status: "completed",
-        detail: null,
-        metadata: { toolInput: { file_path: "ChatTimeline.svelte" } },
-      }),
+      {
+        ...activity("read", "turn-1", "dynamic_tool_call", "Read", {
+          sequence: 3,
+          status: "completed",
+          detail: null,
+          metadata: { toolInput: { file_path: "ChatTimeline.svelte" } },
+        }),
+        changeSequence: 5,
+      },
       message("commentary", "turn-1", "assistant", "I finished checking the file", 4),
     ];
     await tick();
@@ -242,6 +228,7 @@ function message(
     activityId,
     turnId,
     sequenceAnchor: sequence,
+    changeSequence: sequence,
     kind: "message",
     data: {
       schemaVersion: 1,
@@ -274,6 +261,7 @@ function activity(
     activityId,
     turnId,
     sequenceAnchor: options.sequence ?? 2,
+    changeSequence: options.sequence ?? 2,
     kind: "activity",
     data: {
       schemaVersion: 1,
@@ -281,7 +269,9 @@ function activity(
         activityKind,
         status: options.status ?? "completed",
         title,
-        detail: options.detail === undefined ? "Passed" : options.detail,
+        detailPreview: options.detail === undefined ? "Passed" : options.detail,
+        detailBytes: new TextEncoder().encode(options.detail === undefined ? "Passed" : options.detail ?? "").byteLength,
+        detailTruncated: false,
         providerItemId: activityId,
         metadata: options.metadata ?? {},
         createdAt: timestamp,
@@ -301,6 +291,7 @@ function timelinePage(state: "active" | "completed" = "completed"): ChatTimeline
       startedAt: timestamp,
       completedAt: state === "completed" ? "2026-07-29T12:00:02.000Z" : null,
       stopReason: state === "completed" ? "end_turn" : null,
+      errorCode: null,
       modelId: "gpt-5.6-sol",
       modelOptions: [],
       modes: { safetyMode: "ask_for_approval", interactionMode: "build" },
@@ -310,5 +301,6 @@ function timelinePage(state: "active" | "completed" = "completed"): ChatTimeline
     previousCursor: null,
     nextCursor: null,
     threadRevision: 1,
+    changeCursor: 0,
   };
 }

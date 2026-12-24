@@ -36,13 +36,13 @@ pub(crate) fn init<R: Runtime, C: serde::de::DeserializeOwned>(
 }
 
 impl<R: Runtime> MobileSync<R> {
-    /// Schedules background passes while `linked`, asks for one soon while changes are
+    /// Schedules background passes while `enrolled`, asks for one soon while changes are
     /// `pending`, and cancels that work otherwise. While `relay`, it also schedules relay passes
     /// on any connected network. `config_dir` is the app config directory the workers pass to
     /// the headless pass.
     pub fn configure(
         &self,
-        linked: bool,
+        enrolled: bool,
         pending: bool,
         relay: bool,
         config_dir: &Path,
@@ -50,7 +50,7 @@ impl<R: Runtime> MobileSync<R> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Request<'a> {
-            linked: bool,
+            enrolled: bool,
             pending: bool,
             relay: bool,
             config_dir: &'a str,
@@ -63,7 +63,7 @@ impl<R: Runtime> MobileSync<R> {
             .run_mobile_plugin::<()>(
                 "configure",
                 Request {
-                    linked,
+                    enrolled,
                     pending,
                     relay,
                     config_dir,
@@ -90,6 +90,21 @@ impl<R: Runtime> MobileSync<R> {
         self.0
             .run_mobile_plugin::<()>("setSecureWindow", SecureWindowRequest { secure })
             .map_err(|error| format!("set the secure window: {error}"))
+    }
+
+    /// Removes the posted notifications for rows of the notifications list, since the person
+    /// now sees the app, and returns whether one of them was tapped to open it.
+    pub fn take_phone_notices(&self) -> Result<bool, String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Taken {
+            opened: bool,
+        }
+
+        self.0
+            .run_mobile_plugin::<Taken>("takePhoneNotices", ())
+            .map(|taken| taken.opened)
+            .map_err(|error| format!("take phone notifications: {error}"))
     }
 }
 

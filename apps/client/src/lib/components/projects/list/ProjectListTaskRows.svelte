@@ -17,6 +17,7 @@
   import type { Theme } from "$lib/themes";
   import { collectionRowIndent } from "$lib/components/collections/row-expansion";
   import ProjectListTaskAddRow from "./ProjectListTaskAddRow.svelte";
+  import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
   import ProjectListTaskRow from "./ProjectListTaskRow.svelte";
   import type { ProjectListSubtaskQuickAdd } from "./quick-add-controller.svelte";
 
@@ -44,7 +45,6 @@
     blockedByDependencies,
     blocksDependencies,
     taskSelected,
-    sectionNameForTask,
     estimateLabel,
     customFieldDisplayValue,
     customFieldOptions,
@@ -106,7 +106,6 @@
     blockedByDependencies: (task: ProjectTask) => ProjectTaskDependency[];
     blocksDependencies: (task: ProjectTask) => ProjectTaskDependency[];
     taskSelected: (task: ProjectTask) => boolean;
-    sectionNameForTask?: (task: ProjectTask) => string | undefined;
     estimateLabel: (minutes: number) => string;
     customFieldDisplayValue: (task: ProjectTask, field: ProjectCustomField) => string | undefined;
     customFieldOptions: (field: ProjectCustomField) => ProjectCustomFieldOption[];
@@ -152,6 +151,8 @@
     subtaskQuickAdd: ProjectListSubtaskQuickAdd;
   } = $props();
 
+  const editAccess = getProjectEditAccessContext();
+
   const { t } = getLocalization();
 </script>
 
@@ -177,7 +178,6 @@
     taskSelected={taskSelected(task)}
     {gridTemplate}
     {gridMinWidth}
-    sectionName={topLevel ? sectionNameForTask?.(task) : undefined}
     draggable={topLevel && (canStartTaskDrag?.(task) ?? false)}
     dragging={draggingTaskId === task.id}
     dropPending={dropPendingTaskId === task.id}
@@ -234,7 +234,7 @@
       {#each subtasks as subtask (subtask.id)}
         {@render taskRow(subtask, 1, 0, false)}
       {/each}
-      {#if !task.archivedAt}
+      {#if !task.archivedAt && editAccess.of(task.projectId).tasks}
         <ProjectListTaskAddRow
           mode="subtask"
           rowId={task.id}

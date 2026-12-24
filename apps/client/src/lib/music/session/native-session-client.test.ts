@@ -106,6 +106,39 @@ describe("native Music command projection", () => {
     expect(apply).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the queue of a first frame that a newer command reply overtakes", async () => {
+    const apply = vi.fn();
+    const client = new NativeMusicSessionClient({ snapshot: apply, effect: async () => undefined, error: vi.fn() });
+    let deliver: (() => void) | undefined;
+    mocks.readFrame.mockImplementationOnce((id: string, sequence: number) => new Promise((resolve) => {
+      deliver = () => resolve(mocks.frames.get(`${id}:${sequence}`));
+    }));
+    await client.connect();
+    const reply = { ...snapshot(2), queue: null };
+    mocks.command.mockResolvedValueOnce(reply);
+    await client.command({ kind: "online", online: true });
+    expect(apply.mock.calls).toEqual([[reply]]);
+    deliver?.();
+    await vi.waitFor(() => expect(mocks.acknowledge).toHaveBeenCalledWith(expect.any(String), 1));
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenLastCalledWith({ ...reply, queue: [] });
+  });
+
+  it("drops a late queue that a newer queue revision replaced", async () => {
+    const apply = vi.fn();
+    const client = new NativeMusicSessionClient({ snapshot: apply, effect: async () => undefined, error: vi.fn() });
+    let deliver: (() => void) | undefined;
+    mocks.readFrame.mockImplementationOnce((id: string, sequence: number) => new Promise((resolve) => {
+      deliver = () => resolve(mocks.frames.get(`${id}:${sequence}`));
+    }));
+    await client.connect();
+    mocks.command.mockResolvedValueOnce({ ...snapshot(2), queueRevision: 2, queue: null });
+    await client.command({ kind: "next" });
+    deliver?.();
+    await vi.waitFor(() => expect(mocks.acknowledge).toHaveBeenCalledWith(expect.any(String), 1));
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
   it("consumes browser effects in order before acknowledging their frame", async () => {
     let finish: (() => void) | undefined;
     const effect = vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; })).mockResolvedValue(undefined);
@@ -121,17 +154,22 @@ describe("native Music command projection", () => {
   });
 
   it("retries a lost acknowledgement on heartbeat without replaying browser effects", async () => {
-    const effect = vi.fn(async () => undefined); const error = vi.fn();
-    const client = new NativeMusicSessionClient({ snapshot: vi.fn(), effect, error });
+    const effect = vi.fn(async () => undefined); const error = vi.fn(); const unsettled = vi.fn();
+    const client = new NativeMusicSessionClient({ snapshot: vi.fn(), effect, error, unsettled });
     await client.connect();
     await vi.waitFor(() => expect(mocks.acknowledge).toHaveBeenCalledTimes(1));
+    expect(client.needsRetry).toBe(false);
     mocks.acknowledge.mockRejectedValueOnce(new Error("ACK response lost"));
     receive(frame(2, snapshot(2), [{ kind: "play", generation: 1 }]));
     await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    // The lost acknowledgement asks for a heartbeat, which a settled stream never needs.
+    expect(client.needsRetry).toBe(true);
+    expect(unsettled).toHaveBeenCalledTimes(1);
     const pending: unknown = mocks.acknowledge.mock.calls.at(-1);
     await client.host(true);
     expect(mocks.acknowledge.mock.calls.at(-1)).toEqual(pending);
     expect(effect).toHaveBeenCalledTimes(1);
+    expect(client.needsRetry).toBe(false);
   });
 
   it("acknowledges a duplicate frame without applying its effects again", async () => {
@@ -209,10 +247,12 @@ describe("native Music command projection", () => {
     await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1));
     expect(effect).not.toHaveBeenCalled();
     expect(mocks.acknowledge).toHaveBeenCalledTimes(1);
+    expect(client.needsRetry).toBe(true);
     await client.host(true);
     expect(effect).toHaveBeenCalledTimes(1);
     expect(mocks.readFrame.mock.calls.at(-2)).toEqual(mocks.readFrame.mock.calls.at(-1));
     expect(mocks.acknowledge).toHaveBeenLastCalledWith(expect.any(String), 2);
+    expect(client.needsRetry).toBe(false);
   });
 
   it("rejects a retained frame that does not match the subscription notice", async () => {
@@ -247,5 +287,41 @@ describe("native Music command projection", () => {
     mocks.channels[0]?.onmessage({ kind: "update", subscriptionId: id, sequence: 3 });
     await Promise.resolve();
     expect(mocks.readFrame).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares one subscription between connects made while it is still subscribing", async () => {
+    let finish: (() => void) | undefined;
+    mocks.subscribe.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const client = new NativeMusicSessionClient({ snapshot: vi.fn(), effect: async () => undefined, error: vi.fn() });
+    const first = client.connect();
+    const second = client.connect();
+    expect(second).toBe(first);
+    finish?.();
+    await first;
+    await client.connect();
+    expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+    expect(mocks.host).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns to idle after a failed subscribe so the next connect subscribes again", async () => {
+    mocks.subscribe.mockImplementationOnce(() => { throw new Error("subscribe refused"); });
+    const client = new NativeMusicSessionClient({ snapshot: vi.fn(), effect: async () => undefined, error: vi.fn() });
+    await expect(client.connect()).rejects.toThrow("subscribe refused");
+    await client.connect();
+    expect(mocks.subscribe).toHaveBeenCalledTimes(2);
+    expect(mocks.subscribe.mock.calls[0]?.[0]).not.toEqual(mocks.subscribe.mock.calls[1]?.[0]);
+  });
+
+  it("reads a repeated notice once and acknowledges the repeat without applying it again", async () => {
+    const effect = vi.fn(async () => undefined);
+    const client = new NativeMusicSessionClient({ snapshot: vi.fn(), effect, error: vi.fn() });
+    await client.connect();
+    const value = frame(2, snapshot(2), [{ kind: "pause", generation: 1 }]);
+    receive(value);
+    receive(value);
+    await vi.waitFor(() => expect(mocks.acknowledge).toHaveBeenCalledTimes(3));
+    expect(mocks.readFrame).toHaveBeenCalledTimes(2);
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(mocks.acknowledge).toHaveBeenLastCalledWith(expect.any(String), 2);
   });
 });

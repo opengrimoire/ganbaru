@@ -15,7 +15,12 @@ internal enum class PassOutcome(val wire: String) {
 }
 
 /** The result of one native background pass. */
-internal data class PassResult(val outcome: PassOutcome, val discoveryNames: List<String>) {
+internal data class PassResult(
+  val outcome: PassOutcome,
+  val discoveryNames: List<String>,
+  /** System notifications for new rows of the notifications list, when the pass collected them. */
+  val phoneNotices: PhoneNotices? = null,
+) {
   companion object {
     val FAILED = PassResult(PassOutcome.FAILED, emptyList())
   }
@@ -58,8 +63,8 @@ internal object SyncScheduling {
   /** Android 12, the first release that runs expedited work as a job instead of a foreground service. */
   const val EXPEDITED_JOB_API_LEVEL = 31
 
-  /** A pass runs only for a linked device on a network that can reach a LAN coordinator. */
-  fun shouldRun(linked: Boolean, localNetwork: Boolean): Boolean = linked && localNetwork
+  /** A pass runs only for an enrolled device on a network that can reach a LAN coordinator. */
+  fun shouldRun(enrolled: Boolean, localNetwork: Boolean): Boolean = enrolled && localNetwork
 
   /** The next step after a pass; `browsed` is true once the run already browsed. */
   fun followUp(result: PassResult, browsed: Boolean): PassFollowUp = when (result.outcome) {

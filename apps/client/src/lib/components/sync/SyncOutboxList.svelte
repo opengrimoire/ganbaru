@@ -25,7 +25,7 @@
     {#each entries as entry, index (`${entry.createdAtMs}:${entry.change}:${index}`)}
       <li class="min-w-0">
         <div class="truncate text-[0.866667rem] text-foreground">{syncOutboxChangeLabel(t, entry)}</div>
-        <div class={`text-[0.75rem] ${entry.state === "rejected" ? "text-destructive" : "text-muted-foreground"}`}>
+        <div class={`text-[0.75rem] ${entry.state === "rejected" || entry.state === "lapsed" ? "text-destructive" : "text-muted-foreground"}`}>
           {syncOutboxStateLine(t, entry)}
         </div>
         <div class="text-[0.75rem] text-muted-foreground">{formatSyncTime(t, localization.locale, entry.createdAtMs, now)}</div>

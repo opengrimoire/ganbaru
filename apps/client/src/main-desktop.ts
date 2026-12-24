@@ -4,8 +4,10 @@ import { mount, tick, unmount } from "svelte";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ensureConfigLoaded, flushConfig, startConfigWindowSync } from "./lib/vault/config";
+import { loadRetryingBusy } from "./lib/vault/busy-retry";
 import { listenSyncApplied } from "./lib/api/sync";
 import { startProfileImageFileSync } from "./lib/stores/profile-image-files.svelte";
+import { startProjectPictureFileSync } from "./lib/stores/project-picture-files.svelte";
 import { getActiveVaultInfo } from "./lib/vault/state";
 import {
   getLocalization,
@@ -26,7 +28,13 @@ import {
 import { applyPlatformProfileToDocument } from "./lib/platform";
 import { installModalKeyboardRouter } from "./lib/modal-focus";
 import { finishDesktopReadiness } from "./lib/windows/desktop-readiness";
+import {
+  DESKTOP_SHELL_BACKGROUND_TOKEN,
+  readMountedRootBackground,
+} from "./lib/themes/native-background";
 import { mark as perfMark } from "$lib/stores/perf-log.svelte";
+import { appRunRequested } from "$lib/benchmark/app-run/marker";
+import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
 
 applyPlatformProfileToDocument();
 installModalKeyboardRouter();
@@ -68,7 +76,7 @@ async function hasFreshBenchmarkResumeState(): Promise<boolean> {
       isFreshBenchmarkPendingAge,
       isFreshBenchmarkTotalAge,
     } = await import("./lib/benchmark/types");
-    const json = await invoke<string | null>("read_benchmark_state");
+    const json = await readBootBenchmarkState();
     if (!json) return false;
     const parsed = JSON.parse(json) as BenchmarkBootProbe;
     return parsed.vaultMode === "benchmark"
@@ -136,12 +144,30 @@ const appPromise = (async () => {
     });
   }
 
+  /** Shows that the vault database stayed busy, with a retry, and resolves when the user retries. */
+  async function waitForBusyRetry(): Promise<void> {
+    const { default: Notice } = await import("$lib/components/ui/Notice.svelte");
+    await new Promise<void>((resolve) => {
+      const notice = mount(Notice, {
+        target,
+        props: {
+          message: getLocalization().t("vaultSetup.busy"),
+          layout: "fill",
+          onRetry: () => {
+            void unmount(notice);
+            resolve();
+          },
+        },
+      });
+    });
+  }
+
   async function mountVaultSetupView(initialError: string | null) {
-    const handoffOnboardingModulePromise = import(
-      "$lib/components/vault/handoff/VaultHandoffOnboardingView.svelte"
+    const addDeviceOnboardingModulePromise = import(
+      "$lib/components/sync/devices/AddDeviceOnboardingView.svelte"
     );
-    void handoffOnboardingModulePromise.catch(() => undefined);
-    const pairingQrModulePromise = import("$lib/components/vault/handoff/PairingQrCode.svelte");
+    void addDeviceOnboardingModulePromise.catch(() => undefined);
+    const pairingQrModulePromise = import("$lib/components/sync/devices/PairingQrCode.svelte");
     void pairingQrModulePromise.catch(() => undefined);
     const { default: VaultSetupView } = await import(
       "$lib/components/vault/VaultSetupView.svelte"
@@ -154,25 +180,34 @@ const appPromise = (async () => {
         onReady: async (info, preferenceReady) => {
           const appRuntimeReady = preferenceReady.then(async () => {
             await ensureConfigLoaded();
+            // The setup screens load the preferences store before any vault is open, so it still holds defaults.
+            const { reloadSavedPreferences } = await import("./lib/stores/preferences.svelte");
+            reloadSavedPreferences();
             startConfigWindowSync(listenSyncApplied);
             startProfileImageFileSync();
+            startProjectPictureFileSync();
             await initializeLocalizationFromConfig();
             await applyPreVaultLanguagePreference();
             await hydrateUserThemes();
           });
           void appRuntimeReady.catch(() => undefined);
-          await mountVaultHandoffOnboarding(info.vaultId, setupView, appRuntimeReady);
+          // A vault re-picked to recover from a startup error was already in use, so only a new one shows the tour then.
+          if (initialError === null || info.created) {
+            const { markWelcomeTourPending } = await import("./lib/vault/welcome-tour");
+            markWelcomeTourPending(safeStorage(), info.vaultId);
+          }
+          await mountAddDeviceOnboarding(info.vaultId, setupView, appRuntimeReady);
         },
       },
     });
     return setupView;
   }
 
-  async function mountVaultHandoffOnboarding(
-    vaultId: string,
-    currentView?: MountedRoot,
-    appRuntimeReady: Promise<void> = Promise.resolve(),
-  ) {
+  /**
+   * Starts preparing the workspace App opens with while a first-use screen shows, and returns how to open App in place
+   * of the screen then: it waits for that preparation, retrying it if it failed, and opens App only once.
+   */
+  function startDesktopAppOpening(appRuntimeReady: Promise<void>): (currentView?: MountedRoot) => Promise<MountedRoot> {
     const appModulePromise = import("./App.svelte");
     void appModulePromise.catch(() => undefined);
     const prepareWorkspace = async () => {
@@ -181,61 +216,121 @@ const appPromise = (async () => {
       const { prepareDesktopWorkspace } = await import("./lib/windows/desktop-workspace-readiness");
       await prepareDesktopWorkspace();
     };
-    // Start data preparation while pairing is visible; keep failures retryable on Continue.
     const workspacePreparation = prepareWorkspace();
     void workspacePreparation.catch((error: unknown) => {
       console.warn("Desktop workspace preparation failed:", error);
     });
-    const [{ default: VaultHandoffOnboardingView }, handoffApi] = await Promise.all([
-      import("$lib/components/vault/handoff/VaultHandoffOnboardingView.svelte"),
-      import("$lib/api/vault-handoff"),
-      import("$lib/components/vault/handoff/PairingQrCode.svelte"),
+    let opening: Promise<MountedRoot> | null = null;
+    return (currentView) => {
+      if (opening) return opening;
+      opening = Promise.all([appModulePromise, workspacePreparation.catch(prepareWorkspace)])
+        .then(async ([{ default: App }]) => {
+          await createDefaultsForNewVault();
+          if (currentView) await unmount(currentView);
+          return mount(App, { target });
+        })
+        .catch((error: unknown) => {
+          opening = null;
+          throw error;
+        });
+      return opening;
+    };
+  }
+
+  let welcomeTourModules: Promise<
+    [typeof import("$lib/components/vault/VaultWelcomeTourView.svelte"), typeof import("./lib/vault/welcome-tour")]
+  > | null = null;
+
+  /** Loads the feature tour once, so a screen before it can start the load and leave for the tour without waiting. */
+  function loadWelcomeTourModules() {
+    welcomeTourModules ??= Promise.all([
+      import("$lib/components/vault/VaultWelcomeTourView.svelte"),
+      import("./lib/vault/welcome-tour"),
+    ]).catch((error: unknown) => {
+      welcomeTourModules = null;
+      throw error;
+    });
+    return welcomeTourModules;
+  }
+
+  /** Replaces `currentView` with the feature tour of `vaultId`, whose last screen opens App through `openApp`. */
+  async function mountWelcomeTour(
+    vaultId: string,
+    openApp: (currentView?: MountedRoot) => Promise<MountedRoot>,
+    currentView?: MountedRoot,
+  ) {
+    const [{ default: VaultWelcomeTourView }, { completeWelcomeTour }] = await loadWelcomeTourModules();
+    if (currentView) await unmount(currentView);
+    let tourView: MountedRoot;
+    tourView = mount(VaultWelcomeTourView, {
+      target,
+      props: {
+        onComplete: async () => {
+          await openApp(tourView);
+          completeWelcomeTour(safeStorage(), vaultId);
+        },
+      },
+    });
+    return tourView;
+  }
+
+  /**
+   * Leaves the add device screen for the vault active by then: the feature tour when it is pending for that vault,
+   * carried over from `setupVaultId` if a synced copy replaced it, and App otherwise.
+   */
+  async function continueAfterAddDevice(
+    setupVaultId: string,
+    activeVaultId: string,
+    openApp: (currentView?: MountedRoot) => Promise<MountedRoot>,
+    currentView?: MountedRoot,
+  ): Promise<MountedRoot> {
+    const { carryWelcomeTour, welcomeTourPending } = await import("./lib/vault/welcome-tour");
+    const storage = safeStorage();
+    carryWelcomeTour(storage, setupVaultId, activeVaultId);
+    return welcomeTourPending(storage, activeVaultId)
+      ? mountWelcomeTour(activeVaultId, openApp, currentView)
+      : openApp(currentView);
+  }
+
+  async function mountAddDeviceOnboarding(
+    vaultId: string,
+    currentView?: MountedRoot,
+    appRuntimeReady: Promise<void> = Promise.resolve(),
+  ) {
+    // Start data preparation while pairing is visible; keep failures retryable on Continue.
+    const openApp = startDesktopAppOpening(appRuntimeReady);
+    const { welcomeTourPending } = await import("./lib/vault/welcome-tour");
+    if (welcomeTourPending(safeStorage(), vaultId)) void loadWelcomeTourModules().catch(() => undefined);
+    const [{ default: AddDeviceOnboardingView }, syncDevicesApi] = await Promise.all([
+      import("$lib/components/sync/devices/AddDeviceOnboardingView.svelte"),
+      import("$lib/api/sync-devices"),
+      import("$lib/components/sync/devices/PairingQrCode.svelte"),
     ]);
-    const initialStatus = await handoffApi.readPairingStatus().catch((error: unknown) => {
-      console.warn("Vault linking is unavailable; skipping the linking step:", error);
+    const initialStatus = await syncDevicesApi.readPairingStatus().catch((error: unknown) => {
+      console.warn("Device pairing is unavailable; skipping the add device step:", error);
       return null;
     });
     if (!initialStatus) {
-      // Linking can be disabled for this run; Settings explains it, and startup must continue.
-      const [{ default: App }] = await Promise.all([
-        appModulePromise,
-        workspacePreparation.catch(prepareWorkspace),
-      ]);
-      if (currentView) await unmount(currentView);
-      return mount(App, { target });
+      // Pairing can be disabled for this run; Settings explains it, and startup must continue.
+      return continueAfterAddDevice(vaultId, vaultId, openApp, currentView);
     }
-    const initialInvitation = initialStatus.linked
+    const initialInvitation = initialStatus.enrolled
       ? null
-      : await handoffApi.createPairingInvitation();
+      : await syncDevicesApi.createPairingInvitation();
 
     if (currentView) await unmount(currentView);
 
     let onboardingView: MountedRoot;
-    let transitionPromise: Promise<void> | null = null;
-    const openApp = (): Promise<void> => {
-      if (transitionPromise) return transitionPromise;
-      perfMark("boot.onboarding-continue");
-      transitionPromise = Promise.all([
-        appModulePromise,
-        workspacePreparation.catch(prepareWorkspace),
-      ])
-        .then(async ([{ default: App }]) => {
-          await unmount(onboardingView);
-          mount(App, { target });
-        })
-        .catch((error: unknown) => {
-          transitionPromise = null;
-          throw error;
-        });
-      return transitionPromise;
-    };
-    onboardingView = mount(VaultHandoffOnboardingView, {
+    onboardingView = mount(AddDeviceOnboardingView, {
       target,
       props: {
         vaultId,
         initialInvitation,
         initialStatus,
-        onComplete: openApp,
+        onComplete: async (activeVaultId: string) => {
+          perfMark("boot.onboarding-continue");
+          await continueAfterAddDevice(vaultId, activeVaultId, openApp, onboardingView);
+        },
       },
     });
     perfMark("boot.onboarding-mounted");
@@ -243,33 +338,49 @@ const appPromise = (async () => {
   }
 
   let benchmarkResumePending = false;
+  let appModule: Promise<typeof import("./App.svelte")>;
   try {
     const activeVault = await getActiveVaultInfo();
     if (!activeVault) {
       return await mountVaultSetupView(null);
     }
-    await ensureConfigLoaded();
+    // The shell's chunk loads while the vault's config, language, and themes are read; it is evaluated only once the
+    // active vault identity is set and mounts only after those are applied.
+    appModule = import("./App.svelte");
+    void appModule.catch(() => undefined);
+    // A busy database leaves the vault fine, so it is retried here instead of opening setup.
+    await loadRetryingBusy(ensureConfigLoaded, waitForBusyRetry);
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
+    startProjectPictureFileSync();
     await initializeLocalizationFromConfig();
     await applyPreVaultLanguagePreference();
     benchmarkResumePending = await hasFreshBenchmarkResumeState();
     if (!benchmarkResumePending) {
       await hydrateUserThemes();
-      const { vaultHandoffOnboardingCompleted } = await import(
-        "./lib/vault/handoff-onboarding"
+    }
+    // A measured app run opens its vault the way a returning user does, so first-use screens never stand in front of
+    // the shell it measures.
+    if (!benchmarkResumePending && !appRunRequested()) {
+      const { addDeviceOnboardingCompleted } = await import(
+        "./lib/sync/add-device-onboarding"
       );
-      if (!vaultHandoffOnboardingCompleted(safeStorage(), activeVault.vaultId)) {
-        return await mountVaultHandoffOnboarding(activeVault.vaultId);
+      if (!addDeviceOnboardingCompleted(safeStorage(), activeVault.vaultId)) {
+        return await mountAddDeviceOnboarding(activeVault.vaultId);
+      }
+      const { welcomeTourPending } = await import("./lib/vault/welcome-tour");
+      if (welcomeTourPending(safeStorage(), activeVault.vaultId)) {
+        return await mountWelcomeTour(activeVault.vaultId, startDesktopAppOpening(Promise.resolve()));
       }
     }
   } catch (err) {
     console.warn("Could not load the active vault:", err);
+    // VaultSetupView matches this native text to a localized message and never shows it.
     const vaultError = err instanceof Error ? err.message : String(err);
     return await mountVaultSetupView(vaultError);
   }
 
-  const { default: App } = await import("./App.svelte");
+  const { default: App } = await appModule;
   if (!benchmarkResumePending && isMainWindow) {
     const { prepareDesktopWorkspace } = await import("./lib/windows/desktop-workspace-readiness");
     await prepareDesktopWorkspace().catch((error: unknown) => {
@@ -277,6 +388,7 @@ const appPromise = (async () => {
       console.error("Desktop workspace preparation failed:", error);
     });
   }
+  await createDefaultsForNewVault();
   return mount(App, {
     target,
   });
@@ -287,7 +399,15 @@ void finishDesktopReadiness({
   flushUpdates: tick,
   document,
   revealMainWindow: getCurrentWindow().label === "main"
-    ? () => invoke<void>("reveal_main_window")
+    ? () => {
+      const background = readMountedRootBackground(
+        document.getElementById("app")!,
+        DESKTOP_SHELL_BACKGROUND_TOKEN,
+      );
+      return invoke<void>("reveal_main_window", {
+        background: background ? [background.r, background.g, background.b] : null,
+      });
+    }
     : null,
   onError: (error) => {
     console.error("Failed to reveal the initialized main window:", error);
@@ -295,3 +415,13 @@ void finishDesktopReadiness({
 });
 
 export default appPromise;
+
+/** Creates the default tags and playlists in the active vault if it was just created, without stopping startup when that fails. */
+async function createDefaultsForNewVault(): Promise<void> {
+  try {
+    const { createPendingNewVaultDefaults } = await import("$lib/vault/new-vault-defaults-runtime");
+    await createPendingNewVaultDefaults();
+  } catch (error) {
+    console.warn("Could not create the default content of the new vault:", error);
+  }
+}

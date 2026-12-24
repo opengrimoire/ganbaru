@@ -23,7 +23,7 @@
   const options = $derived(roles.map((role) => ({
     value: role,
     label: t(`contacts.role.${role}`),
-    summary: t(`contacts.role.summary.${role}`),
+    help: t(`contacts.role.summary.${role}`),
   })));
 
   function changeRole(next: string): void {

@@ -19,6 +19,8 @@ chrono = { workspace = true }
 ring = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
+x25519-dalek = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

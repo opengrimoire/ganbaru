@@ -114,6 +114,50 @@ pub async fn record_unchanged_location(
     Ok(true)
 }
 
+/// Returns whether the stored cover of the item at `relative_path` is embedded in its file.
+pub async fn has_embedded_artwork(
+    transaction: &mut Transaction<'_, Sqlite>,
+    root_id: &str,
+    relative_path: &str,
+) -> MusicLibraryResult<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM music_local_locations AS location
+            JOIN music_library_items AS item ON item.id = location.item_id
+            WHERE location.root_id = ? AND location.relative_path = ?
+              AND item.original_artwork_identity LIKE 'embedded:%'
+         )",
+    )
+    .bind(root_id)
+    .bind(relative_path)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(|error| MusicLibraryError::database("load stored music cover", error))
+}
+
+/// Stores the cover this device found for the item at `relative_path`, when it differs.
+pub async fn record_artwork_identity(
+    transaction: &mut Transaction<'_, Sqlite>,
+    root_id: &str,
+    relative_path: &str,
+    artwork_identity: Option<&str>,
+) -> MusicLibraryResult<()> {
+    sqlx::query(
+        "UPDATE music_library_items SET original_artwork_identity = ?
+         WHERE id = (SELECT item_id FROM music_local_locations
+                     WHERE root_id = ? AND relative_path = ?)
+           AND original_artwork_identity IS NOT ?",
+    )
+    .bind(artwork_identity)
+    .bind(root_id)
+    .bind(relative_path)
+    .bind(artwork_identity)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|error| MusicLibraryError::database("record music cover", error))?;
+    Ok(())
+}
+
 /// Whether persisting a scanned file needed portable writes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocalScanOutcome {
@@ -149,6 +193,13 @@ pub async fn persist_scanned_file(
         )
         .await?
     {
+        record_artwork_identity(
+            transaction,
+            root_id,
+            values.relative_path,
+            values.artwork_identity,
+        )
+        .await?;
         return Ok(LocalScanOutcome::Unchanged);
     }
     let item_id = creatable_key(

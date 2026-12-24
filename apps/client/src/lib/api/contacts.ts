@@ -8,8 +8,8 @@ import {
   readSafeInteger,
   readString,
   readUtcTimestamp,
-} from "$lib/chat/validation/readers";
-import { parseQrMatrix, type PairingQrMatrix } from "./vault-handoff";
+} from "$lib/utils/readers";
+import { parseQrMatrix, type PairingQrMatrix } from "./sync-devices";
 
 /** Wire trust scopes as the Rust side stores them. */
 export const CONTACT_TRUST_KINDS = ["not_allowed", "once", "seven_days", "thirty_days", "until_revoked"] as const;
@@ -31,6 +31,8 @@ export const CONTACTS_ERROR_CODES = [
   "invalid_card",
   "card_revoked",
   "recipient_unreachable",
+  "mailbox_full",
+  "own_mailbox_missing",
   "revision_conflict",
   "failed",
 ] as const;
@@ -53,6 +55,8 @@ export interface ContactCardData {
   color: number;
   /** Empty when nobody can reach this person right now. */
   endpointHint: string;
+  /** Whether the card names a relay mailbox that takes requests while this device is away. */
+  hasMailbox: boolean;
 }
 
 export interface LocalContactCard {
@@ -63,6 +67,8 @@ export interface LocalContactCard {
 
 export interface ParsedContactCard {
   displayName: string;
+  /** The full name the card shares, `null` when the person shares none. */
+  fullName: string | null;
   color: number;
   verificationCode: string;
   publicKey: string;
@@ -77,6 +83,8 @@ export interface Contact {
   id: string;
   publicKey: string;
   displayName: string;
+  /** The full name the contact's card shares, `null` when they share none. */
+  fullName: string | null;
   color: number;
   state: ContactState;
   inviteTrust: ContactTrustKind;
@@ -96,6 +104,8 @@ export interface ContactRequest {
   publicKey: string;
   contactId: string;
   displayName: string;
+  /** The full name the request's card shares, `null` when the person shares none. */
+  fullName: string | null;
   color: number;
   verificationCode: string;
   inviteTrust: ContactTrustKind;
@@ -178,6 +188,7 @@ function readCard(value: unknown, label: string): ContactCardData {
     displayName: readString(record.displayName, `${label}.displayName`),
     color: readColor(record.color, `${label}.color`),
     endpointHint: readString(record.endpointHint, `${label}.endpointHint`),
+    hasMailbox: readBoolean(record.hasMailbox, `${label}.hasMailbox`),
   };
 }
 
@@ -193,6 +204,7 @@ export function parseParsedContactCard(value: unknown): ParsedContactCard {
   const record = readRecord(value, "parsed card");
   return {
     displayName: readString(record.displayName, "parsed card.displayName"),
+    fullName: readNullable(record.fullName, "parsed card.fullName", readString),
     color: readColor(record.color, "parsed card.color"),
     verificationCode: readString(record.verificationCode, "parsed card.verificationCode"),
     publicKey: readString(record.publicKey, "parsed card.publicKey"),
@@ -211,6 +223,7 @@ function readContact(value: unknown, label: string): Contact {
     id: readString(record.id, `${label}.id`),
     publicKey: readString(record.publicKey, `${label}.publicKey`),
     displayName: readString(record.displayName, `${label}.displayName`),
+    fullName: readNullable(record.fullName, `${label}.fullName`, readString),
     color: readColor(record.color, `${label}.color`),
     state: readEnum(record.state, CONTACT_STATES, `${label}.state`),
     inviteTrust: readEnum(record.inviteTrust, CONTACT_TRUST_KINDS, `${label}.inviteTrust`),
@@ -233,6 +246,7 @@ function readRequest(value: unknown, label: string): ContactRequest {
     publicKey: readString(record.publicKey, `${label}.publicKey`),
     contactId: readString(record.contactId, `${label}.contactId`),
     displayName: readString(record.displayName, `${label}.displayName`),
+    fullName: readNullable(record.fullName, `${label}.fullName`, readString),
     color: readColor(record.color, `${label}.color`),
     verificationCode: readString(record.verificationCode, `${label}.verificationCode`),
     inviteTrust: readEnum(record.inviteTrust, CONTACT_TRUST_KINDS, `${label}.inviteTrust`),
@@ -299,6 +313,18 @@ export function decodeContactCardQr(width: number, height: number, luma: Uint8Ar
 export function sendContactRequest(cardText: string, trust: ContactTrustChoice): Promise<ContactsSnapshot> {
   return invokeContacts("contacts_send_request", parseContactsSnapshot, {
     request: { cardText, inviteTrust: trust.inviteTrust, messageTrust: trust.messageTrust },
+  });
+}
+
+/**
+ * Sends a contact request to a person who shares a space with the user, from the signed card they publish there.
+ *
+ * @param publicKey The person's public key as text.
+ * @param trust The trust the person gets once they accept.
+ */
+export function sendMemberContactRequest(publicKey: string, trust: ContactTrustChoice): Promise<ContactsSnapshot> {
+  return invokeContacts("contacts_send_member_request", parseContactsSnapshot, {
+    request: { publicKey, inviteTrust: trust.inviteTrust, messageTrust: trust.messageTrust },
   });
 }
 

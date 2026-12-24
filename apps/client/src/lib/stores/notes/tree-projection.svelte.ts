@@ -44,7 +44,8 @@ export class NotesTreeProjectionController {
 
   replaceBlock(block: NotesBlock): void {
     const previous = this.blocksById[block.id];
-    this.blocksById = { ...this.blocksById, [block.id]: block };
+    // One key changes in place, so a keystroke costs the same on any page size; readers track keys.
+    this.blocksById[block.id] = block;
     this.rememberChildVisibility(block);
     // Type, indentation, and collapsed state affect outline rendering without changing sibling order.
     if (previous && (previous.type !== block.type || blockIndent(previous) !== blockIndent(block)

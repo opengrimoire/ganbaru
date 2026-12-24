@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  dayNameFormatForWidth,
   parseCalendarDate,
   formatCalendarDate,
   formatCalendarDateWithSeconds,
   formatDatePart,
+  formatDayName,
   formatMonthYear,
   startOfWeek,
   getWeekDays,
@@ -15,6 +17,7 @@ import {
   durationMinutes,
   snapToGrid,
   snapSimpleClickStartMinute,
+  createSelectionRange,
   clampMinute,
   eventsForDay,
   allDayEventsForDay,
@@ -95,6 +98,20 @@ describe("formatMonthYear", () => {
     const date = new Date(2026, 8, 1);
     expect(formatMonthYear(date, "en-US")).toBe("September 2026");
     expect(formatMonthYear(date, "en-US", "short")).toBe("Sep 2026");
+  });
+
+  it("capitalizes month names in locales that write them in lowercase", () => {
+    const date = new Date(2026, 10, 1);
+    expect(formatMonthYear(date, "es")).toBe("Noviembre de 2026");
+  });
+});
+
+describe("formatDayName", () => {
+  it("capitalizes day names in locales that write them in lowercase", () => {
+    const sunday = new Date(2026, 10, 8);
+    expect(formatDayName(sunday, "long", "es")).toBe("Domingo");
+    expect(formatDayName(sunday, "long", "en-US")).toBe("Sunday");
+    expect(formatDayName(sunday, "none", "es")).toBe("");
   });
 });
 
@@ -1294,5 +1311,50 @@ describe("computeViewWindow", () => {
     const b = computeViewWindow(new Date(2026, 3, 1), "month");
     expect(a.start.toString()).toBe(b.start.toString());
     expect(a.end.toString()).toBe(b.end.toString());
+  });
+});
+
+describe("dayNameFormatForWidth", () => {
+  it("shortens the day name as the column narrows", () => {
+    expect(dayNameFormatForWidth(240)).toBe("long");
+    expect(dayNameFormatForWidth(110)).toBe("long");
+    expect(dayNameFormatForWidth(109.5)).toBe("short");
+    expect(dayNameFormatForWidth(60)).toBe("short");
+    expect(dayNameFormatForWidth(59)).toBe("narrow");
+    expect(dayNameFormatForWidth(36)).toBe("narrow");
+    expect(dayNameFormatForWidth(35)).toBe("none");
+    expect(dayNameFormatForWidth(0)).toBe("none");
+  });
+});
+
+describe("createSelectionRange", () => {
+  it("starts as the slot the press landed in", () => {
+    expect(createSelectionRange(608, 609, 15)).toEqual({ startMinute: 600, endMinute: 615 });
+    expect(createSelectionRange(614, 614, 15)).toEqual({ startMinute: 600, endMinute: 615 });
+  });
+
+  it("grows down through the slot under the pointer", () => {
+    expect(createSelectionRange(608, 631, 15)).toEqual({ startMinute: 600, endMinute: 645 });
+  });
+
+  it("grows up to the start of the pressed slot", () => {
+    expect(createSelectionRange(608, 571, 15)).toEqual({ startMinute: 570, endMinute: 600 });
+    expect(createSelectionRange(480, 360, 15)).toEqual({ startMinute: 360, endMinute: 480 });
+  });
+
+  it("returns to the start of the pressed slot after growing down and moving back up", () => {
+    expect(createSelectionRange(480, 600, 15)).toEqual({ startMinute: 480, endMinute: 615 });
+    expect(createSelectionRange(480, 365, 15)).toEqual({ startMinute: 360, endMinute: 480 });
+  });
+
+  it("follows the zoom's slot length", () => {
+    expect(createSelectionRange(608, 608, 5)).toEqual({ startMinute: 605, endMinute: 610 });
+    expect(createSelectionRange(608, 608, 30)).toEqual({ startMinute: 600, endMinute: 630 });
+  });
+
+  it("stays inside the day", () => {
+    expect(createSelectionRange(1435, 1500, 15)).toEqual({ startMinute: 1425, endMinute: 1440 });
+    expect(createSelectionRange(5, -40, 15)).toEqual({ startMinute: 0, endMinute: 15 });
+    expect(createSelectionRange(20, -40, 15)).toEqual({ startMinute: 0, endMinute: 15 });
   });
 });

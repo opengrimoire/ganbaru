@@ -1,4 +1,4 @@
-use super::helpers::migrated_memory_pool;
+use super::helpers::{migrated_memory_pool, unseeded_memory_pool};
 
 const PUBLIC_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const OTHER_KEY: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
@@ -9,7 +9,7 @@ const NOW: &str = "2026-10-07T12:00:00.000Z";
 #[test]
 fn schema_creates_contacts_storage_with_an_immutable_single_local_identity() {
     super::block_on(async {
-        let pool = migrated_memory_pool().await;
+        let pool = unseeded_memory_pool().await;
         for table in [
             "contacts_local_identity",
             "contact_card",
@@ -151,6 +151,41 @@ fn contacts_enforce_derived_ids_trust_kinds_state_and_revision_bumps() {
             .await
             .unwrap();
         assert_eq!(revision, 5, "updates bump the revision");
+    });
+}
+
+#[test]
+fn contacts_keep_an_optional_bounded_card() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        sqlx::query(
+            "INSERT INTO contacts (id, public_key, display_name, created_at, updated_at)
+             VALUES (?, ?, 'Ana', ?, ?)",
+        )
+        .bind(CONTACT_ID)
+        .bind(PUBLIC_KEY)
+        .bind(NOW)
+        .bind(NOW)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let card: Option<String> = sqlx::query_scalar("SELECT card FROM contacts WHERE id = ?")
+            .bind(CONTACT_ID)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            card, None,
+            "a contact may be stored before any card arrives"
+        );
+        let set_card = |card: String| {
+            sqlx::query("UPDATE contacts SET card = ? WHERE id = ?")
+                .bind(card)
+                .bind(CONTACT_ID)
+        };
+        set_card("c".repeat(1024)).execute(&pool).await.unwrap();
+        assert!(set_card(String::new()).execute(&pool).await.is_err());
+        assert!(set_card("c".repeat(1025)).execute(&pool).await.is_err());
     });
 }
 

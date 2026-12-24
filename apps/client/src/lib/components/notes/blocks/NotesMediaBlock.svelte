@@ -8,7 +8,9 @@
   } from "$lib/api/notes/file-assets";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { notesErrorDetail } from "$lib/notes/failure";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import {
     mediaCaptionPlainText,
@@ -89,6 +91,8 @@
   } = $props();
 
   const localization = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
   const { t } = localization;
   const locale = $derived(localization.locale);
   let urlInput: HTMLInputElement | null = $state(null);
@@ -170,7 +174,7 @@
       })
       .catch((error) => {
         if (cancelled) return;
-        localPreviewError = error instanceof Error ? error.message : String(error);
+        localPreviewError = notesErrorDetail(error);
       });
     return () => {
       cancelled = true;
@@ -238,7 +242,7 @@
   }
 
   function commitDrafts(): void {
-    if (draftIssue) return;
+    if (draftIssue || !editable) return;
     openError = null;
     if (localAssetPath) {
       onMediaChange(
@@ -269,7 +273,7 @@
         : (asset.originalName ?? undefined);
       onMediaChange(block.id, "", captionDraft, assetName, { type: "attach", asset });
     } catch (error) {
-      localFileError = error instanceof Error ? error.message : String(error);
+      localFileError = notesErrorDetail(error);
     } finally {
       isPickingLocalFile = false;
     }
@@ -328,7 +332,7 @@
       openError = null;
       await openNotesExternalUrl(urlDraft.trim());
     } catch (error) {
-      openError = error instanceof Error ? error.message : String(error);
+      openError = notesErrorDetail(error);
     }
   }
 </script>
@@ -356,6 +360,7 @@
             nameDraft = event.currentTarget.value;
             openError = null;
           }}
+          readonly={!editable}
           onblur={commitDrafts}
           onkeydown={handleKeydown}
         />
@@ -382,6 +387,7 @@
             urlDraft = event.currentTarget.value;
             openError = null;
           }}
+          readonly={!editable}
           onblur={commitDrafts}
           onkeydown={handleKeydown}
         />
@@ -396,6 +402,7 @@
           captionDraft = event.currentTarget.value;
           openError = null;
         }}
+        readonly={!editable}
         onblur={commitDrafts}
         onkeydown={handleKeydown}
       />
@@ -405,7 +412,7 @@
         </p>
       {:else if localPreviewError}
         <p class="text-[0.733333rem] text-muted-foreground">
-          {t("notes.mediaLocalPreviewUnavailable", localPreviewError)}
+          {t("notes.mediaLocalPreviewUnavailable")}
         </p>
       {/if}
       {#if sourceStatusMessage}
@@ -414,13 +421,13 @@
         </p>
       {/if}
       {#if localFileError}
-        <Notice class="text-[0.733333rem]" message={t("notes.mediaLocalAttachFailed", localFileError)} copy={localFileError} />
+        <Notice class="text-[0.733333rem]" message={t("notes.mediaLocalAttachFailed")} copy={localFileError} />
       {/if}
       {#if openError}
-        <Notice class="text-[0.733333rem]" message={t("notes.openMediaFailed", openError)} copy={openError} />
+        <Notice class="text-[0.733333rem]" message={t("notes.openMediaFailed")} copy={openError} />
       {/if}
     </div>
-    {#if nativeFilePickerAvailable}
+    {#if nativeFilePickerAvailable && editable}
       <button
         type="button"
         class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-wait disabled:opacity-40"
@@ -435,7 +442,7 @@
         <Upload class="size-4" />
       </button>
     {/if}
-    {#if localAssetPath}
+    {#if localAssetPath && editable}
       <button
         type="button"
         class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"

@@ -1,4 +1,3 @@
-use serde::Deserialize;
 use std::sync::{
     LazyLock, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, Ordering},
@@ -59,15 +58,91 @@ struct PomodoroTrayState {
     phase: String,
     remaining_seconds: u32,
     total_seconds: u32,
-    is_running: bool,
-    is_active: bool,
-    can_pause_resume: bool,
-    can_add_focus_time: bool,
-    paused_pulse_frame: Option<u8>,
+    activity: TrayFocusActivity,
     native_context: Option<crate::pomodoro::FocusNativeContext>,
 }
 
-#[derive(Debug, Clone)]
+/// What the tray may offer for the committed Focus mode. Every control flag is derived from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrayFocusActivity {
+    /// No open run: only the status line shows.
+    Inactive,
+    /// A focus phase counts down: Pause is offered.
+    RunningFocus { extension_available: bool },
+    /// A manual focus pause: Resume is offered and the ring pulses.
+    PausedFocus {
+        extension_available: bool,
+        pulse_frame: u8,
+    },
+    /// A break counts down: only Skip is offered.
+    RunningBreak,
+    /// An idle, suspend, failed, or return wait: only Skip is offered.
+    Waiting,
+}
+
+impl TrayFocusActivity {
+    /// Maps one committed snapshot to its tray activity.
+    fn from_mode(
+        mode: ganbaru_pomodoro::FocusMode,
+        open_run: bool,
+        focus_phase: bool,
+        focus_extension_used: bool,
+        pulse_frame: u8,
+    ) -> Self {
+        use ganbaru_pomodoro::FocusMode;
+        let extension_available = !focus_extension_used;
+        match mode {
+            FocusMode::Stopped | FocusMode::Expired => Self::Inactive,
+            _ if !open_run => Self::Inactive,
+            FocusMode::Running if focus_phase => Self::RunningFocus {
+                extension_available,
+            },
+            FocusMode::Running => Self::RunningBreak,
+            FocusMode::ManualPause if focus_phase => Self::PausedFocus {
+                extension_available,
+                pulse_frame,
+            },
+            FocusMode::ManualPause
+            | FocusMode::IdlePause
+            | FocusMode::IdleFailed
+            | FocusMode::Suspended
+            | FocusMode::ReturnWait => Self::Waiting,
+        }
+    }
+
+    fn is_active(self) -> bool {
+        self != Self::Inactive
+    }
+
+    fn is_running(self) -> bool {
+        matches!(self, Self::RunningFocus { .. } | Self::RunningBreak)
+    }
+
+    fn can_pause_resume(self) -> bool {
+        matches!(self, Self::RunningFocus { .. } | Self::PausedFocus { .. })
+    }
+
+    fn can_add_focus_time(self) -> bool {
+        matches!(
+            self,
+            Self::RunningFocus {
+                extension_available: true
+            } | Self::PausedFocus {
+                extension_available: true,
+                ..
+            }
+        )
+    }
+
+    fn paused_pulse_frame(self) -> Option<u8> {
+        match self {
+            Self::PausedFocus { pulse_frame, .. } => Some(pulse_frame),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct MusicTrayState {
     status: String,
     title: Option<String>,
@@ -76,22 +151,16 @@ struct MusicTrayState {
     can_next: bool,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PomodoroTrayUpdate {
+#[derive(Debug)]
+struct PomodoroTrayUpdate {
     phase: String,
     remaining_seconds: u32,
     total_seconds: u32,
-    is_running: bool,
-    is_active: bool,
-    can_pause_resume: bool,
-    can_add_focus_time: bool,
-    paused_pulse_frame: Option<u8>,
+    activity: TrayFocusActivity,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicTrayUpdate {
+#[derive(Debug)]
+struct MusicTrayUpdate {
     status: String,
     title: Option<String>,
     can_play_pause: bool,
@@ -103,6 +172,8 @@ pub struct MusicTrayUpdate {
 struct TrayState {
     pomodoro: PomodoroTrayState,
     music: MusicTrayState,
+    /// Unread rows of the main window's notifications list.
+    unread_notifications: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,11 +203,7 @@ static TRAY_STATE: LazyLock<Mutex<TrayState>> = LazyLock::new(|| {
             phase: "idle".to_string(),
             remaining_seconds: 0,
             total_seconds: 0,
-            is_running: false,
-            is_active: false,
-            can_pause_resume: false,
-            can_add_focus_time: false,
-            paused_pulse_frame: None,
+            activity: TrayFocusActivity::Inactive,
             native_context: None,
         },
         music: MusicTrayState {
@@ -146,6 +213,7 @@ static TRAY_STATE: LazyLock<Mutex<TrayState>> = LazyLock::new(|| {
             can_previous: false,
             can_next: false,
         },
+        unread_notifications: 0,
     })
 });
 
@@ -154,7 +222,57 @@ static LAST_ICON_KEY: Mutex<TrayIconKey> = Mutex::new(TrayIconKey::Empty);
 static LAST_MENU_SHAPE: LazyLock<Mutex<Option<MenuShape>>> = LazyLock::new(|| Mutex::new(None));
 static POMODORO_STATUS_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
 static MUSIC_STATUS_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
+static NOTIFICATIONS_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
 static MUSIC_TRAY_REFRESH_QUEUED: AtomicBool = AtomicBool::new(false);
+/// The texts the tray last showed, so an unchanged text is not written again.
+static LAST_TRAY_TEXT: Mutex<Option<TrayText>> = Mutex::new(None);
+
+/// The tray texts one state shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TrayText {
+    tooltip: String,
+    pomodoro_status: String,
+    music_status: String,
+    notifications: String,
+}
+
+impl TrayText {
+    fn of(state: &TrayState) -> Self {
+        Self {
+            tooltip: tray_tooltip(state),
+            pomodoro_status: pomodoro_status_text(&state.pomodoro),
+            music_status: music_menu_status_text(&state.music),
+            notifications: notifications_menu_text(state.unread_notifications),
+        }
+    }
+}
+
+/// Which tray texts differ from the last shown ones; every text before the first write.
+#[derive(Debug, PartialEq, Eq)]
+struct TrayTextChanges {
+    tooltip: bool,
+    pomodoro_status: bool,
+    music_status: bool,
+    notifications: bool,
+}
+
+fn tray_text_changes(last: Option<&TrayText>, next: &TrayText) -> TrayTextChanges {
+    TrayTextChanges {
+        tooltip: last.is_none_or(|last| last.tooltip != next.tooltip),
+        pomodoro_status: last.is_none_or(|last| last.pomodoro_status != next.pomodoro_status),
+        music_status: last.is_none_or(|last| last.music_status != next.music_status),
+        notifications: last.is_none_or(|last| last.notifications != next.notifications),
+    }
+}
+
+/// Stores `next` in `slot` and returns whether it differed from what the slot held.
+fn replace_if_changed<T: PartialEq>(slot: &mut T, next: T) -> bool {
+    if *slot == next {
+        return false;
+    }
+    *slot = next;
+    true
+}
 
 fn ring_progress_color(paused_pulse_frame: Option<u8>) -> (u8, u8, u8) {
     let Some(frame) = paused_pulse_frame else {
@@ -285,7 +403,7 @@ fn music_status_label(status: &str) -> &'static str {
 }
 
 fn is_pomodoro_active(state: &PomodoroTrayState) -> bool {
-    state.is_active
+    state.activity.is_active()
 }
 
 fn pomodoro_progress(state: &PomodoroTrayState) -> f64 {
@@ -351,6 +469,20 @@ fn music_menu_status_text(state: &MusicTrayState) -> String {
     truncate_tray_menu_label(&music_status_text(state), MUSIC_TRAY_STATUS_MAX_CHARS)
 }
 
+/// Most unread notifications the tray counts exactly; more show as this number and a plus.
+const TRAY_NOTIFICATIONS_COUNT_LIMIT: u32 = 99;
+
+/// The tray item that opens the notifications list, with the unread count when there is one.
+fn notifications_menu_text(unread: u32) -> String {
+    match unread {
+        0 => "Notifications".to_owned(),
+        count if count > TRAY_NOTIFICATIONS_COUNT_LIMIT => {
+            format!("Notifications ({TRAY_NOTIFICATIONS_COUNT_LIMIT}+)")
+        }
+        count => format!("Notifications ({count})"),
+    }
+}
+
 fn tray_tooltip(state: &TrayState) -> String {
     let pomodoro = if is_pomodoro_active(&state.pomodoro) {
         format!(
@@ -369,9 +501,9 @@ fn menu_shape(state: &TrayState) -> MenuShape {
     MenuShape {
         pomodoro_active: is_pomodoro_active(&state.pomodoro),
         pomodoro_phase_id: phase_id(&state.pomodoro.phase),
-        pomodoro_running: state.pomodoro.is_running,
-        pomodoro_can_pause_resume: state.pomodoro.can_pause_resume,
-        pomodoro_can_add_focus_time: state.pomodoro.can_add_focus_time,
+        pomodoro_running: state.pomodoro.activity.is_running(),
+        pomodoro_can_pause_resume: state.pomodoro.activity.can_pause_resume(),
+        pomodoro_can_add_focus_time: state.pomodoro.activity.can_add_focus_time(),
         music_status: state.music.status.clone(),
         music_title: state.music.title.clone(),
         music_can_play_pause: state.music.can_play_pause,
@@ -381,13 +513,19 @@ fn menu_shape(state: &TrayState) -> MenuShape {
 }
 
 fn pomodoro_paused_pulse_frame(state: &PomodoroTrayState) -> Option<u8> {
-    if state.phase != "focus" || !state.is_active || state.is_running {
-        return None;
-    }
-    normalized_paused_pulse_frame(state.paused_pulse_frame)
+    normalized_paused_pulse_frame(state.activity.paused_pulse_frame())
 }
 
 fn build_menu(app: &AppHandle, state: &TrayState) -> Result<Menu<tauri::Wry>, String> {
+    let notifications = MenuItemBuilder::with_id(
+        "notifications_open",
+        notifications_menu_text(state.unread_notifications),
+    )
+    .build(app)
+    .map_err(|e| e.to_string())?;
+    *lock_tray(&NOTIFICATIONS_ITEM) = Some(notifications.clone());
+    let notifications_separator = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+
     let pomodoro_status = MenuItemBuilder::with_id("status", pomodoro_status_text(&state.pomodoro))
         .enabled(false)
         .build(app)
@@ -408,17 +546,17 @@ fn build_menu(app: &AppHandle, state: &TrayState) -> Result<Menu<tauri::Wry>, St
     }
 
     let pomodoro_active = is_pomodoro_active(&state.pomodoro);
-    let pause_resume_label = if state.pomodoro.is_running {
+    let pause_resume_label = if state.pomodoro.activity.is_running() {
         "Pause focus"
     } else {
         "Resume focus"
     };
     let pause_resume_item = MenuItemBuilder::with_id("pause_resume", pause_resume_label)
-        .enabled(state.pomodoro.can_pause_resume)
+        .enabled(state.pomodoro.activity.can_pause_resume())
         .build(app)
         .map_err(|e| e.to_string())?;
     let add_focus_time_item = MenuItemBuilder::with_id("add_focus_time", "Extend focus 3 minutes")
-        .enabled(state.pomodoro.can_add_focus_time)
+        .enabled(state.pomodoro.activity.can_add_focus_time())
         .build(app)
         .map_err(|e| e.to_string())?;
     let skip_item = MenuItemBuilder::with_id("skip", phase_advance_label(&state.pomodoro.phase))
@@ -449,6 +587,8 @@ fn build_menu(app: &AppHandle, state: &TrayState) -> Result<Menu<tauri::Wry>, St
         .map_err(|e| e.to_string())?;
 
     MenuBuilder::new(app)
+        .item(&notifications)
+        .item(&notifications_separator)
         .item(&pomodoro_status)
         .item(&pause_resume_item)
         .item(&add_focus_time_item)
@@ -484,22 +624,34 @@ fn apply_tray_state(app: &AppHandle, state: &TrayState) -> Result<(), String> {
         }
     }
 
-    tray.set_tooltip(Some(&tray_tooltip(state)))
-        .map_err(|e| e.to_string())?;
-
-    {
+    let text = TrayText::of(state);
+    let changes = tray_text_changes(lock_tray(&LAST_TRAY_TEXT).as_ref(), &text);
+    if changes.tooltip {
+        tray.set_tooltip(Some(&text.tooltip))
+            .map_err(|e| e.to_string())?;
+    }
+    if changes.pomodoro_status {
         let item = lock_tray(&POMODORO_STATUS_ITEM);
         if let Some(ref status_item) = *item {
             status_item
-                .set_text(pomodoro_status_text(&state.pomodoro))
+                .set_text(&text.pomodoro_status)
                 .map_err(|error| error.to_string())?;
         }
     }
-    {
+    if changes.music_status {
         let item = lock_tray(&MUSIC_STATUS_ITEM);
         if let Some(ref status_item) = *item {
             status_item
-                .set_text(music_menu_status_text(&state.music))
+                .set_text(&text.music_status)
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    if changes.notifications {
+        let item = lock_tray(&NOTIFICATIONS_ITEM);
+        if let Some(ref notifications_item) = *item {
+            notifications_item
+                .set_text(&text.notifications)
                 .map_err(|error| error.to_string())?;
         }
     }
@@ -511,6 +663,7 @@ fn apply_tray_state(app: &AppHandle, state: &TrayState) -> Result<(), String> {
         tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
         *lock_tray(&LAST_MENU_SHAPE) = Some(shape);
     }
+    *lock_tray(&LAST_TRAY_TEXT) = Some(text);
 
     Ok(())
 }
@@ -525,6 +678,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         let mut last = lock_tray(&LAST_ICON_KEY);
         *last = TrayIconKey::Empty;
     }
+    *lock_tray(&LAST_TRAY_TEXT) = None;
 
     let _tray = TrayIconBuilder::with_id("main")
         .icon(icon)
@@ -533,16 +687,19 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "pause_resume" => {
                 let state = lock_tray(&TRAY_STATE).pomodoro.clone();
-                if state.can_pause_resume {
-                    dispatch_focus_control(
-                        app,
-                        if state.is_running {
-                            ganbaru_pomodoro::FocusIntent::Pause
-                        } else {
-                            ganbaru_pomodoro::FocusIntent::Resume
-                        },
-                        state.native_context,
-                    );
+                let intent = match state.activity {
+                    TrayFocusActivity::RunningFocus { .. } => {
+                        Some(ganbaru_pomodoro::FocusIntent::Pause)
+                    }
+                    TrayFocusActivity::PausedFocus { .. } => {
+                        Some(ganbaru_pomodoro::FocusIntent::Resume)
+                    }
+                    TrayFocusActivity::Inactive
+                    | TrayFocusActivity::RunningBreak
+                    | TrayFocusActivity::Waiting => None,
+                };
+                if let Some(intent) = intent {
+                    dispatch_focus_control(app, intent, state.native_context);
                 }
             }
             "skip" => {
@@ -570,6 +727,9 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             }
             "music_open" => {
                 let _ = app.emit("tray-music-open", ());
+            }
+            "notifications_open" => {
+                crate::notifications::desktop::open_notifications_list(app);
             }
             _ => {}
         })
@@ -601,11 +761,7 @@ async fn update_tray(
                 phase: update.phase,
                 remaining_seconds: update.remaining_seconds,
                 total_seconds: update.total_seconds,
-                is_running: update.is_running,
-                is_active: update.is_active,
-                can_pause_resume: update.can_pause_resume,
-                can_add_focus_time: update.can_add_focus_time,
-                paused_pulse_frame: update.paused_pulse_frame,
+                activity: update.activity,
                 native_context: Some(context),
             };
             apply_tray_state(&callback_app, &next)?;
@@ -647,17 +803,19 @@ pub(crate) async fn reconcile_committed_focus(
         return Err("Native Focus tray snapshot was superseded".to_owned());
     }
     let running = snapshot.mode == FocusMode::Running;
-    let active = snapshot
-        .run
-        .as_ref()
-        .is_some_and(|run| run.ended_at_ms.is_none())
-        && !matches!(snapshot.mode, FocusMode::Stopped | FocusMode::Expired);
-    let focus = snapshot
-        .segment
-        .as_ref()
-        .is_some_and(|segment| segment.phase == FocusPhase::Focus);
-    let actionable =
-        active && focus && matches!(snapshot.mode, FocusMode::Running | FocusMode::ManualPause);
+    let activity = TrayFocusActivity::from_mode(
+        snapshot.mode.kind(),
+        snapshot
+            .run
+            .as_ref()
+            .is_some_and(|run| run.ended_at_ms.is_none()),
+        snapshot
+            .segment
+            .as_ref()
+            .is_some_and(|segment| segment.phase == FocusPhase::Focus),
+        snapshot.focus_extension_used,
+        ((now_ms.max(0) / 180) % i64::from(PAUSED_PULSE_FRAME_COUNT)) as u8,
+    );
     let remaining = snapshot
         .remaining_ms
         .saturating_sub(if running {
@@ -687,23 +845,21 @@ pub(crate) async fn reconcile_committed_focus(
                     .map(|segment| segment.chosen_duration_ms)
                     .unwrap_or(0),
             ),
-            is_running: running,
-            is_active: active,
-            can_pause_resume: actionable,
-            can_add_focus_time: actionable && !snapshot.focus_extension_used,
-            paused_pulse_frame: (snapshot.mode == FocusMode::ManualPause)
-                .then(|| ((now_ms.max(0) / 180) % i64::from(PAUSED_PULSE_FRAME_COUNT)) as u8),
+            activity,
         },
         context,
     )
     .await
 }
 
-/// Update the Music section of the shared tray menu.
-#[tauri::command]
-pub fn update_music_tray(app: AppHandle, update: MusicTrayUpdate) -> Result<(), String> {
+/// Updates the Music section of the shared tray menu. Only committed native Music state reaches
+/// it, through [`publish_music_session`].
+fn update_music_tray(app: &AppHandle, update: MusicTrayUpdate) -> Result<(), String> {
     let music = music_tray_state(update);
-    lock_tray(&TRAY_STATE).music = music;
+    if !replace_if_changed(&mut lock_tray(&TRAY_STATE).music, music) {
+        // The tray already shows this state, or a queued refresh will.
+        return Ok(());
+    }
     // Retain one queued refresh and read the displayed Focus context on the main
     // thread. A delayed Music update cannot redraw an earlier Focus phase while
     // retaining a newer run's controls, or accumulate refreshes behind a stalled UI.
@@ -725,6 +881,23 @@ pub fn update_music_tray(app: AppHandle, update: MusicTrayUpdate) -> Result<(), 
     Ok(())
 }
 
+/// Shows the unread count of the main window's notifications list on the tray item that opens
+/// it.
+#[tauri::command]
+pub fn tray_set_unread_notifications(app: AppHandle, unread: u32) -> Result<(), String> {
+    if !replace_if_changed(&mut lock_tray(&TRAY_STATE).unread_notifications, unread) {
+        return Ok(());
+    }
+    let callback_app = app.clone();
+    app.run_on_main_thread(move || {
+        let state = lock_tray(&TRAY_STATE).clone();
+        if let Err(error) = apply_tray_state(&callback_app, &state) {
+            eprintln!("Publish tray notifications count: {error}");
+        }
+    })
+    .map_err(|error| format!("Queue tray notifications count: {error}"))
+}
+
 fn dispatch_music_control(app: &AppHandle, intent: crate::music::session::SessionIntent) {
     if let Err(error) = crate::music::session::dispatch_control(app, intent) {
         eprintln!("native tray Music control failed: {error}");
@@ -737,7 +910,7 @@ pub(crate) fn publish_music_session(
     session: &crate::music::session::SessionProjection,
 ) -> Result<(), String> {
     update_music_tray(
-        app.clone(),
+        app,
         MusicTrayUpdate {
             status: session.status.as_str().into(),
             title: session
@@ -755,17 +928,13 @@ pub(crate) fn publish_music_session(
 mod tests {
     use super::*;
 
-    fn tray_state_with_pause_resume(can_pause_resume: bool) -> TrayState {
+    fn tray_state_with_activity(activity: TrayFocusActivity) -> TrayState {
         TrayState {
             pomodoro: PomodoroTrayState {
                 phase: "focus".to_string(),
                 remaining_seconds: 1200,
                 total_seconds: 2400,
-                is_running: true,
-                is_active: true,
-                can_pause_resume,
-                can_add_focus_time: false,
-                paused_pulse_frame: None,
+                activity,
                 native_context: None,
             },
             music: MusicTrayState {
@@ -775,6 +944,7 @@ mod tests {
                 can_previous: false,
                 can_next: false,
             },
+            unread_notifications: 0,
         }
     }
 
@@ -877,13 +1047,130 @@ mod tests {
     }
 
     #[test]
+    fn notifications_item_counts_unread_rows_up_to_a_limit() {
+        assert_eq!(notifications_menu_text(0), "Notifications");
+        assert_eq!(notifications_menu_text(4), "Notifications (4)");
+        assert_eq!(
+            notifications_menu_text(TRAY_NOTIFICATIONS_COUNT_LIMIT + 1),
+            "Notifications (99+)"
+        );
+    }
+
+    #[test]
+    fn tray_text_changes_name_only_the_texts_that_differ() {
+        let state = tray_state_with_activity(TrayFocusActivity::RunningBreak);
+        let shown = TrayText::of(&state);
+        let all = TrayTextChanges {
+            tooltip: true,
+            pomodoro_status: true,
+            music_status: true,
+            notifications: true,
+        };
+        assert_eq!(tray_text_changes(None, &shown), all);
+        assert_eq!(
+            tray_text_changes(Some(&shown), &shown),
+            TrayTextChanges {
+                tooltip: false,
+                pomodoro_status: false,
+                music_status: false,
+                notifications: false,
+            }
+        );
+
+        let mut playing = state.clone();
+        playing.music.status = "playing".to_string();
+        playing.music.title = Some("Song".to_string());
+        let changes = tray_text_changes(Some(&shown), &TrayText::of(&playing));
+        assert!(changes.music_status);
+        assert!(!changes.pomodoro_status);
+
+        let mut unread = state.clone();
+        unread.unread_notifications = 3;
+        let changes = tray_text_changes(Some(&shown), &TrayText::of(&unread));
+        assert!(changes.notifications);
+        assert!(!changes.music_status);
+
+        let mut later = state;
+        later.pomodoro.remaining_seconds -= 60;
+        let changes = tray_text_changes(Some(&shown), &TrayText::of(&later));
+        assert!(changes.pomodoro_status);
+        assert!(!changes.music_status);
+    }
+
+    #[test]
+    fn music_tray_state_is_replaced_only_when_it_changes() {
+        let mut music = tray_state_with_activity(TrayFocusActivity::Inactive).music;
+        let same = music.clone();
+        assert!(!replace_if_changed(&mut music, same));
+        let mut playing = music.clone();
+        playing.status = "playing".to_string();
+        assert!(replace_if_changed(&mut music, playing.clone()));
+        assert_eq!(music, playing);
+        assert!(!replace_if_changed(&mut music, playing));
+    }
+
+    #[test]
     fn menu_shape_tracks_pause_resume_availability() {
-        let disabled = menu_shape(&tray_state_with_pause_resume(false));
-        let enabled = menu_shape(&tray_state_with_pause_resume(true));
+        let disabled = menu_shape(&tray_state_with_activity(TrayFocusActivity::RunningBreak));
+        let enabled = menu_shape(&tray_state_with_activity(TrayFocusActivity::RunningFocus {
+            extension_available: false,
+        }));
 
         assert!(!disabled.pomodoro_can_pause_resume);
         assert!(enabled.pomodoro_can_pause_resume);
         assert_ne!(disabled, enabled);
+    }
+
+    #[test]
+    fn every_focus_mode_maps_to_one_tray_activity() {
+        use ganbaru_pomodoro::FocusMode;
+        let modes = [
+            FocusMode::Stopped,
+            FocusMode::Running,
+            FocusMode::ManualPause,
+            FocusMode::IdlePause,
+            FocusMode::IdleFailed,
+            FocusMode::Suspended,
+            FocusMode::ReturnWait,
+            FocusMode::Expired,
+        ];
+        for mode in modes {
+            for focus in [false, true] {
+                for extension_used in [false, true] {
+                    let closed =
+                        TrayFocusActivity::from_mode(mode, false, focus, extension_used, 3);
+                    assert_eq!(closed, TrayFocusActivity::Inactive, "{mode:?}");
+                    let activity =
+                        TrayFocusActivity::from_mode(mode, true, focus, extension_used, 3);
+                    let expected = match (mode, focus) {
+                        (FocusMode::Stopped | FocusMode::Expired, _) => TrayFocusActivity::Inactive,
+                        (FocusMode::Running, true) => TrayFocusActivity::RunningFocus {
+                            extension_available: !extension_used,
+                        },
+                        (FocusMode::Running, false) => TrayFocusActivity::RunningBreak,
+                        (FocusMode::ManualPause, true) => TrayFocusActivity::PausedFocus {
+                            extension_available: !extension_used,
+                            pulse_frame: 3,
+                        },
+                        _ => TrayFocusActivity::Waiting,
+                    };
+                    assert_eq!(activity, expected, "{mode:?} focus={focus}");
+                    assert_eq!(
+                        activity.can_pause_resume(),
+                        focus && matches!(mode, FocusMode::Running | FocusMode::ManualPause)
+                    );
+                    assert_eq!(
+                        activity.can_add_focus_time(),
+                        activity.can_pause_resume() && !extension_used
+                    );
+                    assert_eq!(activity.is_running(), mode == FocusMode::Running);
+                    assert_eq!(
+                        activity.paused_pulse_frame().is_some(),
+                        focus && mode == FocusMode::ManualPause
+                    );
+                }
+            }
+        }
     }
 
     #[test]

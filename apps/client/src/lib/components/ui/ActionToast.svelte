@@ -7,24 +7,39 @@
 
   let {
     message,
+    messageLang,
+    messageDir,
     actionLabel,
     dismissLabel,
     variant = "default",
     stacked = false,
+    anchored = false,
+    wrap = false,
     controlsVisible = true,
     reserveActionLabel,
     onAction,
     onDismiss,
+    class: className = "",
   }: {
     message: string;
+    /** The language of `message` when it differs from the interface language. */
+    messageLang?: string;
+    /** The direction of `message`, isolated so it stays at the toast's start. */
+    messageDir?: "ltr" | "rtl";
     actionLabel?: string;
     dismissLabel?: string;
     variant?: "default" | "success" | "error";
     stacked?: boolean;
+    /** Leave placement to the parent instead of floating above the viewport's bottom edge. */
+    anchored?: boolean;
+    /** Wrap a long message onto more lines instead of truncating it. */
+    wrap?: boolean;
     controlsVisible?: boolean;
     reserveActionLabel?: string;
     onAction?: () => void | Promise<void>;
     onDismiss: () => void;
+    /** Extra classes for the toast surface, such as a width cap inside an anchored container. */
+    class?: string;
   } = $props();
 
   const toastVariantClass = $derived(
@@ -62,13 +77,15 @@
 <div
   role="status"
   aria-live="polite"
-  style:bottom={viewportBottom}
+  style:bottom={anchored ? undefined : viewportBottom}
   class={cn(
-    "fixed left-1/2 z-70 flex w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-floating border px-3 py-2 text-[0.866667rem] shadow-floating",
+    "z-70 flex w-[min(22rem,calc(100vw-2rem))] items-center gap-3 rounded-floating border px-3 py-2 text-[0.866667rem] shadow-floating",
+    !anchored && "fixed left-1/2 -translate-x-1/2",
     toastVariantClass,
+    className,
   )}
 >
-  <span class="min-w-0 flex-1 truncate">{message}</span>
+  <span class={cn("min-w-0 flex-1", wrap ? "text-pretty" : "truncate")}><span lang={messageLang} dir={messageDir}>{message}</span></span>
   {#if controlsVisible && actionLabel && onAction}
     <button
       type="button"

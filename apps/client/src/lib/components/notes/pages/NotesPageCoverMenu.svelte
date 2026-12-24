@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { onMount, onDestroy, tick, untrack } from "svelte";
   import Search from "@lucide/svelte/icons/search";
   import Shuffle from "@lucide/svelte/icons/shuffle";
@@ -7,7 +8,8 @@
   import IconPickerColorChoicePanel from "$lib/components/icon-picker/IconPickerColorChoicePanel.svelte";
   import IconPickerUploadPanel from "$lib/components/icon-picker/IconPickerUploadPanel.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { contrastRatio } from "$lib/color/math";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     inspectManagedImageFile, MANAGED_IMAGE_FILE_ACCEPT, MANAGED_IMAGE_MAX_DIMENSION_PIXELS,
@@ -15,11 +17,10 @@
     NOTES_PAGE_COVER_IMAGE_MAX_MEGABYTES, normalizeManagedImageDataUrl,
   } from "$lib/browser-file-policy";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
-  import { getEventColor } from "$lib/calendar/utils";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { resolveAppTokens, resolveCalendarTokens } from "$lib/themes";
   import {
-    iconPickerPanelPlacement, iconPickerPointPlacement,
+    iconColorChoicePanelSizeRem, iconPickerPanelPlacement, iconPickerPointPlacement,
     readProjectIconDefaultColor, readProjectIconAskEveryTime,
     type IconPickerRect,
   } from "$lib/projects/icons/picker";
@@ -29,6 +30,7 @@
   import type { NotesPageCover } from "$lib/notes/types";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { portal } from "$lib/utils/portal";
+  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
   import NotesCoverDesign from "./NotesCoverDesign.svelte";
 
   type CoverTab = "designs" | "upload";
@@ -49,11 +51,10 @@
   const PANEL_WIDTH_PX = 360;
   const PANEL_HEIGHT_PX = 440;
   const UPLOAD_HEIGHT_PX = 228;
-  const CHOICE_WIDTH_REM = 8.25;
-  const CHOICE_HEIGHT_REM = 18.05;
   const DEFAULT_COLOR_KEY = "notes.coverPicker.defaultColor";
   const ASK_COLOR_KEY = "notes.coverPicker.askEveryTime";
   const nativeFilePickerAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "storage.native-file-picker");
+  const touchSwatches = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const groups = [
     { label: "notes.pageCoverSimple", designs: ["solid", "gradient", "contours", "mosaic", "dots", "grid"] },
     { label: "notes.pageCoverIllustrations", designs: ["study", "finance", "botanical", "studio", "mathematics", "programming", "atlas", "orbit"] },
@@ -75,7 +76,7 @@
   let panelPlacement = $state({ left: 0, top: 0, width: PANEL_WIDTH_PX, height: PANEL_HEIGHT_PX });
   let query = $state("");
   let uploadUrl = $state("");
-  let error = $state<string | null>(null);
+  let error = $state<NotesFailure | null>(null);
   let busy = $state(false);
   let active = true;
   let hasInteracted = false;
@@ -85,7 +86,6 @@
   const pickerBg = $derived(calendarTokens["--cal-bg"]);
   const automaticColor = $derived(resolveAppTokens(theme.current)["--foreground"]);
   const surfaceStyle = $derived(`background-color:${pickerBg};color:${calendarTokens["--cal-time-label"]};--icon-picker-bg:${pickerBg};--icon-picker-text:${calendarTokens["--cal-time-label"]};--icon-picker-ring:${calendarTokens["--cal-gridline"]};`);
-  const colorSelectionBorder = $derived(contrastRatio(pickerBg, "#000000") >= contrastRatio(pickerBg, "#ffffff") ? "#000000" : "#ffffff");
   const panelStyle = $derived(`left:${panelPlacement.left}px;top:${panelPlacement.top}px;width:${panelPlacement.width}px;${activeTab === "designs" ? "height" : "max-height"}:${panelPlacement.height}px;${surfaceStyle}`);
   const matchingDesigns = $derived(NOTES_COVER_DESIGNS.filter((pattern) => designLabel(pattern).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
 
@@ -113,12 +113,7 @@
 
   /** Resolve the same visual viewport boundary used to constrain floating pickers. */
   function viewport(): IconPickerRect {
-    const view = window.visualViewport;
-    const left = view?.offsetLeft ?? 0;
-    const top = view?.offsetTop ?? 0;
-    const width = view?.width ?? window.innerWidth;
-    const height = view?.height ?? window.innerHeight;
-    return { left, top, width, height, right: left + width, bottom: top + height };
+    return safeViewportRect();
   }
 
   /** Position this panel and the optional per-design color panel like the icon picker. */
@@ -131,14 +126,18 @@
     });
     if (colorChoice) {
       const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      const width = CHOICE_WIDTH_REM * rem;
+      const size = iconColorChoicePanelSizeRem(touchSwatches);
+      const width = size.width * rem;
       const position = iconPickerPointPlacement({
         anchorRect: colorChoice.anchor.getBoundingClientRect(), viewportRect: viewport(),
-        panelWidth: width, panelHeight: CHOICE_HEIGHT_REM * rem,
+        panelWidth: width, panelHeight: size.height * rem,
       });
       choiceStyle = `left:${position.left}px;top:${position.top}px;width:${width}px;max-height:${viewport().height - 16}px;${surfaceStyle}`;
     }
   }
+
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
 
   onMount(() => {
     placePanel();
@@ -147,7 +146,7 @@
       if (!active || hasInteracted) return;
       askEveryTime = readProjectIconAskEveryTime(getConfigKey<unknown>(ASK_COLOR_KEY, false));
       if (initialCover?.type !== "design") color = readProjectIconDefaultColor(getConfigKey<unknown>(DEFAULT_COLOR_KEY, "default"));
-    }).catch((cause: unknown) => { if (active) error = String(cause); });
+    }).catch((cause: unknown) => { if (active) error = notesFailure(cause, t("notes.pageCoverSettingsLoadFailed")); });
     /** Dismiss outside both panels while allowing the originating trigger to toggle. */
     function outside(event: PointerEvent): void {
       isKeyboardInteraction = false;
@@ -157,6 +156,7 @@
     }
     /** Match the icon picker's Escape dismissal and keyboard focus restoration. */
     function keydown(event: KeyboardEvent): void {
+  if (!paneShown()) return;
       isKeyboardInteraction = true;
       if (event.key === "Escape") { event.preventDefault(); close(); }
     }
@@ -213,7 +213,7 @@
       colorChoice = null;
       if (shouldCloseAfter) close();
     } catch (cause) {
-      if (active) error = t("notes.pageCoverSaveFailed", cause instanceof Error ? cause.message : String(cause));
+      if (active) error = notesFailure(cause, t("notes.pageCoverSaveFailed"));
     } finally { if (active) busy = false; }
   }
 
@@ -261,34 +261,34 @@
     if (!inspection.ok) {
       const { issue } = inspection;
       if (issue === "unsupported-type") {
-        return Promise.reject(new Error(t("notes.pageCoverUnsupportedType")));
+        return Promise.reject(new LocalizedError(t("notes.pageCoverUnsupportedType")));
       }
       if (issue === "too-large") {
-        return Promise.reject(new Error(t(
+        return Promise.reject(new LocalizedError(t(
           "notes.pageCoverTooLarge",
           NOTES_PAGE_COVER_IMAGE_MAX_MEGABYTES,
         )));
       }
       if (issue === "invalid-image") {
-        return Promise.reject(new Error(t("notes.pageCoverInvalidImage")));
+        return Promise.reject(new LocalizedError(t("notes.pageCoverInvalidImage")));
       }
       if (issue === "dimensions-too-large") {
-        return Promise.reject(new Error(t(
+        return Promise.reject(new LocalizedError(t(
           "notes.pageCoverDimensionsTooLarge",
           MANAGED_IMAGE_MAX_DIMENSION_PIXELS,
         )));
       }
       if (issue === "too-many-pixels") {
-        return Promise.reject(new Error(t(
+        return Promise.reject(new LocalizedError(t(
           "notes.pageCoverPixelCountTooLarge",
           MANAGED_IMAGE_MAX_MEGAPIXELS,
         )));
       }
-      return Promise.reject(new Error(t("notes.pageCoverUploadFailed")));
+      return Promise.reject(new LocalizedError(t("notes.pageCoverUploadFailed")));
     }
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onerror = () => reject(new Error(t("notes.pageCoverUploadFailed")));
+      reader.onerror = () => reject(new LocalizedError(t("notes.pageCoverUploadFailed")));
       reader.onload = () => {
         if (typeof reader.result === "string") {
           const dataUrl = normalizeManagedImageDataUrl(
@@ -299,9 +299,9 @@
             resolve(dataUrl);
             return;
           }
-          reject(new Error(t("notes.pageCoverUploadFailed")));
+          reject(new LocalizedError(t("notes.pageCoverUploadFailed")));
         } else {
-          reject(new Error(t("notes.pageCoverUploadFailed")));
+          reject(new LocalizedError(t("notes.pageCoverUploadFailed")));
         }
       };
       reader.readAsDataURL(file);
@@ -322,7 +322,7 @@
       busy = false;
       await selectCover(createNotesLocalFilePageCover(asset));
     } catch (cause) {
-      if (active) error = cause instanceof Error ? cause.message : String(cause);
+      if (active) error = notesFailure(cause, t("notes.pageCoverUploadFailed"));
     } finally { if (active) busy = false; }
   }
 
@@ -338,7 +338,7 @@
       busy = false;
       await selectCover(createNotesLocalFilePageCover(asset));
     } catch (cause) {
-      if (active) error = cause instanceof Error ? cause.message : String(cause);
+      if (active) error = notesFailure(cause, t("notes.pageCoverUploadFailed"));
     } finally { if (active) busy = false; }
   }
 
@@ -395,8 +395,8 @@
           const pattern = matchingDesigns[Math.floor(Math.random() * matchingDesigns.length)];
           if (pattern) chooseDesign(pattern, event.currentTarget);
         }}><Shuffle size={14} strokeWidth={1.75} /></button>
-        <IconPickerColorControl bind:open={colorOpen} {color} label={t("notes.pageCoverPalette")} {askEveryTime} {colorSelectionBorder} {automaticColor} {colorLabel}
-          colorSwatch={(slot) => getEventColor(slot, theme.current).bg} onSelect={selectColor} onOpen={() => { colorChoice = null; }} disabled={busy}
+        <IconPickerColorControl bind:open={colorOpen} {color} label={t("notes.pageCoverPalette")} {askEveryTime} theme={theme.current} touch={touchSwatches} {automaticColor} {colorLabel}
+          onSelect={selectColor} onOpen={() => { colorChoice = null; }} disabled={busy}
           onAskEveryTimeChange={(value) => { hasInteracted = true; askEveryTime = value; setConfigKey(ASK_COLOR_KEY, value); if (!value) colorChoice = null; }} />
       </div>
       <div bind:this={designScrollElement} class="cover-design-scroll min-h-0 flex-1 overflow-y-auto"
@@ -422,9 +422,9 @@
           {#if matchingDesigns.length === 0}<p class="py-6 text-center text-[0.8rem] text-muted-foreground">{t("notes.pageCoverNoDesigns")}</p>{/if}
         </div>
       </div>
-      {#if error}<Notice class="mx-3 mb-3 text-[0.8rem]" message={error} />{/if}
+      {#if error}<Notice class="mx-3 mb-3 text-[0.8rem]" message={error.message} copy={error.detail} />{/if}
     {:else}
-      <IconPickerUploadPanel uploadDraft={null} uploadPreviewUrl={null} uploadError={error} uploading={busy}
+      <IconPickerUploadPanel uploadDraft={null} uploadPreviewUrl={null} uploadError={error?.message ?? null} uploading={busy}
         uploadBodyStyle={`max-height:${Math.max(0, panelPlacement.height - 48)}px;`} bind:uploadUrl
         onChooseFile={chooseLocalFile} onDiscardDraft={() => {}} onSelectDraft={() => {}} onDownloadUrl={() => {}} remoteUrlAvailable={false} />
     {/if}
@@ -433,8 +433,8 @@
 
 {#if colorChoice}
   <IconPickerColorChoicePanel bind:rootElement={colorChoiceElement} style={choiceStyle} label={designLabel(colorChoice.pattern)}
-    iconColorLabel={colorLabel} iconColorStyle={(slot) => `color:${getEventColor(slot, theme.current).bg};`} automaticIconColor={automaticColor}
-    automaticLabel={t("projects.iconPicker.automaticColor")} columns={4} disabled={busy}
+    iconColorLabel={colorLabel} theme={theme.current} touch={touchSwatches} selected={color} automaticIconColor={automaticColor}
+    automaticLabel={t("projects.iconPicker.automaticColor")} disabled={busy}
     onSelect={(value) => { if (colorChoice) void selectCover(createNotesDesignCover(colorChoice.pattern, value)); }}>
     {#snippet preview(value: NotesCoverColor)}
       {#if colorChoice}<span class="block size-5.5 overflow-hidden rounded-sm"><NotesCoverDesign pattern={colorChoice.pattern} color={value} /></span>{/if}

@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, GroupId, Hlc, RowKey, TableId, Value, VersionVector, WriterId,
+    Change, ChangeAction, GroupId, Hlc, RowKey, SpaceId, TableId, Value, VersionVector, WriterId,
 };
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -47,15 +47,15 @@ pub struct RecoveryEntry {
     pub table: TableId,
     /// Row key.
     pub row_key: String,
-    /// Title and preview from the retained values.
+    /// Title and preview from the retained values, of the row itself or of the one its adapter names
+    /// as presenting it.
     pub presentation: Presentation,
     /// Deleted descendants that restoring the row brings back with it.
     pub descendants: usize,
-    /// Title and preview of each deleted descendant of another domain than the row's, written or
-    /// edited unseen by the deletion, nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`],
-    /// leaving out rows whose adapter presents nothing or finds superseded by another row of the
-    /// offer. A restore brings back rows of the row's own domain only, so the text of these stays
-    /// readable before the offer is closed.
+    /// Title and preview of each deleted descendant written or edited unseen by the deletion,
+    /// nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`], leaving out rows whose adapter presents nothing, brings back with the row, or finds
+    /// superseded by another row of the offer. A restore does not bring these back, so their text
+    /// stays readable before the offer is closed.
     pub unseen: Vec<Presentation>,
     /// Unseen descendants that would be presented but exceed [`MAX_UNSEEN_PRESENTATIONS`].
     pub unseen_omitted: usize,
@@ -143,18 +143,28 @@ async fn tombstones(
         .collect()
 }
 
-/// The context of an operation, advanced past the operation itself.
+/// The context of an operation, advanced past the operation itself. The operation of a writer
+/// of another space is read from that space's log: a version or tombstone that came with its
+/// row through a bind, or one of a flagged row of another space that the call checks again.
 pub(crate) async fn operation_context(
     conn: &mut SqliteConnection,
     batch: &mut Batch,
     writer: WriterId,
     seq: u64,
 ) -> SyncResult<VersionVector> {
-    let mut context = batch
-        .contexts
-        .get(conn, batch.space, writer, seq)
-        .await?
-        .clone();
+    let space = if batch.writes_space(conn, writer).await? {
+        batch.space
+    } else {
+        let space: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT space_id FROM sync_writers WHERE writer_id = ?")
+                .bind(writer.as_bytes().as_slice())
+                .fetch_optional(&mut *conn)
+                .await?;
+        space
+            .and_then(|bytes| SpaceId::from_slice(&bytes))
+            .ok_or_else(|| corrupt("merge state of an unknown writer"))?
+    };
+    let mut context = batch.contexts.get(conn, space, writer, seq).await?.clone();
     context.advance(writer, seq);
     Ok(context)
 }
@@ -519,30 +529,39 @@ async fn newest_unseen(
 }
 
 impl Engine {
-    /// Presentations of the deleted descendants of another domain than `root`'s that hold a
-    /// version of any group their coverage does not cover, such as a message revision posted
-    /// while the deletion was unseen, nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`],
-    /// with the count of the ones past that cap. Rows that present nothing, or that their
-    /// adapter finds superseded by another row of the offer, are left out and not counted.
+    /// Presentations of the deleted descendants of `root` that hold a version of any group their
+    /// coverage does not cover, such as a message revision posted while the deletion was unseen,
+    /// nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`], with the count of the ones past that cap. Rows that present nothing, that come back with
+    /// the root, or that their adapter finds superseded by another row of the offer, are left out
+    /// and not counted, and so is `presenter`, the row the offer itself already shows.
     async fn unseen_presentations(
         &self,
         conn: &mut SqliteConnection,
         batch: &mut Batch,
         visibility: &mut Visibility,
         root: &RowRef,
+        presenter: &RowRef,
         descendants: &[RowRef],
     ) -> SyncResult<(Vec<Presentation>, usize)> {
         let root_domain = self.domain_name(root.0)?;
-        let mut offered: BTreeMap<RowRef, Vec<(GroupId, Value)>> = BTreeMap::new();
+        let root_versions = merge::versions(self, conn, root.0, &root.1).await?;
+        let mut offered = BTreeMap::from([(
+            root.clone(),
+            retained_values(self, table_spec(self, root.0)?, &root_versions),
+        )]);
         let mut candidates = Vec::new();
         for row in descendants {
-            if self.domain_name(row.0)? == root_domain {
+            let spec = table_spec(self, row.0)?;
+            let same_domain = self.domain_name(row.0)? == root_domain;
+            let restored = self
+                .adapter(spec)
+                .is_none_or(|adapter| adapter.restored_with_root(same_domain));
+            if restored {
                 continue;
             }
-            let spec = table_spec(self, row.0)?;
             let versions = merge::versions(self, conn, row.0, &row.1).await?;
             let covering = coverage(self, conn, batch, visibility, row.0, &row.1).await?;
-            if versions.iter().any(|version| uncovered(version, &covering)) {
+            if row != presenter && versions.iter().any(|version| uncovered(version, &covering)) {
                 candidates.push(row);
             }
             offered.insert(row.clone(), retained_values(self, spec, &versions));
@@ -588,6 +607,15 @@ impl Engine {
 /// Visibility for reads outside an apply.
 async fn read_visibility(engine: &Engine, conn: &mut SqliteConnection) -> SyncResult<Visibility> {
     Visibility::read(engine, conn).await
+}
+
+/// Whether any row carries the recovery flag.
+async fn any_flagged(conn: &mut SqliteConnection) -> SyncResult<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_rows WHERE recovery = 1)")
+            .fetch_one(conn)
+            .await?,
+    )
 }
 
 /// Every row carrying the recovery flag, by table and key.
@@ -649,10 +677,7 @@ impl Engine {
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
     ) -> SyncResult<Vec<RecoveryEntry>> {
-        let flagged: i64 = sqlx::query_scalar("SELECT count(*) FROM sync_rows WHERE recovery = 1")
-            .fetch_one(&mut *conn)
-            .await?;
-        if flagged == 0 {
+        if !any_flagged(conn).await? {
             return Ok(Vec::new());
         }
         let devices: HashMap<WriterId, String> = log::writers(conn, ctx.space)
@@ -675,11 +700,23 @@ impl Engine {
             let Some((clock, writer)) = newest else {
                 continue;
             };
+            let presenter = self
+                .adapter(table_spec(self, root.0)?)
+                .and_then(|adapter| adapter.presented_by(root.0))
+                .and_then(|table| descendants.iter().find(|row| row.0 == table))
+                .unwrap_or(&root);
             let (unseen, unseen_omitted) = self
-                .unseen_presentations(conn, &mut batch, &mut visibility, &root, &descendants)
+                .unseen_presentations(
+                    conn,
+                    &mut batch,
+                    &mut visibility,
+                    &root,
+                    presenter,
+                    &descendants,
+                )
                 .await?;
-            let spec = table_spec(self, root.0)?;
-            let versions = merge::versions(self, conn, root.0, &root.1).await?;
+            let spec = table_spec(self, presenter.0)?;
+            let versions = merge::versions(self, conn, presenter.0, &presenter.1).await?;
             let values = retained_values(self, spec, &versions);
             let presentation = self
                 .adapter(spec)
@@ -702,6 +739,48 @@ impl Engine {
             });
         }
         Ok(entries)
+    }
+
+    /// How many offers [`Engine::recovery_entries`] lists per table of their root row, in table
+    /// order, without building them: a group counts once one of its rows holds an unseen edit.
+    pub(crate) async fn recovery_counts(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<BTreeMap<TableId, usize>> {
+        let mut counts = BTreeMap::new();
+        if !any_flagged(conn).await? {
+            return Ok(counts);
+        }
+        let mut batch = Batch::load(conn, ctx.space).await?;
+        let mut visibility = read_visibility(self, conn).await?;
+        for (root, members) in recovery_groups(self, conn, &mut visibility).await? {
+            let mut offered = false;
+            for row in group_rows(&root, &members, &[]) {
+                if newest_unseen(self, conn, &mut batch, &mut visibility, &row)
+                    .await?
+                    .is_some()
+                {
+                    offered = true;
+                    break;
+                }
+            }
+            if !offered {
+                for row in descendants(self, conn, &mut visibility, &root).await? {
+                    if newest_unseen(self, conn, &mut batch, &mut visibility, &row)
+                        .await?
+                        .is_some()
+                    {
+                        offered = true;
+                        break;
+                    }
+                }
+            }
+            if offered {
+                *counts.entry(root.0).or_default() += 1;
+            }
+        }
+        Ok(counts)
     }
 
     /// Winning retained value of every group of a row offered for recovery, or `None` when the
@@ -777,6 +856,9 @@ impl Engine {
         }
         RowKey::new(key).map_err(|_| SyncError::InvalidRequest("row key"))?;
         let mut tx = conn.begin().await?;
+        if crate::bind::suspended(&mut tx, ctx.space).await? {
+            return Err(SyncError::InvalidRequest(crate::bind::SUSPENDED));
+        }
         log::ensure_space(&mut tx, ctx.space).await?;
         let root = (table, key.to_string());
         let mut visibility = read_visibility(self, &mut tx).await?;

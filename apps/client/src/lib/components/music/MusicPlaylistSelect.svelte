@@ -7,8 +7,9 @@
   import Search from "@lucide/svelte/icons/search";
   import VolumeX from "@lucide/svelte/icons/volume-x";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
-  import { orderMusicPlaylists, systemMusicPlaylistName } from "$lib/music/playlists/system";
+  import { orderMusicPlaylists } from "$lib/music/playlists/order";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
   import { formatNumber } from "$lib/i18n/formatters";
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
@@ -17,10 +18,8 @@
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import {
-    pickSelectPopoverGeometry,
-    type SelectPopoverGeometry,
-  } from "$lib/utils/select-popover-position";
+  import type { SelectPopoverGeometry } from "$lib/utils/select-popover-position";
+  import { placeSelectPopover } from "$lib/utils/select-popover-placement";
 
   let {
     value,
@@ -46,6 +45,7 @@
   } = $props();
 
   const localization = getLocalization();
+  const viewport = getViewport();
   const { t } = localization;
   const id = $props.id();
   const PLAYLIST_POPOVER_WIDTH_PX = FLOATING_WIDTH.lg;
@@ -63,7 +63,7 @@
   const matching = $derived.by(() => {
     const query = search.trim().toLocaleLowerCase();
     return orderMusicPlaylists(playlists).filter((playlist) => !query
-      || systemMusicPlaylistName(playlist.id, playlist.name, t).toLocaleLowerCase().includes(query));
+      || playlist.name.toLocaleLowerCase().includes(query));
   });
 
   /** Toggle the playlist chooser without triggering music playback. */
@@ -98,17 +98,9 @@
   /** Match the main Music chooser's width and keep it within the viewport. */
   function position(): void {
     if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    geometry = pickSelectPopoverGeometry({
-      triggerRect: rect,
-      boundaryRect: {
-        top: 8,
-        left: 8,
-        right: window.innerWidth - 8,
-        bottom: window.innerHeight - 8,
-        width: window.innerWidth - 16,
-        height: window.innerHeight - 16,
-      },
+    geometry = placeSelectPopover({
+      trigger,
+      popover: popover ?? undefined,
       contentHeight: Math.min(popover?.scrollHeight ?? PLAYLIST_POPOVER_MAX_HEIGHT_PX, PLAYLIST_POPOVER_MAX_HEIGHT_PX),
       contentWidth: PLAYLIST_POPOVER_WIDTH_PX,
       horizontalAlign: "end",
@@ -157,6 +149,13 @@
 
   $effect(() => {
     if (!open) return;
+    // The trigger can move on every frame of the soft keyboard's slide.
+    viewport.visibleBottom;
+    void tick().then(() => { if (open) position(); });
+  });
+
+  $effect(() => {
+    if (!open) return;
     const pointer = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
       if (!trigger?.contains(event.target) && !popover?.contains(event.target)) close();
@@ -194,13 +193,13 @@
     aria-controls={open ? id : undefined}
     aria-label={label}
     class={cn(
-      "flex h-7 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent",
+      "flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent",
       triggerClass,
       missing && "text-warning-foreground ring-1 ring-warning/55",
     )}
   >
-    {#if missing}<AlertTriangle size={14} class="shrink-0 text-warning" />{:else if value === null}<VolumeX size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />{:else if selected}<span class="grid size-3.5 shrink-0 place-items-center text-muted-foreground"><MusicPlaylistIcon icon={selected.icon} size={14} strokeWidth={1.5} /></span>{:else}<ListMusic size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />{/if}
-    <span class="min-w-0 flex-1 truncate">{#if loading}<Loading layout="inline" label={t("music.assignment.loadingPlaylists")} />{:else}{missing ?t("music.assignment.missingPlaylist") : selected ? systemMusicPlaylistName(selected.id, selected.name, t) : noneLabel}{/if}</span>
+    {#if missing}<AlertTriangle size={14} class="shrink-0 text-muted-foreground" />{:else if value === null}<VolumeX size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />{:else if selected}<span class="grid size-3.5 shrink-0 place-items-center text-muted-foreground"><MusicPlaylistIcon icon={selected.icon} size={14} strokeWidth={1.5} /></span>{:else}<ListMusic size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />{/if}
+    <span class="min-w-0 flex-1 truncate">{#if loading}<Loading layout="inline" label={t("music.assignment.loadingPlaylists")} />{:else}{missing ?t("music.assignment.missingPlaylist") : selected ? selected.name : noneLabel}{/if}</span>
     <ChevronDown size={13} strokeWidth={2} class={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
   </button>
 </div>
@@ -236,12 +235,12 @@
       {#each matching as playlist (playlist.id)}
         <button type="button" role="option" aria-selected={value === playlist.id} onclick={() => choose(playlist.id)} class="menu-item">
           <span class="grid size-4 shrink-0 place-items-center"><MusicPlaylistIcon icon={playlist.icon} size={15} /></span>
-          <span class="min-w-0 flex-1 truncate font-medium">{systemMusicPlaylistName(playlist.id, playlist.name, t)}</span>
+          <span class="min-w-0 flex-1 truncate font-medium">{playlist.name}</span>
           {#if value === playlist.id}<Check size={14} />{/if}
           <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{formatNumber(localization.locale, playlist.totalCount)}</span>
         </button>
       {:else}
-        <p class="px-3 py-6 text-center text-muted-foreground">{t("music.assignment.noPlaylistMatches")}</p>
+        <p class="px-3 py-6 text-center text-muted-foreground">{playlists.length === 0 ? t("music.launcher.empty") : t("music.assignment.noPlaylistMatches")}</p>
       {/each}
       </div>
     </div>

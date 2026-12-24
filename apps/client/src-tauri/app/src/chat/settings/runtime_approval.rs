@@ -1,13 +1,12 @@
 //! Device confirmation for provider runtime values that portable configuration can carry.
 //!
-//! Portable provider configuration travels with backups and handoff, so launch arguments,
+//! Portable provider configuration travels with backups and sync, so launch arguments,
 //! environment entries, and provider settings outside the family allowlists apply only after
 //! this device confirms them in a native dialog. Executable and provider home paths are
 //! device-local; they need confirmation only when neither a native picker nor this device
 //! supplied them.
 
 use super::device_state_error;
-use crate::chat::credentials::{PlatformCredentialStore, materialize_provider_environment};
 use crate::chat::device_state::{ChatProviderDeviceState, read_active_device_scope};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProviderInstanceConfig, ProviderInstanceId,
@@ -236,7 +235,7 @@ pub(crate) fn approved_runtime(
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<ProviderInstanceConfig> {
     require_runtime_approved_on_device(app, configuration)?;
-    materialize_provider_environment(configuration, &PlatformCredentialStore::default())
+    super::launch_configuration(app, configuration)
 }
 
 /// Device approval check without resolving secrets.

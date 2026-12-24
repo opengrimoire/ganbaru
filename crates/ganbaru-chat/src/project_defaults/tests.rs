@@ -1,4 +1,5 @@
 use super::*;
+use ganbaru_db::test_support::{TEST_LOCAL_PARTICIPANT_ID, seed_test_local_person};
 use sqlx::SqlitePool;
 
 const PROJECT_ID: &str = "project-defaults";
@@ -18,6 +19,7 @@ async fn migrated_pool() -> SqlitePool {
     ganbaru_db::test_support::apply_migrated_template(&pool)
         .await
         .unwrap();
+    seed_test_local_person(&pool).await.unwrap();
     pool
 }
 
@@ -28,8 +30,7 @@ fn now() -> UtcTimestamp {
 async fn insert_project_without_chat_rows(pool: &SqlitePool) {
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-defaults', 'Defaults', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-defaults', 'group-defaults', 'Defaults', 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-defaults', 'Defaults'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-defaults', 'group-defaults', 'a0');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('working-folder:project-defaults', 'project-defaults', 'Defaults', 'managed',
@@ -102,7 +103,7 @@ async fn default_channel_uses_derived_ids_with_owner_membership_and_folder_envir
          WHERE conversation_id = ? AND participant_id = ?",
     )
     .bind(&conversation_id)
-    .bind(LOCAL_OWNER_PARTICIPANT_ID)
+    .bind(TEST_LOCAL_PARTICIPANT_ID)
     .fetch_one(&pool)
     .await
     .unwrap();
@@ -172,7 +173,7 @@ async fn existing_default_channel_keeps_its_id() {
     let conversation_id = "conversation:used-default";
     let channel_id = "channel:used-default";
     let owner_key =
-        crate::conversion::membership_key(conversation_id, LOCAL_OWNER_PARTICIPANT_ID).unwrap();
+        crate::derived_keys::membership_key(conversation_id, TEST_LOCAL_PARTICIPANT_ID).unwrap();
     let created = now();
     let created = created.as_str();
     sqlx::query(
@@ -208,7 +209,7 @@ async fn existing_default_channel_keeps_its_id() {
          VALUES (?, ?, ?, 'owner', ?, ?)",
     )
     .bind(conversation_id)
-    .bind(LOCAL_OWNER_PARTICIPANT_ID)
+    .bind(TEST_LOCAL_PARTICIPANT_ID)
     .bind(owner_key)
     .bind(created)
     .bind(created)
@@ -289,8 +290,7 @@ async fn all_project_defaults_cover_every_project_missing_chat_rows() {
     let pool = migrated_pool().await;
     insert_project_without_chat_rows(&pool).await;
     sqlx::raw_sql(
-        "INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-second', 'group-defaults', 'Second', 'a1');
+        "INSERT INTO projects (id, name) VALUES ('project-second', 'Second'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-second', 'group-defaults', 'a1');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('working-folder:project-second', 'project-second', 'Second', 'managed',
@@ -337,4 +337,71 @@ async fn default_chat_rows_refuse_a_missing_project_or_folder() {
             .await
             .unwrap_err();
     assert_eq!(error.code, ChatErrorCode::NotFound);
+}
+
+async fn lacking(pool: &SqlitePool, scope: ChatDefaultsScope<'_>) -> Vec<String> {
+    let mut connection = pool.acquire().await.unwrap();
+    projects_lacking_chat_defaults(&mut connection, scope)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn only_a_project_that_lacks_a_default_is_listed() {
+    let pool = migrated_pool().await;
+    insert_project_without_chat_rows(&pool).await;
+    let scopes = [
+        ChatDefaultsScope::Project(PROJECT_ID),
+        ChatDefaultsScope::WorkingFolder(EXTERNAL_FOLDER_ID),
+        ChatDefaultsScope::AllProjects,
+    ];
+    for scope in scopes {
+        assert!(
+            lacking(&pool, scope).await.contains(&PROJECT_ID.to_owned()),
+            "{scope:?} without Chat rows"
+        );
+    }
+
+    let mut connection = pool.acquire().await.unwrap();
+    ensure_all_project_chat_defaults(&mut connection, &now())
+        .await
+        .unwrap();
+    drop(connection);
+    for scope in scopes {
+        assert_eq!(
+            lacking(&pool, scope).await,
+            Vec::<String>::new(),
+            "{scope:?} with every default"
+        );
+    }
+
+    for missing in [
+        ChatDefaultsScope::Project("project-missing"),
+        ChatDefaultsScope::WorkingFolder("working-folder:missing"),
+    ] {
+        assert_eq!(lacking(&pool, missing).await, Vec::<String>::new());
+    }
+
+    // A folder added later lacks its environment until it is archived.
+    sqlx::raw_sql(
+        "INSERT INTO project_working_folders
+             (id, project_id, display_name, kind, repository_kind, sort_order)
+         VALUES ('working-folder:later', 'project-defaults', 'Later', 'external', 'none', 20);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for scope in scopes {
+        assert_eq!(lacking(&pool, scope).await, [PROJECT_ID], "{scope:?}");
+    }
+    sqlx::query(
+        "UPDATE project_working_folders SET archived_at = '2026-10-24T08:00:00.000Z'
+         WHERE id = 'working-folder:later'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for scope in scopes {
+        assert_eq!(lacking(&pool, scope).await, Vec::<String>::new());
+    }
 }

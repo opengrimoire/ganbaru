@@ -1,26 +1,27 @@
 //! Authority work of a desktop pass beyond the coordinator's own anchoring: proposals a
 //! person asks for on this desktop, taking the anchor from the coordinator, the anchor duties
-//! of a linked desktop that holds it, and the proposals the coordinator holds for such an
+//! of an enrolled desktop that holds it, and the proposals the coordinator holds for such an
 //! anchor.
 //!
 //! The coordinator keeps serving the hub and pairing after a handover, so
-//! members keep dialing it. A linked desktop that anchors collects what the coordinator holds
+//! members keep dialing it. An enrolled desktop that anchors collects what the coordinator holds
 //! through forward requests and sequences it with its own writer.
 
 use super::{Session, SyncHost, acquire, blocking};
+use crate::anchor_setup::ServerEnrollment;
 use crate::authority::{self, ForcedHandover, ensure_admin_key};
 use crate::client::{self, PeerIds, SyncTransport};
 use crate::now_ms;
 use crate::outbox::Outbox;
 use crate::writer::ActiveWriter;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::decode_sync_admin_key;
 use ganbaru_sync::{AuthorizationView, ContestEntry};
 use ganbaru_sync_contracts::{
-    AdminKeyPair, AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole, Digest32, Enroll, Entry,
-    KitCode, LateResolution, LateRow, ProposalRejection, RecoverySeed, ResolveLate, RowKey, Server,
-    ServerConfig, SignedProposal, TableId, VersionVector,
+    AdminKeyPair, DeviceKind, DeviceRole, Digest32, Enroll, Entry, KitCode, LateResolution,
+    LateRow, ProposalRejection, RecoverySeed, ResolveLate, RowKey, Server, ServerConfig,
+    ServerMode, SignedProposal, TableId, VersionVector,
 };
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::decode_sync_admin_key;
 use std::collections::BTreeSet;
 use tokio::sync::oneshot;
 
@@ -28,9 +29,9 @@ use tokio::sync::oneshot;
 /// shows a recovery kit code.
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthorityAction {
-    /// Seal a handover that makes this linked desktop the anchor.
+    /// Seal a handover that makes this enrolled desktop the anchor.
     TakeAnchor,
-    /// Propose making a linked desktop an admin with the admin key it sent at pairing.
+    /// Propose making an enrolled desktop an admin with the admin key it sent at pairing.
     Promote(String),
     /// Install a new recovery key from the anchor and propose its recovery encryption key and
     /// recovery admin key. The printed kit keeps the lineage.
@@ -47,7 +48,7 @@ pub enum AuthorityAction {
     Remove(String),
     /// Restore or discard one late change, which needs the local writer for a restore.
     ResolveLate(LateDecision),
-    /// Seal a handover to this linked desktop without the anchor, after the anchor is lost.
+    /// Seal a handover to this enrolled desktop without the anchor, after the anchor is lost.
     /// An admin desktop signs with its admin key; any other enrolled desktop signs with the
     /// recovery admin key the kit code derives, and then promotes itself to admin.
     ForceAnchor(ForceRequest),
@@ -61,18 +62,6 @@ pub enum AuthorityAction {
     EnrollServer(ServerEnrollment),
     /// Propose the vault's server configuration: the server devices reach, or none.
     SetServer(Option<Server>),
-}
-
-/// What an admin device learned from a server that proved its setup conversation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ServerEnrollment {
-    pub device_id: String,
-    pub device_key: DevicePublicKey,
-    pub label: String,
-    /// The admin key the server generated for itself; the server's private key never leaves it.
-    pub admin_key: AdminPublicKey,
-    /// The configuration that tells members to dial it.
-    pub server: Server,
 }
 
 /// A forced handover a person asks for. Its debug form never shows the kit code.
@@ -95,6 +84,29 @@ impl std::fmt::Debug for ForceRequest {
             .field("removals", &self.removals)
             .finish()
     }
+}
+
+/// A kit recovery of the personal space that this desktop completed, which the shared spaces
+/// the lost anchor anchored follow in the same pass. The kit code is wiped when this drops.
+pub struct KitRecovery {
+    /// The kit code the person typed.
+    pub kit: KitCode,
+    /// The device id of the personal anchor the recovery replaced.
+    pub old_anchor: String,
+    /// The devices the person marked in the device review, which the kit also removes from
+    /// each shared space that follows.
+    pub removals: Vec<String>,
+}
+
+/// What the proposal actions of a pass leave for the rest of it.
+#[derive(Default)]
+pub struct ProposalActions {
+    /// The requests to take the anchor, which wait for the exchange of the pass.
+    pub take_anchor: Vec<AuthorityRequest>,
+    /// The names of the tables restored late changes wrote.
+    pub restored: BTreeSet<String>,
+    /// The kit recoveries of the personal space that sealed.
+    pub kit_recoveries: Vec<KitRecovery>,
 }
 
 /// Which contest record a person asks this desktop to seal.
@@ -227,7 +239,7 @@ impl AuthorityRequest {
     }
 }
 
-/// A forward request of a linked device, with where the proposals it collects go.
+/// A forward request of an enrolled device, with where the proposals it collects go.
 pub struct ForwardRequest {
     pub device_id: String,
     pub settled: Vec<(Digest32, ProposalRejection)>,
@@ -256,7 +268,8 @@ impl<H: SyncHost> Session<'_, H> {
     pub async fn admin_key(&self) -> Result<AdminKeyPair, String> {
         let keys = self.keys.clone();
         let vault_id = self.files.vault_id.clone();
-        blocking(move || ensure_admin_key(keys.as_ref(), &vault_id)).await
+        let space = self.ctx.space;
+        blocking(move || ensure_admin_key(keys.as_ref(), &vault_id, &space)).await
     }
 
     async fn admin_context(&self, manager: &PairingManager) -> Result<AdminContext, String> {
@@ -290,7 +303,7 @@ impl<H: SyncHost> Session<'_, H> {
 
     /// Places a signed proposal in the outbox.
     async fn place_proposal(&self, proposal: SignedProposal) -> Result<(), String> {
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         blocking(move || {
             let mut outbox = Outbox::load(&path)?;
             outbox.add(proposal).map(|_| ())
@@ -298,9 +311,9 @@ impl<H: SyncHost> Session<'_, H> {
         .await
     }
 
-    /// Runs every proposal action and answers it. Returns the requests to take the anchor, which
-    /// wait for the exchange of the pass, and the names of the tables restored late changes
-    /// wrote.
+    /// Runs every proposal action and answers it. Returns what the rest of the pass needs:
+    /// the requests to take the anchor, the tables restored late changes wrote, and the kit
+    /// recoveries that sealed.
     pub async fn run_proposal_actions(
         &self,
         manager: &PairingManager,
@@ -308,21 +321,30 @@ impl<H: SyncHost> Session<'_, H> {
         is_hub: bool,
         writer: &mut Option<ActiveWriter>,
         requests: Vec<AuthorityRequest>,
-    ) -> (Vec<AuthorityRequest>, BTreeSet<String>) {
-        let mut take_anchor = Vec::new();
-        let mut restored = BTreeSet::new();
+    ) -> ProposalActions {
+        let mut actions = ProposalActions::default();
         for request in requests {
             let outcome = match &request.action {
                 AuthorityAction::TakeAnchor => {
-                    take_anchor.push(request);
+                    actions.take_anchor.push(request);
                     continue;
                 }
                 AuthorityAction::ResolveLate(decision) => {
-                    self.resolve_late(manager, writer, decision, &mut restored)
+                    self.resolve_late(manager, writer, decision, &mut actions.restored)
                         .await
                 }
-                AuthorityAction::ForceAnchor(request) => {
-                    self.force_anchor(manager, is_hub, writer, request).await
+                AuthorityAction::ForceAnchor(force) => {
+                    let outcome = self.force_anchor(manager, is_hub, writer, force).await;
+                    if let (Some(kit), Ok(AuthorityAnswer::ForcedAnchor { old_anchor, .. })) =
+                        (&force.kit, &outcome)
+                    {
+                        actions.kit_recoveries.push(KitRecovery {
+                            kit: kit.clone(),
+                            old_anchor: old_anchor.clone(),
+                            removals: force.removals.clone(),
+                        });
+                    }
+                    outcome
                 }
                 AuthorityAction::Yield(handover) => {
                     self.contest(manager, writer, handover, ContestStep::Yield)
@@ -336,7 +358,7 @@ impl<H: SyncHost> Session<'_, H> {
             };
             request.answer(outcome);
         }
-        (take_anchor, restored)
+        actions
     }
 
     /// Restores or discards one late change: a restore first seals the late values with the
@@ -397,8 +419,8 @@ impl<H: SyncHost> Session<'_, H> {
         Ok(AuthorityAnswer::Proposed)
     }
 
-    /// Runs one proposal action. `vault_id` names the vault whose linked devices the
-    /// coordinator holds; a promotion needs the admin key a linked desktop sent at pairing, so
+    /// Runs one proposal action. `vault_id` names the vault whose enrolled devices the
+    /// coordinator holds; a promotion needs the admin key an enrolled desktop sent at pairing, so
     /// only the coordinator promotes.
     pub async fn propose_action(
         &self,
@@ -476,14 +498,14 @@ impl<H: SyncHost> Session<'_, H> {
                     );
                 }
                 let peer = manager
-                    .linked_peers_for(vault_id)?
+                    .enrolled_peers_for(vault_id)?
                     .into_iter()
                     .find(|peer| peer.device_id == *device_id)
-                    .ok_or_else(|| "the device is not linked to this vault".to_string())?;
+                    .ok_or_else(|| "the device is not enrolled in this vault".to_string())?;
                 let key = peer
                     .sync_admin_key
                     .as_deref()
-                    .ok_or_else(|| "only a linked desktop can become an admin".to_string())?;
+                    .ok_or_else(|| "only an enrolled desktop can become an admin".to_string())?;
                 let key = decode_sync_admin_key(key)?;
                 self.queue_proposal(&admin, authority::promote_entry(device_id, key))
                     .await?;
@@ -495,9 +517,13 @@ impl<H: SyncHost> Session<'_, H> {
             AuthorityAction::RegenerateRecoveryKit => {
                 let keys = self.keys.clone();
                 let vault_id = self.files.vault_id.clone();
-                let path = self.files.outbox_path();
+                let path = self.space_files.outbox_path();
                 let space = self.ctx.space;
                 let now = now_ms()?;
+                // The service loop takes the kit lock here, not the command that waits for this
+                // answer: the loop also takes it to found a space, so a command holding it while
+                // it waits would stall the loop until the request timed out.
+                let _kit = authority::RECOVERY_KIT_LOCK.lock().await;
                 let seed = blocking(move || {
                     let mut outbox = Outbox::load(&path)?;
                     authority::regenerate_recovery_kit(
@@ -581,9 +607,12 @@ impl<H: SyncHost> Session<'_, H> {
         let old_kit = authority::kit_admin(code)?;
         let keys = self.keys.clone();
         let vault_id = self.files.vault_id.clone();
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let space = self.ctx.space;
         let now = now_ms()?;
+        // Taken on the service loop, not by the waiting command, so founding on the same loop
+        // never waits for a holder that waits for the loop.
+        let _kit = authority::RECOVERY_KIT_LOCK.lock().await;
         let seed = blocking(move || {
             let mut outbox = Outbox::load(&path)?;
             authority::rotate_recovery_kit(
@@ -602,7 +631,7 @@ impl<H: SyncHost> Session<'_, H> {
     }
 
     /// Records the public keys of a new kit in the vault database, which keeps the keys of the
-    /// latest kit this device made.
+    /// latest kit this device made. Callers hold [`authority::RECOVERY_KIT_LOCK`].
     async fn store_kit_keys(&self, seed: &RecoverySeed, now: u64) -> Result<(), String> {
         let public = authority::recovery_public_keys(seed)?;
         let mut conn = acquire(&self.pool).await?;
@@ -658,7 +687,7 @@ impl<H: SyncHost> Session<'_, H> {
         Ok(AuthorityAnswer::Anchored(revision))
     }
 
-    /// Forces the anchor to this linked desktop after the anchor is lost or stolen, without its
+    /// Forces the anchor to this enrolled desktop after the anchor is lost or stolen, without its
     /// stored vector, so operations only the lost anchor stored can become provisional again.
     /// With `kit`, the recovery admin key it derives signs the handover, the removal of the old
     /// anchor, and this desktop's promotion to admin when it is not one, and is dropped at once;
@@ -726,7 +755,7 @@ impl<H: SyncHost> Session<'_, H> {
             removals: request.removals.clone(),
             recovery: kit_keys.as_ref(),
         };
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await?;
         let quarantined = self.quarantined().await?;
         let mut conn = acquire(&self.pool).await?;
@@ -803,7 +832,7 @@ impl<H: SyncHost> Session<'_, H> {
         Ok(AuthorityAnswer::Contested(revision))
     }
 
-    /// The anchor duties of a linked desktop: reports the final rejections of the last
+    /// The anchor duties of an enrolled desktop: reports the final rejections of the last
     /// forward and collects what the coordinator holds, sequences it, and sequences this
     /// desktop's own outbox. Returns whether it sealed anything, which the coordinator learns
     /// on the next exchange. The rejections live in memory only: after a restart the
@@ -851,7 +880,7 @@ impl<H: SyncHost> Session<'_, H> {
         admin: &AdminContext,
         server: &ServerEnrollment,
     ) -> Result<(), String> {
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let outbox = blocking(move || Outbox::load(&path)).await?;
         let waiting = |matches: &dyn Fn(&Entry) -> bool| {
             outbox
@@ -877,11 +906,12 @@ impl<H: SyncHost> Session<'_, H> {
         }
         let queued = waiting(&|entry| {
             matches!(entry, Entry::ServerConfig(config)
-                if config.server.as_ref() == Some(&server.server))
+                if config.server.as_ref().is_some_and(|named| named.same_server(&server.server)))
         });
-        if admin.view.server.as_ref() != Some(&server.server) && !queued {
+        let unnamed = unnamed_server(admin.view.server.as_ref(), &server.server);
+        if let Some(server) = unnamed.filter(|_| !queued) {
             let entry = Entry::ServerConfig(ServerConfig {
-                server: Some(server.server.clone()),
+                server: Some(server),
             });
             self.queue_proposal(admin, entry).await?;
         }
@@ -923,12 +953,12 @@ impl<H: SyncHost> Session<'_, H> {
         active: &mut ActiveWriter,
         covered: &VersionVector,
     ) -> Result<bool, String> {
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await?;
         if !outbox
             .entries()
             .iter()
-            .any(|entry| entry.pending() || entry.after.is_some())
+            .any(|entry| entry.pending() || entry.after().is_some())
         {
             return Ok(false);
         }
@@ -958,7 +988,7 @@ impl<H: SyncHost> Session<'_, H> {
         if requests.is_empty() {
             return;
         }
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await;
         for request in requests {
             let outcome = match outbox.as_mut() {
@@ -1002,10 +1032,62 @@ impl<H: SyncHost> Session<'_, H> {
     }
 }
 
+/// The configuration that names `server`, or `None` when `named` already does. A server that
+/// answers at other addresses keeps the companion the log names for its certificate.
+fn unnamed_server(named: Option<&Server>, server: &Server) -> Option<Server> {
+    if named.is_some_and(|named| named.same_server(server)) {
+        return None;
+    }
+    let companion = named
+        .filter(|named| named.certificate_fingerprint == server.certificate_fingerprint)
+        .filter(|_| server.mode == ServerMode::Anchor)
+        .and_then(|named| named.companion.clone());
+    Some(Server {
+        companion,
+        ..server.clone()
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AuthorityAction, ForceRequest};
-    use ganbaru_sync_contracts::RecoverySeed;
+    use super::{AuthorityAction, ForceRequest, unnamed_server};
+    use ganbaru_sync_contracts::{Companion, RecoverySeed, Server, ServerMode};
+
+    #[test]
+    fn entering_a_code_again_keeps_the_companion() {
+        let entered = Server {
+            mode: ServerMode::Anchor,
+            endpoints: vec!["192.0.2.1:43823".to_string()],
+            certificate_fingerprint: [1; 32],
+            companion: None,
+        };
+        let named = Server {
+            companion: Some(Companion {
+                endpoints: vec!["share.example.org:43824".to_string()],
+                certificate_fingerprint: [2; 32],
+                port: 43824,
+            }),
+            ..entered.clone()
+        };
+        assert_eq!(unnamed_server(Some(&named), &entered), None);
+        assert_eq!(unnamed_server(None, &entered), Some(entered.clone()));
+        let moved = Server {
+            endpoints: vec!["192.0.2.9:43823".to_string()],
+            ..entered.clone()
+        };
+        assert_eq!(
+            unnamed_server(Some(&named), &moved),
+            Some(Server {
+                companion: named.companion.clone(),
+                ..moved
+            })
+        );
+        let other = Server {
+            certificate_fingerprint: [3; 32],
+            ..entered
+        };
+        assert_eq!(unnamed_server(Some(&named), &other), Some(other.clone()));
+    }
 
     #[test]
     fn authority_action_debug_never_shows_the_kit() {

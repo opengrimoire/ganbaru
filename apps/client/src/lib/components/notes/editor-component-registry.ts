@@ -102,7 +102,6 @@ export type NotesEditorPanelKind =
   | "database-csv-import"
   | "database-csv-export"
   | "page-history"
-  | "share"
   | "discussions-popover"
   | "discussions-panel"
   | "row-properties"
@@ -122,7 +121,6 @@ export type LoadedNotesEditorPanel =
   | { kind: "database-csv-import"; component: typeof import("$lib/components/notes/database/NotesDatabaseCsvImportPanel.svelte").default }
   | { kind: "database-csv-export"; component: typeof import("$lib/components/notes/database/NotesDatabaseCsvExportPanel.svelte").default }
   | { kind: "page-history"; component: typeof import("$lib/components/notes/history/NotesPageVersionHistoryModal.svelte").default }
-  | { kind: "share"; component: typeof import("$lib/components/notes/NotesSharePopover.svelte").default }
   | { kind: "discussions-popover"; component: typeof import("$lib/components/notes/pages/comments/NotesDiscussionsPopover.svelte").default }
   | { kind: "discussions-panel"; component: typeof import("$lib/components/notes/pages/comments/NotesDiscussionsPanel.svelte").default }
   | { kind: "row-properties"; component: typeof import("$lib/components/notes/database/row-page/NotesDatabaseRowPageProperties.svelte").default }
@@ -213,8 +211,6 @@ const EDITOR_PANEL_IMPORTERS = {
     .then((module) => ({ default: { kind: "database-csv-export" as const, component: module.default } })),
   "page-history": () => import("$lib/components/notes/history/NotesPageVersionHistoryModal.svelte")
     .then((module) => ({ default: { kind: "page-history" as const, component: module.default } })),
-  share: () => import("$lib/components/notes/NotesSharePopover.svelte")
-    .then((module) => ({ default: { kind: "share" as const, component: module.default } })),
   "discussions-popover": () => import("$lib/components/notes/pages/comments/NotesDiscussionsPopover.svelte")
     .then((module) => ({ default: { kind: "discussions-popover" as const, component: module.default } })),
   "discussions-panel": () => import("$lib/components/notes/pages/comments/NotesDiscussionsPanel.svelte")

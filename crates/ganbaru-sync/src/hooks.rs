@@ -18,10 +18,10 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
-use ganbaru_sync_contracts::{GroupId, Hlc, TableId, Value, WriterId};
+use ganbaru_sync_contracts::{GroupId, Hlc, Seq, TableId, Value, VersionVector, WriterId};
 use sqlx::{AssertSqlSafe, SqliteConnection};
 
-use crate::manifest::{MergeKind, Resolution, TableSpec};
+use crate::manifest::{MergeKind, TableSpec};
 use crate::sql;
 
 /// Error a hook returns; it rolls the engine transaction back.
@@ -40,12 +40,27 @@ pub type SettleFuture<'a> =
 pub struct ConcurrentVersion {
     /// Writer that sealed it.
     pub writer: WriterId,
+    /// Sequence of its operation.
+    pub seq: Seq,
+    /// Operations it saw, or `None` when its operation is not of the space that settles.
+    pub context: Option<VersionVector>,
     /// Clock of its operation.
     pub clock: Hlc,
     /// Group value, read back when it was elided.
     pub value: Value,
     /// Whether the merge picked it, so the domain row holds it.
     pub won: bool,
+}
+
+/// The version two concurrent versions started from, see [`MaterializeHook::settle`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeBase {
+    /// Writer that sealed it.
+    pub writer: WriterId,
+    /// Sequence of its operation.
+    pub seq: Seq,
+    /// Group value.
+    pub value: Value,
 }
 
 /// A change a hook reports for the app to refresh, such as a recomputed aggregate.
@@ -55,6 +70,28 @@ pub struct ChangeNotice {
     pub topic: &'static str,
     /// Key of the changed item within the topic.
     pub key: String,
+}
+
+/// The domain changes of work that spans several engine calls, for the app to refresh.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DomainChanges {
+    /// Domain tables that changed.
+    pub tables: BTreeSet<&'static str>,
+    /// Changes the registered hooks reported.
+    pub notices: BTreeSet<ChangeNotice>,
+}
+
+impl DomainChanges {
+    /// Whether nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.tables.is_empty() && self.notices.is_empty()
+    }
+
+    /// Adds what `other` changed.
+    pub fn merge(&mut self, other: Self) {
+        self.tables.extend(other.tables);
+        self.notices.extend(other.notices);
+    }
 }
 
 /// Collects the changes hooks report.
@@ -122,6 +159,11 @@ pub trait MaterializeHook: Send + Sync {
     /// ranks at least as high as every version passed here, so a group that only ever holds settled
     /// values needs no further settle and settles never go back and forth. The hook reads
     /// through `conn` and must not write.
+    ///
+    /// `base` is the version both of two concurrent versions started from, when the manifest
+    /// retains merge bases for the group and this device can derive it. Every device that gets
+    /// a base for the same two versions gets the same one, but another device can get `None`,
+    /// so a rule that needs the base returns `None` without it, and any other rule ignores it.
     fn settle<'a>(
         &'a self,
         conn: &'a mut SqliteConnection,
@@ -129,8 +171,9 @@ pub trait MaterializeHook: Send + Sync {
         key: &'a str,
         group: GroupId,
         versions: &'a [ConcurrentVersion],
+        base: Option<&'a MergeBase>,
     ) -> SettleFuture<'a> {
-        let _ = (conn, table, key, group, versions);
+        let _ = (conn, table, key, group, versions, base);
         Box::pin(std::future::ready(Ok(None)))
     }
 }
@@ -221,12 +264,12 @@ pub(crate) fn settle_problem(table: &TableSpec, group: GroupId) -> Option<&'stat
     if !spec.owned_tables().is_empty() {
         return Some("names a group with owned tables");
     }
-    let repaired = table.resolutions.iter().any(|resolution| match resolution {
-        Resolution::DuplicateRepair { columns, .. } => spec
-            .columns()
-            .iter()
-            .any(|column| columns.contains(&column.name)),
-        Resolution::WithinGroup { .. } => false,
+    let repaired = table.resolutions.iter().any(|resolution| {
+        resolution.duplicate_rule().is_some_and(|(columns, _)| {
+            spec.columns()
+                .iter()
+                .any(|column| columns.contains(&column.name))
+        })
     });
     if repaired {
         return Some("names a group with duplicate-repaired columns");

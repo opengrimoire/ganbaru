@@ -20,10 +20,17 @@ interface NotesBlockParts {
 export type NotesBlockRebase =
   /** The update to save on the canonical revision: each group takes the side that changed it. */
   | { kind: "rebased"; update: NotesBlockUpdate }
-  /** Both sides changed the text differently, so the user chooses. */
+  /** Both sides changed the text in ways that do not merge, so the user chooses. */
   | { kind: "conflict" }
   /** The block was trashed or deleted elsewhere. */
   | { kind: "removed" };
+
+/** Merges a block's text keys changed on both sides, or resolves to `null` when the user has to choose. */
+export type NotesBlockTextMerge = (
+  base: Record<string, unknown>,
+  local: Record<string, unknown>,
+  canonical: Record<string, unknown>,
+) => Promise<Record<string, unknown> | null>;
 
 function payloadOf(update: NotesBlockUpdate): Record<string, unknown> {
   const payload: unknown = (update as Record<string, unknown>)[update.type];
@@ -73,32 +80,38 @@ function composeBlockUpdate(parts: NotesBlockParts): NotesBlockUpdate {
  *
  * The `kind` group (type and attributes) and the `text` group each keep the editor's value when only the
  * editor changed them and take the canonical value otherwise. Text changed on both sides to different values is
- * a conflict the user resolves. A move changes neither group, so it never conflicts. View state is device-local
- * and stays as the editor has it. Applying the result again on the same canonical content gives the same update.
+ * merged, and is a conflict the user resolves when the merge abstains. A move changes neither group, so it never
+ * conflicts. View state is device-local and stays as the editor has it. Replaying the result from the canonical
+ * content gives the same update.
  *
  * @param base The canonical content the editor started from, or `undefined` when it is not known, in which case
  *   any text difference is a conflict and the editor's kind wins.
  * @param local The editor's unsaved content.
  * @param canonical The current canonical content, or `null` when the block was trashed or deleted.
+ * @param mergeText Merges the text both sides changed.
  */
-export function rebaseNotesBlockEdit(
+export async function rebaseNotesBlockEdit(
   base: NotesBlockUpdate | undefined,
   local: NotesBlockUpdate,
   canonical: NotesBlockUpdate | null,
-): NotesBlockRebase {
+  mergeText: NotesBlockTextMerge,
+): Promise<NotesBlockRebase> {
   if (!canonical) return { kind: "removed" };
   const mine = splitBlockUpdate(local);
   const theirs = splitBlockUpdate(canonical);
   const original = base ? splitBlockUpdate(base) : null;
   const textChangedHere = !original || textKey(mine) !== textKey(original);
   const textChangedThere = !original || textKey(theirs) !== textKey(original);
-  if (textChangedHere && textChangedThere && textKey(mine) !== textKey(theirs)) return { kind: "conflict" };
+  let text: Record<string, unknown> | null = textChangedHere ? mine.text : theirs.text;
+  if (textChangedHere && textChangedThere && textKey(mine) !== textKey(theirs)) {
+    text = original ? await mergeText(original.text, mine.text, theirs.text) : null;
+  }
+  if (!text) return { kind: "conflict" };
   const kindChangedHere = !original || kindKey(mine) !== kindKey(original);
   const kindSide = kindChangedHere ? mine : theirs;
-  const textSide = textChangedHere ? mine : theirs;
   return {
     kind: "rebased",
-    update: composeBlockUpdate({ type: kindSide.type, attrs: kindSide.attrs, text: textSide.text, view: mine.view }),
+    update: composeBlockUpdate({ type: kindSide.type, attrs: kindSide.attrs, text, view: mine.view }),
   };
 }
 

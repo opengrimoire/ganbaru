@@ -3,8 +3,6 @@ import { parseStarredIds } from "$lib/utils/sidebar-order";
 
 const ACTIVE_PROJECT_ID_CONFIG_KEY = "projects.activeProjectId";
 const ACTIVE_VIEW_IDS_CONFIG_KEY = "projects.activeViewIds";
-const SIDEBAR_COLLAPSED_CONFIG_KEY = "projects.sidebarCollapsed";
-const SIDEBAR_COLLAPSED_PROJECT_IDS_CONFIG_KEY = "projects.sidebarCollapsedProjectIds";
 const SHOW_INACTIVE_PROJECTS_CONFIG_KEY = "projects.showInactiveProjects";
 export const STARRED_PROJECT_IDS_CONFIG_KEY = "projects.starredProjectIds";
 export const STARRED_VIEW_IDS_CONFIG_KEY = "projects.starredViewIds";
@@ -49,29 +47,6 @@ export function loadSavedProjectActiveViewIds(): Record<string, string> {
 
 export function saveProjectActiveViewIds(activeViewIds: Readonly<Record<string, string>>): void {
   setConfigKey(ACTIVE_VIEW_IDS_CONFIG_KEY, Object.keys(activeViewIds).length > 0 ? activeViewIds : undefined);
-}
-
-export function loadSavedProjectSidebarCollapsed(): boolean {
-  return getConfigKey<unknown>(SIDEBAR_COLLAPSED_CONFIG_KEY, undefined) === true;
-}
-
-export function saveProjectSidebarCollapsed(collapsed: boolean): void {
-  setConfigKey(SIDEBAR_COLLAPSED_CONFIG_KEY, collapsed || undefined);
-}
-
-/** Restores the ids of projects whose sidebar section is collapsed, trimmed and without duplicates. */
-export function parseStoredProjectIds(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const ids = value.flatMap((entry) => parseStoredProjectId(entry) ?? []);
-  return [...new Set(ids)];
-}
-
-export function loadSavedCollapsedSidebarProjectIds(): string[] {
-  return parseStoredProjectIds(getConfigKey<unknown>(SIDEBAR_COLLAPSED_PROJECT_IDS_CONFIG_KEY, undefined));
-}
-
-export function saveCollapsedSidebarProjectIds(projectIds: readonly string[]): void {
-  setConfigKey(SIDEBAR_COLLAPSED_PROJECT_IDS_CONFIG_KEY, projectIds.length > 0 ? [...projectIds] : undefined);
 }
 
 export function loadSavedStarredProjectIds(): string[] {

@@ -2,18 +2,27 @@
 //!
 //! The server dials nobody, so every device reaches it. This runs beside the coordinator and member
 //! exchanges: it moves operations, records, and assets, and it is what lets a phone sync while
-//! its coordinator desktop is off.
+//! its coordinator desktop is off. The same link also carries the shared spaces the server holds,
+//! see [`ServerLink::space_link`].
 
-use super::status::{SyncErrorCode, SyncState, SyncStatusView};
+mod left;
+
+pub(super) use left::Deliveries;
+
+use super::space_pass::{LinkTransport, SpaceLink};
+use super::status::{SyncErrorCode, SyncPhase, SyncStatusView};
 use super::{ActiveWriter, RELAY_LOOPBACK, ServiceState, Session, SyncHost, acquire, blocking};
 use crate::anchor_link::{ServerTarget, ServerTransport, protocol_gap};
 use crate::assets::{AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTES};
 use crate::client::{ClientSession, Exchange, PeerIds};
 use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
-use ganbaru_sync_contracts::VersionVector;
+use crate::relay::InnerRoute;
+use ganbaru_sync::AuthorizationView;
+use ganbaru_sync_contracts::{OlderSide, VersionVector};
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The version this build reports when it asks a server which protocol it speaks.
@@ -30,10 +39,30 @@ pub(super) struct ServerLink {
     /// What the server reported storing, which covers removal cutoffs an anchor here seals.
     #[cfg_attr(mobile, allow(dead_code))]
     pub(super) stored: VersionVector,
-    /// An exchange stopped at its byte bound.
+    /// An exchange stopped at its byte bound, or brought operations in.
     pub(super) more: bool,
+    /// The exchange stopped at its byte bound, so the server may lack operations of this device
+    /// that a waiting proposal builds on, such as the rows of a scope a bind names.
+    partial: bool,
     /// The selected log names the server as the anchor.
     pub(super) anchors: bool,
+}
+
+impl ServerLink {
+    /// A link to the same server for the shared spaces of this pass. The server serves a shared
+    /// space only while its log enrolls this device, and the pass offers a space only while this
+    /// device's log of it enrolls the server.
+    pub(super) fn space_link(&self) -> SpaceLink {
+        SpaceLink {
+            transport: LinkTransport::Server(ServerTransport {
+                manager: self.transport.manager.clone(),
+                target: self.transport.target.clone(),
+                loopback: self.transport.loopback,
+            }),
+            ids: self.ids.clone(),
+            device_id: self.device_id.clone(),
+        }
+    }
 }
 
 impl ServiceState {
@@ -78,9 +107,23 @@ impl ServiceState {
                 .await
                 .map_err(|error| format!("read sync authorization: {error}"))?
         };
+        InnerRoute::keep(
+            &mut self.companion_route,
+            authorization.as_ref().and_then(|log| log.server.as_ref()),
+        );
         let Some(authorization) = authorization else {
             return Ok(None);
         };
+        self.deliveries.follow(authorization.server.as_ref());
+        if let Some(target) = self.deliveries.next_to_tell() {
+            match self
+                .tell_left_server(session, manager, vault_id, target, &authorization)
+                .await
+            {
+                Ok(()) => self.deliveries.told(),
+                Err(error) => eprintln!("sync: tell a server that it left the vault: {error}"),
+            }
+        }
         let Some(target) = ServerTarget::of(&authorization) else {
             return Ok(None);
         };
@@ -100,16 +143,26 @@ impl ServiceState {
         if !self.server_version_checked {
             match protocol_gap(&transport, BUILD_VERSION).await {
                 Some(SERVER_NEEDS_UPDATE_CODE) => {
-                    view.state = SyncState::Error;
-                    view.last_error = Some("the anchor server needs an update".to_string());
-                    view.last_error_code = Some(SyncErrorCode::ServerNeedsUpdate);
+                    view.set_phase(SyncPhase::error(
+                        "the anchor server needs an update",
+                        Some(SyncErrorCode::ServerNeedsUpdate),
+                    ));
+                    view.version_notes.note_server(OlderSide::Remote);
                     return Ok(None);
                 }
-                Some(_) => return Err("this device needs an update".to_string()),
+                Some(_) => {
+                    view.set_phase(SyncPhase::error(
+                        "this device needs an update",
+                        Some(SyncErrorCode::DeviceNeedsUpdate),
+                    ));
+                    view.version_notes.note_server(OlderSide::Local);
+                    return Ok(None);
+                }
                 None => self.server_version_checked = true,
             }
         }
         let ids = PeerIds {
+            space_id: session.ctx.space.to_hex(),
             vault_id: vault_id.to_string(),
             device_id: manager.device_id()?,
         };
@@ -130,6 +183,7 @@ impl ServiceState {
             .as_ref()
             .map(ActiveWriter::own_writers)
             .unwrap_or_default();
+        let own_build = session.host.build();
         let client = ClientSession {
             transport: &transport,
             ids: &ids,
@@ -146,6 +200,7 @@ impl ServiceState {
                 state: &self.records,
                 peer: &device_id,
             }),
+            build: own_build.as_ref(),
         };
         let done = match client.exchange().await? {
             Exchange::Done(done) => done,
@@ -165,6 +220,9 @@ impl ServiceState {
                 ));
             }
         };
+        if let Some(build) = &done.peer_build {
+            view.version_notes.note_build(&device_id, build.clone());
+        }
         if let Some(problem) = &done.problem {
             eprintln!("sync: the anchor server refused part of an exchange: {problem}");
         }
@@ -191,8 +249,56 @@ impl ServiceState {
             transfer,
             stored: done.hub.clone(),
             more: done.more || done.pulled > 0,
+            partial: done.more,
             anchors,
         }))
+    }
+
+    /// Brings the full copy at `target`, which `view` does not name anymore, the log that says so,
+    /// and nothing else. One that was also removed from the devices is not dialed.
+    async fn tell_left_server<H: SyncHost>(
+        &self,
+        session: &Session<'_, H>,
+        manager: &PairingManager,
+        vault_id: &str,
+        target: ServerTarget,
+        view: &AuthorizationView,
+    ) -> Result<(), String> {
+        let Some(device_id) = target.device_id(view).map(str::to_string) else {
+            return Ok(());
+        };
+        let transport = ServerTransport {
+            manager: manager.clone(),
+            target,
+            loopback: RELAY_LOOPBACK,
+        };
+        let ids = PeerIds {
+            space_id: session.ctx.space.to_hex(),
+            vault_id: vault_id.to_string(),
+            device_id: manager.device_id()?,
+        };
+        let (own_writers, quarantined) = (BTreeSet::new(), BTreeSet::new());
+        ClientSession {
+            transport: &transport,
+            ids: &ids,
+            engine: &session.engine,
+            pool: &session.pool,
+            ctx: &session.ctx,
+            writer: None,
+            own_writers: &own_writers,
+            quarantined: &quarantined,
+            pull_skips: None,
+            max_bytes: crate::client::MAX_EXCHANGE_BYTES,
+            listening: &[],
+            records: Some(RecordLink {
+                state: &self.records,
+                peer: &device_id,
+            }),
+            build: None,
+        }
+        .exchange_records_only()
+        .await
+        .map(drop)
     }
 
     /// Finishes a server exchange once its operations were applied: hands proposals to the
@@ -207,9 +313,12 @@ impl ServiceState {
         #[cfg_attr(mobile, allow(unused_mut))]
         let mut more = false;
         if link.anchors {
-            session
-                .replay_outbox(&link.transport, &link.ids, &link.device_id)
-                .await;
+            // The next pass follows a partial exchange at once and hands the proposals over.
+            if !link.partial {
+                session
+                    .replay_outbox(&link.transport, &link.ids, &link.device_id)
+                    .await;
+            }
         } else {
             #[cfg(desktop)]
             if session.anchors_here(manager).await?

@@ -5,10 +5,11 @@
 //! rows. Chat creates these rows on demand where it is writable. The default conversation and
 //! channel ids derive from the project id, so every device that creates them agrees on the ids.
 
-use crate::conversion::membership_key;
+use crate::derived_keys::membership_key;
+use crate::local_participant::ensure_local_participant;
 use crate::models::{ChatError, ChatErrorCode, ChatResult, UtcTimestamp};
 use ganbaru_sync_contracts::derived_key;
-use sqlx::SqliteConnection;
+use sqlx::{AssertSqlSafe, SqliteConnection};
 
 /// Derived key prefix of a project's default channel conversation id.
 pub const DEFAULT_CONVERSATION_KEY_PREFIX: &str = "conversation-default";
@@ -16,8 +17,6 @@ pub const DEFAULT_CONVERSATION_KEY_PREFIX: &str = "conversation-default";
 pub const DEFAULT_CHANNEL_KEY_PREFIX: &str = "channel-default";
 /// Name of every project's default channel.
 pub const DEFAULT_CHANNEL_NAME: &str = "general";
-/// Participant that owns every default channel.
-pub const LOCAL_OWNER_PARTICIPANT_ID: &str = "participant:local-owner";
 /// Prefix of the current-folder execution environment id of a working folder.
 pub const CURRENT_FOLDER_ENVIRONMENT_PREFIX: &str = "current-folder:";
 
@@ -84,19 +83,43 @@ pub async fn ensure_working_folder_chat_defaults(
     }
 }
 
-/// Runs [`ensure_project_chat_defaults`] for every project that lacks a default channel or a
-/// current-folder execution environment for one of its working folders that is not archived.
-pub async fn ensure_all_project_chat_defaults(
+/// Projects whose Chat defaults a caller needs.
+#[derive(Clone, Copy, Debug)]
+pub enum ChatDefaultsScope<'a> {
+    /// One project.
+    Project(&'a str),
+    /// The project that owns a working folder.
+    WorkingFolder(&'a str),
+    /// Every project.
+    AllProjects,
+}
+
+/// Lists the projects of `scope` that lack a default channel or a current-folder execution
+/// environment for one of their working folders that is not archived. A project or working
+/// folder that does not exist lacks nothing.
+///
+/// It only reads, so a caller can skip the write transaction of the functions that create the
+/// defaults while this is empty, which is nearly always.
+pub async fn projects_lacking_chat_defaults(
     connection: &mut SqliteConnection,
-    now: &UtcTimestamp,
-) -> ChatResult<()> {
-    let project_ids: Vec<String> = sqlx::query_scalar(
+    scope: ChatDefaultsScope<'_>,
+) -> ChatResult<Vec<String>> {
+    let (project_filter, scope_id) = match scope {
+        ChatDefaultsScope::Project(project_id) => ("project.id = ? AND", Some(project_id)),
+        ChatDefaultsScope::WorkingFolder(working_folder_id) => (
+            "project.id = (SELECT project_id FROM project_working_folders WHERE id = ?) AND",
+            Some(working_folder_id),
+        ),
+        ChatDefaultsScope::AllProjects => ("", None),
+    };
+    let query = format!(
         "SELECT project.id FROM projects project
-         WHERE NOT EXISTS (
+         WHERE {project_filter} (
+             NOT EXISTS (
                  SELECT 1 FROM chat_channels channel
                  WHERE channel.project_id = project.id AND channel.is_default = 1
-               )
-            OR EXISTS (
+             )
+             OR EXISTS (
                  SELECT 1 FROM project_working_folders folder
                  WHERE folder.project_id = project.id AND folder.archived_at IS NULL
                    AND NOT EXISTS (
@@ -106,13 +129,28 @@ pub async fn ensure_all_project_chat_defaults(
                               AND environment.kind = 'current_folder'
                               AND environment.archived_at IS NULL)
                    )
-               )
-         ORDER BY project.id",
-    )
-    .bind(CURRENT_FOLDER_ENVIRONMENT_PREFIX)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(persistence_error)?;
+             )
+         )
+         ORDER BY project.id"
+    );
+    let mut prepared = sqlx::query_scalar(AssertSqlSafe(query));
+    if let Some(scope_id) = scope_id {
+        prepared = prepared.bind(scope_id);
+    }
+    prepared
+        .bind(CURRENT_FOLDER_ENVIRONMENT_PREFIX)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(persistence_error)
+}
+
+/// Runs [`ensure_project_chat_defaults`] for every project that lacks one of its defaults.
+pub async fn ensure_all_project_chat_defaults(
+    connection: &mut SqliteConnection,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    let project_ids =
+        projects_lacking_chat_defaults(connection, ChatDefaultsScope::AllProjects).await?;
     for project_id in project_ids {
         ensure_project_chat_defaults(connection, &project_id, now).await?;
     }
@@ -169,8 +207,9 @@ async fn ensure_default_channel(
     .execute(&mut *connection)
     .await
     .map_err(persistence_error)?;
-    let membership_key = membership_key(&conversation_id, LOCAL_OWNER_PARTICIPANT_ID)
-        .map_err(|_| invalid_project_error())?;
+    let owner_id = ensure_local_participant(&mut *connection).await?;
+    let membership_key =
+        membership_key(&conversation_id, &owner_id).map_err(|_| invalid_project_error())?;
     sqlx::query(
         "INSERT INTO chat_conversation_memberships
             (conversation_id, participant_id, sync_key, membership_role, created_at, updated_at)
@@ -181,12 +220,12 @@ async fn ensure_default_channel(
          )",
     )
     .bind(&conversation_id)
-    .bind(LOCAL_OWNER_PARTICIPANT_ID)
+    .bind(&owner_id)
     .bind(&membership_key)
     .bind(now.as_str())
     .bind(now.as_str())
     .bind(&conversation_id)
-    .bind(LOCAL_OWNER_PARTICIPANT_ID)
+    .bind(&owner_id)
     .execute(&mut *connection)
     .await
     .map_err(persistence_error)?;

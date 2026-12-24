@@ -555,7 +555,7 @@ pub(super) fn validate_json_option(value: &Option<String>, field: &str) -> Resul
 }
 
 fn validate_json_string(value: &str, field: &str) -> Result<(), String> {
-    serde_json::from_str::<serde_json::Value>(value)
+    ganbaru_sync_contracts::json::parse::<serde_json::Value>(value)
         .map_err(|e| format!("{field} is not valid JSON: {e}"))?;
     Ok(())
 }

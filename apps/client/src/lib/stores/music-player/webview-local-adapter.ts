@@ -1,4 +1,4 @@
-import type { LocalBackendKind } from "$lib/api/media-player";
+import { transitionWebviewLocalMedia, type WebviewLocalMedia } from "./local-media-state";
 import {
   localMediaSeekTargetMs,
   normalizeLocalPlayableStartMs,
@@ -6,10 +6,13 @@ import {
   type PlaybackStatus,
 } from "$lib/music/playback";
 import type { MusicSource } from "$lib/music/sources";
+import { localMediaErrorCode, musicPlaybackErrorMessage, type MusicPlaybackErrorCode } from "$lib/music/playback-errors";
 
 const PLAYABLE_START_KICK_MS = 650;
 const PLAYABLE_START_NUDGE_MS = 1_000;
 const PLAYABLE_START_MAX_NUDGES = 12;
+/** Checks before a source that never decodes a frame fails, counted so a suspended device does not expire it. */
+const PLAYABLE_START_MAX_CHECKS = 30;
 const HAVE_CURRENT_DATA_READY_STATE = 2;
 
 export function nextPlayableStartCandidateMs(
@@ -32,18 +35,16 @@ export function canNudgePlayableStart(
 
 export interface MusicWebviewLocalState {
   currentSource: MusicSource | null;
-  snapshot: PlaybackSnapshot;
   playerError: string | null;
   muted: boolean;
   localMediaElement: HTMLMediaElement | null;
-  localMediaSrc: string | null;
-  localHasVideo: boolean;
-  localBackendKind: LocalBackendKind;
-  localVideoReady: boolean;
+  localMedia: WebviewLocalMedia;
 }
 
 interface MusicWebviewLocalAdapterContext {
   state: MusicWebviewLocalState;
+  /** What this window's decoder is doing. */
+  playback: { snapshot: PlaybackSnapshot };
   effectiveVolume(): number;
   updateExternalControls(): void;
   persist(force?: boolean): Promise<void>;
@@ -53,12 +54,15 @@ export interface MusicWebviewLocalAdapter {
   register(element: HTMLMediaElement | null): void;
   prepare(resumeMs: number, playableStartMs: number): void;
   configure(): void;
-  play(): Promise<void>;
+  /** Asks the element to play and returns at once; the outcome is reported when the element settles it. */
+  play(): void;
   pause(): void;
   stop(): void;
   seek(positionMs: number): void;
   applyVolume(): void;
   reset(): void;
+  /** Reports an ended element whose `ended` event did not arrive. */
+  reconcileEnded(): void;
   handleLoadedMetadata(event: Event): void;
   handleLoadedData(event: Event): void;
   handleTimeUpdate(event: Event): void;
@@ -72,11 +76,14 @@ export interface MusicWebviewLocalAdapter {
 export function createMusicWebviewLocalAdapter(
   context: MusicWebviewLocalAdapterContext,
 ): MusicWebviewLocalAdapter {
-  const state = context.state;
+  const { state, playback } = context;
   let pendingResumeMs = 0;
   let playableStartMs = 0;
   let kickTimeoutId: number | null = null;
   let kickCount = 0;
+  let startCheckCount = 0;
+  /** Identifies the newest play request, so a superseded one cannot change the outcome. */
+  let playRequest = 0;
   let ignoreNextPause = false;
   let isPauseSilenced = false;
 
@@ -141,12 +148,12 @@ export function createMusicWebviewLocalAdapter(
     status: PlaybackStatus,
   ): PlaybackSnapshot {
     return {
-      ...state.snapshot,
+      ...playback.snapshot,
       status,
       positionMs: positionMs(element),
       durationMs: rawDurationMs(element),
       rate: element.playbackRate,
-      error: status === "error" ? state.snapshot.error : null,
+      error: status === "error" ? playback.snapshot.error : null,
     };
   }
 
@@ -213,19 +220,32 @@ export function createMusicWebviewLocalAdapter(
 
   function scheduleKick(element: HTMLMediaElement, resetCount = true): void {
     clearKick();
-    if (resetCount) kickCount = 0;
+    if (resetCount) {
+      kickCount = 0;
+      startCheckCount = 0;
+    }
     if (typeof window === "undefined") return;
     kickTimeoutId = window.setTimeout(() => {
       kickTimeoutId = null;
       if (element !== state.localMediaElement || element.paused) return;
-      if (!canNudgePlayableStart(element.readyState, kickCount)) return;
+      if (element.readyState >= HAVE_CURRENT_DATA_READY_STATE) return;
+      startCheckCount += 1;
+      if (startCheckCount >= PLAYABLE_START_MAX_CHECKS) {
+        console.error("Local playback never decoded its first frame.");
+        failPlayback("local-failed");
+        return;
+      }
+      if (!canNudgePlayableStart(element.readyState, kickCount)) {
+        scheduleKick(element, false);
+        return;
+      }
       const startMs = nextStartCandidate(element);
       if (startMs <= 0) return;
       kickCount += 1;
       playableStartMs = startMs;
       seekElement(element, startMs);
       void element.play().catch(() => null);
-      state.snapshot = snapshotFromElement(element, "playing");
+      playback.snapshot = snapshotFromElement(element, "playing");
       scheduleKick(element, false);
     }, PLAYABLE_START_KICK_MS);
   }
@@ -233,75 +253,103 @@ export function createMusicWebviewLocalAdapter(
   function configure(): void {
     const element = state.localMediaElement;
     if (!element) return;
+    playRequest += 1;
     ignoreNextPause = false;
     applyVolume();
-    element.playbackRate = state.snapshot.rate;
+    element.playbackRate = playback.snapshot.rate;
     element.load();
   }
 
-  async function play(): Promise<void> {
+  function play(): void {
     const element = state.localMediaElement;
     if (!element) {
-      state.playerError = "Media is still loading.";
-      state.snapshot = {
-        ...state.snapshot,
-        status: "error",
-        error: state.playerError,
-      };
+      failPlayback("local-not-ready");
       return;
     }
+    playRequest += 1;
+    restoreVolume(element);
+    element.playbackRate = playback.snapshot.rate;
+    alignToPlayableStart(element);
+    scheduleKick(element);
+    // The element can leave this promise pending, so the caller must stay free to deliver a pause.
+    void settlePlay(element, playRequest);
+  }
+
+  async function settlePlay(element: HTMLMediaElement, request: number): Promise<void> {
     try {
-      restoreVolume(element);
-      element.playbackRate = state.snapshot.rate;
-      alignToPlayableStart(element);
       await element.play();
-      scheduleKick(element);
-      restoreVolume(element);
-      scheduleVolumeRestore(element);
-      state.snapshot = snapshotFromElement(element, "playing");
-      state.playerError = null;
-      context.updateExternalControls();
     } catch (error) {
-      state.playerError = error instanceof Error ? error.message : String(error);
-      state.snapshot = {
-        ...state.snapshot,
-        status: "error",
-        error: state.playerError,
-      };
+      // A pause, a new load, or a media error already reported its own outcome.
+      if (!isCurrentPlay(element, request) || playback.snapshot.status === "error") return;
+      console.error("Unable to start local playback.", error);
+      failPlayback("local-play-rejected");
+      return;
     }
+    if (!isCurrentPlay(element, request) || element.paused) return;
+    reportPlaying(element);
+  }
+
+  function isCurrentPlay(element: HTMLMediaElement, request: number): boolean {
+    return request === playRequest && element === state.localMediaElement;
+  }
+
+  function reportPlaying(element: HTMLMediaElement): void {
+    restoreVolume(element);
+    scheduleVolumeRestore(element);
+    playback.snapshot = snapshotFromElement(element, "playing");
+    state.playerError = null;
+    context.updateExternalControls();
+    void context.persist();
+  }
+
+  /** Stops the element, shows a localized failure, and reports its stable code to the native session. */
+  function failPlayback(code: MusicPlaybackErrorCode): void {
+    playRequest += 1;
+    clearKick();
+    state.playerError = musicPlaybackErrorMessage(code);
+    playback.snapshot = {
+      ...playback.snapshot,
+      status: "error",
+      error: code,
+    };
+    state.localMediaElement?.pause();
+    context.updateExternalControls();
+    void context.persist(true);
   }
 
   function pause(): void {
     const element = state.localMediaElement;
+    playRequest += 1;
     if (!element) return;
     silence(element);
     element.pause();
-    state.snapshot = snapshotFromElement(element, "paused");
+    playback.snapshot = snapshotFromElement(element, "paused");
     context.updateExternalControls();
   }
 
   function stop(): void {
     const element = state.localMediaElement;
+    playRequest += 1;
     if (!element) {
-      state.snapshot = { ...state.snapshot, status: "idle", positionMs: 0 };
+      playback.snapshot = { ...playback.snapshot, status: "idle", positionMs: 0 };
       return;
     }
     ignoreNextPause = true;
     silence(element);
     element.pause();
     seekElement(element, 0);
-    state.snapshot = snapshotFromElement(element, "idle");
+    playback.snapshot = snapshotFromElement(element, "idle");
     context.updateExternalControls();
   }
 
   function seek(position: number): void {
     const element = state.localMediaElement;
     if (!element) {
-      state.snapshot = { ...state.snapshot, positionMs: position };
+      playback.snapshot = { ...playback.snapshot, positionMs: position };
       return;
     }
     seekElement(element, position);
-    state.snapshot = snapshotFromElement(element, state.snapshot.status);
+    playback.snapshot = snapshotFromElement(element, playback.snapshot.status);
   }
 
   function elementFromEvent(event: Event): HTMLMediaElement | null {
@@ -319,9 +367,9 @@ export function createMusicWebviewLocalAdapter(
       : Math.min(pendingResumeMs, durationMs);
     pendingResumeMs = 0;
     if (resumeMs > 0 || playableStartMs > 0) seekElement(element, resumeMs);
-    state.snapshot = snapshotFromElement(
+    playback.snapshot = snapshotFromElement(
       element,
-      state.snapshot.status === "loading" ? "ready" : state.snapshot.status,
+      playback.snapshot.status === "loading" ? "ready" : playback.snapshot.status,
     );
     state.playerError = null;
     context.updateExternalControls();
@@ -334,26 +382,22 @@ export function createMusicWebviewLocalAdapter(
     updatePlayableStart(element);
     alignToPlayableStart(element);
     kickCount = 0;
-    state.localVideoReady = true;
+    state.localMedia = transitionWebviewLocalMedia(state.localMedia, { type: "videoReady" });
   }
 
   function handleTimeUpdate(event: Event): void {
     const element = elementFromEvent(event);
     if (!element || state.currentSource?.kind !== "local-file") return;
-    state.snapshot = snapshotFromElement(element, state.snapshot.status);
+    playback.snapshot = snapshotFromElement(element, playback.snapshot.status);
     void context.persist();
   }
 
   function handlePlay(event: Event): void {
     const element = elementFromEvent(event);
-    if (!element || state.currentSource?.kind !== "local-file") return;
+    // The event is queued, so a pause may already have followed it.
+    if (!element || element.paused || state.currentSource?.kind !== "local-file") return;
     scheduleKick(element);
-    restoreVolume(element);
-    scheduleVolumeRestore(element);
-    state.snapshot = snapshotFromElement(element, "playing");
-    state.playerError = null;
-    context.updateExternalControls();
-    void context.persist();
+    reportPlaying(element);
   }
 
   function handlePause(event: Event): void {
@@ -363,8 +407,10 @@ export function createMusicWebviewLocalAdapter(
       ignoreNextPause = false;
       return;
     }
-    if (state.snapshot.status === "idle" || element.ended) return;
-    state.snapshot = snapshotFromElement(element, "paused");
+    // The event is queued, so playback may already have resumed after it.
+    if (!element.paused || element.ended) return;
+    if (playback.snapshot.status === "idle" || playback.snapshot.status === "error") return;
+    playback.snapshot = snapshotFromElement(element, "paused");
     context.updateExternalControls();
     void context.persist();
   }
@@ -372,28 +418,30 @@ export function createMusicWebviewLocalAdapter(
   async function handleEnded(event: Event): Promise<void> {
     const element = elementFromEvent(event);
     if (!element || state.currentSource?.kind !== "local-file") return;
-    state.snapshot = snapshotFromElement(element, "ended");
+    await reportEnded(element);
+  }
+
+  async function reportEnded(element: HTMLMediaElement): Promise<void> {
+    playback.snapshot = snapshotFromElement(element, "ended");
     context.updateExternalControls();
     await context.persist(true);
   }
 
-  function errorMessage(element: HTMLMediaElement): string {
-    switch (element.error?.code) {
-      case 1: return "Local playback was interrupted.";
-      case 2: return "The local media file could not be read.";
-      case 3: return "The WebView could not decode this media file.";
-      case 4: return "This file or codec is not supported by the current WebView player.";
-      default: return "Local playback failed.";
-    }
+  function reconcileEnded(): void {
+    const element = state.localMediaElement;
+    if (!element?.ended || playback.snapshot.status !== "playing" || state.currentSource?.kind !== "local-file") return;
+    void reportEnded(element);
   }
 
   function handleError(event: Event): void {
     const element = elementFromEvent(event);
     if (!element || state.currentSource?.kind !== "local-file") return;
-    state.playerError = errorMessage(element);
-    state.snapshot = {
+    clearKick();
+    const code = localMediaErrorCode(element.error?.code);
+    state.playerError = musicPlaybackErrorMessage(code);
+    playback.snapshot = {
       ...snapshotFromElement(element, "error"),
-      error: state.playerError,
+      error: code,
     };
     context.updateExternalControls();
     void context.persist(true);
@@ -401,6 +449,7 @@ export function createMusicWebviewLocalAdapter(
 
   function reset(): void {
     const element = state.localMediaElement;
+    playRequest += 1;
     if (element) {
       ignoreNextPause = true;
       silence(element);
@@ -409,12 +458,10 @@ export function createMusicWebviewLocalAdapter(
       element.load();
     }
     isPauseSilenced = false;
-    state.localMediaSrc = null;
-    state.localHasVideo = false;
-    state.localBackendKind = "none";
-    state.localVideoReady = false;
+    state.localMedia = transitionWebviewLocalMedia(state.localMedia, { type: "reset" });
     clearKick();
     kickCount = 0;
+    startCheckCount = 0;
     pendingResumeMs = 0;
     playableStartMs = 0;
   }
@@ -429,6 +476,7 @@ export function createMusicWebviewLocalAdapter(
     seek,
     applyVolume,
     reset,
+    reconcileEnded,
     handleLoadedMetadata,
     handleLoadedData,
     handleTimeUpdate,

@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 
-import { createRawSnippet, mount, tick, unmount } from "svelte";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRawSnippet, flushSync, mount, tick, unmount } from "svelte";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PrivateConversations } from "$lib/api/collaboration";
+import { chatPaneEvents } from "$lib/chat/pane-events";
 import { getChat } from "$lib/stores/chat.svelte";
+import { getPrivateConversations } from "$lib/stores/private-conversations.svelte";
+import MobileTopBarLeading from "$lib/components/mobile/MobileTopBarLeading.svelte";
+import { createWorkspaceTab, kindLocation } from "$lib/workspace-tabs/model";
 import ChatWorkspaceHeader from "./ChatWorkspaceHeader.svelte";
 
 const projectState = vi.hoisted(() => {
@@ -42,7 +47,7 @@ const projectState = vi.hoisted(() => {
   const store = {
     selectedProjectId: project.id as string | null,
     selectedProject: project,
-    selectedGroup: group,
+    selectedGroup: group as typeof group | null,
     projects: [project, secondProject],
     groups: [group],
     customEmojis: [],
@@ -56,13 +61,14 @@ const projectState = vi.hoisted(() => {
     visibleGroups: () => [group],
     projectsForGroup: (groupId: string) => groupId === group.id ? [project, secondProject] : [],
     projectsForGroupIncludingInactive: (groupId: string) => groupId === group.id ? [project, secondProject] : [],
+    projectLists: () => [{ key: `group:${group.id}`, group, projects: [project, secondProject] }],
     selectProject: vi.fn(async (_id: string) => undefined),
     addGroup: vi.fn(async () => group),
     addProject: vi.fn(async () => project),
     ensureLoaded: vi.fn(async () => undefined),
     isProjectStarred: () => false,
   };
-  return { store };
+  return { store, group };
 });
 
 vi.mock("$lib/stores/projects.svelte", () => ({
@@ -70,6 +76,55 @@ vi.mock("$lib/stores/projects.svelte", () => ({
   useProjects: () => projectState.store,
   getProjectsStore: () => projectState.store,
 }));
+
+const privateApi = vi.hoisted(() => ({
+  listPrivateConversations: vi.fn<(projectId: string) => Promise<PrivateConversations>>(),
+}));
+
+vi.mock("$lib/api/collaboration", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api/collaboration")>()),
+  listPrivateConversations: privateApi.listPrivateConversations,
+  onCollaborationChanged: () => Promise.resolve(() => undefined),
+}));
+
+vi.mock("$lib/api/sync", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api/sync")>()),
+  listenSyncApplied: () => Promise.resolve(() => undefined),
+}));
+
+/** A direct conversation with `name`, active and read. */
+function directWith(name: string): PrivateConversations["conversations"][number] {
+  const key = name.toLowerCase();
+  return {
+    kind: "direct",
+    conversationId: `conversation:${key}`,
+    channelId: null,
+    name: null,
+    state: "active",
+    createdBySelf: true,
+    people: [{ personKey: key, name, admitted: true }],
+    unreadCount: 0,
+    partnerLeft: false,
+  };
+}
+
+const privateView: PrivateConversations = {
+  projectShared: true,
+  block: null,
+  route: "here",
+  starts: [],
+  conversations: [directWith("Bob"), directWith("Carol"), {
+    kind: "channel",
+    conversationId: "conversation:secret",
+    channelId: "channel-secret",
+    name: "secret",
+    state: "active",
+    createdBySelf: true,
+    people: [],
+    unreadCount: 0,
+    partnerLeft: false,
+  }],
+};
 
 class ResizeObserverMock implements ResizeObserver {
   constructor(_callback: ResizeObserverCallback) {}
@@ -82,8 +137,14 @@ class ResizeObserverMock implements ResizeObserver {
 describe("ChatWorkspaceHeader", () => {
   const mounted: { target: HTMLDivElement; component: ReturnType<typeof mount> }[] = [];
 
+  // The header loads the members dialog lazily; warming the module keeps the cold transform out of the interaction waits.
+  beforeAll(async () => {
+    await import("$lib/components/chat/channels/ChatChannelSetupDialog.svelte");
+  }, 30_000);
+
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
     const chat = getChat();
     chat.workingFolders = [{
       workingFolder: {
@@ -118,6 +179,9 @@ describe("ChatWorkspaceHeader", () => {
       memberships: [],
       messageCount: 0,
       unreadCount: 0,
+      unreadReplyCount: 0,
+      unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -135,6 +199,9 @@ describe("ChatWorkspaceHeader", () => {
       memberships: [],
       messageCount: 0,
       unreadCount: 0,
+      unreadReplyCount: 0,
+      unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -152,6 +219,9 @@ describe("ChatWorkspaceHeader", () => {
       memberships: [],
       messageCount: 0,
       unreadCount: 0,
+      unreadReplyCount: 0,
+      unseenFailure: false,
+      audience: "project",
       latestPreview: null,
       lastActivityAt: "2026-07-26T12:00:00.000Z",
       attentionState: null,
@@ -165,6 +235,7 @@ describe("ChatWorkspaceHeader", () => {
     chat.selectedWorkingFolderId = "managed";
     chat.selectedThreadId = null;
     chat.inspectorOpen = false;
+    privateApi.listPrivateConversations.mockResolvedValue(privateView);
   });
 
   afterEach(async () => {
@@ -177,6 +248,20 @@ describe("ChatWorkspaceHeader", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  /** Renders the phone top bar's leading slot, where the header places its context switcher. */
+  function mountTopBarLeading(): HTMLDivElement {
+    flushSync();
+    const target = document.createElement("div");
+    document.body.append(target);
+    const component = mount(MobileTopBarLeading, {
+      target,
+      props: { tab: createWorkspaceTab("tab-1", kindLocation("chat")), project: null },
+    });
+    mounted.push({ target, component });
+    flushSync();
+    return target;
+  }
 
   function setup(
     explorerExpanded: boolean,
@@ -218,6 +303,23 @@ describe("ChatWorkspaceHeader", () => {
     expect(document.querySelector(".project-picker-panel")?.textContent).toContain("Ganbaru");
   });
 
+  it("drops the group crumb for a project outside every group and opens the groups panel from the project crumb", async () => {
+    projectState.store.selectedGroup = null;
+    try {
+      const target = setup(true);
+      expect(target.querySelector("[data-chat-group-trigger]")).toBeNull();
+      const projectTrigger = target.querySelector<HTMLButtonElement>("[data-chat-project-trigger]");
+      expect(projectTrigger?.textContent).toContain("Ganbaru");
+
+      projectTrigger?.click();
+      await tick();
+      expect(projectTrigger?.getAttribute("aria-expanded")).toBe("true");
+      expect(document.querySelector(".project-picker-panel")?.textContent).toContain("Work");
+    } finally {
+      projectState.store.selectedGroup = projectState.group;
+    }
+  });
+
   it("leaves Chat synchronization to the workspace project observer", async () => {
     const chat = getChat();
     const syncProjectSelection = vi.spyOn(chat, "syncProjectSelection");
@@ -252,12 +354,120 @@ describe("ChatWorkspaceHeader", () => {
     expect(collapsed.querySelector("[data-chat-new-channel-button]")).not.toBeNull();
   });
 
-  it("opens the selected channel's members panel from the avatar stack", async () => {
+  it("marks a private or held channel with a lock and a readable label, and a project channel with neither", () => {
+    const project = setup(true);
+    expect(project.querySelector("[data-chat-channel-audience]")).toBeNull();
+
+    const chat = getChat();
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-general" ? { ...entry, audience: "private" } : entry);
+    const privateHeader = setup(true);
+    expect(privateHeader.querySelector("[data-chat-channel-audience='private']")?.textContent).toContain("Private");
+
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-general" ? { ...entry, audience: "held" } : entry);
+    const held = setup(true);
+    expect(held.querySelector("[data-chat-channel-audience='held']")?.textContent).toContain("Only on this device");
+  });
+
+  it("titles a direct conversation with the other person's name and leaves out the channel controls", () => {
+    getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+    const desktop = setup(true);
+    expect(desktop.querySelector("[data-chat-direct-title]")?.textContent).toBe("Bob");
+    expect(desktop.querySelector("[data-chat-channel-trigger]")).toBeNull();
+    expect(desktop.querySelector("[data-chat-channel-audience]")).toBeNull();
+
+    const mobile = setup(true, false, false, true);
+    expect(mobile.querySelector("[data-mobile-direct-name]")?.textContent).toBe("Bob");
+    expect(mobile.querySelector("[data-chat-channel-audience]")).toBeNull();
+  });
+
+  it("switches from a direct conversation's name to the project's other direct messages or a new one", async () => {
+    const chat = getChat();
+    chat.openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+    getPrivateConversations().reload("project-1");
+    const target = setup(true);
+    const trigger = target.querySelector<HTMLButtonElement>("[data-chat-direct-trigger]");
+    trigger?.click();
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-chat-direct-picker] [data-chat-direct-option]")).toHaveLength(2));
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+
+    const picker = document.querySelector("[data-chat-direct-picker]");
+    const options = [...(picker?.querySelectorAll("[data-chat-direct-option]") ?? [])];
+    expect(options.map((option) => option.textContent?.trim())).toEqual(["Bob", "Carol"]);
+    expect(options[0]?.getAttribute("aria-current")).toBe("page");
+    expect(picker?.textContent).not.toContain("secret");
+    expect(picker?.querySelector("[data-chat-direct-create]")?.textContent).toContain("New direct message");
+
+    const search = picker?.querySelector<HTMLInputElement>("input");
+    search!.value = "car";
+    search!.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    const filtered = [...document.querySelectorAll<HTMLButtonElement>("[data-chat-direct-picker] [data-chat-direct-option]")];
+    expect(filtered.map((option) => option.textContent?.trim())).toEqual(["Carol"]);
+
+    filtered[0]?.click();
+    await tick();
+    expect(chat.directConversation).toMatchObject({
+      conversationId: "conversation:carol",
+      projectId: "project-1",
+      title: "Carol",
+      standing: { state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "carol", partnerLeft: false },
+    });
+    expect(document.querySelector("[data-chat-direct-picker]")).toBeNull();
+  });
+
+  it("opens the people picker for a new direct message from the switcher's last entry", async () => {
+    getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+    getPrivateConversations().reload("project-1");
+    const target = setup(true);
+    target.querySelector<HTMLButtonElement>("[data-chat-direct-trigger]")?.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-chat-direct-create]")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>("[data-chat-direct-create]")?.click();
+    await tick();
+    expect(document.querySelector("[data-chat-direct-picker]")).toBeNull();
+    expect(document.querySelector('[role="dialog"][aria-label="New direct message"]')).not.toBeNull();
+  });
+
+  it("makes the breadcrumb's add button start a direct message in one and a channel elsewhere", async () => {
+    const channelAsked = vi.fn();
+    const events = chatPaneEvents("primary");
+    events.addEventListener("ganbaru:chat-new-channel", channelAsked);
+    try {
+      const inChannel = setup(true).querySelector<HTMLButtonElement>("[data-chat-new-channel-button]");
+      expect(inChannel?.getAttribute("aria-label")).toBe("New channel");
+      inChannel?.click();
+      expect(channelAsked).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('[role="dialog"][aria-label="New direct message"]')).toBeNull();
+
+      getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+      getPrivateConversations().reload("project-1");
+      const inDirect = setup(true).querySelector<HTMLButtonElement>("[data-chat-new-channel-button]");
+      expect(inDirect?.getAttribute("aria-label")).toBe("New direct message");
+      await vi.waitFor(() => expect(inDirect?.disabled).toBe(false));
+      inDirect?.click();
+      await tick();
+      expect(document.querySelector('[role="dialog"][aria-label="New direct message"]')).not.toBeNull();
+      expect(channelAsked).toHaveBeenCalledTimes(1);
+    } finally {
+      events.removeEventListener("ganbaru:chat-new-channel", channelAsked);
+    }
+  });
+
+  it("says when a direct conversation's messages do not reach the other person yet", () => {
+    const chat = getChat();
+    chat.openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: { state: "held", partnerAdmitted: true, canFinish: true, partnerKey: "bob", partnerLeft: false } });
+    expect(setup(true).querySelector("[data-chat-channel-audience='held']")?.textContent).toContain("Only on this device");
+
+    chat.updateDirectConversation("conversation:bob", "Bob", { state: "active", partnerAdmitted: false, canFinish: true, partnerKey: "bob", partnerLeft: false });
+    expect(setup(true).querySelector("[data-chat-channel-audience='not_added']")?.textContent).toContain("Not added yet");
+  });
+
+  it("manages the selected channel's members and sharing from one header button", async () => {
     const target = setup(true);
     const membersTrigger = target.querySelector<HTMLButtonElement>("[data-chat-members-trigger]");
 
     expect(membersTrigger?.querySelector(".chat-members-count")?.textContent).toBe("1");
-    expect(membersTrigger?.querySelector(".chat-members-stack")?.getAttribute("aria-hidden")).toBe("true");
+    expect(membersTrigger?.querySelector(".chat-members-icon")?.getAttribute("aria-hidden")).toBe("true");
+    expect(target.querySelector("[data-share-entry]")).toBeNull();
     expect(membersTrigger?.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector("[data-chat-members-panel]")).toBeNull();
 
@@ -266,14 +476,15 @@ describe("ChatWorkspaceHeader", () => {
       expect(document.querySelector("[data-chat-members-panel]")).not.toBeNull();
     });
 
-    const panel = document.querySelector("[data-chat-members-panel]");
+    const panel = document.querySelector<HTMLElement>("[data-chat-members-panel]");
     expect(membersTrigger?.getAttribute("aria-expanded")).toBe("true");
     expect(panel?.getAttribute("role")).toBe("dialog");
     expect(panel?.textContent).toContain("#general");
-    expect(panel?.textContent).toContain("Project coordination");
-    expect(panel?.textContent).toContain("Owner");
+    expect(panel?.querySelector("[data-channel-name-area]")).toBeNull();
+    expect(panel?.querySelector('button[type="submit"]')).toBeNull();
+    expect(panel?.querySelector("[data-add-agents]")).not.toBeNull();
 
-    membersTrigger?.click();
+    panel?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
     await tick();
 
     expect(document.querySelector("[data-chat-members-panel]")).toBeNull();
@@ -299,6 +510,18 @@ describe("ChatWorkspaceHeader", () => {
     await tick();
     expect(channelPicker?.querySelectorAll("[data-chat-channel-option]")).toHaveLength(1);
     expect(channelPicker?.querySelector("[data-chat-channel-option]")?.textContent).toContain("design");
+  });
+
+  it("leaves a private channel out of the project's channel navigator", async () => {
+    const chat = getChat();
+    chat.activeChannels = chat.activeChannels.map((entry) => entry.id === "channel-design" ? { ...entry, audience: "private" } : entry);
+    const target = setup(false);
+    (target.querySelector("[data-chat-channel-trigger]") as HTMLButtonElement | null)?.click();
+    await tick();
+
+    const options = [...document.querySelectorAll("[data-chat-channel-picker] [data-chat-channel-option]")];
+    expect(options).toHaveLength(1);
+    expect(options[0]?.textContent).toContain("general");
   });
 
   it("cascades from a hovered project to that project's channels", async () => {
@@ -359,13 +582,15 @@ describe("ChatWorkspaceHeader", () => {
     expect(target.querySelector("[data-chat-project-trigger]")).not.toBeNull();
   });
 
-  it("names the mobile switcher after the project and opens it at the project's channels", async () => {
+  it("names the mobile switcher after the project and opens the project sidebar from it", async () => {
     const target = setup(true, false, false, true);
-    const switchers = target.querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
+    const switchers = mountTopBarLeading().querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
 
     expect(switchers).toHaveLength(1);
-    expect(switchers[0].textContent).toContain("Ganbaru");
-    expect(switchers[0].textContent).not.toContain("general");
+    expect(switchers[0].getAttribute("aria-label")).toContain("Ganbaru");
+    expect(switchers[0].getAttribute("aria-label")).not.toContain("general");
+    expect(target.querySelector("[data-mobile-context-switcher]")).toBeNull();
+    expect(target.textContent).not.toContain("general");
     expect(target.querySelector("[data-chat-channel-trigger]")).toBeNull();
     expect(target.querySelector("[data-chat-group-trigger]")).toBeNull();
     expect(target.querySelector("[data-chat-project-trigger]")).toBeNull();
@@ -373,14 +598,15 @@ describe("ChatWorkspaceHeader", () => {
     switchers[0].click();
     await tick();
     expect(switchers[0].getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector("[data-chat-channel-picker]")).not.toBeNull();
+    expect(document.querySelector("[data-project-sidebar]")).not.toBeNull();
+    expect(document.querySelector("[data-chat-channel-picker]")).toBeNull();
   });
 
   it("names the mobile switcher after the project when no channel is selected", () => {
     getChat().selectedChannelId = null;
     const target = setup(true, false, false, true);
 
-    expect(target.querySelector("[data-mobile-context-switcher]")?.textContent).toContain("Ganbaru");
+    expect(mountTopBarLeading().querySelector("[data-mobile-context-switcher]")?.getAttribute("aria-label")).toContain("Ganbaru");
   });
 
   it("opens the mobile channel list from the channel action row", () => {
@@ -407,7 +633,7 @@ describe("ChatWorkspaceHeader", () => {
     expect(onOpenRail).toHaveBeenCalledOnce();
   });
 
-  it("keeps the channel list button beside the project view switcher while Projects hosts Chat", () => {
+  it("keeps the channel list button beside the project view switcher while Chat shows inside a project", () => {
     const target = document.createElement("div");
     document.body.append(target);
     const component = mount(ChatWorkspaceHeader, {
@@ -426,6 +652,22 @@ describe("ChatWorkspaceHeader", () => {
     const header = target.querySelector("[data-chat-workspace-header]");
     expect(header?.querySelector("[data-chat-rail-button]")).not.toBeNull();
     expect(header?.querySelector("[data-test-view-switcher]")).not.toBeNull();
+  });
+
+  it("leaves a failed folder open behind when another working folder is selected", async () => {
+    const chat = getChat();
+    const [managed] = chat.workingFolders;
+    if (!managed) throw new Error("The managed working folder fixture is missing");
+    chat.workingFolders = [managed, { ...managed, workingFolder: { ...managed.workingFolder, id: "other" } }];
+    vi.spyOn(chat, "openWorkingFolder").mockRejectedValue(new Error("No file manager"));
+    const target = setup(true);
+
+    target.querySelector<HTMLButtonElement>("button[aria-label='Open working folder']")?.click();
+    await vi.waitFor(() => expect(target.querySelector(".header-action-error")).not.toBeNull());
+    chat.selectedWorkingFolderId = "other";
+    await tick();
+
+    expect(target.querySelector(".header-action-error")).toBeNull();
   });
 
 });

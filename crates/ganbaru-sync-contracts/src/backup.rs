@@ -6,7 +6,7 @@
 //! HPKE envelope of the file key to the space's recovery encryption key with info
 //! [`BACKUP_INFO`], a zero byte, and the space id. Any member holding the epoch key opens the
 //! backup through the wrap; the recovery kit opens every backup, including epoch 0 backups of a
-//! vault that was never linked.
+//! vault that was never synced.
 //!
 //! The body is a sequence of chunk frames: a u32 ciphertext length, a random 24-byte nonce, and
 //! the XChaCha20-Poly1305 ciphertext of at most [`BACKUP_CHUNK_BYTES`] plaintext under the file
@@ -120,7 +120,7 @@ impl std::error::Error for BackupError {}
 pub struct FileKey(Zeroizing<[u8; FILE_KEY_BYTES]>);
 
 impl FileKey {
-    fn generate() -> Result<Self, BackupError> {
+    pub(crate) fn generate() -> Result<Self, BackupError> {
         let mut key = Zeroizing::new([0u8; FILE_KEY_BYTES]);
         SystemRandom::new()
             .fill(key.as_mut())
@@ -133,7 +133,10 @@ impl FileKey {
         Self(Zeroizing::new(bytes))
     }
 
-    #[cfg(test)]
+    pub(crate) fn from_secret(secret: Zeroizing<[u8; FILE_KEY_BYTES]>) -> Self {
+        Self(secret)
+    }
+
     pub(crate) fn bytes(&self) -> &[u8; FILE_KEY_BYTES] {
         &self.0
     }
@@ -397,6 +400,7 @@ pub struct ChunkSealer {
     key: FileKey,
     digest: [u8; 32],
     index: u64,
+    max_chunks: u64,
     finished: bool,
 }
 
@@ -413,10 +417,17 @@ impl fmt::Debug for ChunkSealer {
 impl ChunkSealer {
     /// A sealer for the backup with `header`, whose file key is `key`.
     pub fn new(header: &BackupHeader, key: FileKey) -> Self {
+        Self::for_digest(header.digest(), key, MAX_BACKUP_CHUNKS)
+    }
+
+    /// A sealer for a file whose header digest is `digest` and that holds at most
+    /// `max_chunks` chunks.
+    pub(crate) fn for_digest(digest: [u8; 32], key: FileKey, max_chunks: u64) -> Self {
         Self {
             key,
-            digest: header.digest(),
+            digest,
             index: 0,
+            max_chunks,
             finished: false,
         }
     }
@@ -449,7 +460,7 @@ impl ChunkSealer {
         if buffer.len() > BACKUP_CHUNK_BYTES || (!last && !full) {
             return Err(BackupError::Malformed);
         }
-        if self.index >= MAX_BACKUP_CHUNKS {
+        if self.index >= self.max_chunks {
             return Err(BackupError::TooLarge);
         }
         let tag = self
@@ -478,6 +489,7 @@ pub struct ChunkOpener {
     key: FileKey,
     digest: [u8; 32],
     index: u64,
+    max_chunks: u64,
     finished: bool,
 }
 
@@ -494,10 +506,17 @@ impl fmt::Debug for ChunkOpener {
 impl ChunkOpener {
     /// An opener for the backup with `header`, whose file key is `key`.
     pub fn new(header: &BackupHeader, key: FileKey) -> Self {
+        Self::for_digest(header.digest(), key, MAX_BACKUP_CHUNKS)
+    }
+
+    /// An opener for a file whose header digest is `digest` and that holds at most
+    /// `max_chunks` chunks.
+    pub(crate) fn for_digest(digest: [u8; 32], key: FileKey, max_chunks: u64) -> Self {
         Self {
             key,
-            digest: header.digest(),
+            digest,
             index: 0,
+            max_chunks,
             finished: false,
         }
     }
@@ -507,7 +526,7 @@ impl ChunkOpener {
         if self.finished {
             return Err(BackupError::Malformed);
         }
-        if self.index >= MAX_BACKUP_CHUNKS {
+        if self.index >= self.max_chunks {
             return Err(BackupError::TooLarge);
         }
         let length = usize::try_from(length).map_err(|_| BackupError::Malformed)?;

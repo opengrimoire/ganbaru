@@ -9,15 +9,16 @@ use super::wire::{
     forked_from_wire, hash_from_wire, hash_to_wire, ops_from_wire, ops_to_wire, proposed_from_wire,
     vector_from_wire, vector_to_wire, writer_from_wire,
 };
-use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncProbe,
-    SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal, encode_sync_proposal,
-};
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
 };
 use ganbaru_sync_contracts::{
-    Digest32, Envelope, ProposalRejection, Seq, SignedProposal, VersionVector, WriterId,
+    Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, PeerBuild, SYNC_PAGE_BYTES,
+    SyncProbe, SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal,
+    encode_sync_proposal, sync_proposal_is_newer,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,7 +44,10 @@ pub trait SyncTransport {
 /// The ids every request presents.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerIds {
+    /// The vault the device replicates, which names its device-local sync files.
     pub vault_id: String,
+    /// Hex of the space the requests name.
+    pub space_id: String,
     pub device_id: String,
 }
 
@@ -85,11 +89,13 @@ pub struct Exchanged {
     pub members: Vec<MemberEndpoint>,
     /// What record exchange moved ahead of the operation lanes, when it ran.
     pub records: Option<RecordsExchanged>,
+    /// The build the hub reported running, when it reported one.
+    pub peer_build: Option<PeerBuild>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exchange {
-    Done(Exchanged),
+    Done(Box<Exchanged>),
     /// A fork of this installation's writer that the hub showed signed proof of.
     Fork(ForkPoint),
     /// The hub claims a fork of this device's writer and shows no signed operation for it.
@@ -119,6 +125,8 @@ pub struct ClientSession<'a, T: SyncTransport> {
     /// The record exchange with this peer that runs ahead of the operation lanes; without it
     /// only the operation lanes run.
     pub records: Option<RecordLink<'a>>,
+    /// The build this device runs, reported in the hello on the own vault only.
+    pub build: Option<&'a PeerBuild>,
 }
 
 impl<T: SyncTransport> ClientSession<'_, T> {
@@ -139,7 +147,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         if result.is_err()
             && let Some(link) = &self.records
         {
-            link.state.disconnected(link.peer);
+            link.state.disconnected(self.ctx.space, link.peer);
         }
         result
     }
@@ -154,7 +162,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         };
         let result = self.exchange_records(link).await;
         if result.is_err() {
-            link.state.disconnected(link.peer);
+            link.state.disconnected(self.ctx.space, link.peer);
         }
         result.map(Some)
     }
@@ -168,12 +176,12 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             .as_ref()
             .is_some_and(|records| records.backstop.is_some())
         {
-            return Ok(Exchange::Done(Exchanged {
+            return Ok(Exchange::Done(Box::new(Exchanged {
                 known: self.stored().await?,
                 problem: Some(SyncError::AuthorizationStorageFull.to_string()),
                 records,
                 ..Exchanged::default()
-            }));
+            })));
         }
         let mut exchanged = match self.exchange_ops().await? {
             Exchange::Done(exchanged) => exchanged,
@@ -216,7 +224,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         let probe = self.probe(&local).await?;
         let hello = ControlMessage::SyncHello {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             manifest_version: self.engine.manifest().version,
             stored: vector_to_wire(&local),
@@ -228,11 +236,12 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             listening: self
                 .listening
                 .iter()
-                .take(ganbaru_handoff::protocol::MAX_COORDINATOR_ENDPOINTS)
+                .take(ganbaru_sync_network::protocol::MAX_COORDINATOR_ENDPOINTS)
                 .cloned()
                 .collect(),
+            build: self.build.cloned(),
         };
-        let (stored, probe_hash, stable, bootstrap_required, forked, members) = answer(
+        let (stored, probe_hash, stable, bootstrap_required, forked, members, peer_build) = answer(
             self.transport.request(hello).await?,
             "SyncState",
             |response| match response {
@@ -243,6 +252,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
                     bootstrap_required,
                     forked,
                     members,
+                    build,
                     ..
                 } => Some((
                     stored,
@@ -251,6 +261,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
                     bootstrap_required,
                     forked,
                     members,
+                    build,
                 )),
                 _ => None,
             },
@@ -280,6 +291,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             bootstrap_required,
             confirmed,
             members,
+            peer_build,
             ..Exchanged::default()
         };
         let pushed = self.push(&mut hub, &mut exchanged).await?;
@@ -294,7 +306,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         }
         self.share_evidence(&hub_forked, &mut exchanged).await?;
         exchanged.known = self.stored().await?;
-        Ok(Exchange::Done(exchanged))
+        Ok(Exchange::Done(Box::new(exchanged)))
     }
 
     async fn push(
@@ -328,7 +340,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             }
             let request = ControlMessage::SyncPush {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 ops: ops_to_wire(&page.ops),
             };
@@ -388,7 +400,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             known.merge(&skipped);
             let request = ControlMessage::SyncPull {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 known: vector_to_wire(&known),
                 max_bytes: u32::try_from(self.page_limit(moved)).unwrap_or(u32::MAX),
@@ -496,7 +508,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         while from <= hint {
             let request = ControlMessage::SyncHashes {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: self.ids.vault_id.clone(),
+                space_id: self.ids.space_id.clone(),
                 device_id: self.ids.device_id.clone(),
                 writer: writer.to_hex(),
                 from_seq: from,
@@ -679,7 +691,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         }
         let request = ControlMessage::SyncWriterHead {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             writer: writer.to_hex(),
         };
@@ -735,7 +747,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
     ) -> Result<Vec<Vec<u8>>, String> {
         let request = ControlMessage::SyncForkEvidence {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: self.ids.vault_id.clone(),
+            space_id: self.ids.space_id.clone(),
             device_id: self.ids.device_id.clone(),
             writer: writer.to_hex(),
             evidence: ops_to_wire(&evidence),
@@ -862,7 +874,7 @@ pub async fn wait<T: SyncTransport>(
 ) -> Result<VersionVector, String> {
     let request = ControlMessage::SyncWait {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: ids.vault_id.clone(),
+        space_id: ids.space_id.clone(),
         device_id: ids.device_id.clone(),
         known: vector_to_wire(known),
     };
@@ -886,7 +898,7 @@ pub async fn propose<T: SyncTransport>(
 ) -> Result<Result<u64, ProposalRejection>, String> {
     let request = ControlMessage::SyncPropose {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: ids.vault_id.clone(),
+        space_id: ids.space_id.clone(),
         device_id: ids.device_id.clone(),
         proposal: encode_sync_proposal(proposal),
     };
@@ -902,6 +914,66 @@ pub async fn propose<T: SyncTransport>(
         },
     )?;
     proposed_from_wire(revision, rejection)
+}
+
+/// Asks the anchor of the parent space `parent_ids` names to enroll this device in the child
+/// space `proposal` names, and returns the revision that enrolls it, or why the anchor
+/// refused. `proposal` is a person device proposal for the child that this device's key signs.
+pub async fn child_enroll<T: SyncTransport>(
+    transport: &T,
+    parent_ids: &PeerIds,
+    proposal: &SignedProposal,
+) -> Result<Result<u64, ProposalRejection>, String> {
+    let request = ControlMessage::SyncChildEnroll {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: parent_ids.space_id.clone(),
+        device_id: parent_ids.device_id.clone(),
+        proposal: encode_sync_proposal(proposal),
+    };
+    let (revision, rejection) = answer(
+        transport.request(request).await?,
+        "SyncProposed",
+        |response| match response {
+            ControlMessage::SyncProposed {
+                revision,
+                rejection,
+            } => Some((revision, rejection)),
+            _ => None,
+        },
+    )?;
+    proposed_from_wire(revision, rejection)
+}
+
+/// Asks the anchor of the parent space `parent_ids` names which spaces were adopted into it,
+/// each with the charter digest a child enrollment names. The list was validated as it
+/// decoded: bounded, ascending, and well formed.
+pub async fn adopted_children<T: SyncTransport>(
+    transport: &T,
+    parent_ids: &PeerIds,
+) -> Result<Vec<(SpaceId, Digest32)>, String> {
+    let request = ControlMessage::SyncAdoptedChildren {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: parent_ids.space_id.clone(),
+        device_id: parent_ids.device_id.clone(),
+    };
+    let children = answer(
+        transport.request(request).await?,
+        "SyncAdoptedChildList",
+        |response| match response {
+            ControlMessage::SyncAdoptedChildList { children } => Some(children),
+            _ => None,
+        },
+    )?;
+    children
+        .into_iter()
+        .map(|child| {
+            let space = SpaceId::from_hex(&child.space_id)
+                .ok_or_else(|| "the adopted space id does not parse".to_string())?;
+            let digest = ganbaru_sync_contracts::ids::parse_hex::<32>(&child.charter_digest)
+                .ok_or_else(|| "the adopted charter digest does not parse".to_string())?;
+            Ok((space, digest))
+        })
+        .collect()
 }
 
 /// Sends every waiting proposal of the outbox to the hub and records each answer. A revision
@@ -920,7 +992,8 @@ pub async fn replay_outbox<T: SyncTransport>(
     for proposal in outbox.pending() {
         let outcome = propose(transport, ids, &proposal).await?;
         sequenced += usize::from(outcome.is_ok());
-        if answered_by_anchor {
+        // Waiting for an update never ends a proposal, so a hub may report it.
+        if answered_by_anchor || outcome == Err(ProposalRejection::NewerEntry) {
             outbox.settle(&proposal.hash(), outcome)?;
         }
     }
@@ -969,7 +1042,7 @@ pub async fn forward<T: SyncTransport>(
 ) -> Result<Vec<SignedProposal>, String> {
     let request = ControlMessage::SyncForward {
         protocol_version: PROTOCOL_VERSION,
-        vault_id: ids.vault_id.clone(),
+        space_id: ids.space_id.clone(),
         device_id: ids.device_id.clone(),
         settled: settled
             .iter()
@@ -987,8 +1060,10 @@ pub async fn forward<T: SyncTransport>(
             _ => None,
         },
     )?;
+    // A proposal a newer build encoded waits on the hub until this anchor updates.
     proposals
         .iter()
+        .filter(|proposal| !sync_proposal_is_newer(proposal))
         .map(|proposal| decode_sync_proposal(proposal))
         .collect()
 }

@@ -1,5 +1,6 @@
 import type { ChatConfiguration } from "./config";
-import type { ChatThreadId } from "./common";
+import type { ChatThreadId, ProviderInstanceId, UtcTimestamp } from "./common";
+import type { RateLimitStatusEvent } from "./events";
 import type {
   ProviderFamilyMetadataRead,
   ProviderInstanceConfig,
@@ -23,12 +24,34 @@ export interface ProviderInstanceRead {
   lastProbe: ProviderProbeResult | null;
   lastSuccessfulProbeAt: string | null;
   modelCatalog: ProviderModelCatalog | null;
+  /** The newest usage limits this device saw the provider report, from a probe or a turn. */
+  usageLimits: ProviderUsageLimitsObservation | null;
+  /** When this device last started a turn with the provider. */
+  lastUsedAt: UtcTimestamp | null;
+  /** The earlier configuration this one launches the same program and account as on this device. */
+  duplicateOf: ProviderInstanceId | null;
+}
+
+/** Usage limits a provider reported, with when this device observed them. */
+export interface ProviderUsageLimitsObservation {
+  observedAt: UtcTimestamp;
+  /** When a report last read the usage numbers the status holds, or `null` when none did or an enrolled desktop shared them. */
+  usageReadAt: UtcTimestamp | null;
+  status: RateLimitStatusEvent;
 }
 
 export interface ChatSettingsRead {
   configuration: ChatConfiguration;
   providerFamilies: ProviderFamilyMetadataRead[];
   providerInstances: ProviderInstanceRead[];
+  /**
+   * The CLI programs found on this device for each family it could set up, by family id; a
+   * family maps to an empty list when its search found nothing and is absent when this device
+   * does not search for it.
+   */
+  installedExecutables: Readonly<Record<string, readonly string[]>>;
+  /** The families enabled on this device whose account works only for this person, such as a subscription. */
+  ownerOnlyFamilies: readonly string[];
   credentialStoreAvailability: CredentialStoreAvailability;
   lastSelectedThreadId: ChatThreadId | null;
 }
@@ -66,3 +89,12 @@ export interface ProviderFileRead {
   contents: string;
   revision: string;
 }
+
+/** The edited text of one provider file. */
+export interface ProviderFileSave {
+  fileId: string;
+  contents: string;
+  /** Revision the edits were made against. */
+  expectedRevision: string;
+}
+

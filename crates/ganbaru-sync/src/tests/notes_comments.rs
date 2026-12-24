@@ -58,14 +58,13 @@ fn edit_sql(id: &str, content: &str) -> String {
     )
 }
 
-/// A second page, the local user, a thread anchored on block A with one comment and one
+/// A second page, a thread anchored on block A with one comment and one
 /// reaction, and a suggestion on block B.
 fn comments_sql() -> String {
     let reaction = derived_key(REACTION_KEY_PREFIX, &["comment-a", PERSON, "+1"]).unwrap();
     format!(
         "INSERT INTO notes_pages (id, parent_type, title, created_time, last_edited_time)
          VALUES ({other}, 'workspace', 'Other', {created}, {created});
-         INSERT INTO notes_local_users (id, created_time) VALUES ({person}, {created});
          INSERT INTO notes_comment_threads
              (id, page_id, parent_type, parent_block_id, created_time, last_edited_time)
          VALUES ('thread-a', {page}, 'block_id', {a}, {created}, {created});

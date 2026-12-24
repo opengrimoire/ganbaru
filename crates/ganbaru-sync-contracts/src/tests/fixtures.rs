@@ -1,13 +1,19 @@
 use crate::signing::Digest32;
 use crate::{
+    AccessLevel, Capabilities, DeviceCertificate, PersonAccess, PersonAdmit, PersonDevice,
+    PersonDeviceRemove, PersonRemoval, PersonRemove, SignedDeviceCertificate, SpaceMembership,
+    SpaceParent, sign_device_certificate, tls_fingerprint,
+};
+use crate::{
     AdminKeyPair, AdminPublicKey, AuthorizationRecord, Cause, ChainLink, Change, ChangeAction,
-    Charter, Content, DeviceKey, DeviceKeyPair, DeviceKind, DeviceRole, EncryptionKeyPair,
-    EncryptionPublicKey, Enroll, Entry, Envelope, Field, GroupId, GroupValue, Handover, Header,
-    Hlc, KeyEnvelope, KeyEpoch, LateResolution, LateRow, Operation, OperationKind, Proposal,
-    RecoveryKey, RecoverySeed, RelayAccessKeyPair, Remove, ResolveLate, RowKey, Sequencing, Server,
-    ServerConfig, ServerMode, SetRole, SignedCertificate, SignedCharter, SignedProposal, SpaceId,
-    TableId, Value, WriterCertificate, WriterId, WriterKeyPair, WriterPublicKey, sign_certificate,
-    sign_charter, sign_device_proposal, sign_proposal,
+    Charter, Companion, Content, DeviceKey, DeviceKeyPair, DeviceKind, DeviceRole,
+    EncryptionKeyPair, EncryptionPublicKey, Enroll, Entry, Envelope, Field, GroupId, GroupValue,
+    Handover, Header, Hlc, KeyEnvelope, KeyEpoch, LateResolution, LateRow, Operation,
+    OperationKind, Proposal, RecoveryKey, RecoverySeed, RelayAccessKeyPair, Remove, ResolveLate,
+    RowKey, ScopeKind, ScopeRoot, Sequencing, Server, ServerConfig, ServerMode, SetRole,
+    SignedCertificate, SignedCharter, SignedProposal, SpaceId, SpaceKind, TableId, Value,
+    WriterCertificate, WriterId, WriterKeyPair, WriterPublicKey, sign_certificate, sign_charter,
+    sign_device_proposal, sign_proposal,
 };
 use ganbaru_contacts::PersonKeyPair;
 use zeroize::Zeroizing;
@@ -147,7 +153,7 @@ pub fn changes_operation(previous_hash: Digest32) -> Operation {
     }
 }
 
-/// A tombstone naming its cause beside one without a successor, the version 2 vector.
+/// A tombstone naming its cause beside one without a successor.
 pub fn cause_operation(previous_hash: Digest32) -> Operation {
     Operation {
         space: space(),
@@ -179,7 +185,7 @@ pub fn cause_operation(previous_hash: Digest32) -> Operation {
     }
 }
 
-/// The version 2 golden operation, sealed after the golden genesis.
+/// The cause golden operation, sealed after the golden genesis.
 pub fn golden_cause() -> (Operation, Vec<u8>) {
     let key = writer_key();
     let genesis = genesis_operation().seal(&key).unwrap();
@@ -188,7 +194,7 @@ pub fn golden_cause() -> (Operation, Vec<u8>) {
     (operation, sealed.into_bytes())
 }
 
-/// The cause operation marked as continuing its apply group, which seals at version 4.
+/// The cause operation marked as continuing its apply group.
 pub fn golden_group() -> (Operation, Vec<u8>) {
     let key = writer_key();
     let genesis = genesis_operation().seal(&key).unwrap();
@@ -244,6 +250,7 @@ pub const ADMIN_SEED: [u8; 32] = [0x55; 32];
 pub const RECOVERY_SEED: [u8; 32] = [0x66; 32];
 pub const ENROLLED_DEVICE_ID: &str = "device-b.phone";
 pub const NEXT_ANCHOR_DEVICE_ID: &str = "device-c.desktop";
+pub const GOLDEN_SCOPE_ROOT_KEY: &str = "project-golden";
 
 pub fn device_key() -> DeviceKeyPair {
     DeviceKeyPair::from_seed(&DEVICE_SEED).unwrap()
@@ -260,6 +267,8 @@ pub fn recovery_seed() -> RecoverySeed {
 pub fn golden_charter() -> SignedCharter {
     let charter = Charter {
         space: space(),
+        founder: person().public_key(),
+        kind: SpaceKind::Personal,
         anchor_device_id: GOLDEN_DEVICE_ID.to_string(),
         anchor_device_key: device_key().public_key(),
         anchor_tls_fingerprint: [0xa1; 32],
@@ -268,6 +277,21 @@ pub fn golden_charter() -> SignedCharter {
         discovery_key: [0xd1; 32],
         created_at_ms: GOLDEN_CREATED_AT_MS,
     };
+    sign_charter(&charter, &person()).unwrap()
+}
+
+/// A shared space carved out of the golden personal space at a project, founded by the golden
+/// person with the golden anchor.
+pub fn golden_shared_charter() -> SignedCharter {
+    let mut charter = golden_charter().charter;
+    charter.kind = SpaceKind::Shared {
+        parent: space(),
+        root: ScopeRoot {
+            kind: ScopeKind::Project,
+            key: RowKey::new(GOLDEN_SCOPE_ROOT_KEY).unwrap(),
+        },
+    };
+    charter.space = charter.shared_space_id().unwrap();
     sign_charter(&charter, &person()).unwrap()
 }
 
@@ -341,6 +365,7 @@ pub fn golden_key_entries() -> Vec<(&'static str, Entry, Sequencing)> {
             Entry::DeviceKey(DeviceKey {
                 device_id: GOLDEN_DEVICE_ID.to_string(),
                 encryption_key: device_encryption_key,
+                admin_key: None,
             }),
             Sequencing::DeviceKey {
                 envelope: Some(fixed_envelope(&device_encryption_key, 0x77)),
@@ -368,7 +393,15 @@ pub fn golden_key_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                         "[2001:db8::1]:7443".to_string(),
                     ],
                     certificate_fingerprint: [0x78; 32],
+                    companion: None,
                 }),
+            }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-server-companion",
+            Entry::ServerConfig(ServerConfig {
+                server: Some(companion_server()),
             }),
             Sequencing::Empty,
         ),
@@ -378,6 +411,20 @@ pub fn golden_key_entries() -> Vec<(&'static str, Entry, Sequencing)> {
             Sequencing::Empty,
         ),
     ]
+}
+
+/// An anchor that runs a companion under another address and certificate.
+pub fn companion_server() -> Server {
+    Server {
+        mode: ServerMode::Anchor,
+        endpoints: vec!["192.0.2.10:43823".to_string()],
+        certificate_fingerprint: [0x79; 32],
+        companion: Some(Companion {
+            endpoints: vec!["share.example.org:43824".to_string()],
+            certificate_fingerprint: [0x7a; 32],
+            port: 43824,
+        }),
+    }
 }
 
 pub fn enroll_entry() -> Entry {
@@ -437,6 +484,166 @@ pub fn golden_entries() -> Vec<(&'static str, Entry, Sequencing)> {
                     },
                 ],
             }),
+            Sequencing::Empty,
+        ),
+    ]
+}
+
+pub const GUEST_PERSON_SEED: [u8; 32] = [0x12; 32];
+pub const GUEST_DEVICE_ID: &str = "device-g.desktop";
+/// End of the golden guest's access, a day after the golden creation time.
+pub const GUEST_EXPIRES_AT_MS: i64 = GOLDEN_CREATED_AT_MS + 86_400_000;
+
+/// A second person, admitted to the golden space as a guest.
+pub fn guest_person() -> PersonKeyPair {
+    PersonKeyPair::from_seed(&GUEST_PERSON_SEED).unwrap()
+}
+
+/// The unsigned certificate of the golden guest's desktop.
+pub fn guest_device_certificate() -> DeviceCertificate {
+    DeviceCertificate {
+        person_key: guest_person().public_key(),
+        device_id: GUEST_DEVICE_ID.to_string(),
+        device_key: DeviceKeyPair::from_seed(&[0x46; 32]).unwrap().public_key(),
+        tls_fingerprint: tls_fingerprint(&golden_tls_certificate()),
+        encryption_key: encryption_key(0x79),
+        device_kind: DeviceKind::Desktop,
+        issued_at_ms: GOLDEN_CREATED_AT_MS,
+    }
+}
+
+/// The golden guest's desktop certificate, signed by the guest.
+pub fn golden_device_certificate() -> SignedDeviceCertificate {
+    sign_device_certificate(&guest_device_certificate(), &guest_person()).unwrap()
+}
+
+/// Reads a hex fixture from the vectors folder.
+fn vector_bytes(name: &str) -> Vec<u8> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src/tests/vectors")
+        .join(format!("{name}.hex"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let text = text.trim();
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+        .collect()
+}
+
+/// The golden guest desktop's DER TLS certificate, an ECDSA P-256 self-signed certificate. ECDSA
+/// signatures are randomized, so the certificate and its proof are frozen as vectors.
+pub fn golden_tls_certificate() -> Vec<u8> {
+    vector_bytes("tls-certificate")
+}
+
+/// The golden guest desktop's person device entry with its frozen TLS proof.
+pub fn golden_person_device() -> PersonDevice {
+    PersonDevice {
+        certificate: golden_device_certificate(),
+        tls_certificate: golden_tls_certificate(),
+        tls_signature: vector_bytes("tls-proof-signature"),
+    }
+}
+
+/// A fresh ECDSA P-256 TLS identity: the DER self-signed certificate and its PKCS #8 key.
+pub fn tls_identity() -> (Vec<u8>, Vec<u8>) {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let params = rcgen::CertificateParams::new(vec!["ganbaru-device.local".to_string()]).unwrap();
+    let certificate = params.self_signed(&key).unwrap().der().to_vec();
+    (certificate, key.serialize_der())
+}
+
+/// One golden entry of every person and space kind, with its sequencing.
+pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
+    let guest = guest_person().public_key();
+    vec![
+        (
+            "authorization-person-admit",
+            Entry::PersonAdmit(PersonAdmit {
+                person_key: guest,
+                capabilities: AccessLevel::CanComment.capabilities(),
+                expires_at_ms: Some(GUEST_EXPIRES_AT_MS),
+            }),
+            Sequencing::Person {
+                inherited: false,
+                removal: None,
+                narrowing: None,
+            },
+        ),
+        (
+            "authorization-person-access",
+            Entry::PersonAccess(PersonAccess {
+                person_key: guest,
+                capabilities: AccessLevel::CanEdit
+                    .capabilities()
+                    .union(Capabilities::INVITE),
+                expires_at_ms: None,
+            }),
+            Sequencing::Person {
+                inherited: true,
+                removal: None,
+                narrowing: None,
+            },
+        ),
+        (
+            "authorization-person-remove",
+            Entry::PersonRemove(PersonRemove { person_key: guest }),
+            Sequencing::Person {
+                inherited: false,
+                removal: Some(PersonRemoval {
+                    cutoffs: vec![(writer_id_for_index(3), 7), (writer_id_for_index(4), 2)],
+                    discovery_key: [0xd4; 32],
+                }),
+                narrowing: None,
+            },
+        ),
+        (
+            "authorization-person-device",
+            Entry::PersonDevice(golden_person_device()),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-person-device-remove",
+            Entry::PersonDeviceRemove(PersonDeviceRemove {
+                person_key: guest,
+                device_id: GUEST_DEVICE_ID.to_string(),
+            }),
+            Sequencing::Person {
+                inherited: true,
+                removal: Some(PersonRemoval {
+                    cutoffs: vec![(writer_id_for_index(3), 7)],
+                    discovery_key: [0xd5; 32],
+                }),
+                narrowing: None,
+            },
+        ),
+        (
+            "authorization-person-narrowing",
+            Entry::PersonAccess(PersonAccess {
+                person_key: guest,
+                capabilities: AccessLevel::CanComment.capabilities(),
+                expires_at_ms: None,
+            }),
+            Sequencing::Person {
+                inherited: false,
+                removal: None,
+                narrowing: Some(vec![
+                    (writer_id_for_index(3), 9),
+                    (writer_id_for_index(4), 1),
+                ]),
+            },
+        ),
+        (
+            "authorization-space-parent",
+            Entry::SpaceParent(SpaceParent {
+                parent: SpaceId::from_bytes([0x9a; 16]),
+                membership: SpaceMembership::Inherit,
+            }),
+            Sequencing::Empty,
+        ),
+        (
+            "authorization-space-close",
+            Entry::SpaceClose,
             Sequencing::Empty,
         ),
     ]

@@ -29,6 +29,7 @@ pub struct ExactAlarmStatus {
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundExecutionStatus {
     pub manufacturer: String,
+    pub app_label: String,
     pub autostart_settings_available: bool,
     pub background_restricted: bool,
     pub battery_optimization_exempt: bool,
@@ -54,6 +55,16 @@ pub struct NativeFocusLifecycle {
     pub elapsed_realtime_ms: i64,
 }
 
+/// An action the user pressed on the Android ongoing Focus notification, bound to the run and phase it displayed.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeFocusNotificationAction {
+    pub action: String,
+    pub run_id: String,
+    pub phase_id: String,
+}
+
+/// The localized name and description of an Android reminder channel.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CalendarChannelRequest<'a> {
@@ -187,6 +198,17 @@ impl<R: Runtime> MobileNotifications<R> {
             .map_err(|error| format!("Attach Android Focus lifecycle observation: {error}"))
     }
 
+    /// Attach the callback that receives ongoing Focus notification actions. Rust revalidates each action.
+    pub fn attach_focus_actions(&self, channel: tauri::ipc::Channel) -> Result<(), String> {
+        #[derive(Serialize)]
+        struct Request {
+            channel: tauri::ipc::Channel,
+        }
+        self.0
+            .run_mobile_plugin("attachFocusActions", Request { channel })
+            .map_err(|error| format!("Attach Android Focus notification actions: {error}"))
+    }
+
     /// Resolve historical local dates and hours using Android's current device zone.
     /// Values are observation facts, never a frontend-supplied fixed offset.
     pub fn device_local_time_facts(
@@ -214,6 +236,20 @@ impl<R: Runtime> MobileNotifications<R> {
                 CalendarChannelRequest { name, description },
             )
             .map_err(|error| format!("create Calendar notification channel: {error}"))
+    }
+
+    /// Ensure Quick note reminders use Android's current default notification sound.
+    pub fn ensure_quick_note_reminder_channel(
+        &self,
+        name: &str,
+        description: &str,
+    ) -> Result<(), String> {
+        self.0
+            .run_mobile_plugin(
+                "ensureQuickNoteReminderChannel",
+                CalendarChannelRequest { name, description },
+            )
+            .map_err(|error| format!("create Quick note reminder notification channel: {error}"))
     }
 
     /// Read whether this Android install may schedule exact alarms.

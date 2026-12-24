@@ -1,23 +1,32 @@
 //! Quick notes persistence independent of Tauri and the WebView: windowed lists and search,
-//! revisioned writes, images, lifecycle and trash retention, ordering, tags, and resolution of
-//! conflicts left by replicated edits.
+//! revisioned writes, images, voice recordings, lifecycle and trash retention, ordering, tags,
+//! and resolution of conflicts left by replicated edits.
 //!
 //! Callers supply an authorized vault pool and decide whether the device may write.
 
 use std::collections::HashMap;
 
 use ganbaru_sync::OPEN_CONFLICT_MASK_SQL;
+use ganbaru_sync::domains::quick_notes::{BACKGROUND_DESIGNS, TextRun, normalize_runs};
 use ganbaru_sync::manifest::vault::quick_notes::{NOTES_TABLE, note_group};
 use ganbaru_sync_contracts::{Field, GroupId, OrderKey, Value};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
+mod checklist;
 mod conflicts;
+mod files;
 pub mod images;
 mod order;
+pub mod recordings;
+mod reminders;
 pub mod tags;
 
+use checklist::{Checklist, load_checklists};
+pub use checklist::{
+    QuickNoteChecklistItem, QuickNoteChecklistSave, save_from_pool as save_checklist_from_pool,
+};
 pub use conflicts::{
     QuickNoteConflictError, QuickNoteConflictRead, QuickNoteConflictResolution,
     QuickNoteConflictResolved, conflict_from_pool, resolve_from_pool,
@@ -25,13 +34,19 @@ pub use conflicts::{
 pub use images::{QuickNoteImage, QuickNoteImageError, QuickNoteImageFile};
 use images::{load_images, replace_images, validate_note_images};
 use order::{OrderedRow, placement, take_key};
+pub use recordings::{QuickNoteRecording, QuickNoteRecordingError, QuickNoteRecordingFile};
+use recordings::{load_recordings, replace_recordings, validate_note_recordings};
+use reminders::load_reminders;
+pub use reminders::{
+    QuickNoteReminderChange, QuickNoteUpcomingReminder, add_reminder_from_pool,
+    list_upcoming_reminders_from_pool, remove_reminder_from_pool,
+};
 pub use tags::{QuickNoteTagError, QuickNoteTagRead, QuickNoteTagReorder, QuickNoteTagWrite};
 
 const DEFAULT_PAGE_SIZE: i64 = 60;
-const MAX_PAGE_SIZE: i64 = 60;
+/// The largest page, which lets a view reload every note it has loaded in one request.
+const MAX_PAGE_SIZE: i64 = 1_000;
 const MAX_TITLE_CHARS: usize = 200;
-const MAX_BODY_CHARS: usize = 65_536;
-const MAX_RUNS: usize = 4_096;
 const PREVIEW_CHARS: usize = 4_096;
 const TRASH_RETENTION_DAYS: i64 = 7;
 
@@ -67,6 +82,34 @@ pub struct QuickNoteTextRun {
     bold: bool,
     italic: bool,
     underline: bool,
+    /// Heading level of the run's lines: 0 for normal text, 1 for the large heading, and 2 for
+    /// the small one.
+    #[serde(default)]
+    heading: u8,
+}
+
+impl From<TextRun> for QuickNoteTextRun {
+    fn from(run: TextRun) -> Self {
+        Self {
+            content: run.content,
+            bold: run.bold,
+            italic: run.italic,
+            underline: run.underline,
+            heading: run.heading,
+        }
+    }
+}
+
+impl From<QuickNoteTextRun> for TextRun {
+    fn from(run: QuickNoteTextRun) -> Self {
+        Self {
+            content: run.content,
+            bold: run.bold,
+            italic: run.italic,
+            underline: run.underline,
+            heading: run.heading,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -76,7 +119,9 @@ pub struct QuickNoteWrite {
     title: String,
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
+    recordings: Vec<QuickNoteRecording>,
     color: i64,
+    background: Option<String>,
     tag_id: Option<String>,
     pinned: bool,
 }
@@ -89,7 +134,9 @@ pub struct QuickNoteUpdate {
     title: String,
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
+    recordings: Vec<QuickNoteRecording>,
     color: i64,
+    background: Option<String>,
     tag_id: Option<String>,
     pinned: bool,
 }
@@ -150,6 +197,7 @@ struct QuickNoteRow {
     title: String,
     body_plain_text: String,
     color: i64,
+    background: Option<String>,
     tag_id: Option<String>,
     pinned: i64,
     archived: i64,
@@ -168,6 +216,7 @@ struct QuickNoteTextRunRow {
     bold: i64,
     italic: i64,
     underline: i64,
+    heading: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -179,7 +228,19 @@ pub struct QuickNoteRead {
     runs: Vec<QuickNoteTextRun>,
     preview_truncated: bool,
     images: Vec<QuickNoteImage>,
+    /// Voice recordings in note order.
+    recordings: Vec<QuickNoteRecording>,
+    /// Checklist items in list order; a card preview carries only the first unchecked items.
+    checklist: Vec<QuickNoteChecklistItem>,
+    /// Checklist items the note holds.
+    checklist_size: usize,
+    /// Checked checklist items the note holds.
+    checklist_checked: usize,
+    /// Distinct reminder times in Unix milliseconds, earliest first, past ones included.
+    reminders: Vec<i64>,
     color: i64,
+    /// The design drawn behind the note, or none for the note color alone.
+    background: Option<String>,
     tag_id: Option<String>,
     pinned: bool,
     archived: bool,
@@ -187,7 +248,7 @@ pub struct QuickNoteRead {
     revision: i64,
     created_at: String,
     updated_at: String,
-    /// Whether replicated edits left a conflict on the title, body, or images.
+    /// Whether replicated edits left a conflict on the title, body, images, or recordings.
     has_conflict: bool,
 }
 
@@ -212,6 +273,16 @@ fn validate_color(color: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// Accepts no background or one of the designs every device can draw.
+fn validate_background(background: Option<&str>) -> Result<(), String> {
+    match background {
+        Some(name) if !BACKGROUND_DESIGNS.contains(&name) => Err(format!(
+            "quick note background {name:?} is not a known design"
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn validate_optional_tag_id(tag_id: Option<&str>) -> Result<(), String> {
     if let Some(id) = tag_id {
         validate_id(id)?;
@@ -219,36 +290,13 @@ fn validate_optional_tag_id(tag_id: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Normalizes a body with the sync codec's canonical form, so local writes and replicated values
+/// agree: empty runs dropped, each line one heading throughout, and equal neighbours merged.
 fn normalized_runs(runs: &[QuickNoteTextRun]) -> Result<Vec<QuickNoteTextRun>, String> {
-    if runs.len() > MAX_RUNS {
-        return Err(format!(
-            "quick note body cannot contain more than {MAX_RUNS} text runs"
-        ));
-    }
-    let mut output: Vec<QuickNoteTextRun> = Vec::new();
-    let mut body_chars = 0;
-    for run in runs {
-        if run.content.is_empty() {
-            continue;
-        }
-        body_chars += run.content.chars().count();
-        if body_chars > MAX_BODY_CHARS {
-            return Err(format!(
-                "quick note body cannot exceed {MAX_BODY_CHARS} characters"
-            ));
-        }
-        if let Some(previous) = output.last_mut() {
-            if previous.bold == run.bold
-                && previous.italic == run.italic
-                && previous.underline == run.underline
-            {
-                previous.content.push_str(&run.content);
-                continue;
-            }
-        }
-        output.push(run.clone());
-    }
-    Ok(output)
+    let runs: Vec<TextRun> = runs.iter().cloned().map(TextRun::from).collect();
+    normalize_runs(&runs)
+        .map(|runs| runs.into_iter().map(QuickNoteTextRun::from).collect())
+        .map_err(|error| error.to_string())
 }
 
 fn validate_content(
@@ -284,8 +332,8 @@ async fn replace_runs(
     for (sort_order, run) in runs.iter().enumerate() {
         sqlx::query(
             "INSERT INTO quick_note_text_runs (
-                note_id, sort_order, content, bold, italic, underline
-             ) VALUES (?, ?, ?, ?, ?, ?)",
+                note_id, sort_order, content, bold, italic, underline, heading
+             ) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(note_id)
         .bind(sort_order as i64)
@@ -293,6 +341,7 @@ async fn replace_runs(
         .bind(i64::from(run.bold))
         .bind(i64::from(run.italic))
         .bind(i64::from(run.underline))
+        .bind(i64::from(run.heading))
         .execute(&mut **tx)
         .await
         .map_err(|error| format!("insert quick note text run: {error}"))?;
@@ -308,7 +357,7 @@ async fn load_run_rows(
         return Ok(Vec::new());
     }
     let mut query = QueryBuilder::<Sqlite>::new(
-        "SELECT note_id, content, bold, italic, underline
+        "SELECT note_id, content, bold, italic, underline, heading
          FROM quick_note_text_runs WHERE note_id IN (",
     );
     {
@@ -336,6 +385,8 @@ fn read_runs(rows: Vec<QuickNoteTextRunRow>) -> HashMap<String, Vec<QuickNoteTex
                 bold: row.bold != 0,
                 italic: row.italic != 0,
                 underline: row.underline != 0,
+                // The column CHECK keeps the level within 0..=2.
+                heading: u8::try_from(row.heading).unwrap_or(0),
             });
     }
     by_note
@@ -369,6 +420,9 @@ fn read_note(
     mut row: QuickNoteRow,
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
+    recordings: Vec<QuickNoteRecording>,
+    checklist: Checklist,
+    reminders: Vec<i64>,
     preview: bool,
 ) -> QuickNoteRead {
     let (runs, preview_truncated) = if preview {
@@ -384,7 +438,13 @@ fn read_note(
         runs,
         preview_truncated,
         images,
+        recordings,
+        checklist: checklist.items,
+        checklist_size: checklist.size,
+        checklist_checked: checklist.checked,
+        reminders,
         color: row.color,
+        background: row.background,
         tag_id: row.tag_id,
         pinned: row.pinned != 0,
         archived: row.archived != 0,
@@ -425,10 +485,25 @@ pub async fn load_note_from_pool(pool: &SqlitePool, id: &str) -> Result<QuickNot
         .await?
         .remove(id)
         .unwrap_or_default();
+    let recordings = load_recordings(pool, &ids)
+        .await?
+        .remove(id)
+        .unwrap_or_default();
+    let checklist = load_checklists(pool, &ids, false)
+        .await?
+        .remove(id)
+        .unwrap_or_default();
+    let reminders = load_reminders(pool, &ids)
+        .await?
+        .remove(id)
+        .unwrap_or_default();
     Ok(read_note(
         row,
         read_runs(rows).remove(id).unwrap_or_default(),
         images,
+        recordings,
+        checklist,
+        reminders,
         false,
     ))
 }
@@ -468,10 +543,12 @@ pub async fn purge_expired_trash(pool: &SqlitePool) -> Result<QuickNotesTrashPur
     })
 }
 
+/// Builds an FTS5 query that needs every typed word, each matched as a word prefix in the title
+/// or the body, so a note shows up while its words are still being typed.
 fn fts_query(query: &str) -> String {
     query
         .split_whitespace()
-        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+        .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" AND ")
 }
@@ -502,6 +579,91 @@ fn cursor_sort_time(row: &QuickNoteRow, collection: QuickNotesCollection) -> Str
     }
 }
 
+/// What a page of one collection keeps, before the cursor.
+struct WindowFilter {
+    collection: QuickNotesCollection,
+    tag_id: Option<String>,
+    search: String,
+}
+
+/// The reads that fill one page after `cursor`, in display order, each without its `LIMIT`.
+///
+/// Every read seeks its collection index from the cursor, so a later page costs what the first
+/// one does. All splits into a pinned read and an unpinned one, because its index orders
+/// `pinned` descending and the rest ascending, which one row-value comparison cannot follow.
+fn window_queries(
+    filter: &WindowFilter,
+    cursor: Option<&QuickNotesCursor>,
+) -> Result<Vec<QueryBuilder<Sqlite>>, String> {
+    if filter.collection != QuickNotesCollection::Active {
+        let column = if filter.collection == QuickNotesCollection::Trash {
+            "q.trashed_at"
+        } else {
+            "q.updated_at"
+        };
+        let mut sql = window_query(filter);
+        if let Some(cursor) = cursor {
+            // The leading bound lets the index seek; the second keeps ties after the cursor id.
+            sql.push(format!(" AND {column} <= "))
+                .push_bind(cursor.sort_time.clone())
+                .push(format!(" AND ({column} < "))
+                .push_bind(cursor.sort_time.clone())
+                .push(" OR q.id > ")
+                .push_bind(cursor.id.clone())
+                .push(")");
+        }
+        sql.push(format!(" ORDER BY {column} DESC, q.id ASC"));
+        return Ok(vec![sql]);
+    }
+    let segments: &[i64] = match cursor.map(|cursor| cursor.pinned) {
+        None | Some(1) => &[1, 0],
+        Some(0) => &[0],
+        Some(_) => return Err("invalid quick notes cursor".to_string()),
+    };
+    Ok(segments
+        .iter()
+        .enumerate()
+        .map(|(index, &pinned)| {
+            let mut sql = window_query(filter);
+            sql.push(" AND q.pinned = ").push_bind(pinned);
+            if let Some(cursor) = cursor.filter(|_| index == 0) {
+                sql.push(" AND (q.order_key, q.id) > (")
+                    .push_bind(cursor.order_key.clone())
+                    .push(", ")
+                    .push_bind(cursor.id.clone())
+                    .push(")");
+            }
+            sql.push(" ORDER BY q.order_key ASC, q.id ASC");
+            sql
+        })
+        .collect())
+}
+
+/// Selects the notes `filter` keeps, open for more conditions.
+fn window_query(filter: &WindowFilter) -> QueryBuilder<Sqlite> {
+    let mut sql = QueryBuilder::<Sqlite>::new("SELECT q.*, ");
+    sql.push(has_conflict_column()).push(" FROM quick_notes q");
+    if !filter.search.is_empty() {
+        sql.push(" JOIN quick_notes_search_fts ON quick_notes_search_fts.note_id = q.id");
+    }
+    sql.push(" WHERE ")
+        .push(collection_predicate(filter.collection));
+    if filter.collection == QuickNotesCollection::Trash {
+        // Trash past its retention is hidden until the purge job deletes it.
+        sql.push(" AND q.trashed_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ")
+            .push_bind(trash_expiry_modifier())
+            .push(")");
+    }
+    if let Some(tag_id) = &filter.tag_id {
+        sql.push(" AND q.tag_id = ").push_bind(tag_id.clone());
+    }
+    if !filter.search.is_empty() {
+        sql.push(" AND quick_notes_search_fts MATCH ")
+            .push_bind(fts_query(&filter.search));
+    }
+    sql
+}
+
 /// One page of a collection, filtered by search and tag, in display order.
 pub async fn list_window_from_pool(
     pool: &SqlitePool,
@@ -527,68 +689,27 @@ pub async fn list_window_from_pool(
         return Err("quick note tag filters are available only in All".to_string());
     }
 
-    let mut sql = QueryBuilder::<Sqlite>::new("SELECT q.*, ");
-    sql.push(has_conflict_column()).push(" FROM quick_notes q");
-    if !search.is_empty() {
-        sql.push(" JOIN quick_notes_search_fts ON quick_notes_search_fts.note_id = q.id");
-    }
-    sql.push(" WHERE ")
-        .push(collection_predicate(request.collection));
-    if request.collection == QuickNotesCollection::Trash {
-        // Trash past its retention is hidden until the purge job deletes it.
-        sql.push(" AND q.trashed_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ")
-            .push_bind(trash_expiry_modifier())
-            .push(")");
-    }
-    if let Some(tag_id) = &request.tag_id {
-        sql.push(" AND q.tag_id = ").push_bind(tag_id);
-    }
-    if !search.is_empty() {
-        sql.push(" AND quick_notes_search_fts MATCH ")
-            .push_bind(fts_query(&search));
-    }
-    if let Some(cursor) = &cursor {
-        if request.collection == QuickNotesCollection::Active {
-            sql.push(" AND (q.pinned < ").push_bind(cursor.pinned);
-            sql.push(" OR (q.pinned = ").push_bind(cursor.pinned);
-            sql.push(" AND (q.order_key > ")
-                .push_bind(cursor.order_key.clone());
-            sql.push(" OR (q.order_key = ")
-                .push_bind(cursor.order_key.clone());
-            sql.push(" AND q.id > ")
-                .push_bind(cursor.id.clone())
-                .push("))))");
-        } else if request.collection == QuickNotesCollection::Archive {
-            sql.push(" AND (q.updated_at < ")
-                .push_bind(cursor.sort_time.clone());
-            sql.push(" OR (q.updated_at = ")
-                .push_bind(cursor.sort_time.clone());
-            sql.push(" AND q.id > ")
-                .push_bind(cursor.id.clone())
-                .push("))");
-        } else {
-            sql.push(" AND (q.trashed_at < ")
-                .push_bind(cursor.sort_time.clone());
-            sql.push(" OR (q.trashed_at = ")
-                .push_bind(cursor.sort_time.clone());
-            sql.push(" AND q.id > ")
-                .push_bind(cursor.id.clone())
-                .push("))");
-        }
-    }
-    match request.collection {
-        QuickNotesCollection::Active => {
-            sql.push(" ORDER BY q.pinned DESC, q.order_key ASC, q.id ASC")
-        }
-        QuickNotesCollection::Archive => sql.push(" ORDER BY q.updated_at DESC, q.id ASC"),
-        QuickNotesCollection::Trash => sql.push(" ORDER BY q.trashed_at DESC, q.id ASC"),
+    let filter = WindowFilter {
+        collection: request.collection,
+        tag_id: request.tag_id,
+        search,
     };
-    sql.push(" LIMIT ").push_bind(page_size + 1);
-    let mut rows = sql
-        .build_query_as::<QuickNoteRow>()
-        .fetch_all(pool)
-        .await
-        .map_err(|error| format!("list quick notes: {error}"))?;
+    let limit = page_size + 1;
+    let mut rows = Vec::new();
+    for query in window_queries(&filter, cursor.as_ref())? {
+        let remaining = limit - rows.len() as i64;
+        if remaining <= 0 {
+            break;
+        }
+        let mut sql = query;
+        sql.push(" LIMIT ").push_bind(remaining);
+        rows.extend(
+            sql.build_query_as::<QuickNoteRow>()
+                .fetch_all(pool)
+                .await
+                .map_err(|error| format!("list quick notes: {error}"))?,
+        );
+    }
     let has_more = rows.len() > page_size as usize;
     if has_more {
         rows.truncate(page_size as usize);
@@ -612,12 +733,26 @@ pub async fn list_window_from_pool(
     let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
     let mut runs = read_runs(load_run_rows(pool, &ids).await?);
     let mut images = load_images(pool, &ids).await?;
+    let mut recordings = load_recordings(pool, &ids).await?;
+    let mut checklists = load_checklists(pool, &ids, true).await?;
+    let mut reminders = load_reminders(pool, &ids).await?;
     let notes = rows
         .into_iter()
         .map(|row| {
             let note_runs = runs.remove(&row.id).unwrap_or_default();
             let note_images = images.remove(&row.id).unwrap_or_default();
-            read_note(row, note_runs, note_images, true)
+            let note_recordings = recordings.remove(&row.id).unwrap_or_default();
+            let checklist = checklists.remove(&row.id).unwrap_or_default();
+            let note_reminders = reminders.remove(&row.id).unwrap_or_default();
+            read_note(
+                row,
+                note_runs,
+                note_images,
+                note_recordings,
+                checklist,
+                note_reminders,
+                true,
+            )
         })
         .collect();
     Ok(QuickNotesWindow { notes, next_cursor })
@@ -706,7 +841,9 @@ async fn insert_note(
     note: &QuickNoteWrite,
 ) -> Result<(), String> {
     let runs = validate_content(&note.id, &note.title, &note.runs, note.color)?;
+    validate_background(note.background.as_deref())?;
     validate_note_images(&note.images)?;
+    validate_note_recordings(&note.recordings)?;
     validate_optional_tag_id(note.tag_id.as_deref())?;
     let body = body_plain_text(&runs);
     let group = active_group(tx, note.pinned, &note.id).await?;
@@ -716,13 +853,14 @@ async fn insert_note(
     // A tag deleted by another window or device leaves the note untagged.
     sqlx::query(
         "INSERT INTO quick_notes (
-             id, title, body_plain_text, color, tag_id, pinned, order_key
-         ) VALUES (?, ?, ?, ?, (SELECT id FROM quick_note_tags WHERE id = ?), ?, ?)",
+             id, title, body_plain_text, color, background, tag_id, pinned, order_key
+         ) VALUES (?, ?, ?, ?, ?, (SELECT id FROM quick_note_tags WHERE id = ?), ?, ?)",
     )
     .bind(&note.id)
     .bind(note.title.trim())
     .bind(body)
     .bind(note.color)
+    .bind(note.background.as_deref())
     .bind(note.tag_id.as_deref())
     .bind(i64::from(note.pinned))
     .bind(order_key.as_str())
@@ -730,7 +868,8 @@ async fn insert_note(
     .await
     .map_err(|error| format!("create quick note: {error}"))?;
     replace_runs(tx, &note.id, &runs).await?;
-    replace_images(tx, &note.id, &note.images).await
+    replace_images(tx, &note.id, &note.images).await?;
+    replace_recordings(tx, &note.id, &note.recordings).await
 }
 
 /// A random version 4 UUID for notes created by the backend, in the form the frontend uses.
@@ -764,7 +903,9 @@ pub async fn restore_recovered(
         title: String::new(),
         runs: Vec::new(),
         images: Vec::new(),
+        recordings: Vec::new(),
         color: 0,
+        background: None,
         tag_id: None,
         pinned: false,
     };
@@ -773,7 +914,16 @@ pub async fn restore_recovered(
             (note_group::TITLE, [Field::Text(title)]) => note.title = title.clone(),
             (note_group::BODY, _) => note.runs = conflicts::runs_from_value(value)?,
             (note_group::IMAGES, _) => note.images = images::images_from_value(value)?,
+            (note_group::RECORDINGS, _) => {
+                note.recordings = recordings::recordings_from_value(value)?;
+            }
             (note_group::COLOR, [Field::Integer(color)]) => note.color = *color,
+            // A design this device cannot draw is left out rather than refusing the restore.
+            (note_group::BACKGROUND, [Field::Text(background)])
+                if BACKGROUND_DESIGNS.contains(&background.as_str()) =>
+            {
+                note.background = Some(background.clone());
+            }
             (note_group::TAG, [Field::Text(tag_id)]) => note.tag_id = Some(tag_id.clone()),
             _ => {}
         }
@@ -795,7 +945,9 @@ pub async fn update_from_pool(
     note: QuickNoteUpdate,
 ) -> Result<QuickNoteRead, QuickNoteWriteError> {
     let runs = validate_content(&note.id, &note.title, &note.runs, note.color)?;
+    validate_background(note.background.as_deref())?;
     validate_note_images(&note.images)?;
+    validate_note_recordings(&note.recordings)?;
     validate_optional_tag_id(note.tag_id.as_deref())?;
     if note.expected_revision < 1 {
         return Err("quick note revision must be positive".to_string().into());
@@ -807,7 +959,7 @@ pub async fn update_from_pool(
         .map_err(|error| format!("begin quick note update: {error}"))?;
     let result = sqlx::query(
         "UPDATE quick_notes
-         SET title = ?, body_plain_text = ?, color = ?,
+         SET title = ?, body_plain_text = ?, color = ?, background = ?,
              tag_id = (SELECT id FROM quick_note_tags WHERE id = ?),
              pinned = CASE WHEN archived = 0 AND trashed_at IS NULL THEN ? ELSE 0 END,
              revision = revision + 1,
@@ -817,6 +969,7 @@ pub async fn update_from_pool(
     .bind(note.title.trim())
     .bind(body)
     .bind(note.color)
+    .bind(note.background.as_deref())
     .bind(note.tag_id)
     .bind(i64::from(note.pinned))
     .bind(&note.id)
@@ -831,6 +984,7 @@ pub async fn update_from_pool(
     }
     replace_runs(&mut tx, &note.id, &runs).await?;
     replace_images(&mut tx, &note.id, &note.images).await?;
+    replace_recordings(&mut tx, &note.id, &note.recordings).await?;
     tx.commit()
         .await
         .map_err(|error| format!("commit quick note update: {error}"))?;
@@ -1070,7 +1224,9 @@ pub async fn trash_from_pool(
     .await
 }
 
-/// Restores a trashed note to the front of the unpinned active notes.
+/// Restores a trashed note, unpinned, to where it was trashed from: Trash keeps the
+/// `archived` flag, so an archived note returns to Archive and an active note returns
+/// to the active notes. Its order key is placed ahead of the unpinned active notes.
 pub async fn restore_from_pool(
     pool: &SqlitePool,
     request: &QuickNoteRevisionRequest,

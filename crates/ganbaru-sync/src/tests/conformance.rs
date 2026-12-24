@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::bounds::{MAX_BLOB_FIELD_BYTES, MAX_TEXT_FIELD_BYTES};
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Field, GroupValue, OrderKey, RowKey, TableId, Value,
+    Change, ChangeAction, Field, GroupValue, OrderKey, RowKey, ScopeKind, TableId, Value,
 };
 use sqlx::SqlitePool;
 
@@ -21,13 +21,17 @@ use crate::domains::themes::MAX_THEME_ID_CHARS;
 use crate::domains::vault_adapters;
 use crate::edges::WALK_BUDGET;
 use crate::manifest::order::{Dependency, DependencyKind};
+use crate::manifest::scopes::{
+    Capability, Decision, Parent, ScopeRule, TableScope, VAULT_SCOPES, WriteRule, nested, personal,
+    root, under,
+};
 use crate::manifest::vault::themes::BUILT_IN_THEMES;
 use crate::manifest::vault::{VAULT_DOMAINS, VAULT_MANIFEST};
-use crate::manifest::vault::{chat, quick_notes};
+use crate::manifest::vault::{calendar, chat, notes, projects, quick_notes};
 use crate::manifest::{
-    Classification, Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DomainManifest,
-    GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MAX_TIMESTAMP_BYTES, Manifest,
-    MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder, OwnedTable, ReferenceColumn,
+    Classification, Collation, ColumnSpec, ColumnType, DefaultField, Deletion, DerivedKey,
+    DomainManifest, GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MAX_TIMESTAMP_BYTES,
+    Manifest, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder, OwnedTable, ReferenceColumn,
     Resolution, RowKeyRule, RowRetention, SYNC_KEY_COLUMN, SYNC_LOCAL_TABLES, SYNC_TABLES,
     TableIdRange, TableSpec, TreeSpec, group_id, is_sql_literal,
 };
@@ -626,12 +630,12 @@ fn foreign_keys_into_replicated_tables_cascade_or_clear() {
                     continue;
                 }
                 for (column, target, _, on_delete) in foreign_keys(&pool, &table).await {
-                    let converted = matches!(
+                    let synced = matches!(
                         manifest.classify(&target),
                         Classification::Replicated | Classification::OwnedChildren
                     );
                     assert!(
-                        !converted || on_delete == "CASCADE" || on_delete == "SET NULL",
+                        !synced || on_delete == "CASCADE" || on_delete == "SET NULL",
                         "{table}.{column} references {target} with ON DELETE {on_delete}"
                     );
                 }
@@ -953,7 +957,7 @@ fn declared_unique(table: &TableSpec) -> Vec<BTreeSet<(String, String)>> {
                     })
                     .collect(),
             ),
-            Resolution::WithinGroup { .. } => None,
+            Resolution::WithinGroup { .. } | Resolution::SpaceUnique { .. } => None,
         })
         .collect()
 }
@@ -966,7 +970,7 @@ fn declared_checks(table: &TableSpec) -> Vec<BTreeSet<String>> {
             Resolution::WithinGroup { columns, .. } => {
                 Some(columns.iter().map(|column| column.to_lowercase()).collect())
             }
-            Resolution::DuplicateRepair { .. } => None,
+            Resolution::DuplicateRepair { .. } | Resolution::SpaceUnique { .. } => None,
         })
         .collect()
 }
@@ -1165,6 +1169,47 @@ async fn assert_resolutions(table: &TableSpec, pool: &SqlitePool) {
     let mut declared = declared_checks(table);
     declared.sort();
     assert_eq!(multi_column, declared, "{} check resolutions", table.name);
+
+    // A rule kept per space has a plain index over its columns, so lookups stay indexed while
+    // the same value may stand in two spaces.
+    for resolution in table.resolutions {
+        let Resolution::SpaceUnique { columns, .. } = resolution else {
+            continue;
+        };
+        let wanted: BTreeSet<String> = columns.iter().map(|column| column.to_lowercase()).collect();
+        assert!(
+            plain_indexes(&pool, table.name).await.contains(&wanted),
+            "{}: per-space rule {columns:?} needs a plain index",
+            table.name
+        );
+    }
+}
+
+/// Key column sets of the non-unique indexes of `table`.
+async fn plain_indexes(pool: &SqlitePool, table: &str) -> Vec<BTreeSet<String>> {
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_index_list(?) WHERE \"unique\" = 0")
+            .bind(table)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let mut sets = Vec::new();
+    for name in names {
+        let columns: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT name FROM pragma_index_xinfo(?) WHERE key = 1")
+                .bind(&name)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        sets.push(
+            columns
+                .into_iter()
+                .flatten()
+                .map(|column| column.to_lowercase())
+                .collect(),
+        );
+    }
+    sets
 }
 
 /// Every owned table codec round-trips through its schema: rows encoded, written by
@@ -1632,7 +1677,7 @@ fn key_rule_probes(rule: RowKeyRule) -> Vec<String> {
                         "a b",
                         "a\n",
                         "é",
-                        "pending:theme",
+                        "a:b",
                     ])
                     .map(str::to_owned),
             );
@@ -2166,6 +2211,20 @@ fn assert_well_formed(manifest: &Manifest) {
                         );
                     }
                 }
+                Resolution::SpaceUnique { columns, .. } => {
+                    assert!(table.redirects, "{}: repairs redirect", table.name);
+                    for column in *columns {
+                        assert!(
+                            table
+                                .groups
+                                .iter()
+                                .flat_map(|group| group.columns())
+                                .any(|spec| spec.name == *column),
+                            "{}: repair column {column} is not replicated",
+                            table.name
+                        );
+                    }
+                }
                 Resolution::WithinGroup { columns, group } => {
                     let group = table.group(*group).unwrap();
                     for column in *columns {
@@ -2200,11 +2259,12 @@ fn manifests_are_well_formed() {
             .map(|table| table.full_mask().0)
             .collect::<Vec<_>>(),
         [
-            31, 511, 7, 127, 31, 7, 3, 7, 1023, 7, 127, 31, 63, 15, 63, 3, 2047, 15, 31, 31, 15,
-            255, 127, 65535, 31, 7, 31, 255, 127, 31, 8191, 31, 15, 7, 31, 15, 15, 1, 15, 15, 31,
-            31, 15, 63, 134217727, 65535, 3, 15, 63, 15, 7, 1, 63, 3, 7, 31, 31, 31, 7, 15, 1, 15,
-            1023, 127, 255, 255, 31, 7, 31, 127, 7, 7, 63, 31, 15, 15, 31, 7, 7, 3, 15, 31, 1, 31,
-            1, 15, 31, 31, 15, 15, 31, 1, 15, 3, 1, 1, 1, 1, 1, 1, 15, 15, 15, 15, 31, 1
+            63, 2047, 15, 1, 7, 127, 31, 7, 3, 7, 1023, 7, 127, 31, 63, 15, 63, 2047, 15, 31, 31,
+            15, 255, 3, 251, 262101, 31, 7, 31, 127, 127, 31, 8191, 31, 15, 7, 31, 15, 15, 1, 15,
+            15, 31, 7, 63, 7, 31, 15, 63, 134217727, 65535, 3, 15, 63, 15, 7, 1, 63, 3, 7, 31, 31,
+            31, 7, 15, 1, 15, 1023, 127, 255, 255, 31, 7, 31, 127, 7, 7, 63, 31, 15, 15, 31, 7, 7,
+            3, 15, 7, 1, 7, 15, 31, 31, 63, 7, 7, 127, 31, 3, 31, 15, 3, 1, 1, 1, 1, 1, 1, 1, 1, 7,
+            15, 15, 15, 63, 63, 127, 1, 15, 15, 7, 3, 7, 7, 7, 7
         ]
     );
 }
@@ -2243,7 +2303,6 @@ fn validation_refuses_overlapping_ranges_misplaced_ids_and_bad_literals() {
         derived: &[],
         local: &[],
         engine: &[],
-        unconverted: &[],
         assets: &[],
     };
     const MISPLACED: DomainManifest = DomainManifest {
@@ -2349,6 +2408,13 @@ fn never_deleted() -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// Ungated delete refusals that hold only while a parent row exists, so the parent's cascade still
+/// deletes the row on every replica.
+const CONDITIONAL_DELETE_REFUSALS: &[(&str, &str)] = &[(
+    "chat_agent_policy_immutable_delete",
+    "a policy revision leaves only with its agent",
+)];
+
 /// A delete the schema refuses for every writer could only ever stop on a replica, so the table
 /// must be marked and no replicated operation may delete from it, directly or through a cascade
 /// from a table a tombstone can reach.
@@ -2367,7 +2433,13 @@ fn never_deleted_tables_cover_every_ungated_delete_refusal() {
         let mut refusing = 0;
         for (name, table, sql) in triggers {
             let replicated = VAULT_MANIFEST.tables.iter().any(|spec| spec.name == table);
-            if !replicated || sql.contains("applying") || !sql.contains("RAISE(ABORT") {
+            if !replicated
+                || sql.contains("applying")
+                || !sql.contains("RAISE(ABORT")
+                || CONDITIONAL_DELETE_REFUSALS
+                    .iter()
+                    .any(|(conditional, _)| *conditional == name)
+            {
                 continue;
             }
             refusing += 1;
@@ -2400,27 +2472,67 @@ fn manifest_refuses_a_never_table_under_a_deletable_cascade_parent() {
     };
     const KEY_CHILD: TableSpec = TableSpec {
         deletion: Deletion::Never,
-        ..chat::TEAMMATES
+        ..chat::AGENTS
     };
-    const PROFILE: TableSpec = TableSpec {
-        deletion: Deletion::Ordinary,
-        ..chat::PROFILES
-    };
-    const REFERENCING: TableSpec = TableSpec {
-        deletion: Deletion::Never,
-        ..chat::PROFILE_REVISIONS
-    };
-    const REFUSED: DomainManifest = DomainManifest {
-        tables: &[PARENT, KEY_CHILD, PROFILE, REFERENCING],
+    const KEY_PARENT_REFUSED: DomainManifest = DomainManifest {
+        tables: &[PARENT, KEY_CHILD],
         ..chat::DOMAIN
     };
-    let problems = validation_error(&[&REFUSED]);
-    for problem in [
-        "chat_teammates: the key parent of a never-deleted table is never deleted",
-        "chat_access_profile_revisions: access_profile_id cascades from a table that is not never deleted",
-    ] {
-        assert!(problems.contains(problem), "{problems}");
-    }
+    let problems = validation_error(&[&KEY_PARENT_REFUSED]);
+    assert!(
+        problems.contains("chat_agents: the key parent of a never-deleted table is never deleted"),
+        "{problems}"
+    );
+
+    const POLICY: TableSpec = TableSpec {
+        deletion: Deletion::Never,
+        ..chat::POLICY_REVISIONS
+    };
+    const REFERENCE_REFUSED: DomainManifest = DomainManifest {
+        tables: &[chat::PARTICIPANTS, chat::AGENTS, POLICY],
+        ..chat::DOMAIN
+    };
+    let problems = validation_error(&[&REFERENCE_REFUSED]);
+    assert!(
+        problems.contains(
+            "chat_agent_policy_revisions: agent_id cascades from a table that is not never deleted"
+        ),
+        "{problems}"
+    );
+}
+
+#[test]
+fn manifest_refuses_a_creator_bound_derived_key_or_a_bound_child_of_an_unbound_parent() {
+    const DERIVED: TableSpec = TableSpec {
+        creator_bound: true,
+        ..notes::REACTIONS
+    };
+    const DERIVED_REFUSED: DomainManifest = DomainManifest {
+        tables: &[notes::THREADS, notes::COMMENTS, DERIVED],
+        ..notes::DOMAIN
+    };
+    let problems = validation_error(&[&DERIVED_REFUSED]);
+    assert!(
+        problems.contains("notes_comment_reactions: a creator-bound key is a plain row key"),
+        "{problems}"
+    );
+
+    const UNBOUND_PARENT: TableSpec = TableSpec {
+        creator_bound: false,
+        ..chat::ITEMS
+    };
+    const CHILD_REFUSED: DomainManifest = DomainManifest {
+        tables: &[UNBOUND_PARENT, chat::MESSAGES],
+        ..chat::DOMAIN
+    };
+    let problems = validation_error(&[&CHILD_REFUSED]);
+    assert!(
+        problems.contains(
+            "chat_communication_messages: a creator-bound key-parent child has a creator-bound \
+             parent"
+        ),
+        "{problems}"
+    );
 }
 
 #[test]
@@ -2816,52 +2928,328 @@ fn engine_construction_checks_adapters_both_ways() {
     );
 }
 
-/// Recorded manifests by version. Operations of every version up to the current one validate
-/// against the current manifest. The snapshot of a version no release carries yet is rerecorded
-/// in place when that version changes, tightening included. A released version's snapshot never
-/// changes; a new version may only add tables and groups, loosen rules, or refuse values the
-/// schema could never store, and it records its own snapshot here.
+/// Recorded manifests by version, from the vault manifest's minimum on. A recorded snapshot never
+/// changes: every manifest change bumps the version and records its own snapshot here, even
+/// between releases, since development devices already sync. A later version may only add tables
+/// and groups, retire them, loosen rules, or refuse values the schema could never store; a group
+/// added to an existing table is declared in its history with its default, and a table or group
+/// that goes away is declared as a retirement with its recorded shape. Operations of every
+/// recorded version validate against the current manifest.
 const RECORDED_MANIFESTS: &[(u16, &str)] = &[
     (1, include_str!("fixtures/vault_manifest_v1.txt")),
     (2, include_str!("fixtures/vault_manifest_v2.txt")),
-    (3, include_str!("fixtures/vault_manifest_v3.txt")),
-    (4, include_str!("fixtures/vault_manifest_v4.txt")),
-    (5, include_str!("fixtures/vault_manifest_v5.txt")),
-    (6, include_str!("fixtures/vault_manifest_v6.txt")),
-    (7, include_str!("fixtures/vault_manifest_v7.txt")),
-    (8, include_str!("fixtures/vault_manifest_v8.txt")),
-    (9, include_str!("fixtures/vault_manifest_v9.txt")),
-    (10, include_str!("fixtures/vault_manifest_v10.txt")),
-    (11, include_str!("fixtures/vault_manifest_v11.txt")),
-    (12, include_str!("fixtures/vault_manifest_v12.txt")),
-    (13, include_str!("fixtures/vault_manifest_v13.txt")),
-    (14, include_str!("fixtures/vault_manifest_v14.txt")),
-    (15, include_str!("fixtures/vault_manifest_v15.txt")),
-    (16, include_str!("fixtures/vault_manifest_v16.txt")),
-    (17, include_str!("fixtures/vault_manifest_v17.txt")),
-    (18, include_str!("fixtures/vault_manifest_v18.txt")),
-    (19, include_str!("fixtures/vault_manifest_v19.txt")),
-    (20, include_str!("fixtures/vault_manifest_v20.txt")),
-    (21, include_str!("fixtures/vault_manifest_v21.txt")),
-    (22, include_str!("fixtures/vault_manifest_v22.txt")),
-    (23, include_str!("fixtures/vault_manifest_v23.txt")),
 ];
+
+/// Where `recorded` breaks the snapshot rule for `manifest`: it must hold every version from the
+/// manifest's minimum to its own, in order, and the last snapshot must equal the manifest's
+/// summary.
+pub(super) fn snapshot_problems(manifest: &Manifest, recorded: &[(u16, &str)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let versions: Vec<u16> = recorded.iter().map(|(version, _)| *version).collect();
+    if versions != (manifest.minimum..=manifest.version).collect::<Vec<_>>() {
+        problems.push(format!(
+            "record every manifest version from {} to {}, not {versions:?}",
+            manifest.minimum, manifest.version
+        ));
+    }
+    match recorded.last() {
+        Some((version, summary)) if *version == manifest.version => {
+            if manifest.summary() != summary.replace("\r\n", "\n") {
+                problems.push(format!(
+                    "manifest version {version} changed: bump the version and record its snapshot"
+                ));
+            }
+        }
+        _ => problems.push(format!(
+            "record the snapshot of manifest version {}",
+            manifest.version
+        )),
+    }
+    problems
+}
+
 #[test]
 fn vault_manifest_changes_only_with_a_version_bump() {
-    let (version, recorded) = RECORDED_MANIFESTS
-        .last()
-        .expect("at least one manifest is recorded");
-    assert_eq!(
-        *version, VAULT_MANIFEST.version,
-        "record the snapshot of manifest version {}",
-        VAULT_MANIFEST.version
-    );
-    assert_eq!(
-        VAULT_MANIFEST.summary(),
-        recorded.replace("\r\n", "\n"),
-        "the vault manifest changed: rerecord the snapshot in place for an unreleased version, or \
-         bump the version otherwise"
-    );
+    let problems = snapshot_problems(&VAULT_MANIFEST, RECORDED_MANIFESTS);
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// The groups each table carries in a recorded snapshot, by table id.
+fn recorded_groups(recorded: &str) -> BTreeMap<u16, BTreeSet<u8>> {
+    let mut groups: BTreeMap<u16, BTreeSet<u8>> = BTreeMap::new();
+    let mut table = None;
+    for line in recorded.lines() {
+        let first = |rest: &str| rest.split(' ').next().map(str::to_owned);
+        if let Some(rest) = line.strip_prefix("table ") {
+            let id = first(rest)
+                .and_then(|id| id.parse().ok())
+                .expect("a table id");
+            groups.entry(id).or_default();
+            table = Some(id);
+        } else if let Some(rest) = line.strip_prefix("  group ") {
+            let id = first(rest)
+                .and_then(|id| id.parse().ok())
+                .expect("a group id");
+            let table = table.expect("a group follows its table");
+            groups.entry(table).or_default().insert(id);
+        }
+    }
+    groups
+}
+
+/// Where `recorded` breaks the addition rule for `manifest`: a current group that a recorded
+/// table lacks is declared as an addition after that version.
+pub(super) fn addition_problems(manifest: &Manifest, recorded: &[(u16, &str)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (version, recorded) in recorded {
+        let carried = recorded_groups(&recorded.replace("\r\n", "\n"));
+        for table in manifest.tables {
+            // A table a version lacks is created only by later operations.
+            let Some(groups) = carried.get(&table.id.0) else {
+                continue;
+            };
+            for group in table.groups {
+                if groups.contains(&group.id.get())
+                    || manifest
+                        .added_since(table.id, group.id)
+                        .is_some_and(|since| since > *version)
+                {
+                    continue;
+                }
+                problems.push(format!(
+                    "{} group {} is missing from version {version}: declare it as an addition",
+                    table.name,
+                    group.id.get()
+                ));
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn groups_a_recorded_version_lacks_are_declared_additions() {
+    let problems = addition_problems(&VAULT_MANIFEST, RECORDED_MANIFESTS);
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// A table of a recorded snapshot: its row key rule and the field types of each group, with
+/// `owned` for an owned table and `existence` for a group without columns or owned tables.
+#[derive(Debug, Default)]
+struct RecordedTable {
+    rule: String,
+    groups: BTreeMap<u8, Vec<String>>,
+}
+
+/// The tables of a recorded snapshot, by table id.
+fn recorded_tables(recorded: &str) -> BTreeMap<u16, RecordedTable> {
+    let mut tables: BTreeMap<u16, RecordedTable> = BTreeMap::new();
+    let mut current: Option<(u16, Option<u8>)> = None;
+    for line in recorded.lines() {
+        if let Some(rest) = line.strip_prefix("table ") {
+            let mut tokens = rest.split(' ');
+            let id = tokens
+                .next()
+                .and_then(|id| id.parse().ok())
+                .expect("a table id");
+            let rule = tokens
+                .skip_while(|token| *token != "rule")
+                .nth(1)
+                .expect("a table row key rule");
+            tables.insert(
+                id,
+                RecordedTable {
+                    rule: rule.to_owned(),
+                    groups: BTreeMap::new(),
+                },
+            );
+            current = Some((id, None));
+        } else if let Some(rest) = line.strip_prefix("  group ") {
+            let (table, _) = current.expect("a group follows its table");
+            let group = rest
+                .split(' ')
+                .next()
+                .and_then(|id| id.parse().ok())
+                .expect("a group id");
+            let fields = rest
+                .split(' ')
+                .filter_map(|token| token.split_once(':'))
+                .map(|(_, ty)| ty.split("->").next().unwrap_or(ty).to_owned())
+                .collect();
+            tables
+                .get_mut(&table)
+                .expect("a recorded table")
+                .groups
+                .insert(group, fields);
+            current = Some((table, Some(group)));
+        } else if line.starts_with("    owned ") {
+            if let Some((table, Some(group))) = current {
+                tables
+                    .get_mut(&table)
+                    .and_then(|table| table.groups.get_mut(&group))
+                    .expect("an owned table follows its group")
+                    .push("owned".to_owned());
+            }
+        } else if !line.starts_with("    ") {
+            current = current
+                .filter(|_| line.starts_with("  "))
+                .map(|(table, _)| (table, None));
+        }
+    }
+    for table in tables.values_mut() {
+        for fields in table.groups.values_mut() {
+            if fields.is_empty() {
+                fields.push("existence".to_owned());
+            }
+        }
+    }
+    tables
+}
+
+/// Where `recorded` breaks the retirement rule for `manifest`: a recorded table or group the
+/// manifest lacks is retired after that version in its recorded shape, and no recorded version
+/// carries what was retired at or before it.
+pub(super) fn retirement_problems(manifest: &Manifest, recorded: &[(u16, &str)]) -> Vec<String> {
+    use crate::manifest::summary::{retired_fields, row_key_rule};
+    use crate::manifest::{Retired, RetiredGroup};
+
+    let fields = |group: &RetiredGroup| -> Vec<String> {
+        retired_fields(group)
+            .split(',')
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut problems = Vec::new();
+    for (version, recorded) in recorded {
+        let tables = recorded_tables(&recorded.replace("\r\n", "\n"));
+        for (id, recorded_table) in &tables {
+            let Some(table) = manifest.table(TableId(*id)) else {
+                let Some((since, rule, groups)) = manifest.retired_table(TableId(*id)) else {
+                    problems.push(format!(
+                        "table {id} of version {version} is missing: declare a retirement"
+                    ));
+                    continue;
+                };
+                if since <= *version {
+                    problems.push(format!(
+                        "table {id} is retired before version {version} lost it"
+                    ));
+                }
+                if row_key_rule(rule) != recorded_table.rule {
+                    problems.push(format!(
+                        "table {id} row key rule differs from version {version}"
+                    ));
+                }
+                let retired: BTreeMap<u8, Vec<String>> = groups
+                    .iter()
+                    .map(|group| (group.id.get(), fields(group)))
+                    .collect();
+                if retired != recorded_table.groups {
+                    problems.push(format!(
+                        "table {id} retired groups differ from version {version}"
+                    ));
+                }
+                continue;
+            };
+            for (group, recorded_fields) in &recorded_table.groups {
+                if table.group(group_id(*group)).is_some() {
+                    continue;
+                }
+                let Some((since, retired)) = manifest.retired_group(table.id, group_id(*group))
+                else {
+                    problems.push(format!(
+                        "{} group {group} of version {version} is missing: declare a retirement",
+                        table.name
+                    ));
+                    continue;
+                };
+                if since <= *version {
+                    problems.push(format!(
+                        "{} group {group} is retired before version {version} lost it",
+                        table.name
+                    ));
+                }
+                if &fields(retired) != recorded_fields {
+                    problems.push(format!(
+                        "{} group {group} retired fields differ from version {version}",
+                        table.name
+                    ));
+                }
+            }
+        }
+        for retirement in manifest.retirements {
+            if *version < retirement.since {
+                continue;
+            }
+            let recorded_table = tables.get(&retirement.table.0);
+            match retirement.retired {
+                Retired::Table { .. } if recorded_table.is_some() => problems.push(format!(
+                    "table {} is retired in version {} yet version {version} carries it",
+                    retirement.table.0, retirement.since
+                )),
+                Retired::Group(group)
+                    if recorded_table
+                        .is_some_and(|table| table.groups.contains_key(&group.id.get())) =>
+                {
+                    problems.push(format!(
+                        "table {} group {} is retired in version {} yet version {version} carries it",
+                        retirement.table.0,
+                        group.id.get(),
+                        retirement.since
+                    ));
+                }
+                Retired::Table { .. } | Retired::Group(_) => {}
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn tables_and_groups_a_later_version_lacks_are_retired_in_their_recorded_shape() {
+    let problems = retirement_problems(&VAULT_MANIFEST, RECORDED_MANIFESTS);
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// Checks that the default of every group `manifest` adds equals its column's SQL default, the
+/// value rows created before the group existed hold on the device that created them.
+pub(super) async fn assert_additions_match_sql_defaults(pool: &SqlitePool, manifest: &Manifest) {
+    for addition in manifest.additions {
+        let table = manifest
+            .table(addition.table)
+            .expect("an added group's table");
+        let group = table.group(addition.group).expect("an added group");
+        let columns: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT name, dflt_value FROM pragma_table_info(?)")
+                .bind(table.name)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        for (column, default) in group.columns().iter().zip(addition.defaults) {
+            let declared = columns
+                .iter()
+                .find(|(name, _)| name == column.name)
+                .map(|(_, declared)| declared.clone())
+                .unwrap_or_else(|| panic!("{}.{} is in the schema", table.name, column.name));
+            let expected = match default {
+                DefaultField::Null => None,
+                DefaultField::Integer(value) => Some(value.to_string()),
+                DefaultField::Text(text) => Some(format!("'{}'", text.replace('\'', "''"))),
+            };
+            assert_eq!(
+                declared, expected,
+                "{}.{} default differs from its SQL default",
+                table.name, column.name
+            );
+        }
+    }
+}
+
+#[test]
+fn vault_group_additions_match_their_sql_defaults() {
+    block_on(async {
+        assert_additions_match_sql_defaults(&migrated_pool().await, &VAULT_MANIFEST).await;
+    });
 }
 
 #[test]
@@ -2915,5 +3303,347 @@ fn a_derived_key_row_is_valid_only_under_the_key_its_inputs_derive() {
                 Err(validate::DERIVED_KEY_MISMATCH)
             );
         }
+    }
+}
+
+#[test]
+fn scope_rules_are_declared_by_the_vault_and_test_manifests() {
+    for manifest in [&*VAULT_MANIFEST, &*TEST_MANIFEST] {
+        assert_eq!(manifest.scopes.len(), manifest.tables.len());
+        assert_eq!(manifest.validate(), Ok(()));
+    }
+    let summary = VAULT_MANIFEST.summary();
+    for line in [
+        "  scope root project\n",
+        "  scope under parent_block_id,parent_page_id nesting 64\n",
+        "  write edit_notes root manage_space root open title,appearance,updated anchored project_id->97\n",
+        "  write comment decision edit_notes groups status,updated by accepted_by,rejected_by author created_by\n",
+        "  write comment author created_by\n",
+        "  write edit_tasks author actor_person_id append only\n",
+    ] {
+        assert!(summary.contains(line), "{line}");
+    }
+}
+
+/// The scope problems of the vault manifest with its rules changed by `edit`.
+fn scope_problems_with(edit: impl FnOnce(&mut Vec<TableScope>)) -> Vec<String> {
+    let mut scopes: Vec<TableScope> = VAULT_SCOPES
+        .iter()
+        .flat_map(|list| list.iter().copied())
+        .collect();
+    edit(&mut scopes);
+    let scopes: &'static [TableScope] = Box::leak(scopes.into_boxed_slice());
+    Manifest::from_domains(VAULT_MANIFEST.version, VAULT_DOMAINS)
+        .with_scopes(&[scopes])
+        .scope_problems()
+}
+
+/// The scope problems of the vault manifest with the rule of `scope.table` replaced by `scope`.
+fn scope_problems_replacing(scope: TableScope) -> Vec<String> {
+    scope_problems_with(|scopes| {
+        for entry in scopes.iter_mut().filter(|entry| entry.table == scope.table) {
+            *entry = scope;
+        }
+    })
+}
+
+#[track_caller]
+fn assert_scope_problem(problems: &[String], expected: &str) {
+    assert!(
+        problems.iter().any(|problem| problem.contains(expected)),
+        "expected {expected:?} among {problems:?}"
+    );
+}
+
+#[test]
+fn scope_rules_without_any_rule_declare_none() {
+    let manifest = Manifest::from_domains(VAULT_MANIFEST.version, VAULT_DOMAINS);
+    assert!(manifest.scopes.is_empty());
+    assert_eq!(manifest.scope_problems(), Vec::<String>::new());
+    assert!(!manifest.summary().contains("  scope "));
+}
+
+#[test]
+fn scope_rules_cover_each_replicated_table_once() {
+    let problems = scope_problems_with(|scopes| {
+        scopes.retain(|scope| scope.table != projects::TASKS_TABLE);
+    });
+    assert_scope_problem(&problems, "project_tasks: no scope rule");
+
+    let problems = scope_problems_with(|scopes| scopes.push(personal(quick_notes::NOTES_TABLE)));
+    assert_scope_problem(&problems, "scope rule declared twice");
+
+    let problems = scope_problems_with(|scopes| scopes.push(personal(TableId(9999))));
+    assert_scope_problem(&problems, "table id 9999 that is not replicated");
+}
+
+#[test]
+fn scope_write_rules_match_whether_a_table_can_be_shared() {
+    let problems = scope_problems_replacing(TableScope {
+        write: Some(WriteRule::needs(Capability::Comment)),
+        ..personal(calendar::EVENTS_TABLE)
+    });
+    assert_scope_problem(&problems, "a personal table has no write rule");
+
+    let problems = scope_problems_replacing(TableScope {
+        write: None,
+        ..under(
+            projects::TASKS_TABLE,
+            &[Parent::Column("project_id")],
+            WriteRule::needs(Capability::EditTasks),
+        )
+    });
+    assert_scope_problem(&problems, "a table that can be shared needs a write rule");
+
+    let problems = scope_problems_replacing(under(
+        chat::PROVIDER_STATUS_TABLE,
+        &[Parent::Column("project_id")],
+        WriteRule::needs(Capability::Comment),
+    ));
+    assert_scope_problem(&problems, "a device-owned table stays personal");
+}
+
+#[test]
+fn a_commented_row_other_people_hang_from_needs_a_deletion_capability() {
+    let comment = WriteRule::needs(Capability::Comment);
+    let threads = &[
+        Parent::Column("parent_block_id"),
+        Parent::Column("parent_page_id"),
+    ];
+    let problems = scope_problems_replacing(under(notes::THREADS_TABLE, threads, comment));
+    assert_scope_problem(
+        &problems,
+        "notes_comment_threads: other people's rows cascade",
+    );
+    // Through a table that binds no author: messages hang from items, items from threads.
+    let problems = scope_problems_replacing(under(
+        chat::REPLY_THREADS_TABLE,
+        &[Parent::Column("conversation_id")],
+        comment,
+    ));
+    assert_scope_problem(&problems, "chat_reply_threads: other people's rows cascade");
+}
+
+#[test]
+fn scope_parents_are_declared_references_into_shareable_tables() {
+    let edit = WriteRule::needs(Capability::EditTasks);
+    for (parents, expected) in [
+        (&[][..], "a table under a parent declares one"),
+        (
+            &[Parent::Column("title")][..],
+            "parent title is not a declared reference",
+        ),
+        (&[Parent::Key][..], "parent key is not a declared reference"),
+        (
+            &[Parent::ReferencedBy {
+                table: projects::CHECKLIST_TABLE,
+                column: "id",
+            }][..],
+            "is not a declared reference",
+        ),
+    ] {
+        let problems = scope_problems_replacing(under(projects::TASKS_TABLE, parents, edit));
+        assert_scope_problem(&problems, expected);
+    }
+
+    let problems = scope_problems_replacing(root(
+        projects::PLACEMENTS_TABLE,
+        ScopeKind::Project,
+        &[Parent::Column("group_id")],
+        WriteRule::needs(Capability::ManageSpace),
+    ));
+    assert_scope_problem(&problems, "parent group_id crosses a personal table");
+
+    let problems = scope_problems_replacing(root(
+        projects::TASKS_TABLE,
+        ScopeKind::Project,
+        &[Parent::Column("project_id")],
+        edit,
+    ));
+    assert_scope_problem(&problems, "scope kind project roots more than one table");
+}
+
+#[test]
+fn scope_parent_loops_need_a_root_or_a_nesting_bound() {
+    let edit_notes = WriteRule::needs(Capability::EditNotes);
+    let problems = scope_problems_replacing(under(
+        notes::BLOCKS_TABLE,
+        &[
+            Parent::Column("parent_block_id"),
+            Parent::Column("parent_page_id"),
+        ],
+        edit_notes,
+    ));
+    assert_scope_problem(
+        &problems,
+        "parents loop without a bound: notes_blocks -> notes_blocks",
+    );
+
+    let problems = scope_problems_replacing(under(
+        notes::PAGES_TABLE,
+        &[Parent::Column("child_block_id")],
+        edit_notes,
+    ));
+    assert_scope_problem(&problems, "parents loop without a bound");
+
+    let problems = scope_problems_replacing(nested(
+        projects::TASKS_TABLE,
+        &[Parent::Column("project_id")],
+        4,
+        WriteRule::needs(Capability::EditTasks),
+    ));
+    assert_scope_problem(
+        &problems,
+        "a nesting bound needs the table as its own parent",
+    );
+
+    let problems = scope_problems_replacing(nested(
+        notes::BLOCKS_TABLE,
+        &[
+            Parent::Column("parent_block_id"),
+            Parent::Column("parent_page_id"),
+        ],
+        0,
+        edit_notes,
+    ));
+    assert_scope_problem(&problems, "a nesting bound is at least one");
+}
+
+#[test]
+fn scope_write_columns_exist_and_authors_are_fixed() {
+    let tasks = |write| {
+        under(
+            projects::TASKS_TABLE,
+            &[Parent::Column("project_id")],
+            write,
+        )
+    };
+    let edit = WriteRule::needs(Capability::EditTasks);
+    for (write, expected) in [
+        (
+            edit.author("nowhere"),
+            "author column nowhere is not a column",
+        ),
+        (
+            edit.editor("nowhere"),
+            "editor column nowhere is not a column",
+        ),
+        (
+            edit.at_root(Capability::ManageSpace),
+            "a root capability needs a table that may root a space",
+        ),
+    ] {
+        assert_scope_problem(&scope_problems_replacing(tasks(write)), expected);
+    }
+
+    // Blocks have no group fixed at creation, so nothing names who created a block.
+    let problems = scope_problems_replacing(nested(
+        notes::BLOCKS_TABLE,
+        &[
+            Parent::Column("parent_block_id"),
+            Parent::Column("parent_page_id"),
+        ],
+        4,
+        WriteRule::needs(Capability::EditNotes).author("source_provider"),
+    ));
+    assert_scope_problem(
+        &problems,
+        "author column source_provider is not fixed at creation",
+    );
+
+    let problems = scope_problems_replacing(TableScope {
+        rule: ScopeRule::InSpace("title"),
+        ..tasks(edit)
+    });
+    assert_scope_problem(&problems, "space column title is not immutable");
+}
+
+/// The write rule of `table` in the vault manifest, changed by `edit`, and the scope problems
+/// that leaves.
+fn write_problems_editing(table: TableId, edit: impl Fn(WriteRule) -> WriteRule) -> Vec<String> {
+    scope_problems_with(|scopes| {
+        for entry in scopes.iter_mut().filter(|entry| entry.table == table) {
+            entry.write = entry.write.map(&edit);
+        }
+    })
+}
+
+#[test]
+fn open_root_groups_and_decisions_name_real_groups_of_an_authored_row() {
+    let decision = Decision {
+        capability: Capability::EditNotes,
+        groups: &["status", "updated"],
+        columns: &["accepted_by"],
+    };
+    for (table, edit, expected) in [
+        (
+            notes::PAGES_TABLE,
+            (|write: WriteRule| WriteRule {
+                at_root: None,
+                ..write
+            }) as fn(WriteRule) -> WriteRule,
+            "open root groups need a root capability",
+        ),
+        (
+            notes::PAGES_TABLE,
+            |write| write.open_at_root(&["nowhere"]),
+            "open root group nowhere is not a group",
+        ),
+        (
+            notes::SUGGESTIONS_TABLE,
+            |write| WriteRule {
+                author: None,
+                ..write
+            },
+            "a decision needs an author column",
+        ),
+        (
+            notes::SUGGESTIONS_TABLE,
+            |write| {
+                write.decided(Decision {
+                    groups: &[],
+                    columns: &[],
+                    ..write.decision.unwrap()
+                })
+            },
+            "a decision writes no group",
+        ),
+        (
+            notes::SUGGESTIONS_TABLE,
+            |write| {
+                write.decided(Decision {
+                    groups: &["nowhere"],
+                    ..write.decision.unwrap()
+                })
+            },
+            "decision group nowhere is not a group",
+        ),
+        (
+            notes::SUGGESTIONS_TABLE,
+            |write| {
+                write.decided(Decision {
+                    groups: &["updated", "status"],
+                    ..write.decision.unwrap()
+                })
+            },
+            "decision column accepted_by is not in the decided group",
+        ),
+    ] {
+        assert_scope_problem(&write_problems_editing(table, edit), expected);
+    }
+    let problems =
+        write_problems_editing(notes::SUGGESTIONS_TABLE, |write| write.decided(decision));
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+#[test]
+fn receipts_pruned_by_age_are_local_to_their_device() {
+    let manifest = &*VAULT_MANIFEST;
+    for table in ganbaru_db::retention::receipt_tables() {
+        assert_eq!(
+            manifest.classify(table),
+            Classification::Local,
+            "pruning {table} would lose rows that replicate"
+        );
     }
 }

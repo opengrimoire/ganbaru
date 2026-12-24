@@ -2,6 +2,8 @@
   import type { Snippet } from "svelte";
   import GripVertical from "@lucide/svelte/icons/grip-vertical";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import { cn } from "$lib/utils";
   import { collectionWindow } from "./collection-window";
 
@@ -23,6 +25,7 @@
     virtualize?: boolean;
   } = $props();
 
+  const { t } = getLocalization();
   let dragged: { item: Item; groupId: string } | null = $state(null);
   let target: { groupId: string; itemId: string | null; position: "before" | "after" } | null = $state(null);
   let pendingId = $state<string | null>(null);
@@ -92,7 +95,7 @@
     try {
       await onMove(current.item, group, overItem, over?.position ?? "after");
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      error = userErrorMessage(caught, t("collections.items.moveFailed"));
     } finally {
       pendingId = null;
     }
@@ -101,7 +104,7 @@
 
 <div class={cn("flex min-h-0 min-w-0 flex-col", fill && "h-full")}>
   {#if error}<Notice class="px-3 py-2 text-[0.8rem]" message={error} />{/if}
-  <div data-collection-scroll class={cn("collection-board flex min-h-0 min-w-0 gap-3 overflow-x-auto py-2", fill && "h-full scroll-px-3 px-3")}>
+  <div data-collection-scroll data-view-scroll="board" class={cn("collection-board flex min-h-0 min-w-0 gap-3 overflow-x-auto py-2", fill && "h-full scroll-px-3 px-3")}>
     {#each groups as group (group.id)}
       {@const rows = items(group)}
       {@const cardWindow = visibleWindow(group)}
@@ -109,7 +112,7 @@
         <div class="flex min-h-10 min-w-0 items-center gap-2 px-2">
           {#if header}{@render header(group)}{:else}<h3 class="min-w-0 flex-1 truncate text-[0.866667rem] font-medium">{label(group)}</h3><span class="text-[0.8rem] tabular-nums text-muted-foreground">{count?.(group) ?? rows.length}</span>{/if}
         </div>
-        <div use:trackViewport={group.id} class="collection-cards flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 pb-1">
+        <div use:trackViewport={group.id} data-view-scroll={`column:${group.id}`} class="collection-cards flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 pb-1">
           {#if cardWindow.beforePx > 0}<div class="shrink-0" aria-hidden="true" style={`height: ${cardWindow.beforePx}px`}></div>{/if}
           {#each cardWindow.items as item (item.id)}
             {#snippet dragHandle()}

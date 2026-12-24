@@ -20,6 +20,15 @@ describe("compareProjectOrder", () => {
     expect(rows.toSorted(compareProjectOrder).map((row) => row.id)).toEqual(["c", "d", "a", "b"]);
   });
 
+  it("sorts a project the person has not arranged after every arranged one", () => {
+    const rows = [
+      { id: "a", orderKey: "", placed: false },
+      { id: "c", orderKey: "b0", placed: true },
+      { id: "b", orderKey: "a0" },
+    ];
+    expect(rows.toSorted(compareProjectOrder).map((row) => row.id)).toEqual(["b", "c", "a"]);
+  });
+
   it("does not consult names or locale collation", () => {
     const rows = [
       { id: "x", orderKey: "b", name: "Alpha" },

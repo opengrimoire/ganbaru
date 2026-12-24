@@ -9,15 +9,14 @@ fn order_key_placement_in_an_empty_task_group_uses_the_first_key() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key)
-             VALUES ('group-empty', 'Group Empty', 'lucide:folder', 'a1')",
+            "INSERT INTO project_groups (id, name, order_key)
+             VALUES ('group-empty', 'Group Empty', 'a1')",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, group_id, name, icon, order_key)
-             VALUES ('project-empty', 'group-empty', 'Project Empty', 'lucide:folder', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project-empty', 'Project Empty'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-empty', 'group-empty', 'a1')",
         )
         .execute(&pool)
         .await

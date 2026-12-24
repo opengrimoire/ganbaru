@@ -49,6 +49,20 @@ internal class CalendarNotificationCancelArgs {
   var ids: List<Int> = listOf()
 }
 
+@InvokeArg
+internal class QuickNoteReminderArgs {
+  var id: Int = 0
+  lateinit var title: String
+  var body: String = ""
+  lateinit var noteId: String
+  var scheduledAtEpochMs: Long = 0
+}
+
+@InvokeArg
+internal class QuickNoteReminderBatchArgs {
+  var reminders: List<QuickNoteReminderArgs> = listOf()
+}
+
 internal class PomodoroNotificationPhaseArgs {
   lateinit var id: String
   lateinit var phase: String
@@ -66,6 +80,7 @@ internal class PomodoroNotificationCopyArgs {
   lateinit var shortBreakTitle: String
   lateinit var longBreakTitle: String
   lateinit var pausedText: String
+  lateinit var resumeLabel: String
   lateinit var focusCompleteTitle: String
   lateinit var breakCompleteTitle: String
   lateinit var sessionCompleteText: String
@@ -79,6 +94,8 @@ internal class PomodoroNotificationStateArgs {
   var eventEndsAtEpochMs: Long = 0
   var generatedAtEpochMs: Long = 0
   var isRunning: Boolean = false
+  var isResumable: Boolean = false
+  var pauseLiftsBlocking: Boolean = false
   var remainingSeconds: Int = 0
   var totalSeconds: Int = 0
   lateinit var configJson: String
@@ -143,6 +160,11 @@ internal class AttachFocusLifecycleArgs {
 }
 
 @InvokeArg
+internal class AttachFocusActionsArgs {
+  lateinit var channel: Channel
+}
+
+@InvokeArg
 internal class DeviceLocalTimeArgs {
   var instants: List<Long> = listOf()
 }
@@ -168,6 +190,15 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
   }
 
   @Command
+  fun attachFocusActions(invoke: Invoke) {
+    FocusNotificationActionBridge.attach(
+      activity.applicationContext,
+      invoke.parseArgs(AttachFocusActionsArgs::class.java).channel,
+    )
+    invoke.resolve()
+  }
+
+  @Command
   fun deviceLocalTimeFacts(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(DeviceLocalTimeArgs::class.java)
@@ -185,9 +216,19 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
 
   @Command
   fun ensureCalendarChannel(invoke: Invoke) {
+    ensureReminderChannel(invoke, CALENDAR_CHANNEL_ID, "Calendar")
+  }
+
+  @Command
+  fun ensureQuickNoteReminderChannel(invoke: Invoke) {
+    ensureReminderChannel(invoke, QUICK_NOTE_REMINDER_CHANNEL_ID, "Quick note reminder")
+  }
+
+  /** Creates or renames a high-importance channel that plays the device's default notification sound. */
+  private fun ensureReminderChannel(invoke: Invoke, channelId: String, label: String) {
     val args = invoke.parseArgs(CalendarChannelArgs::class.java)
     if (args.name.isBlank()) {
-      invoke.reject("Calendar notification channel name cannot be blank")
+      invoke.reject("$label notification channel name cannot be blank")
       return
     }
 
@@ -199,7 +240,7 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
         .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
         .build()
       val channel = NotificationChannel(
-        CALENDAR_CHANNEL_ID,
+        channelId,
         args.name,
         NotificationManager.IMPORTANCE_HIGH,
       ).apply {
@@ -215,7 +256,7 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
       notificationManager.createNotificationChannel(channel)
       invoke.resolve()
     } catch (error: Exception) {
-      invoke.reject(error.message ?: "Failed to create Calendar notification channel")
+      invoke.reject(error.message ?: "Failed to create $label notification channel")
     }
   }
 
@@ -272,6 +313,56 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
     val args = invoke.parseArgs(CalendarNotificationCancelArgs::class.java)
     CalendarNotificationScheduler.cancel(activity, args.ids)
     invoke.resolve()
+  }
+
+  @Command
+  fun scheduleQuickNoteReminders(invoke: Invoke) {
+    val args = invoke.parseArgs(QuickNoteReminderBatchArgs::class.java)
+    try {
+      for (reminder in args.reminders) {
+        QuickNoteReminderScheduler.schedule(
+          activity,
+          QuickNoteReminderDelivery(
+            id = reminder.id,
+            title = reminder.title,
+            body = reminder.body,
+            noteId = reminder.noteId,
+            scheduledAtEpochMs = reminder.scheduledAtEpochMs,
+          ),
+        )
+      }
+      invoke.resolveObject(args.reminders.map { it.id })
+    } catch (error: Exception) {
+      invoke.reject(error.message ?: "Failed to schedule Quick note reminders")
+    }
+  }
+
+  @Command
+  fun pendingQuickNoteReminders(invoke: Invoke) {
+    val pending = QuickNoteReminderScheduler.pending(activity).map { reminder ->
+      JSObject().apply {
+        put("id", reminder.id)
+        put("title", reminder.title)
+        put("body", reminder.body)
+        put("noteId", reminder.noteId)
+        put("scheduledAtEpochMs", reminder.scheduledAtEpochMs)
+      }
+    }
+    invoke.resolveObject(pending)
+  }
+
+  @Command
+  fun cancelQuickNoteReminders(invoke: Invoke) {
+    val args = invoke.parseArgs(CalendarNotificationCancelArgs::class.java)
+    QuickNoteReminderScheduler.cancel(activity, args.ids)
+    invoke.resolve()
+  }
+
+  @Command
+  fun takeQuickNoteReminderAction(invoke: Invoke) {
+    invoke.resolveObject(JSObject().apply {
+      put("noteId", QuickNoteReminderScheduler.takeAction(activity))
+    })
   }
 
   @Command
@@ -395,6 +486,7 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
     val backgroundRestricted = activityManager.isBackgroundRestricted
     invoke.resolve(JSObject().apply {
       put("manufacturer", Build.MANUFACTURER.trim().take(80))
+      put("appLabel", activity.applicationInfo.loadLabel(activity.packageManager).toString().trim().take(80))
       put(
         "autostartSettingsAvailable",
         backgroundSettingsIntents(BackgroundSettingsDestination.AUTOSTART).any(::isResolvable),
@@ -580,7 +672,7 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
 private fun PomodoroNotificationCopyArgs.toCopy(): PomodoroNotificationCopy =
   PomodoroNotificationCopy(
     channelName, channelDescription, alertsChannelName, alertsChannelDescription,
-    focusTitle, shortBreakTitle, longBreakTitle, pausedText,
+    focusTitle, shortBreakTitle, longBreakTitle, pausedText, resumeLabel,
     focusCompleteTitle, breakCompleteTitle, sessionCompleteText,
   )
 
@@ -593,6 +685,8 @@ private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationPr
     eventEndsAtEpochMs = eventEndsAtEpochMs,
     generatedAtEpochMs = generatedAtEpochMs,
     isRunning = isRunning,
+    isResumable = isResumable,
+    pauseLiftsBlocking = pauseLiftsBlocking,
     remainingSeconds = remainingSeconds,
     totalSeconds = totalSeconds,
     configJson = configJson,
@@ -614,6 +708,7 @@ private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationPr
       shortBreakTitle = copy.shortBreakTitle,
       longBreakTitle = copy.longBreakTitle,
       pausedText = copy.pausedText,
+      resumeLabel = copy.resumeLabel,
       focusCompleteTitle = copy.focusCompleteTitle,
       breakCompleteTitle = copy.breakCompleteTitle,
       sessionCompleteText = copy.sessionCompleteText,
@@ -629,6 +724,8 @@ private fun PomodoroNotificationProjection.toResponse(): JSObject = JSObject().a
   put("eventEndsAtEpochMs", eventEndsAtEpochMs)
   put("generatedAtEpochMs", generatedAtEpochMs)
   put("isRunning", isRunning)
+  put("isResumable", isResumable)
+  put("pauseLiftsBlocking", pauseLiftsBlocking)
   put("remainingSeconds", remainingSeconds)
   put("totalSeconds", totalSeconds)
   put("configJson", configJson)

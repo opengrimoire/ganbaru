@@ -46,7 +46,7 @@
   </div>
 
   {#if preview.kind === "youtube-playlist"}
-    <div class="youtube-track-list" data-music-scrollable="true">
+    <div data-mobile-scroll-fade class="youtube-track-list" data-music-scrollable="true">
       {#each preview.videos as video, index (video.videoId)}
         <button
           type="button"
@@ -57,8 +57,8 @@
         >
           <span class="track-index">{#if selectedVideoId === video.videoId}<Play size={12} fill="currentColor" />{:else}{index + 1}{/if}</span>
           <span class="min-w-0 text-left">
-            <span class="block truncate text-xs font-medium text-foreground">{video.title}</span>
-            {#if video.channel}<span class="mt-0.5 block truncate text-[0.68rem] text-muted-foreground">{video.channel}</span>{/if}
+            <span class="block truncate text-sm font-medium text-foreground">{video.title}</span>
+            {#if video.channel}<span class="mt-0.5 block truncate text-xs text-muted-foreground">{video.channel}</span>{/if}
           </span>
         </button>
       {/each}
@@ -76,5 +76,5 @@
   .youtube-track:last-child { border-bottom: 0; }
   .youtube-track:hover, .youtube-track.selected { background: color-mix(in srgb, var(--accent) 65%, transparent); }
   .youtube-track.selected { color: var(--foreground); }
-  .track-index { display: grid; min-width: 0; place-items: center; font-size: 0.68rem; font-variant-numeric: tabular-nums; }
+  .track-index { display: grid; min-width: 0; place-items: center; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 </style>

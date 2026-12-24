@@ -1,8 +1,8 @@
 //! The sync service of the active vault: it imports carried operations, keeps the local writer
 //! current, seals local captures after commits, and exchanges operations and managed asset
 //! files with the hub. On the coordinator, the anchor of the vault's sync space, it founds the
-//! space at first link, applies what linked devices push, and enrolls and removes devices as
-//! they are linked and unlinked.
+//! space at first enrollment, applies what enrolled devices push, and enrolls and removes devices as
+//! they are enrolled and removed.
 //!
 //! A pass runs through a [`SyncHost`], so the app service and a headless pass share it. Passes
 //! of one process run one at a time behind a gate, and a headless pass hands its work to the
@@ -11,75 +11,93 @@
 #[cfg(desktop)]
 mod anchor;
 pub mod asset_collection;
+#[cfg(desktop)]
+mod checkpoint_upload;
+mod child_relay;
+pub(crate) mod commit_wake;
 pub mod connectivity;
 pub mod devices;
 pub mod dial_report;
 pub mod discovery_keys;
+mod exchange;
 pub mod host;
+mod hubs;
+pub mod identity;
+pub mod join;
+mod join_pass;
+mod local_writer;
+mod membership;
 pub mod peers;
+mod relay_pass;
+pub mod resends;
 mod server;
+mod space_pass;
 pub mod status;
 pub mod transport;
 
+pub use crate::anchor_setup::ServerEnrollment;
 #[cfg(desktop)]
-pub use anchor::{AuthorityAction, AuthorityAnswer, ForceRequest, LateDecision, ServerEnrollment};
+pub use anchor::{AuthorityAction, AuthorityAnswer, ForceRequest, LateDecision};
 #[cfg(desktop)]
 use anchor::{AuthorityRequest, ForwardRequest};
+#[cfg(desktop)]
+pub use checkpoint_upload::CheckpointUploadOutcome;
+pub use child_relay::OutgoingChildEnroll;
+#[cfg(desktop)]
+pub use child_relay::anchors_parent_member;
 pub use host::{SYNC_DIRECTORY, SyncHost};
-use status::{
-    DegradedReasons, RelayDeliveryView, SyncErrorCode, SyncRole, SyncState, SyncStatusView,
-};
+#[cfg(desktop)]
+pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
+pub use hubs::{member_admission_source, member_hub};
+#[cfg(desktop)]
+pub use space_pass::RelayNamingProblem;
+pub use space_pass::SpaceStatus;
+pub use space_pass::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest};
+use status::{DegradedReasons, PeerBuildsView, SyncPhase, SyncRole, SyncState, SyncStatusView};
 use transport::PairedTransport;
 
-use crate::assets::{AssetMemory, AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTES};
-use crate::authority::read_admin_key;
+use crate::assets::{AssetMemory, AssetStore, AssetTransfer};
 #[cfg(desktop)]
-use crate::authority::{
-    self, AnchorKeys, Founding, ensure_admin_key as ensure_stored_admin_key, ensure_anchor_keys,
-    ensure_charter,
-};
+use crate::authority::{self, ensure_admin_key as ensure_stored_admin_key, read_admin_key};
 use crate::carry_forward;
-use crate::client::{ClientSession, Exchange, ForkPoint, PeerIds, SyncTransport};
+use crate::client::{PeerIds, SyncTransport};
 #[cfg(desktop)]
-use crate::hub::{HubForwards, HubProposals, HubStability};
-use crate::hub::{HubVault, OpenHubVault, SyncHub};
-use crate::keys::SpaceKeys;
+use crate::hub::HubStability;
 use crate::now_ms;
 use crate::outbox::Outbox;
-use crate::peers::discovery_keys::DiscoveryKeys;
+use crate::peer_builds::{BuildBook, update_build_book};
+use crate::peer_reach::ReachBook;
 use crate::quarantine::{PullSkips, Quarantine};
-use crate::records::{FreeSpace, RecordExchange, RecordLink};
+use crate::records::{FreeSpace, RecordExchange};
 use crate::recovery::RecoveryChoice;
-use crate::relay::{
-    METERED_MAX_ASSET_BYTES, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession,
-    RelayTarget, UNMETERED_MAX_ASSET_BYTES,
-};
 use crate::reset;
-use crate::serve::MemberAdmissionSource;
-#[cfg(desktop)]
-use crate::serve::coordinator::QuarantinedDevices;
-#[cfg(desktop)]
-use crate::writer::SequencedCheck;
 use crate::writer::{
-    ActiveWriter, SuccessorPlan, SyncFiles, SyncKeyStore, WriterCheck, check_writer, create_writer,
-    ensure_device_key as ensure_stored_device_key, read_stored_writer, remove_retired_keys,
+    ActiveWriter, SpaceFiles, SyncFiles, SyncKeyStore,
+    ensure_device_key as ensure_stored_device_key,
 };
-use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::pairing::{PairingManager, PinnedCharter};
-use ganbaru_handoff::protocol::SyncRefusalCode;
-use ganbaru_sync::{
-    ChangeNotice, Engine, SealReport, SpaceContext, SyncError, compaction_limit, hold, local,
-};
-use ganbaru_sync_contracts::{DevicePublicKey, Seq, VersionVector, WriterId};
 #[cfg(desktop)]
-use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedCharter, SignedProposal};
+use crate::writer::{RestorePhase, SequencedCheck, restore_phase};
+use ganbaru_db::DatabasePoolRegistry;
+use ganbaru_sync::{
+    AuthorizationTotals, ChangeMark, ChangeNotice, ClockWarning, DomainChanges, Engine, SealReport,
+    SpaceContext, SyncStatus, compaction_limit, hold, local,
+};
+use ganbaru_sync_contracts::{
+    DevicePublicKey, OlderSide, Seq, SpaceId, VersionVector, WriterId, hlc,
+};
+#[cfg(desktop)]
+use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
+use ganbaru_sync_network::pairing::PairingManager;
+#[cfg(desktop)]
+use ganbaru_sync_network::pairing::PinnedCharter;
 use sqlx::SqlitePool;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -90,7 +108,7 @@ pub struct RecoveryRequest {
     pub reply: oneshot::Sender<Result<Option<String>, String>>,
 }
 
-/// The vault and device ids a sync exchange presents, or `None` on a device that is not linked
+/// The vault and device ids a sync exchange presents, or `None` on a device that is not enrolled
 /// to a coordinator.
 pub fn sync_peer(manager: &PairingManager) -> Result<Option<(String, String)>, String> {
     let Some(coordinator) = manager.coordinator_pin()? else {
@@ -120,56 +138,22 @@ const DELEGATED_PASS_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_APPLY_ROUNDS: usize = 10_000;
 /// Bound on seal rounds in one pass; each round is one bounded transaction.
 const MAX_SEAL_ROUNDS: usize = 10_000;
+/// Checkpoint grant messages that may wait for the join pass.
+pub const MAX_DELIVERED_GRANTS: usize = 16;
 /// Fork recoveries one pass may run before it reports an error.
 const MAX_FORK_RECOVERIES: usize = 3;
-/// How long an anchor whose database was restored behind its own log waits for linked devices
+/// How long an anchor whose database was restored behind its own log waits for enrolled devices
 /// to push back the entries it lost before it hands over to itself, which supersedes them.
 #[cfg(desktop)]
 const RESTORE_CATCH_UP_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 /// Whether relay and server dials reach loopback: debug builds allow a server on this computer for
 /// development, release builds refuse it.
-pub const RELAY_LOOPBACK: ganbaru_handoff::dial::LoopbackPolicy = if cfg!(debug_assertions) {
-    ganbaru_handoff::dial::LoopbackPolicy::Allow
+pub const RELAY_LOOPBACK: ganbaru_sync_network::dial::LoopbackPolicy = if cfg!(debug_assertions) {
+    ganbaru_sync_network::dial::LoopbackPolicy::Allow
 } else {
-    ganbaru_handoff::dial::LoopbackPolicy::Reject
+    ganbaru_sync_network::dial::LoopbackPolicy::Reject
 };
-
-/// The largest asset file a relay pass of `host` moves: large files only on a network the host
-/// does not report as metered.
-fn relay_asset_bound<H: SyncHost>(host: &H) -> u32 {
-    if host.relay_metered() {
-        METERED_MAX_ASSET_BYTES
-    } else {
-        UNMETERED_MAX_ASSET_BYTES
-    }
-}
-
-/// Records a relay pass outcome in `view`. A failure stays a present relay status, which keeps
-/// the Android relay worker scheduled while the space names a relay. `previous` is the status
-/// of the pass before this one.
-fn record_relay_outcome(
-    view: &mut SyncStatusView,
-    outcome: Result<RelayPass, RelayError>,
-    previous: Option<&RelayDeliveryView>,
-) {
-    let (now, clock) = match now_ms() {
-        Ok(now) => (now, None),
-        Err(error) => (0, Some(RelayError::from(error))),
-    };
-    view.relay = Some(match (outcome, clock) {
-        (Ok(pass), None) => {
-            if let Some(detail) = &pass.detail {
-                eprintln!("sync relay: {detail}");
-            }
-            RelayDeliveryView::of(&pass, now, previous)
-        }
-        (Err(error), _) | (Ok(_), Some(error)) => {
-            eprintln!("sync relay: {}", error.detail);
-            RelayDeliveryView::failed(error.problem, now, previous)
-        }
-    });
-}
 
 /// Lets one sync pass of this process run at a time, whether the app service, a headless pass,
 /// or the seal before a vault transition runs it.
@@ -200,6 +184,17 @@ pub struct RuntimeState {
     /// Record exchange windows, cursors, and backstop that this device's hubs and sessions
     /// share.
     records: RecordExchange,
+    /// Where the desktops that anchor member-founded child spaces listen, as this device's hubs
+    /// heard them in hellos of the parent spaces.
+    child_anchors: crate::hub::child_anchors::ChildAnchors,
+    /// Version gaps of enrolled devices that dialed this device's listeners.
+    version_gaps: crate::version_gaps::ServedVersionGaps,
+    /// Builds the own vault's enrolled devices reported to this device's hubs.
+    hub_builds: crate::peer_builds::HubBuildNotes,
+    /// When the own vault's enrolled devices last contacted this device's hubs.
+    hub_contacts: crate::peer_reach::HubContactNotes,
+    /// Whether the other enrolled devices answered this app run.
+    reach: Mutex<crate::peer_reach::ReachBook>,
     /// The root of the vault the service last ran for, whose volume the record backstop reads
     /// free space from.
     vault_root: Arc<Mutex<Option<PathBuf>>>,
@@ -210,20 +205,67 @@ pub struct RuntimeState {
     /// them, for the pairing reply.
     #[cfg(desktop)]
     pairing_charter: Mutex<Option<PinnedCharter>>,
-    /// Proposals linked devices sent, waiting for the anchor pass.
+    /// Proposals enrolled devices sent, waiting for the anchor pass.
     #[cfg(desktop)]
     proposals: Mutex<Vec<ProposalRequest>>,
-    /// Forward requests of a linked desktop that anchors, waiting for the next pass.
+    /// Forward requests of an enrolled desktop that anchors, waiting for the next pass.
     #[cfg(desktop)]
     forwards: Mutex<Vec<ForwardRequest>>,
     /// Authority actions a person asked this desktop for, waiting for the next pass.
     #[cfg(desktop)]
     authority: Mutex<Vec<AuthorityRequest>>,
+    /// Relay checkpoint uploads the collaboration pass asked for, waiting for the pass of their
+    /// space.
+    #[cfg(desktop)]
+    checkpoint_uploads: Mutex<Vec<checkpoint_upload::CheckpointUploadRequest>>,
+    /// Requests to found a shared space, waiting for the anchor pass.
+    #[cfg(desktop)]
+    shared_spaces: Mutex<Vec<space_pass::SharedSpaceRequest>>,
+    /// Shared spaces this device was asked to stop sharing, until each closes.
+    #[cfg(desktop)]
+    stopping: Mutex<BTreeSet<SpaceId>>,
+    /// Person entries the collaboration commands asked to propose, waiting for the pass of
+    /// their space.
+    #[cfg(desktop)]
+    space_proposals: Mutex<Vec<(SpaceId, QueuedSpaceProposal)>>,
+    /// Ownership transfers the collaboration pass asked for, by space, with where the last
+    /// pass of the space left each.
+    #[cfg(desktop)]
+    transfers: Mutex<BTreeMap<SpaceId, (TransferRequest, Option<TransferProgress>)>>,
+    /// What the last pass found of each shared space.
+    space_statuses: Mutex<Vec<SpaceStatus>>,
     /// A pause change waiting for the writer record.
     pause_request: Mutex<Option<bool>>,
+    /// Bumped whenever the join pass changes a join record or purges the space of an ended join,
+    /// or a space pass stores new authorization records.
+    collaboration_changes: watch::Sender<u64>,
+    /// Joins the person asked to leave, by invitation, until the join pass ends each.
+    leaving: Mutex<BTreeSet<ganbaru_collaboration::InvitationId>>,
+    /// Opened checkpoint grant messages waiting for the join pass, newest last.
+    delivered_grants: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
+    /// The inviters of this device's open joins, as the last join pass found them: the only
+    /// senders whose checkpoint grants are kept for the next pass.
+    grant_inviters: Mutex<BTreeSet<ganbaru_contacts::PersonPublicKey>>,
+    /// Child enrollment requests waiting for the collaboration pass to seal them for the
+    /// person who anchors their parent.
+    child_enroll_outbox: Mutex<Vec<OutgoingChildEnroll>>,
+    /// Opened child checkpoint grant messages waiting for the child enrollment pass.
+    child_grants: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
+    /// The anchoring people the last child enrollment pass asked over the relay: the only
+    /// senders whose child checkpoint grants are kept.
+    child_grant_senders: Mutex<BTreeSet<ganbaru_contacts::PersonPublicKey>>,
+    /// Relay child enrollment steps waiting for the space pass.
+    #[cfg(desktop)]
+    child_relay: Mutex<Vec<child_relay::ChildRelayRequest>>,
+    /// The relay child enrollment requests served, by child and device.
+    #[cfg(desktop)]
+    child_requests_served: Mutex<child_relay::ServedChildRequests>,
     /// Whether the app is in the foreground, which a phone's member listener requires. False
     /// until the frontend reports it is visible.
     foreground: std::sync::atomic::AtomicBool,
+    /// Whether the app left the foreground, which parks the service loop until a pass is
+    /// requested. False until the frontend reports the app hidden, so desktop never parks.
+    background: watch::Sender<bool>,
     /// Recovery actions waiting for the next pass.
     recovery: Mutex<Vec<RecoveryRequest>>,
     /// Reset sync state requests waiting for the next pass, with where each answer goes.
@@ -248,6 +290,11 @@ impl Default for RuntimeState {
             now: Arc::default(),
             changes: watch::Sender::new(0),
             records: RecordExchange::default().with_free_space(free_space),
+            child_anchors: crate::hub::child_anchors::ChildAnchors::default(),
+            version_gaps: crate::version_gaps::ServedVersionGaps::default(),
+            hub_builds: crate::peer_builds::HubBuildNotes::default(),
+            hub_contacts: crate::peer_reach::HubContactNotes::default(),
+            reach: Mutex::default(),
             vault_root,
             #[cfg(desktop)]
             stability: HubStability::default(),
@@ -259,8 +306,31 @@ impl Default for RuntimeState {
             forwards: Mutex::default(),
             #[cfg(desktop)]
             authority: Mutex::default(),
+            #[cfg(desktop)]
+            checkpoint_uploads: Mutex::default(),
+            #[cfg(desktop)]
+            shared_spaces: Mutex::default(),
+            #[cfg(desktop)]
+            stopping: Mutex::default(),
+            #[cfg(desktop)]
+            space_proposals: Mutex::default(),
+            #[cfg(desktop)]
+            transfers: Mutex::default(),
+            space_statuses: Mutex::default(),
             pause_request: Mutex::default(),
+            collaboration_changes: watch::Sender::new(0),
+            leaving: Mutex::default(),
+            delivered_grants: Mutex::default(),
+            grant_inviters: Mutex::default(),
+            child_enroll_outbox: Mutex::default(),
+            child_grants: Mutex::default(),
+            child_grant_senders: Mutex::default(),
+            #[cfg(desktop)]
+            child_relay: Mutex::default(),
+            #[cfg(desktop)]
+            child_requests_served: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
+            background: watch::Sender::new(false),
             recovery: Mutex::default(),
             resets: Mutex::default(),
             status: Mutex::default(),
@@ -314,14 +384,77 @@ impl RuntimeState {
     }
 
     /// Records whether the app is in the foreground. A pass serves the member listener only
-    /// while it is.
+    /// while it is. Leaving the foreground parks the service loop after the pass in flight: it
+    /// then runs a pass only when one is requested, and background sync belongs to the
+    /// platform's scheduled work.
     pub fn set_foreground(&self, visible: bool) {
         self.foreground.store(visible, Ordering::SeqCst);
+        self.background.send_replace(!visible);
     }
 
     /// Whether the app is in the foreground.
     pub fn in_foreground(&self) -> bool {
         self.foreground.load(Ordering::SeqCst)
+    }
+
+    /// Asks the service to leave the shared space joined through `invitation`: the next pass
+    /// ends the join as left, saves its record, and purges the space and its keys.
+    pub fn leave_space(
+        &self,
+        invitation: ganbaru_collaboration::InvitationId,
+    ) -> Result<(), String> {
+        self.leaving
+            .lock()
+            .map_err(|_| "sync leave lock is unavailable".to_string())?
+            .insert(invitation);
+        self.now.notify_one();
+        Ok(())
+    }
+
+    /// A receiver that sees a change whenever the join pass changes a join record or purges
+    /// the space of an ended join, a space pass stores new authorization records, or a scope
+    /// starts or finishes being bound, so the invitation list, the admissions it shows, and
+    /// how a scope is shared can refresh.
+    pub fn collaboration_changes(&self) -> watch::Receiver<u64> {
+        self.collaboration_changes.subscribe()
+    }
+
+    /// Tells the collaboration change receivers that something they show changed.
+    fn note_collaboration_change(&self) {
+        self.collaboration_changes
+            .send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    /// Hands the service an opened mailbox message of kind
+    /// [`ganbaru_sync_contracts::mailbox::MailboxMessageKind::CheckpointGrant`]. The next pass
+    /// checks it against the open joins and the inbox and drops it unless the inviter sent it for
+    /// this device. A message of another kind, or from a sender that invited none of the joins
+    /// the last join pass found open, is dropped at once, so a grant delivered before the first
+    /// pass is dropped and arrives again when the acceptance is resent. At most
+    /// [`MAX_DELIVERED_GRANTS`] wait, the newest by creation time.
+    pub fn deliver_checkpoint_grant(
+        &self,
+        message: ganbaru_sync_contracts::mailbox::MailboxMessage,
+    ) -> Result<(), String> {
+        if message.kind != ganbaru_sync_contracts::mailbox::MailboxMessageKind::CheckpointGrant {
+            return Ok(());
+        }
+        let invited = self
+            .grant_inviters
+            .lock()
+            .map_err(|_| "sync grant lock is unavailable".to_string())?
+            .contains(&message.sender);
+        if !invited {
+            return Ok(());
+        }
+        let mut delivered = self
+            .delivered_grants
+            .lock()
+            .map_err(|_| "sync grant lock is unavailable".to_string())?;
+        keep_newest_grant(&mut delivered, message);
+        drop(delivered);
+        self.now.notify_one();
+        Ok(())
     }
 
     /// Pauses or resumes exchanges on this device. The writer record keeps the choice.
@@ -368,30 +501,370 @@ impl RuntimeState {
             .map_err(|_| "sync pairing charter lock is unavailable".to_string())
     }
 
-    /// Queues a proposal a linked device sent for the anchor pass and wakes the service.
+    /// What the last pass found of each shared space of the active vault, in space id order.
+    /// The status view summarizes these counts with the personal space's.
+    pub fn space_statuses(&self) -> Vec<SpaceStatus> {
+        self.space_statuses
+            .lock()
+            .map(|statuses| statuses.clone())
+            .unwrap_or_default()
+    }
+
+    fn set_space_statuses(&self, statuses: Vec<SpaceStatus>) {
+        if let Ok(mut stored) = self.space_statuses.lock() {
+            *stored = statuses;
+        }
+    }
+
+    /// Asks the anchor pass of the coordinator to found a shared space rooted at `root`,
+    /// anchored by this device, with every enrolled device enrolled, and wakes the service. The
+    /// answer is the charter of the space. A device whose pass cannot found one, because it
+    /// does not coordinate or its personal writer is not ready, answers with an error. The
+    /// caller checks that the build opens the root's kind; the founding refuses a root whose
+    /// rows the baseline cannot restate.
     #[cfg(desktop)]
-    fn request_proposal(
+    pub fn request_shared_space(
         &self,
+        root: ganbaru_sync_contracts::ScopeRoot,
+    ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
+    {
+        self.queue_founding(root, None)
+    }
+
+    /// Asks the pass of the shared space `parent`, which this device anchors, to found a child
+    /// space rooted at `root`, a row that lives in `parent`, and wakes the service. The parent's
+    /// log sequences the bind with `membership`: [`SpaceMembership::Inherit`] gives the child
+    /// every person of the parent, [`SpaceMembership::Explicit`] only the people the child
+    /// admits itself. The answer is the charter of the child. A pass that does not hold
+    /// `parent`, or that may not sequence in it, answers with an error. A closed `child_spaces`
+    /// switch refuses before anything is queued.
+    ///
+    /// [`SpaceMembership::Inherit`]: ganbaru_sync_contracts::SpaceMembership::Inherit
+    /// [`SpaceMembership::Explicit`]: ganbaru_sync_contracts::SpaceMembership::Explicit
+    #[cfg(desktop)]
+    pub fn request_child_space(
+        &self,
+        root: ganbaru_sync_contracts::ScopeRoot,
+        parent: SpaceId,
+        membership: ganbaru_sync_contracts::SpaceMembership,
+        child_spaces: ganbaru_collaboration::ChildSpaces,
+    ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
+    {
+        if !child_spaces.is_open() {
+            return Err("this build founds no space inside a shared space".to_string());
+        }
+        self.queue_founding(root, Some(space_pass::ChildOf { parent, membership }))
+    }
+
+    #[cfg(desktop)]
+    fn queue_founding(
+        &self,
+        root: ganbaru_sync_contracts::ScopeRoot,
+        child_of: Option<space_pass::ChildOf>,
+    ) -> Result<oneshot::Receiver<Result<ganbaru_sync_contracts::SignedCharter, String>>, String>
+    {
+        let (reply, receiver) = oneshot::channel();
+        self.shared_spaces
+            .lock()
+            .map_err(|_| "sync shared space lock is unavailable".to_string())?
+            .push(space_pass::SharedSpaceRequest {
+                root,
+                child_of,
+                reply,
+            });
+        self.now.notify_one();
+        Ok(receiver)
+    }
+
+    /// Asks every pass of the shared space `space` to act on an accepted ownership transfer,
+    /// replacing an earlier request for the space, and wakes the service when the request is new
+    /// or changed. The request is not
+    /// durable: the caller keeps the accepted transfer and asks again after a restart, and
+    /// ends the request with [`Self::end_transfer`] once [`Self::transfer_progress`] reports it
+    /// completed or lapsed.
+    #[cfg(desktop)]
+    pub fn request_transfer(&self, space: SpaceId, request: TransferRequest) -> Result<(), String> {
+        request.check()?;
+        let mut transfers = self
+            .transfers
+            .lock()
+            .map_err(|_| "sync transfer lock is unavailable".to_string())?;
+        if transfers
+            .get(&space)
+            .is_some_and(|(kept, _)| *kept == request)
+        {
+            return Ok(());
+        }
+        transfers.insert(space, (request, None));
+        drop(transfers);
+        self.now.notify_one();
+        Ok(())
+    }
+
+    /// Where the last pass of `space` left its transfer request, `None` before a pass acted on
+    /// it or without a request.
+    #[cfg(desktop)]
+    pub fn transfer_progress(&self, space: SpaceId) -> Option<TransferProgress> {
+        self.transfers
+            .lock()
+            .ok()?
+            .get(&space)
+            .and_then(|(_, progress)| *progress)
+    }
+
+    /// Forgets the transfer request of `space`.
+    #[cfg(desktop)]
+    pub fn end_transfer(&self, space: SpaceId) {
+        if let Ok(mut transfers) = self.transfers.lock() {
+            transfers.remove(&space);
+        }
+    }
+
+    /// The transfer request waiting for the pass of `space`.
+    #[cfg(desktop)]
+    fn transfer_request(&self, space: SpaceId) -> Option<TransferRequest> {
+        self.transfers
+            .lock()
+            .ok()?
+            .get(&space)
+            .map(|(request, _)| request.clone())
+    }
+
+    /// Records what the pass of `space` did with its transfer request.
+    #[cfg(desktop)]
+    fn record_transfer_progress(&self, space: SpaceId, progress: TransferProgress) {
+        if let Ok(mut transfers) = self.transfers.lock()
+            && let Some((_, kept)) = transfers.get_mut(&space)
+        {
+            *kept = Some(progress);
+        }
+    }
+
+    /// Records transfer progress as a pass of `space` would, for tests of callers.
+    #[cfg(all(desktop, feature = "test-support"))]
+    pub fn record_transfer_progress_for_tests(&self, space: SpaceId, progress: TransferProgress) {
+        self.record_transfer_progress(space, progress);
+    }
+
+    /// Asks the pass of the shared space `space`, on the device that anchors it, to stop
+    /// sharing it, see [`ganbaru_sync::Engine::stop_sharing`], and wakes the service. Each pass
+    /// takes one bounded step until nobody the space admitted remains.
+    #[cfg(desktop)]
+    pub fn request_stop_sharing(&self, space: SpaceId) -> Result<(), String> {
+        self.stopping
+            .lock()
+            .map_err(|_| "sync stop sharing lock is unavailable".to_string())?
+            .insert(space);
+        self.now.notify_one();
+        Ok(())
+    }
+
+    /// Whether this device was asked to stop sharing `space` and people may still remain.
+    #[cfg(desktop)]
+    fn stopping(&self, space: SpaceId) -> bool {
+        self.stopping
+            .lock()
+            .is_ok_and(|stopping| stopping.contains(&space))
+    }
+
+    /// Forgets the stop request of `space` once nobody it admitted remains.
+    #[cfg(desktop)]
+    fn stopped(&self, space: SpaceId) {
+        if let Ok(mut stopping) = self.stopping.lock() {
+            stopping.remove(&space);
+        }
+    }
+
+    /// Asks the pass of the shared space `space` to place `proposal` in the space's outbox,
+    /// where the anchor's own pass or the next exchange with it sequences it, and wakes the
+    /// service. Only the device-signed person entries a member change needs are accepted:
+    /// `PersonAccess`, `PersonRemove`, `SpaceParent` for the adoption of an earlier share, and
+    /// an already signed `PersonAdmit` an issued invitation carries. The anchor judges the signer's capabilities when it sequences the
+    /// entry; a request the pass cannot place, because this device is not live in the space's
+    /// selected log, waits for a later pass. The receiver answers once the proposal is in the
+    /// outbox, which survives a restart, or with why the pass dropped it.
+    #[cfg(desktop)]
+    pub fn request_space_proposal(
+        &self,
+        space: SpaceId,
+        proposal: SpaceProposal,
+    ) -> Result<oneshot::Receiver<Result<(), String>>, String> {
+        proposal.check(space)?;
+        let (reply, receiver) = oneshot::channel();
+        self.space_proposals
+            .lock()
+            .map_err(|_| "sync space proposal lock is unavailable".to_string())?
+            .push((space, QueuedSpaceProposal { proposal, reply }));
+        self.now.notify_one();
+        Ok(receiver)
+    }
+
+    /// Withdraws a queued request for `proposal` in `space` that no pass took yet, and returns
+    /// whether it did. A caller that gives up on the answer cancels first: a request a pass
+    /// holds may still land in the outbox, and one a failed pass returns to the queue is found
+    /// on a later try.
+    #[cfg(desktop)]
+    pub fn cancel_space_proposal(
+        &self,
+        space: SpaceId,
+        proposal: &SpaceProposal,
+    ) -> Result<bool, String> {
+        let mut waiting = self
+            .space_proposals
+            .lock()
+            .map_err(|_| "sync space proposal lock is unavailable".to_string())?;
+        let Some(index) = waiting
+            .iter()
+            .position(|(of, queued)| *of == space && queued.proposal == *proposal)
+        else {
+            return Ok(false);
+        };
+        waiting.remove(index);
+        Ok(true)
+    }
+
+    /// Takes the proposals waiting for the pass of `space`.
+    #[cfg(desktop)]
+    fn take_space_proposals(&self, space: SpaceId) -> Vec<QueuedSpaceProposal> {
+        let Ok(mut waiting) = self.space_proposals.lock() else {
+            return Vec::new();
+        };
+        let (taken, kept) = std::mem::take(&mut *waiting)
+            .into_iter()
+            .partition::<Vec<_>, _>(|(of, _)| *of == space);
+        *waiting = kept;
+        taken.into_iter().map(|(_, proposal)| proposal).collect()
+    }
+
+    /// Puts proposals the pass of `space` could not place back in the queue.
+    #[cfg(desktop)]
+    fn return_space_proposals(&self, space: SpaceId, proposals: Vec<QueuedSpaceProposal>) {
+        if let Ok(mut waiting) = self.space_proposals.lock() {
+            waiting.extend(proposals.into_iter().map(|proposal| (space, proposal)));
+        }
+    }
+
+    /// Answers every waiting founding request with `reason`, for a pass that cannot found a
+    /// space, so no caller waits on a request no pass takes.
+    #[cfg(desktop)]
+    fn refuse_shared_space_requests(&self, reason: &str) {
+        for request in self.take_shared_space_requests() {
+            let _ = request.reply.send(Err(reason.to_string()));
+        }
+    }
+
+    /// Answers every queued founding request with `reason` and every queued space proposal with
+    /// `proposals`, returning how many founding requests it refused and the proposals it
+    /// answered, for tests that stand in for the pass.
+    #[cfg(all(desktop, feature = "test-support"))]
+    pub fn answer_queued_for_tests(
+        &self,
+        reason: &str,
+        proposals: Result<(), String>,
+    ) -> (usize, Vec<(SpaceId, SpaceProposal)>) {
+        let founding = self.take_shared_space_requests();
+        let refused = founding.len();
+        for request in founding {
+            let _ = request.reply.send(Err(reason.to_string()));
+        }
+        let waiting = self
+            .space_proposals
+            .lock()
+            .map(|mut waiting| std::mem::take(&mut *waiting))
+            .unwrap_or_default();
+        let answered = waiting
+            .into_iter()
+            .map(|(space, queued)| {
+                let _ = queued.reply.send(proposals.clone());
+                (space, queued.proposal)
+            })
+            .collect();
+        (refused, answered)
+    }
+
+    #[cfg(desktop)]
+    fn take_shared_space_requests(&self) -> Vec<space_pass::SharedSpaceRequest> {
+        self.take_founding_requests(|_| true)
+    }
+
+    /// Takes the queued founding requests `wanted` selects and leaves the others queued.
+    #[cfg(desktop)]
+    fn take_founding_requests(
+        &self,
+        wanted: impl Fn(&space_pass::SharedSpaceRequest) -> bool,
+    ) -> Vec<space_pass::SharedSpaceRequest> {
+        self.shared_spaces
+            .lock()
+            .map(|mut requests| {
+                let (taken, kept) = std::mem::take(&mut *requests)
+                    .into_iter()
+                    .partition(|request| wanted(request));
+                *requests = kept;
+                taken
+            })
+            .unwrap_or_default()
+    }
+
+    /// Queues a proposal for the anchor pass and wakes the service: one an enrolled device sent
+    /// through the hub, or the enrollment an invitee's acceptance carries. A device that does
+    /// not anchor the proposal's space answers [`ProposalRejection::NotAnchor`].
+    #[cfg(desktop)]
+    pub fn request_proposal(
+        &self,
+        origin: ProposalOrigin,
         proposal: SignedProposal,
     ) -> Result<oneshot::Receiver<ProposalOutcome>, String> {
         let (reply, receiver) = oneshot::channel();
         self.proposals
             .lock()
             .map_err(|_| "sync proposal lock is unavailable".to_string())?
-            .push(ProposalRequest { proposal, reply });
+            .push(ProposalRequest {
+                origin,
+                proposal,
+                reply,
+            });
         self.now.notify_one();
         Ok(receiver)
     }
 
+    /// Applies this pass's dial outcomes, at `now_ms`, and the hub contacts since the last pass to
+    /// the reachability of the other devices, with whether this device is the coordinator, and
+    /// returns it. Dials go first, so a device still syncing through this device's hub stays
+    /// reachable.
+    fn note_reach(
+        &self,
+        dials: BTreeMap<String, bool>,
+        coordinator: bool,
+        now_ms: u64,
+    ) -> ReachBook {
+        let contacts = self.hub_contacts.take();
+        let mut reach = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
+        reach.coordinating(coordinator, now_ms);
+        for (device_id, answered) in dials {
+            reach.dialed(&device_id, answered, now_ms);
+        }
+        for (device_id, at_ms) in contacts {
+            reach.contacted(&device_id, at_ms);
+        }
+        reach.clone()
+    }
+
+    /// Takes the queued proposals whose space `wanted` accepts and leaves the others queued.
     #[cfg(desktop)]
-    fn take_proposal_requests(&self) -> Vec<ProposalRequest> {
+    fn take_proposal_requests(&self, wanted: impl Fn(&SpaceId) -> bool) -> Vec<ProposalRequest> {
         self.proposals
             .lock()
-            .map(|mut requests| std::mem::take(&mut *requests))
+            .map(|mut requests| {
+                let (taken, kept) = std::mem::take(&mut *requests)
+                    .into_iter()
+                    .partition(|request| wanted(&request.proposal.proposal.space));
+                *requests = kept;
+                taken
+            })
             .unwrap_or_default()
     }
 
-    /// Queues a forward request of a linked device for the next pass and wakes the service.
+    /// Queues a forward request of an enrolled device for the next pass and wakes the service.
     #[cfg(desktop)]
     fn request_forward(
         &self,
@@ -463,7 +936,6 @@ impl RuntimeState {
     }
 
     /// Queues Reset sync state for the service and wakes it. The receiver gets the outcome.
-    #[cfg(desktop)]
     pub fn request_reset(&self) -> Result<oneshot::Receiver<Result<(), String>>, String> {
         let (reply, receiver) = oneshot::channel();
         self.resets
@@ -511,11 +983,88 @@ impl RuntimeState {
 /// The anchor's answer to a proposal: the revision that holds it or why it was rejected, or why
 /// the pass could not answer.
 #[cfg(desktop)]
-type ProposalOutcome = Result<Result<u64, ProposalRejection>, String>;
+pub type ProposalOutcome = Result<Result<u64, ProposalRejection>, String>;
 
-/// A proposal a linked device sent through the hub, with where its answer goes.
+/// A change to the people of a shared space that a collaboration command asks the pass of
+/// that space to propose.
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceProposal {
+    /// An entry the pass signs with this device's key against the space's selected charter.
+    Sign(ganbaru_sync_contracts::Entry),
+    /// A proposal this device's key already signed, such as the removal an invitation
+    /// revocation returns.
+    Signed(SignedProposal),
+}
+
+#[cfg(desktop)]
+impl SpaceProposal {
+    /// The entry the proposal carries.
+    pub fn entry(&self) -> &ganbaru_sync_contracts::Entry {
+        match self {
+            Self::Sign(entry) => entry,
+            Self::Signed(signed) => &signed.proposal.entry,
+        }
+    }
+
+    /// Refuses an entry other than a person access change or removal, a space parent the pass
+    /// signs, or a signed admit, and a signed proposal for another space. A space parent is how
+    /// a whole-project share adopts an earlier share inside the project; the anchor judges its
+    /// capability, owner, parent, and cycle rules when it sequences the entry.
+    fn check(&self, space: SpaceId) -> Result<(), String> {
+        use ganbaru_sync_contracts::Entry;
+        let allowed = match self {
+            Self::Sign(entry) => matches!(
+                entry,
+                Entry::PersonAccess(_) | Entry::PersonRemove(_) | Entry::SpaceParent(_)
+            ),
+            Self::Signed(signed) => matches!(
+                signed.proposal.entry,
+                Entry::PersonAccess(_) | Entry::PersonRemove(_) | Entry::PersonAdmit(_)
+            ),
+        };
+        if !allowed {
+            return Err(
+                "only a person access change, removal, space parent, or signed admit may be requested"
+                    .to_string(),
+            );
+        }
+        if let Self::Signed(signed) = self
+            && signed.proposal.space != space
+        {
+            return Err("the signed proposal names another space".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// A person entry waiting for the pass of its space, with where the placement answer goes.
+#[cfg(desktop)]
+struct QueuedSpaceProposal {
+    proposal: SpaceProposal,
+    reply: oneshot::Sender<Result<(), String>>,
+}
+
+/// How a proposal reached the anchor, which decides what the anchor may conclude about who
+/// carried it.
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProposalOrigin {
+    /// A listener received it from the device its admission authenticated.
+    Direct { device_id: String },
+    /// A step that checked the enrollment it carries, such as an invitee's acceptance. Only a
+    /// [`ganbaru_sync_contracts::Entry::PersonDevice`], which proves its own authority, arrives
+    /// this way.
+    Enrollment,
+    /// The relay's proposal lane served it. Every member holds the lane's credential, so nothing
+    /// says who carried it.
+    Relayed,
+}
+
+/// A proposal that waits for the anchor, how it arrived, and where its answer goes.
 #[cfg(desktop)]
 struct ProposalRequest {
+    origin: ProposalOrigin,
     proposal: SignedProposal,
     reply: oneshot::Sender<ProposalOutcome>,
 }
@@ -539,10 +1088,18 @@ impl ServiceTask {
 /// Runtime internals that headless pass tests of a host drive.
 #[cfg(feature = "test-support")]
 pub mod test_support {
-    use super::{RuntimeState, ServiceState, ServiceTask, SyncHost, SyncRuntime, SyncStatusView};
+    use super::{
+        Next, RuntimeState, ServiceState, ServiceTask, SyncHost, SyncRuntime, SyncStatusView,
+        asset_collection,
+    };
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Weak};
     use tokio::sync::Notify;
+
+    /// Quiet time after a commit before the service loop runs a pass.
+    pub const COMMIT_DEBOUNCE: std::time::Duration = super::COMMIT_DEBOUNCE;
+    /// Interval of service loop passes without commits.
+    pub const FALLBACK_INTERVAL: std::time::Duration = super::FALLBACK_INTERVAL;
 
     /// A live runtime whose task finishes each requested pass, or ignores requests when
     /// `answer` is false.
@@ -589,6 +1146,58 @@ pub mod test_support {
             .await;
         runtime.status()
     }
+
+    /// What the service loop waits for after a pass.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PassEnd {
+        /// Commits, a request, or the fallback interval.
+        Idle,
+        /// The retry delay after a failed exchange.
+        Retry,
+        /// Commits, a request, or news from the hub's long poll.
+        Online,
+        /// Nothing: the next pass runs at once.
+        Continue,
+    }
+
+    /// Consecutive passes of one service run, which keep the loop's state between them. The
+    /// caller owns the waits, so a test can account for an hour of passes without sleeping it.
+    /// They keep their own last asset collection, which other vaults of the process do not touch.
+    pub struct ServicePasses {
+        state: ServiceState,
+        gate: tokio::sync::Mutex<()>,
+        last_collection: asset_collection::LastCollection,
+    }
+
+    impl ServicePasses {
+        /// The passes of a service run of `runtime` that has not run one yet.
+        pub fn new(runtime: &SyncRuntime) -> Self {
+            Self {
+                state: ServiceState::for_runtime(runtime),
+                gate: tokio::sync::Mutex::new(()),
+                last_collection: std::sync::Mutex::new(None),
+            }
+        }
+
+        /// Runs the next pass and returns what the service loop would wait for.
+        pub async fn pass<H: SyncHost>(&mut self, host: &H, runtime: &SyncRuntime) -> PassEnd {
+            let pass = self
+                .state
+                .pass_collecting(host, runtime, &self.gate, &self.last_collection);
+            match pass.await {
+                Next::Idle => PassEnd::Idle,
+                Next::Retry => PassEnd::Retry,
+                Next::Online(_) => PassEnd::Online,
+                Next::Continue => PassEnd::Continue,
+            }
+        }
+
+        /// Whether a commit after the last pass leaves the service loop waiting, the check
+        /// the loop runs once a commit's debounce ends.
+        pub async fn commit_quiet<H: SyncHost>(&self, host: &H) -> bool {
+            self.state.commit_quiet(host).await
+        }
+    }
 }
 
 /// What starts the service: the notice the vault database signals after each commit, and the
@@ -612,6 +1221,16 @@ pub fn setup<H: SyncHost>(host: &H, runtime: &SyncRuntime, start_with: &ServiceS
     }
 }
 
+/// Whether the app service of this process runs with the app in the foreground. False when no
+/// app service runs, as in a process WorkManager started for a background pass.
+pub fn app_in_foreground() -> bool {
+    LIVE_RUNTIME
+        .lock()
+        .ok()
+        .and_then(|live| live.upgrade())
+        .is_some_and(|runtime| runtime.in_foreground())
+}
+
 /// Forgets the running app service, so a later headless pass in this process runs its own
 /// pass. Runs when the app exits.
 pub fn release_runtime_handle() {
@@ -621,171 +1240,9 @@ pub fn release_runtime_handle() {
     }
 }
 
-/// The hub the coordinator listener routes sync requests to, serving the active vault.
-#[cfg(desktop)]
-pub fn sync_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
-    let opener = host.clone();
-    let open: OpenHubVault = Arc::new(move || {
-        let host = opener.clone();
-        Box::pin(async move { open_hub_vault(&host).await })
-    });
-    SyncHub::new(open, runtime.changes.clone())
-        .with_records(runtime.records.clone())
-        .with_stability(runtime.stability.clone())
-        .with_proposals(hub_proposals(runtime))
-        .with_forwards(hub_forwards(runtime))
-}
-
-/// Hands an anchor's forward request to the pass, which answers it from this device's outbox.
-#[cfg(desktop)]
-fn hub_forwards(runtime: &SyncRuntime) -> HubForwards {
-    let queue = runtime.clone();
-    Arc::new(move |device_id, settled| {
-        let runtime = queue.clone();
-        Box::pin(async move {
-            let receiver = runtime.request_forward(device_id, settled)?;
-            tokio::time::timeout(DELEGATED_PASS_TIMEOUT, receiver)
-                .await
-                .map_err(|_| "the coordinator did not collect proposals in time".to_string())?
-                .map_err(|_| "the coordinator stopped before it collected proposals".to_string())?
-        })
-    })
-}
-
-/// Hands a proposal a listener received to the pass, which sequences it when this desktop
-/// anchors and answers that it is not the anchor otherwise.
-#[cfg(desktop)]
-fn hub_proposals(runtime: &SyncRuntime) -> HubProposals {
-    let queue = runtime.clone();
-    Arc::new(move |proposal| {
-        let runtime = queue.clone();
-        Box::pin(async move {
-            let receiver = runtime.request_proposal(proposal)?;
-            tokio::time::timeout(DELEGATED_PASS_TIMEOUT, receiver)
-                .await
-                .map_err(|_| "the anchor did not sequence the proposal in time".to_string())?
-                .map_err(|_| "the anchor stopped before it sequenced the proposal".to_string())?
-        })
-    })
-}
-
-/// The hub a member listener routes admitted sync requests to, serving the active vault. Its
-/// admission lets proposals through only while the selected log names this desktop as the
-/// anchor, so a member reaches the anchor directly after a handover; it forwards none, since
-/// the coordinator holds proposals for an anchor members cannot reach. It relays geneses of
-/// other members, which the engine admits only for enrolled devices. A phone never anchors, so
-/// its hub takes no proposals and reports no stability.
-pub fn member_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
-    let opener = host.clone();
-    let open: OpenHubVault = Arc::new(move || {
-        let host = opener.clone();
-        Box::pin(async move { open_hub_vault(&host).await })
-    });
-    with_anchor_services(
-        SyncHub::new(open, runtime.changes.clone())
-            .with_relayed_geneses()
-            .with_records(runtime.records.clone()),
-        runtime,
-    )
-}
-
-/// The hub an always-on server runs: a member hub that also answers an anchor's forward request,
-/// because a server dials nobody and its own proposals leave only that way.
-#[cfg(desktop)]
-pub fn server_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
-    member_hub(host, runtime).with_forwards(hub_forwards(runtime))
-}
-
-/// Adds the stability report and proposal sequencing a desktop member serves once it anchors.
-#[cfg(desktop)]
-fn with_anchor_services(hub: SyncHub, runtime: &SyncRuntime) -> SyncHub {
-    hub.with_stability(runtime.stability.clone())
-        .with_proposals(hub_proposals(runtime))
-}
-
-/// A phone never anchors, so its member hub serves no anchor services.
-#[cfg(mobile)]
-fn with_anchor_services(hub: SyncHub, _runtime: &SyncRuntime) -> SyncHub {
-    hub
-}
-
-/// Admission of the active vault's member listener, read from the selected log and the
-/// quarantine for every connection.
-pub fn member_admission_source<H: SyncHost>(host: &H) -> MemberAdmissionSource {
-    let host = host.clone();
-    Arc::new(move || {
-        let host = host.clone();
-        Box::pin(async move { peers::member_admission(&host).await })
-    })
-}
-
-/// Admission of the coordinator listener, read from the selected log for every connection. The
-/// coordinator applies the quarantine on its own, see [`quarantined_devices`].
-#[cfg(desktop)]
-pub fn log_admission_source<H: SyncHost>(host: &H) -> MemberAdmissionSource {
-    let host = host.clone();
-    Arc::new(move || {
-        let host = host.clone();
-        Box::pin(async move { peers::log_admission(&host).await })
-    })
-}
-
-/// The devices this installation quarantined in the active vault, which the coordinator
-/// listener refuses.
-#[cfg(desktop)]
-pub fn quarantined_devices<H: SyncHost>(host: &H) -> QuarantinedDevices {
-    let host = host.clone();
-    // The last list read for each vault, which stands in when the file cannot be read.
-    let last_known: Arc<Mutex<std::collections::BTreeMap<String, BTreeSet<String>>>> =
-        Arc::default();
-    Arc::new(move || {
-        let host = host.clone();
-        let last_known = last_known.clone();
-        Box::pin(async move {
-            let vault_id = host.active_vault_id()?;
-            let path = host.sync_files(&vault_id)?.quarantine_path();
-            let loaded = blocking(move || Quarantine::load(&path)).await;
-            let mut last_known = last_known
-                .lock()
-                .map_err(|_| "sync quarantine cache is unavailable".to_string())?;
-            match loaded {
-                Ok(quarantine) => {
-                    last_known.insert(vault_id, quarantine.devices().clone());
-                    Ok(quarantine.devices().clone())
-                }
-                Err(error) => {
-                    eprintln!("sync: read the quarantine list, keeping the last one read: {error}");
-                    Ok(last_known.get(&vault_id).cloned().unwrap_or_default())
-                }
-            }
-        })
-    })
-}
-
-async fn open_hub_vault<H: SyncHost>(host: &H) -> Result<Option<HubVault>, String> {
-    if !host.sync_enabled()? {
-        return Ok(None);
-    }
-    let pool = host.connect_for_sync().await?;
-    let vault_id = host.active_vault_id()?;
-    let assets = host.asset_store(&vault_id)?;
-    let path = host.sync_files(&vault_id)?.quarantine_path();
-    let quarantined = blocking(move || Quarantine::load(&path))
-        .await?
-        .devices()
-        .clone();
-    Ok(Some(HubVault {
-        pool,
-        vault_id,
-        assets,
-        quarantined,
-        device_id: host.device_id()?,
-    }))
-}
-
 /// Stops the service before a vault transition, letting a running pass finish first. A pass
 /// of this process that does not finish in time fails the stop, which keeps the vault.
-pub async fn stop_for_vault_handoff<H: SyncHost>(
+pub async fn stop_for_vault_replacement<H: SyncHost>(
     host: &H,
     runtime: &SyncRuntime,
 ) -> Result<(), String> {
@@ -815,7 +1272,7 @@ pub async fn stop_for_vault_handoff<H: SyncHost>(
 }
 
 /// Restarts the service after a vault transition.
-pub fn resume_after_vault_handoff<H: SyncHost>(
+pub fn resume_after_vault_replacement<H: SyncHost>(
     host: &H,
     runtime: &SyncRuntime,
     start_with: &ServiceStart,
@@ -840,6 +1297,7 @@ fn start<H: SyncHost>(
         stop: stop.clone(),
         commits: start_with.commits.clone(),
         now: runtime.now.clone(),
+        background: runtime.background.subscribe(),
     };
     let handle = start_with
         .spawner
@@ -926,11 +1384,11 @@ async fn delegate_pass(runtime: &RuntimeState, wait: Duration) -> Result<SyncSta
 /// What ends a wait between passes.
 enum Wake {
     Stop,
-    /// A commit, debounced before the next pass.
-    Commit,
     Pass,
     /// The long poll failed; the next pass waits for the retry delay.
     WaitFailed,
+    /// The app left the foreground; the loop parks until a pass is requested.
+    Background,
 }
 
 /// What the service waits for after a pass.
@@ -939,7 +1397,7 @@ enum Next {
     Idle,
     /// The retry delay after a failed exchange.
     Retry,
-    /// Linked and current with the hub: its changes, through a long poll.
+    /// Enrolled and current with the hub: its changes, through a long poll.
     Online(Box<OnlineWait>),
     /// An exchange stopped at its byte bound: the next pass continues it right away.
     Continue,
@@ -963,41 +1421,144 @@ struct Signals {
     stop: Arc<Notify>,
     commits: Arc<Notify>,
     now: Arc<Notify>,
+    /// Whether the app left the foreground.
+    background: watch::Receiver<bool>,
+}
+
+/// Answers, after a commit's debounce, whether a pass would find nothing to do. A plain closure
+/// returning a `Send` future stands in for an async closure, whose future the service task
+/// cannot prove `Send`.
+trait QuietCheck {
+    fn check(&self) -> impl Future<Output = bool> + Send;
+}
+
+impl<F, C> QuietCheck for F
+where
+    F: Fn() -> C,
+    C: Future<Output = bool> + Send,
+{
+    fn check(&self) -> impl Future<Output = bool> + Send {
+        self()
+    }
+}
+
+/// The commits of one wait: one waiting out the debounce, and how long commits that gave a pass
+/// nothing to do may keep the wait going.
+#[derive(Default)]
+struct CommitWait {
+    debounce: Option<tokio::time::Instant>,
+    deferred: Option<tokio::time::Instant>,
+}
+
+impl CommitWait {
+    fn start(&mut self) {
+        self.debounce = Some(tokio::time::Instant::now() + COMMIT_DEBOUNCE);
+    }
+
+    /// Ends the debounce and returns whether the wait goes on because `quiet` found nothing
+    /// for a pass to do. Such a wait ends by the fallback interval after its first quiet
+    /// commit, so a local write the check does not read still reaches a pass.
+    async fn settle(&mut self, quiet: &impl QuietCheck) -> bool {
+        self.debounce = None;
+        if !quiet.check().await {
+            return false;
+        }
+        self.deferred
+            .get_or_insert_with(|| tokio::time::Instant::now() + FALLBACK_INTERVAL);
+        true
+    }
+
+    /// `deadline`, moved earlier to the end of deferred commits.
+    fn bound(&self, deadline: Option<tokio::time::Instant>) -> Option<tokio::time::Instant> {
+        match (deadline, self.deferred) {
+            (Some(deadline), Some(deferred)) => Some(deadline.min(deferred)),
+            (deadline, deferred) => deadline.or(deferred),
+        }
+    }
 }
 
 impl Signals {
-    async fn idle(&self, delay: Duration) -> Wake {
-        tokio::select! {
-            () = self.stop.notified() => Wake::Stop,
-            () = self.commits.notified() => Wake::Commit,
-            () = self.now.notified() => Wake::Pass,
-            () = tokio::time::sleep(delay) => Wake::Pass,
+    /// Whether the app is out of the foreground now.
+    fn in_background(&self) -> bool {
+        *self.background.borrow()
+    }
+
+    /// Resolves once the app leaves the foreground, and never while it stays there.
+    async fn left_foreground(&self) {
+        let mut background = self.background.clone();
+        if background.wait_for(|hidden| *hidden).await.is_err() {
+            std::future::pending::<()>().await;
         }
     }
 
-    /// Long polls the hub until it holds operations this replica lacks, a local commit, a
-    /// request, or `hold` elapses. A wait the hub answers without news is repeated. A wait on
-    /// the anchor while the coordinator is away also ends at the fallback interval, so the
-    /// coordinator is dialed again.
-    async fn online(&self, wait: &OnlineWait, hold: Option<Duration>) -> Wake {
+    /// Waits in the background for a requested pass or a stop. Commits wait for the next pass,
+    /// which a return to the foreground or the platform's scheduled work requests.
+    async fn parked(&self) -> Wake {
+        tokio::select! {
+            () = self.stop.notified() => Wake::Stop,
+            () = self.now.notified() => Wake::Pass,
+        }
+    }
+
+    /// Waits for `delay`, a request, leaving the foreground, or a commit that gives a pass
+    /// something to do, which `quiet` checks after the debounce.
+    async fn idle(&self, delay: Duration, quiet: &impl QuietCheck) -> Wake {
+        let deadline = Some(tokio::time::Instant::now() + delay);
+        let mut commit = CommitWait::default();
+        loop {
+            tokio::select! {
+                () = self.stop.notified() => return Wake::Stop,
+                () = self.now.notified() => return Wake::Pass,
+                () = self.left_foreground() => return Wake::Background,
+                () = sleep_until(commit.bound(deadline)) => return Wake::Pass,
+                () = self.commits.notified(), if commit.debounce.is_none() => commit.start(),
+                () = sleep_until(commit.debounce) => {
+                    if !commit.settle(quiet).await {
+                        return Wake::Pass;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Long polls the hub until it holds operations this replica lacks, a local commit that
+    /// gives a pass something to do, a request, or `hold` elapses. A wait the hub answers
+    /// without news is repeated, and a commit `quiet` finds nothing for leaves the poll
+    /// running. A wait on the anchor while the coordinator is away also ends at the fallback
+    /// interval, so the coordinator is dialed again.
+    async fn online(
+        &self,
+        wait: &OnlineWait,
+        hold: Option<Duration>,
+        quiet: &impl QuietCheck,
+    ) -> Wake {
         let hold = match wait.poll {
             Some(_) => Some(capped(FALLBACK_INTERVAL, hold)),
             None => hold,
         };
         let hold_expiry = hold.map(|delay| tokio::time::Instant::now() + delay);
+        let mut commit = CommitWait::default();
         loop {
-            let poll = async {
+            let mut poll = std::pin::pin!(async {
                 match &wait.poll {
                     Some(anchor) => crate::client::wait(anchor, &wait.ids, &wait.known).await,
                     None => crate::client::wait(&wait.transport, &wait.ids, &wait.known).await,
                 }
-            };
-            let result = tokio::select! {
-                () = self.stop.notified() => return Wake::Stop,
-                () = self.commits.notified() => return Wake::Commit,
-                () = self.now.notified() => return Wake::Pass,
-                () = sleep_until(hold_expiry) => return Wake::Pass,
-                result = poll => result,
+            });
+            let result = loop {
+                tokio::select! {
+                    () = self.stop.notified() => return Wake::Stop,
+                    () = self.now.notified() => return Wake::Pass,
+                    () = self.left_foreground() => return Wake::Background,
+                    () = sleep_until(commit.bound(hold_expiry)) => return Wake::Pass,
+                    () = self.commits.notified(), if commit.debounce.is_none() => commit.start(),
+                    () = sleep_until(commit.debounce) => {
+                        if !commit.settle(quiet).await {
+                            return Wake::Pass;
+                        }
+                    }
+                    result = &mut poll => break result,
+                }
             };
             match result {
                 Ok(hub) if !wait.known.dominates(&hub) => return Wake::Pass,
@@ -1025,44 +1586,63 @@ async fn run<H: SyncHost>(host: H, runtime: SyncRuntime, signals: Signals) {
     loop {
         let next = state.pass(&host, &runtime, &PASS_GATE).await;
         let hold = state.until_hold_expiry();
-        let wake = match next {
-            Next::Idle => {
-                failures = 0;
-                signals.idle(capped(FALLBACK_INTERVAL, hold)).await
-            }
-            Next::Retry => {
-                failures += 1;
-                signals.idle(capped(retry_delay(failures), hold)).await
-            }
-            Next::Online(wait) => {
-                failures = 0;
-                signals.online(&wait, hold).await
-            }
-            Next::Continue => {
-                failures = 0;
-                Wake::Pass
+        let (state_ref, host_ref) = (&state, &host);
+        let quiet = move || state_ref.commit_quiet(host_ref);
+        let wake = if signals.in_background() {
+            Wake::Background
+        } else {
+            match next {
+                Next::Idle => {
+                    failures = 0;
+                    signals.idle(capped(FALLBACK_INTERVAL, hold), &quiet).await
+                }
+                Next::Retry => {
+                    failures += 1;
+                    signals
+                        .idle(capped(retry_delay(failures), hold), &quiet)
+                        .await
+                }
+                Next::Online(wait) => {
+                    failures = 0;
+                    // The long poll watches the personal space alone, so shared spaces bound it.
+                    let hold = if state.spaces.any() {
+                        Some(capped(FALLBACK_INTERVAL, hold))
+                    } else {
+                        hold
+                    };
+                    signals.online(&wait, hold, &quiet).await
+                }
+                Next::Continue => {
+                    failures = 0;
+                    Wake::Pass
+                }
             }
         };
         match wake {
             Wake::Stop => return,
-            Wake::Commit => {
-                tokio::select! {
-                    () = signals.stop.notified() => return,
-                    () = tokio::time::sleep(COMMIT_DEBOUNCE) => {}
+            Wake::Background => {
+                if let Wake::Stop = signals.parked().await {
+                    return;
                 }
             }
             Wake::Pass => {}
             Wake::WaitFailed => {
                 failures += 1;
-                if let Wake::Stop = signals.idle(retry_delay(failures)).await {
-                    return;
+                match signals.idle(retry_delay(failures), &quiet).await {
+                    Wake::Stop => return,
+                    Wake::Background => {
+                        if let Wake::Stop = signals.parked().await {
+                            return;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
     }
 }
 
-/// Whether a linked device reached the anchor in this pass: it anchors itself, the anchor is
+/// Whether an enrolled device reached the anchor in this pass: it anchors itself, the anchor is
 /// the coordinator and the coordinator answered, or a direct exchange with the anchor
 /// completed. A space without a log has no anchor to reach.
 fn anchor_reachable(
@@ -1089,20 +1669,6 @@ fn retry_delay(failures: usize) -> Duration {
     RETRY_DELAYS[failures.saturating_sub(1).min(RETRY_DELAYS.len() - 1)]
 }
 
-fn asset_session<'s, H: SyncHost>(
-    session: &'s Session<'_, H>,
-    peer: &'s AssetPeer,
-) -> AssetSession<'s, PairedTransport> {
-    AssetSession {
-        transport: &peer.transport,
-        ids: &peer.ids,
-        engine: &session.engine,
-        pool: &session.pool,
-        store: &peer.assets,
-        max_bytes: MAX_ASSET_PASS_BYTES,
-    }
-}
-
 /// State one service run keeps between passes. A vault transition stops the run, so the state
 /// always belongs to one vault database.
 #[derive(Default)]
@@ -1117,12 +1683,23 @@ struct ServiceState {
     hold_expiry: Option<u64>,
     /// When the last apply ran, so the next one waits for something to change.
     applied: ApplyMark,
+    /// The pass inputs at the start of the last pass that reached a session and did not fail,
+    /// so a commit that moved none of them starts no pass.
+    inputs: Option<commit_wake::PassInputs>,
+    /// The engine counts of the personal space, read again only after the vault changed.
+    counts: Option<Counts>,
     /// Which managed assets the hub holds or lacks, so passes do not ask again.
     assets: AssetMemory,
     /// Which managed assets an anchor server holds or lacks.
     server_assets: AssetMemory,
     /// Whether the anchor server's protocol was checked since it last failed to answer.
     server_version_checked: bool,
+    /// How this device reaches the companion of the anchor server from inside its network.
+    companion_route: Option<Arc<crate::relay::InnerRoute>>,
+    /// The anchor server that delivers to other people, told when it leaves.
+    deliveries: server::Deliveries,
+    /// The authorization records the host last heard about.
+    announced_records: Option<AuthorizationTotals>,
     /// The head of the active writer the hub last confirmed holding with the same hash, which
     /// bounds compaction of this installation's own writers.
     confirmed: Option<(WriterId, Seq)>,
@@ -1131,26 +1708,30 @@ struct ServiceState {
     /// A link to an anchor that is not the coordinator and answered the last exchange, which
     /// the pass sends waiting proposals to instead of the coordinator.
     anchor_link: Option<transport::MemberTransport>,
-    /// When this anchor first found its database restored behind its own log, in Unix
-    /// milliseconds; it sequences nothing until the log catches up or it hands over to itself.
-    #[cfg(desktop)]
-    restored_since: Option<u64>,
     /// Final rejections this desktop gave proposals an anchor server forwarded, which the next
     /// forward request reports to the server.
     #[cfg(desktop)]
     server_settled: Vec<(Digest32, ProposalRejection)>,
-    /// Final rejections this desktop, anchoring as a linked device, gave forwarded proposals,
+    /// Final rejections this desktop, anchoring as an enrolled device, gave forwarded proposals,
     /// which the next forward request reports to the coordinator.
     #[cfg(desktop)]
     settled: Vec<(Digest32, ProposalRejection)>,
     /// The stored vector the coordinator last reported, quarantined writers included. A
-    /// linked anchor's removal cutoffs cover at least it, since the coordinator and members
+    /// enrolled anchor's removal cutoffs cover at least it, since the coordinator and members
     /// may hold operations of a device the anchor quarantined and never stored.
     #[cfg(desktop)]
     hub_reported: VersionVector,
     view: SyncStatusView,
+    /// The personal space's relay while passes leave it alone.
+    relay_hold: crate::relay::RelayHold,
     /// Record exchange state shared with this device's hubs.
     records: RecordExchange,
+    /// The shared spaces of the vault, which the pass runs after the personal space.
+    spaces: space_pass::Spaces,
+    /// The scope bindings the last pass left, see [`space_pass::ScopeMark`].
+    scope_mark: Option<space_pass::ScopeMark>,
+    /// The joins this device drives and their checkpoint grants.
+    joins: join_pass::Joins,
 }
 
 impl ServiceState {
@@ -1199,6 +1780,63 @@ impl ApplyMark {
     }
 }
 
+/// The engine counts and clock warnings of a space with the state they were read at.
+struct Counts {
+    mark: ChangeMark,
+    read_at_ms: u64,
+    status: SyncStatus,
+    clocks: Vec<ClockWarning>,
+}
+
+impl Counts {
+    async fn read(session: &Session<'_, impl SyncHost>) -> Result<Self, String> {
+        let read_at_ms = now_ms()?;
+        let mut conn = acquire(&session.pool).await?;
+        // The pool has one connection, so nothing commits between the mark and the counts.
+        let mark = ChangeMark::read(&mut conn)
+            .await
+            .map_err(|error| format!("read the vault change mark: {error}"))?;
+        let status = session
+            .engine
+            .status(&mut conn, &session.ctx)
+            .await
+            .map_err(|error| format!("read sync status: {error}"))?;
+        let clocks = session
+            .engine
+            .far_ahead_writers(&mut conn, &session.ctx, read_at_ms)
+            .await
+            .map_err(|error| format!("read sync clocks: {error}"))?;
+        Ok(Self {
+            mark,
+            read_at_ms,
+            status,
+            clocks,
+        })
+    }
+
+    /// Whether reading again would give the same counts. Time only ends a clock warning, unless
+    /// the local clock was set back, which can make a merged version far ahead.
+    async fn holds(&self, pool: &SqlitePool) -> Result<bool, String> {
+        if now_ms()? < self.read_at_ms {
+            return Ok(false);
+        }
+        let mut conn = acquire(pool).await?;
+        ChangeMark::read(&mut conn)
+            .await
+            .map(|mark| mark == self.mark)
+            .map_err(|error| format!("read the vault change mark: {error}"))
+    }
+
+    /// The clock warnings that still stand at `now_ms`.
+    fn clock_warnings(&self, now_ms: u64) -> Vec<ClockWarning> {
+        self.clocks
+            .iter()
+            .filter(|warning| hlc::is_far_ahead(warning.clock, now_ms))
+            .copied()
+            .collect()
+    }
+}
+
 /// What [`Session::apply_ready`] did.
 struct Applied {
     /// Tables whose rows changed.
@@ -1219,21 +1857,37 @@ struct AssetPeer {
 impl ServiceState {
     /// Time left until the earliest delete hold expires. A hold that already expired was
     /// offered to the pass's seal, so it waits for the usual schedule instead of spinning.
+    /// Whether a commit gives a pass nothing to do: the last pass reached a session without
+    /// failing, and no pass input moved since it started apart from the captures its seals
+    /// left. Any failure to tell answers no, so the commit starts a pass.
+    async fn commit_quiet<H: SyncHost>(&self, host: &H) -> bool {
+        let Some(before) = self.inputs.as_ref() else {
+            return false;
+        };
+        let Ok(pool) = host.connect_for_sync().await else {
+            return false;
+        };
+        commit_wake::PassInputs::read(&pool)
+            .await
+            .is_ok_and(|now| now.quiet_since(before, self.spaces.leftover()))
+    }
+
     fn until_hold_expiry(&self) -> Option<Duration> {
         let expiry = self.hold_expiry?;
         let now = now_ms().ok()?;
         (expiry > now).then(|| Duration::from_millis(expiry - now))
     }
 
-    /// Whether this installation may sequence for the space. An anchor whose database holds
-    /// less of the log than its writer record says it sealed was restored from a backup or
-    /// copied: it moves to a successor writer at once, so nothing it seals reuses a sequence of
-    /// the lost entries members may hold, and sequences nothing while members push back what it
-    /// lost. Once the catch-up window passes, or at once when `members_reachable` is false, it
-    /// seals a handover to itself so the next epoch supersedes the entries it never got back.
-    /// The coordinator passes whether it has linked devices; a linked desktop that anchors
-    /// always has the coordinator. A device that is not the anchor is always ready, since it
-    /// sequences nothing.
+    /// Whether this installation may sequence for the space, following [`RestorePhase`]. An
+    /// anchor whose database holds less of the log than its writer record says it sealed was
+    /// restored from a backup or copied: it moves to a successor writer at once, so nothing it
+    /// seals reuses a sequence of the lost entries members may hold, and sequences nothing while
+    /// members push back what it lost. Once the catch-up window, counted from the restore the
+    /// writer record keeps, passes, or at once when `members_reachable` is false, it seals a
+    /// handover to itself so the next epoch supersedes the entries it never got back. The
+    /// coordinator passes whether it has enrolled devices; an enrolled desktop that anchors always
+    /// has the coordinator. A device that is not the anchor is always ready, since it sequences
+    /// nothing.
     #[cfg(desktop)]
     async fn anchor_ready(
         &mut self,
@@ -1241,46 +1895,66 @@ impl ServiceState {
         manager: &PairingManager,
         members_reachable: bool,
     ) -> Result<bool, String> {
-        let Some(active) = self.writer.as_ref() else {
-            return Ok(true);
-        };
-        if !session.anchors_here(manager).await? {
-            self.restored_since = None;
+        Self::writer_anchor_ready(session, manager, &mut self.writer, members_reachable).await
+    }
+
+    /// [`Self::anchor_ready`] for the space of `session` with its active `writer`, which a
+    /// shared space this desktop anchors checks against its own writer record.
+    #[cfg(desktop)]
+    async fn writer_anchor_ready(
+        session: &Session<'_, impl SyncHost>,
+        manager: &PairingManager,
+        writer: &mut Option<ActiveWriter>,
+        members_reachable: bool,
+    ) -> Result<bool, String> {
+        if writer.is_none() || !session.anchors_here(manager).await? {
             return Ok(true);
         }
-        let check = {
-            let mut conn = acquire(&session.pool).await?;
-            authority::restore_check(&session.engine, &mut conn, &session.ctx, active.record())
-                .await?
+        let window = u64::try_from(RESTORE_CATCH_UP_WINDOW.as_millis()).unwrap_or(u64::MAX);
+        let mut rotated = false;
+        let (recorded, now) = loop {
+            let Some(active) = writer.as_ref() else {
+                return Ok(false);
+            };
+            let check = {
+                let mut conn = acquire(&session.pool).await?;
+                authority::restore_check(&session.engine, &mut conn, &session.ctx, active.record())
+                    .await?
+            };
+            let now = now_ms()?;
+            let sequenced = active.record().sequenced.as_ref();
+            match restore_phase(check, sequenced, now, members_reachable, window) {
+                RestorePhase::Ready => return Ok(true),
+                // The writer check retires a writer whose database is behind its log; a restore
+                // found while the writer was already active retires it here, once.
+                RestorePhase::Rotate { .. } if !rotated => {
+                    if !session.rotate_restored(writer, now).await? {
+                        return Ok(false);
+                    }
+                    rotated = true;
+                }
+                RestorePhase::Rotate { .. } => {
+                    return Err("the restored anchor's successor lost its restore".to_string());
+                }
+                RestorePhase::CatchingUp { recorded, .. } => {
+                    eprintln!(
+                        "sync: the database was restored behind authorization revision \
+                         {recorded}; waiting for enrolled devices to return the log"
+                    );
+                    return Ok(false);
+                }
+                RestorePhase::HandOver { recorded } => break (recorded, now),
+            }
         };
-        let SequencedCheck::Restored { recorded } = check else {
-            self.restored_since = None;
-            return Ok(true);
+        let Some(active) = writer.as_mut() else {
+            return Ok(false);
         };
-        // The writer check retires a writer whose database is behind its log; a restore found
-        // while the writer was already active retires it here.
-        if !active
+        let since = active
             .record()
             .sequenced
             .as_ref()
-            .is_some_and(|entry| entry.restored)
-            && !session.rotate_restored(&mut self.writer).await?
-        {
-            return Ok(false);
-        }
-        let now = now_ms()?;
-        let since = *self.restored_since.get_or_insert(now);
-        let window = u64::try_from(RESTORE_CATCH_UP_WINDOW.as_millis()).unwrap_or(u64::MAX);
-        if now.saturating_sub(since) < window && members_reachable {
-            eprintln!(
-                "sync: the database was restored behind authorization revision {recorded}; \
-                 waiting for linked devices to return the log"
-            );
-            return Ok(false);
-        }
-        let Some(active) = self.writer.as_mut() else {
-            return Ok(false);
-        };
+            .and_then(|entry| entry.restored_at_ms)
+            .unwrap_or(now);
         let mut conn = acquire(&session.pool).await?;
         let head = session
             .engine
@@ -1290,7 +1964,7 @@ impl ServiceState {
             .map_or(0, |view| view.revision);
         if head == 0 {
             // A handover continues from an entry, so a log holding only its charter stays
-            // unsequenced while content keeps syncing; linking the devices again founds anew.
+            // unsequenced while content keeps syncing; enrolling the devices again founds anew.
             eprintln!(
                 "sync: the database was restored to its bare charter behind authorization \
                  revision {recorded}; link the devices again to sequence authorization"
@@ -1317,16 +1991,19 @@ impl ServiceState {
              the anchor continued the log in a new epoch at revision {revision}"
         );
         // A record of a lost epoch the handover only reached can still name a later revision;
-        // the next pass then seals one more handover, whose epoch passes it.
+        // the next pass then seals one more handover, whose epoch passes it. The handover's
+        // entry replaced the restored one, so the writer is replaced again with the window it
+        // already waited out.
         let mut conn = acquire(&session.pool).await?;
         let check =
             authority::restore_check(&session.engine, &mut conn, &session.ctx, active.record())
                 .await?;
-        let ready = !matches!(check, SequencedCheck::Restored { .. });
-        if ready {
-            self.restored_since = None;
+        drop(conn);
+        if !matches!(check, SequencedCheck::Restored { .. }) {
+            return Ok(true);
         }
-        Ok(ready)
+        session.rotate_restored(writer, since).await?;
+        Ok(false)
     }
 
     /// Runs one pass once `gate` lets it, then publishes the status and wakes hub waits.
@@ -1336,20 +2013,38 @@ impl ServiceState {
         runtime: &RuntimeState,
         gate: &tokio::sync::Mutex<()>,
     ) -> Next {
+        self.pass_collecting(host, runtime, gate, &asset_collection::LAST_COLLECTION)
+            .await
+    }
+
+    /// [`Self::pass`] that collects unreferenced assets when `last_collection` is due.
+    async fn pass_collecting<H: SyncHost>(
+        &mut self,
+        host: &H,
+        runtime: &RuntimeState,
+        gate: &tokio::sync::Mutex<()>,
+        last_collection: &asset_collection::LastCollection,
+    ) -> Next {
         let _gate = gate.lock().await;
         let number = runtime.pass_started();
-        let mut view = SyncStatusView {
-            last_exchange_at_ms: self.view.last_exchange_at_ms,
-            anchor_unreachable_since_ms: self.view.anchor_unreachable_since_ms,
-            connection: self.view.connection.clone(),
-            degraded: self.view.degraded.clone(),
-            ..SyncStatusView::default()
-        };
+        let mut view = SyncStatusView::default();
+        view.last_exchange_at_ms = self.view.last_exchange_at_ms;
+        view.anchor_unreachable_since_ms = self.view.anchor_unreachable_since_ms;
+        view.connection = self.view.connection.clone();
+        view.degraded = self.view.degraded.clone();
         let mut recovery = runtime.take_recovery_requests();
         let mut resets = runtime.take_reset_requests();
         let mut succeeded = false;
+        let mut took_turns = false;
         let next = match self
-            .pass_inner(host, runtime, &mut view, &mut recovery, &mut resets)
+            .pass_inner(
+                host,
+                runtime,
+                &mut view,
+                &mut recovery,
+                &mut resets,
+                &mut took_turns,
+            )
             .await
         {
             Ok(next) => {
@@ -1358,13 +2053,20 @@ impl ServiceState {
             }
             Err(error) => {
                 eprintln!("sync: {error}");
+                self.inputs = None;
                 host.recover_lost_keys().await;
-                view.state = SyncState::Error;
-                view.last_error = Some(error);
+                view.set_phase(SyncPhase::error(error, None));
                 Next::Retry
             }
         };
         set_connectivity(host, &mut view).await;
+        if succeeded {
+            settle_versions(host, runtime, &mut view).await;
+            settle_builds(host, runtime, &self.view.builds, &mut view).await;
+        } else {
+            view.versions = self.view.versions.clone();
+            view.builds = self.view.builds.clone();
+        }
         for request in recovery {
             let _ = request
                 .reply
@@ -1373,12 +2075,13 @@ impl ServiceState {
         for reply in resets {
             let _ = reply.send(Err("sync is not ready on this device".to_string()));
         }
-        // A pass that ended before the anchor step leaves hub proposal, forward, and authority
-        // requests queued; each is answered so no one waits, and a sender keeps its proposal in
-        // its outbox.
+        // A pass that failed or ended before the steps that take hub proposal, forward,
+        // authority, and founding requests leaves them queued; each is answered so no one waits,
+        // and a sender keeps its proposal in its outbox. After a whole pass, a request still
+        // queued arrived after its step, and the wake it sent runs the next pass at once.
         #[cfg(desktop)]
-        {
-            for request in runtime.take_proposal_requests() {
+        if !(succeeded && took_turns) {
+            for request in runtime.take_proposal_requests(|_| true) {
                 let _ = request
                     .reply
                     .send(Err("sync is not ready on this device".to_string()));
@@ -1391,6 +2094,7 @@ impl ServiceState {
             for request in runtime.take_authority_requests() {
                 request.answer(Err("sync is not ready on this device".to_string()));
             }
+            runtime.refuse_shared_space_requests("sync is not ready on this device");
         }
         self.publish(host, runtime, view);
         runtime
@@ -1399,7 +2103,7 @@ impl ServiceState {
         runtime.pass_done(number);
         if succeeded {
             // Compaction ran in the pass, so retained versions no longer hold what it dropped.
-            asset_collection::collect_if_due(host).await;
+            asset_collection::collect_if_due(host, last_collection).await;
         }
         next
     }
@@ -1411,18 +2115,28 @@ impl ServiceState {
         view: &mut SyncStatusView,
         recovery: &mut Vec<RecoveryRequest>,
         resets: &mut Vec<ResetReply>,
+        took_turns: &mut bool,
     ) -> Result<Next, String> {
-        if !host.sync_enabled()? {
+        self.inputs = None;
+        let enabled = host.sync_enabled()?;
+        if !enabled {
             host.stop_serving_members().await;
-            return Ok(Next::Idle);
+            // A device that lost its sync network key resets after it was removed.
+            if resets.is_empty() {
+                return Ok(Next::Idle);
+            }
         }
         let pool = host.connect_for_sync().await?;
+        let inputs = commit_wake::PassInputs::read(&pool).await.ok();
         let vault_id = host.active_vault_id()?;
         if self.vault_id.as_deref() != Some(vault_id.as_str()) {
             self.enter_vault(vault_id.clone(), runtime, host.active_vault_path()?);
         }
+        if self.scope_mark.is_none() {
+            self.scope_mark = Some(space_pass::ScopeMark::read(&pool).await?);
+        }
         let manager = host.pairing();
-        let peer = sync_peer(&manager)?.filter(|(linked_vault, _)| *linked_vault == vault_id);
+        let peer = sync_peer(&manager)?.filter(|(enrolled_vault, _)| *enrolled_vault == vault_id);
         view.role = Some(if peer.is_some() {
             SyncRole::Client
         } else {
@@ -1442,8 +2156,33 @@ impl ServiceState {
                     runtime.set_pairing_charter(None)?;
                 }
             }
+            // Nothing is founded or sealed again by a vault that does not sync, a phone, or a
+            // device whose id is about to be replaced.
+            let reset = outcome.is_ok();
             for reply in resets.drain(..) {
                 let _ = reply.send(outcome.clone());
+            }
+            if !enabled || (reset && (cfg!(mobile) || manager.identity_lost()?)) {
+                return Ok(Next::Idle);
+            }
+        }
+        #[cfg(desktop)]
+        if peer.is_none() && !host.is_server() {
+            let vault_files = host.sync_files(&vault_id)?;
+            let founded_before = {
+                let mut conn = acquire(&pool).await?;
+                identity::founded_under_replaced_id(
+                    &host.engine()?,
+                    &mut conn,
+                    &vault_files,
+                    &host.device_id()?,
+                )
+                .await?
+            };
+            if founded_before {
+                self.clear_sync_state(host, &pool, &vault_id).await?;
+                runtime.stability.clear();
+                runtime.set_pairing_charter(None)?;
             }
         }
         let session =
@@ -1455,9 +2194,12 @@ impl ServiceState {
                 None => None,
             };
         let Some(session) = session else {
-            view.state = SyncState::WaitingForIdentity;
+            view.set_phase(SyncPhase::WaitingForIdentity);
             return Ok(Next::Idle);
         };
+        // Every step that takes queued requests runs from here unless the pass fails.
+        *took_turns = true;
+        self.inputs = inputs;
         if peer.is_none() {
             let charter = session.found_space(&manager).await?;
             #[cfg(desktop)]
@@ -1474,13 +2216,21 @@ impl ServiceState {
             session.start(&mut self.writer).await?;
             self.started = true;
         }
-        session
+        let captures = session.pending_captures().await?;
+        let sealed = session
             .seal_pending(&mut self.writer, &mut self.stalled_captures)
             .await?;
+        let settled = self
+            .spaces
+            .seal(&session, &self.records, captures, sealed.left)
+            .await?;
+        if !settled {
+            self.stalled_captures = None;
+        }
         self.hold_expiry = session.next_hold_expiry().await?;
-        view.state = SyncState::Idle;
+        view.set_phase(SyncPhase::Idle);
         if !session.ensure_writer(&mut self.writer).await? {
-            view.state = SyncState::WaitingForIdentity;
+            view.set_phase(SyncPhase::WaitingForIdentity);
         }
         self.apply_pause_request(runtime)?;
         view.paused = self.paused(runtime)?;
@@ -1488,40 +2238,37 @@ impl ServiceState {
         let is_hub = peer.is_none();
         let mut asset_peer = None;
         // The coordinator ids of this pass, also when only record exchange reaches it.
-        let mut linked_ids = None;
+        let mut enrolled_ids = None;
         match peer {
             None => {}
-            Some(_) if view.paused => view.state = SyncState::Paused,
+            Some(_) if view.paused => view.set_phase(SyncPhase::Paused),
             Some(_) if session.coordinator_quarantined(&manager).await? => {
-                view.state = SyncState::Offline;
-                view.last_error = Some("this device quarantined the coordinator".to_string());
+                view.set_phase(SyncPhase::offline(
+                    "this device quarantined the coordinator",
+                ));
             }
-            Some((linked_vault, device_id)) if session.coordinator_removed(&manager).await? => {
+            Some((enrolled_vault, device_id)) if session.coordinator_removed(&manager).await? => {
                 let ids = PeerIds {
-                    vault_id: linked_vault,
+                    space_id: session.ctx.space.to_hex(),
+                    vault_id: enrolled_vault,
                     device_id,
                 };
-                linked_ids = Some(ids.clone());
+                enrolled_ids = Some(ids.clone());
                 next = self
                     .removed_coordinator_pass(&session, &manager, ids, view)
                     .await?;
             }
-            Some((linked_vault, device_id)) => {
-                self.publish(
-                    host,
-                    runtime,
-                    SyncStatusView {
-                        state: SyncState::Syncing,
-                        ..view.clone()
-                    },
-                );
+            Some((enrolled_vault, device_id)) => {
+                let syncing = SyncStatusView::syncing(&self.view, view);
+                self.publish(host, runtime, syncing);
                 let assets = AssetPeer {
                     transport: PairedTransport {
                         manager: manager.clone(),
                         dialer: host.dialer(),
                     },
                     ids: PeerIds {
-                        vault_id: linked_vault,
+                        space_id: session.ctx.space.to_hex(),
+                        vault_id: enrolled_vault,
                         device_id,
                     },
                     assets: host.asset_store(&vault_id)?,
@@ -1555,11 +2302,11 @@ impl ServiceState {
                     }
                     Ok(()) => self.exchange(&session, wait, view).await?,
                 };
-                linked_ids = Some(assets.ids.clone());
+                enrolled_ids = Some(assets.ids.clone());
                 asset_peer = Some((assets, transfer));
             }
         }
-        let coordinator_answered = asset_peer.is_some() && view.state != SyncState::Offline;
+        let coordinator_answered = asset_peer.is_some() && view.state() != SyncState::Offline;
         if !view.paused
             && self.relay_pass(&session, view).await
             && matches!(next, Next::Idle | Next::Online(_))
@@ -1573,9 +2320,10 @@ impl ServiceState {
                 .await
         };
         if let Some(link) = &server_link {
-            if view.state == SyncState::Offline {
-                view.state = SyncState::Idle;
-                view.last_error = None;
+            // The anchor server answered, so the device is not offline; a removed coordinator
+            // stays reported.
+            if view.state() == SyncState::Offline {
+                view.set_phase(SyncPhase::Idle);
             }
             if link.more && matches!(next, Next::Idle | Next::Online(_) | Next::Retry) {
                 next = Next::Continue;
@@ -1607,24 +2355,35 @@ impl ServiceState {
                 })
             };
         }
-        // Whether this linked desktop anchors and may sequence, once the pass checked it.
+        // Whether this enrolled desktop anchors and may sequence, once the pass checked it.
         #[cfg(desktop)]
-        let mut linked_anchor_ready: Option<bool> = None;
+        let mut enrolled_anchor_ready: Option<bool> = None;
         #[cfg(desktop)]
         let mut take_anchor = {
-            let (take_anchor, restored) = session
-                .run_proposal_actions(
-                    &manager,
-                    &vault_id,
-                    is_hub,
-                    &mut self.writer,
-                    runtime.take_authority_requests(),
-                )
-                .await;
-            if !restored.is_empty() {
-                host.emit_applied(restored.into_iter().collect());
+            // The large steps of a pass are boxed so `pass_inner` does not hold their futures
+            // inline, see `crate::authority`.
+            let actions = Box::pin(session.run_proposal_actions(
+                &manager,
+                &vault_id,
+                is_hub,
+                &mut self.writer,
+                runtime.take_authority_requests(),
+            ))
+            .await;
+            if !actions.restored.is_empty() {
+                host.emit_applied(actions.restored.into_iter().collect());
             }
-            take_anchor
+            // The kit code of each recovery is wiped once its shared spaces followed.
+            for recovery in &actions.kit_recoveries {
+                Box::pin(self.spaces.follow_kit_recovery(
+                    &session,
+                    &manager,
+                    &self.records,
+                    recovery,
+                ))
+                .await;
+            }
+            actions.take_anchor
         };
         // What an anchor server that answered this pass stores, which is what the handover away
         // from it must cover.
@@ -1634,7 +2393,7 @@ impl ServiceState {
             .filter(|link| link.anchors)
             .map(|link| link.stored.clone());
         if let Some((assets, _)) = asset_peer.as_ref()
-            && view.state != SyncState::Offline
+            && view.state() != SyncState::Offline
         {
             let coordinator = manager
                 .coordinator_pin()?
@@ -1643,7 +2402,7 @@ impl ServiceState {
             #[cfg(desktop)]
             {
                 let old_anchor_stored = anchor_server_stored.clone().or_else(|| match &next {
-                    Next::Online(wait) if view.state == SyncState::Idle => Some(wait.hub.clone()),
+                    Next::Online(wait) if view.state() == SyncState::Idle => Some(wait.hub.clone()),
                     _ => None,
                 });
                 for request in take_anchor.drain(..) {
@@ -1662,14 +2421,14 @@ impl ServiceState {
                     }
                     request.answer(outcome);
                 }
-                // A linked desktop that anchors checks for a restore as the coordinator does;
+                // An enrolled desktop that anchors checks for a restore as the coordinator does;
                 // members return lost entries through the coordinator's exchange.
                 // A restored anchor sequences nothing while it waits.
                 let anchors_here = session.anchors_here(&manager).await?;
-                linked_anchor_ready =
+                enrolled_anchor_ready =
                     Some(anchors_here && self.anchor_ready(&session, &manager, true).await?);
                 if anchors_here {
-                    if linked_anchor_ready == Some(true) {
+                    if enrolled_anchor_ready == Some(true) {
                         match session
                             .anchor_as_member(
                                 &assets.transport,
@@ -1703,7 +2462,7 @@ impl ServiceState {
         }
         // An anchor that is not the coordinator and answered this pass takes the proposals
         // directly, also while the coordinator is away.
-        if let (Some(link), Some(ids)) = (anchor_link.as_ref(), linked_ids.as_ref()) {
+        if let (Some(link), Some(ids)) = (anchor_link.as_ref(), enrolled_ids.as_ref()) {
             session.replay_outbox(link, ids, &link.device_id).await;
         }
         #[cfg(desktop)]
@@ -1731,6 +2490,7 @@ impl ServiceState {
                 .download_assets(&session, &assets, &mut transfer, next, view)
                 .await;
         }
+        let server_space_link = server_link.as_ref().map(server::ServerLink::space_link);
         if let Some(link) = server_link {
             match self.settle_server(&session, &manager, link).await {
                 Ok(true) if matches!(next, Next::Idle | Next::Online(_)) => next = Next::Continue,
@@ -1759,18 +2519,22 @@ impl ServiceState {
             host.emit_applied(restored.into_iter().collect());
         }
         let acknowledged = session.acknowledge(&mut self.writer).await?;
+        // The shared spaces this device anchors sequence only while the personal space finds
+        // this anchor ready, on the hub and on an enrolled desktop alike.
+        let spaces_may_sequence;
         if is_hub {
             #[cfg(desktop)]
-            session.unlink_removed_devices(&manager, &vault_id).await?;
+            session.forget_removed_devices(&manager, &vault_id).await?;
             #[cfg(desktop)]
             let anchor_ready = {
                 let members_reachable =
-                    host.is_server() || !manager.linked_peers_for(&vault_id)?.is_empty();
+                    host.is_server() || !manager.enrolled_peers_for(&vault_id)?.is_empty();
                 self.anchor_ready(&session, &manager, members_reachable)
                     .await?
             };
             #[cfg(mobile)]
             let anchor_ready = true;
+            spaces_may_sequence = anchor_ready;
             if anchor_ready {
                 if let Err(error) = session.maintain_space_keys(&mut self.writer, true).await {
                     eprintln!("sync: maintain space keys: {error}");
@@ -1783,18 +2547,36 @@ impl ServiceState {
                     .sequence_proposals(
                         &manager,
                         &mut self.writer,
-                        runtime.take_proposal_requests(),
+                        runtime.take_proposal_requests(|space| *space == session.ctx.space),
                         &VersionVector::new(),
                     )
                     .await;
+                #[cfg(desktop)]
+                let founded = Box::pin(self.spaces.found_requested(
+                    &session,
+                    &manager,
+                    &mut self.writer,
+                    &self.records,
+                    runtime.take_founding_requests(|request| request.child_of.is_none()),
+                ))
+                .await;
+                #[cfg(desktop)]
+                if founded && matches!(next, Next::Idle | Next::Online(_)) {
+                    // The next pass applies the binds, which make the scopes shared.
+                    next = Next::Continue;
+                }
             } else {
                 if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
                     eprintln!("sync: maintain space keys: {error}");
                 }
                 #[cfg(desktop)]
-                for request in runtime.take_proposal_requests() {
+                for request in runtime.take_proposal_requests(|_| true) {
                     let _ = request.reply.send(Ok(Err(ProposalRejection::NotAnchor)));
                 }
+                #[cfg(desktop)]
+                runtime.refuse_shared_space_requests(
+                    "this device is not ready to anchor a new shared space",
+                );
             }
             #[cfg(desktop)]
             session
@@ -1802,22 +2584,25 @@ impl ServiceState {
                 .await;
             let stable = self.stability(host, &session, &manager, view).await?;
             #[cfg(desktop)]
-            runtime.stability.publish(&vault_id, stable.clone());
+            runtime.stability.publish(session.ctx.space, stable.clone());
             next = Self::compact(&session, &stable, next).await?;
         } else {
             #[cfg(desktop)]
             {
                 runtime.stability.clear();
-                // A linked anchor sequences what members proposed to its listener directly,
+                runtime.refuse_shared_space_requests(
+                    "a shared space is founded on the device that coordinates the vault",
+                );
+                // An enrolled anchor sequences what members proposed to its listener directly,
                 // also while the coordinator is away.
-                let ready = match linked_anchor_ready {
+                let ready = match enrolled_anchor_ready {
                     Some(ready) => ready,
                     None => {
                         session.anchors_here(&manager).await?
                             && self.anchor_ready(&session, &manager, true).await?
                     }
                 };
-                let requests = runtime.take_proposal_requests();
+                let requests = runtime.take_proposal_requests(|space| *space == session.ctx.space);
                 if !requests.is_empty() {
                     if ready {
                         session
@@ -1838,9 +2623,9 @@ impl ServiceState {
                         }
                     }
                 }
-                // While the coordinator is away, a linked anchor still sequences its own
+                // While the coordinator is away, an enrolled anchor still sequences its own
                 // proposals, such as removing the anchor a forced handover replaced.
-                if linked_anchor_ready.is_none()
+                if enrolled_anchor_ready.is_none()
                     && ready
                     && let Some(active) = self.writer.as_mut()
                 {
@@ -1853,7 +2638,10 @@ impl ServiceState {
                         Err(error) => eprintln!("sync: sequence own proposals: {error}"),
                     }
                 }
-                let may_sequence = linked_anchor_ready.is_none() && ready;
+                // The shared spaces this desktop anchors sequence here too, unless the personal
+                // space holds this anchor back while a restored database catches up.
+                spaces_may_sequence = ready || !session.anchors_here(&manager).await?;
+                let may_sequence = enrolled_anchor_ready.is_none() && ready;
                 match session
                     .maintain_space_keys(&mut self.writer, may_sequence)
                     .await
@@ -1864,8 +2652,11 @@ impl ServiceState {
                 }
             }
             #[cfg(mobile)]
-            if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
-                eprintln!("sync: maintain space keys: {error}");
+            {
+                spaces_may_sequence = false;
+                if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
+                    eprintln!("sync: maintain space keys: {error}");
+                }
             }
             if acknowledged.sealed_ops > 0 && matches!(next, Next::Online(_)) {
                 // The hub learns of the acknowledgement on the next exchange, which runs now.
@@ -1874,35 +2665,174 @@ impl ServiceState {
             let limit = self.client_compaction_limit(&session).await?;
             next = Self::compact(&session, &limit, next).await?;
         }
-        let (status, clock_warnings) = {
-            let mut conn = acquire(&session.pool).await?;
-            let status = session
-                .engine
-                .status(&mut conn, &session.ctx)
-                .await
-                .map_err(|error| format!("read sync status: {error}"))?;
-            let clock_warnings = session
-                .engine
-                .far_ahead_writers(&mut conn, &session.ctx, now_ms()?)
-                .await
-                .map_err(|error| format!("read sync clocks: {error}"))?;
-            (status, clock_warnings)
+        let counts = match self.counts.take() {
+            Some(counts) if counts.holds(&session.pool).await? => counts,
+            _ => Counts::read(&session).await?,
         };
-        view.set_counts(&status);
+        view.set_counts(&counts.status);
+        if let Err(error) = session.note_anchor_awaiting_update(view).await {
+            eprintln!("sync: read proposals waiting for the anchor: {error}");
+        }
+        let clock_warnings = counts.clock_warnings(now_ms()?);
         if clock_warnings.is_empty() {
             view.clock_ahead_devices.clear();
         } else {
             let names = devices::read_with(host.device_id()?, &manager);
-            view.set_clock_ahead(&status, &clock_warnings, &names);
+            view.set_clock_ahead(&counts.status, &clock_warnings, &names);
         }
+        self.counts = Some(counts);
+        let coordinator = manager.coordinator_pin()?.map(|pin| pin.device_id);
+        let mut links = Vec::new();
+        if let (Some(ids), Some(device_id)) = (enrolled_ids, coordinator)
+            && coordinator_answered
+            && !view.paused
+        {
+            links.push(space_pass::SpaceLink {
+                transport: space_pass::LinkTransport::Coordinator(PairedTransport {
+                    manager: manager.clone(),
+                    dialer: host.dialer(),
+                }),
+                ids,
+                device_id,
+            });
+        }
+        links.extend(server_space_link);
+        let mut unreachable_anchors = BTreeSet::new();
+        if !view.paused {
+            // The coordinator is reached through its pin, never as a member link.
+            let enrolled: BTreeSet<String> = links
+                .iter()
+                .map(|link| link.device_id.clone())
+                .chain(manager.coordinator_pin()?.map(|pin| pin.device_id))
+                .collect();
+            match space_pass::shared_anchor_links(
+                &session,
+                &manager,
+                &manager.device_id()?,
+                (&enrolled, &runtime.child_anchors),
+            )
+            .await
+            {
+                Ok(anchors) => {
+                    links.extend(anchors.links);
+                    unreachable_anchors = anchors.unreachable;
+                }
+                Err(error) => eprintln!("sync: link the anchors of shared spaces: {error}"),
+            }
+        }
+        if !view.paused {
+            Box::pin(self.drive_joins(&session, &manager, runtime)).await;
+        }
+        let more = Box::pin(self.spaces.run(
+            &session,
+            &manager,
+            &links,
+            space_pass::RunOptions {
+                may_sequence: spaces_may_sequence,
+                relay: !view.paused,
+                records: &self.records,
+                unreachable_anchors: &unreachable_anchors,
+            },
+            runtime,
+            view,
+        ))
+        .await?;
+        // A scope whose bind settled reads as shared without any new authorization record.
+        let scope_mark = space_pass::ScopeMark::read(&session.pool).await?;
+        if self
+            .scope_mark
+            .replace(scope_mark)
+            .is_some_and(|before| before != scope_mark)
+        {
+            runtime.note_collaboration_change();
+        }
+        let next = if more && matches!(next, Next::Idle | Next::Online(_)) {
+            Next::Continue
+        } else {
+            next
+        };
         apply_failure.map_or(Ok(next), Err)
     }
 
-    /// Reset sync state on the coordinator: unlinks every device linked for the vault, because
-    /// each pinned the charter the reset discards, clears the engine tables, and removes this
-    /// installation's writer state. The rest of the pass founds a new space with a new charter
-    /// and republishes every current row, and unlinked devices pair again. A pending handoff
-    /// refuses the reset before anything changes.
+    /// Drives this device's joins and clears the leave requests the pass settled. A failing
+    /// join is logged and never fails the pass.
+    async fn drive_joins<H: SyncHost>(
+        &mut self,
+        session: &Session<'_, H>,
+        manager: &PairingManager,
+        runtime: &RuntimeState,
+    ) {
+        let leaving = match runtime.leaving.lock() {
+            Ok(leaving) => leaving.clone(),
+            Err(_) => {
+                eprintln!("sync: the leave requests are unavailable");
+                return;
+            }
+        };
+        let delivered = runtime
+            .delivered_grants
+            .lock()
+            .map(|mut delivered| std::mem::take(&mut *delivered))
+            .unwrap_or_default();
+        let report = match self
+            .joins
+            .drive(session, manager, &self.records, &leaving, delivered)
+            .await
+        {
+            Ok(report) => report,
+            Err(error) => {
+                eprintln!("sync: drive joins: {error}");
+                return;
+            }
+        };
+        if let Ok(mut inviters) = runtime.grant_inviters.lock() {
+            *inviters = report.inviters;
+        }
+        if report.changed {
+            runtime.note_collaboration_change();
+        }
+        for (space, outcome) in report.purges {
+            match outcome {
+                Ok(refusal) => {
+                    if let Some(refusal) = refusal {
+                        eprintln!(
+                            "sync: purge left space {}: {}",
+                            space.to_hex(),
+                            join::purge_refusal_message(refusal)
+                        );
+                    }
+                    self.spaces.purge_refused(space, refusal);
+                }
+                Err(error) => eprintln!("sync: purge left space {}: {error}", space.to_hex()),
+            }
+        }
+        let mut settled = leaving;
+        for (invitation, outcome) in report.progress {
+            match outcome {
+                Ok(join::JoinProgress::Ended) => {}
+                Ok(_) => {
+                    settled.remove(&invitation);
+                }
+                Err(error) => {
+                    settled.remove(&invitation);
+                    eprintln!("sync: join {invitation:?}: {error}");
+                }
+            }
+        }
+        // A request for a join that ended, or that this device does not drive, is settled too.
+        if let Ok(mut leaving) = runtime.leaving.lock() {
+            leaving.retain(|invitation| !settled.contains(invitation));
+        }
+    }
+
+    /// Reset sync state on the coordinator or a removed device: removes every device enrolled for
+    /// the vault, because each pinned the charter the reset discards, clears the engine tables of
+    /// every space, and removes this installation's writer state of every space. On a desktop
+    /// that syncs and holds its sync network key, the rest of the pass founds a new personal space
+    /// with a new charter and republishes every current row, and removed devices pair again. A
+    /// device that lost its key founds nothing until it has a new id. Shared spaces are left to their other members: this device takes part in one
+    /// again once it is enrolled again. A pending snapshot transfer refuses the reset before anything
+    /// changes.
     async fn reset_sync_state<H: SyncHost>(
         &mut self,
         host: &H,
@@ -1910,16 +2840,39 @@ impl ServiceState {
         manager: &PairingManager,
         vault_id: &str,
     ) -> Result<(), String> {
-        manager.ensure_can_unlink()?;
-        for peer in manager.linked_peers_for(vault_id)? {
-            manager.unlink_device(&peer.device_id)?;
+        manager.ensure_can_leave()?;
+        for peer in manager.enrolled_peers_for(vault_id)? {
+            manager.remove_device(&peer.device_id)?;
         }
+        self.clear_sync_state(host, pool, vault_id).await?;
+        // A server marker alone would keep a phone syncing a space it no longer holds.
+        #[cfg(mobile)]
+        {
+            let marker = host.sync_files(vault_id)?.server_sync_path();
+            match std::fs::remove_file(&marker) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("remove the server sync marker: {error}")),
+            }
+        }
+        Ok(())
+    }
+
+    /// Clears the engine tables of every space and this installation's writer state of every
+    /// space, keeping the links, the domain rows, and the keys.
+    async fn clear_sync_state<H: SyncHost>(
+        &mut self,
+        host: &H,
+        pool: &SqlitePool,
+        vault_id: &str,
+    ) -> Result<(), String> {
         *self = Self {
             vault_id: Some(vault_id.to_string()),
             view: std::mem::take(&mut self.view),
             ..Self::default()
         };
-        let files = host.sync_files(vault_id)?;
+        let vault_files = host.sync_files(vault_id)?;
+        let files = vault_files.space(&SpaceId::personal(vault_id));
         {
             let files = files.clone();
             blocking(move || reset::forget_high_water(&files)).await?;
@@ -1928,8 +2881,11 @@ impl ServiceState {
             let mut conn = acquire(pool).await?;
             reset::reset_database(&mut conn).await?;
         }
-        let keys = host.key_store()?;
-        blocking(move || reset::remove_installation_state(&files, keys.as_ref())).await
+        blocking(move || {
+            reset::remove_installation_state(&files)?;
+            reset::remove_shared_installation_state(&vault_files)
+        })
+        .await
     }
 
     /// On the coordinator, computes stability over the devices enrolled and not removed in the
@@ -1978,7 +2934,7 @@ impl ServiceState {
         })
     }
 
-    /// On a linked device, the compaction limit: the stable vector the hub last reported, with
+    /// On an enrolled device, the compaction limit: the stable vector the hub last reported, with
     /// this installation's writers capped at the head the hub last confirmed.
     async fn client_compaction_limit<H: SyncHost>(
         &self,
@@ -2000,442 +2956,6 @@ impl ServiceState {
         Ok(compaction_limit(&stable, &own_writers, self.confirmed))
     }
 
-    /// Runs one relay pass while the space's server configuration names a relay and records
-    /// what it moved in `view`. Every relay fault, local or remote, is reported in the status
-    /// rather than failing the pass, so LAN exchange continues and the relay status stays
-    /// present while a relay is configured. Returns whether the relay holds more to move.
-    async fn relay_pass<H: SyncHost>(
-        &self,
-        session: &Session<'_, H>,
-        view: &mut SyncStatusView,
-    ) -> bool {
-        // `self.view` still holds the status the previous pass published.
-        let previous = self.view.relay.clone();
-        let target = match Self::relay_target(session).await {
-            Ok(Some(target)) => target,
-            Ok(None) => {
-                view.relay = None;
-                return false;
-            }
-            Err(error) => {
-                record_relay_outcome(view, Err(error.into()), previous.as_ref());
-                return false;
-            }
-        };
-        let outcome = self.run_relay(session, &target).await;
-        let more = outcome.as_ref().is_ok_and(|pass| pass.more);
-        record_relay_outcome(view, outcome, previous.as_ref());
-        more
-    }
-
-    /// The relay the selected chain names, `None` when the space has no relay.
-    async fn relay_target<H: SyncHost>(
-        session: &Session<'_, H>,
-    ) -> Result<Option<RelayTarget>, String> {
-        let mut conn = acquire(&session.pool).await?;
-        let authorization = session
-            .engine
-            .authorization(&mut conn, &session.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?;
-        Ok(authorization.as_ref().and_then(RelayTarget::of))
-    }
-
-    /// Prepares this installation's relay session and runs one pass against `target`.
-    async fn run_relay<H: SyncHost>(
-        &self,
-        session: &Session<'_, H>,
-        target: &RelayTarget,
-    ) -> Result<RelayPass, RelayError> {
-        let holder = self
-            .writer
-            .as_ref()
-            .and_then(ActiveWriter::space_keys)
-            .ok_or_else(|| {
-                RelayError::new(RelayProblem::NoKeys, "this device holds no space keys yet")
-            })?;
-        let keys = session.keys.clone();
-        let vault_id = session.host.active_vault_id()?;
-        let admin_vault = vault_id.clone();
-        let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault)).await?;
-        let path = session.files.quarantine_path();
-        let quarantine = blocking(move || Quarantine::load(&path)).await?;
-        let assets: Arc<dyn AssetStore> = session.host.asset_store(&vault_id)?;
-        let own_writers = self
-            .writer
-            .as_ref()
-            .map(ActiveWriter::own_writers)
-            .unwrap_or_default();
-        let relay = RelaySession {
-            engine: &session.engine,
-            pool: &session.pool,
-            ctx: &session.ctx,
-            holder: holder.as_ref(),
-            admin: admin.as_ref(),
-            own_writers: &own_writers,
-            quarantined: quarantine.devices(),
-            assets: Some(&assets),
-            limits: RelayLimits {
-                max_bytes: crate::client::MAX_EXCHANGE_BYTES,
-                max_asset_bytes: relay_asset_bound(session.host),
-                loopback: RELAY_LOOPBACK,
-            },
-        };
-        relay.pass(target).await
-    }
-
-    /// Exchanges with the hub, re-sealing after a fork of this installation's chain.
-    async fn exchange<H: SyncHost>(
-        &mut self,
-        session: &Session<'_, H>,
-        mut wait: OnlineWait,
-        view: &mut SyncStatusView,
-    ) -> Result<Next, String> {
-        let path = session.files.quarantine_path();
-        let quarantine = blocking(move || Quarantine::load(&path)).await?;
-        let listening = session.host.serve_members().await;
-        self.anchor_link = None;
-        // The coordinator's device id names it for record exchange windows and cursors.
-        let coordinator = wait
-            .transport
-            .manager
-            .coordinator_pin()?
-            .map(|pin| pin.device_id);
-        for _ in 0..MAX_FORK_RECOVERIES {
-            let own_writers = self
-                .writer
-                .as_ref()
-                .map(ActiveWriter::own_writers)
-                .unwrap_or_default();
-            let client = ClientSession {
-                transport: &wait.transport,
-                ids: &wait.ids,
-                engine: &session.engine,
-                pool: &session.pool,
-                ctx: &session.ctx,
-                writer: self.writer.as_ref().map(ActiveWriter::id),
-                own_writers: &own_writers,
-                quarantined: quarantine.devices(),
-                pull_skips: Some(&self.pull_skips),
-                max_bytes: crate::client::MAX_EXCHANGE_BYTES,
-                listening: &listening,
-                records: coordinator.as_deref().map(|peer| RecordLink {
-                    state: &self.records,
-                    peer,
-                }),
-            };
-            match client.exchange().await {
-                Err(error) => {
-                    return Ok(self
-                        .coordinator_away(
-                            session,
-                            wait,
-                            quarantine.devices(),
-                            &listening,
-                            view,
-                            error,
-                        )
-                        .await);
-                }
-                Ok(Exchange::Done(done)) => {
-                    view.last_exchange_at_ms = Some(now_ms()?);
-                    if let Err(error) = peers::record_reported_peers(
-                        session.files.peers_path(),
-                        &session.engine,
-                        &session.pool,
-                        &session.ctx,
-                        quarantine.devices(),
-                        done.members.clone(),
-                    )
-                    .await
-                    {
-                        eprintln!("sync: record reported members: {error}");
-                    }
-                    if done.pulled > 0 {
-                        self.assets.hub_changed();
-                    }
-                    {
-                        let mut conn = acquire(&session.pool).await?;
-                        session
-                            .engine
-                            .record_stable(&mut conn, &session.ctx, &done.stable)
-                            .await
-                            .map_err(|error| format!("record sync stability: {error}"))?;
-                        if let Some(pin) = wait.transport.manager.coordinator_pin()? {
-                            crate::client::record_anchor_marks(
-                                &session.engine,
-                                &mut conn,
-                                &session.ctx,
-                                &wait.ids.device_id,
-                                &pin.device_id,
-                                &done.hub,
-                            )
-                            .await
-                            .map_err(|error| format!("record anchor marks: {error}"))?;
-                        }
-                    }
-                    if done.confirmed.is_some() {
-                        self.confirmed = done.confirmed;
-                    }
-                    if done.bootstrap_required {
-                        // Waiting would return at once, since the hub holds what this device
-                        // cannot pull; local commits and the fallback interval still push.
-                        view.state = SyncState::Error;
-                        view.last_error = done.problem.or_else(|| {
-                            Some("the hub no longer holds operations this device lacks".into())
-                        });
-                        view.last_error_code = Some(SyncErrorCode::BootstrapRequired);
-                        return Ok(Next::Idle);
-                    }
-                    match done.problem {
-                        Some(problem) => {
-                            view.state = SyncState::Error;
-                            view.last_error = Some(problem);
-                            view.last_error_code = (done.refusal
-                                == Some(SyncRefusalCode::WriterLimit))
-                            .then_some(SyncErrorCode::WriterLimit);
-                        }
-                        None if done.more => return Ok(Next::Continue),
-                        None => {}
-                    }
-                    // Operations of devices this client quarantined count as known, so the long
-                    // poll does not return for what it turns away; the coordinator's stored
-                    // vector without those writers is what taking the anchor merges.
-                    let skipped = self.pull_skips.for_quarantine(quarantine.devices());
-                    #[cfg(desktop)]
-                    {
-                        wait.hub = authority::without_writers(&done.hub, &skipped);
-                        self.hub_reported.clone_from(&done.hub);
-                    }
-                    let members = self
-                        .exchange_members(session, &wait, quarantine.devices(), &listening, true)
-                        .await;
-                    self.anchor_link = members.anchor;
-                    if members.pulled > 0 {
-                        // Apply what members brought, then exchange it with the coordinator.
-                        return Ok(Next::Continue);
-                    }
-                    wait.known = done.known;
-                    wait.known.merge(&skipped);
-                    return Ok(Next::Online(Box::new(wait)));
-                }
-                Ok(Exchange::UnprovenFork(fork)) => {
-                    // A claim without signed proof retires nothing: the writer stays, the
-                    // coordinator is treated as away, and members still exchange.
-                    let error = format!(
-                        "the coordinator claims writer {} forked and shows no signed operation \
-                         for it",
-                        fork.writer.to_hex()
-                    );
-                    let next = self
-                        .coordinator_away(
-                            session,
-                            wait,
-                            quarantine.devices(),
-                            &listening,
-                            view,
-                            error,
-                        )
-                        .await;
-                    view.state = SyncState::Error;
-                    view.last_error_code = Some(SyncErrorCode::ForkClaimUnproven);
-                    return Ok(next);
-                }
-                Ok(Exchange::Fork(fork)) => {
-                    if !session.recover_fork(&mut self.writer, fork).await? {
-                        view.state = SyncState::WaitingForIdentity;
-                        return Ok(Next::Idle);
-                    }
-                    self.applied = ApplyMark::default();
-                }
-            }
-        }
-        Err("sync fork recovery did not settle".to_string())
-    }
-
-    /// The pass while the coordinator does not answer: members still exchange with each other,
-    /// and an anchor that is not the coordinator and answered a complete exchange carries the
-    /// long poll, so its changes arrive without waiting for the coordinator. The status stays
-    /// offline with `error`.
-    async fn coordinator_away<H: SyncHost>(
-        &mut self,
-        session: &Session<'_, H>,
-        mut wait: OnlineWait,
-        quarantined: &BTreeSet<String>,
-        listening: &[String],
-        view: &mut SyncStatusView,
-        error: String,
-    ) -> Next {
-        let members = self
-            .exchange_members(session, &wait, quarantined, listening, false)
-            .await;
-        view.state = SyncState::Offline;
-        view.last_error = Some(error);
-        self.anchor_link = members.anchor;
-        let (Some(anchor), Some(known)) = (self.anchor_link.as_ref(), members.anchor_known) else {
-            return Next::Retry;
-        };
-        wait.known = known;
-        wait.known
-            .merge(&self.pull_skips.for_quarantine(quarantined));
-        wait.poll = Some(anchor.clone());
-        Next::Online(Box::new(wait))
-    }
-
-    /// The pass while the selected log removed the coordinator: record exchange only, so it
-    /// learns its removal, and then members exchange as while it is away. Nothing else reaches
-    /// it or comes from it: no operations or assets, no stable vector, and no anchor marks.
-    async fn removed_coordinator_pass<H: SyncHost>(
-        &mut self,
-        session: &Session<'_, H>,
-        manager: &PairingManager,
-        ids: PeerIds,
-        view: &mut SyncStatusView,
-    ) -> Result<Next, String> {
-        let path = session.files.quarantine_path();
-        let quarantine = blocking(move || Quarantine::load(&path)).await?;
-        let listening = session.host.serve_members().await;
-        self.anchor_link = None;
-        let wait = OnlineWait {
-            transport: PairedTransport {
-                manager: manager.clone(),
-                dialer: session.host.dialer(),
-            },
-            ids,
-            known: VersionVector::new(),
-            #[cfg(desktop)]
-            hub: VersionVector::new(),
-            poll: None,
-        };
-        let coordinator = manager.coordinator_pin()?.map(|pin| pin.device_id);
-        let own_writers = self
-            .writer
-            .as_ref()
-            .map(ActiveWriter::own_writers)
-            .unwrap_or_default();
-        let records = ClientSession {
-            transport: &wait.transport,
-            ids: &wait.ids,
-            engine: &session.engine,
-            pool: &session.pool,
-            ctx: &session.ctx,
-            writer: self.writer.as_ref().map(ActiveWriter::id),
-            own_writers: &own_writers,
-            quarantined: quarantine.devices(),
-            pull_skips: Some(&self.pull_skips),
-            max_bytes: crate::client::MAX_EXCHANGE_BYTES,
-            listening: &listening,
-            records: coordinator.as_deref().map(|peer| RecordLink {
-                state: &self.records,
-                peer,
-            }),
-        }
-        .exchange_records_only()
-        .await;
-        if let Err(error) = records {
-            eprintln!("sync: record exchange with the removed coordinator: {error}");
-        }
-        let next = self
-            .coordinator_away(
-                session,
-                wait,
-                quarantine.devices(),
-                &listening,
-                view,
-                "the selected log removed the coordinator".to_string(),
-            )
-            .await;
-        view.last_error_code = Some(SyncErrorCode::CoordinatorRemoved);
-        Ok(next)
-    }
-
-    /// Exchanges with the other members the pass plan picks. A failure only delays what members
-    /// would bring until a later pass, so it is logged.
-    async fn exchange_members<H: SyncHost>(
-        &self,
-        session: &Session<'_, H>,
-        wait: &OnlineWait,
-        quarantined: &BTreeSet<String>,
-        listening: &[String],
-        coordinator_reachable: bool,
-    ) -> peers::MemberPassOutcome {
-        let own_writers = self
-            .writer
-            .as_ref()
-            .map(ActiveWriter::own_writers)
-            .unwrap_or_default();
-        let pass = peers::MemberPass {
-            host: session.host,
-            manager: &wait.transport.manager,
-            ids: &wait.ids,
-            engine: &session.engine,
-            pool: &session.pool,
-            ctx: &session.ctx,
-            writer: self.writer.as_ref().map(ActiveWriter::id),
-            own_writers: &own_writers,
-            quarantined,
-            pull_skips: &self.pull_skips,
-            listening,
-            files: &session.files,
-            records: &self.records,
-        };
-        match peers::exchange_with_members(pass, coordinator_reachable).await {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                eprintln!("sync: member exchanges: {error}");
-                peers::MemberPassOutcome::default()
-            }
-        }
-    }
-
-    /// Uploads the managed assets this device holds and the hub lacks, ahead of the operations
-    /// that reference them. Only a transport failure is an error; a file that could not be read
-    /// is a problem in `transfer`.
-    async fn upload_assets<H: SyncHost>(
-        &mut self,
-        session: &Session<'_, H>,
-        peer: &AssetPeer,
-        transfer: &mut AssetTransfer,
-    ) -> Result<(), String> {
-        asset_session(session, peer)
-            .upload(&mut self.assets, transfer)
-            .await
-    }
-
-    /// Downloads the referenced managed assets this device lacks once operations were applied,
-    /// then folds the outcome of both directions into the status and the next wait. Downloads
-    /// run only after an exchange that reached the hub.
-    async fn download_assets<H: SyncHost>(
-        &mut self,
-        session: &Session<'_, H>,
-        peer: &AssetPeer,
-        transfer: &mut AssetTransfer,
-        next: Next,
-        view: &mut SyncStatusView,
-    ) -> Next {
-        match &next {
-            Next::Online(wait) if wait.poll.is_none() => {}
-            Next::Continue => {}
-            _ => return next,
-        }
-        let downloaded = asset_session(session, peer)
-            .download(&mut self.assets, transfer)
-            .await;
-        if let Err(error) = downloaded {
-            view.state = SyncState::Offline;
-            view.last_error = Some(error);
-            return Next::Retry;
-        }
-        if let Some(problem) = transfer.problem.take() {
-            view.state = SyncState::Error;
-            view.last_error = Some(problem);
-        }
-        match next {
-            Next::Online(_) if transfer.more => Next::Continue,
-            next => next,
-        }
-    }
-
     /// Applies stored operations once the log grew or the record store changed since the last
     /// apply, or local captures changed since an apply stopped on them, then repairs the Notes
     /// structure that applies left pending. Apply always commits, so applying on every pass
@@ -2447,21 +2967,26 @@ impl ServiceState {
     }
 
     async fn apply_if_due<H: SyncHost>(&mut self, session: &Session<'_, H>) -> Result<(), String> {
-        let (stored, records) = {
+        let (stored, totals) = {
             let mut conn = acquire(&session.pool).await?;
             let stored = session
                 .engine
                 .stored_vector(&mut conn, &session.ctx)
                 .await
                 .map_err(|error| format!("read sync log: {error}"))?;
-            let records = session
+            let totals = session
                 .engine
                 .authorization_totals(&mut conn, &session.ctx)
                 .await
-                .map_err(|error| format!("read authorization storage: {error}"))?
-                .envelopes;
-            (stored, records)
+                .map_err(|error| format!("read authorization storage: {error}"))?;
+            (stored, totals)
         };
+        // The log reads the records as soon as they are stored, whether or not an apply works.
+        if self.announced_records != Some(totals) {
+            session.host.authorization_moved();
+            self.announced_records = Some(totals);
+        }
+        let records = totals.envelopes;
         let pending = session.pending_captures().await?;
         if !self.applied.due(&stored, records, pending) {
             return Ok(());
@@ -2516,6 +3041,102 @@ impl ServiceState {
     }
 }
 
+/// Names who needs an update: the gaps the pass met, those this device's listeners met
+/// recently, and contact mailbox messages that wait for an update.
+async fn settle_versions<H: SyncHost>(host: &H, runtime: &RuntimeState, view: &mut SyncStatusView) {
+    if let Ok(now) = now_ms() {
+        for (device_id, side) in runtime.version_gaps.recent(now) {
+            view.version_notes.note_device(&device_id, side);
+        }
+    }
+    let manager = host.pairing();
+    let names = devices::read_with(host.device_id().unwrap_or_default(), &manager);
+    view.settle_versions(&names, host.mailbox_awaits_update().await);
+}
+
+/// Records the builds the pass and this device's hubs saw in the vault's build book, drops
+/// devices the selected log no longer holds, and shows the book in `view`. Builds are recorded
+/// only for the own vault, so other people's devices never appear. When the book cannot be
+/// read, `view` keeps `previous`.
+async fn settle_builds<H: SyncHost>(
+    host: &H,
+    runtime: &RuntimeState,
+    previous: &PeerBuildsView,
+    view: &mut SyncStatusView,
+) {
+    let (passed, relay) = view.version_notes.take_builds();
+    let served = runtime.hub_builds.take();
+    let now = now_ms().unwrap_or(0);
+    let reach = runtime.note_reach(
+        view.version_notes.take_reach(),
+        view.role == Some(SyncRole::Hub),
+        now,
+    );
+    let own_build = host.build();
+    let own_device_id = host.device_id().unwrap_or_default();
+    let (vault_id, authorization) = match peers::selected_authorization(host).await {
+        Ok(Some(selected)) => selected,
+        Ok(None) => {
+            view.builds = PeerBuildsView::of(
+                &BuildBook::default(),
+                &devices::read_with(own_device_id, &host.pairing()),
+                own_build.as_ref(),
+                &reach,
+                now,
+            );
+            return;
+        }
+        Err(error) => {
+            eprintln!("sync: read members for builds: {error}");
+            view.builds = previous.clone();
+            return;
+        }
+    };
+    let files = match host.sync_files(&vault_id) {
+        Ok(files) => files,
+        Err(error) => {
+            eprintln!("sync: {error}");
+            view.builds = previous.clone();
+            return;
+        }
+    };
+    let quarantine_path = files.quarantine_path();
+    let book_path = files.builds_path();
+    let enrolled: Vec<(String, String)> = authorization
+        .devices
+        .iter()
+        .filter_map(|device| Some((device.device_id.clone(), device.label.clone()?)))
+        .collect();
+    let own = own_device_id.clone();
+    let book = blocking(move || {
+        let quarantine = Quarantine::load(&quarantine_path)?;
+        let members = peers::live_members(&authorization, quarantine.devices());
+        update_build_book(&book_path, |book| {
+            let mut changed = false;
+            for (device_id, (build, received_ms)) in &served {
+                changed |= book.observe(device_id, build, *received_ms);
+            }
+            for (device_id, build) in &passed {
+                changed |= book.observe(device_id, build, now);
+            }
+            changed |= book.observe_relay(&relay, now);
+            changed |= book.retain_members(&members, &own);
+            changed
+        })
+    })
+    .await;
+    match book {
+        Ok(book) => {
+            let names = devices::read_with_enrolled(own_device_id, &host.pairing(), enrolled);
+            view.builds = PeerBuildsView::of(&book, &names, own_build.as_ref(), &reach, now);
+        }
+        Err(error) => {
+            eprintln!("sync: {error}");
+            view.builds = previous.clone();
+        }
+    }
+}
+
 /// Sets how the device reached its coordinator and why connectivity is degraded, from the
 /// latest coordinator dial and the host's platform probes. A device without a role syncs with
 /// nobody, so it reports neither.
@@ -2541,7 +3162,7 @@ pub struct QuiescedSync {
 }
 
 /// Decides, before a vault transition fences writes, whether the vault must be sealed once its
-/// pools close, which it must while this device is linked in it.
+/// pools close, which it must while this device is enrolled in it.
 pub fn quiesced_sync<H: SyncHost>(host: &H) -> Option<QuiescedSync> {
     if !host.sync_enabled().ok()? {
         return None;
@@ -2584,7 +3205,8 @@ async fn seal_quiesced_with<H: SyncHost>(
             .await
             .map_err(|error| format!("end sync delete holds: {error}"))?;
     }
-    session.seal_pending(&mut writer, &mut None).await
+    session.seal_pending(&mut writer, &mut None).await?;
+    Ok(())
 }
 
 /// Whether a missing person key may be requested from the coordinator.
@@ -2601,6 +3223,7 @@ struct Session<'a, H: SyncHost> {
     pool: SqlitePool,
     engine: Engine,
     files: SyncFiles,
+    space_files: SpaceFiles,
     keys: Arc<dyn SyncKeyStore>,
     ctx: SpaceContext,
     key_release: KeyRelease,
@@ -2628,6 +3251,7 @@ impl<'a, H: SyncHost> Session<'a, H> {
             pool,
             engine: host.engine()?,
             files: host.sync_files(vault_id)?,
+            space_files: host.sync_files(vault_id)?.space(&ctx.space),
             keys: host.key_store()?,
             ctx,
             key_release,
@@ -2649,18 +3273,27 @@ impl<'a, H: SyncHost> Session<'a, H> {
         self.host.report_changes(tables, notices).await;
     }
 
+    /// Tells the host what an import or a purge changed, if anything.
+    async fn report_changes(&self, changes: DomainChanges) {
+        if changes.is_empty() {
+            return;
+        }
+        let tables: Vec<&str> = changes.tables.into_iter().collect();
+        let notices: Vec<ChangeNotice> = changes.notices.into_iter().collect();
+        self.report(table_names(&tables), &notices).await;
+    }
+
     /// Tells the host what one seal changed.
     async fn report_seal(&self, seal: &SealReport) {
         self.report(table_names(&seal.changed_tables), &seal.notices)
             .await;
     }
 
-    /// Start order: refuse Projects, Calendar, Notes, and Chat placeholder keys, clear a stale
-    /// apply flag, refuse sync state from before the authorization log, seed captures of tables
-    /// that start to replicate, import a carry bundle a failed replacement left, check the
-    /// writer, and apply what the import could not apply before local captures were sealed.
+    /// Start order: clear a stale apply flag, refuse writer certificates this build cannot read,
+    /// seed captures of tables that start to replicate, import a carry bundle a failed
+    /// replacement left, check the writer, and apply what the import could not apply before
+    /// local captures were sealed.
     async fn start(&self, writer: &mut Option<ActiveWriter>) -> Result<(), String> {
-        self.host.assert_converted(&self.pool).await?;
         let imported = {
             let mut conn = acquire(&self.pool).await?;
             local::reset_applying(&mut conn)
@@ -2668,7 +3301,7 @@ impl<'a, H: SyncHost> Session<'a, H> {
                 .map_err(|error| format!("reset sync apply state: {error}"))?;
             self.init_space(&mut conn).await?;
             self.engine
-                .refuse_legacy_state(&mut conn, &self.ctx)
+                .refuse_unreadable_writers(&mut conn, &self.ctx)
                 .await
                 .map_err(|error| format!("open sync space: {error}"))?;
             self.engine
@@ -2678,13 +3311,13 @@ impl<'a, H: SyncHost> Session<'a, H> {
             carry_forward::import_pending(
                 &self.engine,
                 &mut conn,
-                &self.ctx,
                 &self.files,
                 &self.host.device_id()?,
                 now_ms()?,
             )
             .await?
         };
+        self.release_held().await?;
         if !self.ensure_writer(writer).await? {
             return Ok(());
         }
@@ -2694,6 +3327,17 @@ impl<'a, H: SyncHost> Session<'a, H> {
         }
         self.repair_notes().await;
         Ok(())
+    }
+
+    /// Classifies operations held for a newer format or manifest again, once per service run of
+    /// the space, so an update releases what this build now reads and resumes their writers'
+    /// lanes. Returns how many became waiting.
+    async fn release_held(&self) -> Result<usize, String> {
+        let mut conn = acquire(&self.pool).await?;
+        self.engine
+            .reevaluate_held(&mut conn, &self.ctx)
+            .await
+            .map_err(|error| format!("release held sync operations: {error}"))
     }
 
     /// Repairs the Notes structure around the Notes rows that applies changed. The changed keys
@@ -2714,957 +3358,6 @@ impl<'a, H: SyncHost> Session<'a, H> {
         Ok(())
     }
 
-    /// Seals pending captures in bounded transactions until none is ready. A seal that leaves
-    /// captures in place is not repeated until the number of captures changes or a delete
-    /// hold expires.
-    async fn seal_pending(
-        &self,
-        writer: &mut Option<ActiveWriter>,
-        stalled: &mut Option<u64>,
-    ) -> Result<(), String> {
-        let pending = self.pending_captures().await?;
-        let now = now_ms()?;
-        let hold_expired = self.next_hold_expiry().await?.is_some_and(|at| at <= now);
-        if pending == 0 || (*stalled == Some(pending) && !hold_expired) {
-            if pending == 0 {
-                *stalled = None;
-            }
-            return Ok(());
-        }
-        if !self.ensure_writer(writer).await? {
-            return Ok(());
-        }
-        self.seal_batches(writer).await?;
-        let remaining = self.pending_captures().await?;
-        *stalled = (remaining > 0).then_some(remaining);
-        Ok(())
-    }
-
-    /// Seals pending captures in bounded transactions until no more is ready.
-    async fn seal_batches(&self, writer: &mut Option<ActiveWriter>) -> Result<(), String> {
-        let mut invalid = 0;
-        for _ in 0..MAX_SEAL_ROUNDS {
-            let report = self.seal(writer).await?;
-            invalid = report.invalid_rows.len();
-            if !report.more {
-                break;
-            }
-        }
-        if invalid > 0 {
-            eprintln!("sync: {invalid} local rows cannot be sealed");
-        }
-        Ok(())
-    }
-
-    /// When the earliest delete hold expires, so a pass can seal it then.
-    async fn next_hold_expiry(&self) -> Result<Option<u64>, String> {
-        let mut conn = acquire(&self.pool).await?;
-        hold::next_hold_expiry(&mut conn)
-            .await
-            .map_err(|error| format!("read sync delete holds: {error}"))
-    }
-
-    async fn pending_captures(&self) -> Result<u64, String> {
-        let mut conn = acquire(&self.pool).await?;
-        local::pending_captures(&mut conn)
-            .await
-            .map_err(|error| format!("read pending sync changes: {error}"))
-    }
-
-    /// Makes sure a writer is ready, checking the recorded one against the database and the
-    /// device key and creating a successor when needed. Returns whether a writer is ready.
-    async fn ensure_writer(&self, writer: &mut Option<ActiveWriter>) -> Result<bool, String> {
-        if writer.is_some() {
-            self.attach_space_keys(writer).await?;
-            return Ok(true);
-        }
-        let files = self.files.clone();
-        let keys = self.keys.clone();
-        let (device_key, stored) = blocking(move || {
-            let device = ensure_stored_device_key(keys.as_ref(), &files.vault_id)?;
-            let stored = read_stored_writer(&files, keys.as_ref())?;
-            Ok((device.public_key(), stored))
-        })
-        .await?;
-        let check = {
-            let mut conn = acquire(&self.pool).await?;
-            check_writer(
-                &self.engine,
-                &mut conn,
-                &self.ctx,
-                &self.files,
-                &device_key,
-                stored,
-            )
-            .await?
-        };
-        *writer = match check {
-            WriterCheck::Ready(ready) => {
-                let files = self.files.clone();
-                let keys = self.keys.clone();
-                Some(
-                    blocking(move || {
-                        let mut ready = *ready;
-                        remove_retired_keys(&mut ready, &files, keys.as_ref())?;
-                        Ok(ready)
-                    })
-                    .await?,
-                )
-            }
-            WriterCheck::Successor(plan) => self.create_successor(plan).await?,
-        };
-        if let Some(active) = writer.as_mut() {
-            let mut conn = acquire(&self.pool).await?;
-            let charter = self
-                .engine
-                .authorization(&mut conn, &self.ctx)
-                .await
-                .map_err(|error| format!("read sync authorization: {error}"))?
-                .map(|view| view.charter);
-            active.settle_sequenced(charter)?;
-        }
-        self.attach_space_keys(writer).await?;
-        Ok(writer.is_some())
-    }
-
-    /// Gives a writer without space keys the installation's device encryption key, created once,
-    /// and the epoch keys it opens from the selected log. Plaintext epoch keys stay in memory.
-    async fn attach_space_keys(&self, writer: &mut Option<ActiveWriter>) -> Result<(), String> {
-        let Some(active) = writer.as_mut() else {
-            return Ok(());
-        };
-        if active.space_keys().is_some() {
-            return Ok(());
-        }
-        let files = self.files.clone();
-        let keys = self.keys.clone();
-        let space_keys =
-            Arc::new(blocking(move || SpaceKeys::load(keys.as_ref(), &files.vault_id)).await?);
-        let mut conn = acquire(&self.pool).await?;
-        space_keys
-            .open_epochs(&self.engine, &mut conn, &self.ctx)
-            .await?;
-        active.attach_keys(space_keys);
-        Ok(())
-    }
-
-    /// Publishes this installation's device encryption key while the selected log lacks it and,
-    /// on an anchor that may sequence, seals the key epoch a removal waits for, then reopens the
-    /// epoch keys. A member queues its device key in the outbox for the anchor. Returns whether
-    /// the writer sealed an entry.
-    async fn maintain_space_keys(
-        &self,
-        writer: &mut Option<ActiveWriter>,
-        may_sequence: bool,
-    ) -> Result<bool, String> {
-        use crate::authority::{DeviceKeyPublication, complete_rotation, publish_device_key};
-        let Some(active) = writer.as_mut() else {
-            return Ok(false);
-        };
-        let Some(space_keys) = active.space_keys().cloned() else {
-            return Ok(false);
-        };
-        let mut conn = acquire(&self.pool).await?;
-        let Some(view) = self
-            .engine
-            .authorization(&mut conn, &self.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?
-        else {
-            return Ok(false);
-        };
-        let anchors = view.anchor_device_id == active.device_id();
-        if anchors && !may_sequence {
-            return Ok(false);
-        }
-        let path = self.files.outbox_path();
-        let mut outbox = blocking(move || Outbox::load(&path)).await?;
-        let mut sealed = false;
-        match publish_device_key(
-            &self.engine,
-            &mut conn,
-            &self.ctx,
-            &mut active.local(),
-            space_keys.as_ref(),
-            &mut outbox,
-            now_ms()?,
-        )
-        .await?
-        {
-            DeviceKeyPublication::Sequenced(_) => sealed = true,
-            DeviceKeyPublication::Rejected(rejection) => {
-                eprintln!("sync: publish the device encryption key: {rejection}");
-            }
-            DeviceKeyPublication::Current | DeviceKeyPublication::Queued => {}
-        }
-        if anchors {
-            match complete_rotation(
-                &self.engine,
-                &mut conn,
-                &self.ctx,
-                &mut active.local(),
-                now_ms()?,
-            )
-            .await?
-            {
-                Ok(Some(_)) => sealed = true,
-                Ok(None) => {}
-                Err(rejection) => eprintln!("sync: seal the waiting key epoch: {rejection}"),
-            }
-            if self
-                .start_key_epochs(&mut conn, &mut active.local(), &view)
-                .await?
-            {
-                sealed = true;
-            }
-        }
-        if sealed {
-            // The record must name what sequencing sealed, or a restored database behind
-            // those entries would still match the writer.
-            let head = self
-                .engine
-                .stored_vector(&mut conn, &self.ctx)
-                .await
-                .map_err(|error| format!("read sync stored vector: {error}"))?
-                .get(&active.id());
-            active.committed(head)?;
-        }
-        space_keys
-            .open_epochs(&self.engine, &mut conn, &self.ctx)
-            .await?;
-        Ok(sealed)
-    }
-
-    /// On the anchor of a space without a key epoch, sequences the recovery key entry of the kit
-    /// the vault database keeps, signed by this installation's admin key, which opens the first
-    /// key epoch. `view` is the selected log read before this pass published the device key, so
-    /// the entry is attempted only where the kit can start the epochs. Returns whether it sealed.
-    async fn start_key_epochs(
-        &self,
-        conn: &mut sqlx::SqliteConnection,
-        writer: &mut ganbaru_sync::LocalWriter<'_>,
-        view: &ganbaru_sync::AuthorizationView,
-    ) -> Result<bool, String> {
-        use crate::authority::{
-            read_admin_key as read_stored_admin_key, start_key_epochs, starts_key_epochs,
-        };
-        let Some(kit) = local::recovery_kit_keys(conn)
-            .await
-            .map_err(|error| format!("read the sync recovery kit: {error}"))?
-        else {
-            return Ok(false);
-        };
-        if !starts_key_epochs(view, &writer.certificate.certificate.device_id, &kit) {
-            return Ok(false);
-        }
-        let keys = self.keys.clone();
-        let vault_id = self.files.vault_id.clone();
-        let Some(admin) = blocking(move || read_stored_admin_key(keys.as_ref(), &vault_id)).await?
-        else {
-            return Ok(false);
-        };
-        match start_key_epochs(
-            &self.engine,
-            conn,
-            &self.ctx,
-            &admin,
-            writer,
-            &kit,
-            now_ms()?,
-        )
-        .await?
-        {
-            Ok(sealed) => Ok(sealed.is_some()),
-            Err(rejection) => {
-                eprintln!("sync: start the key epochs: {rejection}");
-                Ok(false)
-            }
-        }
-    }
-
-    /// Creates a successor writer certified by this installation's device key. A device without
-    /// the person key also asks the coordinator for it, which Contacts signing needs.
-    async fn create_successor(&self, plan: SuccessorPlan) -> Result<Option<ActiveWriter>, String> {
-        if self.key_release == KeyRelease::Request
-            && self.host.person_key(&self.ctx.person_key).await?.is_none()
-        {
-            self.host.request_person_key();
-        }
-        let device_id = self.host.device_id()?;
-        let files = self.files.clone();
-        let keys = self.keys.clone();
-        let now = now_ms()?;
-        blocking(move || {
-            let device = ensure_stored_device_key(keys.as_ref(), &files.vault_id)?;
-            create_writer(&files, keys.as_ref(), plan, &device, &device_id, now).map(Some)
-        })
-        .await
-    }
-
-    /// Replaces a writer the space stopped accepting.
-    async fn rotate(&self, writer: &mut Option<ActiveWriter>) -> Result<bool, String> {
-        let plan = writer
-            .as_ref()
-            .map(SuccessorPlan::after)
-            .unwrap_or_default();
-        *writer = self.create_successor(plan).await?;
-        self.attach_space_keys(writer).await?;
-        Ok(writer.is_some())
-    }
-
-    /// Replaces the writer of an anchor whose database was restored behind its log, keeping the
-    /// high-water marked as restored.
-    #[cfg(desktop)]
-    async fn rotate_restored(&self, writer: &mut Option<ActiveWriter>) -> Result<bool, String> {
-        let plan = writer
-            .as_ref()
-            .map(SuccessorPlan::after_restore)
-            .unwrap_or_default();
-        *writer = self.create_successor(plan).await?;
-        self.attach_space_keys(writer).await?;
-        Ok(writer.is_some())
-    }
-
-    /// Seals with the writer, rotating once when the space no longer accepts it.
-    async fn seal(&self, writer: &mut Option<ActiveWriter>) -> Result<SealReport, String> {
-        for attempt in 0..2 {
-            let Some(active) = writer.as_mut() else {
-                break;
-            };
-            let result = {
-                let mut conn = acquire(&self.pool).await?;
-                self.engine
-                    .seal(&mut conn, &self.ctx, &mut active.local(), now_ms()?)
-                    .await
-            };
-            match result {
-                Ok(report) => {
-                    if let Some(seq) = report.last_seq {
-                        active.committed(seq)?;
-                    }
-                    self.report_seal(&report).await;
-                    return Ok(report);
-                }
-                Err(SyncError::WriterInactive(_)) if attempt == 0 => {
-                    if !self.rotate(writer).await? {
-                        break;
-                    }
-                }
-                // Captures stay pending until the exchange brings this device's enrollment.
-                Err(SyncError::NotEnrolled) => break,
-                Err(error) => return Err(format!("seal sync changes: {error}")),
-            }
-        }
-        Ok(SealReport::default())
-    }
-
-    /// Seals the writer's genesis on its first pass, and an acknowledgement or keepalive when
-    /// one is due, rotating once when the space no longer accepts the writer. Without a writer,
-    /// or before this device is enrolled, it seals nothing.
-    async fn acknowledge(&self, writer: &mut Option<ActiveWriter>) -> Result<SealReport, String> {
-        for attempt in 0..2 {
-            let Some(active) = writer.as_mut() else {
-                break;
-            };
-            let result = {
-                let mut conn = acquire(&self.pool).await?;
-                self.engine
-                    .acknowledge(&mut conn, &self.ctx, &mut active.local(), now_ms()?)
-                    .await
-            };
-            match result {
-                Ok(report) => {
-                    if let Some(seq) = report.last_seq {
-                        active.committed(seq)?;
-                    }
-                    return Ok(report);
-                }
-                Err(SyncError::WriterInactive(_)) if attempt == 0 => {
-                    if !self.rotate(writer).await? {
-                        break;
-                    }
-                }
-                Err(SyncError::NotEnrolled) => break,
-                Err(error) => return Err(format!("seal sync acknowledgement: {error}")),
-            }
-        }
-        Ok(SealReport::default())
-    }
-
-    /// Applies ready operations, re-sealing and rotating the local writer when the space
-    /// requires it. An apply that stops on local captures it cannot seal in one transaction is
-    /// retried after sealing them in batches, while those seals drain captures.
-    async fn apply_ready(&self, writer: &mut Option<ActiveWriter>) -> Result<Applied, String> {
-        let mut tables = BTreeSet::new();
-        let mut notices = BTreeSet::new();
-        let done =
-            |tables: BTreeSet<String>, notices: BTreeSet<ChangeNotice>, blocked_at| Applied {
-                tables: tables.into_iter().collect(),
-                notices: notices.into_iter().collect(),
-                blocked_at,
-            };
-        for _ in 0..MAX_APPLY_ROUNDS {
-            let report = {
-                let mut conn = acquire(&self.pool).await?;
-                let mut local = writer.as_mut().map(ActiveWriter::local);
-                self.engine
-                    .apply(&mut conn, &self.ctx, local.as_mut(), now_ms()?)
-                    .await
-                    .map_err(|error| format!("apply sync operations: {error}"))?
-            };
-            tables.extend(table_names(&report.changed_tables));
-            notices.extend(report.notices.iter().cloned());
-            if let Some(seal) = report.seal.as_ref() {
-                tables.extend(table_names(&seal.changed_tables));
-                notices.extend(seal.notices.iter().cloned());
-            }
-            if let (Some(active), Some(seq)) = (
-                writer.as_mut(),
-                report.seal.as_ref().and_then(|seal| seal.last_seq),
-            ) {
-                active.committed(seq)?;
-            }
-            if !self.reseal_own_forks(writer).await? {
-                return Ok(done(tables, notices, None));
-            }
-            if !self.retire_compromised(writer).await? {
-                return Ok(done(tables, notices, None));
-            }
-            if report.local_writer_frozen {
-                if !self.rotate(writer).await? {
-                    return Ok(done(tables, notices, None));
-                }
-            } else if report.pending_captures {
-                let before = self.pending_captures().await?;
-                self.seal_batches(writer).await?;
-                let after = self.pending_captures().await?;
-                if after >= before {
-                    return Ok(done(tables, notices, Some(after)));
-                }
-            } else if !report.more {
-                return Ok(done(tables, notices, None));
-            }
-        }
-        Err("sync apply did not finish".to_string())
-    }
-
-    /// Re-seals every chain of this device that stored fork evidence proves forked while this
-    /// installation still holds its copy past the shared prefix. Evidence reaches a hub, the
-    /// anchor included, without an exchange of its own, so each apply checks. Returns false
-    /// while the person key is unavailable.
-    async fn reseal_own_forks(&self, writer: &mut Option<ActiveWriter>) -> Result<bool, String> {
-        let own = {
-            let mut conn = acquire(&self.pool).await?;
-            self.engine
-                .own_forks(&mut conn, &self.ctx)
-                .await
-                .map_err(|error| format!("read fork evidence: {error}"))?
-        };
-        for (forked, keep_through) in own {
-            let fork = ForkPoint {
-                writer: forked,
-                keep_through,
-            };
-            if !self.recover_fork(writer, fork).await? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Rotates the active writer once the record store holds a twin of it, provable or not, or
-    /// the selected chain removed its device, see [`ganbaru_sync::WriterRetirement`]. The successor is
-    /// certified by the unchanged device key and names the retired writer as predecessor.
-    /// Returns false while the person key is unavailable.
-    async fn retire_compromised(&self, writer: &mut Option<ActiveWriter>) -> Result<bool, String> {
-        let Some(current) = writer.as_ref().map(ActiveWriter::id) else {
-            return Ok(true);
-        };
-        let retirement = {
-            let mut conn = acquire(&self.pool).await?;
-            self.engine
-                .writer_retirement(&mut conn, &self.ctx, current)
-                .await
-                .map_err(|error| format!("check sync writer retirement: {error}"))?
-        };
-        if retirement.is_none() {
-            return Ok(true);
-        }
-        self.rotate(writer).await
-    }
-
-    /// Recovers from a fork of one of this installation's chains: the hub holds other
-    /// operations at the same sequences. The local copy above the fork point moves to a fresh
-    /// writer, so both histories survive. Returns false while the person key is unavailable. A
-    /// re-seal the old chain refuses fails before the rotation, so it consumes no writer.
-    async fn recover_fork(
-        &self,
-        writer: &mut Option<ActiveWriter>,
-        fork: ForkPoint,
-    ) -> Result<bool, String> {
-        {
-            let mut conn = acquire(&self.pool).await?;
-            self.engine
-                .check_reseal_fork(&mut conn, &self.ctx, fork.writer, fork.keep_through)
-                .await
-                .map_err(|error| format!("re-seal forked sync operations: {error}"))?;
-        }
-        let current = writer.as_ref().map(ActiveWriter::id);
-        if (current == Some(fork.writer) || current.is_none()) && !self.rotate(writer).await? {
-            return Ok(false);
-        }
-        let Some(active) = writer.as_mut() else {
-            return Ok(false);
-        };
-        let resealed = {
-            let mut conn = acquire(&self.pool).await?;
-            self.engine
-                .reseal_fork(
-                    &mut conn,
-                    &self.ctx,
-                    fork.writer,
-                    fork.keep_through,
-                    &mut active.local(),
-                    now_ms()?,
-                )
-                .await
-                .map_err(|error| format!("re-seal forked sync operations: {error}"))?
-        };
-        if let Some(seq) = resealed.seal.last_seq {
-            active.committed(seq)?;
-        }
-        self.report_seal(&resealed.seal).await;
-        Ok(true)
-    }
-
-    /// On a desktop coordinator, founds the vault's sync space once the vault first links: it
-    /// creates the anchor keys and installs a charter naming this installation as the anchor,
-    /// signed by the person key. A space that has a charter is left as it is. Phones never found
-    /// a space. Returns the charter with its person key for the pairing reply.
-    async fn found_space(&self, manager: &PairingManager) -> Result<Option<PinnedCharter>, String> {
-        #[cfg(desktop)]
-        {
-            let device_id = manager.device_id()?;
-            let installed = {
-                let mut conn = acquire(&self.pool).await?;
-                self.init_space(&mut conn).await?;
-                self.engine
-                    .charter(&mut conn, &self.ctx)
-                    .await
-                    .map_err(|error| format!("read sync charter: {error}"))?
-            };
-            if let Some(charter) = installed {
-                return Ok(Some(self.pinned_charter(&charter)));
-            }
-            let record_path = self.files.record_path();
-            let record = blocking(move || crate::writer::read_record(&record_path)).await?;
-            reset::refuse_refounding(record.as_ref())?;
-            let Some(person) = self.host.person_key(&self.ctx.person_key).await? else {
-                return Err(
-                    "the person key that founds the sync space is missing on this device"
-                        .to_string(),
-                );
-            };
-            let anchor = self.anchor_keys().await?;
-            let tls_fingerprint = tls_fingerprint(manager.certificate()?.as_ref());
-            let discovery_key = ganbaru_handoff::discovery::DiscoveryKey::generate()?;
-            let founding = Founding {
-                device_id: &device_id,
-                tls_fingerprint,
-                discovery_key: *discovery_key.as_bytes(),
-                person: &person,
-                now_ms: now_ms()?,
-            };
-            let mut conn = acquire(&self.pool).await?;
-            // Writers without a charter come from a build before the authorization log, and
-            // only Reset sync state may found a space over them.
-            self.engine
-                .refuse_legacy_state(&mut conn, &self.ctx)
-                .await
-                .map_err(|error| format!("open sync space: {error}"))?;
-            let charter =
-                ensure_charter(&self.engine, &mut conn, &self.ctx, &anchor, &founding).await?;
-            Ok(Some(self.pinned_charter(&charter)))
-        }
-        #[cfg(mobile)]
-        {
-            let _ = manager;
-            Ok(None)
-        }
-    }
-
-    /// The pairing form of `charter`. The coordinator presents it whether or not it anchors the
-    /// space: a linked device learns the current anchor from the log the charter starts.
-    #[cfg(desktop)]
-    fn pinned_charter(&self, charter: &SignedCharter) -> PinnedCharter {
-        PinnedCharter {
-            charter: ganbaru_handoff::protocol::encode_sync_charter(charter),
-            person_key: self.ctx.person_key.to_text(),
-        }
-    }
-
-    /// Whether this device quarantined the coordinator it pinned, which it then never dials.
-    async fn coordinator_quarantined(&self, manager: &PairingManager) -> Result<bool, String> {
-        let Some(pin) = manager.coordinator_pin()? else {
-            return Ok(false);
-        };
-        let path = self.files.quarantine_path();
-        let quarantine = blocking(move || Quarantine::load(&path)).await?;
-        Ok(quarantine.contains(&pin.device_id))
-    }
-
-    /// The devices this installation quarantined, whose device keys the anchor refuses to
-    /// sequence.
-    #[cfg(desktop)]
-    async fn quarantined(&self) -> Result<BTreeSet<String>, String> {
-        let path = self.files.quarantine_path();
-        Ok(blocking(move || Quarantine::load(&path))
-            .await?
-            .devices()
-            .clone())
-    }
-
-    /// Whether the selected log, derived from the stored record envelopes alone, removed the
-    /// coordinator this device pinned. Such a coordinator gets record exchange only, so it
-    /// learns its removal but no longer takes this device's operations or assets.
-    async fn coordinator_removed(&self, manager: &PairingManager) -> Result<bool, String> {
-        let Some(pin) = manager.coordinator_pin()? else {
-            return Ok(false);
-        };
-        let mut conn = acquire(&self.pool).await?;
-        let view = self
-            .engine
-            .authorization(&mut conn, &self.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?;
-        Ok(view.is_some_and(|view| crate::hub::removes_device(&view, &pin.device_id)))
-    }
-
-    /// On a client, installs the charter pinned at pairing when the space has none yet, and
-    /// refuses a space whose charter differs from it, because the pin names the log this device
-    /// agreed to follow.
-    async fn install_pinned_charter(&self, manager: &PairingManager) -> Result<(), String> {
-        let Some(pinned) = manager.coordinator_pin()?.and_then(|pin| pin.charter) else {
-            return Ok(());
-        };
-        let (charter, _) =
-            ganbaru_handoff::protocol::decode_sync_charter(&pinned.charter, &pinned.person_key)?;
-        let mut conn = acquire(&self.pool).await?;
-        self.init_space(&mut conn).await?;
-        match self
-            .engine
-            .charter(&mut conn, &self.ctx)
-            .await
-            .map_err(|error| format!("read sync charter: {error}"))?
-        {
-            Some(installed) if installed == charter => Ok(()),
-            Some(_) => Err(
-                "the sync space has a different charter than the one pinned at pairing".to_string(),
-            ),
-            None => self
-                .engine
-                .install_charter(&mut conn, &self.ctx, &charter)
-                .await
-                .map_err(|error| format!("install the pinned sync charter: {error}")),
-        }
-    }
-
-    /// Follows the vault's discovery keys from the authorization log into the device-local file
-    /// and publishes them for the advertiser and coordinator discovery of this process.
-    async fn follow_discovery_keys(&self) -> Result<(), String> {
-        let view = {
-            let mut conn = acquire(&self.pool).await?;
-            self.engine
-                .authorization(&mut conn, &self.ctx)
-                .await
-                .map_err(|error| format!("read sync authorization: {error}"))?
-        };
-        let path = self.files.discovery_keys_path();
-        let vault_id = self.files.vault_id.clone();
-        let now = now_ms()?;
-        let keys =
-            blocking(move || DiscoveryKeys::follow(&path, &vault_id, view.as_ref(), now)).await?;
-        discovery_keys::publish(keys);
-        Ok(())
-    }
-
-    /// The anchor keys of the vault, each created once. The recovery kit is the one the vault
-    /// database keeps, as for a kit created before the vault linked; without one, the kit that
-    /// founds the space is stored there before the charter names it.
-    #[cfg(desktop)]
-    async fn anchor_keys(&self) -> Result<AnchorKeys, String> {
-        let stored = {
-            let mut conn = acquire(&self.pool).await?;
-            ganbaru_sync::local::recovery_kit_keys(&mut conn)
-                .await
-                .map_err(|error| format!("read the sync recovery kit: {error}"))?
-        };
-        let keys = self.keys.clone();
-        let vault_id = self.files.vault_id.clone();
-        let anchor = blocking(move || ensure_anchor_keys(keys.as_ref(), &vault_id, stored)).await?;
-        if stored.is_none() {
-            let mut conn = acquire(&self.pool).await?;
-            ganbaru_sync::local::store_recovery_kit_keys(&mut conn, &anchor.recovery, now_ms()?)
-                .await
-                .map_err(|error| format!("store the sync recovery kit: {error}"))?;
-        }
-        Ok(anchor)
-    }
-
-    /// On the coordinator, unlinks every linked device the selected log removed, whichever admin
-    /// proposed the removal and whether or not this desktop anchors, so pairing stops serving
-    /// it the person key, vault bundles, and every other coordinator service. A device with a
-    /// handoff in progress is reported and unlinked on a later pass; the listener refuses it
-    /// from the log meanwhile.
-    #[cfg(desktop)]
-    async fn unlink_removed_devices(
-        &self,
-        manager: &PairingManager,
-        vault_id: &str,
-    ) -> Result<(), String> {
-        let mut conn = acquire(&self.pool).await?;
-        let Some(view) = self
-            .engine
-            .authorization(&mut conn, &self.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?
-        else {
-            return Ok(());
-        };
-        drop(conn);
-        let peers = manager.linked_peers_for(vault_id)?;
-        let removed = authority::removed_linked_devices(&view, |device_id| {
-            peers.iter().any(|peer| peer.device_id == device_id)
-        });
-        for device_id in removed {
-            if let Err(error) = manager.unlink_device(&device_id) {
-                eprintln!("sync: unlink removed device {device_id}: {error}");
-            }
-        }
-        Ok(())
-    }
-
-    /// On an admin coordinator, enrolls linked devices the space does not know yet and removes
-    /// enrolled devices that are no longer linked, so a crash between linking and sealing heals
-    /// on the next pass. Each change goes through the outbox as a proposal signed by this
-    /// desktop's admin key; the coordinator sequences it while it anchors and holds it for the
-    /// anchor's forward request after a handover. A device the space removed stays
-    /// removed: linking it again under the same device id enrolls nothing. A device that cannot
-    /// be enrolled is reported and skipped, so it never stops the pass.
-    async fn reconcile_devices(
-        &self,
-        manager: &PairingManager,
-        vault_id: &str,
-        writer: &mut Option<ActiveWriter>,
-    ) -> Result<(), String> {
-        #[cfg(desktop)]
-        {
-            let mut conn = acquire(&self.pool).await?;
-            let Some(view) = self
-                .engine
-                .authorization(&mut conn, &self.ctx)
-                .await
-                .map_err(|error| format!("read sync authorization: {error}"))?
-            else {
-                return Ok(());
-            };
-            let Some(active) = writer.as_mut() else {
-                return Ok(());
-            };
-            let own_device_id = manager.device_id()?;
-            let admin = self.admin_key().await?;
-            if !authority::is_admin(&view, &own_device_id, &admin.public_key()) {
-                return Ok(());
-            }
-            let anchors = view.anchor_device_id == own_device_id;
-            let peers = manager.linked_peers_for(vault_id)?;
-            let enroll: Vec<_> = peers
-                .iter()
-                .filter(|peer| {
-                    !view
-                        .devices
-                        .iter()
-                        .any(|device| device.device_id == peer.device_id)
-                })
-                .collect();
-            // Pairing records describe a coordinator's links. A server links nobody, and a device
-            // recovered through a server starts with none, so neither reads an absent link as
-            // a removal.
-            let recovered = self.files.server_recovery_path().exists();
-            let remove = if self.host.is_server() || recovered {
-                Vec::new()
-            } else {
-                authority::unlinked_devices(&view, &own_device_id, |device_id| {
-                    peers.iter().any(|peer| peer.device_id == device_id)
-                })
-            };
-            let mut changes = authority::Reconciliation {
-                remove,
-                ..Default::default()
-            };
-            for peer in enroll {
-                match linked_enrollment(peer) {
-                    Ok(enrollment) => changes.enroll.push(enrollment),
-                    Err(error) => {
-                        eprintln!("sync: enroll linked device {}: {error}", peer.device_id);
-                    }
-                }
-            }
-            let path = self.files.outbox_path();
-            let mut outbox = blocking(move || Outbox::load(&path)).await?;
-            if !changes.enroll.is_empty() || !changes.remove.is_empty() {
-                authority::queue_reconciliation(
-                    &mut outbox,
-                    self.ctx.space,
-                    view.charter,
-                    &admin,
-                    changes,
-                    now_ms()?,
-                )?;
-            }
-            // A coordinator that handed the anchor over keeps the proposals for the anchor's
-            // forward request.
-            if !anchors || outbox.entries().iter().all(|entry| !entry.pending()) {
-                return Ok(());
-            }
-            let quarantined = self.quarantined().await?;
-            authority::sequence_outbox(
-                &self.engine,
-                &mut conn,
-                &self.ctx,
-                &mut active.local(),
-                &mut outbox,
-                &VersionVector::new(),
-                &quarantined,
-                now_ms()?,
-            )
-            .await?;
-            drop(conn);
-            // The record must name what sequencing sealed, or a restored database behind those
-            // entries would still match the writer.
-            self.record_commit(active).await?;
-            Ok(())
-        }
-        #[cfg(mobile)]
-        {
-            let _ = (manager, vault_id, writer);
-            Ok(())
-        }
-    }
-
-    /// On the anchor, sequences the proposals linked devices sent through the hub with the
-    /// anchor writer and answers each. A coordinator that handed the anchor over holds each in
-    /// its outbox for the anchor's forward request. Without a writer, each is answered as not
-    /// reaching the anchor; the sender keeps it in its outbox either way. Removal cutoffs cover
-    /// at least `covered`, the coordinator's last reported stored vector on a linked anchor.
-    #[cfg(desktop)]
-    async fn sequence_proposals(
-        &self,
-        manager: &PairingManager,
-        writer: &mut Option<ActiveWriter>,
-        requests: Vec<ProposalRequest>,
-        covered: &VersionVector,
-    ) {
-        if requests.is_empty() {
-            return;
-        }
-        let anchor = self.anchors_here(manager).await;
-        let quarantined = match anchor {
-            Ok(true) => self.quarantined().await,
-            _ => Ok(BTreeSet::new()),
-        };
-        let mut outbox = None;
-        if matches!(anchor, Ok(false)) {
-            let path = self.files.outbox_path();
-            outbox = Some(blocking(move || Outbox::load(&path)).await);
-        }
-        for request in requests {
-            let outcome = match (&anchor, writer.as_mut()) {
-                (Err(error), _) => Err(error.clone()),
-                (Ok(false), _) => match (outbox.as_mut(), acquire(&self.pool).await) {
-                    (Some(Ok(outbox)), Ok(mut conn)) => {
-                        authority::hold_for_anchor(
-                            &self.engine,
-                            &mut conn,
-                            &self.ctx,
-                            outbox,
-                            request.proposal.clone(),
-                        )
-                        .await
-                    }
-                    (Some(Err(error)), _) => Err(error.clone()),
-                    (_, Err(error)) => Err(error),
-                    (None, _) => Ok(Err(ProposalRejection::NotAnchor)),
-                },
-                (Ok(true), Some(active)) => match acquire(&self.pool).await {
-                    Ok(mut conn) => match now_ms() {
-                        Ok(now) => match &quarantined {
-                            Ok(quarantined) => {
-                                authority::sequence_covering(
-                                    &self.engine,
-                                    &mut conn,
-                                    &self.ctx,
-                                    &mut active.local(),
-                                    &request.proposal,
-                                    covered,
-                                    quarantined,
-                                    now,
-                                )
-                                .await
-                            }
-                            Err(error) => Err(error.clone()),
-                        },
-                        Err(error) => Err(error),
-                    },
-                    Err(error) => Err(error),
-                },
-                _ => Ok(Err(ProposalRejection::NotAnchor)),
-            };
-            let _ = request.reply.send(outcome);
-        }
-        if let (Ok(true), Some(active)) = (&anchor, writer.as_mut())
-            && let Err(error) = self.record_commit(active).await
-        {
-            eprintln!("sync: record the sequenced entries: {error}");
-        }
-    }
-
-    /// Whether the selected log names this installation's device as the anchor.
-    #[cfg(desktop)]
-    async fn anchors_here(&self, manager: &PairingManager) -> Result<bool, String> {
-        let device_id = manager.device_id()?;
-        let mut conn = acquire(&self.pool).await?;
-        Ok(self
-            .engine
-            .authorization(&mut conn, &self.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?
-            .is_some_and(|view| view.anchor_device_id == device_id))
-    }
-
-    /// The device the selected log names as the anchor, if the space has a log.
-    async fn anchor_device_id(&self) -> Result<Option<String>, String> {
-        let mut conn = acquire(&self.pool).await?;
-        Ok(self
-            .engine
-            .authorization(&mut conn, &self.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?
-            .map(|view| view.anchor_device_id))
-    }
-
-    /// Whether the selected log names a server as the anchor.
-    async fn anchored_by_server(&self) -> Result<bool, String> {
-        let mut conn = acquire(&self.pool).await?;
-        Ok(self
-            .engine
-            .authorization(&mut conn, &self.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?
-            .as_ref()
-            .is_some_and(peers::anchored_by_server))
-    }
-
     /// On a client, drops outbox proposals the applied chain holds and sends the rest to the
     /// hub, which hands them to the anchor. A failure is reported and the proposals wait for the
     /// next pass.
@@ -3674,13 +3367,43 @@ impl<'a, H: SyncHost> Session<'a, H> {
         }
     }
 
+    /// Notes the anchor as older than this device while a waiting proposal of a newer entry
+    /// kind waits for its update: the anchor server when one anchors, otherwise its device.
+    async fn note_anchor_awaiting_update(&self, view: &mut SyncStatusView) -> Result<(), String> {
+        let path = self.space_files.outbox_path();
+        let outbox = blocking(move || Outbox::load(&path)).await?;
+        if !outbox
+            .entries()
+            .iter()
+            .any(crate::outbox::OutboxEntry::awaits_anchor_update)
+        {
+            return Ok(());
+        }
+        let mut conn = acquire(&self.pool).await?;
+        let Some(authorization) = self
+            .engine
+            .authorization(&mut conn, &self.ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+        else {
+            return Ok(());
+        };
+        if crate::anchor_link::ServerTarget::of(&authorization).is_some() {
+            view.version_notes.note_server(OlderSide::Remote);
+        } else {
+            view.version_notes
+                .note_device(&authorization.anchor_device_id, OlderSide::Remote);
+        }
+        Ok(())
+    }
+
     async fn replay_outbox_inner<T: SyncTransport>(
         &self,
         transport: &T,
         ids: &PeerIds,
         answering: &str,
     ) -> Result<(), String> {
-        let path = self.files.outbox_path();
+        let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await?;
         crate::client::prune_and_replay_outbox(
             &self.engine,
@@ -3717,15 +3440,15 @@ impl<'a, H: SyncHost> Session<'a, H> {
     }
 }
 
-/// What enrolling a linked device records in the space.
+/// What enrolling an enrolled device records in the space.
 #[cfg(desktop)]
-fn linked_enrollment(
-    peer: &ganbaru_handoff::pairing::LinkedPeer,
+fn peer_enrollment(
+    peer: &ganbaru_sync_network::pairing::EnrolledPeer,
 ) -> Result<authority::Enrollment, String> {
-    let certificate = ganbaru_handoff::pairing::decode_certificate(&peer.certificate)?;
+    let certificate = ganbaru_sync_network::pairing::decode_certificate(&peer.certificate)?;
     Ok(authority::Enrollment {
         device_id: peer.device_id.clone(),
-        device_key: ganbaru_handoff::protocol::decode_sync_device_key(&peer.sync_device_key)?,
+        device_key: ganbaru_sync_network::protocol::decode_sync_device_key(&peer.sync_device_key)?,
         tls_fingerprint: tls_fingerprint(certificate.as_ref()),
         label: peer.device_label.clone(),
         device_kind: authority::device_kind(peer.device_kind),
@@ -3763,7 +3486,25 @@ pub async fn ensure_admin_key<H: SyncHost>(
     let keys = host.key_store()?;
     let vault_id = vault_id.to_string();
     blocking(move || {
-        ensure_stored_admin_key(keys.as_ref(), &vault_id).map(|admin| admin.public_key())
+        ensure_stored_admin_key(keys.as_ref(), &vault_id, &SpaceId::personal(&vault_id))
+            .map(|admin| admin.public_key())
+    })
+    .await
+}
+
+/// The public half of this desktop's admin key for the shared space `space` of `vault_id`,
+/// created once. An accepted ownership transfer names it, so the owner's anchor offers the
+/// space to the key the take signs with.
+#[cfg(desktop)]
+pub async fn ensure_space_admin_key<H: SyncHost>(
+    host: &H,
+    vault_id: &str,
+    space: SpaceId,
+) -> Result<ganbaru_sync_contracts::AdminPublicKey, String> {
+    let keys = host.key_store()?;
+    let vault_id = vault_id.to_string();
+    blocking(move || {
+        ensure_stored_admin_key(keys.as_ref(), &vault_id, &space).map(|admin| admin.public_key())
     })
     .await
 }
@@ -3778,21 +3519,20 @@ pub async fn stored_admin_key<H: SyncHost>(
     let keys = host.key_store()?;
     let vault_id = vault_id.to_string();
     blocking(move || {
-        read_admin_key(keys.as_ref(), &vault_id).map(|admin| admin.map(|admin| admin.public_key()))
+        read_admin_key(keys.as_ref(), &vault_id, &SpaceId::personal(&vault_id))
+            .map(|admin| admin.map(|admin| admin.public_key()))
     })
     .await
 }
 
-/// Seals the enrollment of a device the coordinator just linked by running a pass of the
-/// service and waiting for it, which reconciles linked devices with the space. Returns the
+/// Seals the enrollment of a device the coordinator just enrolled by running a pass of the
+/// service and waiting for it, which reconciles enrolled devices with the space. Returns the
 /// charter the pairing reply pins.
 #[cfg(desktop)]
 pub async fn seal_enrollment(runtime: &SyncRuntime) -> Result<Option<PinnedCharter>, String> {
     let status = delegate_pass(runtime, DELEGATED_PASS_TIMEOUT).await?;
-    match status.state {
-        SyncState::Error => Err(status
-            .last_error
-            .unwrap_or_else(|| "the sync pass failed".to_string())),
+    match status.phase() {
+        SyncPhase::Error { error, .. } => Err(error.clone()),
         _ => runtime.pairing_charter(),
     }
 }
@@ -3813,6 +3553,26 @@ async fn acquire(pool: &SqlitePool) -> Result<sqlx::pool::PoolConnection<sqlx::S
         .map_err(|error| format!("acquire sync connection: {error}"))
 }
 
+/// Adds `message` to the grants waiting for the join pass, then drops the oldest by creation
+/// time while more than [`MAX_DELIVERED_GRANTS`] wait, which may be `message` itself.
+fn keep_newest_grant(
+    delivered: &mut Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>,
+    message: ganbaru_sync_contracts::mailbox::MailboxMessage,
+) {
+    delivered.push(message);
+    while delivered.len() > MAX_DELIVERED_GRANTS {
+        let Some(oldest) = delivered
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, message)| message.created_at_ms)
+            .map(|(index, _)| index)
+        else {
+            break;
+        };
+        delivered.remove(oldest);
+    }
+}
+
 /// Runs key store and record work off the async runtime, because key stores may block.
 pub async fn blocking<T, F>(work: F) -> Result<T, String>
 where
@@ -3828,6 +3588,156 @@ where
 mod tests {
     use super::*;
     use ganbaru_sync_contracts::WriterId;
+
+    fn signals() -> Signals {
+        Signals {
+            stop: Arc::new(Notify::new()),
+            commits: Arc::new(Notify::new()),
+            now: Arc::new(Notify::new()),
+            background: watch::channel(false).1,
+        }
+    }
+
+    /// Passes the idle wait starts over `span` while a commit lands every `every`, as a Focus
+    /// heartbeat does, with `quiet` answering every check.
+    async fn passes_under_commits(quiet: bool, span: Duration, every: Duration) -> usize {
+        let signals = signals();
+        let commits = signals.commits.clone();
+        let heartbeat = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                commits.notify_one();
+            }
+        });
+        let end = tokio::time::Instant::now() + span;
+        let mut passes = 0;
+        while tokio::time::Instant::now() < end {
+            match signals
+                .idle(FALLBACK_INTERVAL, &move || std::future::ready(quiet))
+                .await
+            {
+                Wake::Pass if tokio::time::Instant::now() <= end => passes += 1,
+                Wake::Pass => {}
+                Wake::Stop | Wake::WaitFailed | Wake::Background => break,
+            }
+        }
+        heartbeat.abort();
+        passes
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commits_that_give_a_pass_nothing_to_do_start_no_more_passes_than_the_fallback() {
+        let hour = Duration::from_secs(3600);
+        let heartbeat = Duration::from_secs(15);
+        let busy = passes_under_commits(false, hour, heartbeat).await;
+        let quiet = passes_under_commits(true, hour, heartbeat).await;
+        // One pass per heartbeat, but the last heartbeat's pass lands after its debounce, past the hour.
+        assert_eq!(busy, 239);
+        assert!(quiet <= 60, "{quiet} passes");
+        assert!(
+            quiet >= 59,
+            "the fallback interval still runs passes: {quiet}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_with_something_to_do_starts_a_pass_after_the_debounce() {
+        let signals = signals();
+        signals.commits.notify_one();
+        let started = tokio::time::Instant::now();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(false))
+            .await;
+        assert!(matches!(wake, Wake::Pass));
+        assert_eq!(started.elapsed(), COMMIT_DEBOUNCE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_commit_leaves_requests_and_stops_waking_at_once() {
+        let signals = signals();
+        signals.commits.notify_one();
+        let now = signals.now.clone();
+        let request = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            now.notify_one();
+        });
+        let started = tokio::time::Instant::now();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(true))
+            .await;
+        assert!(matches!(wake, Wake::Pass));
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
+        request.await.expect("request task");
+        signals.stop.notify_one();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(true))
+            .await;
+        assert!(matches!(wake, Wake::Stop));
+    }
+
+    fn grant_from(
+        sender: &ganbaru_contacts::PersonKeyPair,
+        created_at_ms: i64,
+    ) -> ganbaru_sync_contracts::mailbox::MailboxMessage {
+        ganbaru_sync_contracts::mailbox::MailboxMessage::new(
+            ganbaru_sync_contracts::mailbox::MailboxMessageKind::CheckpointGrant,
+            sender.public_key(),
+            created_at_ms,
+            Vec::new(),
+        )
+        .expect("grant message")
+    }
+
+    #[test]
+    fn only_grants_from_an_inviter_of_an_open_join_wait_for_the_join_pass() {
+        let inviter = ganbaru_contacts::PersonKeyPair::generate()
+            .expect("inviter key")
+            .1;
+        let stranger = ganbaru_contacts::PersonKeyPair::generate()
+            .expect("stranger key")
+            .1;
+        let runtime = RuntimeState::default();
+        runtime
+            .deliver_checkpoint_grant(grant_from(&inviter, 1))
+            .expect("deliver before any join pass");
+        *runtime.grant_inviters.lock().expect("inviters") = BTreeSet::from([inviter.public_key()]);
+        runtime
+            .deliver_checkpoint_grant(grant_from(&stranger, 2))
+            .expect("deliver from a stranger");
+        let mut other_kind = grant_from(&inviter, 3);
+        other_kind.kind = ganbaru_sync_contracts::mailbox::MailboxMessageKind::Acceptance;
+        runtime
+            .deliver_checkpoint_grant(other_kind)
+            .expect("deliver another kind");
+        runtime
+            .deliver_checkpoint_grant(grant_from(&inviter, 4))
+            .expect("deliver from the inviter");
+        let delivered = runtime.delivered_grants.lock().expect("delivered");
+        let created: Vec<i64> = delivered
+            .iter()
+            .map(|message| message.created_at_ms)
+            .collect();
+        assert_eq!(created, vec![4]);
+    }
+
+    #[test]
+    fn the_newest_grants_by_creation_time_are_kept() {
+        let inviter = ganbaru_contacts::PersonKeyPair::generate()
+            .expect("inviter key")
+            .1;
+        let mut delivered = Vec::new();
+        let newest = i64::try_from(MAX_DELIVERED_GRANTS).expect("bound") + 1;
+        // Arrival order differs from creation order, and the oldest arrives last.
+        for created_at_ms in (2..=newest).rev() {
+            keep_newest_grant(&mut delivered, grant_from(&inviter, created_at_ms));
+        }
+        keep_newest_grant(&mut delivered, grant_from(&inviter, 1));
+        assert_eq!(delivered.len(), MAX_DELIVERED_GRANTS);
+        assert!(delivered.iter().all(|message| message.created_at_ms > 1));
+        keep_newest_grant(&mut delivered, grant_from(&inviter, newest + 1));
+        assert_eq!(delivered.len(), MAX_DELIVERED_GRANTS);
+        assert!(delivered.iter().all(|message| message.created_at_ms > 2));
+    }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
@@ -3854,7 +3764,7 @@ mod tests {
         let mut state = ServiceState::for_runtime(&runtime);
         assert_eq!(state.records.free_space(), None);
         for vault in ["first-vault", "second-vault"] {
-            state.records.disconnected("hub");
+            state.records.disconnected(SpaceId::personal(vault), "hub");
             assert!(runtime.records().holds_vault_state());
             state.enter_vault(vault.to_owned(), &runtime, std::env::temp_dir());
             assert_eq!(state.vault_id.as_deref(), Some(vault));
@@ -3951,5 +3861,19 @@ mod tests {
             "new local edits may be sealable"
         );
         assert!(mark.due(&vector(2), 0, 5), "a grown log applies again");
+    }
+
+    /// The pass signs a space parent for the adoption of an earlier share, and still refuses
+    /// the entries a member change never needs, such as a closure, which stop sharing places.
+    #[test]
+    fn a_space_proposal_signs_a_space_parent_and_refuses_a_closure() {
+        use ganbaru_sync_contracts::{Entry, SpaceMembership, SpaceParent};
+        let space = SpaceId::from_bytes([0x31; 16]);
+        let parent = SpaceProposal::Sign(Entry::SpaceParent(SpaceParent {
+            parent: SpaceId::from_bytes([0x32; 16]),
+            membership: SpaceMembership::Inherit,
+        }));
+        assert_eq!(parent.check(space), Ok(()));
+        assert!(SpaceProposal::Sign(Entry::SpaceClose).check(space).is_err());
     }
 }

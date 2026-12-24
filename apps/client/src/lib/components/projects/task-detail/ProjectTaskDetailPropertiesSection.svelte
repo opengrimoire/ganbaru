@@ -11,10 +11,13 @@
     ProjectTaskType,
   } from "$lib/projects/types";
   import type { Theme } from "$lib/themes";
-  import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
+  import ProjectTaskPeoplePicker from "$lib/components/projects/assignees/ProjectTaskPeoplePicker.svelte";
 
   let {
+    projectId,
+    taskId,
+    archived = false,
     statuses,
     sections,
     priorities,
@@ -28,6 +31,11 @@
     onPriorityChange,
     onTaskTypeChange,
   }: {
+    /** The task's project; null while no project is chosen. */
+    projectId: string | null;
+    /** Null for a task draft. */
+    taskId: string | null;
+    archived?: boolean;
     statuses: ProjectStatus[];
     sections: ProjectSection[];
     priorities: ProjectPriorityConfig[];
@@ -43,18 +51,7 @@
   } = $props();
 
   const { t } = getLocalization();
-  const UNASSIGNED_VALUE = "unassigned";
-  const LOCAL_PERSON_VALUE = "you";
-  const PERSON_AVATAR_SIZE = 16;
-  const personOptions = $derived([
-    { value: UNASSIGNED_VALUE, label: t("projects.detail.unassigned") },
-    { value: LOCAL_PERSON_VALUE, label: t("contacts.you") },
-  ]);
 </script>
-
-{#snippet personLeading(value: string)}
-  {#if value === LOCAL_PERSON_VALUE}<LocalPersonAvatar size={PERSON_AVATAR_SIZE} />{/if}
-{/snippet}
 
 <div class="grid gap-1">
   <div class="task-property-row">
@@ -101,22 +98,14 @@
         if (option) onTaskTypeChange(option);
       }} />
   </div>
-  <div class="task-property-row">
-    <span>{t("projects.detail.assignee")}</span>
-    <Select inline appearance="quiet" contentAlign="start" class="w-full" value={UNASSIGNED_VALUE}
-      ariaLabel={t("projects.detail.assignee")}
-      options={personOptions}
-      unavailable
-      leading={personLeading}
-      onChange={() => {}} />
-  </div>
-  <div class="task-property-row">
-    <span>{t("projects.detail.reviewer")}</span>
-    <Select inline appearance="quiet" contentAlign="start" class="w-full" value={UNASSIGNED_VALUE}
-      ariaLabel={t("projects.detail.reviewer")}
-      options={personOptions}
-      unavailable
-      leading={personLeading}
-      onChange={() => {}} />
-  </div>
+  {#if projectId}
+    <div class="task-property-row">
+      <span>{t("projects.assignees.label")}</span>
+      <ProjectTaskPeoplePicker {projectId} {taskId} target={{ kind: "role", role: "assignee" }} disabled={archived} />
+    </div>
+    <div class="task-property-row">
+      <span>{t("projects.reviewers.label")}</span>
+      <ProjectTaskPeoplePicker {projectId} {taskId} target={{ kind: "role", role: "reviewer" }} disabled={archived} />
+    </div>
+  {/if}
 </div>

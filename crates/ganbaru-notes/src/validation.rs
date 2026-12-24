@@ -34,10 +34,12 @@ pub use primitives::{
     validate_page_size, validate_sort_order,
 };
 pub use requests::{
-    require_uuid, validate_block_update, validate_block_write, validate_database_create,
-    validate_folder_create, validate_folder_project_id, validate_folder_update,
-    validate_page_create, validate_page_properties, validate_page_update, validate_parent,
+    is_person_id, require_person_or_uuid, require_uuid, validate_block_update,
+    validate_block_write, validate_database_create, validate_folder_create,
+    validate_folder_project_id, validate_folder_update, validate_page_create,
+    validate_page_properties, validate_page_update, validate_parent,
 };
+pub(crate) use rich_text::validate_rich_text_item;
 pub use rich_text::{
     date_mention_reminder_minutes_before, validate_comment_body_rich_text,
     validate_comment_rich_text, validate_date_mention_reminder, validate_rich_text_url,

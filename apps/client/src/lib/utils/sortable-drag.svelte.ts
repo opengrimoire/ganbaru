@@ -4,12 +4,13 @@ import {
   SORTABLE_DRAG_THRESHOLD,
   sortableDragBounds,
   sortableDragLanding,
+  sortableDragScrollStep,
   sortableDragShift,
   sortableDragTarget,
   type SortableSlot,
 } from "./sortable-drag";
 import { suppressClickAfterRelease } from "./click-suppression";
-import { TouchHoldArbiter } from "./touch-hold";
+import { TouchHoldArbiter, touchMovedBeyondSlop } from "./touch-hold";
 
 /** Class on the document root while an item is dragged, so the cursor and text selection hold across the page. */
 const DRAGGING_ROOT_CLASS = "sortable-dragging";
@@ -29,8 +30,15 @@ export interface SortableDragOptions {
    * it, a touch drags as soon as it moves, which suits a handle with `touch-action: none`.
    */
   touchHold?: boolean;
+  /** Called instead of a drop when a touch hold ends before the finger moves, such as to open the item's actions. */
+  onHoldRelease?: (id: string, event: PointerEvent) => void;
   /** Direction the items run in: `y` for a column, the default, or `x` for a row. A getter may change it between drags. */
   axis?: SortableAxis;
+  /**
+   * The element that scrolls the items along the axis, which a drag near its edges scrolls. It must be an ancestor of
+   * the items' parent, so positions read from that parent follow the scroll.
+   */
+  scroller?: () => HTMLElement | null;
 }
 
 /** Direction a sortable list runs in. */
@@ -59,6 +67,10 @@ interface ActiveDrag {
   /** Pointer position along the axis, relative to `list`, when the drag started. */
   grab: number;
   bounds: { min: number; max: number };
+  /** Where a touch hold lifted the item, until the finger moves past the slop; null for other drags. */
+  heldStill: { x: number; y: number } | null;
+  /** The pointer's last place along the axis, read again while the list scrolls under it. */
+  position: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -88,6 +100,7 @@ export function createSortableDrag(options: SortableDragOptions) {
   let shiftAnimated = $state(true);
   let pending: PendingPress | null = null;
   let active: ActiveDrag | null = null;
+  let scrollFrame = 0;
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
   const touchHold = new TouchHoldArbiter();
   const horizontal = (): boolean => options.axis === "x";
@@ -116,6 +129,7 @@ export function createSortableDrag(options: SortableDragOptions) {
     window.removeEventListener("keydown", handleKeydown, { capture: true });
     window.removeEventListener("blur", cancel);
     document.documentElement.classList.remove(DRAGGING_ROOT_CLASS);
+    cancelAnimationFrame(scrollFrame);
     touchHold.finish();
   }
 
@@ -204,6 +218,8 @@ export function createSortableDrag(options: SortableDragOptions) {
       list,
       grab: along(press.x, press.y) - listStart,
       bounds: sortableDragBounds(slots, source),
+      heldStill: press.hold ? { x: press.x, y: press.y } : null,
+      position,
     };
     pending = null;
     try {
@@ -221,11 +237,30 @@ export function createSortableDrag(options: SortableDragOptions) {
     phase = "lifted";
     draggedId = press.id;
     follow(position);
+    if (options.scroller) scrollFrame = requestAnimationFrame(autoScroll);
+  }
+
+  /** Scroll the list while the pointer is near an end of it, keeping the lifted item under the pointer. */
+  function autoScroll(): void {
+    const scroller = options.scroller?.();
+    if (!active || phase !== "lifted" || !scroller) return;
+    // A finger still resting where it lifted the item has not asked to scroll.
+    if (!active.heldStill) {
+      const { start, size } = extent(scroller);
+      const step = sortableDragScrollStep(active.position, start, start + size);
+      if (step !== 0) {
+        if (horizontal()) scroller.scrollLeft += step;
+        else scroller.scrollTop += step;
+        follow(active.position);
+      }
+    }
+    scrollFrame = requestAnimationFrame(autoScroll);
   }
 
   /** Move the lifted item with the pointer, held between the first and last slots, and open the gap it hovers. */
   function follow(position: number): void {
     if (!active) return;
+    active.position = position;
     const { list, grab, bounds, slots, source } = active;
     offset = clamp(position - extent(list).start - grab, bounds.min, bounds.max);
     target = sortableDragTarget(slots, source, offset);
@@ -233,7 +268,10 @@ export function createSortableDrag(options: SortableDragOptions) {
 
   function handlePointerMove(event: PointerEvent): void {
     if (active) {
-      if (event.pointerId === active.pointerId && phase === "lifted") follow(along(event.clientX, event.clientY));
+      if (event.pointerId !== active.pointerId || phase !== "lifted") return;
+      const still = active.heldStill;
+      if (still && touchMovedBeyondSlop(event.clientX - still.x, event.clientY - still.y)) active.heldStill = null;
+      follow(along(event.clientX, event.clientY));
       return;
     }
     if (!pending || event.pointerId !== pending.pointerId) return;
@@ -247,6 +285,12 @@ export function createSortableDrag(options: SortableDragOptions) {
     if (active) {
       if (event.pointerId === active.pointerId) {
         suppressClickAfterRelease();
+        if (active.heldStill && options.onHoldRelease) {
+          const id = active.id;
+          settle(active, active.source);
+          options.onHoldRelease(id, event);
+          return;
+        }
         settle(active, target);
       }
       return;

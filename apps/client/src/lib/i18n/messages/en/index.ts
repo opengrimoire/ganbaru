@@ -1,15 +1,17 @@
-import { benchmark } from "./benchmark";
 import { calendar } from "./calendar";
 import { chat } from "./chat";
+import { chatErrors } from "./chat-errors";
+import { collaboration } from "./collaboration";
 import { collections } from "./collections";
 import { common } from "./common";
-import { diagnostics } from "./diagnostics";
+import { desktopOnly } from "$lib/i18n/messages/en/desktop-only";
 import { focusDialog, pomodoroNotification, pomodoroOverlay } from "./focus";
 import { format } from "./format";
 import { music } from "./music";
 import { mobile } from "./mobile";
 import { notes } from "./notes";
 import { contacts } from "./contacts";
+import { notifications } from "./notifications";
 import { projects } from "./projects";
 import { quickNotes } from "./quick-notes";
 import { settings } from "./settings";
@@ -17,7 +19,7 @@ import { sync } from "./sync";
 import { theme } from "./theme";
 import { titleBar } from "./title-bar";
 import { updates } from "./updates";
-import { dataFolderError, language, vaultHandoff, vaultSetup } from "./vault";
+import { dataFolderError, language, syncDevices, vaultSetup } from "./vault";
 import { window } from "./window";
 
 export const en = {
@@ -26,18 +28,20 @@ export const en = {
   vaultSetup,
   dataFolderError,
   language,
-  vaultHandoff,
+  syncDevices,
   focusDialog,
   pomodoroOverlay,
   pomodoroNotification,
   calendar,
   chat,
+  chatErrors,
+  collaboration,
   collections,
   settings,
   updates,
-  diagnostics,
-  benchmark,
+  ...desktopOnly,
   notes,
+  notifications,
   contacts,
   projects,
   quickNotes,

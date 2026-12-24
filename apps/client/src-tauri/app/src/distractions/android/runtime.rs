@@ -3,10 +3,12 @@
 use super::{
     GUARDIAN_SYNC, MAX_DRAIN_BATCHES,
     projection::{GuardianCapture, LastGoodUsage, NotificationCopy, fallback_sources},
-    synchronize_locked,
+    retry_until, synchronize_locked,
 };
-use crate::{distractions::limits, vault};
+use crate::{distractions::limits, vault, vault::quiescence::RUNTIME_PAUSE_LIMIT};
+use ganbaru_distractions::device_apps::{self, PublishSchedule};
 use ganbaru_mobile_distractions::MobileDistractionsExt;
+use ganbaru_sync::domains::distractions::DeviceApp;
 use serde_json::Value;
 use std::{
     sync::{
@@ -19,7 +21,10 @@ use tauri::{Manager, Runtime};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_VIEW_AGE: Duration = Duration::from_secs(10);
-const DRAIN_WAIT: Duration = Duration::from_secs(5);
+/// Pause between attempts to take the publication frame or reach Guardian during a vault change.
+const PAUSE_RETRY_INTERVAL: Duration = Duration::from_millis(250);
+/// How long reactivation waits for a configuration edit that still holds the publication frame.
+const RESUME_WAIT: Duration = Duration::from_secs(2);
 
 struct Frame {
     generation: u64,
@@ -37,6 +42,7 @@ struct UsageReadState {
 struct Control {
     frame: Mutex<Frame>,
     usage: Mutex<UsageReadState>,
+    device_apps: Mutex<PublishSchedule>,
     wake: tokio::sync::Notify,
     stopped: AtomicBool,
 }
@@ -76,6 +82,7 @@ pub(crate) fn setup<R: Runtime>(app: &tauri::AppHandle<R>) {
             view: None,
         }),
         usage: Mutex::new(UsageReadState::default()),
+        device_apps: Mutex::new(PublishSchedule::default()),
         wake: tokio::sync::Notify::new(),
         stopped: AtomicBool::new(false),
     });
@@ -113,6 +120,9 @@ pub(crate) fn setup<R: Runtime>(app: &tauri::AppHandle<R>) {
                 } else {
                     previous_error = None;
                 }
+                if let Err(error) = publish_device_apps(&app, &control.device_apps).await {
+                    eprintln!("phone app list was not shared: {error}");
+                }
             }
             tokio::select! { _ = control.wake.notified() => {}, _ = tokio::time::sleep(REFRESH_INTERVAL) => {} }
         }
@@ -142,9 +152,74 @@ async fn revoke_failed_publication<R: Runtime>(
     .map_err(|error| format!("Guardian invalidation worker: {error}"))?
 }
 
+/// Shares this phone's launchable apps with the devices in sync when a listing is due. The apps
+/// are read before the vault write is admitted, because asking Android for them is slow.
+async fn publish_device_apps<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    schedule: &Mutex<PublishSchedule>,
+) -> Result<(), String> {
+    let vault_id = vault::active_vault_id(app)?;
+    let started = Instant::now();
+    if !device_apps_schedule(schedule).is_due(&vault_id, started) {
+        return Ok(());
+    }
+    let result = store_device_apps(app, &vault_id).await;
+    let mut schedule = device_apps_schedule(schedule);
+    match result {
+        Ok(()) => schedule.succeeded(&vault_id, started),
+        Err(_) => schedule.failed(started),
+    }
+    result
+}
+
+async fn store_device_apps<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    vault_id: &str,
+) -> Result<(), String> {
+    let list_app = app.clone();
+    let apps: Vec<DeviceApp> = tauri::async_runtime::spawn_blocking(move || {
+        list_app.mobile_distractions().list_launchable_apps()
+    })
+    .await
+    .map_err(|error| format!("phone app list worker: {error}"))??
+    .into_iter()
+    .map(|app| DeviceApp {
+        name: app.name,
+        package_name: app.package_name,
+    })
+    .collect();
+    let device_id = vault::ensure_device_id(app)?;
+    let _sync = GUARDIAN_SYNC.lock().await;
+    let _permit = app
+        .state::<vault::write_fence::VaultWriteFence>()
+        .acquire_managed_write()?;
+    let pool = crate::db::connect_vault(app).await?;
+    if vault::active_vault_id(app)? != vault_id {
+        return Err("vault changed before the phone app list was stored".into());
+    }
+    device_apps::publish(&pool, &device_id, &apps).await?;
+    Ok(())
+}
+
+/// The schedule holds no invariant a panicking holder could break.
+fn device_apps_schedule(schedule: &Mutex<PublishSchedule>) -> MutexGuard<'_, PublishSchedule> {
+    schedule
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Native lifecycle and persisted configuration changes wake the existing owner.
 pub(crate) fn wake<R: Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(control) = control(app) {
+        control.wake.notify_one();
+    }
+}
+
+/// The app came back to the foreground, so its rules are published again and the phone's apps
+/// may have changed.
+pub(crate) fn resumed<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(control) = control(app) {
+        device_apps_schedule(&control.device_apps).request();
         control.wake.notify_one();
     }
 }
@@ -168,16 +243,19 @@ pub(crate) fn commit_configuration<R: Runtime>(
     result
 }
 
-/// Freeze native publication and revoke Guardian rules before a vault pointer change.
-pub(crate) fn freeze_for_selection<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
+/// Freeze native publication and revoke Guardian rules before a vault pointer change. Publication
+/// stays frozen between attempts, so the refresh loop cannot compete with a slow Guardian start.
+fn freeze_until<R: Runtime>(app: &tauri::AppHandle<R>, deadline: Instant) -> Result<(), String> {
     let Some(control) = control(app) else {
         return Ok(());
     };
-    let mut frame = current_frame(&control)?;
+    let mut frame = retry_until(deadline, PAUSE_RETRY_INTERVAL, || current_frame(&control))?;
     revise(&mut frame)?;
     let previously_active = frame.active;
     frame.active = false;
-    let result = app.mobile_distractions().invalidate_rules();
+    let result = retry_until(deadline, PAUSE_RETRY_INTERVAL, || {
+        app.mobile_distractions().invalidate_rules()
+    });
     if result.is_err() {
         frame.active = previously_active;
         drop(frame);
@@ -186,29 +264,32 @@ pub(crate) fn freeze_for_selection<R: Runtime>(app: &tauri::AppHandle<R>) -> Res
     result
 }
 
-/// Wait for the sole capture/import operation before SQLite is fenced for handoff.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
+/// Wait for the sole capture/import operation before SQLite is fenced for a vault replacement.
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
+    let deadline = Instant::now() + RUNTIME_PAUSE_LIMIT;
     let freeze_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || freeze_for_selection(&freeze_app))
+    tauri::async_runtime::spawn_blocking(move || freeze_until(&freeze_app, deadline))
         .await
-        .map_err(|error| format!("Guardian handoff invalidation worker: {error}"))??;
-    let guard = tokio::time::timeout(DRAIN_WAIT, GUARDIAN_SYNC.lock())
+        .map_err(|error| format!("Guardian vault replacement invalidation worker: {error}"))??;
+    let guard = tokio::time::timeout_at(deadline.into(), GUARDIAN_SYNC.lock())
         .await
-        .map_err(|_| "Guardian accounting did not drain before vault handoff")?;
+        .map_err(|_| "Guardian accounting did not drain before vault replacement")?;
     drop(guard);
     Ok(())
 }
 
 /// Reactivate from the newly selected native context after database/write fences release.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(control) = control(app) else {
         return Ok(());
     };
-    let mut frame = current_frame(&control)?;
+    let mut frame = retry_until(Instant::now() + RESUME_WAIT, PAUSE_RETRY_INTERVAL, || {
+        current_frame(&control)
+    })?;
     if !control.stopped.load(Ordering::Acquire) {
         revise(&mut frame)?;
         frame.active = true;

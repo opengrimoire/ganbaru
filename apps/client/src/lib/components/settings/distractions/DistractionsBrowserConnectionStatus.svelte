@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
+  import BrowserExtensionSteps from "./BrowserExtensionSteps.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -17,6 +17,9 @@
 
   const extensionConnection = getDistractionsExtensionConnection();
   const { t } = getLocalization();
+
+  /** Whether the person asked for the install steps, which leave once the extension connects. */
+  let stepsOpen = $state(false);
 
   const extensionStatus = $derived(extensionConnection.status);
   const extensionStatusLoading = $derived(extensionConnection.loading);
@@ -36,14 +39,6 @@
   async function retryExtensionStatus(): Promise<boolean> {
     await extensionConnection.refresh();
     return extensionConnection.error === null;
-  }
-
-  async function openExtensionInstallDocs(): Promise<void> {
-    try {
-      await invoke("distractions_open_extension_install_docs");
-    } catch (err) {
-      console.warn("Failed to open extension install docs:", err);
-    }
   }
 
   onMount(() => {
@@ -90,9 +85,14 @@
     message={t("settings.distractions.extension.notConnected")}
   >
     {#snippet actions()}
-      <button type="button" class="notice-action-text" onclick={() => void openExtensionInstallDocs()}>
-        {t("settings.distractions.extension.install")}
-      </button>
+      {#if !stepsOpen}
+        <button type="button" class="notice-action-text" onclick={() => (stepsOpen = true)}>
+          {t("settings.distractions.extension.install")}
+        </button>
+      {/if}
     {/snippet}
   </Notice>
+  {#if stepsOpen}
+    <div class="px-1 pt-3"><BrowserExtensionSteps /></div>
+  {/if}
 {/if}

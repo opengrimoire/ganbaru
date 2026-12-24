@@ -154,7 +154,7 @@ impl EncryptionPublicKey {
         KeyId(id)
     }
 
-    fn hpke_key(&self) -> Result<<X25519HkdfSha256 as Kem>::PublicKey, CryptoError> {
+    pub(crate) fn hpke_key(&self) -> Result<<X25519HkdfSha256 as Kem>::PublicKey, CryptoError> {
         <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(&self.0)
             .map_err(|_| CryptoError::InvalidKey)
     }
@@ -299,16 +299,35 @@ pub enum Subkey {
     BackupWrap,
     /// Relay asset ids, taken from epoch 1 only so ids stay stable across rotations.
     RelayAssetId,
+    /// Relay authorization record encryption.
+    RelayAuthorization,
+    /// Relay authorization record ids, taken from epoch 1 only so ids stay stable across
+    /// rotations.
+    RelayAuthorizationId,
+    /// Relay proposal record encryption.
+    RelayProposal,
+    /// Relay proposal record ids, taken from epoch 1 only so ids stay stable across rotations.
+    RelayProposalId,
+    /// Relay head record encryption.
+    RelayHead,
+    /// Relay head record ids, taken from epoch 1 only so ids stay stable across rotations.
+    RelayHeadId,
 }
 
 impl Subkey {
     /// Every purpose.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 11] = [
         Self::RelayRecord,
         Self::RelayAsset,
         Self::RelayAccess,
         Self::BackupWrap,
         Self::RelayAssetId,
+        Self::RelayAuthorization,
+        Self::RelayAuthorizationId,
+        Self::RelayProposal,
+        Self::RelayProposalId,
+        Self::RelayHead,
+        Self::RelayHeadId,
     ];
 
     /// The HKDF info label of the purpose.
@@ -319,6 +338,12 @@ impl Subkey {
             Self::RelayAccess => b"ganbaru-sync/relay-access/v1",
             Self::BackupWrap => b"ganbaru-sync/backup-wrap/v1",
             Self::RelayAssetId => b"ganbaru-sync/relay-asset-id/v1",
+            Self::RelayAuthorization => b"ganbaru-sync/relay-authorization/v1",
+            Self::RelayAuthorizationId => b"ganbaru-sync/relay-authorization-id/v1",
+            Self::RelayProposal => b"ganbaru-sync/relay-proposal/v1",
+            Self::RelayProposalId => b"ganbaru-sync/relay-proposal-id/v1",
+            Self::RelayHead => b"ganbaru-sync/relay-head/v1",
+            Self::RelayHeadId => b"ganbaru-sync/relay-head-id/v1",
         }
     }
 }

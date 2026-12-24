@@ -7,13 +7,13 @@ use super::status::SyncRole;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use super::status::{DegradedReasons, SyncDegradedReason};
 #[cfg(target_os = "linux")]
-use crate::vault::handoff::transport::CoordinatorDialReport;
+use crate::sync::lan::transport::CoordinatorDialReport;
 
 /// Linux firewall probes, cached because reading firewalld state starts processes.
 #[cfg(target_os = "linux")]
 pub(crate) mod firewall {
     use super::{CoordinatorDialReport, DegradedReasons, SyncDegradedReason, SyncRole};
-    use ganbaru_handoff::network_access::{self, NetworkAccessState};
+    use ganbaru_sync_network::network_access::{self, NetworkAccessState};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     use tauri::{AppHandle, Manager, Runtime};
@@ -89,7 +89,7 @@ pub(crate) mod firewall {
                 let app = app.clone();
                 let state = tauri::async_runtime::spawn_blocking(move || {
                     cached(&LISTENER, || {
-                        crate::vault::handoff::desktop_network_access_status(&app)
+                        crate::sync::lan::desktop_network_access_status(&app)
                             .map(|status| status.state())
                             .unwrap_or_else(|error| {
                                 eprintln!("read the coordinator firewall state: {error}");
@@ -102,7 +102,10 @@ pub(crate) mod firewall {
             }
             SyncRole::Client => {
                 note_member_listener(app, reasons).await;
-                if !dial.is_some_and(|report| report.discovery_found_nothing) {
+                if !dial
+                    .and_then(CoordinatorDialReport::failure)
+                    .is_some_and(|failure| failure.discovery_found_nothing)
+                {
                     return;
                 }
                 tauri::async_runtime::spawn_blocking(|| {
@@ -121,7 +124,7 @@ pub(crate) mod firewall {
         let app = app.clone();
         let state = tauri::async_runtime::spawn_blocking(move || {
             cached(&MEMBER_LISTENER, || {
-                crate::vault::handoff::member_network_access_state(&app)
+                crate::sync::lan::member_network_access_state(&app)
                     .unwrap_or_else(|error| {
                         eprintln!("read the member listener firewall state: {error}");
                         None
@@ -203,7 +206,7 @@ mod tests {
 
     #[test]
     fn the_listener_counts_as_blocked_only_while_the_firewall_waits_on_the_person() {
-        use ganbaru_handoff::network_access::NetworkAccessState;
+        use ganbaru_sync_network::network_access::NetworkAccessState;
         assert!(firewall::listener_blocked(
             NetworkAccessState::AuthorizationRequired
         ));

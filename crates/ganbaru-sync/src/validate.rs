@@ -12,8 +12,8 @@ use ganbaru_sync_contracts::{
 use crate::Engine;
 use crate::codec::{decode_table, owned_blob};
 use crate::manifest::{
-    ColumnType, Deletion, DerivedKey, GroupSpec, MAX_TIMESTAMP_BYTES, MergeKind, RowOwner,
-    TableSpec,
+    ColumnType, Deletion, DerivedKey, GroupSpec, MAX_TIMESTAMP_BYTES, MergeKind, RetiredField,
+    RetiredGroup, RowKeyRule, RowOwner, TableSpec,
 };
 
 /// Why a value or change breaks the manifest.
@@ -110,6 +110,50 @@ pub(crate) fn group_value(
     Ok(())
 }
 
+/// Checks a value of a retired group against its recorded field types.
+pub(crate) fn retired_value(group: &RetiredGroup, value: &Value) -> Result<(), Invalid> {
+    if value.fields().len() != group.fields.len() {
+        return Err("retired group field count");
+    }
+    let valid = group
+        .fields
+        .iter()
+        .zip(value.fields())
+        .all(|(retired, field)| match retired {
+            RetiredField::Column(ty) => column_value(*ty, field),
+            RetiredField::Existence => matches!(field, Field::Integer(0 | 1)),
+            RetiredField::Owned => matches!(field, Field::Blob(_)),
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err("retired group value")
+    }
+}
+
+/// Checks a change of a retired table against its recorded shape: the key rule, groups it
+/// carried, and their values, with a create writing every group.
+pub(crate) fn retired_change(
+    key_rule: RowKeyRule,
+    groups: &[RetiredGroup],
+    change: &Change,
+) -> Result<(), Invalid> {
+    if !key_rule.admits(change.row.as_str()) {
+        return Err("retired table row key rule");
+    }
+    for value in &change.groups {
+        let group = groups
+            .iter()
+            .find(|group| group.id == value.group)
+            .ok_or("retired table group")?;
+        retired_value(group, &value.value)?;
+    }
+    if change.action == ChangeAction::Create && change.groups.len() != groups.len() {
+        return Err("retired table create groups");
+    }
+    Ok(())
+}
+
 /// Checks one change against the manifest.
 pub(crate) fn change(engine: &Engine, change: &Change) -> Result<(), Invalid> {
     let table = engine.manifest().table(change.table).ok_or("table")?;
@@ -162,6 +206,11 @@ pub(crate) fn change(engine: &Engine, change: &Change) -> Result<(), Invalid> {
                 if !engine.same_component(table.id, cause.table) {
                     return Err("tombstone cause");
                 }
+            }
+            if let Some(adapter) = engine.adapter(table) {
+                adapter
+                    .validate_tombstone(table.id, change.row.as_str(), change.cause.as_ref())
+                    .map_err(|error| error.0)?;
             }
         }
     }

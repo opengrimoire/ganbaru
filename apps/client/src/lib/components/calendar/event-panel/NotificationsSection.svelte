@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { slide } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import { eventPanelSectionSlide } from "./section-motion";
   import { commitIntegerDraft, moveRovingIndex, panelInputKeydown } from "$lib/calendar/event-panel-utils";
   import { formatNotificationOffset } from "$lib/calendar/event-notifications";
   import Bell from "@lucide/svelte/icons/bell";
@@ -33,6 +33,7 @@
     expanded,
     onToggle,
     onExpand,
+    allowReadOnlyExpand = false,
     onChange,
     deliveryNotice = null,
     deliveryActionLabel = null,
@@ -45,12 +46,15 @@
     expanded: boolean;
     onToggle: () => void;
     onExpand: () => void;
+    /** Lets a read-only panel open the section to show its details, which stay unchangeable. */
+    allowReadOnlyExpand?: boolean;
     onChange: () => void;
     deliveryNotice?: string | null;
     deliveryActionLabel?: string | null;
     deliveryActionBusy?: boolean;
     onDeliveryAction?: () => void;
   } = $props();
+  const sectionSlide = eventPanelSectionSlide();
 
   const localization = getLocalization();
   const { t } = localization;
@@ -275,18 +279,18 @@
 <div bind:this={sectionEl} class="flex flex-col rounded-none overflow-hidden" style="background-color: var(--panel-contrast);">
   <div class="section-header flex items-stretch">
     <button onclick={onToggle}
-      class="flex w-10 shrink-0 items-center justify-center
+      class="section-toggle flex w-10 shrink-0 items-center justify-center
         {enabled ? 'bg-black/3 dark:bg-black/30 text-foreground' : 'text-muted-foreground/50'}">
       <Bell size={14} />
     </button>
     <button onclick={onExpand}
-      class="flex flex-1 items-center gap-2.5 px-3 py-2 text-left">
+      class="flex flex-1 items-center gap-2.5 px-3 py-2 text-left {allowReadOnlyExpand ? 'readonly-interactive' : ''}">
       <span class="translate-y-[1.13px] text-[0.8rem] {enabled ? 'text-foreground' : 'text-muted-foreground'}">{t("calendar.notifications.title")}</span>
       <span class="ml-auto translate-y-[1.13px] truncate text-[0.733333rem] text-muted-foreground">{summary}</span>
     </button>
   </div>
   {#if expanded}
-    <div transition:slide={{ duration: 180, easing: cubicOut }} data-section="notifications" class="flex flex-col gap-1.5 p-2.5" style="background-color: var(--panel-bg);">
+    <div transition:slide={sectionSlide()} data-section="notifications" class="flex flex-col gap-1.5 p-2.5" style="background-color: var(--panel-bg);">
       {#if deliveryNotice}
         <div class="mb-1 flex flex-col gap-2 rounded-md border border-warning/35 bg-warning/8 px-2.5 py-2 text-[0.733333rem] leading-5 text-foreground">
           <span>{deliveryNotice}</span>

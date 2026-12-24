@@ -46,7 +46,6 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
             "music_source_collections",
             "music_source_collection_items",
             "music_item_signals",
-            "music_playlist_intended_uses",
             "music_playlist_memberships",
             "music_membership_skip_ranges",
             "music_snoozes",
@@ -54,6 +53,7 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
             "music_recent_selections",
             "music_search_index_state",
             "music_search_fts",
+            "music_search_rows",
             "idx_music_library_items_review",
             "idx_music_local_locations_root_availability",
             "idx_music_source_collection_items_order",
@@ -61,8 +61,6 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
             "idx_music_playlist_memberships_break_item",
             "idx_music_playlists_order",
             "idx_music_listening_statistics_item",
-            "music_playlists_order_key_insert",
-            "music_playlist_memberships_order_key_insert",
             "idx_music_snoozes_active_item",
             "idx_music_recent_selections_playlist",
             "idx_music_library_items_review_deferred_until",
@@ -97,19 +95,6 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
             item_columns
                 .iter()
                 .any(|column| column == "review_deferred_until_ms")
-        );
-        let membership_columns =
-            sqlx::query("SELECT name FROM pragma_table_info('music_playlist_memberships')")
-                .fetch_all(&pool)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|row| row.get::<String, _>("name"))
-                .collect::<Vec<_>>();
-        assert!(
-            !membership_columns
-                .iter()
-                .any(|column| column == "focus_fit")
         );
     });
 }
@@ -184,7 +169,7 @@ fn canonical_music_schema_enforces_identity_membership_and_snooze_invariants() {
 }
 
 #[test]
-fn default_playlists_have_a_complete_order_without_memberships_or_obsolete_resume_storage() {
+fn fresh_vaults_have_no_playlists() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
 
@@ -192,40 +177,7 @@ fn default_playlists_have_a_complete_order_without_memberships_or_obsolete_resum
             .fetch_one(&pool)
             .await
             .unwrap();
-        let memberships: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM music_playlist_memberships")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let order: Vec<(String, String)> =
-            sqlx::query_as("SELECT id, order_key FROM music_playlists ORDER BY order_key, id")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert_eq!(playlists, 11);
-        assert_eq!(memberships, 0);
-        assert_eq!(
-            order.first().map(|(id, _)| id.as_str()),
-            Some("playlist-default-start-of-day")
-        );
-        assert_eq!(
-            order.last().map(|(id, _)| id.as_str()),
-            Some("playlist-default-commute")
-        );
-        let keys = order
-            .iter()
-            .map(|(_, key)| key.as_str())
-            .collect::<Vec<_>>();
-        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(
-            keys.iter()
-                .all(|key| key.len() == 4 && key.starts_with('c'))
-        );
-
-        let obsolete_tables: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'music_playback_states'",
-        ).fetch_one(&pool).await.unwrap();
-        assert_eq!(obsolete_tables, 0);
+        assert_eq!(playlists, 0);
     });
 }
 
@@ -291,14 +243,6 @@ fn fresh_vaults_seed_one_rain_preset_per_generated_sound() {
                 ))
                 .to_vec()
         );
-        let group_schema: i64 = sqlx::query_scalar(
-            "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'music_soundscape_groups')
-                + (SELECT COUNT(*) FROM pragma_table_info('music_soundscapes') WHERE name = 'group_id')",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(group_schema, 0);
         let duplicate_generated = sqlx::query(
             "INSERT INTO music_soundscapes (id, source_kind, generated_kind, name, availability, created_at_ms, updated_at_ms)
              VALUES ('second-white', 'generated-noise', 'white', 'White noise', 'available', 1, 1)",
@@ -314,16 +258,6 @@ fn fresh_vaults_seed_one_rain_preset_per_generated_sound() {
         ] {
             assert!(sqlx::query(sql).execute(&pool).await.is_err(), "{sql}");
         }
-        let pending_preset_sounds: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM music_soundscape_preset_sounds WHERE sync_key GLOB 'pending:*'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            pending_preset_sounds, 0,
-            "seeded preset sounds carry their derived keys"
-        );
     });
 }
 
@@ -468,5 +402,97 @@ fn artwork_overrides_require_a_managed_reference_with_its_size() {
             .await
             .unwrap();
         }
+    });
+}
+
+#[test]
+fn refresh_job_times_agree_with_its_state() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO music_source_collections
+                (id, kind, identity_key, name, youtube_playlist_id, created_at_ms, updated_at_ms)
+             VALUES ('source-1', 'youtube-playlist', 'youtube-playlist:PL1', 'Online', 'PL1', 1, 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let insert =
+            |id: &'static str, state: &'static str, started: Option<i64>, finished: Option<i64>| {
+                sqlx::query(
+                    "INSERT INTO music_refresh_jobs
+                    (id, source_collection_id, kind, state, generation, requested_at_ms,
+                     started_at_ms, finished_at_ms, updated_at_ms)
+                 VALUES (?, 'source-1', 'youtube-playlist', ?, 1, 1, ?, ?, 1)",
+                )
+                .bind(id)
+                .bind(state)
+                .bind(started)
+                .bind(finished)
+            };
+
+        let accepted = [
+            ("queued", None, None),
+            ("running", Some(2), None),
+            ("completed", Some(2), Some(3)),
+            ("partial", Some(2), Some(3)),
+            ("failed", Some(2), Some(3)),
+            ("cancelled", None, Some(3)),
+            ("cancelled", Some(2), Some(3)),
+        ];
+        let ids = ["a", "b", "c", "d", "e", "f", "g"];
+        for (id, (state, started, finished)) in ids.into_iter().zip(accepted) {
+            insert(id, state, started, finished)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("{state} {started:?} {finished:?}: {error}"));
+        }
+
+        let rejected = [
+            ("queued", Some(2), None),
+            ("queued", None, Some(3)),
+            ("running", None, None),
+            ("running", Some(2), Some(3)),
+            ("completed", None, Some(3)),
+            ("completed", Some(2), None),
+            ("partial", Some(2), None),
+            ("failed", None, Some(3)),
+            ("cancelled", Some(2), None),
+            ("cancelled", None, None),
+        ];
+        for (state, started, finished) in rejected {
+            let result = insert("rejected", state, started, finished)
+                .execute(&pool)
+                .await;
+            assert!(result.is_err(), "{state} {started:?} {finished:?}");
+        }
+
+        let start_without_time =
+            sqlx::query("UPDATE music_refresh_jobs SET state = 'running' WHERE id = 'a'")
+                .execute(&pool)
+                .await;
+        assert!(start_without_time.is_err());
+        let finish_without_time =
+            sqlx::query("UPDATE music_refresh_jobs SET state = 'completed' WHERE id = 'b'")
+                .execute(&pool)
+                .await;
+        assert!(finish_without_time.is_err());
+        let reopen =
+            sqlx::query("UPDATE music_refresh_jobs SET finished_at_ms = NULL WHERE id = 'c'")
+                .execute(&pool)
+                .await;
+        assert!(reopen.is_err());
+        sqlx::query(
+            "UPDATE music_refresh_jobs SET state = 'running', started_at_ms = 2 WHERE id = 'a'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE music_refresh_jobs SET state = 'completed', finished_at_ms = 3 WHERE id = 'b'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
     });
 }

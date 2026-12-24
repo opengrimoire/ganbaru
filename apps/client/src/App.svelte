@@ -13,15 +13,57 @@
   import { buildDesktopFocusNotificationCopy, type DesktopFocusNotificationCopy } from "$lib/api/focus";
   import { getNotes, getNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
-  import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
+  import { tabProjectIds, type WorkspacePaneScope, type WorkspaceTabLocation } from "$lib/workspace-tabs/model";
+  import { projectViewLocation } from "$lib/workspace-tabs/place-open";
+  import { DESKTOP_KEPT_VIEW_LIMIT } from "$lib/workspace-tabs/kept-panes";
+  import { followNotesLinkHash, followNotesTarget } from "$lib/stores/notes-opener";
   import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
+  import { openChatNotification, showProjectChat } from "$lib/stores/chat-opener";
+  import { getNotifications } from "$lib/stores/notifications.svelte";
+  import { getNotificationsLauncher } from "$lib/stores/notifications-launcher.svelte";
+  import { openNotificationTarget } from "$lib/notifications/open";
+  import {
+    LIST_NOTIFICATION_OPEN_EVENT,
+    announcedRows,
+    createListAnnouncer,
+    listNotificationText,
+    parseListNotificationOpen,
+    type ListNotificationOpen,
+  } from "$lib/notifications/announcer";
+  import { setTrayUnreadNotifications, showListNotification } from "$lib/api/notifications";
+  import { getChatQuietStatus } from "$lib/chat/notifications/quiet-status.svelte";
+  import { showChatNotification } from "$lib/api/chat/notifications";
+  import { parseChatChangeNotification } from "$lib/chat/validation";
+  import type { ChatBehaviorPreferences } from "$lib/chat/contracts";
+  import {
+    createChatNotificationCoordinator,
+    type ChatNotificationCoordinator,
+  } from "$lib/chat/notifications/desktop-coordinator";
+  import {
+    chatNotificationText,
+    parseChatNotificationTarget,
+    type ChatNotificationTarget,
+  } from "$lib/chat/notifications/delivery";
+  import type { ChatNotificationDelivery } from "$lib/chat/notifications/gate";
+  import {
+    createPersonalNoticeCoordinator,
+    personalNoticeText,
+    type PersonalNoticeCoordinator,
+  } from "$lib/chat/notifications/personal-notices";
+  import type { ChatPersonalNotice } from "$lib/api/chat/notices";
+  import { chatChangeKey, chatPersonalNoticeReads, chatReadClaim } from "$lib/chat/notifications/background-reads";
+  import { listenSyncApplied } from "$lib/api/sync";
+  import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
+  import { formatList } from "$lib/i18n/formatters";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
+  import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
+  import { getProjectSetupLauncher } from "$lib/stores/project-setup.svelte";
   import { getUpdateManager } from "$lib/stores/updates.svelte";
+  import { getProviderUpdates } from "$lib/stores/chat/provider-updates.svelte";
   import { UPDATE_AUTO_CHECK_INTERVAL_MS } from "$lib/stores/update-policy";
   import { getViewport } from "$lib/stores/viewport.svelte";
-  import { parseNotesLinkHash } from "$lib/notes/links/block-link";
   import {
     listPendingNotesMentionNotifications,
     markNotesMentionNotificationsDelivered,
@@ -34,10 +76,22 @@
   import { MAIN_WINDOW_LABEL, createWorkspaceTabWindows, parseTabWindowSearch } from "$lib/windows/tab-windows";
   import { flushBeforeWindowClose } from "$lib/windows/close-flush";
   import { notesHeldEditNotice } from "$lib/stores/notes/held-edit-notice.svelte";
+  import { getInvitations } from "$lib/stores/invitations.svelte";
+  import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
+  import { invitationNoticeText, joinedNoticeText } from "$lib/components/invitations/notification-text";
+  import { createNoticeClaimRunner, type NoticeClaimRunner } from "$lib/components/invitations/notice-claims";
+  import {
+    COLLABORATION_NOTIFICATION_OPEN_EVENT,
+    claimInvitationNotices,
+    onCollaborationChanged,
+    parseCollaborationNotificationOpen,
+    showCollaborationNotification,
+  } from "$lib/api/collaboration";
   import { ensureDbUrl } from "$lib/api/db";
+  import { appRunRequested } from "$lib/benchmark/app-run/marker";
   import { prepareDesktopWorkspace } from "$lib/windows/desktop-workspace-readiness";
+  import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
   import "$lib/stores/app-session";
-  import { Temporal } from "@js-temporal/polyfill";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -51,7 +105,7 @@
   import MusicSoundscapeCoordinator from "$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte";
   import NotesView from "$lib/components/notes/NotesView.svelte";
   import ProjectsView from "$lib/components/projects/ProjectsView.svelte";
-  import ProjectsSidebar from "$lib/components/projects/sidebar/ProjectsSidebar.svelte";
+  import ProjectContentViewStrip from "$lib/components/projects/ProjectContentViewStrip.svelte";
   import ProjectDashboardView from "$lib/components/projects/views/ProjectDashboardView.svelte";
   import ProjectGanttView from "$lib/components/projects/views/ProjectGanttView.svelte";
   import ProjectKanbanView from "$lib/components/projects/views/ProjectKanbanView.svelte";
@@ -62,6 +116,8 @@
   import { workspaceShownPanes } from "$lib/workspace-tabs/shown-panes";
   import type { WorkspaceSplitArea } from "$lib/workspace-tabs/split-layout";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
+  import InvitationServerHost from "$lib/components/invitations/InvitationServerHost.svelte";
   import TooltipHost from "$lib/components/ui/TooltipHost.svelte";
   import UpdateNotificationToast from "$lib/components/updates/UpdateNotificationToast.svelte";
   import { formatEventNotificationBody } from "$lib/calendar/event-notifications";
@@ -80,16 +136,24 @@
     createEventNotificationScheduler,
     createNotesNotificationScheduler,
     createProjectTaskReminderScheduler,
+    createQuickNoteReminderScheduler,
   } from "$lib/scheduling/notification-schedulers";
-  import { onMount } from "svelte";
+  import { createEventNotificationWindow } from "$lib/scheduling/event-notification-window";
+  import { onCalendarDataChanged } from "$lib/calendar/changes";
+  import { onMount, untrack } from "svelte";
   import { getNotesProjectHistoryScheduler } from "$lib/notes/history/project-history-scheduler";
   import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
   import { listenForNotesDatabaseChanges } from "$lib/notes/database/window-sync";
   import { listUpcomingProjectTaskReminders } from "$lib/api/project-task-reminders";
+  import { listUpcomingQuickNoteReminders } from "$lib/api/quick-notes";
+  import { quickNoteNotificationNoteId } from "$lib/quick-notes/reminders";
+  import { listenForQuickNotesChanges, onLocalQuickNotesChange } from "$lib/quick-notes/window-sync";
+  import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
   import { getProjectTaskReminderSchedule } from "$lib/projects/task-reminder-schedule.svelte";
   import { projectTaskReminderNotificationText } from "$lib/projects/task-reminder-notification";
-  import type { ProjectChatIntegration, ProjectHostedViewType } from "$lib/projects/types";
-  import { projectHostablePlaces, projectPlaceShortcut } from "$lib/projects/places";
+  import type { ProjectChatIntegration, ProjectContentViewType } from "$lib/projects/types";
+  import { projectContentViewTypes, projectPlaceShortcut } from "$lib/projects/places";
+  import { useReadyProjectPictures } from "$lib/projects/ready-pictures.svelte";
   import type { QuickNotesTrashPurgeRuntime } from "$lib/quick-notes/trash-purge-runtime";
 
   perfMark("boot.script-start");
@@ -107,13 +171,17 @@
   const notes = getNotes();
   const secondaryNotes = getNotesWorkspace("secondary");
   const projects = getProjects();
+  useReadyProjectPictures(() => projects.loaded ? [...projects.groups, ...projects.projects] : null);
   const secondaryProjects = getProjectsStore("secondary");
   const chat = getChat();
   const secondaryChat = getChatStore("secondary");
   const zoom = getZoom();
   const preferences = getPreferences();
   const settingsLauncher = getSettingsLauncher();
+  const onboardingReplay = getOnboardingReplay();
+  const projectSetup = getProjectSetupLauncher();
   const updates = getUpdateManager();
+  const providerUpdates = getProviderUpdates();
   const viewport = getViewport();
   const localization = getLocalization();
   const { t } = localization;
@@ -130,7 +198,28 @@
     initialTab: isMainWindow ? null : parseTabWindowSearch(window.location.search, availableAppViews()),
     flushPendingEdits: flushBeforeWindowClose,
     requestWindowClose: () => appClose.request(),
+    interceptNewTab: () => {
+      if (!needsFirstProject()) return false;
+      projectSetup.open();
+      return true;
+    },
   });
+  projects.keepProjectsOpenInTabs(() => tabProjectIds(workspaceTabs.tabs));
+
+  /** Whether a new tab would have nothing to show: the vault holds no projects and nobody shares anything with it. */
+  function needsFirstProject(): boolean {
+    return projects.loaded && !projects.loadError && projects.projects.length === 0 && getSharedScopes().roots.length === 0;
+  }
+
+  /** Closes the first projects dialog and opens the project the person added, in place of a tab that shows none. */
+  function finishProjectSetup(projectId: string | null): void {
+    projectSetup.close();
+    if (projectId === null) return;
+    const location: WorkspaceTabLocation = { kind: "projects", projectId, item: null };
+    const current = workspaceTabs.activeTab.location;
+    if (current === null || (current.kind === "projects" && current.projectId === null)) workspaceTabs.navigate(location);
+    else workspaceTabs.openLocation(location);
+  }
   const notesNotificationSchedule = getNotesNotificationSchedule();
   const projectTaskReminderSchedule = getProjectTaskReminderSchedule();
   const notesProjectHistoryScheduler = getNotesProjectHistoryScheduler();
@@ -152,27 +241,29 @@
         displayName: entry.workingFolder.displayName,
       })),
     ensureLoaded: () => chat.ensureLoaded(),
-    // Selects in the stores of the pane Chat shows in, which may be the other side of a split.
-    openProject: async (projectId, workingFolderId) => {
-      const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
-      const target = scope === "secondary" ? secondaryChat : chat;
-      await target.ensureLoaded();
+    openProject: (projectId, workingFolderId) => showProjectChat(projectId, async (target, scope) => {
       if (workingFolderId) {
         target.selectWorkingFolder(workingFolderId);
       } else {
         await projectsIn(scope).selectProject(projectId);
         await target.syncProjectSelection(projectId);
       }
-      workspaceTabs.navigateIn("chat", scope);
-    },
+    }),
   };
+
   let unlistenCalendarNotificationOpen: UnlistenFn | null = null;
   let unlistenNotesNotificationOpen: UnlistenFn | null = null;
   let unlistenProjectTaskNotificationOpen: UnlistenFn | null = null;
+  let unlistenQuickNoteNotificationOpen: UnlistenFn | null = null;
   let unlistenDistractionsDesktopSettingsOpen: UnlistenFn | null = null;
   let unlistenDistractionsLimitsSettingsOpen: UnlistenFn | null = null;
+  let unlistenChatNotificationOpen: UnlistenFn | null = null;
+  let unlistenChatChangeForNotifications: UnlistenFn | null = null;
+  let unlistenSyncForChatNotices: UnlistenFn | null = null;
   const NOTES_NOTIFICATION_BODY_MAX_CHARS = 180;
   const AUTOMATIC_UPDATE_CHECK_DELAY_MS = 3_000;
+  /** Provider CLI checks wait until startup work settles, since Grok checks by running its program. */
+  const PROVIDER_UPDATE_CHECK_DELAY_MS = 30_000;
   const FOCUS_NOTIFICATION_COPY_RETRY_MS = 1_000;
 
   interface NotesNotificationOpenPayload {
@@ -210,20 +301,22 @@
 
   async function startNormalCalendarBoot(): Promise<void> {
     calendars.load().catch((e) => console.error("Failed to load calendars:", e));
-    if (isMainWindow) {
-      await pomodoro.cleanupOrphans().catch((e) => console.warn("Failed to clean up orphans:", e));
-    }
+    // The Calendar read and the Focus startup read are independent native reads, so neither waits.
+    const focusStartup = isMainWindow
+      ? pomodoro.cleanupOrphans().catch((e) => console.warn("Failed to start Focus presentation:", e))
+      : Promise.resolve();
     try {
       await calendar.load();
     } catch (e) {
       console.error("Failed to load calendar:", e);
     }
+    await focusStartup;
   }
 
   async function startBenchmarkOrNormalCalendarBoot(): Promise<void> {
     let benchmarkClaimedBoot = false;
     try {
-      const stateJson = await invoke<string | null>("read_benchmark_state");
+      const stateJson = await readBootBenchmarkState();
       if (stateJson) {
         // Resolve the DB URL while the benchmark state is still pending.
         // The runner flips the state to running before scenario setup, and
@@ -271,20 +364,8 @@
     };
   }
 
-  function notesHashForNotification(payload: NotesNotificationOpenPayload): string {
-    const params = new URLSearchParams({ page: payload.page_id });
-    if (payload.block_id) params.set("block", payload.block_id);
-    return `#notes?${params.toString()}`;
-  }
-
   function openNotesNotification(payload: NotesNotificationOpenPayload): void {
-    const nextHash = notesHashForNotification(payload);
-    nav.navigate("notes");
-    if (window.location.hash === nextHash) {
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-      return;
-    }
-    window.location.hash = nextHash;
+    followNotesTarget({ pageId: payload.page_id, ...(payload.block_id ? { blockId: payload.block_id } : {}) });
   }
 
   function projectTaskNotificationProjectId(payload: unknown): string | null {
@@ -312,6 +393,138 @@
   let shellStartupMs = $state<number | null>(null);
   let startupMemorySnapshot = $state<StartupMemorySnapshot>({ status: "pending" });
 
+  /**
+   * Shows desktop notifications for new rows of the notifications list that have no notification of their own, and
+   * opens their targets. Only the main window calls it.
+   *
+   * @returns A function that stops announcing and listening.
+   */
+  /** Keeps the tray item that opens the notifications list showing the unread count. */
+  function startTrayUnreadCount(): () => void {
+    return $effect.root(() => {
+      $effect(() => {
+        const unread = getNotifications().unread;
+        void setTrayUnreadNotifications(unread).catch((error: unknown) => {
+          console.error("[notifications] tray unread count failed:", error);
+        });
+      });
+    });
+  }
+
+  function startListAnnouncements(): () => void {
+    const quietStatus = getChatQuietStatus();
+    const announcer = createListAnnouncer<ReturnType<typeof setTimeout>>({
+      quietState: () => quietStatus.state,
+      refreshQuiet: () => quietStatus.refresh(),
+      setTimer: (callback, timeoutMs) => setTimeout(callback, timeoutMs),
+      clearTimer: (timer) => clearTimeout(timer),
+      deliver: (items) => {
+        const choices = {
+          peopleEnabled: preferences.collaborationInvitationNotificationsEnabled,
+          includeContent: preferences.collaborationNotificationIncludeContent,
+          appUpdatesEnabled: updates.autoNotifications,
+          agentFailuresEnabled: chatBehavior()?.notifyFailures ?? true,
+          syncEnabled: preferences.syncNotificationsEnabled,
+        };
+        const shown = announcedRows(getNotifications().stillUnread(items), choices);
+        if (shown.length === 0) return;
+        void showListNotification({
+          ...listNotificationText(t, shown, choices.includeContent),
+          playSound: true,
+        }).catch((error: unknown) => {
+          console.error("[notifications] list notification failed:", error);
+        });
+      },
+    });
+    const releaseQuiet = quietStatus.use(() => announcer.reevaluate());
+    const stopAnnouncing = getNotifications().startAnnouncing({
+      announce: (items) => announcer.push(items),
+      reset: () => announcer.reset(),
+    });
+    let disposed = false;
+    const openEvents = listen<unknown>(LIST_NOTIFICATION_OPEN_EVENT, (event) => {
+      if (disposed) return;
+      let opened: ListNotificationOpen;
+      try {
+        opened = parseListNotificationOpen(event.payload);
+      } catch (error: unknown) {
+        console.error("[notifications] opened list notification was malformed:", error);
+        return;
+      }
+      if (opened.rowKey !== null) getNotifications().markReadByKey(opened.rowKey);
+      if (opened.target.kind === "list") getNotificationsLauncher().open();
+      else openNotificationTarget(opened.target);
+    });
+    return () => {
+      disposed = true;
+      stopAnnouncing();
+      releaseQuiet();
+      openEvents.then((unlisten) => unlisten()).catch((error: unknown) => {
+        console.error("[notifications] list notification listener failed:", error);
+      });
+    };
+  }
+
+  /** Claims received invitations from the native notice ledger; null outside the main window. */
+  let invitationNoticeClaims: NoticeClaimRunner | null = null;
+
+  onMount(() => {
+    // Every window reads it, since a new tab checks whether anything is shared.
+    getSharedScopes().start();
+    if (!isMainWindow) return;
+    const invitations = getInvitations();
+    invitations.start();
+    const stopNotifications = getNotifications().start();
+    const stopListAnnouncements = startListAnnouncements();
+    const stopTrayUnreadCount = startTrayUnreadCount();
+    const claims = createNoticeClaimRunner({
+      claim: claimInvitationNotices,
+      show: (notice) => showCollaborationNotification({
+        ...invitationNoticeText(notice, t),
+        invitationId: notice.id,
+        playSound: true,
+      }),
+      onError: (error) => console.error("[notifications] invitation notification failed:", error),
+    });
+    invitationNoticeClaims = claims;
+    claims.request();
+    let disposed = false;
+    const changes = onCollaborationChanged(() => claims.request());
+    const unsubscribeVault = onActiveVaultIdentityChange(() => claims.request());
+    const openEvents = listen<unknown>(COLLABORATION_NOTIFICATION_OPEN_EVENT, (event) => {
+      if (disposed) return;
+      const invitationId = parseCollaborationNotificationOpen(event.payload);
+      if (invitationId === null) return;
+      invitations.highlight(invitationId);
+      settingsLauncher.open("contacts");
+    });
+    const stopJoined = invitations.onNotification((notification) => {
+      if (!preferences.collaborationInvitationNotificationsEnabled) return;
+      void showCollaborationNotification({
+        ...joinedNoticeText(notification, preferences.collaborationNotificationIncludeContent, t),
+        invitationId: notification.id,
+        playSound: true,
+      }).catch((error: unknown) => {
+        console.error("[notifications] invitation notification failed:", error);
+      });
+    });
+    return () => {
+      disposed = true;
+      claims.dispose();
+      invitationNoticeClaims = null;
+      stopListAnnouncements();
+      stopTrayUnreadCount();
+      stopNotifications();
+      stopJoined();
+      unsubscribeVault();
+      for (const listener of [changes, openEvents]) {
+        listener.then((unlisten) => unlisten()).catch((error: unknown) => {
+          console.error("[notifications] invitation listener failed:", error);
+        });
+      }
+    };
+  });
+
   onMount(() => {
     perfMark("boot.app-mount");
     let disposed = false;
@@ -320,14 +533,32 @@
       if (disposed) unlisten();
       else unlistenDatabaseChanges = unlisten;
     }).catch((error: unknown) => console.error("Failed to listen for Notes database changes", error));
+    let stopQuickNoteChanges: (() => void) | null = null;
+    const stopLocalQuickNoteChanges = isMainWindow
+      ? onLocalQuickNotesChange(() => quickNoteReminderScheduler.invalidate())
+      : null;
+    if (isMainWindow) {
+      void listenForQuickNotesChanges(() => quickNoteReminderScheduler.invalidate())
+        .then((unlisten) => {
+          if (disposed) unlisten();
+          else stopQuickNoteChanges = unlisten;
+        })
+        .catch((error: unknown) => console.error("Failed to listen for Quick notes changes", error));
+    }
     const automaticUpdateCheckTimerId = isMainWindow
       ? setTimeout(() => {
         void updates.checkAutomatically({ kind: "startup" });
       }, AUTOMATIC_UPDATE_CHECK_DELAY_MS)
       : null;
+    const providerUpdateCheckTimerId = isMainWindow
+      ? setTimeout(() => {
+        void providerUpdates.checkAutomatically(updates.autoNotifications, "startup");
+      }, PROVIDER_UPDATE_CHECK_DELAY_MS)
+      : null;
     const automaticUpdateCheckIntervalId = isMainWindow
       ? setInterval(() => {
         void updates.checkAutomatically({ kind: "periodic" });
+        void providerUpdates.checkAutomatically(updates.autoNotifications, "periodic");
       }, UPDATE_AUTO_CHECK_INTERVAL_MS + AUTOMATIC_UPDATE_CHECK_DELAY_MS + 1_000)
       : null;
     const handleMusicAssignmentInspection = (event: Event) => {
@@ -388,6 +619,19 @@
           unlistenProjectTaskNotificationOpen = unlisten;
         })
         .catch((e) => console.error("Failed to listen for project task notification opens:", e));
+      listen<unknown>("quick-note-notification-open", (event) => {
+        if (disposed) return;
+        const noteId = quickNoteNotificationNoteId(event.payload);
+        if (noteId) getQuickNotesLauncher().openNote(noteId);
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenQuickNoteNotificationOpen = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for Quick note notification opens:", e));
       listen("distractions-open-desktop-settings", () => {
         if (disposed) return;
         settingsLauncher.open("distractions", { distractionsTab: "desktop" });
@@ -412,14 +656,88 @@
           unlistenDistractionsLimitsSettingsOpen = unlisten;
         })
         .catch((e) => console.error("Failed to listen for distraction limit settings opens:", e));
+      chatNotifications = createChatNotificationCoordinator({
+        isThreadVisible: chatReplyThreadVisible,
+        behavior: chatBehavior,
+        loadReviewQueue: (changeKey) => chat.reloadReviewQueue(chatReadClaim(changeKey, "desktop-notifications")),
+        loadSettings: () => chat.refreshSettings(),
+        deliver: (delivery) => {
+          void deliverChatNotification(delivery)
+            .catch((e) => console.error("[chat notifications] failed:", e));
+        },
+      });
+      if (activeVaultIdentity() !== null) chatNotifications.loadInputs();
+      chatNotices = createPersonalNoticeCoordinator({
+        list: (changeKey) => chatPersonalNoticeReads.request(chatReadClaim(changeKey, "notice-notifications")),
+        isVisible: chatNoticeVisible,
+        enabled: () => chatBehavior()?.notifyWaitingForYou ?? null,
+        deliver: (notices) => {
+          void deliverChatNotices(notices)
+            .catch((e) => console.error("[chat notices] failed:", e));
+        },
+      });
+      if (activeVaultIdentity() !== null) chatNotices.refresh();
+      listenSyncApplied((tables) => {
+        if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) chatNotices?.refresh();
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenSyncForChatNotices = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for sync for Chat notices:", e));
+      listen<unknown>("chat-notification-open", (event) => {
+        if (disposed) return;
+        let target: ChatNotificationTarget;
+        try {
+          target = parseChatNotificationTarget(event.payload);
+        } catch (e) {
+          console.error("Ignored an invalid Chat notification target:", e);
+          return;
+        }
+        if (target.kind === "assignment") getNotifications().markAssignmentRead(target.assignmentId);
+        void openChatNotification(target)
+          .catch((e) => console.error("Failed to open a Chat notification:", e));
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenChatNotificationOpen = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for Chat notification opens:", e));
+      listen<unknown>("chat://change", (event) => {
+        if (disposed) return;
+        try {
+          handleChatChangeForNotifications(event.payload);
+        } catch (e) {
+          console.error("Ignored an invalid Chat change notification:", e);
+        }
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenChatChangeForNotifications = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for Chat changes:", e));
     }
     const unsubscribeHistoryVault = isMainWindow
       ? onActiveVaultIdentityChange((previousVaultId, nextVaultId) => {
           notesProjectHistoryScheduler.switchVault();
           resetChatForVault();
+          chatNotifications?.reset();
+          chatNotices?.reset();
           syncQuickNotesTrashPurge();
           projectTaskReminderScheduler.invalidate();
+          syncQuickNoteReminders();
           if (!nextVaultId) return;
+          chatNotifications?.loadInputs();
+          chatNotices?.refresh();
           const projectsRequest = previousVaultId ? projects.load() : projects.ensureLoaded();
           void projectsRequest.then(() => Promise.all([
             previousVaultId ? notes.load() : notes.ensureLoaded(),
@@ -434,6 +752,7 @@
 
     if (isMainWindow) {
       void startQuickNotesTrashPurgeJob();
+      syncQuickNoteReminders();
       void prepareDesktopWorkspace()
         .catch((error) => {
           console.error("core workspace preload failed", error);
@@ -445,6 +764,11 @@
     startBenchmarkOrNormalCalendarBoot().catch((e) =>
       console.error("calendar boot failed:", e),
     );
+    if (isMainWindow && appRunRequested()) {
+      import("$lib/benchmark/app-run/driver")
+        .then(({ runAppRun }) => runAppRun())
+        .catch((e) => console.error("app run driver failed to load:", e));
+    }
     appWindow.isMaximized().then((v) => (isMaximized = v));
     invoke<number>("startup_elapsed_ms").then((ms) => {
       const scriptStartMs = firstMarkTime("boot.script-start") ?? 0;
@@ -474,9 +798,6 @@
     document.addEventListener("contextmenu", blockNativeContextMenu, { capture: true });
 
     const root = document.documentElement;
-    const navigateToNotesHash = () => {
-      if (parseNotesLinkHash(window.location.hash)) nav.navigate("notes");
-    };
     const markPointerFocus = () => {
       root.dataset.focusIntent = "pointer";
     };
@@ -486,10 +807,10 @@
       }
     };
     markPointerFocus();
-    navigateToNotesHash();
+    followNotesLinkHash();
     document.addEventListener("pointerdown", markPointerFocus, { capture: true });
     document.addEventListener("keydown", markKeyboardFocus, { capture: true });
-    window.addEventListener("hashchange", navigateToNotesHash);
+    window.addEventListener("hashchange", followNotesLinkHash);
 
     // Track device time zone changes (travel, OS-level update) and reload
     // Calendar events so wall-clock strings reflect the new zone. The zone is
@@ -518,25 +839,40 @@
     return () => {
       disposed = true;
       unlistenDatabaseChanges?.();
+      stopLocalQuickNoteChanges?.();
+      stopQuickNoteChanges?.();
       unlistenCalendarNotificationOpen?.();
       unlistenCalendarNotificationOpen = null;
       unlistenNotesNotificationOpen?.();
       unlistenNotesNotificationOpen = null;
       unlistenProjectTaskNotificationOpen?.();
       unlistenProjectTaskNotificationOpen = null;
+      unlistenQuickNoteNotificationOpen?.();
+      unlistenQuickNoteNotificationOpen = null;
       unlistenDistractionsDesktopSettingsOpen?.();
       unlistenDistractionsDesktopSettingsOpen = null;
       unlistenDistractionsLimitsSettingsOpen?.();
       unlistenDistractionsLimitsSettingsOpen = null;
+      unlistenChatNotificationOpen?.();
+      unlistenChatNotificationOpen = null;
+      unlistenChatChangeForNotifications?.();
+      unlistenChatChangeForNotifications = null;
+      chatNotifications?.dispose();
+      chatNotifications = null;
+      unlistenSyncForChatNotices?.();
+      unlistenSyncForChatNotices = null;
+      chatNotices?.dispose();
+      chatNotices = null;
       document.removeEventListener("wheel", blockNativeWheelScale, { capture: true });
       document.removeEventListener("contextmenu", blockNativeContextMenu, { capture: true });
       document.removeEventListener("pointerdown", markPointerFocus, { capture: true });
       document.removeEventListener("keydown", markKeyboardFocus, { capture: true });
-      window.removeEventListener("hashchange", navigateToNotesHash);
+      window.removeEventListener("hashchange", followNotesLinkHash);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("ganbaru:inspect-music-assignment", handleMusicAssignmentInspection);
       if (automaticUpdateCheckTimerId) clearTimeout(automaticUpdateCheckTimerId);
+      if (providerUpdateCheckTimerId) clearTimeout(providerUpdateCheckTimerId);
       if (automaticUpdateCheckIntervalId) clearInterval(automaticUpdateCheckIntervalId);
       clearTimeout(startupMemoryTimerId);
       unsubscribeHistoryVault?.();
@@ -619,33 +955,33 @@
 
   // Runs before the first paint so a remembered Notes or Chat view opens without showing a task view first.
   $effect.pre(() => {
-    projects.hostableViewTypes = projectHostablePlaces(availableAppViews());
+    projects.contentViewTypes = projectContentViewTypes(availableAppViews());
   });
   /** The Projects store a pane scope shows through. */
   function projectsIn(scope: WorkspacePaneScope): ProjectsStore {
     return scope === "secondary" ? secondaryProjects : projects;
   }
-  /** Workspace a Projects pane hosts in place of a task view; hosting needs an open project to scope it. */
-  function projectHostedPlace(scope: WorkspacePaneScope): ProjectHostedViewType | null {
+  /** The content view a Projects pane shows in place of a task view, which needs an open project to scope it. */
+  function projectContentView(scope: WorkspacePaneScope): ProjectContentViewType | null {
     const store = projectsIn(scope);
-    const place = store.hostedPlace;
-    return place && store.selectedProject && store.selectedGroup ? place : null;
+    const place = store.openContentView;
+    return place && store.selectedProject ? place : null;
   }
   /** The area the split view shows in, which decides how the tab menu offers to arrange a split. */
   let splitArea = $state<WorkspaceSplitArea>({ width: 0, height: 0 });
-  /** The kinds of the active tab and the tab shown beside it, if any. */
-  const shownKinds = $derived<readonly View[]>(
-    workspaceTabs.partnerTab ? [nav.current, workspaceTabs.partnerTab.location.kind] : [nav.current],
-  );
   const shownPanes = $derived.by(() => {
     const partner = workspaceTabs.partnerTab;
     return workspaceShownPanes(
-      { id: workspaceTabs.activeTabId, kind: nav.current },
-      partner ? { id: partner.id, kind: partner.location.kind } : null,
+      { id: workspaceTabs.activeTabId, kind: workspaceTabs.activeTab.location ? nav.current : null },
+      partner ? { id: partner.id, kind: partner.location?.kind ?? null } : null,
       partner !== null && workspaceTabs.split?.tabIds[0] === partner.id,
-      { scopeOf: workspaceTabs.paneScope, hostedViewIn: projectHostedPlace },
+      { scopeOf: workspaceTabs.paneScope, contentViewIn: projectContentView },
     );
   });
+  /** The kinds of the active tab and the tab shown beside it, leaving out a new tab that shows nothing yet. */
+  const shownKinds = $derived<readonly View[]>(
+    shownPanes.flatMap((pane) => (pane.view === null ? [] : [pane.view])),
+  );
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const idleInfo = $derived(pomodoro.idlePaused);
@@ -724,7 +1060,11 @@
     } else if (action.type === "relative-tab") {
       workspaceTabs.activateRelative(action.direction);
     } else if (action.type === "new-tab") {
-      workspaceTabs.requestLauncher();
+      workspaceTabs.newTab("after-active");
+    } else if (action.type === "address") {
+      workspaceTabs.editAddress();
+    } else if (action.type === "reload-tab") {
+      workspaceTabs.reload();
     } else if (action.type === "reopen-tab") {
       workspaceTabs.reopen();
     } else {
@@ -733,17 +1073,17 @@
   }
 
   /**
-   * Switches project views from a hosted workspace and holds the shortcut while the app is suspended or idle.
+   * Switches project views from a project's Notes or Chat and holds the shortcut while the app is suspended or idle.
    * ProjectsView handles it otherwise, so its settings close guard applies.
    */
   function handleProjectPlaceShortcut(e: KeyboardEvent): void {
-    if (nav.current !== "projects") return;
+    if (!workspaceTabs.activeTab.location || nav.current !== "projects") return;
     const scope = workspaceTabs.paneScope(workspaceTabs.activeTabId);
     const store = projectsIn(scope);
     const view = projectPlaceShortcut(e, store.viewsForProject(store.selectedProjectId));
     if (!view) return;
     const paused = Boolean(suspendInfo || idleInfo);
-    if (!paused && !projectHostedPlace(scope)) return;
+    if (!paused && !projectContentView(scope)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!paused) store.selectView(view);
@@ -847,27 +1187,121 @@
     },
   });
 
+  // Repeating messages wait for a Focus phase to end, so a phase change re-arms the dispatch.
+  const scheduledFocusPhaseKey = $derived(`${pomodoro.isActive}:${pomodoro.isRunning}:${pomodoro.phase}`);
+
   $effect(() => {
     const _version = chat.scheduledMessagesVersion;
+    const _focusPhase = scheduledFocusPhaseKey;
     const enabled = isMainWindow && chat.loaded;
     const wasEnabled = chatScheduledMessageScheduler.isEnabled();
     chatScheduledMessageScheduler.setEnabled(enabled);
     if (enabled && wasEnabled) chatScheduledMessageScheduler.invalidate();
   });
 
+  // Chat notifications
+  let chatNotifications = $state.raw<ChatNotificationCoordinator | null>(null);
+
+  /** The Chat behavior preferences, or `null` while the settings of the current vault are not read. */
+  function chatBehavior(): ChatBehaviorPreferences | null {
+    return chat.settings?.configuration.behavior ?? null;
+  }
+
+  /** Whether the person is looking at the reply thread now, in either pane of the focused main window. */
+  function chatReplyThreadVisible(replyThreadId: string): boolean {
+    if (!document.hasFocus() || !shownKinds.includes("chat")) return false;
+    return chat.openReplyThreadId === replyThreadId || secondaryChat.openReplyThreadId === replyThreadId;
+  }
+
+  async function deliverChatNotification(delivery: ChatNotificationDelivery): Promise<void> {
+    // The gate holds delivery while the settings are unknown; content stays out if they were cleared since.
+    const text = chatNotificationText(delivery, chatBehavior()?.notificationIncludeContent ?? false, {
+      title: (kind, agent) => t(`chat.notifications.titles.${kind}`, agent),
+      body: (channel) => t("chat.notifications.body", channel),
+      bodyWithReason: (channel, reason) => t("chat.notifications.bodyWithReason", channel, reason),
+      summaryTitle: (count) => t("chat.notifications.summaryTitle", count),
+      summaryCount: (kind, count) => t(`chat.notifications.summaryCounts.${kind}`, count),
+      list: (values) => formatList(locale, values),
+      openThread: t("chat.notifications.openThread"),
+      openList: t("chat.notifications.openList"),
+    });
+    await showChatNotification({ ...text, playSound: true });
+  }
+
+  // Mentions and direct messages for this person
+  let chatNotices: PersonalNoticeCoordinator | null = null;
+
+  /** Whether the person is looking at the place of a message now, in either pane of the focused main window. */
+  function chatNoticeVisible(notice: ChatPersonalNotice): boolean {
+    if (!document.hasFocus() || !shownKinds.includes("chat")) return false;
+    return [chat, secondaryChat].some((store) => {
+      if (notice.channelId === null) return store.directConversation?.conversationId === notice.conversationId;
+      if (notice.replyThreadId !== null) return store.openReplyThreadId === notice.replyThreadId;
+      return store.selectedChannelId === notice.channelId;
+    });
+  }
+
+  async function deliverChatNotices(notices: ChatPersonalNotice[]): Promise<void> {
+    // The coordinator holds notices while the settings are unknown; previews stay out if they were cleared since.
+    const text = personalNoticeText(notices, chatBehavior()?.notificationIncludeContent ?? false, {
+      mentionTitle: (author, channel) => t("chat.notifications.mentionTitle", author, channel),
+      directTitle: (author) => t("chat.notifications.directTitle", author),
+      messageBody: t("chat.notifications.messageBody"),
+      messagesTitle: (count) => t("chat.notifications.messagesTitle", count),
+      messagesBody: (people) => t("chat.notifications.messagesBody", people),
+      unknownAuthor: t("chat.timeline.unknownAuthor"),
+      list: (values) => formatList(locale, values),
+      openMessage: t("chat.notifications.openMessage"),
+    });
+    if (text) await showChatNotification({ ...text, playSound: true });
+  }
+
+  /**
+   * Rereads the review queue and personal notices when a native Chat change may have moved them. The reads are shared
+   * by key with the Chat store's reread of the same change, and the notifications list shows what they read.
+   */
+  function handleChatChangeForNotifications(payload: unknown): void {
+    const change = parseChatChangeNotification(payload);
+    const changeKey = chatChangeKey(change);
+    chatNotifications?.handleChange(change.changedProjectionKeys, changeKey);
+    const keys = change.changedProjectionKeys;
+    if (keys.includes("organizational") || keys.includes("unknown")) chatNotices?.refresh(changeKey);
+  }
+
+  $effect(() => {
+    const queue = chat.reviewQueue;
+    if (!queue || !chatNotifications) return;
+    untrack(() => chatNotifications?.observe(queue));
+  });
+
+  // Settings read by a Chat pane, or changed in Settings, release what waited for them.
+  $effect(() => {
+    const settings = chat.settings;
+    if (!settings || !chatNotifications) return;
+    untrack(() => chatNotifications?.reevaluate());
+    untrack(() => chatNotices?.reevaluate());
+  });
+
+  $effect(() => {
+    const _focusPhase = scheduledFocusPhaseKey;
+    untrack(() => chatNotifications?.refreshQuiet());
+    // A claim during Focus announces nothing and keeps the backlog, so a phase change claims again.
+    untrack(() => invitationNoticeClaims?.request());
+  });
+
   // Event notifications
+  const eventNotificationWindow = createEventNotificationWindow();
   const eventNotificationScheduler = createEventNotificationScheduler({
-    getEvents: () => {
-      const today = Temporal.Now.plainDateISO();
-      return calendar.eventsInWindow(
-        today.subtract({ days: 1 }),
-        today.add({ days: 7 }),
-      );
-    },
+    getEvents: () => eventNotificationWindow.events(),
+    nextRefreshMs: (nowMs) => eventNotificationWindow.nextRolloverMs(nowMs),
     deliver: async ({ event }) => {
       const now = new Date();
       const title = event.title.trim() || t("calendar.notification.titleFallback");
-      const body = formatEventNotificationBody(event, now, { t, locale });
+      const body = formatEventNotificationBody(event, now, {
+        t,
+        locale,
+        timeFormat: preferences.calendarTimeFormat,
+      });
       await invoke("show_event_notification", { title, body, openCalendar: true });
     },
     onError: (error) => {
@@ -875,14 +1309,15 @@
     },
   });
 
-  // Recompute the exact next deadline whenever the calendar window changes.
   $effect(() => {
-    const _v = calendar.indexVersion;
-    const enabled = isMainWindow && calendar.loaded;
-    const wasEnabled = eventNotificationScheduler.isEnabled();
-    eventNotificationScheduler.setEnabled(enabled);
-    if (enabled && wasEnabled) eventNotificationScheduler.invalidate();
+    eventNotificationScheduler.setEnabled(isMainWindow && calendar.loaded);
   });
+
+  // Recompute the exact next deadline after Calendar data changes, not when the grid moves.
+  $effect(() => onCalendarDataChanged(() => {
+    eventNotificationWindow.invalidate();
+    eventNotificationScheduler.invalidate();
+  }));
 
   // Projects task date reminders
   const projectTaskReminderScheduler = createProjectTaskReminderScheduler({
@@ -915,6 +1350,32 @@
     if (enabled && wasEnabled) projectTaskReminderScheduler.invalidate();
   });
 
+  // Quick note reminders
+  const quickNoteReminderScheduler = createQuickNoteReminderScheduler({
+    listUpcoming: listUpcomingQuickNoteReminders,
+    deliver: async ({ reminder }) => {
+      const title = reminder.title.trim() || t("quickNotes.reminder.untitled");
+      await invoke("show_quick_note_notification", {
+        title,
+        body: reminder.preview,
+        openLabel: t("quickNotes.reminder.open"),
+        noteId: reminder.noteId,
+        playSound: true,
+      });
+    },
+    onError: (error) => {
+      console.error("[quick note reminders] failed:", error);
+    },
+  });
+
+  /** Runs Quick note reminders while a vault is open. */
+  function syncQuickNoteReminders(): void {
+    const enabled = isMainWindow && activeVaultIdentity() !== null;
+    const wasEnabled = quickNoteReminderScheduler.isEnabled();
+    quickNoteReminderScheduler.setEnabled(enabled);
+    if (enabled && wasEnabled) quickNoteReminderScheduler.invalidate();
+  }
+
   let quickNotesTrashPurge: QuickNotesTrashPurgeRuntime | null = null;
   let lifecycleSchedulersDisposed = false;
 
@@ -944,6 +1405,7 @@
     eventNotificationScheduler.resume();
     notesNotificationScheduler.resume();
     projectTaskReminderScheduler.resume();
+    quickNoteReminderScheduler.resume();
     chatScheduledMessageScheduler.resume();
     notesProjectHistoryScheduler.resume();
     distractionsUsageScheduler.resume();
@@ -956,6 +1418,7 @@
     eventNotificationScheduler.dispose();
     notesNotificationScheduler.dispose();
     projectTaskReminderScheduler.dispose();
+    quickNoteReminderScheduler.dispose();
     chatScheduledMessageScheduler.dispose();
     distractionsUsageScheduler.dispose();
     quickNotesTrashPurge?.dispose();
@@ -978,14 +1441,13 @@
         focusedTabId={workspaceTabs.activeTabId}
         onFocusPane={workspaceTabs.focusPane}
         onResize={(ratio) => workspaceTabs.resizeSplit(workspaceTabs.activeTabId, ratio)}
+        reloads={workspaceTabs.paneReloads}
+        keptViewLimit={DESKTOP_KEPT_VIEW_LIMIT}
         bind:area={splitArea}
       >
         {#snippet content(pane)}
-          {#snippet hostedProjectSidebar(onProjectSelected: () => void)}
-            <ProjectsSidebar
-              onSelectView={(view) => projectsIn(pane.scope).selectView(view)}
-              {onProjectSelected}
-            />
+          {#snippet projectContentViews()}
+            <ProjectContentViewStrip onSelectView={(view) => projectsIn(pane.scope).selectView(view)} />
           {/snippet}
           {#if pane.view === "calendar"}
             <CalendarView />
@@ -995,9 +1457,9 @@
               projectChat={projectChatIntegration}
             />
           {:else if pane.view === "notes"}
-            <NotesView projectSidebar={pane.hosted ? hostedProjectSidebar : undefined} />
-          {:else}
-            <ChatWorkspace projectSidebar={pane.hosted ? hostedProjectSidebar : undefined} />
+            <NotesView inProject={pane.inProject} projectViews={pane.inProject ? projectContentViews : undefined} />
+          {:else if pane.view === "chat"}
+            <ChatWorkspace projectViews={pane.inProject ? projectContentViews : undefined} />
           {/if}
         {/snippet}
       </WorkspaceSplitView>
@@ -1043,6 +1505,10 @@
       {@const FlaggedRollbackToast = module.default}
       <FlaggedRollbackToast />
     {/await}
+    {#await import("$lib/components/sharing/ShareToastHost.svelte") then module}
+      {@const ShareToastHost = module.default}
+      <ShareToastHost />
+    {/await}
   {/if}
   {#if notesHeldEditNotice.current}
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
@@ -1050,6 +1516,21 @@
       <NotesHeldEditToast />
     {/await}
   {/if}
+  {#if projectSetup.isOpen}
+    {#await import("$lib/components/projects/ProjectSetupDialog.svelte") then module}
+      {@const ProjectSetupDialog = module.default}
+      <ProjectSetupDialog onDone={finishProjectSetup} onClose={() => projectSetup.close()} />
+    {/await}
+  {/if}
+  <!-- Temporary entry to replay the onboarding tour during development. -->
+  {#if onboardingReplay.isOpen}
+    {#await import("$lib/components/vault/OnboardingReplayDesktopView.svelte") then module}
+      {@const OnboardingReplayDesktopView = module.default}
+      <OnboardingReplayDesktopView onClose={() => onboardingReplay.close()} />
+    {/await}
+  {/if}
+  <InvitationServerHost />
+  <ConfirmationHost />
   <TooltipHost />
   <WindowResizeHandles disabled={isMaximized || !!idleInfo} />
 </div>

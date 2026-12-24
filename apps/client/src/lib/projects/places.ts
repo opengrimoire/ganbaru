@@ -1,10 +1,10 @@
 import { hasOnlyShortcutModifier, type KeyboardModifierState } from "$lib/keyboard-shortcuts";
 import type { View } from "$lib/navigation";
-import { PROJECT_HOSTED_VIEW_TYPES, type ProjectHostedViewType } from "./types";
+import { PROJECT_CONTENT_VIEW_TYPES, type ProjectContentViewType } from "./types";
 
-/** Returns the hosted view types a window can open: a feature is hosted only where its own views are available. */
-export function projectHostablePlaces(availableViews: readonly View[]): ProjectHostedViewType[] {
-  return PROJECT_HOSTED_VIEW_TYPES.filter((place) => availableViews.includes(place));
+/** Returns the content view types a window can show, from the views it has available. */
+export function projectContentViewTypes(availableViews: readonly View[]): ProjectContentViewType[] {
+  return PROJECT_CONTENT_VIEW_TYPES.filter((place) => availableViews.includes(place));
 }
 
 /**

@@ -1,5 +1,7 @@
 <script lang="ts">
   import MobileSidebarPanel from "$lib/components/mobile/MobileSidebarPanel.svelte";
+  import ProjectCreatePrompt from "$lib/components/projects/ProjectCreatePrompt.svelte";
+  import { useProjects } from "$lib/stores/projects.svelte";
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import { onMount, tick } from "svelte";
   import ChevronsLeft from "@lucide/svelte/icons/chevrons-left";
@@ -11,6 +13,7 @@
   import Search from "@lucide/svelte/icons/search";
   import SquarePen from "@lucide/svelte/icons/square-pen";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { formatShortcut, SIDEBAR_TOGGLE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import {
     buildWorkingMarkdownTreeItems,
     listNotesWorkingMarkdown,
@@ -52,8 +55,11 @@
     type NotesNavigationReorderPlacement,
     type NotesNavigationReorderRow,
   } from "$lib/notes/navigation/reorder";
+  import ShareDialogHost from "$lib/components/sharing/ShareDialogHost.svelte";
+  import type { ScopeRef } from "$lib/api/collaboration";
   import { notesPageMoveTargets } from "$lib/notes/pages/move";
   import type { SidebarSortOrder } from "$lib/utils/sidebar-order";
+  import type { NotesPageMoveOutcome } from "$lib/stores/notes/page-actions";
   import SidebarOrderMenu from "$lib/components/ui/SidebarOrderMenu.svelte";
   import { notesPageContainingFolderId } from "$lib/notes/navigation/hierarchy-menu";
   import { notesPageTitle } from "$lib/notes/pages/title";
@@ -61,12 +67,14 @@
   import type {
     NotesFolder,
     NotesPage,
+    NotesMovePageRequest,
     NotesPageIcon,
     NotesWorkingMarkdownFileRef,
     NotesWorkingMarkdownTreeRead,
   } from "$lib/notes/types";
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
@@ -74,9 +82,12 @@
   import NotesFolderRow from "$lib/components/notes/navigation/NotesFolderRow.svelte";
   import NotesNavigationDragCard from "$lib/components/notes/navigation/NotesNavigationDragCard.svelte";
   import NotesPageRow from "$lib/components/notes/navigation/NotesPageRow.svelte";
+  import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
+  import { listsSharedShells } from "$lib/components/sharing/shared-scopes-model";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { TouchHoldArbiter } from "$lib/utils/touch-hold";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
+  import { TouchHoldArbiter, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import {
     loadNotesOptionalComponent,
@@ -87,8 +98,11 @@
   let {
     mobileLayout = false,
     panel = false,
+    panelOpen = false,
+    onOpenPanel = undefined,
     onClosePanel = undefined,
     projectId = null,
+    sharedShellsProjectId = null,
     explorerCollapsed = $bindable(false),
     creationFolderId = null,
     onCreationFolderChange,
@@ -97,20 +111,39 @@
     onBeforeDocumentNavigation,
   }: {
     mobileLayout?: boolean;
-    /** Floats the phone explorer over an open note, closing it after a note opens. */
+    /** Keeps the phone explorer as a side drawer under an open note, closing it after a note opens. */
     panel?: boolean;
-    /** Closes the panel presentation. */
+    /** Whether the side drawer is open. */
+    panelOpen?: boolean;
+    /** Opens the side drawer, after a swipe opened it. */
+    onOpenPanel?: () => void;
+    /** Closes the side drawer. */
     onClosePanel?: () => void;
     projectId?: string | null;
+    /** The one project whose home lists shared pages held without their project, or `null` when there are no projects. */
+    sharedShellsProjectId?: string | null;
     explorerCollapsed?: boolean;
     creationFolderId?: string | null;
     onCreationFolderChange: (folderId: string | null) => void;
     selectedWorkingMarkdownFile?: NotesWorkingMarkdownFileRef | null;
     onSelectWorkingMarkdownFile: (file: NotesWorkingMarkdownFileRef) => void;
-    onBeforeDocumentNavigation: () => boolean;
+    /** Confirms leaving the open document; resolves false to stay. */
+    onBeforeDocumentNavigation: () => Promise<boolean>;
   } = $props();
 
+  /** A failure tagged with the project whose action produced it. */
+  type ProjectNotesFailure = { projectId: string | null; failure: NotesFailure };
+
+  /** Returns the failure only while the explorer still shows the project it came from. */
+  function projectFailure(
+    entry: ProjectNotesFailure | null,
+    currentProjectId: string | null,
+  ): NotesFailure | null {
+    return entry && entry.projectId === currentProjectId ? entry.failure : null;
+  }
+
   const notes = useNotesWorkspace();
+  const projects = useProjects();
   const preferences = getPreferences();
   const tabs = getWorkspaceTabs();
   /** The docked explorer opens pages in new tabs; the phone panel leaves the gesture out. */
@@ -122,6 +155,8 @@
   const navigationAutoScrollStepPx = 12;
   const navigationPointerDragThresholdPx = 5;
   const navigationDragSettleMs = 200;
+  /** How long a drop waits for its move to save before the card leaves without it. */
+  const navigationDropLandWaitMs = 90;
   const navigationLayoutShiftMs = 180;
   const navigationRowContentSelector = ".notes-folder-row-content, .notes-page-row-content";
 
@@ -133,6 +168,8 @@
     sourceElement: HTMLElement;
     /** A touch lifts the row only after a stationary hold, so earlier movement keeps scrolling the list. */
     hold: boolean;
+    /** Whether that hold lifted the row and the finger still rests on it; a release then opens the row actions. */
+    held: boolean;
   }
 
   type NavigationPointerPosition = NotesNavigationPoint;
@@ -150,6 +187,8 @@
     item: NotesNavigationDragItem;
     title: string;
     icon: NotesPageIcon | null;
+    /** Distance from the row edge to its icon, so the card keeps the row's indent and disclosure space. */
+    iconInset: number | null;
     geometry: NotesNavigationDragCardGeometry;
     frame: NotesNavigationRect;
     phase: NotesNavigationDragCardPhase;
@@ -252,6 +291,7 @@
   /** Stop following the pointer. The lifted card stays until it settles. */
   function stopNavigationPointerTracking(): void {
     clearNavigationAutoScrollFrame();
+    navigationRowActions = null;
     clearNavigationDropTarget();
     navigationReorder = null;
     pendingNavigationPointerDrag = null;
@@ -314,6 +354,8 @@
       pointer,
       explorerScrollElement?.clientWidth ?? source.width,
     );
+    const icon = content.querySelector(".explorer-row-icon:not(.explorer-row-disclosure *)");
+    const iconInset = icon ? icon.getBoundingClientRect().left - source.left : null;
     const origin = notesNavigationDragCardOrigin(geometry, pointer);
     clearNavigationDragCardTimer();
     navigationDragCardSequence += 1;
@@ -322,6 +364,7 @@
       item: pending.item,
       ...details,
       geometry,
+      iconInset,
       frame: { left: origin.x, top: origin.y, width: geometry.width, height: geometry.height },
       phase: "lifted",
     };
@@ -411,23 +454,56 @@
     shiftNavigationRows(previousTops);
   }
 
+  /** Whether `item` shows as lifted: it is being dragged, or its drop is still being saved. */
+  function navigationItemLifted(item: NotesNavigationDragItem): boolean {
+    return [draggingNavigationItem, movingNavigationItem].some((lifted) => lifted?.kind === item.kind && lifted.id === item.id);
+  }
+
+  /**
+   * Land the card on the moved row once the move is saved. A save slower than {@link navigationDropLandWaitMs} lets
+   * the card leave toward its destination at once, with the row dimmed in its old place until the list moves it.
+   */
   async function dropNavigationItem(
     source: NotesNavigationDragItem,
     target: NotesNavigationDropTarget,
   ): Promise<void> {
     const cardId = navigationDragCard?.id ?? null;
     const previousTops = navigationRowTops();
+    const requestedProjectId = projectId;
+    movingNavigationItem = source;
+    const move = moveNavigationItem(source, target);
+    let landWait = 0;
+    const waited = await Promise.race([
+      move.then(() => false, () => false),
+      new Promise<boolean>((resolve) => { landWait = window.setTimeout(() => resolve(true), navigationDropLandWaitMs); }),
+    ]);
+    window.clearTimeout(landWait);
+    if (waited && cardId !== null) landNavigationDragCardEarly(cardId, target);
     try {
-      await moveNavigationItem(source, target);
+      if (await move === "offeredCopy") {
+        if (!waited) returnNavigationDragCard();
+        return;
+      }
     } catch (error: unknown) {
-      navigationDragError = error instanceof Error ? error.message : String(error);
-      returnNavigationDragCard();
+      navigationDragFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.navigationMoveFailed")),
+      };
+      if (!waited) returnNavigationDragCard();
       return;
+    } finally {
+      if (movingNavigationItem === source) movingNavigationItem = null;
     }
     await tick();
     const destinationKey = explorerItems.find((item) => explorerItemMatches(item, source))?.key ?? null;
-    shiftNavigationRows(previousTops, destinationKey);
-    if (cardId !== null) landNavigationDragCard(cardId, source, target);
+    shiftNavigationRows(previousTops, waited ? null : destinationKey);
+    if (cardId !== null && !waited) landNavigationDragCard(cardId, source, target);
+  }
+
+  /** Send the card into the folder it was dropped on, or fade it where it was released, before the move is saved. */
+  function landNavigationDragCardEarly(cardId: number, target: NotesNavigationDropTarget): void {
+    const folderRow = target.kind === "folder" ? navigationRowContent({ kind: "folder", id: target.id }) : null;
+    finishNavigationDragCard(cardId, folderRow ? { kind: "absorb", frame: viewportRect(folderRow) } : { kind: "fade" });
   }
 
   /** Save the sibling order a drop lands in, then slide the rows aside and settle the card onto its new slot. */
@@ -509,7 +585,7 @@
 
   function beginNavigationPointerDrag(pending: PendingNavigationPointerDrag): void {
     draggingNavigationItem = pending.item;
-    navigationDragError = null;
+    navigationDragFailure = null;
     sortMenuOpen = false;
     liftNavigationDragCard(pending);
   }
@@ -551,6 +627,7 @@
       item: { kind, id },
       sourceElement,
       hold: event.pointerType === "touch",
+      held: false,
     };
     pendingNavigationPointerDrag = pending;
     if (!pending.hold) return;
@@ -559,11 +636,8 @@
         touchHold.finish();
         return;
       }
+      pending.held = true;
       beginNavigationPointerDrag(pending);
-      const position = { x: pending.startX, y: pending.startY };
-      navigationPointerPosition = position;
-      followNavigationDragCard(position);
-      updateNavigationDropTargetAtPointer();
     });
   }
 
@@ -572,10 +646,15 @@
     if (!pending || pending.pointerId !== event.pointerId) return;
     const position = { x: event.clientX, y: event.clientY };
     if (!draggingNavigationItem) {
+      // Before its hold lifts the row, a touch scrolls the list.
       if (pending.hold) return;
       const distance = Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY);
       if (distance < navigationPointerDragThresholdPx) return;
       beginNavigationPointerDrag(pending);
+    }
+    if (pending.held) {
+      if (!touchMovedBeyondSlop(event.clientX - pending.startX, event.clientY - pending.startY)) return;
+      pending.held = false;
     }
     event.preventDefault();
     navigationPointerPosition = position;
@@ -611,6 +690,13 @@
     pendingNavigationPointerDrag = null;
     if (!source) return;
     event.preventDefault();
+    if (pending.held) {
+      stopNavigationPointerTracking();
+      suppressClickAfterPointerUp();
+      returnNavigationDragCard();
+      requestNavigationRowActions(source);
+      return;
+    }
     const reorder = explorerReorderAtPoint(event.clientX, event.clientY);
     if (reorder) {
       stopNavigationPointerTracking();
@@ -644,29 +730,48 @@
     returnNavigationDragCard();
   }
 
+  /** Moves a page from its Move to menu; a destination in another space turns into the copy offer. */
+  async function movePageFromMenu(pageId: string, destination: NotesMovePageRequest): Promise<void> {
+    const requestedProjectId = projectId;
+    navigationDragFailure = null;
+    try {
+      if (destination.parent.type === "workspace") {
+        await notes.movePageToFolder(pageId, destination.folder_id);
+      } else {
+        await notes.movePage(pageId, destination.parent);
+      }
+    } catch (error: unknown) {
+      navigationDragFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.navigationMoveFailed")),
+      };
+    }
+  }
+
+  /** Moves a dragged row; a page dropped into another space resolves "offeredCopy" so its card returns. */
   async function moveNavigationItem(
     source: NotesNavigationDragItem,
     target: NotesNavigationDropTarget,
-  ): Promise<void> {
+  ): Promise<NotesPageMoveOutcome> {
     if (source.kind === "folder") {
       await notes.moveFolder(source.id, target.kind === "folder" ? target.id : null);
       if (target.kind === "folder") notes.setFolderCollapsed(target.id, false);
-      return;
+      return "moved";
     }
     if (target.kind === "page") {
-      await notes.movePage(
+      return notes.movePage(
         source.id,
         { type: "page_id", page_id: target.id },
         { preserveSelection: true },
       );
-      return;
     }
-    await notes.movePageToFolder(
+    const outcome = await notes.movePageToFolder(
       source.id,
       target.kind === "folder" ? target.id : null,
       { preserveSelection: true },
     );
-    if (target.kind === "folder") notes.setFolderCollapsed(target.id, false);
+    if (outcome === "moved" && target.kind === "folder") notes.setFolderCollapsed(target.id, false);
+    return outcome;
   }
 
   let search = $state("");
@@ -684,13 +789,36 @@
   let pendingDeleteFolder = $state<NotesFolder | null>(null);
   let folderRenameTargetId = $state<string | null>(null);
   let folderRenameRequestId = $state(0);
-  let folderActionError = $state<string | null>(null);
-  let navigationDragError = $state<string | null>(null);
+  let folderActionFailure = $state.raw<ProjectNotesFailure | null>(null);
+  let navigationDragFailure = $state.raw<ProjectNotesFailure | null>(null);
+  /** The Share dialog opened from a row menu, beside the row it was opened from. */
+  let rowShare = $state.raw<{ scope: ScopeRef; title: string; anchor: HTMLElement | null } | null>(null);
+  const folderActionError = $derived(projectFailure(folderActionFailure, projectId));
+  const navigationDragError = $derived(projectFailure(navigationDragFailure, projectId));
+  /** A page opened from this home that failed to open, kept with the project it was opened in so Retry reopens it. */
+  let pageOpenFailure = $state.raw<(ProjectNotesFailure & { pageId: string }) | null>(null);
+  const pageOpenError = $derived(pageOpenFailure && pageOpenFailure.projectId === projectId ? pageOpenFailure : null);
   let draggingNavigationItem = $state<NotesNavigationDragItem | null>(null);
+  /** A dropped row whose move is still saving, shown lifted in its old place until the list moves it. */
+  let movingNavigationItem = $state.raw<NotesNavigationDragItem | null>(null);
   let navigationDropTarget = $state.raw<NotesNavigationDropTarget | null>(null);
   let navigationDropResolution = $state<NotesNavigationDropResolution | null>(null);
   let navigationReorder = $state.raw<NavigationReorder | null>(null);
   let navigationFolderOpenTimer: number | null = null;
+  /** The row whose actions a still touch hold asked to open, numbered so each request applies once. */
+  let navigationRowActions = $state.raw<{ item: NotesNavigationDragItem; sequence: number } | null>(null);
+  let navigationRowActionsSequence = 0;
+
+  function requestNavigationRowActions(item: NotesNavigationDragItem): void {
+    navigationRowActionsSequence += 1;
+    navigationRowActions = { item, sequence: navigationRowActionsSequence };
+  }
+
+  function navigationRowActionsFor(item: NotesNavigationDragItem): number {
+    const actions = navigationRowActions;
+    return actions?.item.kind === item.kind && actions.item.id === item.id ? actions.sequence : 0;
+  }
+
   let navigationAutoScrollFrame: number | null = null;
   let navigationDragCard = $state<NavigationDragCardState | null>(null);
   let navigationDragCardSequence = 0;
@@ -710,7 +838,7 @@
     unavailableWorkingFolderIds: [],
   });
   let workingMarkdownLoading = $state(false);
-  let workingMarkdownError = $state<string | null>(null);
+  let workingMarkdownError = $state<NotesFailure | null>(null);
   let workingMarkdownGeneration = 0;
   let workingMarkdownTreeProjectId: string | null = null;
 
@@ -890,11 +1018,13 @@
   }
 
   $effect(() => {
-    if (pendingArchivePage || pendingTrashPage || pendingDeleteFolder) requestConfirmDialog();
+    if (pendingArchivePage || pendingTrashPage || pendingDeleteFolder) {
+      requestConfirmDialog();
+    }
   });
 
-  function createPage(folderId: string | null = creationFolderId): void {
-    if (!onBeforeDocumentNavigation()) return;
+  async function createPage(folderId: string | null = creationFolderId): Promise<void> {
+    if (!(await onBeforeDocumentNavigation())) return;
     if (folderId) notes.setFolderCollapsed(folderId, false);
     if (notes.viewMode === "archive") notes.closeArchive();
     if (notes.viewMode === "trash") notes.closeTrash();
@@ -902,8 +1032,8 @@
     closePanel();
   }
 
-  function createSubpage(parentPageId: string): void {
-    if (!onBeforeDocumentNavigation()) return;
+  async function createSubpage(parentPageId: string): Promise<void> {
+    if (!(await onBeforeDocumentNavigation())) return;
     void notes.createSubpage(parentPageId, "", { openMode: "full" });
     closePanel();
   }
@@ -923,18 +1053,24 @@
     }
   }
 
-  function selectPrimaryPage(pageId: string): void {
-    if (!onBeforeDocumentNavigation()) return;
+  async function selectPrimaryPage(pageId: string): Promise<void> {
+    if (!(await onBeforeDocumentNavigation())) return;
     if (notes.viewMode === "archive") notes.closeArchive();
     if (notes.viewMode === "trash") notes.closeTrash();
-    void notes.selectPage(pageId, { openMode: "full" }).catch((error) => {
-      console.error("open Notes page failed", error);
+    const requestedProjectId = projectId;
+    pageOpenFailure = null;
+    void notes.selectPage(pageId, { openMode: "full" }).catch((error: unknown) => {
+      pageOpenFailure = {
+        projectId: requestedProjectId,
+        pageId,
+        failure: notesFailure(error, t("notes.pageOpenFailed")),
+      };
     });
     closePanel();
   }
 
   function openPageInNewTab(pageId: string, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", { kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
+    openPlaceInTab("notes", projectId, { type: "notes-page", id: pageId }, intent);
   }
 
   async function refreshWorkingMarkdown(): Promise<void> {
@@ -966,7 +1102,7 @@
     } catch (error) {
       if (generation !== workingMarkdownGeneration || projectId !== requestedProjectId) return;
       workingMarkdownTree = { roots: [], unavailableWorkingFolderIds: [] };
-      workingMarkdownError = error instanceof Error ? error.message : String(error);
+      workingMarkdownError = notesFailure(error, t("notes.workingMarkdown.treeLoadFailed"));
     } finally {
       if (generation === workingMarkdownGeneration) workingMarkdownLoading = false;
     }
@@ -1061,7 +1197,8 @@
     parentFolderId: string | null = creationFolderId,
   ): Promise<void> {
     if (!projectId) return;
-    folderActionError = null;
+    const requestedProjectId = projectId;
+    folderActionFailure = null;
     try {
       const folder = await notes.createFolder(
         projectId,
@@ -1073,28 +1210,39 @@
       folderRenameTargetId = folder.id;
       folderRenameRequestId += 1;
     } catch (error) {
-      folderActionError = error instanceof Error ? error.message : String(error);
+      folderActionFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.folderActionFailed")),
+      };
     }
   }
 
   async function renameFolder(folderId: string, name: string): Promise<boolean> {
-    folderActionError = null;
+    const requestedProjectId = projectId;
+    folderActionFailure = null;
     try {
       await notes.renameFolder(folderId, name);
       return true;
     } catch (error) {
-      folderActionError = error instanceof Error ? error.message : String(error);
+      folderActionFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.folderActionFailed")),
+      };
       return false;
     }
   }
 
   async function moveFolder(folderId: string, parentFolderId: string | null): Promise<void> {
-    folderActionError = null;
+    const requestedProjectId = projectId;
+    folderActionFailure = null;
     try {
       await notes.moveFolder(folderId, parentFolderId);
       if (parentFolderId) notes.setFolderCollapsed(parentFolderId, false);
     } catch (error) {
-      folderActionError = error instanceof Error ? error.message : String(error);
+      folderActionFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.folderActionFailed")),
+      };
     }
   }
 
@@ -1146,11 +1294,15 @@
     const folder = pendingDeleteFolder;
     pendingDeleteFolder = null;
     if (!folder) return;
-    folderActionError = null;
+    const requestedProjectId = projectId;
+    folderActionFailure = null;
     try {
       await notes.deleteFolder(folder.id);
     } catch (error) {
-      folderActionError = error instanceof Error ? error.message : String(error);
+      folderActionFailure = {
+        projectId: requestedProjectId,
+        failure: notesFailure(error, t("notes.folderActionFailed")),
+      };
     }
   }
 </script>
@@ -1193,7 +1345,7 @@
           class="explorer-icon"
           aria-label={t("notes.expandExplorerSidebar")}
           aria-expanded="false"
-          data-app-tooltip={t("notes.expandExplorerSidebar")}
+          data-app-tooltip={t("common.withShortcut", t("notes.expandExplorerSidebar"), formatShortcut(SIDEBAR_TOGGLE_SHORTCUT))}
           onclick={() => {
             void setExplorerCollapsed(false);
           }}
@@ -1292,7 +1444,7 @@
         class="explorer-icon ml-auto"
         aria-label={t("notes.collapseExplorerSidebar")}
         aria-expanded="true"
-        data-app-tooltip={t("notes.collapseExplorerSidebar")}
+        data-app-tooltip={t("common.withShortcut", t("notes.collapseExplorerSidebar"), formatShortcut(SIDEBAR_TOGGLE_SHORTCUT))}
         onclick={() => {
           void setExplorerCollapsed(true);
         }}
@@ -1307,13 +1459,23 @@
   {/if}
 
   {#if folderActionError}
-    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={t("notes.folderActionFailed", folderActionError)} />
+    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={folderActionError.message} copy={folderActionError.detail} />
   {/if}
   {#if notes.trashActionError}
-    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={t("notes.trashFailed", notes.trashActionError)} />
+    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={t("notes.trashFailed")} copy={notes.trashActionError} />
   {/if}
   {#if navigationDragError}
-    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={t("notes.navigationMoveFailed", navigationDragError)} />
+    <Notice class="shrink-0 px-3 py-2 text-[0.8rem]" message={navigationDragError.message} copy={navigationDragError.detail} />
+  {/if}
+  {#if pageOpenError}
+    {@const failedPageId = pageOpenError.pageId}
+    <Notice
+      class="shrink-0 px-3 py-2 text-[0.8rem]"
+      message={pageOpenError.failure.message}
+      copy={pageOpenError.failure.detail}
+      onRetry={() => selectPrimaryPage(failedPageId)}
+      onDismiss={() => { pageOpenFailure = null; }}
+    />
   {/if}
 
   <div
@@ -1334,11 +1496,15 @@
     use:resetCreationLocationOnBlankPointer
   >
     {#if notes.loadError}
-      <Notice class="px-1 py-2 text-[0.8rem]" message={t("notes.loadFailed", notes.loadError)} />
+      <Notice class="px-1 py-2 text-[0.8rem]" message={t("notes.loadFailed")} copy={notes.loadError} />
     {/if}
     {#if notes.loaded && treeItems.length === 0 && (mobileLayout || !workingMarkdownHasMatches) && search.trim()}
       <div class="px-1 py-2 text-[0.8rem] text-muted-foreground">
         {t("notes.noSearchResults")}
+      </div>
+    {:else if mobileLayout && projects.loaded && projects.projects.length === 0}
+      <div class="flex min-h-48 flex-col items-center justify-center px-4 py-8">
+        <ProjectCreatePrompt mobileLayout />
       </div>
     {:else if mobileLayout && notes.loaded && treeItems.length === 0}
       <div class="flex min-h-48 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
@@ -1383,7 +1549,8 @@
             collapsed={item.collapsed}
             renameRequestId={folderRenameTargetId === item.folder.id ? folderRenameRequestId : 0}
             moveTargets={folderMoveTargets(item.folder)}
-            navigationDragging={draggingNavigationItem?.kind === "folder" && draggingNavigationItem.id === item.folder.id}
+            navigationDragging={navigationItemLifted({ kind: "folder", id: item.folder.id })}
+            actionsRequest={navigationRowActionsFor({ kind: "folder", id: item.folder.id })}
             onActivate={() => {
               onCreationFolderChange(item.folder.id);
             }}
@@ -1406,6 +1573,9 @@
             onDelete={() => {
               pendingDeleteFolder = item.folder;
             }}
+            onShare={(anchor) => {
+              rowShare = { scope: { kind: "notes_folder", rootKey: item.folder.id }, title: item.folder.name, anchor };
+            }}
             onReorder={customOrderActive ? (step) => moveNavigationRow(item.key, step) : undefined}
             canMoveUp={canMoveNavigationRow(item.key, -1)}
             canMoveDown={canMoveNavigationRow(item.key, 1)}
@@ -1422,10 +1592,11 @@
             selected={item.page.id === selectedRootPageId}
             showDisclosure={false}
             highlightRequestId={item.page.id === selectedRootPageId ? currentFileHighlightRequestId : 0}
-            navigationDragging={draggingNavigationItem?.kind === "page" && draggingNavigationItem.id === item.page.id}
+            navigationDragging={navigationItemLifted({ kind: "page", id: item.page.id })}
+            actionsRequest={navigationRowActionsFor({ kind: "page", id: item.page.id })}
             onSelect={() => {
               onCreationFolderChange(notesPageContainingFolderId(item.page.id, projectPages));
-              selectPrimaryPage(item.page.id);
+              void selectPrimaryPage(item.page.id);
             }}
             onOpenInNewTab={canOpenPageTabs ? (intent) => openPageInNewTab(item.page.id, intent) : undefined}
             onRename={(title) => {
@@ -1435,19 +1606,26 @@
               notes.setPageFavorited(item.page.id, favorited);
             }}
             onCreateChild={() => {
-              createSubpage(item.page.id);
+              void createSubpage(item.page.id);
             }}
             onDuplicate={() => {
               duplicatePage(item.page);
             }}
+            onShare={(anchor) => {
+              rowShare = {
+                scope: { kind: "notes_page", rootKey: item.page.id },
+                title: notesPageTitle(item.page, t("notes.untitled")),
+                anchor,
+              };
+            }}
             moveTargets={pageMoveTargets(item.page)}
             onRequestMoveTargets={() => notes.ensureOptionalSubsystem("destinations")}
             onMove={(parent) => {
-              void notes.movePage(item.page.id, parent);
+              void movePageFromMenu(item.page.id, { parent, folder_id: null });
             }}
             folderMoveTargets={pageFolderMoveTargets(item.page)}
             onMoveToFolder={(folderId) => {
-              void notes.movePageToFolder(item.page.id, folderId);
+              void movePageFromMenu(item.page.id, { parent: { type: "workspace", workspace: true }, folder_id: folderId });
             }}
             onArchive={() => {
               pendingArchivePage = item.page;
@@ -1463,13 +1641,30 @@
         </div>
       {/each}
     {/if}
+    {#if !search.trim()}
+      <SharedWithMeSection
+        kinds={["notes_folder", "notes_page"]}
+        listsHeldWithoutParent={listsSharedShells(projectId, sharedShellsProjectId)}
+        isHere={(row) => row.kind === "notes_page"
+          ? row.heldWithoutParent || projectPages.some((page) => page.id === row.rootKey)
+          : projectFolders.some((folder) => folder.id === row.rootKey)}
+        onOpen={(row) => {
+          if (row.kind === "notes_page") {
+            void selectPrimaryPage(row.rootKey);
+            return;
+          }
+          notes.setFolderCollapsed(row.rootKey, false);
+          onCreationFolderChange(row.rootKey);
+        }}
+      />
+    {/if}
     {#if !mobileLayout}
       <NotesWorkingMarkdownTree
         tree={workingMarkdownTree}
         query={search}
         selectedFile={selectedWorkingMarkdownFile}
         loading={workingMarkdownLoading}
-        error={workingMarkdownError}
+        error={workingMarkdownError?.message ?? null}
         onSelect={onSelectWorkingMarkdownFile}
         onRefresh={() => { void refreshWorkingMarkdown(); }}
       />
@@ -1482,10 +1677,12 @@
 
 {#if panel}
   <MobileSidebarPanel
+    open={panelOpen}
     title={t("notes.explorerLabel")}
     searchLabel={t("notes.searchLabel")}
     clearSearchLabel={t("notes.clearSearch")}
     bind:query={search}
+    onOpen={() => onOpenPanel?.()}
     onClose={() => onClosePanel?.()}
   >
     {@render explorer()}
@@ -1504,7 +1701,23 @@
     forbidden={navigationDropResolution === "forbidden"}
     hint={navigationDragHint}
     durationMs={navigationDragSettleMs}
+    touch={mobileLayout}
+    iconInset={navigationDragCard.iconInset}
   />
+{/if}
+
+{#if rowShare}
+  {#key `${rowShare.scope.kind}:${rowShare.scope.rootKey}`}
+    <ShareDialogHost
+      scope={rowShare.scope}
+      title={rowShare.title}
+      anchor={rowShare.anchor}
+      {mobileLayout}
+      onClose={() => {
+        rowShare = null;
+      }}
+    />
+  {/key}
 {/if}
 
 {#if pendingArchivePage || pendingTrashPage || pendingDeleteFolder}
@@ -1571,7 +1784,10 @@
   .notes-project-explorer-mobile :global(.notes-page-row-content),
   .notes-project-explorer-mobile :global(.notes-folder-row-content),
   .notes-project-explorer-mobile :global(.notes-page-row-content > button),
-  .notes-project-explorer-mobile :global(.notes-folder-row-content > button),
+  .notes-project-explorer-mobile :global(.notes-folder-row-content > button) {
+    min-height: var(--explorer-row-height);
+  }
+
   .notes-project-explorer-mobile :global(.notes-page-action-menu > button),
   .notes-project-explorer-mobile :global(.notes-folder-action-menu > button) {
     min-height: var(--touch-target-min);

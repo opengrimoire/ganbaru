@@ -4,17 +4,45 @@ import type {
   ProjectViewId,
 } from "./types";
 
-export type ProjectToolbarPanel = "group" | "filters" | "sort" | "customize" | "settings";
+/**
+ * A header panel of a project. `settings` holds the project-wide settings (identity, members, and working
+ * folders), and `members` opens the same settings at the members, as the Share button does; `taskSettings`
+ * holds the task structure the task views share (tags, custom fields, statuses, and priorities); the rest configure the
+ * open task view.
+ */
+export type ProjectToolbarPanel = "group" | "filters" | "sort" | "customize" | "taskSettings" | "settings" | "members";
+
+/** The two panels that edit the project draft, which ask before discarding unsaved changes. */
+export type ProjectSettingsPanelScope = "project" | "tasks";
+
+/** What the settings dialog edits: a panel's half of the draft, or the defaults the project gives its Calendar events. */
+export type ProjectSettingsDialogScope = ProjectSettingsPanelScope | "calendar";
+
+/** A settings section a panel opens at, scrolled into view. */
+export type ProjectSettingsSection = "members";
+
+/** The settings draft a panel edits, or `null` for a panel that configures the open view. */
+export function projectToolbarPanelSettingsScope(panel: ProjectToolbarPanel | null): ProjectSettingsPanelScope | null {
+  if (panel === "settings" || panel === "members") return "project";
+  if (panel === "taskSettings") return "tasks";
+  return null;
+}
+
+/** The settings section a panel opens at, or `null` to open at the top. */
+export function projectToolbarPanelSettingsSection(panel: ProjectToolbarPanel | null): ProjectSettingsSection | null {
+  return panel === "members" ? "members" : null;
+}
 
 /**
  * Returns the toolbar panels that apply to a view, in toolbar order. Columns and grouping exist only in the list, and
  * sorting only where tasks keep the requested order: Gantt orders rows by date and Calendar and the dashboard by time.
+ * Task settings close the list; project settings live beside the view names instead.
  */
 export function projectToolbarPanelsForView(view: ProjectViewId): readonly ProjectToolbarPanel[] {
   const panels: ProjectToolbarPanel[] = ["filters"];
   if (view === "list" || view === "kanban") panels.push("sort");
   if (view === "list") panels.push("customize", "group");
-  panels.push("settings");
+  panels.push("taskSettings");
   return panels;
 }
 

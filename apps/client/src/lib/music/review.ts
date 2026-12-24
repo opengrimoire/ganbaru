@@ -11,7 +11,7 @@ import {
   musicYouTubeThumbnailDataUrl,
 } from "$lib/music/library/artwork-cache";
 import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
-import { orderMusicPlaylists } from "$lib/music/playlists/system";
+import { orderMusicPlaylists } from "$lib/music/playlists/order";
 import { sidecarArtworkRelativePath } from "$lib/music/artwork-identity";
 import { resolveLocalMusicPath } from "$lib/music/platform-paths";
 import { localFileSourceFromPath, parseMusicSourceInput, type MusicSource } from "./sources";

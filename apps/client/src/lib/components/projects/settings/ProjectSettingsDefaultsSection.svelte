@@ -1,6 +1,4 @@
 <script lang="ts">
-  import EventColorPicker from "$lib/components/calendar/EventColorPicker.svelte";
-  import type { EventColor } from "$lib/calendar/types";
   import { commitIntegerDraft, panelInputKeydown } from "$lib/calendar/event-panel-utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
@@ -31,6 +29,7 @@
     type ProjectDurationPresetValue,
     type ProjectDurationUnit,
   } from "$lib/projects/settings/duration";
+  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
@@ -39,19 +38,16 @@
     FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS,
     type FocusIdleThresholdMinutes,
   } from "$lib/stores/preference-options";
-  import type { Theme } from "$lib/themes";
-  import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { cn } from "$lib/utils";
   import ProjectSettingsPlaylistRows from "./ProjectSettingsPlaylistRows.svelte";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
 
   let {
-    theme,
     pomodoroOptions,
     pomodoroPresetLabel,
-    projectColorDraft = $bindable<EventColor | undefined>(),
     projectDefaultEventNameDraft = $bindable<string>(),
-    projectDefaultEventNamePlaceholder,
     projectEventTimeModeDraft = $bindable<ProjectDefaultEventTimeMode>(),
     projectDurationDraft = $bindable<string>(),
     projectPomodoroModeDraft = $bindable<ProjectDefaultPomodoroMode>(),
@@ -72,13 +68,11 @@
     musicAssignmentsDisabled = false,
     musicAssignmentsAvailable = true,
     idleDetectionAvailable = true,
+    projectEditable = true,
   }: {
-    theme: Theme;
     pomodoroOptions: readonly PomodoroPresetKey[];
     pomodoroPresetLabel: (preset: PomodoroPresetKey) => string;
-    projectColorDraft: EventColor | undefined;
     projectDefaultEventNameDraft: string;
-    projectDefaultEventNamePlaceholder?: string;
     projectEventTimeModeDraft: ProjectDefaultEventTimeMode;
     projectDurationDraft: string;
     projectPomodoroModeDraft: ProjectDefaultPomodoroMode;
@@ -99,9 +93,19 @@
     musicAssignmentsDisabled?: boolean;
     musicAssignmentsAvailable?: boolean;
     idleDetectionAvailable?: boolean;
+    /** Whether the viewer may change the project's own defaults; music assignments stay personal. */
+    projectEditable?: boolean;
   } = $props();
 
   const { t } = getLocalization();
+  const preferences = getPreferences();
+
+  const usesGlobalIdleSettings = $derived(projectIdleSettingsSourceDraft === "global");
+  /** The idle values the project follows: the global Focus settings, or its own. */
+  const shownIdlePauseEnabled = $derived(usesGlobalIdleSettings ? preferences.focusIdlePauseOnEventCreate : projectIdlePauseEnabledDraft);
+  const shownIdleThresholdMinutes = $derived(usesGlobalIdleSettings ? preferences.focusIdleThresholdMinutes : projectIdleThresholdMinutesDraft);
+
+  let confirmingIdlePauseOff = $state(false);
 
   type SelectOption = { value: string; label: string; summary?: string };
   type PomodoroSelectValue = "none" | PomodoroPresetKey | "custom";
@@ -378,6 +382,12 @@
     projectIdleSettingsSourceDraft = checked ? "global" : "custom";
   }
 
+  /** Turning idle pause off asks first, as the Focus settings do. */
+  function setIdlePauseEnabled(checked: boolean): void {
+    if (checked) projectIdlePauseEnabledDraft = true;
+    else confirmingIdlePauseOff = true;
+  }
+
   function setIdleThresholdMinutes(value: string): void {
     const minutes = Number(value);
     if (Number.isInteger(minutes) && isFocusIdleThresholdMinutes(minutes)) {
@@ -461,30 +471,16 @@
 </script>
 
 <section class="flex flex-col gap-1.5">
-  <ProjectSettingsSectionHeading label={t("projects.settings.defaults")} />
   <div class="flex flex-col gap-1.5">
+    <fieldset class="contents" disabled={!projectEditable}>
     <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventName")}</span>
       <input
         bind:value={projectDefaultEventNameDraft}
-        placeholder={projectDefaultEventNamePlaceholder ?? t("common.none")}
+        placeholder={t("common.none")}
         aria-label={t("projects.settings.defaultEventName")}
         class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground max-[480px]:w-full"
         onpointerdown={moveTextInputCaretToPointer}
-      />
-    </div>
-
-    <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-      <div class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.color")}</div>
-      <EventColorPicker
-        color={projectColorDraft}
-        {theme}
-        ariaLabel={t("projects.settings.selectColor")}
-        displayLabel
-        class="w-44 max-[480px]:w-full"
-        onSelect={(color) => {
-          projectColorDraft = color;
-        }}
       />
     </div>
 
@@ -535,7 +531,7 @@
 
     {#if projectPomodoroModeDraft === "custom"}
       <div class="flex justify-end px-1 py-1">
-        <div class="project-pomodoro-rhythm flex h-7 w-56 min-w-0 items-center justify-end gap-1.5 text-[0.733333rem] text-muted-foreground max-[480px]:w-full max-[480px]:justify-start">
+        <div class="project-pomodoro-rhythm flex h-(--control-height) w-56 min-w-0 items-center justify-end gap-1.5 text-[0.733333rem] text-muted-foreground max-[480px]:w-full max-[480px]:justify-start">
           {#each pomodoroCustomFields as field, fieldIndex}
             <span>{field.compactLabel}</span>
             <label class="contents">
@@ -566,29 +562,33 @@
       onChange={setUseGlobalIdleSettings}
     />
 
-    {#if projectIdleSettingsSourceDraft === "custom"}
+    <!-- Global idle settings stay visible but off, so the person can see what the project follows. -->
+    <div class={cn("flex flex-col gap-1.5", usesGlobalIdleSettings && "cursor-not-allowed opacity-50")}>
       <SwitchField
         label={t("projects.settings.idlePauseDefault")}
-        checked={projectIdlePauseEnabledDraft}
-        onChange={(checked) => {
-          projectIdlePauseEnabledDraft = checked;
-        }}
+        checked={shownIdlePauseEnabled}
+        disabled={usesGlobalIdleSettings}
+        onChange={setIdlePauseEnabled}
       />
 
-      <Select
-        label={t("projects.settings.idleThreshold")}
-        value={String(projectIdleThresholdMinutesDraft)}
-        options={idleThresholdOptions}
-        onChange={setIdleThresholdMinutes}
-        class="w-44"
-      />
+      <div class={cn("flex flex-col", !usesGlobalIdleSettings && !shownIdlePauseEnabled && "cursor-not-allowed opacity-50")}>
+        <Select
+          label={t("projects.settings.idleThreshold")}
+          value={String(shownIdleThresholdMinutes)}
+          options={idleThresholdOptions}
+          disabled={usesGlobalIdleSettings || !shownIdlePauseEnabled}
+          onChange={setIdleThresholdMinutes}
+          class="w-44"
+        />
+      </div>
+    </div>
     {/if}
-    {/if}
+    </fieldset>
 
     {#if musicAssignmentsAvailable}
       <div class="flex min-w-0 flex-col gap-1.5">
         {#if musicAssignmentsError}
-          <Notice class="px-1 py-1 text-xs" message={musicAssignmentsError} onRetry={onRetryMusicAssignments} />
+          <Notice class="px-1 py-1 text-xs" message={t("projects.settings.musicLoadFailed")} copy={musicAssignmentsError} onRetry={onRetryMusicAssignments} />
         {/if}
         <ProjectSettingsPlaylistRows
           assignments={musicAssignments}
@@ -601,6 +601,22 @@
     {/if}
   </div>
 </section>
+
+{#if confirmingIdlePauseOff}
+  <ConfirmDialog
+    title={t("settings.focus.idlePauseConfirmTitle")}
+    message={t("settings.focus.idlePauseConfirmMessage")}
+    confirmLabel={t("settings.focus.turnOff")}
+    cancelLabel={t("settings.focus.keepOn")}
+    onConfirm={() => {
+      projectIdlePauseEnabledDraft = false;
+      confirmingIdlePauseOff = false;
+    }}
+    onCancel={() => {
+      confirmingIdlePauseOff = false;
+    }}
+  />
+{/if}
 
 <style>
   .project-pomodoro-number {

@@ -1,67 +1,169 @@
 <script lang="ts">
-  import ExternalLink from "@lucide/svelte/icons/external-link";
-  import ArrowRight from "@lucide/svelte/icons/arrow-right";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { onDestroy, type Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import VaultLanguageDropdown from "./VaultLanguageDropdown.svelte";
-  import AboutInformationDialog from "./AboutInformationDialog.svelte";
-  import { onboardingPrimaryAction } from "$lib/vault/onboarding-primary-action";
+  import type { OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
+  import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
+  import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
+  import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
+  import { loadWelcomeWebsitesStep } from "$lib/vault/welcome-websites-loader";
+  import { clampWelcomeStep, welcomeProgress, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
+  import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
+  import WelcomeAboutStep from "./welcome/WelcomeAboutStep.svelte";
+  import WelcomeBlockingStep from "./welcome/WelcomeBlockingStep.svelte";
+  import WelcomeCalendarStep from "./welcome/WelcomeCalendarStep.svelte";
+  import WelcomeChatStep from "./welcome/WelcomeChatStep.svelte";
+  import WelcomeLanguageStep from "./welcome/WelcomeLanguageStep.svelte";
+  import WelcomeLimitsStep from "./welcome/WelcomeLimitsStep.svelte";
+  import WelcomeMusicStep from "./welcome/WelcomeMusicStep.svelte";
+  import WelcomeNotesStep from "./welcome/WelcomeNotesStep.svelte";
+  import WelcomeProfileStep from "./welcome/WelcomeProfileStep.svelte";
+  import WelcomeProjectsStep from "./welcome/WelcomeProjectsStep.svelte";
+  import WelcomeQuickNotesStep from "./welcome/WelcomeQuickNotesStep.svelte";
+  import WelcomeTasksStep from "./welcome/WelcomeTasksStep.svelte";
 
-  let { onContinue }: { onContinue: () => void } = $props();
+  /**
+   * The welcome screens of one `stage`: the language and the data screen the shell draws in `data` before the vault
+   * exists, or the feature tour once it is open. Every screen shares one navigation bar that stays in place at the
+   * bottom while the screens change above it at once, so moving between them never shifts the buttons. The last
+   * screen's primary action is `last`, such as the default location on the data screen; the shell's other data choices
+   * sit in the data screen itself. `step` is bindable so a shell can start on a later screen or show the progress in
+   * its own chrome; with `showStepDots`, the navigation shows it across every first-use screen instead. The tour's
+   * first screen shows Back disabled, since the screens before it cannot be chosen again. With `replay`, the tour counts
+   * its screens with their own dots, as a temporary entry to replay the onboarding tour during development.
+   */
+  let {
+    stage,
+    step = $bindable(0),
+    showStepDots = true,
+    data,
+    last,
+    lastBackDisabled = false,
+    lastSecondary,
+    replay = false,
+    onDisplayNameSaved,
+  }: {
+    stage: WelcomeStage;
+    step?: number;
+    showStepDots?: boolean;
+    /** The data screen, which the setup stage needs. */
+    data?: Snippet;
+    last: OnboardingNavPrimary;
+    /** Keeps Back off the last screen while its action is running. */
+    lastBackDisabled?: boolean;
+    /** What the last screen shows above its primary action, such as why that action failed. */
+    lastSecondary?: Snippet;
+    /** Temporary entry to replay the onboarding tour during development. */
+    replay?: boolean;
+    /** Runs once the profile screen saved a new display name, where Notes may already hold the previous one. */
+    onDisplayNameSaved?: () => Promise<unknown>;
+  } = $props();
 
   const { t } = getLocalization();
-  const SOURCE_URL = "https://github.com/opengrimoire/ganbaru";
-  let informationDialog = $state<"license" | "acknowledgments" | null>(null);
-  let sourceError = $state(false);
+  const steps = $derived(welcomeStageSteps(stage));
+  const index = $derived(clampWelcomeStep(stage, step));
+  const current = $derived(steps[index]);
+  const onLast = $derived(index === steps.length - 1);
+  let profileReady = $state(false);
+  /** The projects typed on their screen, kept while the person moves between screens and saved as they leave it. */
+  let ownProjects = $state.raw<OwnProjectsEditor | null>(null);
+  const saving = $derived(ownProjects?.saving ?? false);
+  onDestroy(() => ownProjects?.dispose());
+  let navHeight = $state(0);
+  /** Whether the screen still needs something before the person can move on. */
+  const blocked = $derived(current === "profile" && !profileReady);
+  /** A repeated project name turns Continue off, while Enter still saves and so goes to the name to correct. */
+  const projectNameTaken = $derived(current === "ownProjects" && (ownProjects?.nameTaken ?? false));
+  const progress = $derived(
+    !showStepDots ? undefined : replay ? { index, count: steps.length } : welcomeProgress(stage, index),
+  );
 
-  async function openSource(): Promise<void> {
-    sourceError = false;
-    try {
-      await openUrl(SOURCE_URL);
-    } catch (error: unknown) {
-      console.warn("Failed to open source repository:", error);
-      sourceError = true;
-    }
+  // Some screens load their own module, so the screen before each starts the load and Continue shows it at once.
+  $effect(() => {
+    if (nearing("websites")) preload(loadWelcomeWebsitesStep());
+    if (nearing("extension")) preload(loadWelcomeExtensionStep());
+    if (nearing("agents")) preload(loadWelcomeAgentsStep());
+    if (nearing("ownProjects")) preload(loadWelcomeOwnProjectsStep());
+  });
+
+  function nearing(target: WelcomeStep): boolean {
+    const targetIndex = (steps as readonly WelcomeStep[]).indexOf(target);
+    return targetIndex !== -1 && index >= targetIndex - 1;
+  }
+
+  function preload(loading: Promise<unknown>): void {
+    loading.catch((error: unknown) => {
+      console.warn("Could not load the next welcome screen:", error);
+    });
+  }
+
+  async function next(): Promise<void> {
+    if (onLast || blocked || saving) return;
+    const following = index + 1;
+    if (current === "ownProjects" && ownProjects !== null && !await ownProjects.save()) return;
+    step = following;
+  }
+
+  function back(): void {
+    if (index > 0 && !saving) step = index - 1;
   }
 </script>
 
-<section class="h-full overflow-y-auto px-5 min-[560px]:px-8">
-  <div class="mx-auto grid min-h-full w-full max-w-xl grid-rows-[minmax(2rem,1fr)_auto_minmax(2rem,1fr)] py-6 min-[760px]:py-8">
-    <div class="flex items-end pb-6"><VaultLanguageDropdown /></div>
-
-    <div class="space-y-8">
-      <div class="space-y-4">
-        <h1 class="text-3xl font-semibold leading-tight tracking-tight text-foreground min-[560px]:text-4xl">
-          {t("vaultSetup.welcomeTitle")}
-        </h1>
-        <p class="text-base leading-7 text-muted-foreground">
-          {t("settings.about.summaryDetails")}
-        </p>
-      </div>
-
-      <div class="flex flex-wrap gap-x-5 gap-y-3 border-t border-border pt-5">
-        <button type="button" class="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-foreground underline-offset-4 hover:underline" onclick={() => { informationDialog = "license"; }}>
-          {t("vaultSetup.licenseButton")}
-        </button>
-        <button type="button" class="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-foreground underline-offset-4 hover:underline" onclick={() => { informationDialog = "acknowledgments"; }}>
-          {t("settings.about.acknowledgmentsHeading")}
-        </button>
-        <button type="button" class="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-foreground underline-offset-4 hover:underline" onclick={() => void openSource()}>
-          {t("vaultSetup.sourceCode")}
-          <ExternalLink size={15} strokeWidth={1.8} aria-hidden="true" />
-        </button>
-      </div>
-      {#if sourceError}<p role="alert" class="text-sm text-destructive">{t("vaultSetup.sourceOpenError")}</p>{/if}
-
-      <button use:onboardingPrimaryAction type="button" class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 min-[560px]:w-auto" onclick={onContinue}>
-        {t("vaultSetup.continue")}
-        <ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
-      </button>
+<div class="@container flex h-full flex-col" style:--onboarding-nav-height="{navHeight}px">
+  <div class="relative min-h-0 flex-1 overflow-hidden">
+    <div class="absolute inset-0">
+      {#if current === "data"}
+        {@render data?.()}
+      {:else if current === "language"}
+        <WelcomeLanguageStep />
+      {:else if current === "calendar"}
+        <WelcomeCalendarStep />
+      {:else if current === "blocking"}
+        <WelcomeBlockingStep />
+      {:else if current === "limits"}
+        <WelcomeLimitsStep />
+      {:else if current === "websites"}
+        {#await loadWelcomeWebsitesStep() then WelcomeWebsitesStep}
+          <WelcomeWebsitesStep />
+        {/await}
+      {:else if current === "extension"}
+        {#await loadWelcomeExtensionStep() then WelcomeExtensionStep}
+          <WelcomeExtensionStep />
+        {/await}
+      {:else if current === "music"}
+        <WelcomeMusicStep />
+      {:else if current === "projects"}
+        <WelcomeProjectsStep />
+      {:else if current === "tasks"}
+        <WelcomeTasksStep />
+      {:else if current === "profile"}
+        <WelcomeProfileStep bind:canContinue={profileReady} onContinue={next} {onDisplayNameSaved} />
+      {:else if current === "ownProjects"}
+        {#await loadWelcomeOwnProjectsStep() then WelcomeOwnProjectsStep}
+          <WelcomeOwnProjectsStep bind:editor={ownProjects} onContinue={next} />
+        {/await}
+      {:else if current === "notes"}
+        <WelcomeNotesStep />
+      {:else if current === "quickNotes"}
+        <WelcomeQuickNotesStep />
+      {:else if current === "chat"}
+        <WelcomeChatStep />
+      {:else if current === "agents"}
+        {#await loadWelcomeAgentsStep() then WelcomeAgentsStep}
+          <WelcomeAgentsStep />
+        {/await}
+      {:else}
+        <WelcomeAboutStep />
+      {/if}
     </div>
-    <div></div>
   </div>
-</section>
 
-{#if informationDialog}
-  <AboutInformationDialog kind={informationDialog} onClose={() => { informationDialog = null; }} />
-{/if}
+  <OnboardingNav
+    bind:height={navHeight}
+    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next, disabled: blocked || projectNameTaken, busy: saving }}
+    onBack={index > 0 ? back : undefined}
+    backLocked={stage === "tour" && !replay}
+    backDisabled={saving || (onLast && lastBackDisabled)}
+    secondary={onLast ? lastSecondary : undefined}
+    {progress}
+  />
+</div>

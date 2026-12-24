@@ -65,6 +65,10 @@ export type AppNavigationShortcut =
   /** Zero-based position; the ninth position means the last tab. */
   | { type: "tab"; index: number }
   | { type: "new-tab" }
+  /** Give the active tab's address field the keyboard, as F6 and Mod+L do in a browser. */
+  | { type: "address" }
+  /** Reload the active tab, as F5 and Mod+R do in a browser. */
+  | { type: "reload-tab" }
   | { type: "reopen-tab" }
   | { type: "close-tab" };
 
@@ -84,9 +88,76 @@ export function appNavigationShortcut(
   if (hasOnlyShortcutModifier(event) && (event.key === "PageUp" || event.key === "PageDown")) {
     return { type: "relative-tab", direction: event.key === "PageUp" ? -1 : 1 };
   }
+  const bare = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+  if (event.key === "F6" && bare) return { type: "address" };
+  if (event.key === "F5" && bare) return { type: "reload-tab" };
   if (hasOnlyShortcutModifier(event, { shift: true }) && key === "t") return { type: "reopen-tab" };
   if (!hasOnlyShortcutModifier(event)) return null;
   if (key === "t") return { type: "new-tab" };
+  if (key === "l") return { type: "address" };
+  if (key === "r") return { type: "reload-tab" };
   if (key === "w") return { type: "close-tab" };
   return null;
+}
+
+/**
+ * Zero-based row a bare digit key picks in a numbered menu: 1 to 9 pick the first nine rows and 0 the tenth. The
+ * physical key counts too, so layouts that type digits with Shift still work; any other modifier, or a key in an
+ * active composition, picks nothing.
+ */
+export function menuDigitIndex(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "code" | "isComposing">,
+): number | null {
+  if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return null;
+  const digit = /^[0-9]$/.test(event.key) ? event.key : /^(?:Digit|Numpad)([0-9])$/.exec(event.code)?.[1];
+  if (digit === undefined) return null;
+  return digit === "0" ? 9 : Number(digit) - 1;
+}
+
+/**
+ * Whether a key is the new item shortcut, the platform modifier with N, which runs a surface's primary create action.
+ * A key in an active composition never matches.
+ */
+export function isNewItemShortcut(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "isComposing">,
+  platform: string = currentPlatform(),
+): boolean {
+  return !event.isComposing && event.key.toLowerCase() === "n" && hasOnlyShortcutModifier(event, {}, platform);
+}
+
+/** The shortcut that shows or hides the Notes or Chat sidebar, as tooltips and Settings show it. */
+export const SIDEBAR_TOGGLE_SHORTCUT = `${SHORTCUT_MODIFIER_TOKEN} + Shift + B`;
+
+/**
+ * Whether a key is the sidebar toggle, the platform modifier with Shift and B. No text editor uses it, so it also works
+ * while typing. A key in an active composition never matches.
+ */
+export function isSidebarToggleShortcut(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "isComposing">,
+  platform: string = currentPlatform(),
+): boolean {
+  return !event.isComposing && event.key.toLowerCase() === "b" && hasOnlyShortcutModifier(event, { shift: true }, platform);
+}
+
+/**
+ * Shortcuts of the desktop title bar's panels and actions, as tooltips, menus, and Settings show them. They live here
+ * rather than with the title bar's key handling so views shared with Android can show them.
+ */
+export const TITLE_BAR_SHORTCUTS = {
+  diagnostics: `${SHORTCUT_MODIFIER_TOKEN} + Shift + D`,
+  music: `${SHORTCUT_MODIFIER_TOKEN} + Shift + M`,
+  notifications: `${SHORTCUT_MODIFIER_TOKEN} + Shift + N`,
+  quickNotes: `${SHORTCUT_MODIFIER_TOKEN} + Shift + Q`,
+  settings: `${SHORTCUT_MODIFIER_TOKEN} + ,`,
+  themePicker: `${SHORTCUT_MODIFIER_TOKEN} + Shift + O`,
+  themeToggle: `${SHORTCUT_MODIFIER_TOKEN} + Shift + L`,
+} as const;
+
+export type CloseWindowShortcutEvent = Pick<KeyboardEvent, "key"> & KeyboardModifierState;
+
+/** Whether a key closes the window: the platform modifier and W, with or without Shift. */
+export function isCloseWindowShortcut(event: CloseWindowShortcutEvent): boolean {
+  const key = event.key.toLowerCase();
+  if (key !== "w") return false;
+  return hasOnlyShortcutModifier(event) || hasOnlyShortcutModifier(event, { shift: true });
 }

@@ -10,6 +10,11 @@ export type ProjectListTaskMenu = "status" | "priority" | "start" | "due";
 export interface ProjectListInteractionControllerContext {
   getSelectedTaskIds: () => string[];
   selectedTaskIdsChanged: (taskIds: string[]) => void;
+  /**
+   * Whether start and due date menus open as portaled dialogs. A dialog sits outside its cell and closes from its
+   * own backdrop, so an outside press must not unmount it before the press becomes a click on the content below.
+   */
+  dateMenusAreDialogs: boolean;
 }
 
 export class ProjectListInteractionController {
@@ -19,6 +24,8 @@ export class ProjectListInteractionController {
   startDateMenuTaskId = $state<string | null>(null);
   dueDateMenuTaskId = $state<string | null>(null);
   private expansion = $state<CollectionRowExpansion>({ collapsedIds: new Set(), openedIds: new Set() });
+  /** Groups of a non-section grouping that the person collapsed during this visit; groups start expanded. */
+  private collapsedGroupKeys = $state<ReadonlySet<string>>(new Set());
 
   constructor(private readonly context: ProjectListInteractionControllerContext) {}
 
@@ -29,6 +36,17 @@ export class ProjectListInteractionController {
 
   toggleTaskExpanded(task: ProjectTask, hasSubtasks: boolean): void {
     this.expansion = toggledCollectionRowExpansion(task.id, hasSubtasks, this.expansion);
+  }
+
+  /** Whether a group of a non-section grouping shows its tasks. */
+  groupExpanded(groupKey: string): boolean {
+    return !this.collapsedGroupKeys.has(groupKey);
+  }
+
+  toggleGroupExpanded(groupKey: string): void {
+    const next = new Set(this.collapsedGroupKeys);
+    if (!next.delete(groupKey)) next.add(groupKey);
+    this.collapsedGroupKeys = next;
   }
 
   private selectedIds(): Set<string> {
@@ -91,7 +109,11 @@ export class ProjectListInteractionController {
     if (this.priorityMenuTaskId && !target.closest("[data-list-priority-menu-root='true']")) {
       this.priorityMenuTaskId = null;
     }
-    if ((this.startDateMenuTaskId || this.dueDateMenuTaskId) && !target.closest("[data-list-date-menu-root='true']")) {
+    if (
+      !this.context.dateMenusAreDialogs
+      && (this.startDateMenuTaskId || this.dueDateMenuTaskId)
+      && !target.closest("[data-list-date-menu-root='true']")
+    ) {
       this.startDateMenuTaskId = null;
       this.dueDateMenuTaskId = null;
     }

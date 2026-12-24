@@ -22,11 +22,35 @@ pub struct VaultConfigPatch {
 }
 
 /// Read the active vault's effective preference view as one JSON object. Missing stores read
-/// as defaults.
+/// as defaults. A busy database fails as `{ "kind": "databaseBusy", "message" }` so launch can
+/// retry it; every other failure is its message.
 #[tauri::command]
-pub async fn vault_read_config(app: tauri::AppHandle) -> Result<String, String> {
-    let view = super::preferences::effective_view(&app).await?;
-    serde_json::to_string(&*view).map_err(|error| format!("encode vault configuration: {error}"))
+pub async fn vault_read_config(app: tauri::AppHandle) -> Result<String, ConfigReadError> {
+    let view = super::preferences::read_view(&app)
+        .await
+        .map_err(ConfigReadError)?;
+    serde_json::to_string(&*view)
+        .map_err(|error| ConfigReadError(format!("encode vault configuration: {error}").into()))
+}
+
+/// The error of [`vault_read_config`] as the frontend receives it.
+#[derive(Debug)]
+pub struct ConfigReadError(super::preferences::ViewReadError);
+
+impl serde::Serialize for ConfigReadError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use super::preferences::ViewReadError;
+        use serde::ser::SerializeStruct;
+        match &self.0 {
+            ViewReadError::Busy(message) => {
+                let mut busy = serializer.serialize_struct("ConfigReadError", 2)?;
+                busy.serialize_field("kind", "databaseBusy")?;
+                busy.serialize_field("message", message)?;
+                busy.end()
+            }
+            ViewReadError::Failed(message) => serializer.serialize_str(message),
+        }
+    }
 }
 
 pub(super) fn validate_config_patch_path(path: &[String]) -> Result<(), String> {
@@ -70,6 +94,27 @@ pub async fn vault_patch_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::preferences::ViewReadError;
+
+    #[test]
+    fn a_busy_read_fails_as_a_typed_error_and_any_other_as_its_message() {
+        let busy = serde_json::to_value(ConfigReadError(ViewReadError::Busy(
+            "read portable preferences: pool timed out".to_owned(),
+        )))
+        .unwrap();
+        assert_eq!(
+            busy,
+            serde_json::json!({
+                "kind": "databaseBusy",
+                "message": "read portable preferences: pool timed out",
+            })
+        );
+        let failed = serde_json::to_value(ConfigReadError(ViewReadError::Failed(
+            "vault folder is missing".to_owned(),
+        )))
+        .unwrap();
+        assert_eq!(failed, serde_json::json!("vault folder is missing"));
+    }
 
     #[test]
     fn config_patch_paths_refuse_prototype_empty_and_oversized_segments() {

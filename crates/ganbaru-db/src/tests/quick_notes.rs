@@ -1,4 +1,4 @@
-use super::helpers::migrated_memory_pool;
+use super::helpers::{migrated_memory_pool, unseeded_memory_pool};
 
 #[test]
 fn schema_creates_normalized_quick_notes_storage() {
@@ -10,6 +10,7 @@ fn schema_creates_normalized_quick_notes_storage() {
             "quick_note_text_runs",
             "quick_note_images",
             "quick_notes_search_fts",
+            "quick_notes_search_rows",
         ] {
             let exists: i64 =
                 sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name = ?")
@@ -143,7 +144,7 @@ fn tags_have_no_count_limit() {
 #[test]
 fn notes_and_tags_capture_their_columns_index_search_and_clear_deleted_tags() {
     super::block_on(async {
-        let pool = migrated_memory_pool().await;
+        let pool = unseeded_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO quick_note_tags (id, name, order_key) VALUES ('tag-a', 'Work', 'a0');
              INSERT INTO quick_notes (id, title, body_plain_text, tag_id, order_key)
@@ -170,7 +171,7 @@ fn notes_and_tags_capture_their_columns_index_search_and_clear_deleted_tags() {
         .unwrap();
         assert_eq!(captures.len(), 3);
         assert!(captures.iter().all(|(table_id, _, mask, created)| {
-            *created == 1 && *mask == if *table_id == 1 { 31 } else { 511 }
+            *created == 1 && *mask == if *table_id == 1 { 63 } else { 2047 }
         }));
 
         sqlx::query("DELETE FROM quick_note_tags WHERE id = 'tag-a'")

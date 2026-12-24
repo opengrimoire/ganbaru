@@ -1,6 +1,7 @@
 import type { NotesPageCover } from "./assets";
 import type { NotesCommentDisplayName, NotesPartialUser } from "./collaboration";
 import type { NotesPageIcon } from "./core";
+import type { NotesPersonLabel } from "../people";
 
 export interface NotesPageHistorySnapshot {
   object: "page_history_snapshot";
@@ -12,6 +13,8 @@ export interface NotesPageHistorySnapshot {
   block_count: number;
   reason: string;
   created_by: NotesPartialUser;
+  /** How the viewer sees the author, or `null` when the native side named none. */
+  author: NotesPersonLabel | null;
   created_time: string;
   page_last_edited_time: string;
 }

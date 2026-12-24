@@ -1,118 +1,300 @@
 # Chat schema
 
-Chat persistence separates organizational conversation, provider execution, authorization, workspace identity, and derived presentation. This keeps a project channel stable when a provider session fails or is replaced and prevents provider-native trust from becoming application authority.
+Chat persistence keeps five concerns apart: organizational conversation, provider execution, authorization, workspace identity, and derived presentation. A project channel therefore stays stable when a provider session fails or is replaced. Provider-native trust never becomes application authority.
 
-Authorization semantics are normative in [Chat access control](../access-control.md). This document describes durable ownership and relationships.
+[Chat access control](../access-control.md) owns the authorization rules. This document describes durable ownership and relationships. The baseline migration owns exact tables and columns.
 
 ## Organizational layer
 
-The current organization layer is project-owned channels. Each project has a built-in general channel and may have additional navigable or archived channels. Channel identity, name, archive state, ordering, and membership are independent of any provider.
+Project-owned channels are the organizational layer. Each project has a built-in general channel and can have more navigable or archived channels. Channel identity, name, archive state, ordering, and membership do not depend on any provider. A conversation has exactly one channel.
 
-Projects and working folders replicate between devices, so Chat creates a project's general channel and each folder's current-folder execution environment (never for an archived folder) on demand, when a device that writes Chat lists channels, environments, or assignment targets, or resolves a run target. The general channel's ids derive from the project id, so devices agree on them; fresh vaults therefore seed no conversations. A device that cannot write Chat shows only stored rows. A conversation has exactly one channel.
+Projects and working folders replicate, so Chat creates defaults on demand. A device that writes Chat creates the project's general channel and each folder's current-folder execution environment when it first needs them. It never creates an environment for an archived folder.
 
-Organizational ids are a kind prefix and 128 random bits, or derive from their inputs when devices must agree: a reply thread's id derives from its root message and a work assignment input's id from its message. They fit the 128-byte sync row key bound. Ordinary commands archive or end organizational rows instead of deleting them: agents are archived, and an agent's channel membership ends with a removal timestamp that every reader filters. Device-local rows that reference organizational rows cascade when that row is deleted.
+- The general channel's ids derive from the project id, so devices agree on them.
+- Chat never creates an archived general channel again. Its name and default flag are fixed.
+- Fresh vaults seed no conversations.
+- A device that cannot write Chat shows only stored rows.
 
-Membership records participant identity, capability, history boundary, defaults, and current authorization revision. Personal navigation sections and last-selected channel are device-local presentation state rather than shared organization membership.
+An organizational id is a kind prefix and 128 random bits. When devices must agree, the id derives from its inputs, for example a reply thread's id from its root message. The ids of a channel and its conversation also commit to the person who created them, so a shared space can bind either row as the root of a child space.
 
-Canonical messages and coordination events retain channel identity, author or actor identity, sequence, reply or reference provenance, and delivery state. A provider transcript is not a replacement for this history.
+Ordinary commands archive or end organizational rows instead of deleting them. An agent's channel membership ends with a removal timestamp, and every reader filters it. The exception is an archived channel that a person deletes: the delete removes its conversation and everything posted in it, on every device. The app refuses this delete for two channels:
 
-Broader groups, cross-project workspaces, and direct messages are future schema work unless a later migration and feature specification introduce them.
+- The default channel, because its id derives from the project and a deleted id is never used again.
+- A channel that roots a shared or private space of its own.
+
+Device-local rows that reference an organizational row cascade when that row is deleted.
+
+A channel note is a replicated fact about how work goes in one channel, up to 1000 characters. Only a person writes a note, and a trigger refuses other editors outside the sync applier. An agent can only propose a note. An accepted note takes an id derived from the proposal, so two devices that accept one proposal write one note.
+
+A conversation membership records the participant, an owner or member role, and its removal. An agent's channel membership records only its presence, and the channel's access level sets what the agent may do. In a shared space, a conversation membership names a person or one of the writing person's published agents. Agent channel access stays personal, so another person's model overrides and access choices never reach the space. Navigation sections and the last selected channel are device-local.
+
+Canonical messages and coordination events keep channel, author, sequence, reply or reference provenance, and delivery state. A provider transcript does not replace this history.
+
+A reaction row names a message, the reacting person, and an emoji. Its sync key derives from all three, so devices converge on one row. A person writes reactions only under their own id, and a message holds at most 20 different values.
+
+A direct message is a `direct_message` conversation with no channel. Its id derives from its project, its creator, and the other person, so each person's opening finds the conversation the other created. Broader groups and cross-project workspaces are future schema work.
 
 ## Channel and provider-session links
 
-A channel can link several provider sessions over time in a stable order. The link explains which execution continuation contributed to which organizational scope and when it was active. Replacing or handing off a provider session creates or updates linkage without rewriting earlier channel history.
+A channel can link several provider sessions over time, in a stable order. A session replacement or handoff creates or updates a link. It does not rewrite earlier channel history.
 
-Provider thread rows store the continuation and execution timeline understood by the application. Provider-native IDs are opaque handles. They do not encode membership, folder authority, audience, or ownership.
+Provider thread rows store the continuation and execution timeline as the application understands it. Provider-native IDs are opaque handles. They do not encode membership, folder authority, audience, or ownership. Provider configuration is separate, so a provider change does not change historical messages or sessions.
 
-Provider configuration and model mapping are separate from provider sessions. Changing a configured provider does not mutate historical messages or sessions.
+Threads, turns, and activities stay on the device that executes the work. An enrolled phone reads the newest run of an assignment live through the [Chat live read](../sync/exchange.md#chat-live-reads-and-approvals). The read serves only an allowlisted projection, and the phone stores none of it.
 
 ## Canonical events and projections
 
-Provider events are validated, bounded, normalized, and appended as canonical application events. Sequence and projection changes commit before a lightweight frontend notification is emitted. Event, item, and request IDs that a provider numbers per process are scoped to the provider session, and a projection row keyed by a provider item ID is only ever updated by events of its own thread.
+The app validates, bounds, and normalizes provider events, then appends them as canonical application events. Sequence and projection changes commit before the app notifies the frontend. Event, item, and request IDs that a provider numbers per process are scoped to the provider session.
 
-The combined timeline, turn state, message view, command activity, usage summary, and inspector data are projections. They may be persisted for performance but remain rebuildable from canonical events and organizational messages. Projection rebuild preserves channel and authorization scope.
+The timeline, turn state, message view, command activity, usage summary, and inspector data are projections. The app can persist them, but they stay rebuildable from canonical events and organizational messages. A rebuild keeps channel and authorization scope.
 
-Provider-reported changed paths are converted to canonical relative paths only after verifying that they remain below the authorized workspace. Absolute paths, traversal, malformed paths, duplicates, and secret-bearing diagnostics are removed at ingestion.
+Turn and thread states change only along the transitions that the Chat state module declares. The app ignores a replayed event that would move a settled turn or a closed thread.
+
+The app keeps provider-reported changed paths only as relative paths that stay below the authorized workspace. Ingestion drops absolute paths, traversal, malformed paths, and diagnostics that carry secrets.
 
 ## Assignments and execution targets
 
-An organizational thread or run may remain targetless for discussion and planning. Current schema explicitly permits targetless Chat assignments. Before native work begins, the application locks the run to exactly one authorized target, either:
+An organizational thread or run can stay targetless for discussion and planning. Before native work starts, the application locks the run to exactly one authorized target:
 
 - A managed or externally bound project working folder.
 - A private scratch generation.
 
-A run cannot mix both. Target consistency constraints and service validation ensure that a selected folder or scratch environment belongs to the expected project and logical scope.
+A run cannot mix both. Constraints and service validation make sure the target belongs to the expected project and scope.
 
-Working-folder identity is portable. Managed paths are relative to the active vault. External absolute bindings, executable paths, Git identity, and current filesystem fingerprints remain device-local.
+Working-folder identity is portable. Managed paths are relative to the active vault. External absolute bindings, executable paths, Git identity, and filesystem fingerprints stay device-local.
 
-Scratch generations have logical identity, ownership, lifecycle, provenance, and cleanup state. Their native paths remain device-local. Promotion into a managed folder is an explicit transfer, not a target mutation.
+Scratch generations have logical identity, ownership, lifecycle, provenance, and cleanup state. Their native paths stay device-local. Promotion into a managed folder is an explicit transfer, not a target change.
 
-## Access profiles and authorization revisions
+### Daily agent usage
 
-Portable rows store participants, memberships, channel capabilities, history cutoffs, reusable access profiles, immutable or historically interpretable profile revisions, exact resource grants, assignments, approvals, authorization revisions, revocations, and command receipts.
+Daily agent usage replicates one row per executing device, agent, and local date. The row key includes the device, so only that device writes it.
 
-Historical runs retain the revision and target under which they were authorized. A later profile edit does not retroactively change that meaning. A reduction may revoke active work, but a more permissive revision does not silently upgrade it.
+- Counted tokens, working seconds, and run count only grow, and they merge by maximum.
+- Reads sum the devices for each day within the last 90 local days.
 
-Participants, AI teammates, teammate policy revisions, access profiles, and profile revisions replicate. Revision rows are immutable and carry no stored number: the displayed revision counts the rows of the teammate or profile in `(created_at, id)` order. A teammate and a profile name their current revision with a pointer that the command writing a revision sets, together with the revision's safety mode or folder capability ceiling, so concurrent edits resolve to the more restrictive revision (a Custom safety mode ranks least restrictive, because the provider's own configuration governs it); readers use the pointed revision, or the newest arrived one while it is missing, except that approval coverage then follows the safety mode the pointer copied. A pointer whose copied safety mode or capability ceiling disagrees with the revision it names, which only a corrupt or dishonest operation can write, gives its teammate or profile no effective revision, so the teammate is refused until an honest edit replaces it; the materialize hook revokes the affected teammates' authorizations and logs the pointer instead of failing the apply, which would stop every later apply. A teammate records the device that created it as its home device, which executes its assignments. Commands refuse a teammate or custom profile name the device already holds, but devices that edit concurrently can end up with equal names, so readers tell them apart by id. After sync applies these rows, a materialize hook creates the device-local access state of arrived teammates, bumps the audience and access counters an arrived profile revision affects, and revokes authorizations a narrowing revision no longer allows, deciding by the safety mode a teammate's pointer copied while the revision it names has not arrived, so a concurrent newer revision the pointer did not choose cannot revoke work and a revision that never arrives cannot hold revocation back; on desktop the revocation drain then stops their runs.
+### Provider status
 
-Conversations, channels, conversation memberships, AI channel memberships, and working folder grants replicate too. Memberships and grants carry a `sync_key` derived from their key columns, so devices that add the same membership or grant concurrently write one row; opening a vault converts older rows to derived ids and keys before sync starts. Local commands refuse a folder grant outside its conversation's project, while sync applies any such row, because refusing it would stop the apply. Authority is therefore checked where it is consumed: a grant counts only when the conversation, the grant's `project_id`, and the folder's project all match, a mismatched grant reads as revoked, an active authorization under one is revoked, and saving access that keeps the folder granted rewrites its project to the conversation's. Scratch promotion applies the same match, and refuses a channel whose project differs from its conversation's. Concurrent edits of one membership or grant keep one whole value: a removal or revocation first, then the access that explicitly clears more of history reading, participation, and full history or the lower folder capability, then the stricter runtime approval override. Inherited values rank as the widest they can resolve to: an inherited capability as granted, and no approval override as less strict than any explicit one. That holds for the channel override, which falls back to the teammate's default and can only narrow it, but a folder or scratch override replaces the channel override, so when a pass decides a folder grant whose kept explicit override is looser than the channel override a concurrent clear would inherit, the Chat hook settles the grant to that stricter override as an ordinary write that converges on every device. The priority cannot rank the access profile a channel membership names or an inherited scratch override, so the hook settles concurrent channel membership edits onto the narrowest of each part: the profile with the lowest folder capability ceiling, every capability any version clears or resolves to off, the latest history boundary any version reads from, and the strictest channel and scratch overrides any version applies. A concurrent narrowing therefore survives a concurrent widening of another part of the same membership. A profile whose effective revision has not arrived keeps the winner until it does. An edit made after seeing a removal replaces it, so a re-add converges to active. A concurrent archive of a channel or conversation outranks an unarchive. After sync applies membership or grant rows, the materialize hook bumps the conversation audience and the teammate's access counter, and revokes the teammate's active authorizations that the current rows no longer cover, resolving the approval override that governs each one in the runtime's precedence (scratch or folder override, then channel override), so a widening or a repeated apply revokes nothing. A deleted membership, grant, or conversation, including one removed by a cascade, no longer names its teammate, so the hook checks every teammate with an active authorization the same way. Deleting a conversation also cascades away the authorizations it was the destination of and their runs, so no revocation job can name them; the hook reports the deleted conversation, a local command whose delete cascades into conversations (deleting a project group) wakes the drain after committing, and on desktop the revocation drain stops every active run whose host-tool scope names an authorization that no longer exists, keeping the scope until the provider's shutdown succeeds so a failed shutdown is retried. Android never holds an active authorization, because runs execute only on desktop.
+Provider status replicates one row per desktop and provider family, and only that desktop writes it. A phone never runs agents, so it uses these rows to show what the desktop that would run an agent offers. A row holds whether the family can start, a bounded model catalog, and the last plan limits. A catalog that leaves models out to stay within its bound says so, so a phone never reads a missing model as withdrawn.
 
-The channel timeline replicates as well: reply threads, conversation items, communication messages, their immutable revisions, message references with their target rows, and conversation and reply thread read cursors. Items order by `(order_key, id)` within the root timeline or one reply thread, so concurrent posts that take one order key read in the same order on every device; page, unread, history, and channel reference range comparisons use that pair. A history granted from a point stores the order key after the channel's last root item, and a channel reference range stores its lower and upper positions. Reply counts are counted, and revision display numbers count the message's revisions in `(created_at, id)` order. Read cursors carry a derived `sync_key` and only move forward, so a concurrent earlier read never moves another device's cursor back. A revision's Markdown is bounded to 128 KiB and its rich content to 192 KiB so one revision fits an operation; projected provider output longer than the Markdown bound is cut at a character boundary and its rich content marks it truncated, which the timeline shows. Search rows follow local writes through insert triggers that stay quiet while sync applies, the Chat materialize hook rebuilds them for applied messages and revisions, and a deleted message leaves the index on every path. Mention targets keep unchecked ids, so a deleted folder leaves its targets to render their label snapshots.
+The desktop never writes model descriptions, probe output, executables, provider homes, paths, account emails, or raw provider payloads. It rewrites a row only when its content changes.
+
+Rows are never deleted, because a deleted sync key cannot be created again. A family that the desktop no longer configures is written as unavailable.
+
+On a device that runs no agents, agent reads attach the row of the desktop that would run new work. That is the enrolled desktop that last ran the agent, else the only enrolled desktop.
+
+## Authorization revisions
+
+Portable rows store participants, memberships, agent access levels and instructions, assignments, standing and remembered approvals, and authorization revisions and revocations. Command receipts stay device-local, because a retry happens on the device that sent the command.
+
+A historical run keeps the revision and target that authorized it. A later access or membership change does not change that meaning after the fact. A reduction can revoke active work, but a more permissive revision does not silently upgrade it.
 
 Resource IDs and references are not grants. Every privileged service resolves current effective authority from the stored relationships and device-local target state.
 
+### Agents and policy revisions
+
+Participants, AI agents, and agent policy revisions replicate. An agent records its provider family. A line or model agent has an id derived from the family and its line or model, and a named agent has a random id.
+
+Policy revision rows are immutable and hold the model selection and provider options. An agent points to one revision, and concurrent model edits keep one pointer. New work uses that revision while it belongs to the agent, else the model that the provider's catalog recommends. An agent holds no role, instructions, safety mode, or home device.
+
+A participant's `archived_at` turns the agent off. `hidden_at` marks a used named agent that a person removed. A hidden agent is always off, and turning an agent on clears both.
+
+Only a named agent is ever deleted. Sync enforces this:
+
+- Sync admits a participant tombstone only for a named agent key, and agent or revision tombstones only as its cascade.
+- The local person and derived agents therefore stay undeletable on every replica.
+- A policy revision refuses any delete while its agent exists.
+- A device never seals a deletion of another participant that its peers would refuse.
+
+A row that names the agent and arrives after its deletion follows the usual late child rules. Cascading children stay hidden. Messages keep their text with a null author, and a sent mention renders from its label snapshot.
+
+### People and published agents
+
+A person's participant id is `person:` plus a digest of the person key, so every device names the same person under the same id. Sync admits a `local_user` participant only under such a key.
+
+No participant row is seeded. Chat finds the local person from `contacts_local_identity` and creates the row idempotently when it needs it. A vault without a person identity has no local participant, and Chat commands report a typed identity-missing error.
+
+An agent that a person publishes in a shared space has an `agent-of:` id that embeds its owner's person digest, so every replica can tell whose agent it is.
+
+- `collaboration_space_agents` lists each published agent per space. Only its owner writes it.
+- `collaboration_agent_grants` holds the owner's grants to ask a published agent for work. Only the owner writes them.
+- A grant names one person or everyone, never the owner, with a ceiling of talk, read, or ask.
+- A revoked grant outranks a concurrent grant.
+- The work that a grant allows stays in the owner's personal space.
+
+### Access levels and memberships
+
+Conversations, channels, memberships, and the vault and project agent settings replicate too. The vault, each project, and each channel hold an agent access level (talk, read, ask, or own) and instructions. Effective access is the channel's level, else the project's, else the vault's, which defaults to own. A provider that cannot enforce that level narrows it further, as [Channel-centered agent configuration](../../features/chat/channel-configuration.md) defines.
+
+Concurrent edits merge toward less access:
+
+- Concurrent edits of one access level keep the narrower level. An edit made after seeing the other edit wins.
+- Concurrent instruction edits keep one version and surface a conflict.
+- Memberships carry a derived `sync_key`, so devices that add the same membership write one row.
+- Concurrent membership edits keep the removal first, then the demotion. An edit made after seeing a removal replaces it.
+- A concurrent archive of a channel or conversation outranks an unarchive.
+
+After sync applies a settings row, channel, membership, archived agent, or deleted conversation, the materialize hook revokes the active authorizations that current access and memberships no longer cover. A narrowing at any scope therefore reaches every channel that inherits it. A widening or a repeated apply revokes nothing. On desktop, the revocation drain then stops every active run whose authorization no longer exists, and it retries a failed shutdown. Android never holds an active authorization, because runs execute only on desktop.
+
+### Standing push approvals
+
+Standing push approvals replicate with the memberships. [Chat security](../security/chat.md#push-requests) owns the push rules.
+
+- An approval names a channel, agent, working folder, push URL, and destination branch, and records the approving person.
+- Only a person can approve. Revoking keeps the row.
+- A revocation outranks a concurrent re-approval. An approval made after seeing the revocation is active again.
+- Archiving the agent or ending its channel membership revokes the matching approvals.
+- The services revoke the approvals of a channel whose effective access drops below ask, also after a synced narrowing.
+- Deleting the channel, agent, or folder deletes its approvals.
+
+Push request claims are device-local. Each records a push this device began and whether the commit reached the remote.
+
+### Remembered approvals
+
+Remembered approvals replicate the same way. [Chat security](../security/chat.md#remembered-approvals) owns the rules that a request offers. An approval names a channel conversation, agent, subject kind (URL origin, command, or tool), and subject key. It records the approver and the effective channel access it was granted under. Revocation works as for push approvals. An approval matches no request while the channel's effective access ranks below that access, and the services then revoke it.
+
+### Channel timeline
+
+The channel timeline replicates as well: reply threads, conversation items, messages, their immutable revisions, message references, and read cursors.
+
+Items order by `(order_key, id)` within the root timeline or one reply thread, so concurrent posts read in the same order on every device. Every range comparison uses that pair. An item's scope and kind never change. The executing device can move a delivered steer or queued reply after the last item of its thread, and every device then reads the same placement. Read cursors only move forward.
+
+A revision's Markdown is limited to 128 KiB and its rich content to 192 KiB, so one revision fits an operation. Longer provider output is cut and marked truncated.
+
+Only a message's author edits or deletes it, and sync accepts a revision or delete only from the author's writer.
+
+- An edit adds a revision.
+- A delete removes every revision with its references. The item keeps its place as a placeholder.
+- A delete that meets a concurrent edit stays deleted.
+
+Search rows follow local writes and synced messages. A deleted message leaves the index on every path.
+
+Mention targets keep unchecked ids, so a deleted target renders from its label snapshot. A channel reference names a channel of its message's space or an ancestor space. It shows as unavailable when the channel is not on this device.
+
 ## Drafts, attachments, and context
 
-Drafts belong to an exact organizational scope and may reference managed attachments. Imported bytes live in the `chat/attachments` asset class of the active vault, named `{sha256}.{ext}`, so attachments with equal bytes share one file; source absolute paths are not persisted. A message revision holds at most 20 attachments as rows owned by the revision, each carrying the attachment by value (id, working folder, kind, display name, content type, size, and digest), so the attachment travels with the revision and its file moves as a managed asset; an empty text attachment names no asset. `chat_attachments` rows are device-local: the materialize hook creates one for each attachment an applied revision names whose working folder this device holds, and opening a vault renames older files to their digest names.
+Drafts belong to an exact organizational scope and can reference managed attachments. Imported bytes live in the `chat/attachments` asset class as `{sha256}.{ext}`, so equal bytes share one file. Source absolute paths are not persisted.
 
-A draft save names the stored version it was based on, and Rust refuses it when another window has saved since. The composer then shows the stored version and says that it replaced recent local edits. A send stores its snapshot unconditionally because the send already acted on it. Each save tells the other windows of the vault, and a composer showing that draft reloads it while it has no unsaved edits.
+A message revision holds at most 20 attachments, as rows that carry the attachment by value. The attachment therefore travels with the revision, and its file moves as a managed asset. `chat_attachments` rows are device-local, and the materialize hook creates them for attachments in folders this device holds.
 
-Thread and channel mutations carry revision checks. After one succeeds, the window tells the other windows of the vault which threads and channels changed, and they reread those records and the open channel and reply thread. Receiving windows never announce the reread, so windows do not echo each other.
+A draft save names the stored version it was based on. Rust refuses the save when another window has saved since. A send stores its snapshot unconditionally, because the send already acted on it.
 
-Message, scheduled message, draft, and queued reference rows control attachment retention. Chat never deletes attachment files: deferred cleanup removes a `chat_attachments` row only when no reference names its digest, and the sync asset sweep removes a file once no replicated reference and no device-local attachment row names it. Browser artifact cleanup still removes its files, rechecking current references first, treating an already missing file as a recoverable result, and recording bounded retry state.
+Message, scheduled message, draft, and queued reference rows control attachment retention. Chat never deletes attachment files itself. The sync asset sweep removes a file once no reference and no device-local attachment row names it. Browser artifact cleanup removes its own files after it rechecks current references.
 
-Context packages, mentions, workspace file references, channel references, and selected Notes or tasks store identity and provenance. Resolving them repeats current authorization. Materialized provider context records enough scope and revision to support revocation and continuation disposal.
+### References and context
+
+Context packages, mentions, workspace file references, channel references, and selected Notes or tasks store identity and provenance. Resolving them repeats current authorization.
+
+- A person mention names a `person:` id. Scheduling and posting it require that the person reads the destination conversation.
+- Task and Notes page links name a task or page of the destination conversation's project that is open when posted.
+
+Materialized provider context records enough scope and revision to support revocation and continuation disposal.
+
+A run records why it started, the instruction and model digests it launched under, and whether it got the full context or a delta. These values are fixed once the run leaves starting. A device-local list records each context source and content digest that a started run received.
 
 ## Checkpoints, review, and restore
 
-Git checkpoints, changed-file review, patches, and restoration retain exact run, thread, working-folder, authorization, and Git-storage identity. They do not identify a repository only by remote URL, branch name, or mutable path.
+Git checkpoints, changed-file review, patches, and restoration keep the exact run, thread, working-folder, authorization, and Git storage identity. They never identify a repository only by remote URL, branch name, or a path that can change.
 
-Checkpoint capture and restore use bounded native work around explicit database phases. A failed filesystem or Git operation leaves a recoverable status and cleanup record rather than falsely committing success.
+Checkpoint capture and restore run bounded native work around explicit database phases. A failed filesystem or Git operation leaves a recoverable status and a cleanup record. It never commits a false success.
 
-Review artifacts are derived from authorized repository state. Persisted patch or preview data is bounded and scoped. Restoring an older checkpoint does not roll back organizational messages, membership, approvals, or unrelated vault data.
+Review artifacts derive from authorized repository state. Persisted patch or preview data is bounded and scoped. Restoring an older checkpoint does not roll back organizational messages, membership, approvals, or unrelated vault data.
 
 ## Terminals, previews, and workspace observation
 
-Terminal sessions, browser previews, internal file tools, and workspace observers retain exact thread and execution-target identity. Native process handles, ports, absolute paths, and watcher state are device-local runtime data.
+A terminal session belongs to one channel and working folder. Browser previews, internal file tools, and workspace observers keep the exact thread and execution target identity. Native process handles, ports, absolute paths, watcher state, and saved terminal layouts are device-local.
 
-Only one mutable provider driver generation owns an active thread at a time. Stopped or mismatched generations cannot append ordinary projection events. Workspace observation coalesces bounded semantic events and uses typed invalidation on overflow instead of persisting an unbounded path stream.
+Only one provider driver generation owns an active thread at a time. A stopped or mismatched generation cannot append projection events. Workspace observation stores bounded events and falls back to typed invalidation on overflow.
 
-Preview and terminal metadata retained in SQLite is organizational evidence or resumable presentation state, not ambient process authority. Restart requires fresh target and authorization checks.
+Preview and terminal metadata in SQLite is evidence or resumable presentation state. It is not ambient process authority. A restart requires fresh target and authorization checks.
 
-Each model preview tool call in a direct session has an app-owned audit row keyed by its turn, with the tool name, an argument hash, the outcome, and the result size; the rows also hold that turn's call and byte budget and are deleted with the turn. Organizational host tool calls keep their own audit rows keyed by the authorization revision.
+Model preview tool calls and organizational host tool calls keep app-owned audit rows, with the tool, an argument hash, the outcome, and the result size.
 
 ## Coordination and command receipts
 
-Scheduling, follow-ups, interaction responses, handoffs, and other coordination commands have stable request or receipt identity where retry can occur. Replaying the same accepted command cannot duplicate a message, assignment, or provider action. A queued follow-up keeps its thread for life: saving it again replaces only that thread's still queued follow-up, and a sent or cancelled one is never revived.
+Scheduling, follow-ups, interaction responses, handoffs, and other coordination commands have a stable request or receipt identity where a retry can occur. A replay of an accepted command cannot duplicate a message, assignment, or provider action, even while the first is still being claimed. The app prunes settled command receipts after a week.
 
-Work assignments, their inputs, semantic updates, and scheduled messages replicate. Each assignment and scheduled message records an immutable executing device: the teammate's home device when it can write Chat, else the desktop that posted the trigger, and for a scheduled message the device named on its row, which may differ from the device that wrote it. A scheduled post is attributed to that executing device's writer. An assignment's id derives from its trigger, teammate, and the assignment it follows, so concurrent Starts of one mention merge. Active work whose executing device can no longer write Chat, as after an unlink or a revoked writer, is taken over by a device that can: unstarted work moves to a successor assignment with its pending inputs, and started work fails with a reason that Retry resolves by rerouting it; Start reroutes a stranded assignment only while it is still active. Every reroute derives its successor id from the stranded assignment, so takeovers on two devices merge. A deleted assignment cascades away its runs and authorizations, and the hook reports it so the executing device stops the run. Only that device dispatches, writes active states, delivers inputs, answers approvals, and sends; when the mentioned teammate's home device is elsewhere or unknown, other devices store the mention, and a Start command on a desktop creates the assignment with that desktop executing it. Any device can settle an assignment or cancel a scheduled message, and concurrent states resolve settled first, then ready for review, then the rest; the executing device stops a run whose assignment settled remotely. An input's id derives from its message, so rerouting it updates the row instead of replacing it. A follow-up that settles a reviewed assignment, whether a post, Start, or restart recovery creates it, carries that assignment's pending replies behind its trigger; only inputs whose message belongs to the reply thread trigger or follow, and others stay undelivered on the settled assignment. A scheduled message's request is bounded to 256 KiB and 256 references so it fits one operation, and sending it posts under ids derived from its command id and deletes it in the same transaction, so a retry or a second device cannot post it twice. An edit made on another device while the executing device sends is lost: the posted message carries the content the executing device had, and the concurrent edit lands on a deleted row whose content opens no recovery offer. This is accepted because it needs the editing device to reach the executing device only after the scheduled time, and offering the edit would make scheduled content a recovery root with its own discard flow and a manifest change. Dispatch claims, attempts, and send receipts stay device-local, as does the execution target a post chose for work that waits for Start here on its executing device, or for the follow-up of a pending reply to work ready for review, so the work runs there once accepted. A kept target that no longer resolves is dropped when the start fails, so the next start resolves the target again.
+A queued follow-up keeps its thread for life. A sent or cancelled follow-up is never revived.
 
-Canonical organization state commits before process notifications. If process delivery fails, the retry state identifies the intended command without inventing another organizational event.
+Canonical organization state commits before process notifications. A failed delivery retries the intended command without inventing another organizational event.
+
+### Work assignments
+
+Work assignments, their inputs, semantic updates, and scheduled messages replicate only within the personal space. A shared space holds none, because they carry model selections, resolved instructions, folder ceilings, and the executing device. The sync write rules hold invalid one forged into a shared space.
+
+Each assignment and scheduled message records an immutable executing device. Only that device dispatches, writes active states, delivers inputs, answers approvals, and sends.
+
+- An assignment runs on the desktop that posted the trigger, when the agent's provider is ready there.
+- Otherwise the posting device names the enrolled desktop that last ran that agent, else the only enrolled desktop. With neither, it stores only the mention, and a later Start on a desktop creates the assignment.
+- A scheduled message runs on the device named on its row, and posts as that device's writer.
+
+An assignment's id derives from its trigger, its agent, and the assignment it follows, so concurrent Starts of one mention merge.
+
+Active work is stranded when its executing device can no longer write Chat. A device that can write Chat takes it over. Unstarted work moves to a successor with its pending inputs. Started work fails with a reason that Retry resolves by rerouting it. Successor ids derive from the stranded assignment, so takeovers on two devices merge.
+
+A delegated assignment carries its parent, its depth, its objective, and its folder ceiling, all immutable. Depth is at most 2 below the root. [Delegation](../../features/chat/agents-and-coordination.md#delegation) owns the user rules. The starting device clamps a child against the parent's current authorization, so a concurrent narrowing cancels the child before it starts. Outcome reports to the parent take ids derived from the child, so copies from two devices merge. A device that revokes a parent's authority cancels the descendants, because authorizations stay device-local.
+
+Any device can settle an assignment or cancel a scheduled message. Concurrent states resolve in this order:
+
+1. Cancelled.
+2. Failed.
+3. Completed.
+4. Ready for review.
+5. The rest.
+
+The review outcome, reviewer, and review time exist only on completed work, and a table constraint holds that rule. The executing device stops a run whose assignment settled or was deleted on another device. A run that a provider usage limit ends fails its assignment, and the replicated failure carries the reported reset time.
+
+An assignment freezes the model selection and the joined vault, project, and channel instructions that it starts with. A continuation copies them unless its trigger switches the model with `/model`. The executing device records the display name of the model that ran, so a reply thread can name it after the catalog drops it.
+
+#### Inputs
+
+An input is a steer into a working run or a queued continuation. [Replies to active work](../../features/chat/conversations.md#replies-to-active-work) owns the user behavior.
+
+- An input's id derives from its message, so rerouting it updates the row instead of replacing it.
+- A delivered input records the message revision that the run received.
+- Concurrent delivery states resolve delivered, then failed, then ignored, then pending. A cancel that crosses a delivery therefore loses to what the run already read.
+- Only the author edits a pending input. The app refuses to edit or cancel an input that left pending.
+- The hold flag and the order are separate merge groups, so a concurrent hold and reorder both survive.
+
+### Scheduled messages
+
+A scheduled message's request is limited to 256 KiB and 256 references, so it fits one operation. It names exactly one destination: a channel or a direct message. The partner of a direct message sees nothing until it posts.
+
+Sending posts under ids derived from the command id and deletes the scheduled row in the same transaction, so a retry or a second device cannot post it twice. A repeating message posts each occurrence under ids derived from the occurrence too, and advances its progress only while the progress still names that occurrence.
+
+A repeating message has one recurrence row with its rule and its progress. The executing device advances the progress. An edit concurrent with an advance can repeat or drop one occurrence. This is accepted because the edit is an explicit reschedule. An occurrence missed by more than 10 minutes is skipped, and quiet period state stays device-local. A cancel on any device removes the series over any concurrent progress.
+
+A confirmed schedule proposal takes ids derived from the proposal item, so confirming it on two devices yields one message.
+
+An edit made on another device while the executing device sends is lost, and the post carries the content the executing device had. This is accepted because the race is narrow, and recovering the edit would make scheduled content a recovery root.
+
+Dispatch claims, attempts, and send receipts stay device-local.
 
 ## Cleanup and retention
 
-Provider sessions, attachments, scratch generations, checkpoints, browser artifacts, and native processes have different retention and cleanup requirements. Cleanup records state the exact logical target, reason, attempt state, and safe retry information without exposing secrets or unnecessary absolute paths.
+Provider sessions, attachments, scratch generations, checkpoints, browser artifacts, and native processes have different retention needs. A cleanup record states the exact logical target, reason, attempt state, and safe retry information. It exposes no secrets and no unnecessary absolute paths.
 
-Deletion of a provider continuation does not cascade into the channel. Archiving a channel does not by itself delete provider-native state.
+Deleting a provider continuation does not cascade into the channel. Archiving a channel does not by itself delete provider-native state. Deleting a conversation, locally or by sync, cascades away its runs and authorizations. Triggers then queue the provider threads and scratch directories that those runs leave on this device, and the revocation drain removes them after the runs stop.
 
-Chat foreign keys into Projects (projects and project working folders) cascade on delete, so deleting a project removes the same Chat rows on every replica instead of being refused by whichever row a device happens to hold. Removing an external working folder is still refused while Chat references it, through an explicit in-use query. Audit rows (authorization revisions and their sources, scratch generation sources, and scratch promotions) stay immutable while their parents exist and are removed only by that cascade. The command that deletes projects collects their browser artifact paths before the transaction and removes those files after it commits, keeping any path a remaining row still names; their attachment files are left to the asset sweep.
+Chat foreign keys into projects and working folders cascade on delete. Deleting a project therefore removes the same Chat rows on every replica, and no device can refuse it.
 
-Revocation cleanup has priority over convenience retention. A continuation that materialized restricted context is stopped and discarded or quarantined before reuse, as specified in [Chat access control](../access-control.md).
+The project of a conversation and its channel is fixed at creation and nullable. A guest of a channel share holds the channel without the project. Such a channel shows in no project list or search, and it gets no working folder, agent run, or terminal.
+
+The app refuses to remove an external working folder while Chat references it. Audit rows stay immutable while their parents exist. Audit rows are authorization revisions and their sources, scratch generation sources, and scratch promotions.
+
+Revocation cleanup has priority over convenience retention. A continuation that materialized restricted context is stopped, and discarded or quarantined before reuse, as [Chat access control](../access-control.md) specifies.
 
 ## Device-local boundary
 
-The active vault database may store provider-native continuation IDs, organizational identities, and portable execution history. It does not store secret values, provider homes, executable paths, probe process state, external absolute folder bindings, native terminal handles, or ephemeral loopback credentials.
+The active vault database can store provider-native continuation IDs, organizational identities, and portable execution history. It never stores secret values, provider homes, executable paths, probe process state, external absolute folder bindings, native terminal handles, or loopback credentials. The app resolves secrets from the operating-system credential store only at the native boundary that needs them.
 
-The platform app config directory stores device-local bindings and nonsecret runtime bootstrap data. Provider configuration, credential references, remembered composer selections, working folder provider preferences, and panel sizes live in the `chat` entry of the device preference file there, while Chat behavior (send key, reasoning summaries, folding, terminal scrollback, idle timeout, thread restore) is portable `chat.behavior.*` vault preferences that replicate. The multiline terminal paste confirmation shares that path but is a device preference, because a safety prompt must not follow a peer. Secrets are resolved from the operating-system credential store only at the native boundary that needs them.
+These records are device-local and never replicate:
 
-LAN sync replicates Chat identity and policy rows (participants, AI teammates, policy revisions, access profiles, and profile revisions) and conversation access rows (conversations, channels, memberships, AI channel memberships, and working folder grants), the channel timeline (reply threads, items, messages, revisions, references, and read cursors), and coordination (work assignments, their inputs and semantic updates, and scheduled messages with their owned references); replicating the rest of the portable organization and authorization records is later work. Device-local bindings, process state, and credentials never replicate.
+- Run attempt details and the context sources each run received.
+- Per-run usage: tokens, cost, and working time. Working time counts only while the run works, never while it waits for an answer or approval.
+- Secret requests, which never hold the value.
+- Provider readiness, model catalogs, and plan limits. Only the reduced provider status leaves the device.
+- Provider configuration, credential references, composer selections, and panel sizes, in the device preference file.
+
+Chat behavior is portable `chat.behavior.*` preferences that replicate, including the notification switches, because what deserves attention is personal policy. The multiline terminal paste confirmation and notification content inclusion are device preferences. A safety prompt must not follow a peer, and what a lock screen can show depends on the device.
+
+LAN sync replicates the Chat rows that the sections above mark as replicated. Replicating the rest of the portable organization and authorization records is later work. Device-local bindings, process state, and credentials never replicate.

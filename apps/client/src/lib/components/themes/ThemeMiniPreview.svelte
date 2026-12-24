@@ -19,27 +19,28 @@
 </script>
 
 <div
-  class="flex shrink-0 flex-col gap-0.5 rounded-md p-1 outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
-  style="background: {appTokens['--background']}; width: 96px;"
+  class="flex w-24 shrink-0 flex-col gap-0.5 rounded-md p-1 outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+  style:background={appTokens["--card"]}
   aria-hidden="true"
 >
   <div
     class="flex h-3 items-center gap-1 rounded-sm px-1"
-    style="background: {appTokens['--card']};"
+    style:background={appTokens["--background"]}
   >
     <span
       class="flex-1 truncate text-[0.533333rem] font-bold leading-none"
-      style="color: {appTokens['--foreground']};"
+      style:color={appTokens["--foreground"]}
     >
       Aa
     </span>
     <span
-      class="h-1.5 w-1.5 shrink-0 rounded-full"
-      style="background: {appTokens['--primary']};"
+      class="size-1.5 shrink-0 rounded-full"
+      style:background={appTokens["--primary"]}
     ></span>
   </div>
   <div
     class="h-2 w-full rounded-sm"
-    style="background-color: {calendarTokens['--cal-bg']}; background-image: {previewGradient};"
+    style:background-color={calendarTokens["--cal-bg"]}
+    style:background-image={previewGradient}
   ></div>
 </div>

@@ -2,11 +2,10 @@
 
 import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatChannelRead } from "$lib/chat/contracts";
+import type { ChatChannelRead, ChatMessageSearchResultRead, ChatReviewQueueItemRead, ChatReviewQueueKind } from "$lib/chat/contracts";
 import { readChatSidebarSections, saveChatSidebarSections } from "$lib/chat/channel-sections";
 import { chatPaneEvents } from "$lib/chat/pane-events";
 import { getChat } from "$lib/stores/chat.svelte";
-import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
 import { SUBMENU_CLOSE_DELAY_MS } from "$lib/utils/menu-aim";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
@@ -39,6 +38,7 @@ describe("ChatChannelRail", () => {
     chat.channelsLoading = false;
     chat.selectedChannelId = "channel-general";
     chat.channelArchiveOpen = false;
+    chat.reviewQueue = null;
     saveChatSidebarSections("project-1", [{
       id: "section-design",
       name: "Design",
@@ -56,6 +56,25 @@ describe("ChatChannelRail", () => {
     target.remove();
     setActiveVaultIdentity(null);
     vi.restoreAllMocks();
+  });
+
+  it("lists private and held channels only in their own section, never among the project's channels", async () => {
+    const chat = getChat();
+    chat.activeChannels = [
+      channel("channel-general", "general"),
+      { ...channel("channel-secret", "secret"), audience: "private" },
+      { ...channel("channel-draft", "draft"), audience: "held" },
+    ];
+    component = mount(ChatChannelRail, {
+      target,
+      props: { expanded: true, showCollapsedStrip: true, onExpand: vi.fn(), onCollapse: vi.fn() },
+    });
+    await tick();
+
+    const listed = [...document.querySelectorAll<HTMLElement>("[data-chat-channel-id]")].map((row) => row.dataset.chatChannelId);
+    expect(listed).toContain("channel-general");
+    expect(listed).not.toContain("channel-secret");
+    expect(listed).not.toContain("channel-draft");
   });
 
   it("uses right-side disclosure chevrons and collapses every channel section", async () => {
@@ -126,6 +145,50 @@ describe("ChatChannelRail", () => {
     await tick();
     expect(target.querySelector('input[type="search"]')).toBe(input);
     expect(document.activeElement).toBe(input);
+  });
+
+  it("keeps a failed message search to its own query, without earlier results or a lasting error", async () => {
+    const result: ChatMessageSearchResultRead = {
+      projectId: "project-1",
+      channelId: "channel-general",
+      channelName: "general",
+      conversationId: "conversation-general",
+      replyThreadId: null,
+      messageItemId: "item-release",
+      anchorCursor: "cursor-release",
+      authorParticipantId: null,
+      authorKind: null,
+      authorDisplayName: "Ana",
+      excerpt: "release notes",
+      createdAt: "2026-11-20T10:00:00.000Z",
+    };
+    const search = vi.spyOn(getChat(), "searchOrganizationalMessages")
+      .mockResolvedValueOnce([result])
+      .mockRejectedValueOnce(new Error("index busy"))
+      .mockResolvedValueOnce([]);
+    component = mount(ChatChannelRail, {
+      target,
+      props: { expanded: true, showCollapsedStrip: true, onExpand: vi.fn(), onCollapse: vi.fn() },
+    });
+    await tick();
+    const input = target.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!input) throw new Error("Search input is missing");
+    const typeQuery = async (text: string, calls: number) => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(calls));
+      await vi.waitFor(() => expect(target.querySelector(".message-results .animate-spin")).toBeNull());
+    };
+
+    await typeQuery("release", 1);
+    expect(target.querySelectorAll(".message-result")).toHaveLength(1);
+
+    await typeQuery("release n", 2);
+    expect(target.querySelectorAll(".message-result")).toHaveLength(0);
+    expect(target.textContent).toContain("The channel could not be updated.");
+
+    await typeQuery("release no", 3);
+    expect(target.textContent).not.toContain("The channel could not be updated.");
   });
 
   it("keeps the docked rail content mounted and inert behind the collapsed strip", async () => {
@@ -285,26 +348,6 @@ describe("ChatChannelRail", () => {
     expect(target.querySelector(".section-context-menu")).toBeNull();
   });
 
-  it("opens contacts and invitations from the direct messages header menu", async () => {
-    const open = vi.spyOn(getSettingsLauncher(), "open").mockImplementation(() => undefined);
-    component = mount(ChatChannelRail, {
-      target,
-      props: { expanded: true, showCollapsedStrip: true, onExpand: vi.fn(), onCollapse: vi.fn() },
-    });
-    await tick();
-    const trigger = target.querySelector<HTMLButtonElement>("[data-chat-direct-messages] .section-heading .explorer-row-action");
-    expect(trigger).not.toBeNull();
-    trigger?.click();
-    await tick();
-    const menu = target.querySelector<HTMLElement>(".section-context-menu");
-    expect([...menu?.querySelectorAll('[role="menuitem"]') ?? []].map((item) => item.textContent?.trim())).toEqual(["Contacts", "Invitations"]);
-    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
-    menu?.querySelector<HTMLButtonElement>("[data-chat-invitations]")?.click();
-    await tick();
-    expect(open).toHaveBeenCalledWith("contacts", { contactsTab: "invitations" });
-    expect(target.querySelector(".section-context-menu")).toBeNull();
-  });
-
   it("shows section edit actions and closes the menu before confirmation", async () => {
     component = mount(ChatChannelRail, {
       target,
@@ -321,7 +364,7 @@ describe("ChatChannelRail", () => {
     await tick();
     expect(target.querySelector(".section-context-menu")).toBeNull();
     expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(target.textContent).toContain("Delete section");
+    expect(document.body.textContent).toContain("Delete section");
   });
 
   it("stars a section from its menu, shows the heading star, and keeps it after reload", async () => {
@@ -686,6 +729,63 @@ describe("ChatChannelRail", () => {
     expect(readChatSidebarSections("project-1")[0]?.channelIds).toEqual(["channel-design", "channel-general"]);
     expect(selectChannel).not.toHaveBeenCalled();
   });
+
+  describe("attention", () => {
+    function mountRail(presentation: "column" | "panel" = "column"): void {
+      component = mount(ChatChannelRail, {
+        target,
+        props: {
+          presentation,
+          expanded: true,
+          showCollapsedStrip: presentation === "column",
+          onExpand: vi.fn(),
+          onCollapse: vi.fn(),
+        },
+      });
+    }
+
+    it("lists no queued work and marks channels with unread messages and unseen failures", async () => {
+      const chat = getChat();
+      chat.reviewQueue = {
+        items: [queueItem("assignment-review", "review"), queueItem("assignment-failure", "failure")],
+        total: 2,
+        failureCount: 1,
+        truncated: false,
+      };
+      chat.activeChannels = [
+        { ...channel("channel-general", "general"), unreadCount: 2, unreadReplyCount: 1, unseenFailure: true },
+        { ...channel("channel-design", "design"), unseenFailure: true },
+        { ...channel("channel-quiet", "quiet"), unreadCount: 3 },
+      ];
+      mountRail();
+      await tick();
+
+      expect(document.querySelector("[data-review-kind]")).toBeNull();
+      const row = (id: string) => document.querySelector<HTMLElement>(`[data-chat-channel-id="${id}"]`);
+      expect(row("channel-general")?.querySelector(".unread-count")?.textContent).toBe("3");
+      expect(row("channel-general")?.querySelector(".unread-count")?.getAttribute("aria-label")).toBe("3 new messages");
+      expect(row("channel-general")?.querySelector("[data-chat-unseen-failure]")?.getAttribute("aria-label"))
+        .toBe("An agent run failed");
+      expect(row("channel-design")?.querySelector(".unread-count")).toBeNull();
+      expect(row("channel-design")?.querySelector("[data-chat-unseen-failure]")).not.toBeNull();
+      expect(row("channel-quiet")?.querySelector(".unread-count")?.textContent).toBe("3");
+      expect(row("channel-quiet")?.querySelector("[data-chat-unseen-failure]")).toBeNull();
+    });
+
+    it("marks channels whose work waits for the person and keeps working channels quiet", async () => {
+      const chat = getChat();
+      chat.activeChannels = [
+        { ...channel("channel-general", "general"), attentionState: "ready_for_review" },
+        { ...channel("channel-design", "design"), attentionState: "working" },
+      ];
+      mountRail();
+      await tick();
+
+      const markers = [...document.querySelectorAll<HTMLElement>(".attention-marker")];
+      expect(markers.map((marker) => marker.getAttribute("aria-label"))).toEqual(["Ready for your review"]);
+      expect(markers[0].closest("[data-chat-channel-id]")?.getAttribute("data-chat-channel-id")).toBe("channel-general");
+    });
+  });
 });
 
 function channel(id: string, name: string): ChatChannelRead {
@@ -700,6 +800,9 @@ function channel(id: string, name: string): ChatChannelRead {
     memberships: [],
     messageCount: 0,
     unreadCount: 0,
+    unreadReplyCount: 0,
+    unseenFailure: false,
+    audience: "project",
     latestPreview: null,
     lastActivityAt: timestamp,
     attentionState: null,
@@ -707,5 +810,25 @@ function channel(id: string, name: string): ChatChannelRead {
     archivedAt: null,
     createdAt: timestamp,
     updatedAt: timestamp,
+  };
+}
+
+function queueItem(assignmentId: string, kind: ChatReviewQueueKind): ChatReviewQueueItemRead {
+  return {
+    assignmentId,
+    revision: 2,
+    kind,
+    projectId: "project-1",
+    projectName: "Ganbaru",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
+    channelId: "channel-general",
+    channelName: "general",
+    replyThreadId: `reply-thread-${assignmentId}`,
+    agentParticipantId: "participant-builder",
+    agentDisplayName: "Builder",
+    stateReason: null,
+    changedFileCount: 2,
+    executedHere: true,
+    updatedAt: "2026-08-05T12:00:00.000Z",
   };
 }

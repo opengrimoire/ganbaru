@@ -2,71 +2,167 @@
 
 Quick notes is an app-wide capture surface for temporary thoughts, reminders, and small pieces of information. It is deliberately separate from [Notes](notes/README.md).
 
-A Quick note has no project membership, page hierarchy, blocks, icons, covers, comments, backlinks, file attachments other than images, version history, import/export, or collaboration state.
+A Quick note has no project membership, page hierarchy, blocks, icons, covers, comments, backlinks, file attachments other than images and voice recordings, version history, import or export, or collaboration state.
 
 ## Collection
 
-The title-bar control opens a floating collection panel on desktop and mobile. The panel stays within the visible viewport and adapts to narrow windows without becoming a primary destination.
+The title-bar control opens the collection as a centered modal on desktop. The bottom bar opens it as a page on phones. It adapts to narrow windows without becoming a primary destination.
 
-The collection supports All, ordered tags, search, Archive, and Trash. A note has at most one tag. Numeric shortcuts can select All and the first nine tag views when the user is not typing or interacting with a nested modal, and the workspace tab stepping shortcuts (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+PageUp, Ctrl+PageDown) step through All and the tags, wrapping at the ends. While the panel is open, workspace navigation and view shortcuts behind it stay inactive.
+The collection has the views All, one per tag in order, search, Archive, and Trash. Archive and Trash do not filter by tag.
 
-A device can create tags only while fewer than nine exist. Merging changes from linked devices can leave more than nine, and they all stay reachable so the user can rename or delete them. Tag names are unique without regard to case. Each tag has an event-palette color. A new tag starts with a random color that no other tag uses yet, excluding the default note color so an unchanged tag stays distinguishable, and the user can change it while typing the name. Tags can be renamed, recolored, reordered, or, after confirmation, deleted. Deleting a tag keeps its notes and clears the tag from them, and a note saved with a tag that was deleted meanwhile is left untagged instead of failing.
+In the collection, a digit selects All or one of the first nine tag views, and the workspace tab stepping shortcuts step through them. The new item shortcut (Ctrl+N, Cmd+N on macOS) opens a new note. Workspace shortcuts behind the open panel stay inactive.
 
-The view row shows All first, then each tag chip in its color, with All in the default note color. Tags that do not fit collapse into a button that opens a list of every tag, so the row never scrolls sideways. Chips and list rows drag to reorder, and their menu also moves a tag one step, renames, recolors, or deletes it. All always stays first; its menu sets the default color for new untagged notes, which affects only notes created later and is stored in the vault configuration rather than synced.
+### Tags
 
-The tag picker on a card or in the editor can also create a tag, which is assigned to the note right away. Assigning a tag sets the note's color to the tag's color, and a note created inside a tag view starts with that color. Clearing the tag keeps the note's color, and recoloring a tag does not recolor existing notes.
+A note has at most one tag. Tag names are unique without regard to case. Each tag has an event-palette color and an optional background design.
 
-Active notes have durable manual order with separate pinned and unpinned groups. Moving a note changes only its own position between its new visible neighbors, so reordering inside a filtered tag view changes only the relative order of visible matching notes. Creating, pinning, unarchiving, and restoring place a note first in its group; content edits never move it. Concurrent reorders on linked devices converge to the same order everywhere. Search, Archive, and Trash use relevance or lifecycle order and cannot be manually reordered.
+- A new vault starts with three ordinary tags in the app language: Ideas, Quotes, and Journal. They are created once, so deleting or renaming them sticks. Restored or copied vaults never get them.
+- A device can create tags only while fewer than nine exist. Merges from other devices can leave more than nine, and all stay reachable.
+- A new tag starts with a random color that no other tag uses and that is never the default note color.
+- Tags can be renamed, recolored, given another background, reordered, or deleted after confirmation.
+- Deleting a tag keeps its notes and clears the tag from them.
 
-Cards use a responsive masonry layout. Mobile cards are compact, with two columns on phones, and leave note actions to the editor. Pointer users can drag from a valid card area. Touch users reorder with a long press on the card, so swipes keep scrolling. Cards have no separate drag handle. Keyboard movement and live announcements provide an equivalent reorder path. Cancellation and persistence failure restore canonical order.
+The view row shows All first, then each tag in its color. Tags reorder by drag or from their menu. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
 
-Search uses a local rebuildable SQLite projection. Collection reads are bounded. Loading and view changes keep stable controls available and do not expose unpositioned cards as a false final layout.
+The tag picker on a card or in the editor can also create a tag and assign it at once. Tag colors apply as follows:
+
+- Assigning a tag sets the note's color to the tag's color, and its background when the tag has one.
+- A note created inside a tag view starts with the tag's color and background.
+- Clearing the tag keeps the note's color and background.
+- Editing a tag does not change existing notes.
+
+### Order
+
+Active notes have a durable manual order, with separate pinned and unpinned groups.
+
+- Moving a note changes only its position between its new visible neighbors. Reordering in a tag view therefore changes only the visible notes.
+- Create, pin, unarchive, and restore place a note first in its group.
+- Content edits never move a note.
+- Concurrent reorders on different devices converge to the same order everywhere.
+- Search results keep the order of the view they filter. Search, Archive, and Trash cannot be reordered manually.
+
+### Cards and selection
+
+Cards use a responsive masonry layout, in two compact columns on phones. Pointer users drag a card to reorder it, and keyboard movement gives an equivalent path.
+
+Several notes can be selected to act on them together, with a touch hold on phones. A bar can select every note of the current view. Its actions are pin, color, tag, archive, and Trash, or restore and permanent delete in Trash.
+
+### Search
+
+Search uses a local, rebuildable full-text index of titles, bodies, and checklist items. A note matches when every typed word starts a word in it, ignoring case and accents.
 
 ## Editor
 
-The editor has an optional title and one multiline body with bold, italic, and underline. Paste retains supported text and formatting while flattening or dropping links, lists, media, scripts, styles, and raw HTML.
+The editor has an optional title and one multiline body. The body supports two heading sizes, bold, italic, underline, and clear formatting. Headings apply to whole lines. Paste keeps supported text and formatting, and flattens or drops links, lists, media, and raw HTML.
+
+On phones the editor fills the screen in the note color, with a toolbar above the keyboard. On desktop the editor is a dialog with the same actions in its footer. A copy action saves the note first, then continues editing an unpinned copy.
+
+### Checklists
+
+Showing checkboxes turns each line of the body into a checklist item. Hiding them turns the items back into lines at the end of the body.
+
+- A note holds up to 500 items. Each item holds up to 2,000 characters on one line.
+- Unchecked items come first, then a collapsible section of checked items.
+- Unchecked items reorder by dragging or from the keyboard.
+- Cards list the first eight unchecked items and count the checked ones.
+
+### Limits, color, and background
 
 Titles are limited to 200 characters and bodies to 65,536 characters. Empty new drafts are discarded.
 
-The background uses a theme-aware event-palette slot. Notes store the slot identity, so theme changes recolor them without rewriting content. Text chooses the stronger black or white contrast against the resolved background.
+The note color is a theme-aware event-palette slot, so theme changes recolor notes without rewriting them. Text uses black or white, whichever contrasts more.
 
-Edits autosave after a short debounce, and pending writes flush at relevant lifecycle boundaries. Revision checks prevent another window or device from silently overwriting newer content. When the canonical note changed meanwhile, the editor merges its unsaved edits with it: fields only the editor changed keep the local value and fields only the other side changed take the canonical value. Only a field changed on both sides to different values stops autosave and offers to reload the canonical note or preserve local work as a separate copy. While the editor has nothing unsaved, it follows remote changes directly.
+A note can also have a background design, chosen in the same picker as the color. The designs are patterns (clouds, leaves) and scenes (night sky, mountains, beach, city, food, groceries, study, science, mind, art, music, celebration). A design uses only tones of the note color and keeps text readable. An unknown design name shows no background.
 
-Revision-sensitive native writes return a stable `revision_conflict` code for stale revisions and `failed` for other failures. Recovery decisions use that code, never words in the diagnostic message.
+### Saving and conflicts
+
+Edits autosave after a short delay. Revision checks stop another window or device from silently overwriting newer content.
+
+When the stored note changed meanwhile, the editor merges its unsaved edits with it:
+
+- A field that only one side changed keeps that side's value.
+- A field changed on both sides to different values stops autosave. The editor then offers to reload the stored note or to keep local work as a separate copy.
+- While the editor has nothing unsaved, it follows remote changes directly.
+
+Checklist items are not part of that check. Saves merge item by item into the stored list, so checks, edits, additions, and moves made elsewhere survive.
 
 ## Images
 
-A note holds up to 24 PNG, JPEG, WebP, or GIF images of at most 25 MiB each. Images are added with the editor's Add images button (the native file picker on desktop, the system picker on Android), by pasting copied images, or by dropping files on the editor (on desktop, anywhere on the window while the editor is open). A paste that carries copied text along with a picture of it, as office suites produce, inserts the text instead. Adding an image the note already has is skipped, and files that are too large, unsupported, or unreadable are reported without blocking the rest.
+A note holds up to 24 PNG, JPEG, WebP, or GIF images of at most 25 MiB each.
 
-Images sit above the title, flush with the top of the card and editor, as justified rows that keep each image's shape: only extreme panoramas and tall strips are cropped. Rows have a bounded height, so a row of tall images that would be taller is shown narrower and centered, cropping at most a tenth of its height when that is enough to fill the width. Cards show up to six images and count the rest on the last tile. A note with only images shows just the mosaic.
+- The user adds images with the Add images button, by paste, or by dropping files on the editor.
+- Adding an image the note already has is skipped.
+- Files that are too large, unsupported, or unreadable are reported without blocking the rest.
 
-Selecting an image in the editor opens a viewer over the dimmed app: the image grows out of its tile, starts fitted to the window with its zoom shown as 100%, and returns to its tile on close. The viewer has zoom (wheel, pinch, double tap, click, and keys), panning, previous and next navigation with wrapping, swipe to change image, and swipe down or Escape to close. The viewer can copy the image to the clipboard, save a copy (a save dialog on desktop, shared Downloads on Android), and remove it from the note. Removal offers Undo in the editor. Read-only notes in Trash can view, copy, and save images but not change them.
+Images sit above the title. Cards show up to six images and count the rest.
 
-Mosaics read scaled copies of large images and the viewer reads the original, both lazily and with bounded concurrency. Image files that no note, conflict version, or recovery entry references are deleted after a one-day grace period.
+Selecting an image opens a viewer with zoom, panning, and previous and next navigation. The viewer can copy the image, save a copy, and remove it from the note with Undo. A save goes to a save dialog on desktop and to shared Downloads on Android. Images of a note in Trash can be viewed, copied, and saved, but not changed.
+
+Image files that no note, conflict version, or recovery entry references are deleted after a one-day grace period.
+
+### Drawings
+
+A drawing is a note image drawn in the editor. It counts toward the image limit and syncs, copies, and shows like any other image. The drawing screen has a page that grows downward, pen, marker, and highlighter brushes, a stroke eraser, a lasso, and undo and redo.
+
+Going back saves the drawing as a PNG that carries its strokes, so selecting it later reopens it for editing. An emptied drawing leaves the note. Images without readable strokes, and every image of a note in Trash, open in the viewer instead.
+
+### Voice recordings
+
+A note holds up to 10 voice recordings. Each lasts at most 30 minutes and holds at most 24 MiB.
+
+- Recording starts when the recorder opens. It uses the microphone chosen last on this device, or else the default one.
+- The recorder shows the voice level, the elapsed time, and a warning when no sound arrives.
+- Stopping keeps the recording. Cancel or going back discards it.
+- The editor lists recordings below the body with playback, seek, and delete with undo.
+- Cards show the first recording's length and how many more there are.
+- Recordings sync, copy, conflict, and get cleaned up like images.
+
+The microphone is used only while the recorder is open. Android asks for its permission at the first recording, and Windows shows its own prompt. Linux records natively through GStreamer, because WebKitGTK writes empty recordings on common distributions. Every platform removes low rumble and steady background noise.
+
+There is no transcription, because it would need a network service or a large local model.
+
+## Reminders
+
+A note can have up to 32 reminders. The bell in the editor, and on a pointed card on desktop, opens a panel with these choices:
+
+- Later today at 6:00 PM.
+- Tomorrow at 8:00 AM.
+- Next Monday at 8:00 AM.
+- A custom date and time.
+
+Each choice adds or removes that time at once, so several can be set. Cards show the next upcoming reminder and how many more there are. Times that have passed cannot be added. A fired reminder stays on the note until it is removed.
+
+A reminder shows a notification with the note's title and the start of its text. Selecting the notification opens the note.
+
+- The desktop app delivers reminders while it runs. A reminder that came due while the app was closed does not fire later.
+- Android schedules reminders as exact alarms that survive restarts. It asks for notification permission at the first reminder.
+- Notes in Archive keep firing. Notes in Trash do not fire, and restoring a note brings its future reminders back.
+- A copy of a note starts without reminders.
+- Reminders sync like the rest of the note, and adding or removing them never conflicts.
 
 ## Lifecycle
 
-Active notes can be pinned, archived, or moved to Trash. Archive and Trash clear pin state. Trash remembers whether the note came from active or Archive so restore returns it appropriately.
+Active notes can be pinned, archived, or moved to Trash. Archive and Trash clear pin state. Restore returns a note to active or Archive, wherever it came from.
 
-Trashed notes are read-only and are permanently deleted after seven days. Expired notes are hidden at once and purged by a background job. Manual permanent deletion and Empty Trash require confirmation.
+Trashed notes are read-only and are permanently deleted after seven days. Manual permanent deletion and Empty Trash require confirmation.
 
-## Linked devices
+## Multiple devices
 
-**Implemented in source; physical multi-device acceptance is pending.** Quick notes and their tags are editable on every linked device, online or offline. Changes reach other devices on the same LAN through the coordinator desktop and converge to identical state everywhere. Protocol, writers, and delivery are owned by [Device linking and synchronization](../data/sync.md); merge rules are in the [sync algorithm](../algorithms/sync/README.md).
+Status: Implemented in source; physical multi-device acceptance is pending.
 
-- **Silent merges:** concurrent changes to color, tag, lifecycle, and order resolve deterministically without asking the user. Two devices that create a tag with the same name end with one tag that keeps every assignment.
-- **Conflicts:** concurrent edits of the same note's title, body, or image list to different values become a conflict. The card shows a conflict badge, and the editor shows a banner listing each version with its device and time: keep this keeps the displayed version, use this picks another version, and keep both keeps the displayed version and creates a new note from the other. Resolving on one device clears the conflict everywhere, and unsaved edits to other fields survive the resolution.
-- **Recovery:** a note deleted on one device, including by the Trash purge, while another device edited it is not lost silently. The edit becomes a recovery entry in the Settings sync section, where Restore creates an active note from the retained values and Discard drops them. Either choice applies on every device.
-- **Images:** image files follow the notes that reference them through the coordinator. A note can appear on another device before its images do; its tiles show a placeholder and load once the file arrives. Images added on a device that is offline upload on its next exchange.
+Quick notes and their tags are editable on every device, online or offline. Changes reach other devices on the same LAN and converge to identical state everywhere. [Sync](../data/sync.md) owns the protocol and delivery. The [sync algorithm](../algorithms/sync/README.md) owns the merge rules.
+
+- **Silent merges:** concurrent changes to color, background, tag, lifecycle, and order resolve without asking the user. Checklist items merge item by item, and concurrent edits of one item's text keep the latest. Two devices that create a tag with the same name end with one tag that keeps every assignment.
+- **Conflicts:** concurrent edits of the same note's title, body, or image list become a conflict with a badge on the card. The editor lists each version with its device and time and offers keep this, use this, and keep both. Keep both creates a new note from the other version. Resolving on one device clears the conflict everywhere, and unsaved edits to other fields survive.
+- **Recovery:** a note deleted on one device, including by the Trash purge, while another device edited it is not lost silently. The edit becomes a recovery entry in the Settings sync section, with Restore and Discard, and either choice applies on every device. Checklist items are not recoverable, and edits to items alone create no recovery entry.
+- **Images:** a note can appear on another device before its images, with placeholders until the files arrive.
 
 ## Data ownership
 
-Quick notes, tags, formatted text runs, image references, lifecycle, order, color, revision, and derived search text are SQLite-canonical. Image bytes are content-addressed files under the vault's `assets/quick-notes/images/`, verified against their names on every read. Reordering is transactional and does not pretend content changed.
+All Quick notes data is SQLite-canonical, apart from image and recording bytes. Those bytes are content-addressed files under the vault's `assets/quick-notes/images/` and `assets/quick-notes/recordings/`. Every read verifies a file against its name.
 
-Quick notes creates no Markdown files and does not participate in Notes search, history, backlinks, exports, or collaboration.
+Quick notes creates no Markdown files and does not take part in Notes search, history, backlinks, exports, or collaboration.
 
 ## Accessibility
 
-The panel and editor manage focus, close with Escape or Android Back as appropriate, and restore prior focus. DOM order remains canonical even when masonry changes visual placement. Reorder, tags, lifecycle, formatting, color, and close actions are keyboard reachable and have touch equivalents.
-
-Reduced motion disables displacement animation. At recovery-size windows, close, save state, restore, and delete actions remain reachable.
+The panel and editor manage focus, close with Escape or Android Back, and restore prior focus. DOM order stays canonical even when masonry changes visual placement. Reorder, tags, lifecycle, formatting, color, and close actions are keyboard reachable and have touch equivalents. Reduced motion disables displacement animation. At recovery-size windows, close, restore, and delete actions stay reachable.

@@ -18,9 +18,12 @@ export const calendar = {
     zoomIn: "Aumentar zoom",
     zoomInTitle: "Aumentar zoom (Shift + +)",
     goToToday: (shortcut: string) => `Ir a hoy (${shortcut})`,
+    options: "Opciones del calendario",
+    projects: "Eventos de proyectos",
+    withoutProject: "Sin proyecto",
+    eventDefaults: "Predeterminados de eventos",
     calendars: "Calendarios",
     readOnly: "solo lectura",
-    settings: "Ajustes",
   },
   timePicker: {
     durationHours: (hours: string, _singular: boolean) => `${hours} h`,
@@ -64,19 +67,10 @@ export const calendar = {
   },
   notification: {
     titleFallback: "Evento de calendario",
-    startingNow: "Empieza ahora",
-    startsInMinutes: (count: number) =>
-      `Empieza en ${count} ${count === 1 ? "minuto" : "minutos"}`,
-    startsInHours: (count: number) =>
-      `Empieza en ${count} ${count === 1 ? "hora" : "horas"}`,
-    startsInDays: (count: number) =>
-      `Empieza en ${count} ${count === 1 ? "día" : "días"}`,
-    startsInHoursMinutes: (hours: number, minutes: number) =>
-      `Empieza en ${hours} ${hours === 1 ? "hora" : "horas"} ${minutes} ${minutes === 1 ? "minuto" : "minutos"
-      }`,
     allDay: "Todo el día",
     allDayOn: (date: string) => `Todo el día el ${date}`,
     datedTimeRange: (date: string, range: string) => `${date} ${range}`,
+    dateTime: (date: string, time: string) => `${date}, ${time}`,
   },
   notifications: {
     title: "Notificaciones",
@@ -183,7 +177,6 @@ export const calendar = {
     markOptional: "Marcar opcional",
     removeAttendee: "Eliminar asistente",
     addEmail: "Agregar correo...",
-    pickAttendees: "Agregar desde contactos",
   },
   timezone: {
     title: "Zonas horarias",
@@ -244,15 +237,13 @@ export const calendar = {
     searchProjects: "Buscar proyectos...",
     createGroup: "Crear grupo",
     createProject: "Crear proyecto",
+    newGroup: "Nuevo grupo",
+    newProject: "Nuevo proyecto",
     noProjectsFound: "No se encontraron proyectos",
     tasks: "Tareas",
-    searchTasks: "Buscar tareas...",
-    noProjectTasks: "No hay tareas activas en este proyecto",
-    linkedTaskCount: (count: number) => `${count} vinculada${count === 1 ? "" : "s"}`,
-    removeLinkedTask: (task: string) => `Quitar tarea vinculada ${task}`,
-    taskLinksRecurring: "Los vínculos de tareas están disponibles para eventos individuales.",
     music: "Música",
     musicPlaylist: "Playlist",
+    musicLoadFailed: "No se pudo cargar la configuración de música.",
     musicSound: "Sonido ambiental",
     musicPhasePlaylist: (phase: string) => `Playlist (${phase})`,
     musicPhaseSound: (phase: string) => `Sonido ambiental (${phase})`,
@@ -265,7 +256,6 @@ export const calendar = {
     },
     comingSoon: "Próximamente",
     readOnly: "Solo lectura",
-    readOnlyHyphen: "Solo lectura",
     actionEndEvent: "terminar evento",
     actionArchive: "archivar",
     actionDelete: "eliminar",
@@ -274,10 +264,10 @@ export const calendar = {
     deleteArchive: "Archivar",
     deleteDelete: "Eliminar",
     deleteRemove: "Quitar",
-    pressAgainToEndEvent: (shortcut: string) => `Pulsa de nuevo para terminar evento (${shortcut})`,
-    pressAgainToArchive: (shortcut: string) => `Pulsa de nuevo para archivar (${shortcut})`,
-    pressAgainToDelete: (shortcut: string) => `Pulsa de nuevo para eliminar (${shortcut})`,
-    pressAgainToRemove: (shortcut: string) => `Pulsa de nuevo para quitar (${shortcut})`,
+    pressAgainToEndEvent: (shortcut?: string) => (shortcut ? `Pulsa de nuevo para terminar evento (${shortcut})` : "Pulsa de nuevo para terminar evento"),
+    pressAgainToArchive: (shortcut?: string) => (shortcut ? `Pulsa de nuevo para archivar (${shortcut})` : "Pulsa de nuevo para archivar"),
+    pressAgainToDelete: (shortcut?: string) => (shortcut ? `Pulsa de nuevo para eliminar (${shortcut})` : "Pulsa de nuevo para eliminar"),
+    pressAgainToRemove: (shortcut?: string) => (shortcut ? `Pulsa de nuevo para quitar (${shortcut})` : "Pulsa de nuevo para quitar"),
     deleteShortcut: (label: string, shortcut: string) => `${label} (${shortcut})`,
     readOnlyShortcut: (shortcut: string, action: string) =>
       `Solo lectura (${shortcut} para ${action})`,
@@ -339,7 +329,7 @@ export const calendar = {
     saveUncertain: "No se pudo confirmar el guardado. Reintenta para comprobar el resultado.",
     deleteUncertain: "No se pudo confirmar la eliminación o su reversión. Reintenta para comprobar la operación original.",
     deleteRefreshPending: "La operación se guardó. Reintenta para actualizar el calendario.",
-    deleteFailed: (message: string) => `Error al eliminar o deshacer: ${message}`,
+    deleteFailed: "No se pudo eliminar ni deshacer el cambio.",
     previewFailed: "No se pudo previsualizar este cambio",
     historyUnavailable: "No se pudo cargar la línea de tiempo de Focus. Prueba con un intervalo más corto del calendario o reintenta.",
     eventsUnreadable: (count: number) =>
@@ -352,8 +342,7 @@ export const calendar = {
         : `${count} eventos de este intervalo no se muestran porque el intervalo contiene más de lo que el calendario puede mostrar.`,
     eventsLoadFailed: "No se pudieron cargar los eventos del calendario.",
     saved: "Guardado",
-    unknownSaveError: "Error desconocido al guardar",
-    saveFailed: (message: string) => `No se pudo guardar: ${message}`,
+    saveFailed: "No se pudo guardar el cambio.",
     tooManyChangedOccurrences:
       "Este evento tiene demasiadas ocurrencias modificadas. Quita algunos cambios de las repeticiones e inténtalo de nuevo.",
     valueTooLarge:

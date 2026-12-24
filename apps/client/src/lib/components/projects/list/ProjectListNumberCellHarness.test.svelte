@@ -13,7 +13,7 @@
   async function save(...arguments_: Parameters<typeof cellProps.onSaveCustomFieldValue>): Promise<void> {
     await cellProps.onSaveCustomFieldValue(...arguments_);
     const [task, field, update] = arguments_;
-    value = { taskId: task.id, fieldId: field.id, numberValue: update.numberValue ?? undefined, updatedAt: "" };
+    value = { taskId: task.id, fieldId: field.id, numberValue: update.numberValue ?? undefined, personEntries: [], updatedAt: "" };
   }
 </script>
 

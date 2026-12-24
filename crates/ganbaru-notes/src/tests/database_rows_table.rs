@@ -308,6 +308,7 @@ fn database_view_window_keyset_pages_ten_thousand_rows_with_bounded_payloads() {
                 page_size: Some(80),
                 range_start: None,
                 range_end: None,
+                people_names: Default::default(),
             },
         )
         .await
@@ -356,6 +357,7 @@ fn database_view_window_keyset_pages_ten_thousand_rows_with_bounded_payloads() {
                 page_size: Some(80),
                 range_start: None,
                 range_end: None,
+                people_names: Default::default(),
             },
         )
         .await
@@ -512,9 +514,16 @@ fn database_row_pages_are_real_pages_with_page_lifecycle() {
                 .any(|result| result["page"]["id"] == PAGE_B)
         );
 
-        let duplicated = writes::duplicate_page(&pool, PAGE_B, NoteDuplicatePage { title: None })
-            .await
-            .unwrap();
+        let duplicated = writes::duplicate_page(
+            &pool,
+            PAGE_B,
+            NoteDuplicatePage {
+                title: None,
+                destination: None,
+            },
+        )
+        .await
+        .unwrap();
         let duplicated_json = serde_json::to_value(&duplicated).unwrap();
         let duplicate_id = duplicated_json["page"]["id"].as_str().unwrap().to_string();
         assert_ne!(duplicate_id, PAGE_B);
@@ -752,6 +761,7 @@ fn editable_database_table_view_persists_cells_configuration_filters_and_sorts()
             None,
             None,
             NoteDataSourceTableViewUpdate {
+                people_names: Default::default(),
                 filter: vec![
                     serde_json::from_value::<NoteDataSourceTableFilter>(json!({
                         "property_id": "title", "condition": "contains", "value": "a"
@@ -822,6 +832,7 @@ fn editable_database_table_view_persists_cells_configuration_filters_and_sorts()
             None,
             None,
             NoteDataSourceTableViewUpdate {
+                people_names: Default::default(),
                 filter: vec![
                     serde_json::from_value::<NoteDataSourceTableFilter>(json!({
                         "property_id": "done_checkbox", "condition": "checked", "value": null

@@ -28,6 +28,7 @@ fn runs(content: &str) -> Vec<QuickNoteTextRun> {
         bold: false,
         italic: false,
         underline: false,
+        heading: 0,
     }]
 }
 
@@ -37,7 +38,9 @@ fn note(id: &str, body: &str) -> QuickNoteWrite {
         title: id.to_string(),
         runs: runs(body),
         images: Vec::new(),
+        recordings: Vec::new(),
         color: 0,
+        background: None,
         tag_id: None,
         pinned: false,
     }
@@ -89,6 +92,7 @@ async fn create_tag(
             id: id.to_string(),
             name: name.to_string(),
             color: 4,
+            background: None,
         },
     )
     .await
@@ -144,18 +148,21 @@ fn normalizes_adjacent_runs_and_enforces_limits() {
             bold: true,
             italic: false,
             underline: false,
+            heading: 0,
         },
         QuickNoteTextRun {
             content: String::new(),
             bold: false,
             italic: false,
             underline: false,
+            heading: 0,
         },
         QuickNoteTextRun {
             content: " two".into(),
             bold: true,
             italic: false,
             underline: false,
+            heading: 0,
         },
     ])
     .unwrap();
@@ -165,6 +172,30 @@ fn normalizes_adjacent_runs_and_enforces_limits() {
     assert!(validate_content("id", "title", &runs("body"), 32).is_err());
 }
 
+#[test]
+fn headings_save_per_line_and_load_back() {
+    block_on(async {
+        let pool = pool().await;
+        let heading = |content: &str, level: u8| QuickNoteTextRun {
+            content: content.into(),
+            bold: false,
+            italic: false,
+            underline: false,
+            heading: level,
+        };
+        let mut write = note("one", "");
+        // The second piece starts no line, so it takes the heading of the line it continues.
+        write.runs = vec![heading("Ti", 1), heading("tle\nbody", 0)];
+        create_from_pool(&pool, write).await.unwrap();
+        let loaded = load_note_from_pool(&pool, "one").await.unwrap();
+        assert_eq!(loaded.runs, vec![heading("Title\n", 1), heading("body", 0)]);
+        assert_eq!(loaded.body_plain_text, "Title\nbody");
+
+        let mut invalid = note("two", "");
+        invalid.runs = vec![heading("x", 3)];
+        assert!(create_from_pool(&pool, invalid).await.is_err());
+    });
+}
 #[test]
 fn search_lifecycle_and_revision_conflicts_are_consistent() {
     block_on(async {
@@ -251,6 +282,135 @@ fn list_cursor_preserves_pinned_then_manual_order() {
         let second = list_window_from_pool(&pool, request).await.unwrap();
         assert_eq!(second.notes.len(), 1);
         assert!(!first.notes.iter().any(|note| note.id == second.notes[0].id));
+    });
+}
+
+/// Walks a collection two notes at a time and returns the ids in page order.
+async fn paged(pool: &SqlitePool, collection: QuickNotesCollection) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut cursor = None;
+    loop {
+        let mut request = list_request(collection, None);
+        request.page_size = Some(2);
+        request.cursor = cursor;
+        let page = list_window_from_pool(pool, request).await.unwrap();
+        ids.extend(page.notes.into_iter().map(|note| note.id));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return ids;
+        }
+    }
+}
+
+#[test]
+fn list_pages_cover_every_collection_once_in_display_order() {
+    block_on(async {
+        let pool = pool().await;
+        for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] {
+            create(&pool, id, id).await;
+        }
+        sqlx::query("UPDATE quick_notes SET pinned = 1 WHERE id IN ('b', 'd', 'f')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE quick_notes SET archived = 1, updated_at = '2026-01-01T00:00:00.000Z'
+             WHERE id IN ('g', 'h', 'i')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE quick_notes SET trashed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id IN ('j', 'k')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for collection in [
+            QuickNotesCollection::Active,
+            QuickNotesCollection::Archive,
+            QuickNotesCollection::Trash,
+        ] {
+            let whole = listed(&pool, collection, None).await;
+            assert!(!whole.is_empty());
+            assert_eq!(paged(&pool, collection).await, whole, "{collection:?}");
+        }
+        let active = listed(&pool, QuickNotesCollection::Active, None).await;
+        assert_eq!(&active[..3], ["f", "d", "b"].map(String::from));
+    });
+}
+
+#[test]
+fn list_page_reads_seek_their_collection_index() {
+    block_on(async {
+        let pool = pool().await;
+        let cursor = |pinned| QuickNotesCursor {
+            pinned,
+            order_key: "a1".into(),
+            sort_time: "2026-01-01T00:00:00.000Z".into(),
+            id: "note".into(),
+        };
+        let mut checked = 0;
+        for collection in [
+            QuickNotesCollection::Active,
+            QuickNotesCollection::Archive,
+            QuickNotesCollection::Trash,
+        ] {
+            let tags: &[Option<String>] = if collection == QuickNotesCollection::Active {
+                &[None, Some("tag".to_string())]
+            } else {
+                &[None]
+            };
+            for tag_id in tags {
+                let filter = WindowFilter {
+                    collection,
+                    tag_id: tag_id.clone(),
+                    search: String::new(),
+                };
+                for page_cursor in [None, Some(cursor(1)), Some(cursor(0))] {
+                    for query in window_queries(&filter, page_cursor.as_ref()).unwrap() {
+                        let sql = format!("{} LIMIT 61", query.sql().as_str());
+                        let plan = ganbaru_db::test_support::plan_guard::explain(&pool, &sql)
+                            .await
+                            .unwrap();
+                        let details: Vec<&str> =
+                            plan.iter().map(|row| row.detail.as_str()).collect();
+                        // A first page may walk its index in order, since the limit stops it;
+                        // a later page must seek past the cursor instead of walking to it.
+                        let walks = |detail: &&str| {
+                            detail.starts_with("SCAN q")
+                                && (page_cursor.is_some() || !detail.contains("INDEX"))
+                        };
+                        assert!(
+                            !details.iter().any(walks)
+                                && details.iter().all(|detail| !detail.contains("TEMP B-TREE")),
+                            "{collection:?} {sql}: {details:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 16);
+    });
+}
+
+#[test]
+fn list_refuses_a_cursor_with_an_unknown_pinned_value() {
+    block_on(async {
+        let pool = pool().await;
+        let mut request = list_request(QuickNotesCollection::Active, None);
+        request.cursor = Some(
+            serde_json::to_string(&QuickNotesCursor {
+                pinned: 2,
+                order_key: "a1".into(),
+                sort_time: String::new(),
+                id: "note".into(),
+            })
+            .unwrap(),
+        );
+        assert!(list_window_from_pool(&pool, request).await.is_err());
     });
 }
 
@@ -590,6 +750,7 @@ fn tags_keep_a_palette_color() {
                     id: "tag-2".to_string(),
                     name: "Home".to_string(),
                     color,
+                    background: None,
                 },
             )
             .await
@@ -614,6 +775,7 @@ fn updating_a_tag_checks_names_colors_and_existence() {
             id: id.to_string(),
             name: name.to_string(),
             color,
+            background: None,
         };
 
         let renamed = tags::update_from_pool(&pool, update("tag-1", " Office ", 9))
@@ -639,6 +801,62 @@ fn updating_a_tag_checks_names_colors_and_existence() {
             .await
             .unwrap_err();
         assert_eq!(error_code(missing), "not_found");
+    });
+}
+
+#[test]
+fn tags_keep_a_known_background_that_editing_leaves_off_their_notes() {
+    block_on(async {
+        let pool = pool().await;
+        let write = |id: &str, name: &str, background: Option<&str>| QuickNoteTagWrite {
+            id: id.to_string(),
+            name: name.to_string(),
+            color: 4,
+            background: background.map(str::to_string),
+        };
+        let created = tags::create_from_pool(&pool, write("tag-1", "Work", Some("clouds")))
+            .await
+            .unwrap();
+        assert_eq!(created.background.as_deref(), Some("clouds"));
+        let mut tagged = note("tagged", "body");
+        tagged.tag_id = Some("tag-1".into());
+        tagged.background = Some("clouds".into());
+        create_from_pool(&pool, tagged).await.unwrap();
+
+        let changed = tags::update_from_pool(&pool, write("tag-1", "Work", Some("stars")))
+            .await
+            .unwrap();
+        assert_eq!(changed.background.as_deref(), Some("stars"));
+        // Changing a tag's background leaves the backgrounds of its notes alone.
+        assert_eq!(
+            load_note_from_pool(&pool, "tagged")
+                .await
+                .unwrap()
+                .background
+                .as_deref(),
+            Some("clouds")
+        );
+        let cleared = tags::update_from_pool(&pool, write("tag-1", "Work", None))
+            .await
+            .unwrap();
+        assert!(cleared.background.is_none());
+        assert!(
+            tags::list_from_pool(&pool).await.unwrap()[0]
+                .background
+                .is_none()
+        );
+
+        for background in ["", "plaid", "Waves"] {
+            let created = tags::create_from_pool(&pool, write("tag-2", "Home", Some(background)))
+                .await
+                .unwrap_err();
+            assert_eq!(error_code(created), "failed");
+            let updated = tags::update_from_pool(&pool, write("tag-1", "Work", Some(background)))
+                .await
+                .unwrap_err();
+            assert_eq!(error_code(updated), "failed");
+        }
+        assert_eq!(tag_ids(&pool).await, ["tag-1"]);
     });
 }
 
@@ -703,7 +921,9 @@ fn deleting_a_tag_untags_its_notes_with_a_new_revision() {
             title: "tagged".into(),
             runs: runs("edited"),
             images: Vec::new(),
+            recordings: Vec::new(),
             color: 0,
+            background: None,
             tag_id: Some("tag-1".into()),
             pinned: false,
         };
@@ -734,7 +954,9 @@ fn writes_that_name_a_deleted_tag_leave_the_note_untagged() {
             title: "note".into(),
             runs: runs("edited"),
             images: Vec::new(),
+            recordings: Vec::new(),
             color: 0,
+            background: None,
             tag_id: Some("gone".into()),
             pinned: false,
         };
@@ -793,7 +1015,9 @@ fn images_keep_their_order_through_create_update_and_list() {
             title: "note".into(),
             runs: runs("body"),
             images: vec![image(3), image(1)],
+            recordings: Vec::new(),
             color: 0,
+            background: None,
             tag_id: None,
             pinned: false,
         };
@@ -944,4 +1168,572 @@ fn synced_images_must_be_supported_images_of_their_referenced_type() {
     let refused = images::check_synced_image(&synced(&text, "image/png"), &path);
     assert!(refused.unwrap_err().contains("not a supported image"));
     std::fs::remove_dir_all(vault).unwrap();
+}
+
+#[test]
+fn backgrounds_are_kept_through_create_update_and_copy() {
+    block_on(async {
+        let pool = pool().await;
+        let mut created = note("note", "body");
+        created.background = Some("clouds".into());
+        assert_eq!(
+            create_from_pool(&pool, created)
+                .await
+                .unwrap()
+                .background
+                .as_deref(),
+            Some("clouds")
+        );
+
+        let update = |background: Option<&str>, expected_revision: i64| QuickNoteUpdate {
+            id: "note".into(),
+            expected_revision,
+            title: "note".into(),
+            runs: runs("body"),
+            images: Vec::new(),
+            recordings: Vec::new(),
+            color: 0,
+            background: background.map(str::to_string),
+            tag_id: None,
+            pinned: false,
+        };
+        let updated = update_from_pool(&pool, update(Some("stars"), 1))
+            .await
+            .unwrap();
+        assert_eq!(updated.background.as_deref(), Some("stars"));
+        let cleared = update_from_pool(&pool, update(None, 2)).await.unwrap();
+        assert!(cleared.background.is_none());
+    });
+}
+
+#[test]
+fn backgrounds_must_name_a_known_design() {
+    block_on(async {
+        let pool = pool().await;
+        for background in ["", "plaid", "Waves"] {
+            let mut created = note("note", "body");
+            created.background = Some(background.into());
+            let error = create_from_pool(&pool, created).await.unwrap_err();
+            assert!(error.contains("background"), "{error}");
+        }
+        assert!(
+            listed(&pool, QuickNotesCollection::Active, None)
+                .await
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn restoring_a_recovered_note_keeps_a_known_background_only() {
+    block_on(async {
+        let pool = pool().await;
+        let mut restored = Vec::new();
+        for background in ["leaves", "plaid"] {
+            let values = [(
+                note_group::BACKGROUND,
+                Value::new(vec![Field::Text(background.into())]).unwrap(),
+            )];
+            let mut conn = pool.acquire().await.unwrap();
+            let id = restore_recovered(&mut conn, &values).await.unwrap();
+            drop(conn);
+            restored.push(load_note_from_pool(&pool, &id).await.unwrap().background);
+        }
+        assert_eq!(restored, [Some("leaves".to_string()), None]);
+    });
+}
+
+fn checklist_item(id: &str, text: &str, checked: bool) -> QuickNoteChecklistItem {
+    QuickNoteChecklistItem {
+        id: id.to_string(),
+        text: text.to_string(),
+        checked,
+    }
+}
+
+async fn save_checklist(
+    pool: &SqlitePool,
+    note_id: &str,
+    base: &[QuickNoteChecklistItem],
+    items: &[QuickNoteChecklistItem],
+) -> Result<Vec<QuickNoteChecklistItem>, String> {
+    save_checklist_from_pool(
+        pool,
+        QuickNoteChecklistSave {
+            note_id: note_id.to_string(),
+            base: base.to_vec(),
+            items: items.to_vec(),
+        },
+    )
+    .await
+}
+
+async fn search_ids(pool: &SqlitePool, query: &str) -> Vec<String> {
+    let mut request = list_request(QuickNotesCollection::Active, None);
+    request.query = Some(query.to_string());
+    list_window_from_pool(pool, request)
+        .await
+        .unwrap()
+        .notes
+        .into_iter()
+        .map(|note| note.id)
+        .collect()
+}
+
+#[test]
+fn checklist_saves_merge_a_stale_editor_without_bumping_the_revision() {
+    block_on(async {
+        let pool = pool().await;
+        let created = create(&pool, "list", "").await;
+        let first = [
+            checklist_item("a", "milk", false),
+            checklist_item("b", "eggs", false),
+        ];
+        let stored = save_checklist(&pool, "list", &[], &first).await.unwrap();
+        assert_eq!(stored, first);
+
+        // Another window checks milk while this one, still on the first items, renames eggs.
+        let checked = [
+            checklist_item("a", "milk", true),
+            checklist_item("b", "eggs", false),
+        ];
+        save_checklist(&pool, "list", &first, &checked)
+            .await
+            .unwrap();
+        let renamed = [
+            checklist_item("a", "milk", false),
+            checklist_item("b", "free range eggs", false),
+        ];
+        let merged = save_checklist(&pool, "list", &first, &renamed)
+            .await
+            .unwrap();
+        assert_eq!(
+            merged,
+            [
+                checklist_item("a", "milk", true),
+                checklist_item("b", "free range eggs", false),
+            ]
+        );
+
+        let read = load_note_from_pool(&pool, "list").await.unwrap();
+        assert_eq!(read.checklist, merged);
+        assert_eq!((read.checklist_size, read.checklist_checked), (2, 1));
+        assert_eq!(read.revision, created.revision);
+    });
+}
+
+#[test]
+fn checklist_saves_refuse_trashed_notes_and_oversized_lists() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "list", "").await;
+        let too_many = (0..=ganbaru_sync::domains::quick_notes::MAX_ITEMS)
+            .map(|index| checklist_item(&format!("item-{index}"), "", false))
+            .collect::<Vec<_>>();
+        assert!(save_checklist(&pool, "list", &[], &too_many).await.is_err());
+
+        trash_from_pool(&pool, &revision("list", 1)).await.unwrap();
+        let item = [checklist_item("a", "milk", false)];
+        assert!(save_checklist(&pool, "list", &[], &item).await.is_err());
+        assert!(save_checklist(&pool, "missing", &[], &item).await.is_err());
+    });
+}
+
+#[test]
+fn listed_notes_carry_a_short_preview_of_unchecked_items_with_full_counts() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "list", "").await;
+        let mut items = (0..10)
+            .map(|index| checklist_item(&format!("open-{index:02}"), &"x".repeat(300), false))
+            .collect::<Vec<_>>();
+        items.insert(1, checklist_item("done-a", "done", true));
+        items.push(checklist_item("done-b", "done", true));
+        save_checklist(&pool, "list", &[], &items).await.unwrap();
+
+        let window = list_window_from_pool(&pool, list_request(QuickNotesCollection::Active, None))
+            .await
+            .unwrap();
+        let listed = &window.notes[0];
+        assert_eq!(listed.checklist.len(), 8);
+        assert!(listed.checklist.iter().all(|item| !item.checked));
+        assert!(
+            listed
+                .checklist
+                .iter()
+                .all(|item| item.text.chars().count() <= 200)
+        );
+        assert_eq!(listed.checklist[0].id, "open-00");
+        assert_eq!(listed.checklist[1].id, "open-01");
+        assert_eq!((listed.checklist_size, listed.checklist_checked), (12, 2));
+
+        let read = load_note_from_pool(&pool, "list").await.unwrap();
+        assert_eq!(read.checklist.len(), 12);
+        assert_eq!(read.checklist[0].text.chars().count(), 300);
+    });
+}
+
+#[test]
+fn search_finds_item_text_and_deleting_the_note_removes_items_and_search_rows() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "list", "weekly shop").await;
+        let items = [checklist_item("a", "zucchini", false)];
+        save_checklist(&pool, "list", &[], &items).await.unwrap();
+        assert_eq!(search_ids(&pool, "zucchini").await, ["list"]);
+        assert_eq!(search_ids(&pool, "weekly").await, ["list"]);
+
+        let renamed = [checklist_item("a", "aubergine", false)];
+        save_checklist(&pool, "list", &items, &renamed)
+            .await
+            .unwrap();
+        assert!(search_ids(&pool, "zucchini").await.is_empty());
+        assert_eq!(search_ids(&pool, "aubergine").await, ["list"]);
+
+        trash_from_pool(&pool, &revision("list", 1)).await.unwrap();
+        delete_permanently_from_pool(&pool, "list").await.unwrap();
+        let remaining: (i64, i64) = sqlx::query_as(
+            "SELECT
+               (SELECT COUNT(*) FROM quick_note_checklist_items WHERE note_id = 'list'),
+               (SELECT COUNT(*) FROM quick_notes_search_fts WHERE note_id = 'list')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(remaining, (0, 0));
+    });
+}
+
+#[test]
+fn copying_a_note_copies_its_items_under_new_ids_and_leaves_the_original_alone() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "original", "").await;
+        create(&pool, "copy", "").await;
+        let items = [
+            checklist_item("a", "milk", true),
+            checklist_item("b", "eggs", false),
+        ];
+        save_checklist(&pool, "original", &[], &items)
+            .await
+            .unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        crate::checklist::copy_items(&mut tx, "original", "copy")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let original = load_note_from_pool(&pool, "original").await.unwrap();
+        let copy = load_note_from_pool(&pool, "copy").await.unwrap();
+        assert_eq!(original.checklist, items);
+        let copied = copy
+            .checklist
+            .iter()
+            .map(|item| (item.text.as_str(), item.checked))
+            .collect::<Vec<_>>();
+        assert_eq!(copied, [("milk", true), ("eggs", false)]);
+        assert!(
+            copy.checklist
+                .iter()
+                .all(|item| item.id != "a" && item.id != "b")
+        );
+        assert_eq!(search_ids(&pool, "eggs").await.len(), 2);
+    });
+}
+
+/// A WebM recording reference of `seed`-specific bytes and the given length.
+fn recording(seed: u8, duration_ms: u32) -> QuickNoteRecording {
+    let value = serde_json::to_value(recordings::describe_recording(&webm(seed)).unwrap()).unwrap();
+    serde_json::from_value(serde_json::json!({
+        "sha256": value["sha256"],
+        "contentType": value["contentType"],
+        "byteSize": value["byteSize"],
+        "durationMs": duration_ms,
+    }))
+    .unwrap()
+}
+
+/// The start of a WebM file whose last byte is `seed`.
+fn webm(seed: u8) -> Vec<u8> {
+    let mut bytes = vec![0x1a, 0x45, 0xdf, 0xa3, 0x8b, 0x42, 0x82, 0x84];
+    bytes.extend_from_slice(b"webm");
+    bytes.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, seed]);
+    bytes
+}
+
+#[test]
+fn recordings_keep_their_order_through_create_update_and_list() {
+    block_on(async {
+        let pool = pool().await;
+        let mut created = note("note", "body");
+        created.recordings = vec![recording(1, 1_500), recording(2, 60_000)];
+        let read = create_from_pool(&pool, created).await.unwrap();
+        assert_eq!(read.recordings, [recording(1, 1_500), recording(2, 60_000)]);
+
+        let update = QuickNoteUpdate {
+            id: "note".into(),
+            expected_revision: 1,
+            title: "note".into(),
+            runs: runs("body"),
+            images: Vec::new(),
+            recordings: vec![recording(2, 60_000)],
+            color: 0,
+            background: None,
+            tag_id: None,
+            pinned: false,
+        };
+        let updated = update_from_pool(&pool, update).await.unwrap();
+        assert_eq!(updated.recordings, [recording(2, 60_000)]);
+        let listed = list_window_from_pool(&pool, list_request(QuickNotesCollection::Active, None))
+            .await
+            .unwrap();
+        let json = serde_json::to_value(&listed.notes[0].recordings[0]).unwrap();
+        assert_eq!(json["contentType"], "audio/webm");
+        assert_eq!(json["durationMs"], 60_000);
+    });
+}
+
+#[test]
+fn recording_lists_reject_duplicates_excess_and_bad_lengths() {
+    block_on(async {
+        let pool = pool().await;
+        let mut duplicate = note("duplicate", "body");
+        duplicate.recordings = vec![recording(1, 1_000), recording(1, 1_000)];
+        assert!(create_from_pool(&pool, duplicate).await.is_err());
+
+        let mut excess = note("excess", "body");
+        excess.recordings = (0..=10).map(|seed| recording(seed, 1_000)).collect();
+        assert!(create_from_pool(&pool, excess).await.is_err());
+
+        let mut silent = note("silent", "body");
+        silent.recordings = vec![recording(1, 0)];
+        assert!(create_from_pool(&pool, silent).await.is_err());
+
+        let mut endless = note("endless", "body");
+        endless.recordings = vec![recording(1, recordings::MAX_RECORDING_DURATION_MS + 1)];
+        assert!(create_from_pool(&pool, endless).await.is_err());
+    });
+}
+
+#[test]
+fn restoring_a_recovered_note_keeps_its_recordings() {
+    block_on(async {
+        let pool = pool().await;
+        let encoded = ganbaru_sync::domains::quick_notes::encode_recordings(&[
+            ganbaru_sync::domains::quick_notes::NoteRecording::from(&recording(4, 2_000)),
+        ])
+        .unwrap();
+        let values = [(
+            note_group::RECORDINGS,
+            Value::new(vec![Field::Blob(encoded)]).unwrap(),
+        )];
+        let mut conn = pool.acquire().await.unwrap();
+        let id = restore_recovered(&mut conn, &values).await.unwrap();
+        drop(conn);
+        let restored = load_note_from_pool(&pool, &id).await.unwrap();
+        assert_eq!(restored.recordings, [recording(4, 2_000)]);
+    });
+}
+
+#[test]
+fn synced_recordings_must_be_audio_of_their_referenced_type() {
+    let vault = vault_dir("synced-recording");
+    let path = vault.join("received");
+    let bytes = webm(3);
+    std::fs::write(&path, &bytes).unwrap();
+    let reference = |bytes: &[u8], content_type: &str| {
+        let digest: String = ring::digest::digest(&ring::digest::SHA256, bytes)
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        ganbaru_sync::assets::AssetRef::new(
+            &ganbaru_sync::manifest::vault::quick_notes::RECORDINGS_CLASS,
+            digest,
+            content_type.to_string(),
+            bytes.len() as u32,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        recordings::check_synced_recording(&reference(&bytes, "audio/webm"), &path),
+        Ok(())
+    );
+    let mislabeled = recordings::check_synced_recording(&reference(&bytes, "audio/ogg"), &path);
+    assert!(mislabeled.unwrap_err().contains("audio/ogg"));
+
+    let text = b"not audio".to_vec();
+    std::fs::write(&path, &text).unwrap();
+    let refused = recordings::check_synced_recording(&reference(&text, "audio/webm"), &path);
+    assert!(refused.unwrap_err().contains("not a supported recording"));
+    std::fs::remove_dir_all(vault).unwrap();
+}
+
+#[test]
+fn search_matches_word_prefixes_in_the_title_and_the_body() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "groceries", "milk and bread").await;
+        create(&pool, "ideas", "creación de valor").await;
+
+        assert_eq!(search_ids(&pool, "groc").await, vec!["groceries"]);
+        assert_eq!(search_ids(&pool, "brea").await, vec!["groceries"]);
+        assert_eq!(search_ids(&pool, "crea val").await, vec!["ideas"]);
+        assert_eq!(search_ids(&pool, "creacion").await, vec!["ideas"]);
+        assert!(search_ids(&pool, "roceries").await.is_empty());
+        assert_eq!(search_ids(&pool, "\"groc\" milk").await, vec!["groceries"]);
+    });
+}
+
+fn reminder(note_id: &str, remind_at_ms: i64) -> QuickNoteReminderChange {
+    QuickNoteReminderChange {
+        note_id: note_id.to_string(),
+        remind_at_ms,
+    }
+}
+
+async fn add_reminder(pool: &SqlitePool, note_id: &str, remind_at_ms: i64) -> Vec<i64> {
+    add_reminder_from_pool(pool, reminder(note_id, remind_at_ms))
+        .await
+        .unwrap()
+}
+
+#[test]
+fn reminders_are_kept_once_per_time_in_order_on_every_read() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "call", "call the dentist").await;
+
+        assert_eq!(add_reminder(&pool, "call", 3_000).await, vec![3_000]);
+        assert_eq!(add_reminder(&pool, "call", 1_000).await, vec![1_000, 3_000]);
+        assert_eq!(add_reminder(&pool, "call", 3_000).await, vec![1_000, 3_000]);
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM quick_note_reminders")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
+
+        assert_eq!(
+            load_note_from_pool(&pool, "call").await.unwrap().reminders,
+            vec![1_000, 3_000]
+        );
+        let window = list_window_from_pool(&pool, list_request(QuickNotesCollection::Active, None))
+            .await
+            .unwrap();
+        assert_eq!(window.notes[0].reminders, vec![1_000, 3_000]);
+
+        let left = remove_reminder_from_pool(&pool, reminder("call", 1_000))
+            .await
+            .unwrap();
+        assert_eq!(left, vec![3_000]);
+    });
+}
+
+#[test]
+fn removing_a_time_removes_concurrent_duplicates_of_it() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "call", "").await;
+        for id in ["first", "second"] {
+            sqlx::query(
+                "INSERT INTO quick_note_reminders (id, note_id, remind_at_ms) VALUES (?, 'call', 5000)",
+            )
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            load_note_from_pool(&pool, "call").await.unwrap().reminders,
+            vec![5_000]
+        );
+        let left = remove_reminder_from_pool(&pool, reminder("call", 5_000))
+            .await
+            .unwrap();
+        assert!(left.is_empty());
+    });
+}
+
+#[test]
+fn reminders_refuse_missing_and_trashed_notes_bad_times_and_overflow() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "call", "").await;
+        assert!(
+            add_reminder_from_pool(&pool, reminder("missing", 1_000))
+                .await
+                .is_err()
+        );
+        assert!(
+            add_reminder_from_pool(&pool, reminder("call", 0))
+                .await
+                .is_err()
+        );
+        let past_range = ganbaru_sync::domains::quick_notes::MAX_REMINDER_MS + 1;
+        assert!(
+            add_reminder_from_pool(&pool, reminder("call", past_range))
+                .await
+                .is_err()
+        );
+
+        let limit = ganbaru_sync::domains::quick_notes::MAX_REMINDERS as i64;
+        for time in 1..=limit {
+            add_reminder(&pool, "call", time).await;
+        }
+        assert!(
+            add_reminder_from_pool(&pool, reminder("call", limit + 1))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            add_reminder(&pool, "call", limit).await.len(),
+            limit as usize
+        );
+
+        trash_from_pool(&pool, &revision("call", 1)).await.unwrap();
+        assert!(
+            add_reminder_from_pool(&pool, reminder("call", 1))
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn upcoming_reminders_skip_past_times_and_trashed_notes_but_keep_archived_ones() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "active", "buy milk").await;
+        create(&pool, "archived", "").await;
+        create(&pool, "trashed", "").await;
+        add_reminder(&pool, "active", 1_000).await;
+        add_reminder(&pool, "active", 4_000).await;
+        add_reminder(&pool, "archived", 3_000).await;
+        add_reminder(&pool, "trashed", 2_000).await;
+        archive_from_pool(&pool, &revision("archived", 1))
+            .await
+            .unwrap();
+        trash_from_pool(&pool, &revision("trashed", 1))
+            .await
+            .unwrap();
+
+        let upcoming = list_upcoming_reminders_from_pool(&pool, 2_000)
+            .await
+            .unwrap();
+        let times = upcoming
+            .iter()
+            .map(|reminder| reminder.remind_at_ms)
+            .collect::<Vec<_>>();
+        assert_eq!(times, vec![3_000, 4_000]);
+        assert_eq!(upcoming[1].preview, "buy milk");
+
+        restore_from_pool(&pool, &revision("trashed", 2))
+            .await
+            .unwrap();
+        let restored = list_upcoming_reminders_from_pool(&pool, 2_000)
+            .await
+            .unwrap();
+        assert_eq!(restored[0].note_id, "trashed");
+    });
 }

@@ -124,17 +124,17 @@ describe("MobileThemeEditor", () => {
 
     expect(state.backStack.consume()).toBe(true);
     await flushEffects();
-    expect(target.querySelector(".confirm-dialog")).not.toBeNull();
+    expect(document.body.querySelector(".confirm-dialog")).not.toBeNull();
     expect(state.editor.cancel).not.toHaveBeenCalled();
 
     expect(state.backStack.consume()).toBe(true);
     await flushEffects();
-    expect(target.querySelector(".confirm-dialog")).toBeNull();
+    expect(document.body.querySelector(".confirm-dialog")).toBeNull();
     expect(state.editor.cancel).not.toHaveBeenCalled();
 
     expect(state.backStack.consume()).toBe(true);
     await flushEffects();
-    target.querySelectorAll<HTMLButtonElement>(".confirm-dialog button").item(1).click();
+    document.body.querySelectorAll<HTMLButtonElement>(".confirm-dialog button").item(1).click();
     await flushEffects();
     expect(state.editor.cancel).toHaveBeenCalledOnce();
   });
@@ -148,7 +148,7 @@ describe("MobileThemeEditor", () => {
 
     expect(state.backStack.consume()).toBe(true);
     await flushEffects();
-    expect(target.querySelector(".confirm-dialog")).toBeNull();
+    expect(document.body.querySelector(".confirm-dialog")).toBeNull();
     expect(state.editor.cancel).toHaveBeenCalledOnce();
   });
 
@@ -181,14 +181,14 @@ describe("MobileThemeEditor", () => {
       .find((button) => button.textContent?.includes("Save and apply"))
       ?.click();
     await flushEffects();
-    expect(target.querySelector(".confirm-dialog")?.textContent).toContain("This theme changed on another device");
+    expect(document.body.querySelector(".confirm-dialog")?.textContent).toContain("This theme changed on another device");
 
-    const overwrite = [...target.querySelectorAll<HTMLButtonElement>(".confirm-dialog button")]
+    const overwrite = [...document.body.querySelectorAll<HTMLButtonElement>(".confirm-dialog button")]
       .find((button) => button.textContent?.trim() === "Overwrite");
     overwrite?.click();
     await flushEffects();
     expect(state.editor.commit).toHaveBeenLastCalledWith("overwrite");
-    expect(target.querySelector(".confirm-dialog")).toBeNull();
+    expect(document.body.querySelector(".confirm-dialog")).toBeNull();
 
     await unmount(component);
     component = undefined;
@@ -206,9 +206,9 @@ describe("MobileThemeEditor", () => {
       .find((button) => button.textContent?.includes("Save and apply"))
       ?.click();
     await flushEffects();
-    target.querySelectorAll<HTMLButtonElement>(".confirm-dialog button").item(0).click();
+    document.body.querySelectorAll<HTMLButtonElement>(".confirm-dialog button").item(0).click();
     await flushEffects();
-    expect(target.querySelector(".confirm-dialog")).toBeNull();
+    expect(document.body.querySelector(".confirm-dialog")).toBeNull();
     expect(state.editor.commit).toHaveBeenCalledOnce();
 
     await unmount(component);

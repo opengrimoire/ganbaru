@@ -1,5 +1,6 @@
 package org.opengrimoire.ganbaru
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
 import android.webkit.ConsoleMessage
@@ -14,13 +15,15 @@ import java.net.URI
 import java.net.URISyntaxException
 
 private const val VIDEO_CAPTURE_RESOURCE = "android.webkit.resource.VIDEO_CAPTURE"
+private const val AUDIO_CAPTURE_RESOURCE = "android.webkit.resource.AUDIO_CAPTURE"
 private val BUNDLED_APP_ORIGINS = setOf("http://tauri.localhost", "https://tauri.localhost")
 
 /**
  * Decides which WebView permission requests reach the system prompt.
  *
- * The app needs only the camera, for device-link QR scanning, so only a camera-only request from the app origin is
- * allowed. Debug builds also accept the development server origin, which they already trust for bridge scripts.
+ * The app needs the camera alone, for device-link QR scanning, and the microphone alone, for Quick note voice
+ * recordings, so only a request for exactly one of them from the app origin is allowed. Debug builds also accept the
+ * development server origin, which they already trust for bridge scripts.
  */
 internal object WebViewPermissionPolicy {
   /** Returns the normalized `scheme://host[:port]` of an HTTP or HTTPS URL, or null for anything else. */
@@ -41,13 +44,15 @@ internal object WebViewPermissionPolicy {
     return "$scheme://$host$port"
   }
 
-  /** Whether a request for [resources] from [requestOrigin] may proceed to the camera permission flow. */
-  fun allowsCameraCapture(
+  /** Whether a request for [resources] from [requestOrigin] may proceed to the camera or microphone permission flow. */
+  fun allowsMediaCapture(
     requestOrigin: String?,
     resources: Array<String>?,
     developmentOrigin: String?,
   ): Boolean {
-    if (resources.isNullOrEmpty() || resources.any { it != VIDEO_CAPTURE_RESOURCE }) return false
+    val kind = resources?.firstOrNull() ?: return false
+    if (kind != VIDEO_CAPTURE_RESOURCE && kind != AUDIO_CAPTURE_RESOURCE) return false
+    if (resources.any { it != kind }) return false
     val origin = origin(requestOrigin) ?: return false
     return origin in BUNDLED_APP_ORIGINS || (developmentOrigin != null && origin == origin(developmentOrigin))
   }
@@ -65,7 +70,7 @@ internal class AppOriginChromeClient(
 ) : WebChromeClient() {
   override fun onPermissionRequest(request: PermissionRequest?) {
     request ?: return
-    val allowed = WebViewPermissionPolicy.allowsCameraCapture(
+    val allowed = WebViewPermissionPolicy.allowsMediaCapture(
       request.origin?.toString(),
       request.resources,
       developmentOrigin(),
@@ -118,4 +123,6 @@ internal class AppOriginChromeClient(
   override fun onReceivedTitle(view: WebView?, title: String?) {
     delegate.onReceivedTitle(view, title)
   }
+
+  override fun getDefaultVideoPoster(): Bitmap? = delegate.defaultVideoPoster
 }

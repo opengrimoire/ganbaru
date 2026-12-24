@@ -78,6 +78,7 @@ async fn clear_previous_fixture(
     for statement in [
         "DELETE FROM calendar_events WHERE id LIKE 'benchmark-music-%'",
         "DELETE FROM projects WHERE id LIKE 'benchmark-music-%'",
+        "DELETE FROM collaboration_placements WHERE id LIKE 'benchmark-music-%'",
         "DELETE FROM project_groups WHERE id LIKE 'benchmark-music-%'",
         "DELETE FROM music_playlists WHERE id LIKE 'benchmark-music-%'",
         "DELETE FROM music_library_items WHERE id LIKE 'benchmark-music-%'",
@@ -162,18 +163,6 @@ async fn seed_playlists(transaction: &mut Transaction<'_, Sqlite>) -> MusicLibra
         "Short break option",
         "Favorite themes",
     ];
-    const USES: [&str; PLAYLIST_COUNT] = [
-        "focus",
-        "reading",
-        "general",
-        "energizing",
-        "focus",
-        "relaxation",
-        "focus",
-        "relaxation",
-        "general",
-        "general",
-    ];
 
     let tail = super::order::playlist_tail(transaction).await?;
     let keys = super::order::keys_after(tail.as_deref(), NAMES.len())?;
@@ -190,19 +179,6 @@ async fn seed_playlists(transaction: &mut Transaction<'_, Sqlite>) -> MusicLibra
         .bind(key.as_str())
         .bind(SEEDED_AT)
         .bind(SEEDED_AT)
-        .execute(&mut **transaction)
-        .await
-        .map_err(fixture_database_error)?;
-        sqlx::query(
-            "INSERT INTO music_playlist_intended_uses (playlist_id, intended_use, sync_key)
-             VALUES (?, ?, ?)",
-        )
-        .bind(playlist_id(index))
-        .bind(USES[index])
-        .bind(sync_keys::intended_use_key(
-            &playlist_id(index),
-            USES[index],
-        )?)
         .execute(&mut **transaction)
         .await
         .map_err(fixture_database_error)?;
@@ -610,20 +586,26 @@ async fn seed_assignment_references(
     transaction: &mut Transaction<'_, Sqlite>,
 ) -> MusicLibraryResult<()> {
     sqlx::query(
-        "INSERT INTO project_groups (id, name, icon, order_key)
-         VALUES ('benchmark-music-group', 'Music benchmark projects', 'music', 'czzz')",
+        "INSERT INTO project_groups (id, name, order_key)
+         VALUES ('benchmark-music-group', 'Music benchmark projects', 'czzz')",
     )
     .execute(&mut **transaction)
     .await
     .map_err(fixture_database_error)?;
     sqlx::query(
         "INSERT INTO projects
-            (id, group_id, name, icon, order_key, focus_playlist_id, break_playlist_id)
-         VALUES ('benchmark-music-project', 'benchmark-music-group',
-                 'Dense music workflow', 'music', 'a1', ?, ?)",
+            (id, name, focus_playlist_id, break_playlist_id)
+         VALUES ('benchmark-music-project', 'Dense music workflow', ?, ?)",
     )
     .bind(playlist_id(0))
     .bind(playlist_id(8))
+    .execute(&mut **transaction)
+    .await
+    .map_err(fixture_database_error)?;
+    sqlx::query(
+        "INSERT INTO collaboration_placements (id, group_id, order_key)
+         VALUES ('benchmark-music-project', 'benchmark-music-group', 'a1')",
+    )
     .execute(&mut **transaction)
     .await
     .map_err(fixture_database_error)?;

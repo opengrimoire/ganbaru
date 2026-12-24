@@ -3,14 +3,19 @@
   import Pencil from "@lucide/svelte/icons/pencil";
   import Trash2 from "@lucide/svelte/icons/trash";
   import type { EventColor } from "$lib/calendar/types";
+  import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
+  import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getQuickNoteColor } from "$lib/quick-notes/colors";
+  import type { QuickNoteBackground } from "$lib/quick-notes/types";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
-  import QuickNoteColorSwatches from "./QuickNoteColorSwatches.svelte";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
+  import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
 
   const EDGE_PX = 8;
   const GAP_PX = 4;
@@ -24,8 +29,8 @@
   }
 
   /**
-   * The menu of a Quick notes view: rename, move, and delete actions when they apply, and a palette for its color. It
-   * opens beside `anchor`, or as a bottom sheet on phones.
+   * The menu of a Quick notes view: rename, move, and delete actions when they apply, and a palette for its color, and the
+   * background designs when `onBackground` is given. It opens beside `anchor`, or as a bottom sheet on phones.
    */
   let {
     anchor,
@@ -34,6 +39,9 @@
     color,
     theme,
     onColor,
+    background = null,
+    backgroundLabel,
+    onBackground,
     onRename,
     move,
     onDelete,
@@ -48,6 +56,11 @@
     color: EventColor;
     theme: Theme;
     onColor: (color: EventColor) => void;
+    background?: QuickNoteBackground | null;
+    /** Titles the background group; defaults to the shared background label. */
+    backgroundLabel?: string;
+    /** Offers background designs below the colors; the menu then stays open after a pick, so both can change. */
+    onBackground?: (background: QuickNoteBackground | null) => void;
     onRename?: () => void;
     move?: TagMenuMove;
     onDelete?: () => void;
@@ -62,6 +75,10 @@
   let left = $state(EDGE_PX);
   let top = $state(EDGE_PX);
   let placed = $state(false);
+  const swatchWidthRem = $derived(swatchGridWidthRem(
+    swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length),
+    mobileLayout ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER,
+  ));
 
   function place(): void {
     if (!anchor || !menu) return;
@@ -88,8 +105,12 @@
   }
 
   function chooseColor(next: EventColor): void {
-    onClose(true);
+    if (!onBackground) onClose(true);
     if (next !== color) onColor(next);
+  }
+
+  function chooseBackground(next: QuickNoteBackground | null): void {
+    if (next !== background) onBackground?.(next);
   }
 
   function handleKeydown(event: KeyboardEvent): void {
@@ -148,16 +169,29 @@
     {/if}
     {#if onRename || move}<hr class="menu-separator" />{/if}
     <div class="menu-label">{colorLabel}</div>
-    <QuickNoteColorSwatches
-      {color}
-      {theme}
-      label={colorLabel}
-      onSelect={chooseColor}
-      columns="repeat(8, minmax(0, 1fr))"
-      class={mobileLayout ? "gap-1.5 px-2 pb-2" : "gap-1 px-2 pb-1.5"}
-      swatchClass={mobileLayout ? "aspect-square w-full rounded-lg" : "aspect-square w-full rounded-[3px]"}
-      inMenu
-    />
+    <div class="px-2 pt-1 pb-2">
+      <ColorSwatchGrid
+        selected={color}
+        {theme}
+        resolveColor={getQuickNoteColor}
+        label={colorLabel}
+        swatchLabel={(_entry, index) => `${colorLabel} ${index + 1}`}
+        touch={mobileLayout}
+        onSelect={chooseColor}
+        inMenu
+      />
+    </div>
+    {#if onBackground}
+      <div class="menu-label">{backgroundLabel ?? t("quickNotes.appearance.background")}</div>
+      <div class="px-2 pt-1 pb-2">
+        <QuickNoteBackgroundGrid
+          selected={background}
+          colors={getQuickNoteColor(color, theme)}
+          widthRem={swatchWidthRem}
+          onSelect={chooseBackground}
+        />
+      </div>
+    {/if}
     {#if onDelete}
       <hr class="menu-separator" />
       <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => act(onDelete)}>

@@ -1,4 +1,4 @@
-import type { JsonValue, TurnModeSnapshot, UtcTimestamp, VersionedJson } from "../contracts";
+import type { JsonValue, TurnModeSnapshot, VersionedJson } from "../contracts";
 import { INTERACTION_MODES, SAFETY_MODES } from "../contracts";
 import { readEnum, readNonNegativeSafeInteger, readRecord, readString } from "$lib/utils/readers";
 
@@ -6,37 +6,6 @@ export * from "$lib/utils/readers";
 
 const MAX_JSON_DEPTH = 32;
 const MAX_JSON_NODES = 10_000;
-
-export function readUtcTimestamp(value: unknown, label: string): UtcTimestamp {
-  const timestamp = readString(value, label);
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]00:00)$/.exec(timestamp);
-  if (!match) {
-    throw new Error(`${label} must be an RFC 3339 UTC timestamp`);
-  }
-  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
-  const [year, month, day, hour, minute, second] = [
-    yearText,
-    monthText,
-    dayText,
-    hourText,
-    minuteText,
-    secondText,
-  ].map(Number);
-  const parsed = new Date(0);
-  parsed.setUTCFullYear(year, month - 1, day);
-  parsed.setUTCHours(hour, minute, second, 0);
-  if (
-    parsed.getUTCFullYear() !== year
-    || parsed.getUTCMonth() !== month - 1
-    || parsed.getUTCDate() !== day
-    || parsed.getUTCHours() !== hour
-    || parsed.getUTCMinutes() !== minute
-    || parsed.getUTCSeconds() !== second
-  ) {
-    throw new Error(`${label} must be an RFC 3339 UTC timestamp`);
-  }
-  return timestamp;
-}
 
 export function readJsonValue(value: unknown, label: string): JsonValue {
   let nodes = 0;

@@ -1,0 +1,281 @@
+//! ACP permission and structured-question validation.
+
+use super::families::grok::{XaiQuestion, resolve_xai_question_result};
+use super::protocol::{
+    bounded_text, is_valid_identifier, object, protocol_error, safe_shape, tool_call_identifier,
+};
+use crate::events::*;
+use crate::models::*;
+use crate::workspace_paths::path_is_in_workspace;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+pub type PendingAcpRequests = Arc<Mutex<HashMap<ProviderRequestId, PendingAcpRequest>>>;
+
+#[derive(Clone, Debug)]
+pub struct AcpPermissionOption {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum PendingAcpRequestKind {
+    Approval { options: Vec<AcpPermissionOption> },
+    UserInput { questions: Vec<XaiQuestion> },
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingAcpRequest {
+    pub rpc_id: Value,
+    pub kind: PendingAcpRequestKind,
+}
+
+pub struct ParsedPermission {
+    pub provider_request_id: ProviderRequestId,
+    pub request: RequestOpenedEvent,
+    pub options: Vec<AcpPermissionOption>,
+    pub safely_in_workspace_edit: bool,
+}
+
+pub struct ParsedQuestion {
+    pub provider_request_id: ProviderRequestId,
+    pub request: UserInputRequestedEvent,
+}
+
+pub fn parse_permission(params: &Value, workspace: &Path) -> ChatResult<ParsedPermission> {
+    let object = object(params)?;
+    let tool = object
+        .get("toolCall")
+        .and_then(Value::as_object)
+        .ok_or_else(|| protocol_error("permission tool call"))?;
+    let tool_call_id = text(tool, "toolCallId")
+        .and_then(tool_call_identifier)
+        .ok_or_else(|| protocol_error("permission tool call ID"))?;
+    let provider_request_id = ProviderRequestId::new(tool_call_id)
+        .map_err(|_| protocol_error("permission request ID"))?;
+    let tool_kind = text(tool, "kind")
+        .filter(|kind| is_valid_identifier(kind, 128))
+        .unwrap_or("unknown")
+        .to_string();
+    let options = parse_permission_options(object.get("options"))?;
+    let allowed_decisions = options
+        .iter()
+        .map(|option| ApprovalDecisionOption {
+            id: option.option_id.clone(),
+            label: option.name.clone(),
+            decision_kind: decision_kind(&option.kind),
+            description: None,
+        })
+        .collect();
+    let title = match tool.get("title") {
+        Some(Value::String(value)) if is_valid_display_text(value, 512) => value.clone(),
+        Some(_) => return Err(protocol_error("permission title")),
+        None => "Tool permission".to_string(),
+    };
+    let detail = super::normalizer::tool_detail(tool);
+    Ok(ParsedPermission {
+        provider_request_id: provider_request_id.clone(),
+        request: RequestOpenedEvent {
+            request_id: provider_request_id,
+            kind: request_kind(&tool_kind),
+            title,
+            detail,
+            allowed_decisions,
+            safe_payload: safe_shape(params),
+            subject: None,
+            session_grants: Vec::new(),
+        },
+        safely_in_workspace_edit: tool_kind == "edit"
+            && tool_paths_are_in_workspace(tool, workspace),
+        options,
+    })
+}
+
+/// The option Ganbaru picks for a permission request without asking, if any. An edit that
+/// stays inside the workspace and names neither repository metadata nor credentials is
+/// allowed once under AskForApproval and ApproveForMe; FullAccess allows every request.
+pub fn auto_permission_option(
+    parsed: &ParsedPermission,
+    safety_mode: SafetyMode,
+) -> Option<&AcpPermissionOption> {
+    match safety_mode {
+        SafetyMode::AskForApproval | SafetyMode::ApproveForMe
+            if parsed.safely_in_workspace_edit =>
+        {
+            parsed
+                .options
+                .iter()
+                .find(|option| option.kind == "allow_once")
+        }
+        SafetyMode::AskForApproval | SafetyMode::ApproveForMe | SafetyMode::Custom => None,
+        SafetyMode::FullAccess => parsed
+            .options
+            .iter()
+            .find(|option| option.kind == "allow_always")
+            .or_else(|| {
+                parsed
+                    .options
+                    .iter()
+                    .find(|option| option.kind == "allow_once")
+            }),
+    }
+}
+
+pub fn resolve_approval_result(
+    pending: &PendingAcpRequest,
+    decision: &ApprovalDecision,
+) -> ChatResult<Value> {
+    let PendingAcpRequestKind::Approval { options } = &pending.kind else {
+        return Err(ChatError::new(
+            ChatErrorCode::Conflict,
+            "ACP provider request is not an approval",
+            false,
+        ));
+    };
+    if decision.kind == ApprovalDecisionKind::Cancel {
+        return Ok(json!({ "outcome": { "outcome": "cancelled" } }));
+    }
+    let expected_kind = match decision.kind {
+        ApprovalDecisionKind::AllowOnce => "allow_once",
+        ApprovalDecisionKind::AllowSession => "allow_always",
+        ApprovalDecisionKind::Deny => "reject",
+        ApprovalDecisionKind::Cancel => unreachable!(),
+    };
+    let selected = if let Some(option_id) = decision.provider_option_id.as_deref() {
+        options.iter().find(|option| {
+            option.option_id == option_id
+                && if expected_kind == "reject" {
+                    option.kind.starts_with("reject_")
+                } else {
+                    option.kind == expected_kind
+                }
+        })
+    } else {
+        options.iter().find(|option| {
+            if expected_kind == "reject" {
+                option.kind == "reject_once"
+            } else {
+                option.kind == expected_kind
+            }
+        })
+    }
+    .ok_or_else(|| {
+        ChatError::validation(
+            "decision.providerOptionId",
+            "Approval decision was not one of the provider-offered options",
+        )
+    })?;
+    Ok(json!({
+        "outcome": { "outcome": "selected", "optionId": selected.option_id }
+    }))
+}
+
+pub fn resolve_question_result(
+    pending: &PendingAcpRequest,
+    answers: &[UserInputAnswer],
+) -> ChatResult<Value> {
+    match &pending.kind {
+        PendingAcpRequestKind::UserInput { questions } => {
+            resolve_xai_question_result(questions, answers)
+        }
+        PendingAcpRequestKind::Approval { .. } => Err(ChatError::new(
+            ChatErrorCode::Conflict,
+            "ACP request is not structured input",
+            false,
+        )),
+    }
+}
+
+fn parse_permission_options(value: Option<&Value>) -> ChatResult<Vec<AcpPermissionOption>> {
+    let options = value
+        .and_then(Value::as_array)
+        .ok_or_else(|| protocol_error("permission options"))?;
+    if options.is_empty() || options.len() > 16 {
+        return Err(protocol_error("permission options"));
+    }
+    let mut parsed = Vec::new();
+    let mut option_ids = BTreeSet::new();
+    for option in options {
+        let option = option
+            .as_object()
+            .ok_or_else(|| protocol_error("permission option"))?;
+        let option_id = text(option, "optionId")
+            .filter(|value| is_valid_identifier(value, 256))
+            .ok_or_else(|| protocol_error("permission option ID"))?;
+        if !option_ids.insert(option_id.to_string()) {
+            return Err(protocol_error("duplicate permission option ID"));
+        }
+        let name = text(option, "name")
+            .filter(|value| is_valid_display_text(value, 512))
+            .ok_or_else(|| protocol_error("permission option name"))?;
+        let kind = text(option, "kind")
+            .filter(|kind| {
+                matches!(
+                    *kind,
+                    "allow_once" | "allow_always" | "reject_once" | "reject_always"
+                )
+            })
+            .ok_or_else(|| protocol_error("permission option kind"))?;
+        parsed.push(AcpPermissionOption {
+            option_id: option_id.to_string(),
+            name: bounded_text(name, 512),
+            kind: kind.to_string(),
+        });
+    }
+    Ok(parsed)
+}
+
+fn tool_paths_are_in_workspace(tool: &Map<String, Value>, workspace: &Path) -> bool {
+    let mut paths = Vec::new();
+    if let Some(locations) = tool.get("locations").and_then(Value::as_array) {
+        paths.extend(
+            locations
+                .iter()
+                .filter_map(|location| location.get("path").and_then(Value::as_str)),
+        );
+    }
+    if let Some(input) = tool.get("rawInput").and_then(Value::as_object) {
+        paths.extend(
+            ["path", "Path", "file_path", "file", "target", "destination"]
+                .into_iter()
+                .filter_map(|key| input.get(key).and_then(Value::as_str)),
+        );
+    }
+    !paths.is_empty()
+        && paths
+            .into_iter()
+            .all(|path| path_is_in_workspace(path, workspace))
+}
+
+fn request_kind(kind: &str) -> CanonicalRequestKind {
+    match kind {
+        "execute" => CanonicalRequestKind::CommandExecution,
+        "read" => CanonicalRequestKind::FileRead,
+        "edit" | "delete" | "move" => CanonicalRequestKind::FileChange,
+        _ => CanonicalRequestKind::Unknown,
+    }
+}
+
+fn decision_kind(kind: &str) -> ApprovalDecisionKind {
+    match kind {
+        "allow_once" => ApprovalDecisionKind::AllowOnce,
+        "allow_always" => ApprovalDecisionKind::AllowSession,
+        "reject_once" | "reject_always" => ApprovalDecisionKind::Deny,
+        _ => ApprovalDecisionKind::Deny,
+    }
+}
+
+pub(super) fn is_valid_display_text(value: &str, max_bytes: usize) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= max_bytes
+        && !value
+            .chars()
+            .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+}
+
+pub(super) fn text<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    object.get(key).and_then(Value::as_str)
+}

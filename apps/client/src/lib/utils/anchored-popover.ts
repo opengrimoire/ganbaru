@@ -1,4 +1,5 @@
-import { pickSelectPopoverGeometry, type SelectPopoverHorizontalAlign, type SelectPopoverRect } from "./select-popover-position";
+import { safeViewportRect } from "./keep-in-viewport";
+import { pickSelectPopoverGeometry, type PopoverSide, type SelectPopoverHorizontalAlign } from "./select-popover-position";
 
 /** Options for {@link anchoredPopover}. */
 export interface AnchoredPopoverOptions {
@@ -9,21 +10,13 @@ export interface AnchoredPopoverOptions {
   /** Called on a pointer press outside the popover, its anchor, and `inside`. */
   onOutside: () => void;
   horizontalAlign?: SelectPopoverHorizontalAlign;
-}
-
-/** The visible viewport that floating panels stay inside. */
-function viewportRect(): SelectPopoverRect {
-  const viewport = window.visualViewport;
-  const left = viewport?.offsetLeft ?? 0;
-  const top = viewport?.offsetTop ?? 0;
-  const width = viewport?.width ?? window.innerWidth;
-  const height = viewport?.height ?? window.innerHeight;
-  return { left, top, right: left + width, bottom: top + height, width, height };
+  /** The side of the anchor tried first, below by default. */
+  preferredSide?: PopoverSide;
 }
 
 /**
- * Keep a fixed popover beside its anchor, below it or above it when there is more room, while the page scrolls,
- * the viewport resizes, or its content changes; and report pointer presses outside it.
+ * Keep a fixed popover beside its anchor, on its preferred side or the other one when there is more room, while the page scrolls,
+ * the viewport resizes, or its content or anchor changes size; and report pointer presses outside it.
  *
  * Pair it with `use:portal` and `position: fixed`. The popover stays hidden until it is first placed.
  */
@@ -38,10 +31,11 @@ export function anchoredPopover(node: HTMLElement, options: AnchoredPopoverOptio
     node.style.maxWidth = "";
     const geometry = pickSelectPopoverGeometry({
       triggerRect: anchor.getBoundingClientRect(),
-      boundaryRect: viewportRect(),
+      boundaryRect: safeViewportRect(),
       contentHeight: node.scrollHeight,
       contentWidth: node.getBoundingClientRect().width,
       horizontalAlign: current.horizontalAlign ?? "start",
+      preferredSide: current.preferredSide,
     });
     node.style.left = `${geometry.left}px`;
     node.style.top = `${geometry.top}px`;
@@ -60,6 +54,8 @@ export function anchoredPopover(node: HTMLElement, options: AnchoredPopoverOptio
   const frame = requestAnimationFrame(place);
   const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
   observer?.observe(node);
+  // An anchor that grows or shrinks, such as a tab easing open, takes the popover along.
+  if (options.anchor) observer?.observe(options.anchor);
   place();
   window.addEventListener("pointerdown", outside, true);
   window.addEventListener("resize", place);
@@ -68,6 +64,10 @@ export function anchoredPopover(node: HTMLElement, options: AnchoredPopoverOptio
 
   return {
     update(next: AnchoredPopoverOptions) {
+      if (next.anchor !== current.anchor) {
+        if (current.anchor) observer?.unobserve(current.anchor);
+        if (next.anchor) observer?.observe(next.anchor);
+      }
       current = next;
       place();
     },

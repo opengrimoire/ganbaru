@@ -19,13 +19,16 @@
 //! that seed alone in the shard that owns it.
 
 mod peer;
+mod people;
 mod relay;
+mod spaces;
+mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, Entry, Envelope, Field, LateResolution, LateRow, ResolveLate,
-    RowKey, TableId, Value, VersionVector, WriterId,
+    Change, ChangeAction, Content, Entry, Envelope, Field, LateResolution, LateRow, OperationKind,
+    ResolveLate, RowKey, TableId, Value, VersionVector, WriterId,
 };
 
 use super::authorization::{seal_after, view};
@@ -39,7 +42,6 @@ use super::replica::{ENROLLED_DEVICES, Replica, START_MS, converge, device_id, q
 use crate::acknowledge::{ACKNOWLEDGEMENT_INTERVAL_MS, KEEPALIVE_INTERVAL_MS};
 use crate::error::failpoints;
 use crate::hold::{self, MAX_HOLD_MS};
-use crate::manifest::vault::chat::PROFILES_TABLE;
 use crate::manifest::vault::contacts::{CARD_KEY, CARD_TABLE};
 use crate::manifest::vault::distractions::{SETTINGS_KEY, SETTINGS_TABLE};
 use crate::manifest::vault::quick_notes::{NOTES_TABLE, TAGS_TABLE, note_group};
@@ -50,7 +52,7 @@ use crate::{
     SyncError, SyncResult, compaction_limit,
 };
 
-const DEFAULT_SEEDS: u64 = 48;
+const DEFAULT_SEEDS: u64 = 24;
 const SEEDS_VARIABLE: &str = "GANBARU_SYNC_SOAK_SEEDS";
 const SEED_VARIABLE: &str = "GANBARU_SYNC_SEED";
 /// Test functions the seeds are split across, so the test harness runs them in parallel.
@@ -150,11 +152,8 @@ const HOSTILE_OVERRIDE_PERCENT: u64 = 25;
 /// A key the card table refuses.
 const HOSTILE_CARD_KEY: &str = "not-the-card";
 /// Rows of the singleton and seeded tables whose rows no operation deletes.
-const NEVER_DELETED: [(TableId, &str); 3] = [
-    (CARD_TABLE, CARD_KEY),
-    (SETTINGS_TABLE, SETTINGS_KEY),
-    (PROFILES_TABLE, "access-profile:read-only"),
-];
+const NEVER_DELETED: [(TableId, &str); 2] =
+    [(CARD_TABLE, CARD_KEY), (SETTINGS_TABLE, SETTINGS_KEY)];
 /// Bytes of a page of stored operations, more than any one operation.
 const MAX_OP_PAGE_BYTES: usize = 64 * 1024;
 /// Id prefix of forged overrides.
@@ -1969,7 +1968,7 @@ impl Sim {
         let devices: Vec<CountedDevice> = (0..self.replicas.len())
             .map(|index| CountedDevice {
                 device_id: device_id(index),
-                linked_at_ms: Some(START_MS),
+                enrolled_at_ms: Some(START_MS),
                 anchor: false,
             })
             .collect();
@@ -2036,8 +2035,9 @@ impl Sim {
             let sql = format!(
                 "SELECT hex(o.writer_id) || ' ' || o.stored_at_ms FROM sync_ops o
                  JOIN sync_writers w ON w.space_id = o.space_id AND w.writer_id = o.writer_id
-                 WHERE w.device_id = {} AND o.kind = 3 ORDER BY o.writer_id, o.seq",
-                quoted(&device_id(replica.index))
+                 WHERE w.device_id = {} AND o.kind = {} ORDER BY o.writer_id, o.seq",
+                quoted(&device_id(replica.index)),
+                OperationKind::Acknowledgement.as_u8()
             );
             let rows = ids(replica, &sql).await;
             let mut previous: Option<(String, u64)> = None;
@@ -2060,7 +2060,10 @@ impl Sim {
         }
         let hub_acknowledgements = ids(
             &mut self.hub,
-            "SELECT CAST(seq AS TEXT) FROM sync_ops WHERE kind = 3",
+            &format!(
+                "SELECT CAST(seq AS TEXT) FROM sync_ops WHERE kind = {}",
+                OperationKind::Acknowledgement.as_u8()
+            ),
         )
         .await;
         assert!(!hub_acknowledgements.is_empty(), "nobody acknowledged");

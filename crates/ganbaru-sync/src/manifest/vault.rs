@@ -2,12 +2,15 @@
 
 use std::sync::LazyLock;
 
-use super::{DomainManifest, Manifest};
+use super::scopes::VAULT_SCOPES;
+use super::{DomainManifest, GroupAddition, Manifest, Retirement};
 
 pub mod calendar;
 pub mod chat;
+pub mod collaboration;
 pub mod contacts;
 pub mod distractions;
+pub mod enrollment;
 pub mod focus;
 pub mod music;
 pub mod notes;
@@ -17,7 +20,21 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 23;
+pub const VAULT_MANIFEST_VERSION: u16 = 2;
+
+/// Oldest vault manifest version whose operations this build applies. It never rises to get past
+/// a removal, which is a [`Retirement`] instead; it rises only in a planned release that requires
+/// every device to update, together with deleting the additions and retirements it passes.
+pub const VAULT_MINIMUM_MANIFEST_VERSION: u16 = 1;
+
+/// Groups vault manifest versions after the minimum add to existing tables, in table and group
+/// order. Adding a group to an existing table adds an entry here under a version bump, with
+/// defaults equal to the SQL defaults of its columns.
+pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[];
+
+/// Tables and groups vault manifest versions after the minimum retire, in table and group order.
+/// Removing a replicated table or group adds an entry here under a version bump.
+pub const VAULT_RETIREMENTS: &[Retirement] = &[];
 
 /// Registered vault domains in dependency order, one line per domain.
 pub const VAULT_DOMAINS: &[&DomainManifest] = &[
@@ -32,8 +49,14 @@ pub const VAULT_DOMAINS: &[&DomainManifest] = &[
     &distractions::DOMAIN,
     &notes::DOMAIN,
     &chat::DOMAIN,
+    &enrollment::DOMAIN,
+    &collaboration::DOMAIN,
 ];
 
-/// The vault manifest.
-pub static VAULT_MANIFEST: LazyLock<Manifest> =
-    LazyLock::new(|| Manifest::from_domains(VAULT_MANIFEST_VERSION, VAULT_DOMAINS));
+/// The vault manifest with the scope rules of its domains.
+pub static VAULT_MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
+    Manifest::from_domains(VAULT_MANIFEST_VERSION, VAULT_DOMAINS)
+        .with_scopes(VAULT_SCOPES)
+        .with_history(VAULT_MINIMUM_MANIFEST_VERSION, VAULT_GROUP_ADDITIONS)
+        .with_retirements(VAULT_RETIREMENTS)
+});

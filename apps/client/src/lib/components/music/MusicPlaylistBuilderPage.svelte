@@ -1,16 +1,21 @@
 <script lang="ts">
+  import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, onMount, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import MoreHorizontal from "@lucide/svelte/icons/ellipsis";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
+  import Upload from "@lucide/svelte/icons/upload";
+  import Download from "@lucide/svelte/icons/download";
   import Plus from "@lucide/svelte/icons/plus";
-  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { localizedMusicError, musicErrorMessage } from "$lib/music/user-errors";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { revealLocalFile } from "$lib/api/music";
@@ -20,7 +25,7 @@
   import {
     backMusicBuilderRoute,
     initialMusicBuilderRoute,
-    musicBuilderDestinationForKey,
+    musicBuilderDestinationForShortcut,
     pushMusicBuilderRoute,
     type MusicBuilderDestination,
     type MusicBuilderHistory,
@@ -37,6 +42,7 @@
     parseMusicReviewAutoplay,
   } from "$lib/music/review";
   import {
+    buildMusicReviewTree,
     firstMusicReviewTreeItemId,
     musicUnreviewedItemCount,
     musicReviewTreeItemIds,
@@ -58,7 +64,6 @@
   import MusicBuilderAsyncState from "$lib/components/music/builder/MusicBuilderAsyncState.svelte";
   import MusicBuilderFilterBar from "$lib/components/music/builder/MusicBuilderFilterBar.svelte";
   import MusicPreparationActivity from "$lib/components/music/builder/MusicPreparationActivity.svelte";
-  import MusicBuilderOverview from "$lib/components/music/builder/MusicBuilderOverview.svelte";
   import MusicDetectedFolderCard from "$lib/components/music/builder/MusicDetectedFolderCard.svelte";
   import MusicVirtualItemList from "$lib/components/music/builder/MusicVirtualItemList.svelte";
   import MusicAddSourceDialog from "$lib/components/music/builder/MusicAddSourceDialog.svelte";
@@ -68,30 +73,31 @@
   import MusicRelinkWizard from "$lib/components/music/builder/MusicRelinkWizard.svelte";
   import MusicSourceRemovalDialog from "$lib/components/music/builder/MusicSourceRemovalDialog.svelte";
   import MusicSourcesBrowser from "$lib/components/music/builder/MusicSourcesBrowser.svelte";
-  import MusicSourcesTree from "$lib/components/music/builder/MusicSourcesTree.svelte";
-  import MusicSourceNameDialog from "$lib/components/music/builder/MusicSourceNameDialog.svelte";
   import MusicReviewWorkspace from "$lib/components/music/builder/MusicReviewWorkspace.svelte";
   import MusicReviewTree from "$lib/components/music/builder/MusicReviewTree.svelte";
-  import MusicBuilderContextPanel from "$lib/components/music/builder/MusicBuilderContextPanel.svelte";
-  import MusicBuilderDock from "$lib/components/music/builder/MusicBuilderDock.svelte";
-  import MusicBuilderToolbar from "$lib/components/music/builder/MusicBuilderToolbar.svelte";
+  import MusicBuilderHeader from "$lib/components/music/builder/MusicBuilderHeader.svelte";
+  import MusicBuilderSearchField from "$lib/components/music/builder/MusicBuilderSearchField.svelte";
   import MusicPlaylistManager from "$lib/components/music/builder/MusicPlaylistManager.svelte";
   import MusicSoundscapeBuilder from "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte";
   import MusicPlaylistDialog from "$lib/components/music/builder/MusicPlaylistDialog.svelte";
+  import MusicPlaylistCreateForm from "$lib/components/music/builder/MusicPlaylistCreateForm.svelte";
   import MusicInterchangeDialog from "$lib/components/music/builder/MusicInterchangeDialog.svelte";
   import type { MusicBuilderInitialAction } from "$lib/music/builder/loader";
   import { musicIssueGroup } from "$lib/music/library/issue-presentation";
-  import { isSystemMusicPlaylistId, orderMusicPlaylists, systemMusicPlaylistName } from "$lib/music/playlists/system";
+  import { orderMusicPlaylists } from "$lib/music/playlists/order";
   import {
     buildMusicSourceBrowser,
     allMusicSourceBrowserItems,
     findMusicSourceBrowserNode,
-    LOCAL_MUSIC_SOURCE_ID,
     musicSourceBrowserItems,
     musicSourceBrowserPath,
-    YOUTUBE_MUSIC_SOURCE_ID,
+    type MusicSourceBrowserNode,
   } from "$lib/music/sources/browser";
   import { projectMusicSourceQueue } from "$lib/music/sources/playback";
+  import { musicSourceLocalGroups } from "$lib/music/sources/device-groups";
+  import { getCachedSuggestedDeviceName, readSuggestedDeviceName } from "$lib/api/sync-devices";
+  import { deviceNames } from "$lib/sync/device-names.svelte";
+  import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
 
   let {
     onOpenPlayer,
@@ -110,6 +116,7 @@
   const library = createMusicLibraryController();
   const inspector = createMusicBuilderInspectorController();
   const sources = getMusicSourcesController();
+  const syncAuthority = getSyncAuthorityState();
   const audition = createMusicReviewAuditionController();
   const review = createMusicReviewController(library, inspector);
   const playlist = createMusicPlaylistController(library);
@@ -131,21 +138,14 @@
   let sourceSurface = $state<"add-local" | "add-youtube" | "relink" | "remove" | "item-repair" | null>(null);
   let localSourceSelection = $state<MusicLocalSourceSelection | null>(null);
   let sourceSurfaceCollection = $state<MusicSourceCollection | null>(null);
-  let sourceRenameNodeId = $state<string | null>(null);
-  let sourceRenameSaving = $state(false);
-  let sourceRenameError = $state<string | null>(null);
-  let localSourceNameOverride = $state(savedSourceName("music.sources.localName"));
-  let youtubeSourceNameOverride = $state(savedSourceName("music.sources.youtubeName"));
-
-  /** Read a saved source name, ignoring a value of any other type that a vault file may hold. */
-  function savedSourceName(key: string): string | null {
-    const saved = getConfigKey<unknown>(key, null);
-    return typeof saved === "string" ? saved : null;
-  }
+  /** The operating system's name for this device, shown while the user gave it no name. */
+  let systemDeviceName = $state<string | null>(getCachedSuggestedDeviceName() ?? null);
 
   let repairItemId = $state<string | null>(null);
   let pendingRefreshPlan = $state<MusicSourceRefreshPlan | null>(null);
-  let playlistSurface = $state<"create" | "edit" | "duplicate" | "delete" | null>(null);
+  let playlistSurface = $state<"edit" | "duplicate" | "delete" | null>(null);
+  const DEFAULT_NEW_PLAYLIST_ICON = "lucide:list-music";
+  let playlistCreate = $state({ open: false, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON });
   let playlistSurfaceReturnsToCurrentView = $state(false);
   let playlistSurfaceTargetId = $state<string | null>(null);
   let reviewAutoplay = $state(parseMusicReviewAutoplay(getConfigKey<unknown>("music.review.autoplay", undefined)));
@@ -155,14 +155,8 @@
   let firstUsePreparationActive = $state(false);
   let firstUseFinalizing = $state(false);
   let firstUseFinalizationGeneration = 0;
-  let playlistManagementOpen = $state(false);
-  interface PlaylistManagerHandle {
-    cancelManaging: () => Promise<void>;
-    finishManaging: () => Promise<void>;
-  }
-  let playlistManager = $state<PlaylistManagerHandle | null>(null);
-  let playlistManagerActionsDisabled = $state(false);
-  let soundscapeAddRequest = $state(0);
+  /** The latest destination change; plain because only async continuations compare it. */
+  let destinationChangeToken: symbol | null = null;
   let toolbarMenuOpen = $state(false);
   let pendingPlaylistItemId = $state<string | null>(null);
   let pendingSourceItemId = $state<string | null>(null);
@@ -181,44 +175,53 @@
   let reviewWorkspaceViewState = $state(createMusicReviewWorkspaceViewState());
   const layout = $derived(projectMusicBuilderLayout({ width, height }));
   const destination = $derived(history.current.destination);
-  const playlistManagementActive = $derived(
-    playlistManagementOpen || (destination.kind === "review" && reviewWorkspaceViewState.managingPlaylists),
-  );
+  const playlistManagementActive = $derived(destination.kind === "review" && reviewWorkspaceViewState.managingPlaylists);
   const isPlaylistDestination = $derived(destination.kind === "playlist");
   const reviewItems = $derived(library.currentWindow.items.filter((item) =>
     showIgnoredReviewItems || item.reviewState !== "ignored"));
+  /** Built once per item change and shared by the Review tree and workspace. */
+  const reviewTree = $derived(buildMusicReviewTree(reviewItems));
   const issueCount = $derived(library.issues.length);
   const allLibraryItems = $derived(library.windows.review?.items ?? []);
   const reviewCount = $derived(musicUnreviewedItemCount(allLibraryItems));
   const sourceBrowserNames = $derived({
-    local: localSourceNameOverride?.trim() || t("music.builder.localMusic"),
-    youtube: youtubeSourceNameOverride?.trim() || t("music.builder.youtube"),
+    youtube: t("music.builder.youtube"),
     savedVideos: t("music.builder.savedVideos"),
     unlinkedFiles: t("music.builder.unlinkedFiles"),
   });
+  const sourceLocalGroups = $derived(musicSourceLocalGroups(
+    sources.bindings,
+    sources.rootDevices,
+    syncAuthority.authority?.devices ?? null,
+    systemDeviceName,
+    {
+      thisDevice: (name) => name ? t("music.builder.localMusicOnThisNamedDevice", name) : t("music.builder.localMusicOnThisDevice"),
+      thisDevicePath: (name) => name ? t("music.builder.localMusicOnDevice", name) : t("music.builder.localMusicOnThisDevice"),
+      otherDevice: (name) => name ? t("music.builder.localMusicOnDevice", name) : t("music.builder.localMusicOnOtherDevice"),
+    },
+    deviceNames(),
+  ));
   const sourceBrowserNodes = $derived(buildMusicSourceBrowser(
     allLibraryItems,
     sources.collections,
     library.sourceSummaries,
     sourceBrowserNames,
+    sourceLocalGroups,
   ));
   const selectedSourceNode = $derived(findMusicSourceBrowserNode(sourceBrowserNodes, contextViewState.selectedSourceId));
   const selectedSourcePath = $derived(selectedSourceNode
     ? musicSourceBrowserPath(sourceBrowserNodes, selectedSourceNode.id)
     : []);
-  const selectedSourceCollection = $derived(selectedSourceNode?.collectionId
-    ? sources.collections.find((collection) => collection.id === selectedSourceNode.collectionId) ?? null
-    : null);
-  const unlinkedSelectedSources = $derived(sources.unlinkedLocalSources(sourceCollectionIdsForSelection()));
+  // Folders of another device's group are expected to be missing here, so they raise no choose-folder notice.
+  const unlinkedSelectedSources = $derived(selectedSourceNode?.deviceId ? [] : sources.unlinkedLocalSources(sourceCollectionIdsForSelection()));
   const selectedSourceItems = $derived(selectedSourceNode
     ? musicSourceBrowserItems(selectedSourceNode)
     : allMusicSourceBrowserItems(sourceBrowserNodes));
   const selectedSourceQueue = $derived(projectMusicSourceQueue(selectedSourceItems, sources.bindings));
   const selectedSourceQueueId = $derived(`source-browser:${selectedSourceNode?.id ?? "all"}`);
   const selectedSourceQueueName = $derived(selectedSourceNode?.name ?? t("music.builder.allSources"));
-  const sourceRenameNode = $derived(findMusicSourceBrowserNode(sourceBrowserNodes, sourceRenameNodeId));
   const reviewIssueItemIds = $derived(new Set(library.issues.flatMap((issue) => issue.itemId ? [issue.itemId] : [])));
-  const activeReviewItemId = $derived(library.selectedItem?.id ?? firstMusicReviewTreeItemId(reviewItems));
+  const activeReviewItemId = $derived(library.selectedItem?.id ?? firstMusicReviewTreeItemId(reviewTree));
   const activeReviewIssue = $derived(activeReviewItemId
     ? library.issues.find((issue) => issue.itemId === activeReviewItemId && issue.actionRequired)
       ?? library.issues.find((issue) => issue.itemId === activeReviewItemId)
@@ -227,6 +230,7 @@
   const routeContext = $derived({ playlistIds: new Set(library.playlistSummaries.map((playlist) => playlist.id)), itemIds: new Set(library.currentWindow.items.map((item) => item.id)) });
   const playingItemId = $derived(audition.musicPlayer.activeQueueItemIds[audition.musicPlayer.currentQueueIndex] ?? null);
   const activePlaylistSummary = $derived(destination.kind === "playlist" ? library.playlistSummaries.find((entry) => entry.id === destination.playlistId) ?? null : null);
+  const activePlaylistName = $derived(activePlaylistSummary ? activePlaylistSummary.name : playlist.detail?.name ?? "");
   const activePlaylistInPlayer = $derived(Boolean(activePlaylistSummary && audition.musicPlayer.activePlaylistId === activePlaylistSummary.id && audition.musicPlayer.currentSource));
   const activePlaylistPlaying = $derived(activePlaylistInPlayer && audition.musicPlayer.isPlaying);
   const playlistPlaybackAvailable = $derived(Boolean(
@@ -239,11 +243,6 @@
     && audition.musicPlayer.currentSource,
   ));
   const activeSourceQueuePlaying = $derived(activeSourceQueueInPlayer && audition.musicPlayer.isPlaying);
-  const sourcePlaybackAvailable = $derived(Boolean(
-    audition.musicPlayer.activeSourceQueueId
-    && audition.musicPlayer.currentSource,
-  ));
-  const sourcePlaybackPlaying = $derived(sourcePlaybackAvailable && audition.musicPlayer.isPlaying);
   const firstUseProjectionPending = $derived(
     sources.firstUseSession && sources.roots.length > 0,
   );
@@ -261,6 +260,8 @@
       && sources.roots.length === 0
       && library.currentWindow.items.length === 0,
   );
+  /** Whether Review shows its folder tree beside the workspace; narrow builders put the tree inside the workspace instead. */
+  const reviewSidebarShown = $derived(destination.kind === "review" && !builderPreparation && !firstUseNeedsFolder && layout.mode !== "narrow");
   const firstUseRefreshProgress = $derived(Object.values(sources.refreshStatuses).find((status) => status.kind === "local-root"));
   const localSourceCollectionIds = $derived(sources.collections.filter((collection) => collection.kind === "local-root").map((collection) => collection.id));
   const sourceRefreshActive = $derived(Object.values(sources.refreshStatuses).some((status) => status.state === "queued" || status.state === "running"));
@@ -313,12 +314,12 @@
       const fullyLoaded = await library.loadAllCurrentItems();
       if (generation !== firstUseFinalizationGeneration || vaultId !== library.vaultId) return;
       if (!fullyLoaded) throw library.loadMoreError ?? new Error("The prepared review list could not be completed.");
-      const itemId = firstMusicReviewTreeItemId(reviewItems);
+      const itemId = firstMusicReviewTreeItemId(reviewTree);
       if (itemId) {
         library.selectItem(itemId);
         const selected = await inspector.select(itemId);
         if (!selected || generation !== firstUseFinalizationGeneration || vaultId !== library.vaultId) return;
-        const orderedIds = musicReviewTreeItemIds(reviewItems);
+        const orderedIds = musicReviewTreeItemIds(reviewTree);
         const itemIndex = orderedIds.indexOf(itemId);
         const nearbyIds = orderedIds.slice(Math.max(0, itemIndex - 1), itemIndex + 4);
         const details = await inspector.prefetch(nearbyIds);
@@ -340,7 +341,7 @@
       firstUsePreparationActive = false;
     } catch (error) {
       if (generation === firstUseFinalizationGeneration && vaultId === library.vaultId) {
-        library.error = error instanceof Error ? error : new Error(String(error));
+        library.error = localizedMusicError(error, "music.errors.libraryLoadFailed");
         builderInitializing = false;
         firstUsePreparationActive = false;
       }
@@ -352,7 +353,7 @@
   $effect(() => {
     const action = initialAction;
     if (!action || !library.vaultId || builderInitializing) return;
-    if (action === "new-playlist") playlistSurface = "create";
+    if (action === "new-playlist") createPlaylistFromWorkspace();
     else if (action === "open-playlists") void navigateNow({ kind: "playlists" });
     else if (action === "open-review") void navigateNow({ kind: "review" });
     else if (action.kind === "open-review-item") void openReviewItem(action.itemId);
@@ -388,7 +389,6 @@
     showIgnoredReviewItems = false;
     bulk.clear();
     reviewSelectionClearRequest += 1;
-    playlistManagementOpen = false;
     inspector.reset();
     library.setVault(vaultId);
     sources.setVault(vaultId);
@@ -400,7 +400,7 @@
       if (generation !== firstUseFinalizationGeneration
         || vaultId !== library.vaultId || vaultId !== sources.vaultId) return;
       if (!libraryLoaded) throw library.error ?? new Error("The music library could not be loaded.");
-      if (!sourcesLoaded) throw new Error(sources.error ?? "The music sources could not be loaded.");
+      if (!sourcesLoaded) throw new LocalizedError(sources.error ?? t("music.errors.sourcesLoadFailed"));
       const recoveryPlan = sources.prepareUninitializedLocalRefresh();
       if (recoveryPlan.targets.length > 0) {
         await sources.runRefresh(recoveryPlan, false);
@@ -430,15 +430,10 @@
       }
     } catch (error) {
       if (generation !== firstUseFinalizationGeneration || vaultId !== library.vaultId) return;
-      library.error = error instanceof Error ? error : new Error(String(error));
+      library.error = localizedMusicError(error, "music.errors.libraryLoadFailed");
       builderInitializing = false;
       firstUsePreparationActive = false;
     }
-  }
-
-  function primaryAction(): void {
-    if (destination.kind === "playlists") { playlist.clear(); playlistSurfaceReturnsToCurrentView = false; playlistSurfaceTargetId = null; playlistSurface = "create"; return; }
-    if (destination.kind === "sources") contextViewState.selectedSourceId = LOCAL_MUSIC_SOURCE_ID;
   }
 
   function openYouTubeSource(): void {
@@ -454,12 +449,24 @@
     sourceSurface = "add-local";
   }
 
+  /** Whether this device has a folder chosen for a source collection, even one that is now missing. */
+  function collectionLinkedHere(collectionId: string): boolean {
+    const rootId = sources.collections.find((collection) => collection.id === collectionId)?.localRootId;
+    return sources.bindings.some((binding) => binding.rootId === rootId && binding.status !== "unbound");
+  }
+
+  /**
+   * Source collections the open node covers. In another device's group only those linked here too, since refreshing
+   * reads this device's folders.
+   */
   function sourceCollectionIdsForSelection(): string[] | undefined {
     if (!selectedSourceNode) return undefined;
-    if (selectedSourceNode.collectionId) return [selectedSourceNode.collectionId];
-    if (selectedSourceNode.sourceType === "local") {
-      return sources.collections.filter((collection) => collection.kind === "local-root").map((collection) => collection.id);
-    }
+    const ids = selectedSourceNode.collectionId
+      ? [selectedSourceNode.collectionId]
+      : selectedSourceNode.sourceType === "local"
+        ? selectedSourceNode.children.flatMap((child) => child.collectionId ? [child.collectionId] : [])
+        : null;
+    if (ids) return selectedSourceNode.deviceId ? ids.filter(collectionLinkedHere) : ids;
     return sources.collections.filter((collection) => collection.kind === "youtube-playlist").map((collection) => collection.id);
   }
 
@@ -467,52 +474,27 @@
     requestSourceRefresh(sourceCollectionIdsForSelection());
   }
 
-  function openSourceRename(): void {
-    if (!selectedSourceNode || (selectedSourceNode.kind !== "group" && !selectedSourceNode.collectionId)) return;
-    toolbarMenuOpen = false;
-    sourceRenameError = null;
-    sourceRenameNodeId = selectedSourceNode.id;
-  }
-
-  async function saveSourceName(name: string): Promise<void> {
-    const node = sourceRenameNode;
-    if (!node) return;
-    sourceRenameSaving = true;
-    sourceRenameError = null;
-    try {
-      if (node.id === LOCAL_MUSIC_SOURCE_ID) {
-        localSourceNameOverride = name;
-        setConfigKey("music.sources.localName", name);
-      } else if (node.id === YOUTUBE_MUSIC_SOURCE_ID) {
-        youtubeSourceNameOverride = name;
-        setConfigKey("music.sources.youtubeName", name);
-      } else if (node.collectionId) {
-        await sources.renameCollection(node.collectionId, name);
-        await library.refreshSummariesAfterMutation();
-      }
-      sourceRenameNodeId = null;
-    } catch (error) {
-      sourceRenameError = error instanceof Error ? error.message : String(error);
-    } finally {
-      sourceRenameSaving = false;
-    }
-  }
-
+  /** Opens the inline create form at the top of the Playlists view. */
   function createPlaylistFromWorkspace(): void {
-    playlist.clear();
-    playlistSurfaceReturnsToCurrentView = true;
-    playlistSurfaceTargetId = null;
-    playlistSurface = "create";
+    playlist.error = null;
+    playlistCreate = { open: true, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON };
+    if (destination.kind !== "playlists") void navigateNow({ kind: "playlists" });
   }
 
-  function workspaceStatus(): string {
-    if (destination.kind === "playlists") return t("music.builder.playlistCount", library.playlistSummaries.length);
-    if (destination.kind === "playlist") {
-      const summary = library.playlistSummaries.find((entry) => entry.id === destination.playlistId);
-      return summary ? `${systemMusicPlaylistName(summary.id, summary.name, t)} · ${t("music.tracks", summary.totalCount)}` : t("music.builder.playlists");
-    }
-    if (destination.kind === "sources") return selectedSourceNode?.name ?? t("music.builder.allSources");
-    return t("music.builder.soundscapes");
+  function closePlaylistCreate(): void {
+    playlistCreate = { open: false, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON };
+    playlist.error = null;
+  }
+
+  async function submitPlaylistCreate(): Promise<void> {
+    const playlistId = await playlist.create({
+      name: playlistCreate.name,
+      icon: playlistCreate.icon,
+      shuffleEnabled: true,
+      mixEnabled: false,
+      repeatMode: "all",
+    });
+    if (playlistId) closePlaylistCreate();
   }
 
   function closeSourceSurface(): void {
@@ -585,7 +567,7 @@
       try {
         if (await sources.reselectLocalRoot(collection)) await library.refreshAfterMutation();
       } catch (error) {
-        sources.error = error instanceof Error ? error.message : String(error);
+        sources.error = musicErrorMessage(error, t("music.errors.folderRelinkFailed"));
       }
       return;
     }
@@ -622,12 +604,21 @@
     sourceSurface = "item-repair";
   }
 
+  /** Marks a destination change as the latest one so earlier changes stop before loading their playlist. */
+  function beginDestinationChange(): symbol {
+    const token = Symbol("music-builder-destination");
+    destinationChangeToken = token;
+    return token;
+  }
+
   async function navigateNow(next: MusicBuilderDestination): Promise<void> {
     if (next.kind === "soundscapes" && !supportsSoundscapes) return;
+    const token = beginDestinationChange();
     history = pushMusicBuilderRoute(history, { destination: next, inspectorItemId: null }, routeContext);
     library.navigate(next);
     inspector.clear();
     await library.ensureCurrentDestination();
+    if (token !== destinationChangeToken) return;
     if (next.kind === "playlist") await playlist.load(next.playlistId);
     else playlist.clear();
   }
@@ -667,9 +658,7 @@
 
   function navigate(next: MusicBuilderDestination): void {
     if (next.kind === "soundscapes" && !supportsSoundscapes) return;
-    contextViewState.contextPanelOpen = false;
     toolbarMenuOpen = false;
-    if (next.kind !== "playlists" && next.kind !== "playlist") playlistManagementOpen = false;
     if (next.kind === destination.kind && next.kind !== "playlist") return;
     if (next.kind === "playlist" && destination.kind === "playlist" && next.playlistId === destination.playlistId) return;
     void navigateNow(next);
@@ -679,7 +668,6 @@
     if (destination.kind !== "review") await navigateNow({ kind: "review" });
     contextViewState.reviewPanel = "issues";
     contextViewState.reviewIssueGroup = null;
-    if (layout.contextPanelPresentation === "sheet") contextViewState.contextPanelOpen = true;
   }
 
   async function selectReviewIssue(issue: MusicIssue): Promise<void> {
@@ -711,9 +699,11 @@
   async function handleBack(): Promise<void> {
     const previous = backMusicBuilderRoute(history, routeContext);
     if (!previous) { void openPlayerFromBuilder(); return; }
+    const token = beginDestinationChange();
     history = previous;
     library.navigate(history.current.destination);
     await library.ensureCurrentDestination();
+    if (token !== destinationChangeToken) return;
     if (history.current.destination.kind === "playlist") await playlist.load(history.current.destination.playlistId);
     else playlist.clear();
   }
@@ -737,7 +727,7 @@
   }
 
   async function reorderPlaylistSummaries(playlistIds: string[]): Promise<boolean> {
-    const previous = orderMusicPlaylists(library.playlistSummaries).map((entry) => ({ ...entry, intendedUses: [...entry.intendedUses] }));
+    const previous = orderMusicPlaylists(library.playlistSummaries).map((entry) => ({ ...entry }));
     const byId = new Map(previous.map((entry) => [entry.id, entry]));
     if (playlistIds.length !== previous.length || playlistIds.some((id) => !byId.has(id))) return false;
     // The optimistic order reuses the current keys in their sorted order; the receipts then supply the stored keys.
@@ -803,11 +793,6 @@
     );
   }
 
-  async function toggleCurrentSourceQueue(): Promise<void> {
-    if (!sourcePlaybackAvailable) return;
-    await audition.musicPlayer.togglePlay();
-  }
-
   async function toggleSourceItem(item: MusicItemListEntry): Promise<void> {
     if (!selectedSourceQueue.some((entry) => entry.itemId === item.id)) return;
     if (pendingSourceItemId === item.id) return;
@@ -851,7 +836,7 @@
       await sources.addLocalFolder(draft.selection, draft.name, true);
       await finalizeFirstUsePreparation();
     } catch (error) {
-      firstUseFolderError = error instanceof Error ? error.message : String(error);
+      firstUseFolderError = musicErrorMessage(error, t("music.errors.folderAddFailed"));
       builderInitializing = false;
       firstUsePreparationActive = false;
     } finally {
@@ -963,24 +948,27 @@
     await revealLocalFile(path);
   }
 
+  /** Whether `target` is inside a dialog opened over the builder, not the Music panel dialog that hosts it. */
+  function isInNestedDialog(target: Element | null): boolean {
+    const dialog = target?.closest("[role='dialog']");
+    return Boolean(dialog && !(root && dialog.contains(root)));
+  }
+
   function handleWindowKeydown(event: KeyboardEvent): void {
     if (!active) return;
     if (playlistManagementActive) return;
     if (event.key === "Escape") {
-      if (contextViewState.contextPanelOpen) { event.preventDefault(); event.stopPropagation(); contextViewState.contextPanelOpen = false; return; }
       if (toolbarMenuOpen) { event.preventDefault(); event.stopPropagation(); toolbarMenuOpen = false; return; }
-      if (sourceRenameNodeId) { event.preventDefault(); event.stopPropagation(); sourceRenameNodeId = null; return; }
       if (sourceSurface || pendingRefreshPlan) { event.stopPropagation(); closeSourceSurface(); pendingRefreshPlan = null; return; }
       if (destination.kind === "review" && reviewTreeViewState.selectedItemIds.length > 0) { event.preventDefault(); event.stopPropagation(); clearReviewSelection(); return; }
       event.stopPropagation();
       void handleBack();
     }
     const target = event.target instanceof Element ? event.target : null;
-    const shortcutDestination = musicBuilderDestinationForKey(event.key);
-    const shortcutBlocked = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-      || Boolean(target?.closest("input, textarea, [contenteditable='true'], [role='dialog']"))
-      || Boolean(sourceRenameNodeId || sourceSurface || pendingRefreshPlan || playlistSurface || interchange.open);
-    if (shortcutDestination && !shortcutBlocked && (shortcutDestination.kind !== "soundscapes" || supportsSoundscapes)) {
+    const shortcutDestination = event.defaultPrevented ? null : musicBuilderDestinationForShortcut(event, destination, supportsSoundscapes);
+    const shortcutBlocked = isInNestedDialog(target)
+      || Boolean(sourceSurface || pendingRefreshPlan || playlistSurface || interchange.open);
+    if (shortcutDestination && !shortcutBlocked) {
       event.preventDefault();
       event.stopImmediatePropagation();
       navigate(shortcutDestination);
@@ -990,7 +978,6 @@
       if (destination.kind === "review") return;
       if (!isPlaylistDestination) return;
       event.preventDefault();
-      if (layout.contextPanelPresentation === "sheet") contextViewState.contextPanelOpen = true;
       void tick().then(() => root?.querySelector<HTMLInputElement>("[data-builder-context-search]")?.focus());
     }
   }
@@ -1009,8 +996,14 @@
       if ((owner === "calendar-event" || owner === "pomodoro") && musicBuilderPlaybackDecision(audition.ownsPlayback, "automation-boundary") === "supersede-review") audition.supersedeForBoundary(owner);
     };
     window.addEventListener(MUSIC_CONTEXT_BOUNDARY_EVENT, handleBoundary);
+    const stopSyncAuthority = syncAuthority.subscribe();
+    if (systemDeviceName === null) {
+      readSuggestedDeviceName()
+        .then((name) => { systemDeviceName = name; })
+        .catch((error: unknown) => console.warn("The system device name could not be read for Music sources", error));
+    }
     try { void loadVault(requireActiveVaultIdentity()); }
-    catch (error) { library.error = error instanceof Error ? error : new Error(String(error)); }
+    catch (error) { library.error = localizedMusicError(error, "music.errors.libraryLoadFailed"); }
     unsubscribeVault = onActiveVaultIdentityChange((_previous, next) => {
       if (audition.active) audition.discard();
       if (next) void loadVault(next);
@@ -1020,7 +1013,10 @@
       if (localRefreshBroadcastSuppression > 0) return;
       void library.refreshAfterMutation();
     });
-    return () => window.removeEventListener(MUSIC_CONTEXT_BOUNDARY_EVENT, handleBoundary);
+    return () => {
+      window.removeEventListener(MUSIC_CONTEXT_BOUNDARY_EVENT, handleBoundary);
+      stopSyncAuthority();
+    };
   });
 
   onDestroy(() => {
@@ -1033,127 +1029,70 @@
 
 <svelte:window onkeydown={handleWindowKeydown} onpointerdown={handleWindowPointerDown} />
 
+{#snippet headerActions()}
+  {#if destination.kind === "playlist"}
+    {#if library.undoCount > 0}<button type="button" onclick={() => { void library.undoLast(); }} class="toolbar-icon" aria-label={t("music.builder.undo")}><Undo2 size={14} /></button>{/if}
+    <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
+      {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
+    </button>
+    <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
+  {:else if destination.kind === "sources"}
+    {#if selectedSourceNode?.sourceType === "youtube"}
+      <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet reviewBrowser()}
+  {#if contextViewState.reviewPanel === "issues" && issueCount > 0}
+    <MusicReviewIssuesPanel
+      issues={library.issues}
+      items={library.currentWindow.items}
+      sources={library.sourceSummaries}
+      selectedGroup={contextViewState.reviewIssueGroup}
+      activeItemId={activeReviewItemId}
+      refreshing={sourceRefreshActive}
+      onSelectGroup={(group) => contextViewState.reviewIssueGroup = group}
+      onBack={() => { contextViewState.reviewPanel = "folders"; contextViewState.reviewIssueGroup = null; }}
+      onSelectIssue={(issue) => { void selectReviewIssue(issue); }}
+      onRepair={repairIssue}
+      {canRepairIssue}
+      onRefresh={() => requestSourceRefresh()}
+    />
+  {:else}
+    <MusicReviewTree
+      items={reviewItems}
+      tree={reviewTree}
+      totalCount={reviewItems.length}
+      activeItemId={reviewTreeViewState.selectedItemIds.length > 0 ? null : library.selectedItem?.id ?? null}
+      onActivate={activateReviewItem}
+      issueCount={issueCount}
+      issueItemIds={reviewIssueItemIds}
+      onOpenIssues={() => { void openReviewIssues(); }}
+      selectionClearRequest={reviewSelectionClearRequest}
+      selectionDisabled={bulk.saving}
+      canRefresh={localSourceCollectionIds.length > 0}
+      refreshing={localSourceRefreshActive}
+      onRefresh={refreshReviewFolders}
+      showIgnored={showIgnoredReviewItems}
+      onShowIgnoredChange={setIgnoredTracksVisible}
+      viewState={reviewTreeViewState}
+      onViewStateChange={(state) => Object.assign(reviewTreeViewState, state)}
+    />
+  {/if}
+{/snippet}
+
 <section bind:this={root} use:observeRoot class="builder-root flex h-full min-h-0 select-none flex-col overflow-hidden text-foreground" style="background-color: var(--cal-bg);">
-  <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={builderPreparation || firstUseNeedsFolder}>
-    {#if !builderPreparation && !firstUseNeedsFolder}
-      <aside class:context-open={contextViewState.contextPanelOpen} class:builder-controls-locked={playlistManagementActive} class="builder-context-panel relative z-20 flex min-h-0 flex-col overflow-hidden bg-background/20" inert={playlistManagementActive}>
-        {#if layout.contextPanelPresentation === "sheet"}
-          <div class="flex h-11 shrink-0 items-center px-2">
-            <button
-              type="button"
-              onclick={() => contextViewState.contextPanelOpen = false}
-              class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[0.7rem] font-medium text-foreground active:bg-secondary"
-              aria-label={t("music.builder.closeContextPanel")}
-            ><ArrowLeft size={15} />{t("music.builder.back")}</button>
-          </div>
-        {/if}
-        {#if destination.kind === "review"}
-          {#if contextViewState.reviewPanel === "issues" && issueCount > 0}
-            <MusicReviewIssuesPanel
-              issues={library.issues}
-              items={library.currentWindow.items}
-              sources={library.sourceSummaries}
-              selectedGroup={contextViewState.reviewIssueGroup}
-              activeItemId={activeReviewItemId}
-              refreshing={sourceRefreshActive}
-              onSelectGroup={(group) => contextViewState.reviewIssueGroup = group}
-              onBack={() => { contextViewState.reviewPanel = "folders"; contextViewState.reviewIssueGroup = null; }}
-              onSelectIssue={(issue) => { void selectReviewIssue(issue); }}
-              onRepair={repairIssue}
-              {canRepairIssue}
-              onRefresh={() => requestSourceRefresh()}
-            />
-          {:else}
-            <MusicReviewTree
-              items={reviewItems}
-              totalCount={reviewItems.length}
-              activeItemId={reviewTreeViewState.selectedItemIds.length > 0 ? null : library.selectedItem?.id ?? null}
-              onActivate={activateReviewItem}
-              issueCount={issueCount}
-              issueItemIds={reviewIssueItemIds}
-              onOpenIssues={() => { void openReviewIssues(); }}
-              selectionClearRequest={reviewSelectionClearRequest}
-              selectionDisabled={bulk.saving}
-              canRefresh={localSourceCollectionIds.length > 0}
-              refreshing={localSourceRefreshActive}
-              onRefresh={refreshReviewFolders}
-              showIgnored={showIgnoredReviewItems}
-              onShowIgnoredChange={setIgnoredTracksVisible}
-              viewState={reviewTreeViewState}
-              onViewStateChange={(state) => Object.assign(reviewTreeViewState, state)}
-            />
-          {/if}
-        {:else if destination.kind === "sources"}
-          <MusicSourcesTree
-            nodes={sourceBrowserNodes}
-            selectedNodeId={contextViewState.selectedSourceId}
-            onSelect={(nodeId) => {
-              contextViewState.selectedSourceId = nodeId;
-              if (layout.contextPanelPresentation === "sheet") contextViewState.contextPanelOpen = false;
-            }}
-          />
-        {:else}
-          <MusicBuilderContextPanel
-            {destination}
-            state={library.currentState}
-            playlists={library.playlistSummaries}
-            soundscapeFilter={contextViewState.soundscapeFilter}
-            onSearch={updateSearch}
-            onNavigate={navigate}
-            onCreatePlaylist={createPlaylistFromWorkspace}
-            onManagePlaylists={() => playlistManagementOpen = true}
-            onSoundscapeFilter={(filter) => contextViewState.soundscapeFilter = filter}
-          />
-        {/if}
-        {#if layout.dockPresentation === "sidebar"}<MusicBuilderDock {destination} {reviewCount} showAllLabels={mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
+  {#if !builderPreparation && !firstUseNeedsFolder}
+    <MusicBuilderHeader {destination} {reviewCount} presentation={mobilePresentation ? "mobile" : "desktop"} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} locked={playlistManagementActive} onNavigate={navigate} onOpenPlayer={openPlayerFromBuilder} actions={destination.kind === "review" ? undefined : headerActions} />
+  {/if}
+  <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={!reviewSidebarShown}>
+    {#if reviewSidebarShown}
+      <aside class:builder-controls-locked={playlistManagementActive} class="builder-context-panel relative z-20 flex min-h-0 flex-col overflow-hidden" inert={playlistManagementActive}>
+        {@render reviewBrowser()}
       </aside>
     {/if}
-    <main class="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-background/30">
-      {#if destination.kind !== "review"}
-        <MusicBuilderToolbar status={workspaceStatus()} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onOpenPlayer={openPlayerFromBuilder} compactPlayerLabel={mobilePresentation} locked={playlistManagementOpen}>
-          {#snippet actions()}
-            {#if playlistManagementOpen && (destination.kind === "playlists" || destination.kind === "playlist")}
-              <button type="button" onclick={() => { void playlistManager?.cancelManaging(); }} disabled={playlistManagerActionsDisabled} class="h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.cancel")}</button>
-              <button type="button" onclick={() => { void playlistManager?.finishManaging(); }} disabled={playlistManagerActionsDisabled} class="h-8 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.doneManaging")}</button>
-            {:else if destination.kind === "playlists"}
-              <button type="button" onclick={createPlaylistFromWorkspace} class="toolbar-primary"><Plus size={13} />{t("music.builder.newPlaylist")}</button>
-              <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("import"); }}>{t("music.builder.importPlaylists")}</button><button type="button" class="menu-item" disabled={library.playlistSummaries.length === 0} onclick={() => { toolbarMenuOpen = false; interchange.show("export", null); }}>{t("music.builder.exportPlaylists")}</button></div>{/if}</div>
-            {:else if destination.kind === "playlist"}
-              {#if library.undoCount > 0}<button type="button" onclick={() => { void library.undoLast(); }} class="toolbar-icon" aria-label={t("music.builder.undo")}><Undo2 size={14} /></button>{/if}
-              <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
-                {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
-              </button>
-              <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" disabled={isSystemMusicPlaylistId(destination.playlistId)} title={isSystemMusicPlaylistId(destination.playlistId) ? t("music.builder.defaultPlaylistDeleteProtected") : undefined} onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
-            {:else if destination.kind === "sources"}
-              <button type="button" onclick={() => { void toggleCurrentSourceQueue(); }} disabled={!sourcePlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : sourcePlaybackPlaying ? t("music.pause") : t("music.play")}>
-                {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if sourcePlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
-              </button>
-              <button type="button" onclick={refreshSelectedSource} disabled={sources.collections.length === 0} class="toolbar-secondary"><RefreshCw size={13} />{selectedSourceNode ? t("music.builder.refresh") : t("music.builder.refreshAll")}</button>
-              {#if selectedSourceNode?.sourceType === "local" && selectedSourceNode.kind === "group"}
-                <button type="button" onclick={() => { void chooseLocalSource(); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addFolder")}</button>
-              {:else if selectedSourceNode?.sourceType === "youtube"}
-                <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
-              {/if}
-              {#if selectedSourceNode && (selectedSourceNode.kind === "group" || selectedSourceCollection)}
-                <div class="relative">
-                  <button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>
-                  {#if toolbarMenuOpen}
-                    <div class="toolbar-menu surface-floating surface-floating-body w-floating-sm">
-                      <button type="button" class="menu-item" onclick={openSourceRename}>{t("music.builder.renameSource")}</button>
-                      {#if selectedSourceCollection?.kind === "local-root" && (unlinkedSelectedSources.length > 0 || (library.sourceSummaries.find((summary) => summary.id === selectedSourceCollection.id)?.openIssueCount ?? 0) > 0)}
-                        <button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; void openRelink(selectedSourceCollection.id); }}>{t("music.builder.repair")}</button>
-                      {/if}
-                      {#if selectedSourceCollection}<button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void openRemoval(selectedSourceCollection.id); }}>{t("music.builder.removeSource")}</button>{/if}
-                    </div>
-                  {/if}
-                </div>
-              {/if}
-            {:else if destination.kind === "soundscapes"}
-              <button type="button" onclick={() => { if (contextViewState.soundscapeFilter === "presets") contextViewState.soundscapeFilter = "layers"; soundscapeAddRequest += 1; }} class="toolbar-primary"><Plus size={13} />{t("music.soundscape.addLoop")}</button>
-            {/if}
-          {/snippet}
-        </MusicBuilderToolbar>
-      {/if}
+    <main class="relative flex min-h-0 min-w-0 flex-col overflow-hidden">
       {#if destination.kind === "review"}
         {#if builderPreparation}
           <div class="relative grid h-full min-h-40 place-items-center overflow-hidden p-5">
@@ -1164,11 +1103,11 @@
                   ? t("music.builder.preparingMusicFolder")
                   : t("music.builder.loading")}
               </h1>
-              {#if sources.preparingDefaultFolderPath}<p class="mx-auto mt-2 max-w-md truncate text-xs text-muted-foreground" title={sources.preparingDefaultFolderPath}>{sources.preparingDefaultFolderPath}</p>{/if}
+              {#if sources.preparingDefaultFolderPath}<p class="mx-auto mt-2 max-w-md truncate text-xs text-muted-foreground" use:overflowTooltip={sources.preparingDefaultFolderPath}>{sources.preparingDefaultFolderPath}</p>{/if}
               {#if firstUseRefreshProgress}
                 <div class="mx-auto mt-5 max-w-sm">
                   <div class="h-1 overflow-hidden rounded-full bg-secondary"><div class="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none" style={`width: ${firstUseRefreshProgress.progress && firstUseRefreshProgress.progress.discoveredCount > 0 ? Math.min(96, Math.max(8, firstUseRefreshProgress.progress.processedCount / firstUseRefreshProgress.progress.discoveredCount * 100)) : 8}%`}></div></div>
-                  <p class="mt-2 text-[0.68rem] tabular-nums text-muted-foreground">{t("music.builder.preparingMusicFolderProgress", firstUseRefreshProgress.progress?.processedCount ?? 0, firstUseRefreshProgress.progress?.discoveredCount ?? 0)}</p>
+                  <p class="mt-2 text-xs tabular-nums text-muted-foreground">{t("music.builder.preparingMusicFolderProgress", firstUseRefreshProgress.progress?.processedCount ?? 0, firstUseRefreshProgress.progress?.discoveredCount ?? 0)}</p>
                 </div>
               {/if}
             </div>
@@ -1185,7 +1124,7 @@
             </div>
           </div>
         {:else if library.error && library.currentWindow.items.length === 0}
-          <MusicBuilderAsyncState kind="error" title={library.error.message} onRetry={() => library.refresh()} />
+          <MusicBuilderAsyncState kind="error" title={musicErrorMessage(library.error, t("music.errors.libraryLoadFailed"))} onRetry={() => library.refresh()} />
         {:else if library.busy && library.currentWindow.items.length === 0}
           <MusicBuilderAsyncState kind="loading" />
         {:else if library.currentWindow.items.length === 0}
@@ -1207,18 +1146,42 @@
             {/if}
           </div>
         {:else}
-          <MusicReviewWorkspace items={reviewItems} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} onOpenPlayer={openPlayerFromBuilder} compactPlayerLabel={mobilePresentation} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
+          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} compact={layout.mode === "narrow"} browser={reviewBrowser} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
         {/if}
-      {:else if playlistManagementOpen && (destination.kind === "playlists" || destination.kind === "playlist")}
-        <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true"><MusicPlaylistManager bind:this={playlistManager} bind:actionsDisabled={playlistManagerActionsDisabled} playlists={library.playlistSummaries} onEdit={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDelete={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorder={reorderPlaylistSummaries} onDone={() => playlistManagementOpen = false} showHeader={false} /></div>
-      {:else if isPlaylistDestination}
-        {#if destination.kind === "playlist" && playlist.detail && playlist.playbackIssue === "no-eligible-items"}
-              <div class="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-[0.68rem] text-warning" role="status">
-                <span class="min-w-0 flex-1">{t("music.builder.noEligiblePlaylistItems")}</span>
-                {#if issueCount > 0}<button type="button" onclick={() => { void openReviewIssues(); }} class="h-7 rounded-md bg-secondary px-2.5 font-medium text-secondary-foreground">{t("music.builder.openIssues")}</button>{/if}
-              </div>
+      {:else if destination.kind === "playlists"}
+        <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true">
+          <div class="mb-3 flex flex-wrap items-center gap-2">
+            <button type="button" onclick={createPlaylistFromWorkspace} disabled={playlistCreate.open} class="toolbar-primary"><Plus size={13} />{t("music.builder.newPlaylist")}</button>
+            <div class="ml-auto flex items-center gap-2">
+              <button type="button" onclick={() => interchange.show("import")} class="toolbar-secondary"><Upload size={13} />{t("music.builder.importPlaylists")}</button>
+              <button type="button" onclick={() => interchange.show("export", null)} disabled={library.playlistSummaries.length === 0} class="toolbar-secondary"><Download size={13} />{t("music.builder.exportPlaylists")}</button>
+            </div>
+          </div>
+          {#if playlistCreate.open}<MusicPlaylistCreateForm class="mb-3 max-w-md" bind:name={playlistCreate.name} bind:icon={playlistCreate.icon} busy={playlist.saving} error={playlist.error} onSubmit={() => { void submitPlaylistCreate(); }} onCancel={closePlaylistCreate} />{/if}
+          {#if library.playlistSummaries.length === 0 && !playlistCreate.open && !library.busy && !library.error}<p class="px-5 py-10 text-center text-xs text-muted-foreground">{t("music.launcher.empty")}</p>{/if}
+          <MusicPlaylistManager playlists={library.playlistSummaries} onOpen={(playlistId) => navigate({ kind: "playlist", playlistId })} onEdit={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDelete={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorder={reorderPlaylistSummaries} showHeader={false} />
+        </div>
+      {:else if destination.kind === "playlist"}
+        <header class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/45 py-1 pl-4 pr-1">
+          <div class="min-w-48 flex-1 py-2">
+            <nav class="mb-1.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground" aria-label={t("music.builder.playlistLocation")}>
+              <button type="button" onclick={() => navigate({ kind: "playlists" })} class="truncate hover:text-foreground">{t("music.builder.playlists")}</button>
+              <ChevronRight size={10} class="shrink-0" />
+              <span class="truncate" aria-current="page">{activePlaylistName}</span>
+            </nav>
+            <div class="flex min-w-0 items-baseline gap-2">
+              <h1 class="truncate text-sm font-semibold">{activePlaylistName}</h1>
+              {#if activePlaylistSummary}<span class="shrink-0 text-xs tabular-nums text-muted-foreground">{t("music.tracks", activePlaylistSummary.totalCount)}</span>{/if}
+            </div>
+          </div>
+          <div class="w-full max-w-72 min-w-0 flex-1"><MusicBuilderSearchField value={library.currentState.search} label={t("music.builder.search")} onInput={updateSearch} inputAttributes={{ "data-builder-context-search": "" }} /></div>
+        </header>
+        {#if playlist.detail && playlist.playbackIssue === "no-eligible-items"}
+          <div class="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-xs text-warning" role="status">
+            <span class="min-w-0 flex-1">{t("music.builder.noEligiblePlaylistItems")}</span>
+            {#if issueCount > 0}<button type="button" onclick={() => { void openReviewIssues(); }} class="h-7 rounded-md bg-secondary px-2.5 font-medium text-secondary-foreground">{t("music.builder.openIssues")}</button>{/if}
+          </div>
         {/if}
-        {#if destination.kind === "playlist"}
         <MusicBuilderFilterBar
           sourceKind={library.currentState.sourceKind}
           availability={library.currentState.availability}
@@ -1228,9 +1191,8 @@
           snoozed={library.currentState.snoozed}
           onChange={patchFilters}
         />
-        {/if}
         {#if library.error && library.currentWindow.items.length === 0}
-          <MusicBuilderAsyncState kind="error" title={library.error.message} onRetry={() => library.refresh()} />
+          <MusicBuilderAsyncState kind="error" title={musicErrorMessage(library.error, t("music.errors.libraryLoadFailed"))} onRetry={() => library.refresh()} />
         {:else if library.busy && library.currentWindow.items.length === 0}
           <MusicBuilderAsyncState kind="loading" />
         {:else if library.currentWindow.items.length === 0}
@@ -1250,11 +1212,11 @@
             />
           {/if}
         {:else}
-          {#if library.busy}<div class="absolute inset-x-0 top-10 z-10 bg-secondary/90 px-3 py-1 text-center text-[0.62rem] text-muted-foreground backdrop-blur-sm">{t("music.builder.staleData")}</div>{/if}
+          {#if library.busy}<div class="absolute inset-x-0 top-10 z-10 bg-secondary/90 px-3 py-1 text-center text-xs text-muted-foreground backdrop-blur-sm">{t("music.builder.staleData")}</div>{/if}
           <MusicVirtualItemList
             items={library.currentWindow.items}
             bindings={sources.bindings}
-            playlistName={activePlaylistSummary ? systemMusicPlaylistName(activePlaylistSummary.id, activePlaylistSummary.name, t) : playlist.detail?.name ?? ""}
+            playlistName={activePlaylistName}
             playingItemId={activePlaylistInPlayer ? playingItemId : null}
             startingItemId={pendingPlaylistItemId ?? (activePlaylistInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
             playbackActive={activePlaylistPlaying}
@@ -1280,31 +1242,29 @@
           bindings={sources.bindings}
           unlinkedSources={unlinkedSelectedSources}
           onChooseFolder={(collectionId) => { void openRelink(collectionId); }}
+          onAddFolder={() => { void chooseLocalSource(); }}
+          onRemoveSource={(collectionId) => { void openRemoval(collectionId); }}
+          onRepairSource={(collectionId) => { void openRelink(collectionId); }}
           playingItemId={activeSourceQueueInPlayer ? playingItemId : null}
           startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
           playbackActive={activeSourceQueuePlaying}
           showLocationAction={supportsLocalFileReveal}
           onSelect={(nodeId) => contextViewState.selectedSourceId = nodeId}
+          onRefresh={refreshSelectedSource}
+          refreshDisabled={sources.collections.length === 0 || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
+          refreshing={sourceRefreshActive}
           onTogglePlayback={(item) => { void toggleSourceItem(item); }}
           onShowLocation={showItemLocation}
           onSnooze={async (item, duration) => snoozeSourceItem(item, duration)}
           onRemoveSnooze={(item) => removeItemSnoozes(item, null)}
         />
       {:else if destination.kind === "soundscapes"}
-        <MusicSoundscapeBuilder filter={contextViewState.soundscapeFilter} addRequest={soundscapeAddRequest} onPlaybackStart={takePlaybackOwnership} />
-      {:else}
-        <MusicBuilderOverview {destination} search={library.currentState.search} playlists={library.playlistSummaries} onNavigate={(next) => { void navigate(next); }} onPrimary={primaryAction} onImport={() => interchange.show("import")} onExport={() => interchange.show("export", destination.kind === "playlist" ? destination.playlistId : null)} compact />
+        <MusicSoundscapeBuilder onPlaybackStart={takePlaybackOwnership} />
       {/if}
     </main>
 
-    {#if layout.dockPresentation === "bottom" && !builderPreparation && !firstUseNeedsFolder}
-      <div class:builder-controls-locked={playlistManagementActive} class="builder-mobile-dock" inert={playlistManagementActive} aria-disabled={playlistManagementActive}><MusicBuilderDock {destination} {reviewCount} compact showAllLabels={mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} /></div>
-    {/if}
-
     {#if addSourceKind}
       <MusicAddSourceDialog controller={sources} kind={addSourceKind} localSource={localSourceSelection} onClose={closeSourceSurface} onSaved={() => { closeSourceSurface(); void library.refreshAfterMutation(); }} />
-    {:else if sourceRenameNode}
-      <MusicSourceNameDialog currentName={sourceRenameNode.name} saving={sourceRenameSaving} error={sourceRenameError} onClose={() => sourceRenameNodeId = null} onSave={(name) => { void saveSourceName(name); }} />
     {:else if sourceSurface === "relink" && sourceSurfaceCollection}
       <MusicRelinkWizard controller={sources} collection={sourceSurfaceCollection} onClose={closeSourceSurface} onApplied={() => { sourceSurface = null; sourceSurfaceCollection = null; void library.refreshAfterMutation(); }} />
     {:else if sourceSurface === "remove" && sourceSurfaceCollection}
@@ -1354,7 +1314,8 @@
 </section>
 
 <style>
-  .builder-root { container-type: size; }
+  /* Review lists (the tree and the playlist checklist) read a step below panel text, since they hold many dense rows. */
+  .builder-root { container-type: size; --review-list-font-size: calc(var(--panel-font-size) * 0.9375); }
   .builder-root :global(input),
   .builder-root :global(textarea),
   .builder-root :global([contenteditable="true"]) { user-select: text; }
@@ -1366,12 +1327,9 @@
   .builder-wide, .builder-medium { grid-template-columns: minmax(14rem, 0.72fr) minmax(22rem, 2fr); }
   .builder-contextless { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .builder-contextless > main { grid-column: 1; grid-row: 1; }
-  .builder-narrow { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .builder-narrow { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .builder-narrow > main { grid-column: 1; grid-row: 1; }
-  .builder-narrow .builder-context-panel { position: absolute; inset: 0 0 2.75rem; grid-column: 1; border-right: 0; background: var(--background); transform: translateX(-102%); transition: transform 150ms ease; }
-  .builder-narrow .builder-context-panel.context-open { transform: translateX(0); }
-  .builder-mobile-dock { z-index: 25; grid-column: 1; grid-row: 2; background: color-mix(in srgb, var(--background) 94%, transparent); }
-  :global(.toolbar-primary), :global(.toolbar-secondary) { display: inline-flex; height: 2rem; flex: none; align-items: center; justify-content: center; gap: 0.35rem; border-radius: 999px; padding-inline: 0.75rem; font-size: calc(0.65rem * var(--type-scale)); font-weight: 600; white-space: nowrap; }
+  :global(.toolbar-primary), :global(.toolbar-secondary) { display: inline-flex; height: 2rem; flex: none; align-items: center; justify-content: center; gap: 0.35rem; border-radius: 999px; padding-inline: 0.75rem; font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
   :global(.toolbar-primary) { background: var(--primary); color: var(--primary-foreground); }
   :global(.toolbar-secondary) { background: var(--secondary); color: var(--secondary-foreground); }
   :global(.toolbar-primary:disabled), :global(.toolbar-secondary:disabled) { opacity: 0.4; }
@@ -1381,5 +1339,4 @@
   :global(.toolbar-menu) { position: absolute; right: 0; top: calc(100% + 0.3rem); z-index: 55; }
   @container (width < 520px) { :global(.toolbar-primary), :global(.toolbar-secondary) { width: 2rem; gap: 0; padding-inline: 0; font-size: 0; } }
   @media (prefers-reduced-motion: reduce) { :global(.builder-root *) { scroll-behavior: auto; } }
-  @media (prefers-reduced-motion: reduce) { .builder-narrow .builder-context-panel { transition: none; } }
 </style>

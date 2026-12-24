@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { PomodoroPhase } from "$lib/pomodoro/rhythm";
 import {
   parseDistractionsConfig,
   parseDistractionsRulesEditOutcome,
@@ -76,6 +75,27 @@ export function addDistractionsMobileApp(name: string, packageName: string): Pro
   return editRules("distractions_rules_add_mobile_app", { name, packageName });
 }
 
+/** An app a phone can open, which rules and limits name by its package. */
+export interface DistractionsPhoneApp {
+  name: string;
+  packageName: string;
+}
+
+function parsePhoneApp(value: unknown): DistractionsPhoneApp {
+  if (typeof value === "object" && value !== null && "name" in value && "packageName" in value
+    && typeof value.name === "string" && typeof value.packageName === "string") {
+    return { name: value.name, packageName: value.packageName };
+  }
+  throw new Error("Invalid native Distractions phone app");
+}
+
+/** List the apps of the phones in sync, empty until a phone shares its own. */
+export async function listDistractionsPhoneApps(): Promise<DistractionsPhoneApp[]> {
+  const apps = await invoke<unknown>("distractions_device_apps_list");
+  if (!Array.isArray(apps)) throw new Error("Invalid native Distractions phone apps");
+  return apps.map(parsePhoneApp);
+}
+
 /** Remove a custom category, host, app, or usage limit. */
 export function removeDistractionsRule(target: DistractionsRuleTarget): Promise<DistractionsRulesEditOutcome> {
   return editRules("distractions_rules_remove", { target });
@@ -101,17 +121,6 @@ export function saveDistractionsUsageLimit(
 /** Restore every default rule. */
 export function resetDistractionsRules(): Promise<DistractionsRulesEditOutcome> {
   return editRules("distractions_rules_reset");
-}
-
-export interface DistractionsRuntimeState {
-  active: boolean;
-  paused: boolean;
-  pauseReason: "manual" | "idle" | "suspend" | null;
-  phase: PomodoroPhase | "inactive";
-  activeRunId: string | null;
-  activeOccurrenceId: string | null;
-  remainingSeconds: number | null;
-  updatedAt: string;
 }
 
 export interface DistractionsExtensionStatus {
@@ -162,6 +171,39 @@ export async function getDistractionsExtensionStatus(
     "distractions_extension_status",
     { freshAfter: freshAfter ?? null },
   );
+}
+
+/** What the app prepared for the person to load the browser extension. */
+export interface BrowserExtensionInstall {
+  /** Folder the person loads as an unpacked extension. */
+  extensionFolder: string;
+  /** Names of the browsers on this computer that can connect. */
+  browsers: string[];
+}
+
+function parseBrowserExtensionInstall(value: unknown): BrowserExtensionInstall {
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Invalid browser extension install result");
+  }
+  const { extensionFolder, browsers } = value as Record<string, unknown>;
+  if (
+    typeof extensionFolder !== "string"
+    || !Array.isArray(browsers)
+    || !browsers.every((browser): browser is string => typeof browser === "string")
+  ) {
+    throw new Error("Invalid browser extension install result");
+  }
+  return { extensionFolder, browsers };
+}
+
+/** Places the browser extension on this computer and connects it to the installed browsers; safe to repeat. */
+export async function installBrowserExtension(): Promise<BrowserExtensionInstall> {
+  return parseBrowserExtensionInstall(await invoke<unknown>("distractions_install_browser_extension"));
+}
+
+/** Opens the folder that holds the browser extension folder in the file manager. */
+export async function revealBrowserExtension(): Promise<void> {
+  await invoke("distractions_reveal_browser_extension");
 }
 
 export async function listDistractionsDesktopApps(): Promise<DistractionsDesktopAppCandidate[]> {

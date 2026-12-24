@@ -1,14 +1,17 @@
 export type MobileBackAction =
   | "consume-feature-layer"
-  | "close-nested-route"
   | "activate-first-tab"
+  | "show-calendar"
   | "release-to-system";
+
+/** The phone's two sections: the Calendar, where Back leaves the app, and Projects, with each project's tasks, Notes, and Chat. */
+export type MobileSection = "calendar" | "projects";
 
 export interface MobileBackState {
   featureLayerOpen: boolean;
-  nestedRouteOpen: boolean;
-  /** Whether the first workspace tab is active, the root that Back leaves the app from. */
+  /** Whether the first workspace tab is active, which Back returns to before leaving the Projects section. */
   firstTabActive: boolean;
+  section: MobileSection;
 }
 
 export interface MobileBackListener {
@@ -87,10 +90,13 @@ export class MobileBackListenerController {
   }
 }
 
-/** Choose one deterministic action for an Android system-back press. */
+/**
+ * Choose one deterministic action for an Android system-back press. Inside the Projects section Back
+ * returns to the first tab before showing the Calendar; the Calendar section releases Back to Android.
+ */
 export function resolveMobileBackAction(state: MobileBackState): MobileBackAction {
   if (state.featureLayerOpen) return "consume-feature-layer";
-  if (state.nestedRouteOpen) return "close-nested-route";
+  if (state.section === "calendar") return "release-to-system";
   if (!state.firstTabActive) return "activate-first-tab";
-  return "release-to-system";
+  return "show-calendar";
 }

@@ -4,20 +4,21 @@
 //! It serves only sync requests from the devices the local selected authorization log enrolled
 //! and did not remove, and that this installation did not quarantine, and on a desktop the
 //! snapshot copies of the vault those devices bootstrap from, through the caller's routes.
-//! Pairing, other handoff, contact, and authorization proposal requests are refused with a typed
+//! Pairing, snapshot, contact, and authorization proposal requests are refused with a typed
 //! code, so the anchor and the coordinator keep those roles.
 
 use super::limits::ConnectionLimits;
 use super::{
     COORDINATOR_BUSY_CODE, CoordinatorListener, LanAdmission, Peer, Routes, TLS_HANDSHAKE_TIMEOUT,
-    accept_connections, admitted_local_address, load_tls_identity, send_error, timeout_control,
+    accept_connections, accept_tls, admitted_local_address, load_tls_identity, refuse_unread,
+    send_error, timeout_control,
 };
 use crate::hub::SyncHub;
 use crate::peers::admission::{MemberAdmission, MemberRefusal};
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint};
-use ganbaru_handoff::protocol::{self, read_control_limited, write_control};
-use ganbaru_handoff::tls::PinnedClientVerifier;
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::pairing::{PairingManager, certificate_fingerprint};
+use ganbaru_sync_network::protocol::{self, read_served_control, write_control};
+use ganbaru_sync_network::tls::PinnedClientVerifier;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -196,13 +197,11 @@ async fn handle_member_connection<R: Routes>(
         .configs
         .current(connection.manager, fingerprints, true)
         .await?;
-    let mut stream = tokio::time::timeout(
-        TLS_HANDSHAKE_TIMEOUT,
-        TlsAcceptor::from(config).accept(socket),
-    )
-    .await
-    .map_err(|_| "TLS handshake timed out".to_string())?
-    .map_err(|error| format!("accept TLS connection: {error}"))?;
+    let Some(mut stream) =
+        accept_tls(TlsAcceptor::from(config), socket, TLS_HANDSHAKE_TIMEOUT).await?
+    else {
+        return Ok(());
+    };
     let certificate = stream
         .get_ref()
         .1
@@ -226,7 +225,7 @@ async fn handle_member_connection<R: Routes>(
         )
         .await;
     };
-    let request = match timeout_control(read_control_limited(
+    let request = match timeout_control(read_served_control(
         &mut stream,
         protocol::MAX_CONTROL_BYTES,
     ))
@@ -234,7 +233,9 @@ async fn handle_member_connection<R: Routes>(
     {
         Ok(request) => request,
         Err(error) => {
-            return send_error(&mut stream, "malformed_control", &error, false).await;
+            let device_id = admission.certificate(&fingerprint).ok();
+            let hub = Some(&connection.services.hub);
+            return refuse_unread(&mut stream, &error, hub, device_id).await;
         }
     };
     if connection.services.routes.handles(&request) {

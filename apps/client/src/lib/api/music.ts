@@ -59,11 +59,6 @@ export async function loadMusicArtworkAssetDataUrl(reference: string): Promise<s
   return invoke("music_artwork_asset_data_url", { reference });
 }
 
-/** Hosts managed artwork of the active vault for one playback lifecycle. */
-export async function registerMusicArtworkAsset(reference: string, generation: number): Promise<string> {
-  return invoke("music_register_artwork_asset", { reference, generation });
-}
-
 export async function pickAndReadMusicInterchangeFile(): Promise<string | null> {
   const contents = await invoke<unknown>("music_pick_and_read_interchange_file");
   if (contents !== null && typeof contents !== "string") throw new Error("Invalid Music import file response");
@@ -78,28 +73,23 @@ export async function loadEmbeddedArtworkDataUrl(path: string): Promise<string |
   return invoke("music_embedded_artwork_data_url", { path });
 }
 
+/** Hosts a media file for this window and returns the URL that plays it. */
 export async function registerMediaFile(path: string, generation: number): Promise<string> {
   return invoke("music_register_media_file", { path, generation });
 }
 
-export async function registerEmbeddedArtwork(
+/** Hosts the cover of a track for this window, from its stored location or else from the media file itself. */
+export async function registerTrackArtwork(
   path: string,
+  artworkPath: string | null,
   generation: number,
 ): Promise<string | null> {
-  return invoke("music_register_embedded_artwork", { path, generation });
+  return invoke("music_register_track_artwork", { path, artworkPath, generation });
 }
 
-/** Retains only the hosted media URLs referenced by the current playback lifecycle. */
+/** Releases the media this window registered up to a generation, except the listed URLs. */
 export async function retainHostedMedia(mediaUrls: string[], generation: number): Promise<void> {
   await invoke("music_retain_hosted_media", { mediaUrls, generation });
-}
-
-/** Removes registrations abandoned by one stale playback lifecycle. */
-export async function unregisterHostedMedia(
-  mediaUrls: string[],
-  generation: number,
-): Promise<void> {
-  await invoke("music_unregister_hosted_media", { mediaUrls, generation });
 }
 
 export async function revealLocalFile(path: string): Promise<void> {

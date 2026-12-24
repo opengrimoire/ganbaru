@@ -8,7 +8,7 @@ export const DISTRACTIONS_CATEGORY_IDS = [
   "streaming",
   "news",
   "sports",
-  "porn",
+  "nsfw",
   "gambling",
   "gaming",
   "shopping",
@@ -24,7 +24,13 @@ interface DistractionsCategoryDefinition {
   /** Whether the category blocks until the vault records a choice; native assembly reads the same file. */
   defaultEnabled: boolean;
   hosts: readonly string[];
+  /** Hosts, with their subdomains, that the category never blocks. */
+  allowedHosts: readonly string[];
   domainKeywords?: readonly string[];
+  /** Harmless words that contain a domain keyword; they are ignored in the keyword search. */
+  allowedDomainWords: readonly string[];
+  /** Complete subreddit names, for words too common to search inside other names. */
+  redditSubreddits: readonly string[];
   redditSubredditKeywords?: readonly string[];
 }
 
@@ -265,7 +271,10 @@ function loadDistractionsCategoryDefinitions(value: unknown): readonly Distracti
       label,
       defaultEnabled,
       hosts: parseCategoryStringList(item.hosts, id, "hosts"),
+      allowedHosts: parseCategoryStringList(item.allowedHosts, id, "allowedHosts"),
       domainKeywords: parseCategoryStringList(item.domainKeywords, id, "domainKeywords"),
+      allowedDomainWords: parseCategoryStringList(item.allowedDomainWords, id, "allowedDomainWords"),
+      redditSubreddits: parseCategoryStringList(item.redditSubreddits, id, "redditSubreddits"),
       redditSubredditKeywords: parseCategoryStringList(
         item.redditSubredditKeywords,
         id,
@@ -1145,15 +1154,24 @@ function categoryRuleMatchesUrl(
 ): boolean {
   const category = getDistractionsCategoryDefinition(categoryId);
   if (!category) return false;
+  if (category.allowedHosts.some((allowedHost) => distractionsHostMatchesRule(host, allowedHost))) {
+    return false;
+  }
   if (category.hosts.some((ruleHost) => distractionsHostMatchesRule(host, ruleHost))) {
     return true;
   }
-  if (category.domainKeywords?.some((keyword) => host.includes(keyword))) {
+  // The space keeps the text around a removed word from joining into a new keyword.
+  const searchedHost = category.allowedDomainWords.reduce(
+    (text, word) => text.replaceAll(word, " "),
+    host,
+  );
+  if (category.domainKeywords?.some((keyword) => searchedHost.includes(keyword))) {
     return true;
   }
   const subreddit = redditSubredditFromUrl(parsedUrl);
-  return subreddit !== null
-    && (category.redditSubredditKeywords?.some((keyword) => subreddit.includes(keyword)) ?? false);
+  if (subreddit === null) return false;
+  return category.redditSubreddits.includes(subreddit)
+    || (category.redditSubredditKeywords?.some((keyword) => subreddit.includes(keyword)) ?? false);
 }
 
 /**

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusProjectionIsCurrent, focusSnapshotAgeMs, parseFocusCommandResult, parseFocusNotice, parseFocusProjection } from "./native-focus";
+import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusProjectionIsCurrent, focusSegmentForRail, focusSnapshotAgeMs, mergeFocusRailSegments, parseFocusCommandResult, parseFocusNotice, parseFocusProjection, type FocusSegment, type FocusSnapshot } from "./native-focus";
 import { DEFAULT_POMODORO_CONFIG } from "./rhythm";
-import { focusProjection } from "./native-focus.test-helpers";
+import { focusProjection, idlePausedFocusSnapshot } from "./native-focus.test-helpers";
+import { computeDayTimelineBands } from "./segments";
 
 describe("native Focus response boundaries", () => {
   it("requires complete typed state and an authorized vault identity", () => {
@@ -21,12 +22,10 @@ describe("native Focus response boundaries", () => {
   });
 
   it("requires native visibility evidence to follow detection and precede observation", () => {
-    const value = focusProjection();
-    if (!value.snapshot) throw new Error("Missing fixture state");
-    const observedAtMs = value.snapshot.observedAtMs;
-    const detectedAtMs = observedAtMs - 1000;
-    value.snapshot.idleDetectedAtMs = detectedAtMs;
-    value.snapshot.idleOverlayVisibleAtMs = observedAtMs;
+    const idle = idlePausedFocusSnapshot(99_000);
+    const observedAtMs = idle.observedAtMs;
+    const detectedAtMs = idle.idleDetectedAtMs;
+    const value = { ...focusProjection(), snapshot: { ...idle, idleOverlayVisibleAtMs: observedAtMs } };
     expect(parseFocusProjection(value)).toEqual(value);
     const altered = (idleOverlayVisibleAtMs: unknown) => ({
       ...value, snapshot: { ...value.snapshot, idleOverlayVisibleAtMs },
@@ -35,6 +34,17 @@ describe("native Focus response boundaries", () => {
     expect(() => parseFocusProjection(altered(detectedAtMs - 1))).toThrow();
     expect(() => parseFocusProjection(altered("visible"))).toThrow();
     expect(() => parseFocusProjection({ ...value, snapshot: { ...value.snapshot, idleDetectedAtMs: null } })).toThrow();
+  });
+
+  it("accepts each mode's facts only beside that mode", () => {
+    const idle = idlePausedFocusSnapshot(99_000);
+    expect(parseFocusProjection({ ...focusProjection(), snapshot: idle }).snapshot).toEqual(idle);
+    const { idleStartedAtMs: _started, ...withoutStart } = idle;
+    expect(() => parseFocusProjection({ ...focusProjection(), snapshot: withoutStart })).toThrow();
+    expect(() => parseFocusProjection({ ...focusProjection(), snapshot: { ...idle, mode: "return_wait" } })).toThrow();
+    expect(() => parseFocusProjection({ ...focusProjection(), snapshot: { ...idle, mode: "paused" } })).toThrow();
+    const waiting = { ...idle, mode: "return_wait", returnStartedAtMs: 95_000, pausedPromptsDismissed: true };
+    expect(parseFocusProjection({ ...focusProjection(), snapshot: waiting }).snapshot?.mode).toBe("return_wait");
   });
 
   it("validates the immutable receipt separately from a later canonical revision", () => {
@@ -121,7 +131,85 @@ describe("native Focus response boundaries", () => {
     expect(focusNeedsVisualClock(state)).toBe(true);
     state.run = { ...state.run, endedAtMs: 120_000 };
     expect(focusNeedsVisualClock(state)).toBe(false);
-    expect(focusNeedsVisualClock({ ...state, idleStartedAtMs: 95_000 })).toBe(true);
-    expect(focusNeedsVisualClock({ ...state, returnStartedAtMs: 95_000 })).toBe(true);
+    expect(focusNeedsVisualClock({ ...state, mode: "manual_pause", pausedPromptsDismissed: false })).toBe(false);
+    expect(focusNeedsVisualClock({ ...state, mode: "idle_failed", idleStartedAtMs: 95_000, idleDetectedAtMs: 96_000,
+      focusFailedAtMs: 95_000, pausedPromptsDismissed: false })).toBe(true);
+    expect(focusNeedsVisualClock({ ...state, mode: "return_wait", returnStartedAtMs: 95_000, pausedPromptsDismissed: false })).toBe(true);
+  });
+});
+
+describe("focusPausedPulseAmount", () => {
+  it("rests, fades fully, and returns once per cycle, stepping on the visual clock", () => {
+    const steps = Array.from({ length: 44 }, (_, step) => focusPausedPulseAmount(step * FOCUS_VISUAL_INTERVAL_MS));
+    const cycle = steps.slice(0, 22);
+    expect(cycle[0]).toBe(0);
+    expect(Math.max(...cycle)).toBe(1);
+    expect(cycle.at(-1)).toBe(0);
+    expect(steps.slice(22)).toEqual(cycle);
+    expect(focusPausedPulseAmount(FOCUS_VISUAL_INTERVAL_MS - 1)).toBe(cycle[0]);
+    for (const amount of steps) expect(amount).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("mergeFocusRailSegments", () => {
+  const DAY_MS = Date.UTC(2026, 9, 2);
+  const START_MS = DAY_MS + 10 * 3_600_000;
+  const minutes = (count: number) => count * 60_000;
+
+  function segment(id: string, phase: FocusSegment["phase"], startMinute: number, endMinute: number, closed: boolean): FocusSegment {
+    return {
+      id, runId: "run", eventId: "event", eventDate: "2026-10-02", phase, rhythmPosition: 1,
+      plannedStartMs: START_MS + minutes(startMinute), plannedEndMs: START_MS + minutes(endMinute),
+      actualStartMs: START_MS + minutes(startMinute), actualEndMs: closed ? START_MS + minutes(endMinute) : null,
+      chosenDurationMs: minutes(endMinute - startMinute), status: closed ? "completed" : "active",
+      endReason: closed ? "completed" : null, pauses: [],
+    };
+  }
+
+  function running(live: FocusSegment | null, changedSegments: FocusSegment[] = []): FocusSnapshot {
+    const idle = idlePausedFocusSnapshot(99_000);
+    const stopped = focusProjection().snapshot;
+    if (!stopped) throw new Error("Missing fixture state");
+    return { ...stopped, mode: "running", run: idle.run, segment: live, changedSegments };
+  }
+
+  const firstFocus = segment("focus-1", "focus", 0, 25, false);
+  const firstBreak = segment("break-1", "short_break", 25, 30, false);
+  const secondFocus = segment("focus-2", "focus", 30, 55, false);
+
+  it("keeps only the live segment active when the closing revision was never read", () => {
+    const afterFocus = mergeFocusRailSegments([], running(firstFocus));
+    const afterBreak = mergeFocusRailSegments(afterFocus, running(firstBreak));
+    const afterSecondFocus = mergeFocusRailSegments(afterBreak, running(secondFocus));
+    expect(afterSecondFocus.map(({ id, status }) => [id, status])).toEqual([["focus-2", "active"]]);
+  });
+
+  it("keeps closed segments that a snapshot reported", () => {
+    const closed = segment("focus-1", "focus", 0, 25, true);
+    const merged = mergeFocusRailSegments(mergeFocusRailSegments([], running(firstFocus)), running(firstBreak, [closed]));
+    expect(merged.map(({ id, status }) => [id, status])).toEqual([["focus-1", "completed"], ["break-1", "active"]]);
+  });
+
+  it("drops every active segment once nothing is live", () => {
+    expect(mergeFocusRailSegments(mergeFocusRailSegments([], running(firstFocus)), running(null))).toEqual([]);
+  });
+
+  it("fills the next focus and the recorded earlier phases after missed revisions", () => {
+    let segments = mergeFocusRailSegments([], running(firstFocus));
+    segments = mergeFocusRailSegments(segments, running(firstBreak));
+    segments = mergeFocusRailSegments(segments, running(secondFocus));
+    const history = [segment("focus-1", "focus", 0, 25, true), segment("break-1", "short_break", 25, 30, true), secondFocus]
+      .map((row) => focusSegmentForRail(row, "event"));
+    const bands = computeDayTimelineBands([{
+      id: "event", config: DEFAULT_POMODORO_CONFIG, startMs: START_MS, endMs: START_MS + minutes(120),
+      startMinute: 600, endMinute: 720,
+    }], {
+      activeOccurrenceId: "event", segments, remainingSeconds: 15 * 60, breakOvertimeSeconds: 0,
+    }, DAY_MS, START_MS + minutes(40), new Map([["event", history]]));
+    expect(bands.filter((band) => band.status !== "planned")).toMatchObject([
+      { topMinute: 600, heightMinutes: 25, phase: "focus", status: "completed" },
+      { topMinute: 625, heightMinutes: 5, phase: "short_break", status: "completed" },
+      { topMinute: 630, heightMinutes: 10, phase: "focus", status: "active" },
+    ]);
   });
 });

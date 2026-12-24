@@ -15,6 +15,7 @@ import type {
   NotesUserMentionRichText,
 } from "$lib/notes/types";
 import { cloneNotesJson } from "$lib/notes/json-clone";
+import { rememberNotesMentionLabel } from "./mention-labels";
 import { parseNotesLinkHash } from "$lib/notes/links/block-link";
 import type { CalendarTimeFormat } from "$lib/stores/preference-options";
 import { normalizeNotesDateQuery, parseNotesTypedCalendarDate, splitNotesTypedTime } from "./date-query";
@@ -206,6 +207,7 @@ export function createPageMentionRichText(
   href: string | null = null,
 ): NotesPageMentionRichText {
   const plainText = title.trim() || pageId;
+  rememberNotesMentionLabel("page", pageId, title);
   return {
     type: "mention",
     mention: {
@@ -225,6 +227,7 @@ export function createUserMentionRichText(
   title: string,
 ): NotesUserMentionRichText {
   const plainText = title.trim() || userId;
+  rememberNotesMentionLabel("user", userId, title);
   return {
     type: "mention",
     mention: {
@@ -245,6 +248,7 @@ export function createDatabaseMentionRichText(
   title: string,
 ): NotesDatabaseMentionRichText {
   const plainText = title.trim() || databaseId;
+  rememberNotesMentionLabel("database", databaseId, title);
   return {
     type: "mention",
     mention: {
@@ -265,6 +269,7 @@ export function createLocalObjectMentionRichText(
   title: string,
 ): NotesLocalObjectMentionRichText {
   const plainText = title.trim() || objectId;
+  rememberNotesMentionLabel(objectType, objectId, title);
   return {
     type: "mention",
     mention: {

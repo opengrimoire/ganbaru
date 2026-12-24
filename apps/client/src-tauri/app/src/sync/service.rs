@@ -37,6 +37,32 @@ pub(crate) async fn ensure_device_key<R: Runtime>(
     replica::ensure_device_key(&AppHost::of(app), vault_id).await
 }
 
+/// The device key and the public device encryption key this desktop accepts invitations with
+/// in `vault_id`, both created on first use. They are the keys the personal log enrolls, so the
+/// anchor of a shared space sees the same device the person's own devices know.
+#[cfg(desktop)]
+pub(crate) async fn accepting_device_keys<R: Runtime>(
+    app: &AppHandle<R>,
+    vault_id: &str,
+) -> Result<
+    (
+        ganbaru_sync_contracts::DeviceKeyPair,
+        ganbaru_sync_contracts::EncryptionPublicKey,
+    ),
+    String,
+> {
+    use ganbaru_sync_replica::service::SyncHost;
+    let keys = AppHost::of(app).key_store()?;
+    let vault_id = vault_id.to_string();
+    blocking(move || {
+        let device = ganbaru_sync_replica::writer::ensure_device_key(keys.as_ref(), &vault_id)?;
+        let encryption =
+            ganbaru_sync_replica::keys::ensure_encryption_key(keys.as_ref(), &vault_id)?;
+        Ok((device, encryption.public_key()))
+    })
+    .await
+}
+
 /// The admin key this desktop holds for `vault_id`, created on first use.
 #[cfg(desktop)]
 pub(crate) async fn ensure_admin_key<R: Runtime>(
@@ -44,6 +70,16 @@ pub(crate) async fn ensure_admin_key<R: Runtime>(
     vault_id: &str,
 ) -> Result<AdminPublicKey, String> {
     replica::ensure_admin_key(&AppHost::of(app), vault_id).await
+}
+
+/// The admin key this desktop holds for shared `space` of `vault_id`, created on first use.
+#[cfg(desktop)]
+pub(crate) async fn ensure_space_admin_key<R: Runtime>(
+    app: &AppHandle<R>,
+    vault_id: &str,
+    space: ganbaru_sync_contracts::SpaceId,
+) -> Result<AdminPublicKey, String> {
+    replica::ensure_space_admin_key(&AppHost::of(app), vault_id, space).await
 }
 
 /// The admin key this desktop holds for `vault_id`, if any.
@@ -100,7 +136,7 @@ pub(crate) fn read_peer_book<R: Runtime>(app: &AppHandle<R>, vault_id: &str) -> 
     replica::peers::read_peer_book(&AppHost::of(app), vault_id)
 }
 
-/// The linked devices a new member can copy the vault from besides the coordinator.
+/// The enrolled devices a new member can copy the vault from besides the coordinator.
 pub(crate) async fn bootstrap_members<R: Runtime>(
     app: &AppHandle<R>,
     vault_id: &str,
@@ -156,25 +192,27 @@ pub(crate) fn member_hub<R: Runtime>(app: &AppHandle<R>) -> SyncHub {
 }
 
 /// Stops the service before a vault transition, letting a running pass finish first.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    replica::stop_for_vault_handoff(&AppHost::of(app), app.state::<SyncRuntime>().inner()).await
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<(), String> {
+    replica::stop_for_vault_replacement(&AppHost::of(app), app.state::<SyncRuntime>().inner()).await
 }
 
 /// Restarts the service after a vault transition.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    replica::resume_after_vault_handoff(
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    replica::resume_after_vault_replacement(
         &AppHost::of(app),
         app.state::<SyncRuntime>().inner(),
         &service_start(),
     )
 }
 
-/// Seals the enrollment of a device the coordinator just linked by running a pass of the app
-/// service and waiting for it, which reconciles linked devices with the space.
+/// Seals the enrollment of a device the coordinator just enrolled by running a pass of the app
+/// service and waiting for it, which reconciles enrolled devices with the space.
 #[cfg(desktop)]
 pub(crate) fn enrollment_sealer<R: Runtime>(
     app: &AppHandle<R>,
-) -> crate::vault::handoff::transport::EnrollmentSealer {
+) -> crate::sync::lan::transport::EnrollmentSealer {
     let runtime = app.state::<SyncRuntime>().inner().clone();
     Arc::new(move || {
         let runtime = runtime.clone();
@@ -191,4 +229,4 @@ pub(crate) async fn headless_pass(config_dir: PathBuf) -> Result<HeadlessPass, S
 }
 
 #[cfg(all(test, desktop))]
-mod headless_tests;
+pub(super) mod headless_tests;

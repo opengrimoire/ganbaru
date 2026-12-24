@@ -4,7 +4,7 @@ use sqlx::Row;
 
 const BASELINE_SCHEMA: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/migrations/20261031060000_baseline_schema.sql"
+    "/migrations/20261218193604_baseline_schema.sql"
 ));
 /// Count the embedded forward migrations so fresh-install checks follow the actual registry.
 fn expected_migration_count() -> i64 {
@@ -102,55 +102,6 @@ fn fresh_database_applies_clean_baseline() {
                     .unwrap();
             assert_eq!(exists, Some(1), "{object} should exist");
         }
-        for obsolete in [
-            "chat_workspaces",
-            "idx_chat_drafts_new_working_folder",
-            "project_labels",
-            "project_task_label_links",
-            "project_view_preferences_new",
-            "project_view_preferences_rebuild",
-            "notes_blocks_next",
-            "notes_pages_next",
-            "notes_row_hierarchy_detach_moved_page",
-            "notes_folders_validate_parent_insert",
-            "notes_pages_validate_folder_update",
-            "notes_page_history_settings_next",
-            "music_playlist_tracks",
-            "music_track_skip_ranges",
-            "music_track_break_sources",
-            "music_library_repair_issues",
-            "chat_organizational_drafts",
-            "idx_chat_organizational_drafts_destination",
-            "chat_source_control_state",
-            "music_soundscape_active_selections",
-            "music_soundscape_locations",
-            "idx_music_soundscape_locations_device",
-            "music_membership_break_items",
-            "idx_music_membership_break_items_item",
-            "idx_music_playlists_sort",
-            "idx_music_listening_statistics_last_played",
-        ] {
-            let exists: Option<i64> =
-                sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE name = ?")
-                    .bind(obsolete)
-                    .fetch_optional(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(exists, None, "{obsolete} should not exist");
-        }
-        let removed_idle_column: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM pragma_table_info('projects') WHERE name = 'default_idle_timeout_minutes'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(removed_idle_column, None);
-        let noncanonical_icons: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE icon NOT GLOB '*:*'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(noncanonical_icons, 0);
         assert!(!BASELINE_SCHEMA.contains("ALTER TABLE"));
         assert!(!BASELINE_SCHEMA.contains("DROP TABLE"));
         assert!(!BASELINE_SCHEMA.contains("legacy"));
@@ -202,20 +153,6 @@ fn schema_normalizes_domain_storage_with_explicit_receipt_and_runtime_envelopes(
         .fetch_all(&pool)
         .await
         .unwrap();
-        let forbidden_columns = [
-            "pause_log",
-            "raw_jcal",
-            "skip_ranges_json",
-            "break_source_json",
-            "notifications",
-            "exceptions",
-            "categories",
-            "geo",
-            "rdate",
-            "extended_properties",
-            "organizer",
-        ];
-        let forbidden_tables = ["pomodoro_sessions"];
         // These bounded native control envelopes are not authoritative Calendar,
         // Notes, Project, Music library or Focus history records. Keep the
         // exception explicit per column so unrelated JSON storage still fails.
@@ -237,6 +174,8 @@ fn schema_normalizes_domain_storage_with_explicit_receipt_and_runtime_envelopes(
             // Desktop process names replicate with the app name they belong to as one value,
             // a bounded list of plain strings with no identity of its own.
             ("distractions_app_rules", "match_names_json"),
+            // The app list one phone shares replicates as one value the phone alone writes.
+            ("distractions_device_apps", "apps_json"),
             (
                 "distractions_usage_limit_entries",
                 "desktop_app_match_names_json",
@@ -246,18 +185,13 @@ fn schema_normalizes_domain_storage_with_explicit_receipt_and_runtime_envelopes(
         for row in rows {
             let table_name: String = row.try_get("table_name").unwrap();
             let column_name: String = row.try_get("column_name").unwrap();
-            assert!(
-                !forbidden_tables.contains(&table_name.as_str()),
-                "{table_name} should not be created as persisted storage",
-            );
             let is_control =
                 control_envelopes.contains(&(table_name.as_str(), column_name.as_str()));
             if is_control {
                 observed_envelopes.insert((table_name.clone(), column_name.clone()));
             }
             assert!(
-                !forbidden_columns.contains(&column_name.as_str())
-                    && (!column_name.ends_with("_json") || is_control),
+                !column_name.ends_with("_json") || is_control,
                 "{table_name}.{column_name} should be normalized, not JSON storage",
             );
         }

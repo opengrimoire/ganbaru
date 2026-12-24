@@ -5,9 +5,10 @@
   import CollectionMenu from "$lib/components/collections/CollectionMenu.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
-  import { EVENT_COLOR_OPTIONS, getEventColor } from "$lib/calendar/utils";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import { FALLBACK_COLOR_INDEX } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getTheme } from "$lib/stores/theme.svelte";
   import type { ProjectRowColorRule } from "$lib/projects/list/presentation";
   import type { ProjectTaskQueryController } from "$lib/components/projects/task-query-controller.svelte";
@@ -15,6 +16,7 @@
   let { query }: { query: ProjectTaskQueryController } = $props();
   const { t } = getLocalization();
   const theme = getTheme();
+  const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
   /** Persist rule order because the first matching condition determines each row's color. */
   function saveRules(colorRules: ProjectRowColorRule[]): void {
@@ -62,11 +64,10 @@
         options={(rule.property === "status" ? query.statuses : query.priorities).map((entry) => ({ value: entry.id, label: entry.name }))}
         onChange={(value) => updateRule(rule, { value })} />
       <CollectionMenu label={t("projects.columns.rowColor")} kind="layout" fullWidth disabled={query.presentationSaving}>
-        <div class="grid grid-cols-4 gap-1">
-          {#each EVENT_COLOR_OPTIONS as color}
-            <button type="button" class="min-h-(--panel-row-height) rounded-floating-item border border-border" style={`background-color: ${getEventColor(color, theme.current).bg};`}
-              aria-label={t("calendar.color.selectEventColor", color + 1)} aria-pressed={rule.color === color} disabled={query.presentationSaving} onclick={() => updateRule(rule, { color })}></button>
-          {/each}
+        <div class="p-1">
+          <ColorSwatchGrid selected={rule.color} theme={theme.current} label={t("projects.columns.rowColor")} touch={mobileShell}
+            swatchLabel={(color) => t("calendar.color.selectEventColor", color + 1)} disabled={query.presentationSaving}
+            onSelect={(color) => updateRule(rule, { color })} />
         </div>
       </CollectionMenu>
     </div>

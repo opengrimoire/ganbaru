@@ -52,6 +52,8 @@ interface NotesBlockMovementActionsContext {
   requestBlockFocus: (blockId: string | null, selection?: NotesTextSelection | null) => void;
   flushBlockSave: (blockId: string) => Promise<void>;
   flushPendingBlockSaves: () => Promise<void>;
+  /** Checks a block move into another page before it is queued; "handled" means the move does not run here. */
+  offerBlockSpaceMove?: (block: NotesBlock, pageId: string) => Promise<"stays" | "handled">;
   localRemoveLeafBlock: (blockId: string) => boolean;
   loadPageTree: (pageId: string) => Promise<void>;
   applyPostMutation: (result: NotesPostMutationResult) => void;
@@ -500,6 +502,8 @@ export function createNotesBlockMovementActions(
     const block = context.blockById(blockId);
     if (!block || (block.type === "child_page" && block.id === pageId)) return;
     await context.flushPendingBlockSaves();
+    // A queued move the guard refuses would hold a save that can never land, so a move across spaces stops here.
+    if (await context.offerBlockSpaceMove?.(block, pageId) === "handled") return;
     const before = context.undoSnapshot(blockId);
     const state = context.treeState();
     const subtreeIds = collectLoadedBlockSubtreeIds(state, blockId);

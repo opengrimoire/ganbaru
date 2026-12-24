@@ -31,7 +31,7 @@ impl Session {
     /// Choose the adaptive rhythm for this transition.
     ///
     /// Replicated evidence can outgrow its bounds or carry timestamps this
-    /// decision cannot use, and a linked device must not be able to stop local
+    /// decision cannot use, and an enrolled device must not be able to stop local
     /// Focus that way. Oversized or malformed current history returns `None`,
     /// which writes no decision row and keeps the run's rhythm: the configured
     /// one at run start, the latest accepted one mid-run. Oversized or malformed

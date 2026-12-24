@@ -5,10 +5,10 @@
   import type { EventColor } from "$lib/calendar/types";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
-  import { QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteTag } from "$lib/quick-notes/types";
-  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
@@ -30,10 +30,10 @@
     onSelect,
     onRename,
     onColor,
+    onBackground,
     onMove,
     onDelete,
     onClose,
-    mobileLayout = false,
   }: {
     anchor: HTMLElement | null;
     tags: readonly QuickNoteTag[];
@@ -45,16 +45,15 @@
     /** Rejects with a message to show when the name cannot be saved. */
     onRename: (tag: QuickNoteTag, name: string) => Promise<void>;
     onColor: (tag: QuickNoteTag, color: EventColor) => void;
+    onBackground: (tag: QuickNoteTag, background: QuickNoteBackground | null) => void;
     /** Moves the tag to `targetIndex` in the full tag order. */
     onMove: (id: string, targetIndex: number) => void | Promise<void>;
     onDelete: (tag: QuickNoteTag) => void;
     /** Closes the list; `restoreFocus` is false when the chosen action places focus itself. */
     onClose: (restoreFocus: boolean) => void;
-    mobileLayout?: boolean;
   } = $props();
 
   const { t } = getLocalization();
-  const mobileBackStack = getMobileBackStack();
   let list = $state<HTMLDivElement | null>(null);
   let left = $state(EDGE_PX);
   let top = $state(EDGE_PX);
@@ -151,7 +150,7 @@
       renamingId = null;
       void tick().then(() => rowButton(tag.id)?.focus());
     } catch (cause: unknown) {
-      error = cause instanceof Error ? cause.message : String(cause);
+      error = userErrorMessage(cause, t("quickNotes.tag.updateFailed"));
     } finally {
       busy = false;
     }
@@ -169,21 +168,15 @@
     onClose(true);
   }
 
-  const listStyle = $derived(mobileLayout
-    ? "left: calc(var(--visual-viewport-offset-left) + var(--safe-area-left) + 0.5rem); right: calc(var(--safe-area-right) + 0.5rem); bottom: calc(var(--keyboard-inset) + var(--safe-area-bottom) + 0.5rem); max-width: 32rem; max-height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - 1rem); margin-inline: auto;"
-    : `left: ${left}px; top: ${top}px;${maxHeight === null ? "" : ` max-height: ${maxHeight}px;`}${placed ? "" : " visibility: hidden;"}`);
+  const listStyle = $derived(`left: ${left}px; top: ${top}px;${maxHeight === null ? "" : ` max-height: ${maxHeight}px;`}${placed ? "" : " visibility: hidden;"}`);
 
   onMount(() => {
     void tick().then(place);
-    const deactivateBack = mobileLayout
-      ? mobileBackStack.activate({ handle: () => onClose(true) })
-      : () => undefined;
     const selected = selectedTagId ? rowButton(selectedTagId) : null;
     const deactivateFocus = list ? activateModalFocus(list, selected) : () => undefined;
     window.addEventListener("keydown", handleKeydown, true);
     return () => {
       drag.reset();
-      deactivateBack();
       deactivateFocus();
       window.removeEventListener("keydown", handleKeydown, true);
     };
@@ -196,7 +189,7 @@
 <div
   bind:this={list}
   use:portal
-  class={mobileLayout ? "surface-floating fixed z-100 flex flex-col overflow-y-auto overscroll-contain" : "surface-floating fixed z-100 flex w-floating-sm flex-col overflow-y-auto overscroll-contain"}
+  class="surface-floating fixed z-100 flex w-floating-sm flex-col overflow-y-auto overscroll-contain"
   style={listStyle}
   role="dialog"
   aria-modal="true"
@@ -283,8 +276,10 @@
     colorLabel={t("quickNotes.tag.color")}
     color={menuTag.color}
     {theme}
-    {mobileLayout}
     onColor={(color) => withMenuTarget((tag) => onColor(tag, color))}
+    backgroundLabel={t("quickNotes.tag.background")}
+    background={menuTag.background}
+    onBackground={(background) => withMenuTarget((tag) => onBackground(tag, background))}
     onRename={() => withMenuTarget((tag) => void beginRename(tag))}
     move={{
       orientation: "vertical",

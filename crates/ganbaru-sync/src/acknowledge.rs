@@ -7,11 +7,11 @@
 //! Acknowledgements of other writers are never a reason to acknowledge, so acknowledgement
 //! traffic settles once every device has acknowledged the latest changes.
 
-use ganbaru_sync_contracts::{VersionVector, WriterId};
+use ganbaru_sync_contracts::{OperationKind, VersionVector, WriterId};
 use sqlx::{Connection, SqliteConnection};
 
 use crate::error::{SyncResult, corrupt, failpoint};
-use crate::log::{self, WriterRow, WriterState, seq_i64, stored_u64};
+use crate::log::{self, WriterRow, seq_i64, stored_u64};
 use crate::merge::Batch;
 use crate::seal::{Advance, SealReport, SealSlot};
 use crate::{Engine, LocalWriter, SpaceContext, SyncError, sql};
@@ -25,7 +25,7 @@ pub const ACKNOWLEDGEMENT_INTERVAL_MS: u64 = 10 * 60 * 1000;
 pub const KEEPALIVE_INTERVAL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Kind byte of acknowledgements in `sync_ops`.
-const ACKNOWLEDGEMENT_KIND: i64 = 3;
+const ACKNOWLEDGEMENT_KIND: i64 = OperationKind::Acknowledgement.as_u8() as i64;
 
 impl Engine {
     /// Seals the local writer's genesis when the space does not know it yet, and an
@@ -34,6 +34,7 @@ impl Engine {
     /// Commits nothing when neither is needed, so an idle pass does not wake waiting
     /// exchanges. More writers advanced than one header lists seal several acknowledgements in
     /// one transaction.
+    /// A space still joining seals nothing and reports [`SealReport::joining`].
     pub async fn acknowledge(
         &self,
         conn: &mut SqliteConnection,
@@ -42,11 +43,17 @@ impl Engine {
         now_ms: u64,
     ) -> SyncResult<SealReport> {
         let mut tx = conn.begin().await?;
+        if crate::joining::joining(&mut tx, ctx.space).await? {
+            return Ok(SealReport {
+                joining: true,
+                ..SealReport::default()
+            });
+        }
         log::ensure_space(&mut tx, ctx.space).await?;
         let id = writer.id();
         let row = log::writer(&mut tx, ctx.space, id).await?;
         if let Some(row) = &row
-            && row.state != WriterState::Active
+            && !row.state.is_active()
         {
             return Err(SyncError::WriterInactive(id));
         }

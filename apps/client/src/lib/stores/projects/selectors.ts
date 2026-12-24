@@ -19,6 +19,8 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
+  ProjectTaskPerson,
+  ProjectTaskPersonRole,
   ProjectTaskTagLink,
 } from "$lib/projects/types";
 
@@ -81,10 +83,10 @@ export function createProjectStoreSelectors(
     subtasksForTaskIncludingArchived(parentTaskId: string | null | undefined): ProjectTask[] {
       return projectSnapshot.subtasksForTaskIncludingArchived(readSnapshot(), parentTaskId);
     },
-    projectsForGroup(groupId: string): Project[] {
+    projectsForGroup(groupId: string | null): Project[] {
       return projectSnapshot.projectsForGroup(readSnapshot(), groupId);
     },
-    projectsForGroupIncludingInactive(groupId: string): Project[] {
+    projectsForGroupIncludingInactive(groupId: string | null): Project[] {
       return projectSnapshot.projectsForGroupIncludingInactive(readSnapshot(), groupId);
     },
     visibleGroups(): ProjectGroup[] {
@@ -117,12 +119,6 @@ export function createProjectStoreSelectors(
     taskChangeEventsForTask(taskId: string | null | undefined): ProjectTaskChangeEvent[] {
       return projectSnapshot.taskChangeEventsForTask(readSnapshot(), taskId);
     },
-    recentTaskChangeEventsForProject(
-      projectId: string | null | undefined,
-      limit = 8,
-    ): ProjectTaskChangeEvent[] {
-      return projectSnapshot.recentTaskChangeEventsForProject(readSnapshot(), projectId, limit);
-    },
     checklistItemsForTask(taskId: string | null | undefined): ProjectChecklistItem[] {
       return projectSnapshot.checklistItemsForTask(readSnapshot(), taskId);
     },
@@ -134,6 +130,10 @@ export function createProjectStoreSelectors(
     },
     taskTagLinksForTask(taskId: string | null | undefined): ProjectTaskTagLink[] {
       return projectSnapshot.taskTagLinksForTask(readSnapshot(), taskId);
+    },
+    /** The people in `role` on `taskId`, oldest first. */
+    taskPeopleForTask(taskId: string | null | undefined, role: ProjectTaskPersonRole): ProjectTaskPerson[] {
+      return projectSnapshot.taskPeopleForTask(readSnapshot(), taskId, role);
     },
     tagsForTask(taskId: string | null | undefined): ProjectTag[] {
       return projectSnapshot.tagsForTask(readSnapshot(), taskId);

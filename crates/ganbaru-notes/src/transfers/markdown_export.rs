@@ -699,6 +699,7 @@ impl MarkdownRenderer {
             "mention" => item
                 .get("plain_text")
                 .and_then(Value::as_str)
+                .filter(|label| !label.is_empty())
                 .unwrap_or("Mention")
                 .to_string(),
             "equation" => {

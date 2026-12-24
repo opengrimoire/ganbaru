@@ -4,6 +4,7 @@
   import FileText from "@lucide/svelte/icons/file-text";
   import CircleHelp from "@lucide/svelte/icons/circle-question-mark";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import {
     unsupportedBlockHasRawPayload,
     unsupportedBlockTypeName,
@@ -32,6 +33,8 @@
   } = $props();
 
   const { t } = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
   let focusButton: HTMLButtonElement | null = $state(null);
   const importedType = $derived(unsupportedBlockTypeName(block.unsupported));
   const sourceType = $derived(
@@ -109,6 +112,7 @@
       {/if}
     </div>
 
+    {#if editable}
     <div class="flex min-w-0 flex-wrap items-center gap-1.5 text-[0.733333rem] text-muted-foreground">
       <span id={conversionWarningId} class="min-w-full">
         {t("notes.unsupportedBlockConversionWarning")}
@@ -132,5 +136,6 @@
         <span>{t("notes.convertUnsupportedToCode")}</span>
       </button>
     </div>
+    {/if}
   </div>
 </section>

@@ -107,7 +107,7 @@ pub(super) async fn automatic_playing(
 /// Ends the soundscape a phase or event started once no Focus run or Calendar event is active,
 /// so it never carries over. A soundscape the listener chose stays. Returns the new version when
 /// one ended.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub(super) async fn release_automatic(
     connection: &mut sqlx::SqliteConnection,
 ) -> MusicLibraryResult<Option<i64>> {
@@ -233,7 +233,9 @@ impl Owner {
     /// Stop background output before the vault coordinator can release its database.
     pub(super) async fn stop_context_soundscape(&self) -> MusicLibraryResult<()> {
         let delivery_permit = DELIVERY_GATE.clone().try_acquire_owned().map_err(|_| {
-            MusicLibraryError::conflict("Background output is still draining before vault handoff")
+            MusicLibraryError::conflict(
+                "Background output is still draining before vault replacement",
+            )
         })?;
         let app = self.app.clone();
         let worker = tauri::async_runtime::spawn_blocking(move || {
@@ -262,7 +264,7 @@ impl Owner {
     /// The release is already committed. A later choice that replaced it, or an audio device that
     /// does not answer, leaves the output to the listener and is logged instead of reported as a
     /// soundtrack failure.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     pub(super) async fn silence_released_soundscape(
         &mut self,
         version: i64,
@@ -274,7 +276,7 @@ impl Owner {
         self.publish(false)
     }
 
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     async fn silence_output(&self, version: i64) -> MusicLibraryResult<()> {
         let delivery_permit =
             tokio::time::timeout(DELIVERY_TIMEOUT, DELIVERY_GATE.clone().acquire_owned())
@@ -343,6 +345,7 @@ impl Owner {
                     )
                 })?,
             ),
+            #[cfg(desktop)]
             super::context::AssignmentAuthority::Calendar { .. } => None,
         };
         let worker = tauri::async_runtime::spawn_blocking(move || {

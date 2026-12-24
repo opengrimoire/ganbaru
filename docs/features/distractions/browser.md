@@ -1,6 +1,6 @@
 # Anti-distraction browser integration
 
-The Chromium extension is a small enforcement and status client for the local Ganbaru application. Firefox should later implement the same product semantics through its own adapter.
+The Chromium extension is a small enforcement and status client for the local Ganbaru application. A Firefox adapter should later implement the same product behavior.
 
 ## Responsibilities
 
@@ -13,36 +13,64 @@ The extension:
 - Rechecks open tabs when rules, phase, or budget state changes.
 - Reports bounded diagnostics and normalized block events.
 
-It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. It requests no host access: tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension still cannot read or change page content.
+It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. It requests no host access. Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension still cannot read or change page content.
 
 ## Native messaging
 
-Messages are typed JSON with a 1 MiB request bound, and the host validates every field before using it. An unknown message type returns an error reason without applying state. There is no protocol version: the extension and host ship from the same source and change together. The extension treats an error or missing response as not blocked, so a broken connection fails visibly (disconnected status) and open. The wire schema lives in source (`crates/ganbaru-native-messaging/`), not in this spec. The host never opens the vault: it writes normalized block events to a bounded device-local spool, and the app validates them and moves them into the vault database when this device may write Distractions.
+Messages are typed JSON with a 1 MiB request bound, and the host validates every field before use.
 
-No installer registers the native host yet. A developer script (`apps/client/scripts/browser-extension/install-native-host.mjs`) writes the host manifest and launcher on Linux and macOS for an unpacked extension; Windows needs the manifest and registry key by hand. Browser blocking must not be described as automatically installed on any platform until signed packaging owns setup and uninstall.
+- An unknown message type returns an error reason and applies no state.
+- There is no protocol version, because the extension and host ship from the same source. The wire schema lives in source (`crates/ganbaru-native-messaging/`).
+- The extension treats an error or a missing response as not blocked, so a broken connection fails visibly (disconnected status) and open.
+- The host never opens the vault. It writes normalized block events to a bounded device-local spool, and the app validates them and moves them into the vault database when this device may write Distractions.
+
+The desktop app sets up its own side of the connection. When the user opens the setup steps, in the welcome tour or in Settings, the app writes the extension to a stable folder in its local application data. It also registers the native host for every supported browser (Chrome, Chromium, Brave, and Edge) that has run on the computer.
+
+- Loading that folder as an unpacked extension stays manual, because browsers outside an enterprise policy accept nothing else from outside their stores.
+- The written copy carries a manifest key that fixes its id, so the host is registered for that id before the extension loads. Registration keeps valid ids that were already allowed.
+- After setup, each app start refreshes both, so an update reaches the browser the next time it loads the extension.
+- Browsers installed through Snap or Flatpak are not supported. Nothing removes the registration on uninstall yet.
+
+The app can tell only whether the extension has connected, not whether a browser holds it. Setup therefore says it is connected, that it connected before, or shows the steps. It never claims the extension is missing and never blocks the tour.
 
 ## Connection and stale state
 
-Phase snapshots expire at their accepted validity deadline (or when their published remaining time elapses) even if their heartbeat is fresh. Budget snapshots come from native accounting, and the host rejects an exhausted result whose limit configuration changed, whose local day ended, whose timestamp is in the future, or whose arithmetic is inconsistent. Phase and budget rules each follow their own freshness contract.
+Phase and budget rules each follow their own freshness contract.
 
-If the host is unavailable, the extension shows a disconnected state and stops enforcing at once; if the app stops publishing state, the host stops enforcing once the snapshot expires. It does not guess whether the browser, registration, app, or vault caused the failure. Browser start triggers a fresh state request, the extension polls every 30 seconds so app start and phase changes arrive without a browser restart, and `Recheck now` flushes usage, refreshes state, and reevaluates tabs.
+- A phase snapshot expires at its accepted validity deadline, or when the running phase reaches its published end, even if its heartbeat is fresh.
+- Budget snapshots come from native accounting. The host rejects an exhausted result whose limit configuration changed, whose local day ended, whose timestamp is in the future, or whose arithmetic is inconsistent.
+
+If the host is unavailable, the popup says that it cannot connect, and the extension stops enforcing at once. If the app stops publishing state, the host stops enforcing once the snapshot expires. The extension does not guess whether the browser, registration, app, or vault caused the failure.
+
+- Browser start triggers a fresh state request.
+- The extension polls every 30 seconds, so app start and phase changes arrive without a browser restart.
+- Opening the popup asks for fresh state. Open tabs are reevaluated when the phase or the rules changed.
 
 ## Block page
 
-The block page is deliberately quiet: the normalized host, the rule or exhausted budget, remaining focus time when relevant, and a close-tab action. It has no feeds, rewards, streaks, statistics, browsing history, or quick bypass; access changes happen in Ganbaru settings where their scope is explicit. It uses only extension-owned assets.
+The block page is deliberately quiet. It shows the normalized host, whether a daily or weekly limit blocked it, the time left in the current phase, and a close-tab action. It checks by itself whether the site is still blocked and returns to the site when it is not. It has no feeds, rewards, streaks, statistics, browsing history, or quick bypass. Access changes happen in Ganbaru settings, where their scope is explicit. The page uses only extension-owned assets.
 
 ## Popup
 
-The popup shows connection, active phase, remaining time, the most recent blocked host, and recheck or open-app actions. It is a status and recovery surface, not a second settings app.
+The popup answers one question: how the session goes. It is a status surface, not a second settings app. It does not repeat what is blocked, because the user chose those rules and the block page already explains a block.
+
+- A ring shows the phase and its remaining time. A paused session keeps its time, and an open app without a session shows an empty ring.
+- The app publishes the instant when a running phase ends, and the popup counts down to it. A published remaining time would age between writes and make the countdown jump.
+- When the app is closed or the host does not answer, one message says what to do.
+- The session stays visible while website blocking is off.
+
+The popup reads this state through `get_popup_state`. The request carries no page address. The popup follows the browser language (English or Spanish) and the browser light or dark preference.
 
 ## Safety allowlist
 
-The extension evaluates only `http` and `https` pages, so its own pages, browser settings and extension management, new-tab pages, and other browser-internal pages are never blocked. The host also never blocks or limits loopback hosts (`localhost`, `*.localhost`, `127.0.0.1`, `::1`) so local setup pages stay reachable, and reports `browser safety allowlist` as the matched rule when it wins. Provider authentication pages are not exempt: a user rule that matches them applies.
+The extension evaluates only `http` and `https` pages. Its own pages, browser settings and extension management, new-tab pages, and other browser-internal pages are therefore never blocked. The host also never blocks or limits loopback hosts (`localhost`, `*.localhost`, `127.0.0.1`, `::1`), so local setup pages stay reachable. When this rule wins, the host reports `browser safety allowlist` as the matched rule. Provider authentication pages are not exempt: a user rule that matches them applies.
 
 ## Privacy
 
-The host receives only the origin and path of a page (query strings, fragments, and credentials are removed in the extension) and stores only normalized hosts. The extension keeps the original URL of a blocked tab in browser session storage, which is never written to disk, so it can restore the tab when the block ends. Page content is not collected for basic blocking. A future content script would run only on documented domains and return the minimum local metadata a user-enabled rule needs. Private browsing stays off unless the user enables the extension there, and multiple browser profiles connect as separate clients.
+The host receives only the origin and path of a page, because the extension removes query strings, fragments, and credentials first. The host stores only normalized hosts. The extension keeps the original URL of a blocked tab in browser session storage, which never goes to disk, so it can restore the tab when the block ends.
+
+Basic blocking collects no page content. A future content script would run only on documented domains and return the minimum local metadata that a user-enabled rule needs. Private browsing stays off unless the user enables the extension there. Multiple browser profiles connect as separate clients.
 
 ## Planned tab actions
 
-Work environments may open or focus configured task resources and optionally pin or group them, preferring to reuse an existing matching tab. Closing or replacing user tabs is off by default and requires an explicit environment policy.
+Work environments may open or focus configured task resources, and optionally pin or group them. They prefer to reuse an existing matching tab. Closing or replacing user tabs is off by default and requires an explicit environment policy.

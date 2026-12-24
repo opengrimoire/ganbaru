@@ -29,6 +29,9 @@ pub struct VaultManifest {
     pub vault_id: String,
     pub display_name: String,
     pub created_at: String,
+    /// Whether the vault has opened a database, so a missing or empty database is a loss rather
+    /// than a new vault. Reset local data clears it.
+    pub has_data: bool,
 }
 
 /// Parses and checks a folder marker. The identity names key store accounts and key files, so
@@ -45,7 +48,7 @@ pub fn parse_vault_manifest(contents: &[u8]) -> Result<VaultManifest, String> {
             manifest.schema_version
         ));
     }
-    ganbaru_handoff::protocol::validate_identifier("Ganbaru folder id", &manifest.vault_id)?;
+    ganbaru_sync_network::protocol::validate_identifier("Ganbaru folder id", &manifest.vault_id)?;
     Ok(manifest)
 }
 

@@ -1,6 +1,7 @@
 use crate::data_sources::layouts::table::{
     TableProperty, row_property_checked, row_property_number, row_property_plain_text,
 };
+use crate::data_sources::people::PeopleNames;
 use crate::data_sources::views::ViewProperty;
 use crate::models::{
     NoteDataSourceFilterCondition, NoteDataSourceFilterOperator, NoteDataSourceRowWindow,
@@ -83,7 +84,7 @@ pub(crate) async fn load_row_window_tx(
     );
     count_query.push_bind(data_source_id);
     count_query.push(" AND page.in_trash = 0 AND page.archived = 0");
-    push_filters(&mut count_query, schema, filters);
+    push_filters(&mut count_query, schema, filters, &request.people_names);
     push_date_range(&mut count_query, request, date_property);
     let total_row_count: i64 = count_query
         .build_query_scalar()
@@ -149,7 +150,7 @@ pub(crate) async fn load_row_page_tx(
                 .map_err(|e| format!("parse database view cursor: {e}"))
         })
         .transpose()?;
-    let sort_expressions = sort_expressions(schema, sorts);
+    let sort_expressions = sort_expressions(schema, sorts, &request.people_names);
     if let Some(cursor) = &cursor {
         if cursor.values.len() != sort_expressions.len() {
             return Err("database view cursor does not match the active sort".to_string());
@@ -163,7 +164,7 @@ pub(crate) async fn load_row_page_tx(
     ));
     query.push_bind(data_source_id);
     query.push(" AND page.in_trash = 0 AND page.archived = 0");
-    push_filters(&mut query, schema, filters);
+    push_filters(&mut query, schema, filters, &request.people_names);
     push_date_range(&mut query, request, date_property);
     if let Some(cursor) = &cursor {
         push_cursor_condition(&mut query, &sort_expressions, cursor);
@@ -197,7 +198,7 @@ pub(crate) async fn load_row_page_tx(
     }
     let next_cursor = if has_more {
         rows.last()
-            .map(|row| row_cursor(row, &sort_expressions))
+            .map(|row| row_cursor(row, &sort_expressions, schema, &request.people_names))
             .transpose()?
             .map(|cursor| {
                 serde_json::to_string(&cursor)
@@ -232,7 +233,11 @@ async fn load_group_counts_tx(
         property.property_type.as_str(),
         "multi_select" | "people" | "relation"
     ) {
-        query.push("COALESCE(json_extract(item.value, '$.id'), '__empty__') AS group_id, COUNT(DISTINCT page.id) AS row_count ");
+        if property.property_type == "people" {
+            query.push("COALESCE(json_extract(item.value, '$.id'), 'name:' || json_extract(item.value, '$.name'), '__empty__') AS group_id, COUNT(DISTINCT page.id) AS row_count ");
+        } else {
+            query.push("COALESCE(json_extract(item.value, '$.id'), '__empty__') AS group_id, COUNT(DISTINCT page.id) AS row_count ");
+        }
         query
             .push("FROM notes_pages AS page LEFT JOIN json_each(")
             .push(&payload)
@@ -253,7 +258,7 @@ async fn load_group_counts_tx(
     query.push("WHERE page.parent_type = 'data_source_id' AND page.parent_data_source_id = ");
     query.push_bind(data_source_id);
     query.push(" AND page.in_trash = 0 AND page.archived = 0");
-    push_filters(&mut query, schema, filters);
+    push_filters(&mut query, schema, filters, &request.people_names);
     push_date_range(&mut query, request, date_property);
     query.push(" GROUP BY group_id");
     let rows = query
@@ -302,6 +307,7 @@ fn push_date_range(
 fn sort_expressions<'a>(
     schema: &'a [TableProperty],
     sorts: &[NoteDataSourceTableSort],
+    names: &PeopleNames,
 ) -> Vec<SortExpression<'a>> {
     sorts
         .iter()
@@ -310,7 +316,7 @@ fn sort_expressions<'a>(
                 .iter()
                 .find(|property| property.id == sort.property_id)?;
             Some(SortExpression {
-                sql: property_sort_expression(property),
+                sql: property_sort_expression(property, names),
                 property,
                 descending: sort.direction == "descending",
             })
@@ -322,10 +328,17 @@ fn push_filters(
     query: &mut QueryBuilder<Sqlite>,
     schema: &[TableProperty],
     filters: &[NoteDataSourceTableFilter],
+    names: &PeopleNames,
 ) {
     if !filters.is_empty() {
         query.push(" AND ");
-        push_filter_nodes(query, schema, filters, NoteDataSourceFilterOperator::And);
+        push_filter_nodes(
+            query,
+            schema,
+            filters,
+            NoteDataSourceFilterOperator::And,
+            names,
+        );
     }
 }
 
@@ -334,6 +347,7 @@ fn push_filter_nodes(
     schema: &[TableProperty],
     filters: &[NoteDataSourceTableFilter],
     operator: NoteDataSourceFilterOperator,
+    names: &PeopleNames,
 ) {
     query.push("(");
     for (index, filter) in filters.iter().enumerate() {
@@ -346,7 +360,7 @@ fn push_filter_nodes(
         }
         match filter {
             NoteDataSourceTableFilter::Group(group) => {
-                push_filter_nodes(query, schema, &group.filters, group.operator)
+                push_filter_nodes(query, schema, &group.filters, group.operator, names)
             }
             NoteDataSourceTableFilter::Predicate(predicate) => {
                 let Some(property) = schema
@@ -356,7 +370,7 @@ fn push_filter_nodes(
                     query.push("0");
                     continue;
                 };
-                push_filter_predicate(query, property, predicate);
+                push_filter_predicate(query, property, predicate, names);
             }
         }
     }
@@ -379,9 +393,10 @@ fn push_filter_predicate(
     query: &mut QueryBuilder<Sqlite>,
     property: &TableProperty,
     predicate: &NoteDataSourceTableFilterPredicate,
+    names: &PeopleNames,
 ) {
     use NoteDataSourceFilterCondition::*;
-    let expression = property_text_expression(property);
+    let expression = property_text_expression(property, names);
     match predicate.condition {
         Contains => {
             query
@@ -675,11 +690,20 @@ fn push_cursor_value(query: &mut QueryBuilder<Sqlite>, value: &CursorValue) {
     }
 }
 
-fn row_cursor(row: &NotePageRow, sorts: &[SortExpression<'_>]) -> Result<RowCursor, String> {
+/// The continuation after `row`, reading People names as the sort SQL does.
+fn row_cursor(
+    row: &NotePageRow,
+    sorts: &[SortExpression<'_>],
+    schema: &[TableProperty],
+    names: &PeopleNames,
+) -> Result<RowCursor, String> {
+    let mut named = [row.clone()];
+    crate::data_sources::people::hydrate_row_names(&mut named, schema, names)?;
+    let [named] = named;
     Ok(RowCursor {
         values: sorts
             .iter()
-            .map(|sort| cursor_value(row, sort.property))
+            .map(|sort| cursor_value(&named, sort.property))
             .collect(),
         title: row.title.clone(),
         id: row.id.clone(),
@@ -698,15 +722,15 @@ fn cursor_value(row: &NotePageRow, property: &TableProperty) -> CursorValue {
     }
 }
 
-fn property_sort_expression(property: &TableProperty) -> String {
+fn property_sort_expression(property: &TableProperty, names: &PeopleNames) -> String {
     match property.property_type.as_str() {
         "number" => format!("CAST({} AS REAL)", property_value_expression(property)),
         "checkbox" => format!("CAST({} AS INTEGER)", property_value_expression(property)),
-        _ => format!("lower({})", property_text_expression(property)),
+        _ => format!("lower({})", property_text_expression(property, names)),
     }
 }
 
-fn property_text_expression(property: &TableProperty) -> String {
+fn property_text_expression(property: &TableProperty, names: &PeopleNames) -> String {
     let payload = property_value_expression(property);
     match property.property_type.as_str() {
         "title" => "COALESCE(page.title, '')".to_string(),
@@ -720,7 +744,11 @@ fn property_text_expression(property: &TableProperty) -> String {
         "multi_select" => format!(
             "COALESCE((SELECT group_concat(COALESCE(json_extract(item.value, '$.name'), ''), ', ') FROM json_each({payload}) AS item), '')"
         ),
-        "people" | "files" => format!(
+        "people" => format!(
+            "COALESCE((SELECT group_concat({}, ', ') FROM json_each({payload}) AS item), '')",
+            names.entry_text_sql("item.value"),
+        ),
+        "files" => format!(
             "COALESCE((SELECT group_concat(COALESCE(NULLIF(json_extract(item.value, '$.name'), ''), json_extract(item.value, '$.id'), ''), ', ') FROM json_each({payload}) AS item), '')"
         ),
         "relation" => format!(

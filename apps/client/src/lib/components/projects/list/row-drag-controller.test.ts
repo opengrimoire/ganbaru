@@ -43,6 +43,8 @@ function controller(options: {
   groupBy?: ProjectTaskGroupMode;
   sortMode?: ProjectTaskSortMode;
   tasks?: ProjectTask[];
+  canEditTasks?: boolean;
+  canEditStructure?: boolean;
 } = {}): ProjectListRowDragController {
   const tasks = options.tasks ?? [task()];
   return new ProjectListRowDragController({
@@ -52,6 +54,8 @@ function controller(options: {
     getGroupBy: () => options.groupBy ?? "section",
     getSortMode: () => options.sortMode ?? "manual",
     getSortDirection: () => "asc",
+    canEditTasks: () => options.canEditTasks ?? true,
+    canEditStructure: () => options.canEditStructure ?? true,
     updateTask: vi.fn(),
     updateSection: vi.fn(),
   });
@@ -64,6 +68,13 @@ describe("ProjectListRowDragController", () => {
     expect(controller({ groupBy: "status" }).canStartTask(task())).toBe(false);
     expect(controller().canStartTask(task({ archivedAt: "2026-06-21T00:00:00.000Z" }))).toBe(false);
     expect(controller().canStartSection(section({ archivedAt: "2026-06-21T00:00:00.000Z" }))).toBe(false);
+  });
+
+  it("starts no drag the viewer's access to the project cannot save", () => {
+    expect(controller({ canEditTasks: false }).canStartTask(task())).toBe(false);
+    expect(controller({ canEditTasks: false }).canStartSection(section())).toBe(true);
+    expect(controller({ canEditStructure: false }).canStartSection(section())).toBe(false);
+    expect(controller({ canEditStructure: false }).canStartTask(task())).toBe(true);
   });
 
   it("clears every task drag marker when a drag ends", () => {

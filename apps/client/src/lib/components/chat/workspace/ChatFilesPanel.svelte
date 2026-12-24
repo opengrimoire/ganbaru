@@ -45,6 +45,8 @@
 
   let {
     active = true,
+    folderId,
+    folderEnvironmentId,
     directoryPath,
     selectedPath,
     treeVisible,
@@ -53,6 +55,10 @@
     onReviewCreated = () => {},
   }: {
     active?: boolean;
+    /** Folder this panel browses, chosen per channel panel. */
+    folderId: string | null;
+    /** Execution environment inside that folder, or null for the folder itself. */
+    folderEnvironmentId: string | null;
     directoryPath: string;
     selectedPath: string | null;
     treeVisible: boolean;
@@ -86,12 +92,22 @@
   let query = $state("");
   let searchResults = $state<ProjectWorkingFolderPathRead[]>([]);
   let includeIgnored = $state(false);
-  let loadingRoot = $state(false);
-  let loadingRootVisible = $state(false);
+  /**
+   * The root listing read. A tree refresh during the read takes it over, so the read it superseded cannot leave the
+   * root loading, and it carries the directory the read was opened to reveal.
+   */
+  type RootLoad =
+    | { phase: "idle" }
+    | { phase: "loading"; requestId: number; visible: boolean; reveal: string };
+  let rootLoad = $state.raw<RootLoad>({ phase: "idle" });
+  const loadingRoot = $derived(rootLoad.phase === "loading");
+  const loadingRootVisible = $derived(rootLoad.phase === "loading" && rootLoad.visible);
   let refreshingTree = $state(false);
   let observerStatus = $state<ChatWorkspaceObserverStatusRead | null>(null);
   let error = $state<string | null>(null);
   let loadedScope = "";
+  /** Bumped on every scope change, so a read from an earlier visit to the same scope is told apart. */
+  let scopeRevision = 0;
   let selectedPathSyncKey = "";
   let treeRequestId = 0;
   let visibleTreeRefreshRequestId = 0;
@@ -104,16 +120,18 @@
   let rootLoadingTimer: number | null = null;
   let activeScopeKey = "";
   const editorSession = new ChatFileEditorSession({
+    workingFolderId: () => folderId,
+    executionEnvironmentId: () => folderEnvironmentId,
     selectedPath: () => selectedPath,
     setSelectedPath: (path) => onStateChange({ selectedPath: path }),
     refreshParentDirectory: (path) => refreshParentDirectory(path),
     onReviewCreated: () => onReviewCreated(),
-    discardUnsavedMessage: () => t("chat.inspector.discardUnsaved"),
-    confirmOverwriteMessage: () => t("chat.inspector.confirmOverwriteFile"),
-    confirmRecreateMessage: () => t("chat.inspector.confirmRecreateFile"),
+    discardUnsavedConfirmation: () => ({ message: t("chat.inspector.discardUnsaved"), confirmLabel: t("chat.inspector.discardUnsavedConfirm"), danger: true }),
+    overwriteConfirmation: () => ({ message: t("chat.inspector.confirmOverwriteFile"), confirmLabel: t("chat.inspector.overwriteFile"), danger: true }),
+    recreateConfirmation: () => ({ message: t("chat.inspector.confirmRecreateFile"), confirmLabel: t("chat.inspector.recreateFile") }),
     previewUnavailableMessage: () => t("chat.inspector.previewUnavailable"),
   });
-  const workingFolderId = $derived(chat.selectedWorkingFolderId);
+  const workingFolderId = $derived(folderId);
   const treeRows = $derived(flattenChatFileTree(rootEntries, childrenByDirectory, expandedPaths));
   const shownRows = $derived.by<ChatFileTreeRow[]>(() => {
     if (!query.trim()) return treeRows;
@@ -130,7 +148,7 @@
   const visibleError = $derived(editorSession.error ?? error);
   const observerMatchesScope = $derived(
     observerStatus?.workingFolderId === workingFolderId
-      && observerStatus?.executionEnvironmentId === chat.selectedExecutionEnvironmentId,
+      && observerStatus?.executionEnvironmentId === folderEnvironmentId,
   );
 
   onMount(() => {
@@ -181,10 +199,11 @@
 
   $effect(() => {
     const workspace = workingFolderId;
-    const executionEnvironmentId = chat.selectedExecutionEnvironmentId;
+    const executionEnvironmentId = folderEnvironmentId;
     const scope = `${workspace ?? ""}:${chat.selectedThreadId ?? ""}:${executionEnvironmentId ?? ""}`;
     if (scope === loadedScope) return;
     loadedScope = scope;
+    scopeRevision += 1;
     selectedPathSyncKey = "";
     treeRequestId += 1;
     pendingWorkspaceChange = null;
@@ -192,8 +211,7 @@
     childrenByDirectory = {};
     expandedPaths = [];
     loadingPaths = [];
-    loadingRoot = false;
-    loadingRootVisible = false;
+    rootLoad = { phase: "idle" };
     if (rootLoadingTimer !== null) window.clearTimeout(rootLoadingTimer);
     rootLoadingTimer = null;
     refreshingTree = false;
@@ -204,7 +222,7 @@
   $effect(() => {
     const isActive = active;
     const workspace = workingFolderId;
-    const executionEnvironmentId = chat.selectedExecutionEnvironmentId;
+    const executionEnvironmentId = folderEnvironmentId;
     const scopeKey = loadedScope;
     if (!isActive || !workspace) {
       activeScopeKey = "";
@@ -220,7 +238,7 @@
 
   $effect(() => {
     const workspace = workingFolderId;
-    const environmentId = chat.selectedExecutionEnvironmentId;
+    const environmentId = folderEnvironmentId;
     const path = selectedPath;
     const key = `${loadedScope}\u0000${path ?? ""}`;
     if (!active || !workspace || !path
@@ -230,7 +248,7 @@
     const previousPath = editorSession.preview?.relativePath ?? null;
     void selectFile(path, environmentId).then((opened) => {
       if (!opened && previousPath && selectedPath === path && workingFolderId === workspace
-        && chat.selectedExecutionEnvironmentId === environmentId) {
+        && folderEnvironmentId === environmentId) {
         onStateChange({ selectedPath: previousPath });
       }
     });
@@ -240,7 +258,7 @@
     const workspace = workingFolderId;
     const value = query.trim();
     const showIgnored = includeIgnored;
-    const executionEnvironmentId = chat.selectedExecutionEnvironmentId;
+    const executionEnvironmentId = folderEnvironmentId;
     const requestedRevision = searchRefreshRevision;
     if (!active || !workspace || !value) {
       searchResults = [];
@@ -263,10 +281,10 @@
   async function loadRoot(
     workspace: string,
     pathToReveal = "",
-    executionEnvironmentId = chat.selectedExecutionEnvironmentId,
+    executionEnvironmentId = folderEnvironmentId,
   ): Promise<void> {
     const requestId = ++treeRequestId;
-    beginRootLoading();
+    beginRootLoading(requestId, pathToReveal);
     error = null;
     try {
       const result = await chatApi.listProjectWorkingFolderDirectory(workspace, "", includeIgnored, executionEnvironmentId);
@@ -276,24 +294,36 @@
     } catch (reason: unknown) {
       if (requestId === treeRequestId) error = message(reason);
     } finally {
-      if (requestId === treeRequestId) finishRootLoading();
+      finishRootLoading(requestId);
     }
   }
 
+  /**
+   * Lists a directory being expanded. Only a scope change discards the listing: a tree refresh during the read covers
+   * only directories that were already loaded, so it never replaces this one. A listing read before the ignored files
+   * toggle changed is read again.
+   */
   async function loadDirectory(path: string): Promise<void> {
     const workspace = workingFolderId;
     if (!workspace || childrenByDirectory[path] || loadingPaths.includes(path)) return;
-    const requestId = treeRequestId;
+    const revision = scopeRevision;
+    const showIgnored = includeIgnored;
+    let reread = false;
     loadingPaths = [...loadingPaths, path];
     try {
-      const result = await chatApi.listProjectWorkingFolderDirectory(workspace, path, includeIgnored, chat.selectedExecutionEnvironmentId);
-      if (requestId !== treeRequestId || workspace !== workingFolderId) return;
+      const result = await chatApi.listProjectWorkingFolderDirectory(workspace, path, showIgnored, folderEnvironmentId);
+      if (revision !== scopeRevision) return;
+      if (showIgnored !== includeIgnored) {
+        reread = true;
+        return;
+      }
       childrenByDirectory = { ...childrenByDirectory, [path]: result.entries };
     } catch (reason: unknown) {
-      if (requestId === treeRequestId) error = message(reason);
+      if (revision === scopeRevision) error = message(reason);
     } finally {
-      loadingPaths = loadingPaths.filter((entry) => entry !== path);
+      if (revision === scopeRevision) loadingPaths = loadingPaths.filter((entry) => entry !== path);
     }
+    if (reread && expandedPaths.includes(path)) await loadDirectory(path);
   }
 
   async function refreshLoadedDirectories(
@@ -304,14 +334,16 @@
     const workspace = workingFolderId;
     if (!workspace || paths.length === 0) return;
     const requestId = ++treeRequestId;
-    const environmentId = chat.selectedExecutionEnvironmentId;
-    const uniquePaths = [...new Set(paths)];
+    const environmentId = folderEnvironmentId;
+    const takenOverRoot = rootLoad.phase === "loading" ? rootLoad : null;
+    const uniquePaths = [...new Set(takenOverRoot ? ["", ...paths] : paths)];
     if (showProgress) {
       visibleTreeRefreshRequestId = requestId;
       refreshingTree = true;
     }
     const loadingEmptyRoot = rootEntries.length === 0 && uniquePaths.includes("");
-    if (loadingEmptyRoot) beginRootLoading();
+    if (takenOverRoot) rootLoad = { ...takenOverRoot, requestId };
+    else if (loadingEmptyRoot) beginRootLoading(requestId, "");
     error = null;
     try {
       for (let index = 0; index < uniquePaths.length; index += 3) {
@@ -350,8 +382,9 @@
         }
         childrenByDirectory = nextChildren;
       }
+      if (takenOverRoot?.reveal) await revealDirectory(takenOverRoot.reveal);
     } finally {
-      if (requestId === treeRequestId && loadingEmptyRoot) finishRootLoading();
+      finishRootLoading(requestId);
       if (showProgress && visibleTreeRefreshRequestId === requestId) refreshingTree = false;
     }
   }
@@ -375,7 +408,7 @@
 
   async function reconcileWorkspaceChange(batch: ChatWorkspaceChangeBatch): Promise<void> {
     if (batch.workingFolderId !== workingFolderId
-      || batch.executionEnvironmentId !== chat.selectedExecutionEnvironmentId) return;
+      || batch.executionEnvironmentId !== folderEnvironmentId) return;
     if (batch.renames.length > 0) {
       rootEntries = rootEntries.map((entry) => workspaceEntryAfterRenames(entry, batch));
       const nextChildren: Record<string, ProjectWorkingFolderFileEntry[]> = {};
@@ -442,26 +475,26 @@
 
   async function selectFile(
     path: string,
-    executionEnvironmentId = chat.selectedExecutionEnvironmentId,
+    executionEnvironmentId = folderEnvironmentId,
     discardDirty = false,
   ): Promise<boolean> {
     selectedPathSyncKey = `${loadedScope}\u0000${path}`;
     return editorSession.select(path, executionEnvironmentId, discardDirty);
   }
 
-  function beginRootLoading(): void {
-    loadingRoot = true;
-    loadingRootVisible = false;
+  function beginRootLoading(requestId: number, reveal: string): void {
+    rootLoad = { phase: "loading", requestId, visible: false, reveal };
     if (rootLoadingTimer !== null) window.clearTimeout(rootLoadingTimer);
     rootLoadingTimer = window.setTimeout(() => {
       rootLoadingTimer = null;
-      if (loadingRoot) loadingRootVisible = true;
+      if (rootLoad.phase === "loading") rootLoad = { ...rootLoad, visible: true };
     }, 140);
   }
 
-  function finishRootLoading(): void {
-    loadingRoot = false;
-    loadingRootVisible = false;
+  /** Ends the root read only when `requestId` still owns it. */
+  function finishRootLoading(requestId: number): void {
+    if (rootLoad.phase !== "loading" || rootLoad.requestId !== requestId) return;
+    rootLoad = { phase: "idle" };
     if (rootLoadingTimer !== null) window.clearTimeout(rootLoadingTimer);
     rootLoadingTimer = null;
   }
@@ -579,12 +612,12 @@
 
   function openSelectedExternally(): void {
     if (!workingFolderId || !selectedPath) return;
-    chatApi.openProjectWorkingFolderFile(workingFolderId, selectedPath, chat.selectedExecutionEnvironmentId)
+    chatApi.openProjectWorkingFolderFile(workingFolderId, selectedPath, folderEnvironmentId)
       .catch((reason: unknown) => { if (errorCode(reason) !== "cancelled") error = message(reason); });
   }
 
   function message(reason: unknown): string {
-    return chatErrorMessage(reason);
+    return chatErrorMessage(reason, t("chatErrors.actions.fileAction"));
   }
 
   function errorCode(reason: unknown): string | null {
@@ -671,7 +704,7 @@
       {:else if editorSession.saveConflict}
         <div role="alert" class="save-conflict">
           <span>{t("chat.inspector.saveConflict")}</span>
-          <div><button type="button" onclick={() => void editorSession.compareConflict()}>{t("chat.inspector.compareFile")}</button><button type="button" onclick={() => editorSession.reloadSelectedFile()}>{t("chat.inspector.reloadFile")}</button><button type="button" onclick={() => void editorSession.overwriteExternalFile()}>{t("chat.inspector.overwriteFile")}</button></div>
+          <div><button type="button" onclick={() => void editorSession.compareConflict()}>{t("chat.inspector.compareFile")}</button><button type="button" onclick={() => void editorSession.reloadSelectedFile()}>{t("chat.inspector.reloadFile")}</button><button type="button" onclick={() => void editorSession.overwriteExternalFile()}>{t("chat.inspector.overwriteFile")}</button></div>
           <form onsubmit={(event) => { event.preventDefault(); void editorSession.saveConflictCopy(); }}><input class="field" bind:value={editorSession.saveCopyPath} aria-label={t("chat.inspector.saveCopyPath")} /><button type="submit" disabled={!editorSession.saveCopyPath.trim() || editorSession.saving}>{t("chat.inspector.saveCopy")}</button></form>
         </div>
       {/if}

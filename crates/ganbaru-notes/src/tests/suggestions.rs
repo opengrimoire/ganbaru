@@ -52,9 +52,10 @@ fn suggestions_preserve_range_content_and_decision_state() {
             .unwrap();
         assert_eq!(listed.len(), 1);
 
-        let rejected = suggestions::reject_suggestion(&pool, SUGGESTION_A)
-            .await
-            .unwrap();
+        let rejected =
+            suggestions::reject_suggestion(&pool, &suggestion_key(&pool, SUGGESTION_A).await)
+                .await
+                .unwrap();
         let rejected_value = serde_json::to_value(rejected).unwrap();
         assert_eq!(rejected_value["status"], "rejected");
         assert!(rejected_value["rejected_at"].is_string());
@@ -89,9 +90,10 @@ fn suggestions_preserve_range_content_and_decision_state() {
         .await
         .unwrap();
         assert_eq!(serde_json::to_value(accepted).unwrap()["status"], "open");
-        let accepted = suggestions::accept_suggestion(&pool, SUGGESTION_B)
-            .await
-            .unwrap();
+        let accepted =
+            suggestions::accept_suggestion(&pool, &suggestion_key(&pool, SUGGESTION_B).await)
+                .await
+                .unwrap();
         let accepted_value = serde_json::to_value(accepted).unwrap();
         assert_eq!(accepted_value["status"], "accepted");
         assert!(accepted_value["accepted_at"].is_string());

@@ -32,6 +32,18 @@ export function readUuidString(value: unknown, label: string): string {
   return id;
 }
 
+/** An absolute person id: the `person:` prefix and a 32 character base64url digest of the person key. */
+export const PERSON_ID_PATTERN = /^person:[A-Za-z0-9_-]{32}$/u;
+
+/** Reads a person id, or a UUID for a person that an import named with a foreign id. */
+export function readPersonOrUuidString(value: unknown, label: string): string {
+  const id = readString(value, label);
+  if (!PERSON_ID_PATTERN.test(id) && !UUID_PATTERN.test(id)) {
+    throw new Error(`${label} must be a person id or a UUID`);
+  }
+  return id;
+}
+
 export function readOptionalUuidString(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined;
   return readUuidString(value, label);

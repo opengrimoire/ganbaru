@@ -11,8 +11,11 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { tick, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import {
     getNotesDataSourceSchema,
     getNotesDatabaseReference,
@@ -92,6 +95,9 @@
   } = $props();
 
   const localization = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  /** A page the person may not edit keeps its database layout, title, and placement as they are. */
+  const pageEditable = $derived(pageAccess().edit);
   const { t } = localization;
 
   let titleInput: HTMLInputElement | null = $state(null);
@@ -102,18 +108,19 @@
   let titleSaving = $state(false);
   let viewSaving = $state(false);
   let contentReady = $state(false);
-  let titleError = $state<string | null>(null);
+  let titleError = $state<NotesFailure | null>(null);
   let reference = $state<NotesDatabaseReference | null>(null);
   let loading = $state(false);
   let linking = $state(false);
-  let error = $state<string | null>(null);
-  let linkedViewError = $state<string | null>(null);
+  let error = $state<NotesFailure | null>(null);
+  let linkedViewError = $state<NotesFailure | null>(null);
   let schema = $state<NotesDataSourceSchema | null>(null);
   let schemaViewId = $state<string | null>(null);
   let editorSourceId = $state<string | null>(null);
   /** The data source whose property a column's Edit property submenu shows. */
   let propertyEditorSourceId = $state<string | null>(null);
   let editingLocked = $state(untrack(() => block.child_database.editing_locked ?? false));
+  const layoutLocked = $derived(editingLocked || !pageEditable);
   /** A property deletion waiting for confirmation, with the callback that answers it. */
   let pendingDelete = $state<{ name: string; resolve: (confirmed: boolean) => void } | null>(null);
   let pendingSaves = $state(0);
@@ -184,18 +191,18 @@
     editingLocked = locked;
   });
 
-  function messageOf(caught: unknown): string {
-    return caught instanceof Error ? caught.message : String(caught);
-  }
-
+  /** Open a database, replacing any earlier action failure with the outcome of this attempt. */
   async function openDatabase(id: string): Promise<void> {
+    titleError = null;
     try { await onOpenDatabase?.(id); }
-    catch (caught: unknown) { titleError = messageOf(caught); }
+    catch (caught: unknown) { titleError = notesFailure(caught, t("notes.databaseOpenFailed")); }
   }
 
+  /** Delete this database block, replacing any earlier action failure with the outcome of this attempt. */
   async function deleteDatabase(): Promise<void> {
+    titleError = null;
     try { await onDeleteDatabase?.(block.id); }
-    catch (caught: unknown) { titleError = messageOf(caught); }
+    catch (caught: unknown) { titleError = notesFailure(caught, t("notes.databaseChangeFailed")); }
   }
 
   /**
@@ -204,13 +211,14 @@
    * @param viewId Saved view the link selects when opened.
    */
   async function copyDatabaseLink(viewId?: string): Promise<void> {
+    titleError = null;
     try {
       const destination = reference ?? await getNotesDatabaseReference(block.id);
       const target = { pageId: destination.page_id, blockId: destination.block_id };
       await navigator.clipboard.writeText(viewId
         ? buildNotesDatabaseViewLink(window.location.href, { ...target, viewId })
         : buildNotesBlockLink(window.location.href, target));
-    } catch (caught: unknown) { titleError = messageOf(caught); }
+    } catch (caught: unknown) { titleError = notesFailure(caught, t("notes.databaseViewLinkCopyFailed")); }
   }
 
   $effect(() => {
@@ -227,7 +235,7 @@
    * A locked layout rejects the save without queueing it.
    */
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    if (editingLocked) return Promise.reject(new Error(t("notes.databaseEditingLockDescription")));
+    if (layoutLocked) return Promise.reject(new LocalizedError(t("notes.databaseEditingLockDescription")));
     pendingSaves += 1;
     const result = saveQueue.then(task);
     saveQueue = result.then(() => undefined, () => undefined);
@@ -238,14 +246,18 @@
     if (request !== schemaRequestId) return Promise.resolve();
     if (schemaLoadPromise) return schemaLoadPromise.then(() => request === schemaRequestId ? loadSchema(scope, request) : undefined);
     const sourceId = scope?.dataSourceId ?? schemaDataSourceId;
-    if (!sourceId) return Promise.resolve();
+    if (!sourceId) {
+      // This request superseded any load in flight, so it owns the loading state even though it reads nothing.
+      loading = false;
+      return Promise.resolve();
+    }
     schemaLoadPromise = performLoadSchema(sourceId, scope?.viewId ?? null, request).finally(() => { schemaLoadPromise = null; });
     return schemaLoadPromise;
   }
 
   /** Open the property list from view settings, reading the newest saved schema. */
   function openProperties(anchor?: HTMLElement | null, scope?: NotesDatabaseSourceEditingScope): void {
-    if (editingLocked) return;
+    if (layoutLocked) return;
     schemaAnchor = anchor ?? titleInput;
     expanded = true;
     void loadSchema(scope);
@@ -254,7 +266,7 @@
   /** Load the schema a column's Edit property submenu edits. */
   function preparePropertyEditor(_propertyId: string, scope?: NotesDatabaseSourceEditingScope): void {
     propertyEditorSourceId = scope?.dataSourceId ?? schemaDataSourceId;
-    if (editingLocked) return;
+    if (layoutLocked) return;
     const request = ++schemaRequestId;
     if (schema && (!scope || scope.dataSourceId === editorSourceId)) {
       loading = false;
@@ -271,7 +283,7 @@
       const sources = await listNotesDataSources();
       if (request === schemaRequestId) availableDataSources = sources;
     } catch (caught: unknown) {
-      if (request === schemaRequestId) error = t("notes.databaseSchemaLoadFailed", messageOf(caught));
+      if (request === schemaRequestId) error = notesFailure(caught, t("notes.databaseSchemaLoadFailed"));
     } finally {
       if (request === schemaRequestId) loading = false;
     }
@@ -298,7 +310,7 @@
       properties = notesDataSourceSchemaDraftFromDto(loaded.data_source, loaded.view);
       reloadViews();
     } catch (caught) {
-      if (request === schemaRequestId) error = t("notes.databaseSchemaLoadFailed", messageOf(caught));
+      if (request === schemaRequestId) error = notesFailure(caught, t("notes.databaseSchemaLoadFailed"));
     } finally {
       if (request === schemaRequestId) loading = false;
     }
@@ -322,19 +334,19 @@
 
   function withEditorScope(task: (scope: NotesDatabaseSourceEditingScope) => Promise<void>): Promise<void> {
     const scope = editorScope();
-    return scope ? task(scope) : Promise.reject(new Error(t("notes.databaseSchemaLoadFailed", "")));
+    return scope ? task(scope) : Promise.reject(new LocalizedError(t("notes.databaseSchemaLoadFailed")));
   }
 
   /** Run a settings panel action, showing a failure in the panel. */
   function runPanelAction(task: (scope: NotesDatabaseSourceEditingScope) => Promise<void>): void {
     error = null;
-    void withEditorScope(task).catch((caught: unknown) => { error = messageOf(caught); });
+    void withEditorScope(task).catch((caught: unknown) => { error = notesFailure(caught, t("notes.databaseSchemaSaveFailed")); });
   }
 
   async function saveTitle(): Promise<void> {
     const renamedDatabaseId = databaseId;
     const acknowledgeTitle = onTitleSaved;
-    if (!renamedDatabaseId || titleSaving || editingLocked) return;
+    if (!renamedDatabaseId || titleSaving || layoutLocked) return;
     const nextTitle = titleDraft.trim();
     if (nextTitle === savedTitle) return;
     titleSaving = true;
@@ -345,20 +357,20 @@
       acknowledgeTitle(renamedDatabaseId, savedTitle);
     } catch (caught) {
       titleDraft = savedTitle;
-      titleError = messageOf(caught);
+      titleError = notesFailure(caught, t("notes.databaseChangeFailed"));
     } finally {
       titleSaving = false;
     }
   }
 
   async function createLinkedView(): Promise<void> {
-    if (linking) return;
+    if (linking || !pageEditable) return;
     linking = true;
     linkedViewError = null;
     try {
       await onCreateLinkedDatabaseView(block.id);
     } catch (caught) {
-      linkedViewError = t("notes.databaseLinkedViewCreateFailed", messageOf(caught));
+      linkedViewError = notesFailure(caught, t("notes.databaseLinkedViewCreateFailed"));
     } finally {
       linking = false;
     }
@@ -398,7 +410,7 @@
   function editProperty(propertyId: string, update: NotesDataSourcePropertyUpdate): void {
     error = null;
     void withEditorScope((scope) => updateSchemaProperty(propertyId, update, scope))
-      .catch((caught: unknown) => { error = t("collections.property.saveFailed", messageOf(caught)); });
+      .catch((caught: unknown) => { error = notesFailure(caught, t("notes.databaseSchemaSaveFailed")); });
   }
 
   /** Save an option edit and report its outcome, so the options editor can explain a rejected name. */
@@ -413,7 +425,7 @@
       }, scope));
       return status;
     } catch (caught: unknown) {
-      error = t("collections.property.saveFailed", messageOf(caught));
+      error = notesFailure(caught, t("notes.databaseSchemaSaveFailed"));
       return "unchanged";
     }
   }
@@ -445,7 +457,7 @@
   async function deleteProperty(propertyId: string, scope: NotesDatabaseSourceEditingScope): Promise<void> {
     const { drafts } = await loadNotesDataSourceSchemaDrafts(scope);
     const property = drafts.find((candidate) => candidate.id === propertyId);
-    if (!property) throw new Error(t("notes.databaseSchemaSaveFailed", propertyId));
+    if (!property) throw new LocalizedError(t("notes.databaseSchemaSaveFailed"));
     if (!await confirmDelete(property.name)) return;
     await enqueue(async () => adoptResult(await deleteNotesDataSourceSchemaProperty(actionContext(scope), propertyId)));
   }
@@ -479,7 +491,7 @@
   async function addPropertyFromView(type: NotesDataSourcePropertyType, rawName: string, icon: string | null, requestedScope?: NotesDatabaseSourceEditingScope): Promise<void> {
     if (schemaLoadPromise) await schemaLoadPromise;
     const sourceId = requestedScope?.dataSourceId ?? schemaDataSourceId;
-    if (!sourceId) throw new Error(t("notes.databaseSchemaLoadFailed", ""));
+    if (!sourceId) throw new LocalizedError(t("notes.databaseSchemaLoadFailed"));
     const scope = requestedScope ?? { dataSourceId: sourceId, databaseId, viewId: schemaViewId };
     return enqueue(async () => adoptResult(await appendNotesDataSourceSchemaProperty(actionContext(scope), type, rawName, icon)));
   }
@@ -499,7 +511,7 @@
   class="my-5 min-w-0 space-y-1"
   aria-label={t("notes.blockType.childDatabase")}
 >
-  <div class="flex min-w-0 items-center gap-2 px-1">
+  <div class="flex min-w-0 items-center gap-2 pl-1">
     {#if reference?.is_linked && onOpenDatabase}
       <button type="button" class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
         aria-label={t("notes.databaseOpenSource")} title={t("notes.databaseOpenSource")} onclick={() => void openDatabase(reference!.source_block_id)}>
@@ -514,7 +526,7 @@
         aria-label={t("notes.databaseTitle")}
         placeholder={t("notes.databaseTitlePlaceholder")}
         bind:value={titleDraft}
-        disabled={titleSaving || editingLocked}
+        disabled={titleSaving || layoutLocked}
         onfocus={() => onFocusBlock(block.id)}
         onblur={() => { void saveTitle(); }}
         onkeydown={(event) => {
@@ -531,12 +543,12 @@
     {/if}
     {#if isLocalDatabase}
       <CollectionSaveIndicator pending={saving || titleSaving || linking || viewSaving} label={t("notes.databaseSaving")} />
-      <CollectionMenu label={t("notes.databaseMore")} kind="actions" iconOnly showHeader={false}>
+      <CollectionMenu label={t("notes.databaseMore")} kind="actions" iconOnly compact showHeader={false}>
         {#if onOpenDatabase}
           <CollectionMenuItem icon={ArrowUpRight} label={t("notes.databaseOpen")} onclick={() => void openDatabase(block.id)} />
         {/if}
         <CollectionMenuItem icon={Copy} label={t("notes.databaseCopyLink")} onclick={() => void copyDatabaseLink()} />
-        {#if onDeleteDatabase}
+        {#if onDeleteDatabase && pageEditable}
           <CollectionMenuSeparator />
           <CollectionMenuItem icon={Trash2} label={t("notes.databaseMoveToTrash")} destructive onclick={() => void deleteDatabase()} />
         {/if}
@@ -544,10 +556,10 @@
     {/if}
   </div>
   {#if titleError}
-    <Notice class="px-1 text-[0.8rem]" message={titleError} />
+    <Notice class="px-1 text-[0.8rem]" message={titleError.message} copy={titleError.detail} />
   {/if}
   {#if linkedViewError}
-    <Notice class="mt-2 text-[0.8rem]" message={linkedViewError} />
+    <Notice class="mt-2 text-[0.8rem]" message={linkedViewError.message} copy={linkedViewError.detail} />
   {/if}
 
   {#if isLocalDatabase && dataSourceId}
@@ -566,7 +578,8 @@
       onPropertyAction={applyPropertyAction}
       onCopyViewLink={copyDatabaseLink}
       onOpenFullPage={onOpenDatabase ? () => void openDatabase(block.id) : undefined}
-      {editingLocked}
+      editingLocked={layoutLocked}
+      lockEditable={pageEditable}
       onEditingLockChange={(locked) => { lockRevision += 1; editingLocked = locked; if (reference) reference = { ...reference, editing_locked: locked }; }}
       reloadKeys={{
         table: tableReloadKey,
@@ -582,14 +595,14 @@
 
 {#snippet schemaEditor(property: NotesDataSourceSchemaPropertyDraft)}
   <NotesDatabasePropertySchemaEditor {property} {properties} dataSources={relationDataSources()} dataSourceId={schemaDataSourceId}
-    disabled={loading || editingLocked}
+    disabled={loading || layoutLocked}
     onUpdate={(update) => editProperty(property.id, update)}
     onOptionEdit={(edit) => editOptions(property.id, edit)} />
 {/snippet}
 
 {#snippet panelMessages()}
   {#if editingLocked}<p class="px-2 py-1 text-panel-detail text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
-  {#if error}<Notice class="px-2 py-1 text-panel-detail" message={error} />{/if}
+  {#if error}<Notice class="px-2 py-1 text-panel-detail" message={error.message} copy={error.detail} />{/if}
 {/snippet}
 
 {#snippet propertyEditor(propertyId: string)}
@@ -606,10 +619,10 @@
 {/snippet}
 
 {#snippet propertyPage(property: NotesDataSourceSchemaPropertyDraft)}
-  {@const unavailable = loading || editingLocked}
+  {@const unavailable = loading || layoutLocked}
   <div class="grid min-w-0 gap-0" data-schema-property-id={property.id}>
     <CollectionPropertyNameField propertyId={property.id} name={property.name} kind={notesPropertyKind(property.type)} icon={property.icon}
-      editable={!editingLocked} maxLength={NOTES_DATA_SOURCE_PROPERTY_NAME_MAX_CHARACTERS}
+      editable={!layoutLocked} maxLength={NOTES_DATA_SOURCE_PROPERTY_NAME_MAX_CHARACTERS}
       onRename={(name) => withEditorScope((scope) => renameProperty(property.id, name, scope))}
       onIconChange={(icon) => withEditorScope((scope) => changePropertyIcon(property.id, icon, scope))} />
     {#if notesPropertyHasSchemaOptions(property.type)}
@@ -642,7 +655,7 @@
         {@render propertyPage(property)}
       </CollectionMenu>
     {/each}
-    {#if schema && !editingLocked}
+    {#if schema && !layoutLocked}
       <CollectionMenuSeparator />
       <CollectionPropertyCreator types={propertyTypeOptions} pending={saving}
         onCreate={(type) => runPanelAction((scope) => addPropertyFromView(type, "", null, scope))} />

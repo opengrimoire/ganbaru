@@ -288,7 +288,7 @@ fn crockford_value(character: char) -> Option<u8> {
         .and_then(|index| u8::try_from(index).ok())
 }
 
-fn encode_base32(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn encode_base32(bytes: &[u8]) -> Vec<u8> {
     let mut output = Vec::with_capacity((bytes.len() * 8).div_ceil(5));
     let mut buffer: u16 = 0;
     let mut bits = 0u32;

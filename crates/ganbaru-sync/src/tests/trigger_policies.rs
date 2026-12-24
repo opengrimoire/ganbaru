@@ -1,9 +1,9 @@
 //! Domain trigger policies against the triggers installed in each manifest's database.
 //!
-//! Every non-engine trigger on a converted, `Local`, or domain engine table is declared with a
+//! Every non-engine trigger on a synced, `Local`, or domain engine table is declared with a
 //! [`TriggerPolicy`], and its SQL is scanned for what the policy allows, including the tables an
-//! `ApplierVisible` trigger reads for the dependency order. Triggers on unconverted
-//! tables that write converted tables must stay quiet while the engine applies.
+//! `ApplierVisible` trigger reads for the dependency order. Triggers on undeclared
+//! tables that write synced tables must stay quiet while the engine applies.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -276,6 +276,18 @@ fn policy_violation(manifest: &Manifest, policy: TriggerPolicy, sql: &str) -> Op
                 .find(|write| manifest.classify(&write.table) != Classification::Derived)
                 .map(|write| format!("writes {}, which is not derived", write.table))
         }
+        TriggerPolicy::DeviceQueue => {
+            if writes.is_empty() {
+                return Some("queues nothing".to_string());
+            }
+            writes
+                .iter()
+                .find(|write| {
+                    write.kind != WriteKind::Insert
+                        || manifest.classify(&write.table) != Classification::Local
+                })
+                .map(|write| format!("does more than insert into a local table: {}", write.table))
+        }
     }
 }
 
@@ -335,20 +347,30 @@ async fn assert_policies(manifest: &Manifest, pool: &SqlitePool) {
     let declared = declared_triggers(manifest);
     let mut seen = BTreeSet::new();
     for (name, table, sql) in installed_triggers(pool).await {
-        if manifest.classify(&table) == Classification::Unconverted {
+        if manifest.classify(&table) == Classification::Undeclared {
             let Some(shape) = shape(&sql) else {
                 panic!("{name}: trigger SQL does not parse");
             };
-            let writes_converted = writes(&shape.body).iter().any(|write| {
+            let writes_synced = writes(&shape.body).iter().any(|write| {
                 matches!(
                     manifest.classify(&write.table),
                     Classification::Replicated | Classification::OwnedChildren
                 )
             });
             assert!(
-                !writes_converted || is_gated(&shape.when),
-                "{name}: an unconverted trigger that writes converted tables must be gated"
+                !writes_synced || is_gated(&shape.when),
+                "{name}: a trigger on an undeclared table that writes synced tables must be gated"
             );
+            continue;
+        }
+        // A derived table has no manifest entry to declare triggers in, and whoever writes it,
+        // its triggers may only keep other derived tables.
+        if manifest.classify(&table) == Classification::Derived
+            && !declared.contains_key(name.as_str())
+        {
+            if let Some(problem) = policy_violation(manifest, TriggerPolicy::DerivedIndex, &sql) {
+                panic!("{name} on derived table {table}: {problem}");
+            }
             continue;
         }
         let Some((trigger, tables)) = declared.get(name.as_str()) else {
@@ -404,12 +426,6 @@ impl TriggerClass {
     }
 }
 
-const ORDER_KEY: TriggerClass = TriggerClass::Stateless("the order key grammar refuses empty text");
-const SYNC_KEY: TriggerClass = TriggerClass::Stateless("the row key grammar refuses empty text");
-const ICON_SIZE: TriggerClass =
-    TriggerClass::Stateless("an icon group naming a managed file requires its size");
-const EMOJI_SIZE: TriggerClass =
-    TriggerClass::Stateless("the custom emoji asset group requires its size");
 const FOLDER_PATH: TriggerClass =
     TriggerClass::Stateless("a managed folder path must stay contained");
 const DESCRIPTION: TriggerClass =
@@ -439,28 +455,11 @@ const CLASSIFIED_ENGINE_TRIGGERS: &[(&str, TriggerClass)] = &[
 /// Triggers gated on the apply state are left out, and so are triggers on device local tables,
 /// because apply never writes those tables.
 const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
-    (
-        "calendar_event_archive_import_objects_sync_key_insert",
-        SYNC_KEY,
-    ),
-    (
-        "calendar_event_archive_import_objects_sync_key_update",
-        SYNC_KEY,
-    ),
-    (
-        "chat_access_profile_builtin_protected",
-        TriggerClass::Net("a forged change can edit a built-in profile"),
-    ),
-    ("chat_access_profile_builtin_revision_protected", CROSS_ROW),
-    (
-        "chat_access_profile_revision_immutable_delete",
-        IMMUTABLE_ROW,
-    ),
-    (
-        "chat_access_profile_revision_immutable_update",
-        IMMUTABLE_ROW,
-    ),
     ("chat_channels_conversation_kind_insert", CROSS_ROW),
+    (
+        "chat_scheduled_messages_direct_conversation_insert",
+        CROSS_ROW,
+    ),
     (
         "chat_communication_message_revision_immutable_update",
         IMMUTABLE_ROW,
@@ -468,57 +467,27 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ("chat_conversation_items_reply_thread_insert", CROSS_ROW),
     (
         "chat_participants_local_user_identity",
-        TriggerClass::Stateless("the participant row rule binds the local user to its key"),
+        TriggerClass::Stateless(
+            "the participant row rule binds the local user to the id derived from its person key",
+        ),
     ),
     (
-        "chat_teammate_channel_membership_identity_insert",
-        TriggerClass::MergeState("the membership cascades from its teammate"),
+        "chat_agent_channel_membership_identity_insert",
+        TriggerClass::MergeState("the membership cascades from its agent"),
     ),
-    ("chat_teammate_policy_identity_insert", CROSS_ROW),
-    ("chat_teammate_policy_immutable_delete", IMMUTABLE_ROW),
-    ("chat_teammate_policy_immutable_update", IMMUTABLE_ROW),
+    ("chat_agent_policy_identity_insert", CROSS_ROW),
+    ("chat_agent_policy_immutable_delete", IMMUTABLE_ROW),
+    ("chat_agent_policy_immutable_update", IMMUTABLE_ROW),
+    (
+        "chat_work_assignment_delegation_insert",
+        TriggerClass::Net("a forged child can omit a delegation field or name itself as parent"),
+    ),
     (
         "contact_card_prevent_delete",
         TriggerClass::Net("a forged change can delete the card"),
     ),
     ("music_library_items_description_limits_insert", DESCRIPTION),
     ("music_library_items_description_limits_update", DESCRIPTION),
-    ("music_playlist_memberships_order_key_insert", ORDER_KEY),
-    ("music_playlist_memberships_order_key_update", ORDER_KEY),
-    ("music_playlists_order_key_insert", ORDER_KEY),
-    ("music_playlists_order_key_update", ORDER_KEY),
-    ("project_checklist_items_order_key_insert", ORDER_KEY),
-    ("project_checklist_items_order_key_update", ORDER_KEY),
-    ("project_custom_emojis_asset_size_insert", EMOJI_SIZE),
-    ("project_custom_emojis_asset_size_update", EMOJI_SIZE),
-    ("project_custom_emojis_order_key_insert", ORDER_KEY),
-    ("project_custom_emojis_order_key_update", ORDER_KEY),
-    ("project_custom_field_options_order_key_insert", ORDER_KEY),
-    ("project_custom_field_options_order_key_update", ORDER_KEY),
-    ("project_custom_fields_order_key_insert", ORDER_KEY),
-    ("project_custom_fields_order_key_update", ORDER_KEY),
-    ("project_groups_icon_size_insert", ICON_SIZE),
-    ("project_groups_icon_size_update", ICON_SIZE),
-    ("project_groups_order_key_insert", ORDER_KEY),
-    ("project_groups_order_key_update", ORDER_KEY),
-    ("project_priorities_order_key_insert", ORDER_KEY),
-    ("project_priorities_order_key_update", ORDER_KEY),
-    ("project_sections_order_key_insert", ORDER_KEY),
-    ("project_sections_order_key_update", ORDER_KEY),
-    ("project_statuses_order_key_insert", ORDER_KEY),
-    ("project_statuses_order_key_update", ORDER_KEY),
-    ("project_tags_order_key_insert", ORDER_KEY),
-    ("project_tags_order_key_update", ORDER_KEY),
-    ("project_task_event_links_sync_key_insert", SYNC_KEY),
-    ("project_task_event_links_sync_key_update", SYNC_KEY),
-    ("project_task_tag_links_sync_key_insert", SYNC_KEY),
-    ("project_task_tag_links_sync_key_update", SYNC_KEY),
-    ("project_tasks_order_key_insert", ORDER_KEY),
-    ("project_tasks_order_key_update", ORDER_KEY),
-    ("project_view_preferences_sync_key_insert", SYNC_KEY),
-    ("project_view_preferences_sync_key_update", SYNC_KEY),
-    ("project_views_order_key_insert", ORDER_KEY),
-    ("project_views_order_key_update", ORDER_KEY),
     (
         "project_working_folders_managed_relative_path_shape_insert",
         FOLDER_PATH,
@@ -527,10 +496,6 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
         "project_working_folders_managed_relative_path_shape_update",
         FOLDER_PATH,
     ),
-    ("projects_icon_size_insert", ICON_SIZE),
-    ("projects_icon_size_update", ICON_SIZE),
-    ("projects_order_key_insert", ORDER_KEY),
-    ("projects_order_key_update", ORDER_KEY),
 ];
 
 fn aborts(sql: &str) -> bool {
@@ -745,6 +710,17 @@ fn the_policy_scanner_refuses_triggers_that_break_their_policy() {
     let replaces = "CREATE TRIGGER t AFTER INSERT ON quick_notes BEGIN
         REPLACE INTO quick_notes_search_fts (note_id, title) VALUES (NEW.id, replace(NEW.title, 'a', 'b')); END";
     assert_eq!(violation(TriggerPolicy::DerivedIndex, replaces), None);
+
+    let queues = "CREATE TRIGGER t AFTER DELETE ON chat_scratch_generations BEGIN
+        INSERT INTO chat_deleted_run_cleanup_jobs (target_id) VALUES (OLD.id)
+        ON CONFLICT (target_id) DO NOTHING; END";
+    assert_eq!(violation(TriggerPolicy::DeviceQueue, queues), None);
+    let queues_replicated = "CREATE TRIGGER t AFTER DELETE ON chat_scratch_generations BEGIN
+        INSERT INTO quick_note_tags (id) VALUES (OLD.id); END";
+    assert!(violation(TriggerPolicy::DeviceQueue, queues_replicated).is_some());
+    let drains = "CREATE TRIGGER t AFTER DELETE ON chat_scratch_generations BEGIN
+        DELETE FROM chat_deleted_run_cleanup_jobs WHERE target_id = OLD.id; END";
+    assert!(violation(TriggerPolicy::DeviceQueue, drains).is_some());
 }
 
 #[test]

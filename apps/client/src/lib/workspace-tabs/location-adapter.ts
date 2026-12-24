@@ -1,6 +1,12 @@
 import type { View } from "$lib/navigation";
 import type { WorkspaceLocationAdapter } from "$lib/stores/workspace-tabs.svelte";
-import { kindLocation, type WorkspacePaneScope, type WorkspaceTabItem, type WorkspaceTabLocation } from "./model";
+import {
+  kindLocation,
+  type ProjectContentPlace,
+  type WorkspacePaneScope,
+  type WorkspaceTabItem,
+  type WorkspaceTabLocation,
+} from "./model";
 
 /** The Projects store surface a tab location reads and restores. */
 export interface WorkspaceLocationProjects<TView extends { id: string }> {
@@ -12,8 +18,8 @@ export interface WorkspaceLocationProjects<TView extends { id: string }> {
   /** Display name of a project view, or null when it is not loaded. */
   viewName(projectId: string, viewId: string): string | null;
   viewsForProject(projectId: string): readonly TView[];
-  /** The other kind a project view hosts, such as Notes, or null for a task view or one not loaded. */
-  hostedView(projectId: string, viewId: string): View | null;
+  /** The kind a project's Notes or Chat view shows, or null for a task view or one not loaded. */
+  contentView(projectId: string, viewId: string): View | null;
   selectProject(projectId: string): Promise<void>;
   selectView(view: TView): void;
 }
@@ -29,9 +35,15 @@ export interface WorkspaceLocationNotes {
 /** The Chat store surface a tab location reads and restores. */
 export interface WorkspaceLocationChat {
   readonly selectedChannelId: string | null;
+  /** The reply thread the Chat view shows on its own, or null when it shows a channel. */
+  readonly replyThreadTabId: string | null;
   selectChannel(channelId: string): Promise<void>;
+  /** Show one reply thread of a channel on its own. */
+  showReplyThreadTab(channelId: string, replyThreadId: string): Promise<void>;
   /** Name of a loaded channel, or null when it is not loaded. */
   channelName(projectId: string, channelId: string): string | null;
+  /** Title of a reply thread shown on its own, or null when its channel is not loaded. */
+  replyThreadTitle(projectId: string, channelId: string, replyThreadId: string): string | null;
 }
 
 export interface WorkspaceLocationStores<TView extends { id: string }> {
@@ -40,23 +52,48 @@ export interface WorkspaceLocationStores<TView extends { id: string }> {
   chat: WorkspaceLocationChat;
 }
 
+function readContentPlace<TView extends { id: string }>(
+  view: View | null,
+  stores: WorkspaceLocationStores<TView>,
+): ProjectContentPlace | null {
+  if (view === "notes") {
+    const id = stores.notes.selectedPageId;
+    return id ? { type: "notes-page", id } : null;
+  }
+  if (view === "chat") {
+    const channelId = stores.chat.selectedChannelId;
+    if (!channelId) return null;
+    const replyThreadId = stores.chat.replyThreadTabId;
+    return replyThreadId
+      ? { type: "chat-reply-thread", id: replyThreadId, channelId }
+      : { type: "chat-channel", id: channelId };
+  }
+  return null;
+}
+
 function readItem<TView extends { id: string }>(
   kind: View,
+  projectId: string | null,
   stores: WorkspaceLocationStores<TView>,
 ): WorkspaceTabItem | null {
   if (kind === "projects") {
     const id = stores.projects.activeViewId;
-    return id ? { type: "project-view", id } : null;
+    if (!id) return null;
+    const place = projectId ? readContentPlace(stores.projects.contentView(projectId, id), stores) : null;
+    return place ? { type: "project-view", id, place } : { type: "project-view", id };
   }
-  if (kind === "notes") {
-    const id = stores.notes.selectedPageId;
-    return id ? { type: "notes-page", id } : null;
-  }
-  if (kind === "chat") {
-    const id = stores.chat.selectedChannelId;
-    return id ? { type: "chat-channel", id } : null;
-  }
-  return null;
+  return readContentPlace(kind, stores);
+}
+
+function placeTitle<TView extends { id: string }>(
+  place: ProjectContentPlace,
+  projectId: string | null,
+  stores: WorkspaceLocationStores<TView>,
+): string | null {
+  if (place.type === "notes-page") return stores.notes.pageTitle(place.id);
+  if (!projectId) return null;
+  if (place.type === "chat-channel") return stores.chat.channelName(projectId, place.id);
+  return stores.chat.replyThreadTitle(projectId, place.channelId, place.id);
 }
 
 function itemTitle<TView extends { id: string }>(
@@ -65,28 +102,49 @@ function itemTitle<TView extends { id: string }>(
 ): string | null {
   const { item, projectId } = location;
   if (!item) return null;
-  if (item.type === "notes-page") return stores.notes.pageTitle(item.id);
+  if (item.type !== "project-view") return placeTitle(item, projectId, stores);
   if (!projectId) return null;
-  if (item.type === "project-view") return stores.projects.viewName(projectId, item.id);
-  if (item.type === "chat-channel") return stores.chat.channelName(projectId, item.id);
-  return null;
+  return item.place ? placeTitle(item.place, projectId, stores) : stores.projects.viewName(projectId, item.id);
 }
 
+async function applyPlace<TView extends { id: string }>(
+  place: ProjectContentPlace,
+  stores: WorkspaceLocationStores<TView>,
+): Promise<void> {
+  if (place.type === "notes-page") {
+    if (stores.notes.selectedPageId !== place.id) await stores.notes.selectPage(place.id);
+  } else if (place.type === "chat-channel") {
+    const { chat } = stores;
+    if (chat.selectedChannelId !== place.id || chat.replyThreadTabId !== null) await chat.selectChannel(place.id);
+  } else {
+    const { chat } = stores;
+    if (chat.selectedChannelId === place.channelId && chat.replyThreadTabId === place.id) return;
+    await chat.showReplyThreadTab(place.channelId, place.id);
+  }
+}
+
+/**
+ * Restore an item. A project view restores its page or channel before the view itself, so Notes or Chat
+ * mounts already showing that place instead of first aligning to the project's home.
+ */
 async function applyItem<TView extends { id: string }>(
   location: WorkspaceTabLocation,
   stores: WorkspaceLocationStores<TView>,
+  isCurrent: () => boolean,
 ): Promise<void> {
   const item = location.item;
   if (!item) return;
-  if (item.type === "project-view") {
-    if (!location.projectId) return;
-    const view = stores.projects.viewsForProject(location.projectId).find((candidate) => candidate.id === item.id);
-    if (view) stores.projects.selectView(view);
-  } else if (item.type === "notes-page") {
-    if (stores.notes.selectedPageId !== item.id) await stores.notes.selectPage(item.id);
-  } else if (item.type === "chat-channel") {
-    if (stores.chat.selectedChannelId !== item.id) await stores.chat.selectChannel(item.id);
+  if (item.type !== "project-view") {
+    await applyPlace(item, stores);
+    return;
   }
+  if (!location.projectId) return;
+  if (item.place) {
+    await applyPlace(item.place, stores);
+    if (!isCurrent()) return;
+  }
+  const view = stores.projects.viewsForProject(location.projectId).find((candidate) => candidate.id === item.id);
+  if (view) stores.projects.selectView(view);
 }
 
 /**
@@ -104,10 +162,14 @@ export function createWorkspaceLocationAdapter<TView extends { id: string }>(
     read(kind, scope = "primary") {
       if (kind === "calendar") return kindLocation(kind);
       const stores = scoped(scope);
-      return { kind, projectId: stores.projects.selectedProjectId, item: readItem(kind, stores) };
+      const projectId = stores.projects.selectedProjectId;
+      return { kind, projectId, item: readItem(kind, projectId, stores) };
     },
     itemTitle(location) {
       return itemTitle(location, primary);
+    },
+    viewTitle({ projectId, item }) {
+      return projectId && item?.type === "project-view" ? primary.projects.viewName(projectId, item.id) : null;
     },
     projectName(projectId) {
       return primary.projects.projectName(projectId);
@@ -115,7 +177,7 @@ export function createWorkspaceLocationAdapter<TView extends { id: string }>(
     paneView(location) {
       const { kind, projectId, item } = location;
       if (kind !== "projects" || !projectId || item?.type !== "project-view") return kind;
-      return primary.projects.hostedView(projectId, item.id) ?? kind;
+      return primary.projects.contentView(projectId, item.id) ?? kind;
     },
     async apply(location, isCurrent, scope = "primary") {
       if (location.kind === "calendar") return;
@@ -127,7 +189,7 @@ export function createWorkspaceLocationAdapter<TView extends { id: string }>(
         await stores.projects.selectProject(projectId);
         if (!isCurrent() || stores.projects.selectedProjectId !== projectId) return;
       }
-      await applyItem(location, stores);
+      await applyItem(location, stores, isCurrent);
     },
   };
 }

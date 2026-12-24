@@ -15,6 +15,7 @@ pub struct MobileExactAlarmStatus {
 #[serde(rename_all = "camelCase")]
 pub struct MobileBackgroundExecutionStatus {
     manufacturer: String,
+    app_label: String,
     autostart_settings_available: bool,
     background_restricted: bool,
     battery_optimization_exempt: bool,
@@ -32,6 +33,7 @@ pub fn mobile_notification_background_execution_status<R: Runtime>(
         let status = app.mobile_notifications().background_execution_status()?;
         Ok(MobileBackgroundExecutionStatus {
             manufacturer: status.manufacturer,
+            app_label: status.app_label,
             autostart_settings_available: status.autostart_settings_available,
             background_restricted: status.background_restricted,
             battery_optimization_exempt: status.battery_optimization_exempt,
@@ -70,10 +72,36 @@ pub fn mobile_notification_open_background_execution_settings<R: Runtime>(
     }
 }
 
+/// Which Android reminder channel a channel request names.
+#[derive(Clone, Copy)]
+enum ReminderChannel {
+    Calendar,
+    QuickNotes,
+}
+
 /// Ensure Android's Calendar reminder channel follows the device notification sound.
 #[tauri::command]
 pub fn mobile_notification_ensure_calendar_channel<R: Runtime>(
     app: AppHandle<R>,
+    name: String,
+    description: String,
+) -> Result<(), String> {
+    ensure_reminder_channel(app, ReminderChannel::Calendar, name, description)
+}
+
+/// Ensure Android's Quick note reminder channel follows the device notification sound.
+#[tauri::command]
+pub fn mobile_notification_ensure_quick_note_channel<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    description: String,
+) -> Result<(), String> {
+    ensure_reminder_channel(app, ReminderChannel::QuickNotes, name, description)
+}
+
+fn ensure_reminder_channel<R: Runtime>(
+    app: AppHandle<R>,
+    channel: ReminderChannel,
     name: String,
     description: String,
 ) -> Result<(), String> {
@@ -88,14 +116,21 @@ pub fn mobile_notification_ensure_calendar_channel<R: Runtime>(
     {
         use ganbaru_mobile_notifications::MobileNotificationsExt;
 
-        app.mobile_notifications()
-            .ensure_calendar_channel(name.trim(), description.trim())
+        let notifications = app.mobile_notifications();
+        match channel {
+            ReminderChannel::Calendar => {
+                notifications.ensure_calendar_channel(name.trim(), description.trim())
+            }
+            ReminderChannel::QuickNotes => {
+                notifications.ensure_quick_note_reminder_channel(name.trim(), description.trim())
+            }
+        }
     }
 
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, name, description);
-        Err("Calendar notification channels are only available on Android".to_string())
+        let _ = (app, channel, name, description);
+        Err("reminder notification channels are only available on Android".to_string())
     }
 }
 

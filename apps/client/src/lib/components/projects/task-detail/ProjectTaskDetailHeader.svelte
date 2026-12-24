@@ -11,12 +11,15 @@
     title,
     onTitleChange,
     onClose,
+    editable = true,
   }: {
     task: ProjectTask | null;
     projectName: string;
     title: string;
     onTitleChange: (value: string) => void;
     onClose: () => void;
+    /** Whether the viewer may rename the task. */
+    editable?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -30,6 +33,7 @@
         value={title}
         aria-label={t("projects.detail.titleLabel")}
         placeholder={t("projects.detail.titlePlaceholder")}
+        readonly={!editable}
         class="min-h-10 min-w-0 flex-1 rounded-md bg-transparent px-1 text-xl font-semibold tracking-tight text-foreground"
         oninput={(event) => onTitleChange(event.currentTarget.value)}
       />

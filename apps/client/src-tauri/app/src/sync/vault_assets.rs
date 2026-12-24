@@ -2,7 +2,7 @@
 //! Reads and staging use the vault root resolved when the store opens, and opening removes the
 //! stale temporary files that transfers of a stopped process left. Each commit holds the
 //! replicated asset permit of the domain that owns the asset class for that one file, so a vault
-//! handoff fences it, and tells the frontend which tables reference the arrived asset so views
+//! replacement fences it, and tells the frontend which tables reference the arrived asset so views
 //! waiting for it load again.
 
 use super::assets::{
@@ -12,7 +12,7 @@ use super::assets::{
 use super::host::SyncHost;
 use ganbaru_music_library::managed_artwork;
 use ganbaru_notes::assets::{files, page_covers, page_icons};
-use ganbaru_quick_notes::images;
+use ganbaru_quick_notes::{images, recordings};
 use ganbaru_sync::Engine;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::manifest::vault::chat::ATTACHMENTS_CLASS;
@@ -20,7 +20,7 @@ use ganbaru_sync::manifest::vault::music::ARTWORK_CLASS;
 use ganbaru_sync::manifest::vault::notes::{FILES_CLASS, PAGE_COVERS_CLASS, PAGE_ICONS_CLASS};
 use ganbaru_sync::manifest::vault::preferences::PROFILE_CLASS;
 use ganbaru_sync::manifest::vault::projects::ICON_CLASS;
-use ganbaru_sync::manifest::vault::quick_notes::IMAGES_CLASS;
+use ganbaru_sync::manifest::vault::quick_notes::{IMAGES_CLASS, RECORDINGS_CLASS};
 use std::path::PathBuf;
 
 pub(super) struct ActiveVaultAssets<H: SyncHost> {
@@ -42,6 +42,7 @@ impl<H: SyncHost> ActiveVaultAssets<H> {
         let files = ContentAddressedStore::new(root.clone())
             .with_in_flight(InFlightAssets::process())
             .with_check(&IMAGES_CLASS, images::check_synced_image)
+            .with_check(&RECORDINGS_CLASS, recordings::check_synced_recording)
             .with_check(&ARTWORK_CLASS, managed_artwork::check_synced_artwork)
             .with_check(
                 &ICON_CLASS,

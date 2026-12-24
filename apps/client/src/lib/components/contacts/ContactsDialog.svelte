@@ -20,10 +20,13 @@
     layer = "first",
     initialFocus = null,
     cancelLabel = null,
+    cancelDisabled = false,
     confirmLabel = null,
     confirmDisabled = false,
     onConfirm,
+    onCancel,
     onClose,
+    routeKey,
     children,
   }: {
     title: string;
@@ -32,11 +35,16 @@
     layer?: "first" | "second";
     initialFocus?: HTMLElement | null;
     cancelLabel?: string | null;
+    cancelDisabled?: boolean;
     confirmLabel?: string | null;
     confirmDisabled?: boolean;
     /** Runs the confirmation; when absent the confirm button keeps its final look but stays unavailable. */
     onConfirm?: () => void;
+    /** Runs the cancel button when it does something other than closing, such as going back a screen. */
+    onCancel?: () => void;
     onClose: () => void;
+    /** Sees a key before the dialog, which keeps keys from its content, and answers whether it claimed it. */
+    routeKey?: (event: KeyboardEvent) => boolean;
     children: Snippet;
   } = $props();
 
@@ -51,6 +59,7 @@
       trapModalTabKey(dialog, event);
       return;
     }
+    if (routeKey?.(event)) return;
     if (event.key !== "Escape" || dialog?.querySelector("[data-app-floating-surface]")) return;
     event.preventDefault();
     onClose();
@@ -107,7 +116,7 @@
     {#if cancelLabel || confirmLabel}
       <footer class="flex justify-end gap-2 px-5 pt-2 pb-4">
         {#if cancelLabel}
-          <button type="button" class="contacts-dialog-button secondary" onclick={onClose}>{cancelLabel}</button>
+          <button type="button" class="contacts-dialog-button secondary" disabled={cancelDisabled} onclick={onCancel ?? onClose}>{cancelLabel}</button>
         {/if}
         {#if confirmLabel && onConfirm}
           <button type="button" class="contacts-dialog-button primary" disabled={confirmDisabled} onclick={onConfirm}>{confirmLabel}</button>

@@ -293,6 +293,8 @@ export function projectTaskDetailCustomFieldDirty(input: {
   value: ProjectCustomFieldValue | undefined;
   optionValues: readonly ProjectCustomFieldOption[];
 }): boolean {
+  // A person field saves each change from its picker, so it never holds an unsaved draft.
+  if (input.field.fieldType === "person") return false;
   if (projectCustomFieldUsesTextValue(input.field.fieldType)) {
     return (input.drafts.textDrafts[input.field.id] ?? "") !== (input.value?.textValue ?? "");
   }
@@ -358,6 +360,7 @@ export function projectTaskDetailCustomFieldSaveDraft(input: {
       numberValue,
       dateValue,
       checkboxValue,
+      personEntries: [],
       optionIds,
     },
   };

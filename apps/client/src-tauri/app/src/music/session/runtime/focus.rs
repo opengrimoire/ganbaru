@@ -103,7 +103,7 @@ impl Owner {
             {
                 self.focus_pause(false).await?;
             }
-            #[cfg(desktop)]
+            #[cfg(not(target_os = "ios"))]
             if effect.mode == FocusMode::Stopped {
                 self.release_run_soundscape().await?;
             }
@@ -191,7 +191,7 @@ impl Owner {
 
     /// Ends the soundscape a phase started as soon as its run ends. The Calendar poll ends it too
     /// once nothing is active, but only after its interval.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     async fn release_run_soundscape(&mut self) -> MusicLibraryResult<()> {
         let _permit = self.write_permit().await?;
         let mut connection = self

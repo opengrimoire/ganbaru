@@ -16,12 +16,19 @@
   let commandCopied = $state(false);
   let commandCopyTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** The offered version, as the change from the running one when both are known. */
+  const offeredVersion = $derived(
+    updates.currentVersion && updates.latestVersion
+      ? t("updates.panel.versionChange", updates.currentVersion, updates.latestVersion)
+      : (updates.latestVersion ?? "unknown"),
+  );
+
   const message = $derived(
     updates.status === "installed"
       ? t("updates.installedRestarting")
-      : updates.status === "downloading"
+      : updates.status === "downloading" || updates.status === "installing"
         ? updates.statusCopy
-        : t("updates.promptAvailable", updates.latestVersion ?? "unknown"),
+        : t("updates.promptAvailable", offeredVersion),
   );
 
   async function openReleasePage(): Promise<void> {
@@ -32,7 +39,7 @@
       await openUrl(url);
     } catch (error: unknown) {
       console.error("Failed to open release page:", error);
-      settingsLauncher.open("updates");
+      settingsLauncher.open("about");
     }
   }
 
@@ -48,7 +55,7 @@
       }, 1600);
     } catch (error: unknown) {
       console.error("Failed to copy update command:", error);
-      settingsLauncher.open("updates");
+      settingsLauncher.open("about");
     }
   }
 
@@ -90,16 +97,16 @@
 
       {#if updates.status === "available"}
         <div class="mt-2 flex flex-wrap gap-1.5">
-          {#if updates.primaryAction === "self-updater"}
+          {#if updates.primaryAction === "self-updater" || updates.primaryAction === "package-update"}
             <button
               type="button"
               class="inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 text-[0.8rem] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus:outline-none focus:ring-1 focus:ring-ring"
               onclick={() => {
-                void updates.installUpdate();
+                void updates.installOffered();
               }}
             >
               <Download size={14} strokeWidth={2} aria-hidden="true" />
-              <span>{t("updates.updateAndRestart")}</span>
+              <span>{t("updates.panel.update")}</span>
             </button>
           {:else if updates.primaryAction === "copy-command" && updates.copyCommand}
             <button

@@ -6,6 +6,8 @@ import type { NotesChildDatabaseBlock, NotesDatabaseView, NotesFolder, NotesNavi
 import { applyBlockUpdate } from "$lib/notes/blocks/factory";
 import { createProvisionalNotesPage } from "$lib/notes/pages/creation";
 import type { SidebarSortOrder } from "$lib/utils/sidebar-order";
+import MobileTopBarLeading from "$lib/components/mobile/MobileTopBarLeading.svelte";
+import { createWorkspaceTab, kindLocation } from "$lib/workspace-tabs/model";
 import NotesWorkspaceHeader from "./NotesWorkspaceHeader.svelte";
 
 const notesState = vi.hoisted(() => ({
@@ -68,7 +70,6 @@ vi.mock("$lib/stores/projects.svelte", () => {
 const group = {
   id: "group-1",
   name: "Routine",
-  icon: "repeat",
   orderKey: "a0",
   collapsed: false,
   createdAt: "2026-07-26T12:00:00.000Z",
@@ -79,7 +80,6 @@ const project = {
   id: "project-1",
   groupId: group.id,
   name: "Learning",
-  icon: "graduation-cap",
   orderKey: "a0",
   status: "active" as const,
   defaultEventName: null,
@@ -124,6 +124,13 @@ const page: NotesPage = {
   source_last_edited_time: null,
 };
 
+/** The written label of a breadcrumb button, without the initials its avatar draws. */
+function buttonLabel(button: HTMLElement): string {
+  const copy = button.cloneNode(true) as HTMLElement;
+  for (const avatar of copy.querySelectorAll(".picture-avatar")) avatar.remove();
+  return copy.textContent?.trim() ?? "";
+}
+
 describe("NotesWorkspaceHeader", () => {
   const mounted: { target: HTMLDivElement; component: ReturnType<typeof mount> }[] = [];
 
@@ -153,6 +160,20 @@ describe("NotesWorkspaceHeader", () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
   });
+
+  /** Renders the phone top bar's leading slot, where the header places its context switcher. */
+  function mountTopBarLeading(): HTMLDivElement {
+    flushSync();
+    const target = document.createElement("div");
+    document.body.append(target);
+    const component = mount(MobileTopBarLeading, {
+      target,
+      props: { tab: createWorkspaceTab("tab-1", kindLocation("notes")), project: null },
+    });
+    mounted.push({ target, component });
+    flushSync();
+    return target;
+  }
 
   function setup(
     selectedPage: NotesPage | null = page,
@@ -209,8 +230,8 @@ describe("NotesWorkspaceHeader", () => {
       parent: { type: "page_id", page_id: parent.id }, project_id: parent.project_id,
     }).page;
     const header = setup(child, [parent, child]);
-    const labels = Array.from(header.querySelectorAll("button")).map((button) => button.textContent?.trim());
-    expect(labels.filter((label) => ["Routine", "Learning", "Main note", "Sub-note"].includes(label ?? "")))
+    const labels = Array.from(header.querySelectorAll("button")).map(buttonLabel);
+    expect(labels.filter((label) => ["Routine", "Learning", "Main note", "Sub-note"].includes(label)))
       .toEqual(["Routine", "Learning", "Main note", "Sub-note"]);
   });
 
@@ -247,9 +268,8 @@ describe("NotesWorkspaceHeader", () => {
       parent: { type: "page_id", page_id: parent.id }, project_id: parent.project_id,
     }).page;
     const header = setup(child, [parent, child], true);
-    const switchers = header.querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
+    const switchers = mountTopBarLeading().querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
     expect(switchers).toHaveLength(1);
-    expect(switchers[0].textContent?.trim()).toBe("Learning");
     expect(switchers[0].getAttribute("aria-label")).toContain("Learning");
     expect(header.textContent).not.toContain("Routine");
     expect(header.textContent).not.toContain("Main note");
@@ -257,9 +277,7 @@ describe("NotesWorkspaceHeader", () => {
     switchers[0].click();
     flushSync();
     expect(switchers[0].getAttribute("aria-expanded")).toBe("true");
-    switchers[0].click();
-    flushSync();
-    expect(switchers[0].getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("[data-project-sidebar]")).not.toBeNull();
   });
 
   it("opens the explorer panel from a mobile note and collapses the empty action row at project home", () => {
@@ -279,7 +297,7 @@ describe("NotesWorkspaceHeader", () => {
     expect(projectHome.querySelector('button[aria-label="New note"]')).toBeNull();
   });
 
-  it("keeps the mobile action row at project home while Projects hosts Notes, for the project view switcher", () => {
+  it("keeps the mobile action row at project home inside a project, for the project view switcher", () => {
     const switcher = createRawSnippet(() => ({ render: () => "<button data-test-view-switcher>Views</button>" }));
     const projectHome = setup(null, [], true, vi.fn(), vi.fn(), switcher);
     expect(projectHome.querySelector('[data-notes-mobile-action-row="visible"]')).not.toBeNull();
@@ -369,12 +387,12 @@ describe("NotesWorkspaceHeader", () => {
     const header = setup(owner);
     await tick();
     const projectTrigger = Array.from(header.querySelectorAll<HTMLButtonElement>("button"))
-      .find((button) => button.textContent?.trim() === "Learning");
+      .find((button) => buttonLabel(button) === "Learning");
     expect(projectTrigger).toBeDefined();
     projectTrigger!.dispatchEvent(new Event("pointerenter"));
     await vi.waitFor(() => expect(header.querySelector('[role="dialog"] input')).not.toBeNull());
     const projectRow = Array.from(header.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
-      .find((button) => button.textContent?.trim() === "Learning");
+      .find((button) => buttonLabel(button) === "Learning");
     expect(projectRow).toBeDefined();
     projectRow!.focus();
     await vi.waitFor(() => expect(header.querySelector('[role="dialog"] button[aria-label="Reading"]')).not.toBeNull());

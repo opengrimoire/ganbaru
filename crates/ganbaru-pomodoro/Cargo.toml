@@ -13,6 +13,10 @@ doctest = false
 [lints]
 workspace = true
 
+[features]
+# Exposes pool-level adaptive evidence reads to other crates' tests, such as the query plan guard.
+test-support = []
+
 [dependencies]
 chrono = { workspace = true }
 ganbaru-db = { workspace = true }
@@ -21,4 +25,5 @@ sqlx = { workspace = true }
 
 [dev-dependencies]
 ganbaru-db = { workspace = true, features = ["test-support"] }
+serde_json = { workspace = true }
 tokio = { workspace = true }

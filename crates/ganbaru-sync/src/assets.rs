@@ -6,9 +6,9 @@
 //! function owns asset paths. A domain adapter reports the references a group value holds
 //! ([`crate::DomainAdapter::asset_refs`]), and [`crate::Engine::referenced_assets`] lists every
 //! reference of live rows, open conflicts, and recovery offers, which sync moves between devices.
-//! A `Local` table, or an unconverted table a domain declares for its asset columns, may also
-//! declare [`LocalAssetColumn`]s, whose files the sweep keeps without moving them, and
-//! [`crate::Engine::kept_asset_digests`] lists both kinds.
+//! A `Local` table may also declare [`LocalAssetColumn`]s, whose files the sweep keeps without
+//! moving them, and [`crate::Engine::kept_asset_digests`] lists both kinds.
+//! [`AssetReferenceScan`] reads the same places in bounded batches for the files a sweep listed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -25,6 +25,11 @@ use crate::manifest::{DomainManifest, GroupSpec, TableSpec};
 use crate::merge::group_id;
 use crate::seal::read_group_value;
 use crate::sql::ident;
+
+mod kept;
+mod reach;
+
+pub use kept::{AssetDigest, AssetReferenceScan};
 
 /// Vault-relative directory holding every asset class.
 pub const ASSETS_DIR: &str = "assets";
@@ -57,6 +62,7 @@ pub const CONTENT_TYPE_EXTENSIONS: &[(&str, &str)] = &[
     ("audio/wav", "wav"),
     ("audio/ogg", "ogg"),
     ("audio/mp4", "m4a"),
+    ("audio/webm", "webm"),
     ("video/mp4", "mp4"),
     ("video/quicktime", "mov"),
     ("video/x-msvideo", "avi"),
@@ -182,34 +188,7 @@ impl LocalDigest {
 /// or the domain declares no class at all.
 pub(crate) fn local_asset_problems(domain: &DomainManifest) -> Vec<String> {
     let mut problems = Vec::new();
-    for table in domain.unconverted {
-        if !table.triggers.is_empty() {
-            problems.push(format!(
-                "{}: an unconverted table declares no triggers",
-                table.name
-            ));
-        }
-        if table.assets.is_empty() {
-            problems.push(format!(
-                "{}: an unconverted table is declared only for its asset columns",
-                table.name
-            ));
-        }
-        let classified = domain.tables.iter().any(|known| known.name == table.name)
-            || domain.derived.contains(&table.name)
-            || domain
-                .local
-                .iter()
-                .chain(domain.engine)
-                .any(|known| known.name == table.name);
-        if classified {
-            problems.push(format!(
-                "{}: an unconverted table is not also classified",
-                table.name
-            ));
-        }
-    }
-    for table in domain.local.iter().chain(domain.unconverted) {
+    for table in domain.local {
         for column in table.assets {
             let name = format!("{}.{}", table.name, column.column);
             let classes = column.digest.classes();
@@ -426,16 +405,15 @@ impl Engine {
         tables
     }
 
-    /// `Local` and declared unconverted tables whose asset columns may name files of `class`, so
-    /// a sweep knows the class has references even when no replicated table holds one. Empty for
-    /// an unregistered class.
+    /// `Local` tables whose asset columns may name files of `class`, so a sweep knows the class
+    /// has references even when no replicated table holds one. Empty for an unregistered class.
     pub fn local_asset_tables(&self, class: &AssetClass) -> Vec<&'static str> {
         let mut tables = Vec::new();
         for domain in self.manifest().domains {
             if !domain.assets.contains(class) {
                 continue;
             }
-            for table in domain.local.iter().chain(domain.unconverted) {
+            for table in domain.local {
                 if table.assets.iter().any(|column| column.digest.names(class)) {
                     tables.push(table.name);
                 }
@@ -445,13 +423,12 @@ impl Engine {
     }
 
     /// The class name and digest of every file the asset sweep keeps: each
-    /// [`Engine::referenced_assets`] reference, each file a row of a `Local` or declared
-    /// unconverted table names through a declared [`LocalAssetColumn`], and each file an
-    /// undecided late change or a displaced version references, which only exclusion can bring
-    /// back.
+    /// [`Engine::referenced_assets`] reference, each file a row of a `Local` table names through
+    /// a declared [`LocalAssetColumn`], and each file an undecided late change or a displaced
+    /// version references, which only exclusion can bring back.
     ///
-    /// Every read runs in one transaction, so the set describes one database state even while
-    /// a pass applies or seals on another connection.
+    /// Every read runs in one transaction and holds the whole set in memory, so a sweep asks
+    /// [`AssetReferenceScan`] instead, which must name the same files.
     pub async fn kept_asset_digests(
         &self,
         conn: &mut SqliteConnection,
@@ -473,7 +450,7 @@ impl Engine {
             .map(|asset| (asset.class.name, asset.sha256))
             .collect::<BTreeSet<_>>();
         for domain in self.manifest().domains {
-            for table in domain.local.iter().chain(domain.unconverted) {
+            for table in domain.local {
                 for column in table.assets {
                     for value in local_asset_values(conn, table.name, column).await? {
                         if let Some((class, digest)) = column.digest.resolve(domain, &value) {

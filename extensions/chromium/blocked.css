@@ -1,0 +1,89 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  margin: 0;
+  padding: 24px;
+  background: var(--page);
+  color: var(--foreground);
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+/* The page appears complete, with the site it replaced. */
+main {
+  display: flex;
+  visibility: hidden;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 640px;
+  text-align: center;
+}
+
+main.ready {
+  visibility: visible;
+}
+
+.site-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+.site-icon.missing {
+  visibility: hidden;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+h1 {
+  max-width: 100%;
+  margin-top: 20px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 40px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.copy {
+  margin-top: 8px;
+  color: var(--muted-foreground);
+}
+
+/* The line keeps its height, so the button stays in place when the text changes. */
+.detail {
+  min-height: 22px;
+  margin-top: 16px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+button {
+  height: 36px;
+  margin-top: 24px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--button);
+  color: var(--button-foreground);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+button:hover {
+  opacity: 0.9;
+}

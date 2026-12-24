@@ -122,10 +122,26 @@ pub(crate) async fn elided_value(
     {
         return Ok(value);
     }
+    operation_value(engine, conn, table.id, key, group, writer, seq, hash).await
+}
+
+/// The value of one elided version that the domain row does not hold: the group value of the
+/// operation `(writer, seq)` for this row.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn operation_value(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    table: TableId,
+    key: &str,
+    group: GroupId,
+    writer: WriterId,
+    seq: Seq,
+    hash: &Digest32,
+) -> SyncResult<Value> {
     if let Some(value) = engine
         .bodies
         .lookup(writer, seq)
-        .and_then(|body| body_value(&body, table.id, key, group, hash))
+        .and_then(|body| body_value(&body, table, key, group, hash))
     {
         return Ok(value);
     }
@@ -143,7 +159,7 @@ pub(crate) async fn elided_value(
     }
     let operation = Envelope::decode(&envelope)
         .ok()
-        .and_then(|envelope| envelope.operation().ok())
+        .and_then(|envelope| engine.open(&envelope))
         .ok_or_else(|| corrupt("an applied operation does not decode"))?;
     let Content::Changes(changes) = operation.content else {
         return Err(corrupt("elided value names an operation without changes"));
@@ -155,7 +171,7 @@ pub(crate) async fn elided_value(
                 .or_insert(value.value);
         }
     }
-    let value = body_value(&body, table.id, key, group, hash);
+    let value = body_value(&body, table, key, group, hash);
     engine.bodies.store(writer, seq, Arc::new(body));
     value.ok_or_else(|| corrupt("elided value cannot be hydrated"))
 }

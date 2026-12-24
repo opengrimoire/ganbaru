@@ -1,7 +1,7 @@
 /**
  * Stable ID identifying a theme. Built-in IDs are "light" and "dark".
  * User themes use random lowercase UUIDs (see `generateThemeId`), so
- * themes created or imported on different linked devices never collide.
+ * themes created or imported on different enrolled devices never collide.
  */
 export type ThemeId = string;
 
@@ -86,7 +86,7 @@ export type CalendarColorDefaultMode =
  * a stored theme's stamp and this constant to render an opt-in "rebake"
  * banner so non-pinned colors do not silently drift across app updates.
  */
-export const DERIVATION_ENGINE_VERSION = 7;
+export const DERIVATION_ENGINE_VERSION = 1;
 
 /**
  * A built-in theme ships with the app, never persists to SQLite, and paints
@@ -142,6 +142,8 @@ export interface UserTheme {
   blendCanvas: string;
   /** Engine version stamp; drives the rebake banner. */
   derivationEngineVersion: number;
+  /** Engine version the seed tokens were derived with; "Reset all" restores the stamp to this. */
+  seedDerivationEngineVersion: number;
   /**
    * Default bundle used for the internal calendar area, including its day
    * and time headers: calendar surface, event palette, and calendar details.
@@ -572,6 +574,7 @@ export const BASE_APP_TOKENS: Readonly<
     "--status-declined-foreground": "#FFFFFF",
     "--action-confirm": "#059669",
     "--action-confirm-foreground": "#FFFFFF",
+    "--action-confirm-signal": "#007E52",
     "--status-accepted": "#059669",
     "--status-accepted-foreground": "#FFFFFF",
     "--status-tentative": "#F59E0B",
@@ -615,6 +618,7 @@ export const BASE_APP_TOKENS: Readonly<
     "--status-declined-foreground": "#FFFFFF",
     "--action-confirm": "#065F46",
     "--action-confirm-foreground": "#D1FAE5",
+    "--action-confirm-signal": "#12A57C",
     "--status-accepted": "#065F46",
     "--status-accepted-foreground": "#FFFFFF",
     "--status-tentative": "#F59E0B",

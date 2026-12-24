@@ -47,6 +47,8 @@ export interface ThemeRow {
   blend_canvas: string;
   seed_blend_canvas: string;
   derivation_engine_version: number;
+  /** Engine version the seed tokens were derived with; a reset to the seed restores it. */
+  seed_derivation_engine_version: number;
   calendar_default_mode: string;
   calendar_default_custom: string;
   seed_calendar_default_mode: string;
@@ -56,7 +58,7 @@ export interface ThemeRow {
   seed_icon_label: "light" | "dark";
   created_at_ms: number;
   updated_at_ms: number;
-  /** Whether concurrent saves on linked devices left content versions to choose from. */
+  /** Whether concurrent saves on enrolled devices left content versions to choose from. */
   has_conflict: boolean;
 }
 
@@ -79,6 +81,7 @@ export interface UserThemeWrite {
   blendCanvas: string;
   seedBlendCanvas: string;
   derivationEngineVersion: number;
+  seedDerivationEngineVersion: number;
   calendarDefaultMode: string;
   calendarDefaultCustom: string;
   seedCalendarDefaultMode: string;
@@ -165,7 +168,7 @@ export async function deleteTheme(id: string): Promise<void> {
  * dismissal. Used by the editor Save and the JSON-paste replace path.
  *
  * A save that changes nothing writes nothing, so it does not replicate
- * to linked devices or open a conflict there.
+ * to enrolled devices or open a conflict there.
  */
 export async function replaceThemeContent(write: UserThemeWrite): Promise<void> {
   await invoke<void>("themes_replace_content", {
@@ -183,31 +186,6 @@ export async function renameTheme(
     id,
     displayName,
   });
-}
-
-/**
- * Reset a single token to its seed value and seed isolated flag. Used by
- * the per-row reset icon in the editor.
- */
-export async function resetTokenToSeed(
-  id: string,
-  kind: TokenKind,
-  key: string,
-): Promise<void> {
-  await invoke<void>("themes_reset_token_to_seed", {
-    dbUrl: await activeDbUrl(),
-    id,
-    kind,
-    key,
-  });
-}
-
-/**
- * Restore every token, palette slot, and blend_canvas to its seed value.
- * Used by the editor footer's "Reset all" button.
- */
-export async function resetThemeToSeed(id: string): Promise<void> {
-  await invoke<void>("themes_reset_to_seed", { dbUrl: await activeDbUrl(), id });
 }
 
 export async function recordDismissal(
@@ -363,12 +341,12 @@ async function invokeConflict<T>(command: string, args: Record<string, unknown>)
   }
 }
 
-/** Reads the content versions that concurrent saves on linked devices left on a theme. */
+/** Reads the content versions that concurrent saves on enrolled devices left on a theme. */
 export async function getThemeConflict(id: string): Promise<ThemeConflict> {
   return mapThemeConflict(await invokeConflict<unknown>("themes_conflict", { id }));
 }
 
-/** Resolves a theme's content conflict on every linked device and returns the theme as it now stands. */
+/** Resolves a theme's content conflict on every enrolled device and returns the theme as it now stands. */
 export async function resolveThemeConflict(resolution: ThemeConflictResolution): Promise<UserThemeRead> {
   return sortedRead(await invokeConflict<UserThemeRead>("themes_resolve_conflict", { resolution }));
 }

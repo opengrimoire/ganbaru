@@ -170,6 +170,10 @@ function reviewCatalogChunkName(moduleId: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Compiles the entry and the main screens before Tauri opens the window. The screens load through dynamic imports, which
+ * Vite does not follow on its own, and a window that has to wait for them passes the native reveal timeout.
+ */
 async function warmTauriDevEntry(server: ViteDevServer): Promise<void> {
   const clientEnvironment = server.environments.client;
   const entry = await clientEnvironment.transformRequest("/src/main.ts");
@@ -180,17 +184,36 @@ async function warmTauriDevEntry(server: ViteDevServer): Promise<void> {
         "/src/MobileApp.svelte",
         "/src/lib/components/calendar/CalendarView.svelte",
       ]
-    : [];
+    : [
+        "/src/main-desktop.ts",
+        "/src/App.svelte",
+        "/src/lib/windows/desktop-workspace-readiness.ts",
+      ];
   await Promise.all(warmupUrls.map((url) => clientEnvironment.warmupRequest(url)));
   await server.waitForRequestsIdle();
 }
 
+/**
+ * Serves the page the Tauri window opens first, which answers once the main screens are compiled. The work starts with
+ * the server, while Cargo still builds: Tauri waits only for the port, so work that starts with the page would run
+ * against the native reveal timeout.
+ */
 function tauriDevReady(): Plugin {
   let readyPromise: Promise<void> | null = null;
   return {
     name: "ganbaru:tauri-dev-ready",
     apply: "serve",
     configureServer(server) {
+      const prepare = (): Promise<void> => {
+        readyPromise ??= warmTauriDevEntry(server).catch((error: unknown) => {
+          readyPromise = null;
+          throw error;
+        });
+        return readyPromise;
+      };
+      // A failure here is left to the page, which tries again and shows the error.
+      server.httpServer?.once("listening", () => void prepare().catch(() => undefined));
+
       server.middlewares.use((req, res, next) => {
         const requestUrl = req.url ? new URL(req.url, "http://localhost") : null;
         if (requestUrl?.pathname !== TAURI_DEV_READY_PATH) {
@@ -198,18 +221,14 @@ function tauriDevReady(): Plugin {
           return;
         }
 
-        readyPromise ??= warmTauriDevEntry(server);
-        readyPromise
+        prepare()
           .then(() => {
             res.statusCode = 302;
             res.setHeader("Location", "/");
             res.setHeader("Cache-Control", "no-store");
             res.end();
           })
-          .catch((error: unknown) => {
-            readyPromise = null;
-            next(error instanceof Error ? error : new Error(String(error)));
-          });
+          .catch((error: unknown) => next(error instanceof Error ? error : new Error(String(error))));
       });
     },
   };
@@ -335,6 +354,24 @@ export default defineConfig({
           ? "src/lib/api/profile-image-picker.mobile.ts"
           : "src/lib/api/profile-image-picker.ts",
       ),
+      "$lib/api/project-picture-picker": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/api/project-picture-picker.mobile.ts"
+          : "src/lib/api/project-picture-picker.ts",
+      ),
+      "$lib/i18n/messages/en/desktop-only": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/i18n/messages/en/desktop-only.mobile.ts"
+          : "src/lib/i18n/messages/en/desktop-only.ts",
+      ),
+      "$lib/i18n/messages/es/desktop-only": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/i18n/messages/es/desktop-only.mobile.ts"
+          : "src/lib/i18n/messages/es/desktop-only.ts",
+      ),
       "$lib/components/settings/SettingsSectionRenderer.svelte": path.resolve(
         configDir,
         isMobileBuild
@@ -359,6 +396,12 @@ export default defineConfig({
           ? "src/lib/components/settings/distractions/DistractionsBrowserConnectionStatus.mobile.svelte"
           : "src/lib/components/settings/distractions/DistractionsBrowserConnectionStatus.svelte",
       ),
+      "$lib/components/settings/distractions/DistractionsMobileAccess.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/settings/distractions/DistractionsMobileAccess.mobile.svelte"
+          : "src/lib/components/settings/distractions/DistractionsMobileAccess.svelte",
+      ),
       "$lib/components/themes/editor/mobile-editor-loader": path.resolve(
         configDir,
         isMobileBuild
@@ -376,6 +419,36 @@ export default defineConfig({
         isMobileBuild
           ? "src/lib/chat/review/diff-loader.mobile.ts"
           : "src/lib/chat/review/diff-loader.ts",
+      ),
+      "$lib/vault/automatic-backup-events": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/vault/automatic-backup-events.mobile.ts"
+          : "src/lib/vault/automatic-backup-events.ts",
+      ),
+      "$lib/api/collaboration-events": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/api/collaboration-events.mobile.ts"
+          : "src/lib/api/collaboration-events.ts",
+      ),
+      "$lib/vault/welcome-websites-loader": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/vault/welcome-websites-loader.mobile.ts"
+          : "src/lib/vault/welcome-websites-loader.ts",
+      ),
+      "$lib/vault/welcome-extension-loader": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/vault/welcome-extension-loader.mobile.ts"
+          : "src/lib/vault/welcome-extension-loader.ts",
+      ),
+      "$lib/vault/welcome-agents-loader": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/vault/welcome-agents-loader.mobile.ts"
+          : "src/lib/vault/welcome-agents-loader.ts",
       ),
       "$lib/api/db": path.resolve(
         configDir,
@@ -443,24 +516,6 @@ export default defineConfig({
           ? "src/lib/components/notes/project-platform-importers.mobile.ts"
           : "src/lib/components/notes/project-platform-importers.ts",
       ),
-      "$lib/components/music/soundscape/MusicSoundscapeControl.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/components/music/soundscape/MusicSoundscapeControl.mobile.svelte"
-          : "src/lib/components/music/soundscape/MusicSoundscapeControl.svelte",
-      ),
-      "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/components/music/soundscape/MusicSoundscapeBuilder.mobile.svelte"
-          : "src/lib/components/music/soundscape/MusicSoundscapeBuilder.svelte",
-      ),
-      "$lib/stores/soundscape.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/stores/soundscape.mobile.svelte.ts"
-          : "src/lib/stores/soundscape.svelte.ts",
-      ),
       "$lib/stores/music-player/external-controls": path.resolve(
         configDir,
         isMobileBuild
@@ -472,6 +527,12 @@ export default defineConfig({
         isMobileBuild
           ? "src/lib/stores/music-player/device-volume.mobile.ts"
           : "src/lib/stores/music-player/device-volume.ts",
+      ),
+      "$lib/stores/music-player/track-artwork": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/stores/music-player/track-artwork.mobile.ts"
+          : "src/lib/stores/music-player/track-artwork.ts",
       ),
       "$lib/components/music/builder/MusicItemRepairDialog.svelte": path.resolve(
         configDir,

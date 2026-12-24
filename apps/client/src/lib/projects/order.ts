@@ -5,10 +5,15 @@ import type { MoveDirection, ProjectOrderPlacement } from "./types";
 export interface ProjectOrderedRow {
   id: string;
   orderKey: string;
+  /** False for a project the person has not arranged, which sorts after every arranged row. Absent means arranged. */
+  placed?: boolean;
 }
 
-/** Orders rows like native Projects lists: by order key, then by id. */
+/** Orders rows like native Projects lists: arranged rows first, then by order key, then by id. */
 export function compareProjectOrder(left: ProjectOrderedRow, right: ProjectOrderedRow): number {
+  const leftPlaced = left.placed ?? true;
+  const rightPlaced = right.placed ?? true;
+  if (leftPlaced !== rightPlaced) return leftPlaced ? -1 : 1;
   return compareOrderKeyThenId(left.orderKey, left.id, right.orderKey, right.id);
 }
 

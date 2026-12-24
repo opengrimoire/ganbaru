@@ -1,0 +1,10 @@
+{"kind":"syncHello","protocol_version":1,"space_id":"000102030405060708090a0b0c0d0e0f","device_id":"device-phone","manifest_version":1,"stored":[{"writer":"101112131415161718191a1b1c1d1e1f","seq":4}],"probe":null,"listening":["192.168.1.20:47100"]}
+{"kind":"syncPull","protocol_version":1,"space_id":"000102030405060708090a0b0c0d0e0f","device_id":"device-phone","known":[{"writer":"101112131415161718191a1b1c1d1e1f","seq":2}],"max_bytes":65536}
+{"kind":"syncOps","ops":["R0JTTw"],"more":false}
+{"kind":"syncHashList","hashes":["0000000000000000000000000000000000000000000000000000000000000000"]}
+{"kind":"activationComplete","protocol_version":1,"vault_id":"vault-1","device_id":"device-phone","transfer_id":"transfer-1"}
+{"kind":"resumeAt","offset":4096}
+{"kind":"chatApprovalResolved"}
+{"kind":"anchorCompanionStart","protocol_version":1}
+{"kind":"anchorCompanion","outcome":{"state":"serves","port":43824,"certificateFingerprint":"abababababababababababababababababababababababababababababababab"}}
+{"kind":"anchorCompanion","outcome":{"state":"refused","reason":"portTaken"}}

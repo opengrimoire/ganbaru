@@ -5,7 +5,7 @@
 <policyconfig>
   <vendor>Ganbaru</vendor>
   <vendor_url>https://github.com/opengrimoire/ganbaru</vendor_url>
-  <action id="org.opengrimoire.ganbaru.manage-linking-firewall">
+  <action id="org.opengrimoire.ganbaru.manage-sync-firewall">
     <description>Manage Ganbaru phone connections</description>
     <description xml:lang="es">Gestionar conexiones telefónicas de Ganbaru</description>
     <message>Authentication is required to allow phone connections in Ganbaru</message>
@@ -15,7 +15,20 @@
       <allow_inactive>no</allow_inactive>
       <allow_active>auth_admin</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ganbaru/ganbaru-linking-firewall</annotate>
-    <annotate key="org.freedesktop.policykit.exec.argv1">--manage-linking-firewall</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ganbaru/ganbaru-sync-firewall</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--manage-sync-firewall</annotate>
+  </action>
+  <action id="org.opengrimoire.ganbaru.upgrade-package">
+    <description>Update Ganbaru</description>
+    <description xml:lang="es">Actualizar Ganbaru</description>
+    <message>Authentication is required to update Ganbaru with the system package manager</message>
+    <message xml:lang="es">Se requiere autenticación para actualizar Ganbaru con el gestor de paquetes del sistema</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ganbaru/ganbaru-package-update</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--upgrade-ganbaru-package</annotate>
   </action>
 </policyconfig>

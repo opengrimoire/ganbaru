@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use ganbaru_sync::{
     AuthorizationView, DeviceNames, DeviceRef, Engine, LateChange, LateKind, local,
 };
-use ganbaru_sync_contracts::{DeviceKind, DeviceRole, Entry, LateRow, SetRole};
-use ganbaru_sync_replica::outbox::{MAX_OUTBOX_PROPOSALS, Outbox, OutboxEntry};
+use ganbaru_sync_contracts::{DeviceKind, DeviceRole, Entry, LateRow, SetRole, SpaceId};
+use ganbaru_sync_replica::outbox::{MAX_OUTBOX_PROPOSALS, Outbox, OutboxEntry, OutboxState};
 use ganbaru_sync_replica::quarantine::Quarantine;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
@@ -91,6 +91,7 @@ pub(crate) enum ProposalChangeView {
     ReplaceRecoveryKit,
     ResolveLate,
     Handover,
+    ServerConfig,
     Unknown,
 }
 
@@ -100,10 +101,14 @@ pub(crate) enum ProposalChangeView {
 pub(crate) enum OutboxStateView {
     /// Waits for the anchor.
     Pending,
+    /// The anchor's Ganbaru is older than the change, so it waits for the anchor to update.
+    AwaitingUpdate,
     /// The local log holds it.
     Held,
     /// The anchor refused it for good.
     Rejected,
+    /// It waited longer than a proposal may travel, so the person makes the change again.
+    Lapsed,
 }
 
 /// A row a removed device changed after its removal cutoff.
@@ -162,9 +167,11 @@ pub(crate) async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Author
     let path = AppHost::of(app).sync_files(&vault_id)?.quarantine_path();
     let quarantined = blocking(move || Quarantine::load(&path)).await?;
     let names = super::devices::read(app)?;
+    let own_label = blocking(|| Ok(super::lan::suggested_device_label())).await?;
     Ok(Some(authority_view(
         &view,
         &names,
+        &own_label,
         quarantined.devices(),
         own_is_admin,
     )))
@@ -189,7 +196,7 @@ pub(crate) async fn late_changes<R: Runtime>(
         .acquire()
         .await
         .map_err(|error| format!("acquire sync connection: {error}"))?;
-    let Some(ctx) = local::space_context(&mut conn, &vault_id)
+    let Some(ctx) = local::initialized_space_context(&mut conn, &vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {
@@ -216,12 +223,21 @@ pub(super) async fn authorization<R: Runtime>(
 ) -> Result<Option<AuthorizationView>, String> {
     let pool = crate::db::connect_active_vault_for_sync(app).await?;
     let vault_id = AppHost::of(app).active_vault_id()?;
+    personal_authorization(&pool, &vault_id).await
+}
+
+/// The selected authorization state of the personal space of `vault_id`, `None` before the
+/// space is initialized.
+pub(crate) async fn personal_authorization(
+    pool: &sqlx::SqlitePool,
+    vault_id: &str,
+) -> Result<Option<AuthorizationView>, String> {
     let engine = Engine::vault();
     let mut conn = pool
         .acquire()
         .await
         .map_err(|error| format!("acquire sync connection: {error}"))?;
-    let Some(ctx) = local::space_context(&mut conn, &vault_id)
+    let Some(ctx) = local::initialized_space_context(&mut conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {
@@ -235,7 +251,10 @@ pub(super) async fn authorization<R: Runtime>(
 
 async fn load_outbox<R: Runtime>(app: &AppHandle<R>) -> Result<Outbox, String> {
     let vault_id = AppHost::of(app).active_vault_id()?;
-    let path = AppHost::of(app).sync_files(&vault_id)?.outbox_path();
+    let path = AppHost::of(app)
+        .sync_files(&vault_id)?
+        .space(&SpaceId::personal(&vault_id))
+        .outbox_path();
     blocking(move || Outbox::load(&path)).await
 }
 
@@ -272,10 +291,12 @@ pub(super) async fn own_is_admin<R: Runtime>(
     Ok(false)
 }
 
-/// The authorization view as Settings shows it.
+/// The authorization view as Settings shows it. A device that founded the space has no enrollment label, so
+/// this device falls back to `own_label`, the name it gives other devices when it pairs.
 fn authority_view(
     view: &AuthorizationView,
     names: &DeviceNames,
+    own_label: &str,
     quarantined: &BTreeSet<String>,
     own_is_admin: bool,
 ) -> AuthorityView {
@@ -286,6 +307,9 @@ fn authority_view(
             let mut reference = names.describe(&device.device_id);
             if reference.device_label.is_none() {
                 reference.device_label = device.label.clone().filter(|label| !label.is_empty());
+            }
+            if reference.device_label.is_none() && reference.own_device && !own_label.is_empty() {
+                reference.device_label = Some(own_label.to_string());
             }
             AuthorityDeviceView {
                 device: reference,
@@ -339,26 +363,38 @@ fn outbox_views(entries: &[OutboxEntry], names: &DeviceNames) -> Vec<OutboxEntry
                     ProposalChangeView::Handover,
                     Some(&handover.new_anchor_device_id),
                 ),
+                Entry::ServerConfig(_) => (ProposalChangeView::ServerConfig, None),
                 Entry::Yield(_)
                 | Entry::DeviceKey(_)
                 | Entry::KeyEpoch(_)
                 | Entry::RecoveryKey(_)
-                | Entry::ServerConfig(_)
+                | Entry::ChildSpace(_)
+                | Entry::MemberChild(_)
+                | Entry::ChildAnchor(_)
+                | Entry::ChildAnchorClaim(_)
+                | Entry::ScopeBind(_)
+                | Entry::PersonAdmit(_)
+                | Entry::PersonAccess(_)
+                | Entry::PersonRemove(_)
+                | Entry::PersonDevice(_)
+                | Entry::PersonDeviceRemove(_)
+                | Entry::SpaceParent(_)
+                | Entry::SpaceClose
                 | Entry::Unknown { .. } => (ProposalChangeView::Unknown, None),
             };
-            let state = if entry.rejection.is_some() {
-                OutboxStateView::Rejected
-            } else if entry.held.is_some() {
-                OutboxStateView::Held
-            } else {
-                OutboxStateView::Pending
+            let state = match entry.state {
+                OutboxState::Gated { .. } | OutboxState::Pending { .. } => OutboxStateView::Pending,
+                OutboxState::AwaitingAnchorUpdate { .. } => OutboxStateView::AwaitingUpdate,
+                OutboxState::Held { .. } => OutboxStateView::Held,
+                OutboxState::Rejected { .. } => OutboxStateView::Rejected,
+                OutboxState::Lapsed => OutboxStateView::Lapsed,
             };
             OutboxEntryView {
                 change,
                 target: target.map(|device_id| names.describe(device_id)),
                 created_at_ms: u64::try_from(entry.proposal.proposal.created_at_ms).unwrap_or(0),
                 state,
-                rejection: entry.rejection.map(|rejection| rejection.as_str()),
+                rejection: entry.rejection().map(|rejection| rejection.as_str()),
             }
         })
         .collect();

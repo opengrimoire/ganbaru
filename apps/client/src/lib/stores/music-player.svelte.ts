@@ -2,8 +2,8 @@ import { tick } from "svelte";
 import type { MusicPlaybackMode, MusicRepeatMode, MusicWeight } from "$lib/music/library/contracts";
 import type { MusicActivityPhase, MusicAssignmentBehavior, MusicAssignmentSource } from "$lib/music/context-assignment";
 import { emptyMusicSkipBreakdown, type MusicPlaylistSkipReason, type MusicSavedQueueEntry } from "$lib/music/playlists/playback";
-import { probeLocalMedia, type LocalBackendKind } from "$lib/api/media-player";
-import { confirmLocalMusicSources, pickMediaFolder, registerEmbeddedArtwork, registerMediaFile, registerMusicArtworkAsset } from "$lib/api/music";
+import { probeLocalMedia } from "$lib/api/media-player";
+import { confirmLocalMusicSources, pickMediaFolder, registerMediaFile } from "$lib/api/music";
 import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
 import { clampRate, clampVolume, formatVolumePercent, MAX_VOLUME, type PlaybackSnapshot } from "$lib/music/playback";
 import { formatSourceKind, isYouTubeSource, localFileSourceFromPath, parseMusicSourceInput, sourceDisplayLabel, type MusicSource } from "$lib/music/sources";
@@ -12,18 +12,37 @@ import type { NativeMusicEffect, NativeMusicIntent, NativeMusicQueueEntry, Nativ
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 import { focusMusicWindow } from "$lib/music/session/platform-controls";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { nativeMusicSnapshotMessage } from "$lib/music/playback-errors";
+import { musicErrorMessage, musicSourceInputErrorMessage } from "$lib/music/user-errors";
 import { MusicSurfaceClaims } from "$lib/stores/music-player/surface-claims";
 import { initialMusicSnapshot, loadMusicPlayerSettings, persistMusicPlayerSettings } from "$lib/stores/music-player/settings";
 import { MusicLoadRuntime } from "$lib/stores/music-player/load-runtime";
-import { createMusicHostedMediaController, type MusicStaleVisual } from "$lib/stores/music-player/hosted-media-controller";
+import {
+  createMusicArtworkPresenter,
+  NO_MUSIC_ARTWORK,
+  presentedArtworkUrl,
+  previousArtworkUrl,
+  type MusicArtworkPresentation,
+} from "$lib/stores/music-player/artwork-presentation";
+import { loadTrackArtwork } from "$lib/stores/music-player/track-artwork";
+import { createMusicHostedMediaController } from "$lib/stores/music-player/hosted-media-controller";
 import { createDeviceVolume } from "$lib/stores/music-player/device-volume";
 import { createMusicExternalControls } from "$lib/stores/music-player/external-controls";
 import { createMusicYouTubeAdapter } from "$lib/stores/music-player/youtube-adapter";
 import type { NativeYouTubeHost } from "$lib/music/youtube-native-host";
 import { createMusicWebviewLocalAdapter } from "$lib/stores/music-player/webview-local-adapter";
-import { MusicObservationSender } from "$lib/stores/music-player/observation-sender";
+import {
+  localMediaHasVideo,
+  localMediaSrc,
+  localVideoReady,
+  NO_WEBVIEW_LOCAL_MEDIA,
+  transitionWebviewLocalMedia,
+  type WebviewLocalMedia,
+} from "$lib/stores/music-player/local-media-state";
+import { MusicBrowserPlayback } from "$lib/stores/music-player/browser-playback";
+import { LatestStateSender } from "$lib/stores/music-player/latest-state-sender";
+import { presentMusicQueue, sameIdSet, sameMusicSource, sameSkipBreakdown } from "$lib/stores/music-player/queue-presentation";
 
-export type { MusicStaleVisual } from "$lib/stores/music-player/hosted-media-controller";
 export type MusicPlaybackContextOwner = "manual" | "review" | "calendar-event" | "pomodoro" | "soundscape";
 
 export type MusicPlaybackActionOrigin = "manual" | "context" | "pomodoro-pause" | "system";
@@ -71,16 +90,18 @@ export interface MusicReviewPlaybackCheckpoint { checkpointId: string }
 
 const PROGRESS_MAX_FALLBACK = 1;
 const BROWSER_OBSERVATION_MS = 1_000;
+/** The longest delay a timer keeps; a longer one fires at once. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const initialPlayerSettings = loadMusicPlayerSettings();
 
 /** Presents the native Music session and runs the browser playback it delegates. */
 class MusicPlayerStore {
   sourceInput = $state("");
-  currentSource = $state<MusicSource | null>(null);
+  currentSource = $state.raw<MusicSource | null>(null);
   parseError = $state<string | null>(null);
   playerError = $state<string | null>(null);
   snapshot = $state<PlaybackSnapshot>(initialMusicSnapshot(initialPlayerSettings));
-  queue = $state<MusicSource[]>([]);
+  queue = $state.raw<MusicSource[]>([]);
   folderScanTruncated = $state(false);
   shuffleEnabled = $state(initialPlayerSettings.shuffleEnabled);
   mixEnabled = $state(initialPlayerSettings.mixEnabled);
@@ -95,23 +116,22 @@ class MusicPlayerStore {
   youtubeHostUrl = $state<string | null>(null);
   youtubeFrame = $state<HTMLIFrameElement | null>(null);
   youtubeHostToken = $state<string | null>(null);
-  youtubeHostReady = $state(false);
   youtubePlaybackStarting = $state(false);
   youtubeKnownDurations = $state<Record<string, number>>({});
   localMediaElement = $state<HTMLMediaElement | null>(null);
-  localMediaSrc = $state<string | null>(null);
-  localHasVideo = $state(false);
-  localBackendKind = $state<LocalBackendKind>("none");
-  localVideoReady = $state(false);
-  currentArtworkUrl = $state<string | null>(null);
-  staleVisual = $state<MusicStaleVisual | null>(null);
+  localMedia = $state.raw<WebviewLocalMedia>(NO_WEBVIEW_LOCAL_MEDIA);
+  artwork = $state.raw<MusicArtworkPresentation>(NO_MUSIC_ARTWORK);
   surfaceElement = $state<HTMLElement | null>(null);
+  /** Whether the claimed surface is moving, such as a sheet being dragged, so hosts track it every frame. */
+  surfaceMoving = $state(false);
   /** Whether this window runs the browser decoders; other windows show the session without its video. */
   decodesBrowserMedia = $state(true);
   sourceActionBusy = $state(false);
   volumeFeedbackId = $state(0);
   /** Platform media volume level that replaces the app volume, or null where the app volume applies. */
   deviceVolumeLevel = $state<number | null>(null);
+  /** The app volume the user chose that the session has not confirmed yet, or null when none is on its way. */
+  private volumeRequest = $state.raw<{ readonly volume: number; readonly unmutes: boolean } | null>(null);
   contextOwner = $state<MusicPlaybackContextOwner>("manual");
   contextPlayback = $state<MusicContextPlayback | null>(null);
   contextRetryRequest = $state(0);
@@ -119,18 +139,21 @@ class MusicPlayerStore {
   activePlaylistId = $state<string | null>(null);
   activePlaylistName = $state<string | null>(null);
   activeSourceQueueId = $state<string | null>(null);
-  activeQueueItemIds = $state<string[]>([]);
-  sourceQueueSnoozedItemIds = $state<string[]>([]);
+  activeQueueItemIds = $state.raw<string[]>([]);
+  /** Item ids of the native queue whose snooze is still running. */
+  sourceQueueSnoozedItemIds = $state.raw<ReadonlySet<string>>(new Set());
   activePlaylistRepeatMode = $state<MusicRepeatMode>("off");
-  savedQueueEntries = $state<MusicSavedQueueEntry[]>([]);
+  savedQueueEntries = $state.raw<MusicSavedQueueEntry[]>([]);
   savedQueueRecentItemIds = $state<string[]>([]);
-  savedQueueSkipBreakdown = $state<Record<MusicPlaylistSkipReason, number>>(emptyMusicSkipBreakdown());
+  savedQueueSkipBreakdown = $state.raw<Readonly<Record<MusicPlaylistSkipReason, number>>>(emptyMusicSkipBreakdown());
   online = $state(typeof navigator === "undefined" || navigator.onLine);
 
-  private native = $state<NativeMusicSnapshot | null>(null);
+  private native = $state.raw<NativeMusicSnapshot | null>(null);
   /** Identifies native background state for a read-only presentation refresh. */
   get soundscapeVersion(): number | null { return this.native?.soundscapeVersion ?? null; }
-  private entries = $state<NativeMusicQueueEntry[]>([]);
+  private entries = $state.raw<NativeMusicQueueEntry[]>([]);
+  /** Presents the queue again when the next snooze ends, since no frame carries the queue then. */
+  private snoozeEndTimer: ReturnType<typeof setTimeout> | null = null;
   private initialized = false;
   private isHeartbeatRunning = false;
   private observationTimer: ReturnType<typeof setInterval> | null = null;
@@ -141,24 +164,26 @@ class MusicPlayerStore {
   private browserSessionId: string | null = null;
   private browserGeneration = -1;
   private browserSequence = 0;
-  private readonly observationSender = new MusicObservationSender(() => this.sendBrowserObservation());
-  private nativeArtworkGeneration = -1;
+  private readonly browserPlayback = new MusicBrowserPlayback(this);
+  private readonly observationSender = new LatestStateSender(() => this.sendBrowserObservation(), (error) => this.reportError(error));
+  private readonly volumeSender = new LatestStateSender(() => this.sendVolumeRequest(), (error) => this.reportError(error));
   private readonly loadRuntime = new MusicLoadRuntime();
   private readonly surfaceClaims = new MusicSurfaceClaims((element) => { this.surfaceElement = element; });
-  private readonly hostedMediaController = createMusicHostedMediaController({ state: this, loadedTitle: () => this.loadedTitle });
+  private readonly hostedMediaController = createMusicHostedMediaController({ currentUrls: () => this.hostedUrls() });
+  private readonly artworkPresenter = createMusicArtworkPresenter({ state: this, hostedMedia: this.hostedMediaController, load: loadTrackArtwork });
   private readonly client = new NativeMusicSessionClient({
     snapshot: (snapshot) => this.applySnapshot(snapshot), effect: (effect) => this.applyEffect(effect), error: (error) => this.reportError(error),
-    resetProjection: () => this.clearNativePresentation(),
+    resetProjection: () => this.clearNativePresentation(), unsettled: () => this.syncObservation(),
   });
   private readonly youtubeAdapter = createMusicYouTubeAdapter({
-    state: this, loadRuntime: this.loadRuntime, effectiveVolume: () => this.effectiveVolume(),
+    state: this, playback: this.browserPlayback, loadRuntime: this.loadRuntime, effectiveVolume: () => this.effectiveVolume(),
     resolvePlaylist: (sources, selectedIndex, autoplay) => this.start({ kind: "sources", sources, selectedIndex, name: sources[0]?.title ?? "YouTube" }, autoplay, false).then(() => undefined),
     persist: () => this.observeBrowser(), updateExternalControls: () => this.externalControls.updateBrowser(),
     onDurationKnown: (id, duration) => { this.youtubeKnownDurations = { ...this.youtubeKnownDurations, [id]: duration }; },
     setPlaybackStarting: (starting) => { this.youtubePlaybackStarting = starting; },
   });
   private readonly webviewLocalAdapter = createMusicWebviewLocalAdapter({
-    state: this, effectiveVolume: () => this.effectiveVolume(), updateExternalControls: () => this.externalControls.updateBrowser(),
+    state: this, playback: this.browserPlayback, effectiveVolume: () => this.effectiveVolume(), updateExternalControls: () => this.externalControls.updateBrowser(),
     persist: () => this.observeBrowser(),
   });
   private readonly externalControls = createMusicExternalControls({
@@ -241,6 +266,31 @@ class MusicPlayerStore {
     return this.native?.canNext ?? false;
   }
 
+  /** The cover of the playing track, or `null` when it has none or plays as video. */
+  get currentArtworkUrl(): string | null {
+    return presentedArtworkUrl(this.artwork);
+  }
+
+  /** The previous cover that stays on top until the current one paints, or `null`. */
+  get previousArtworkUrl(): string | null {
+    return previousArtworkUrl(this.artwork);
+  }
+
+  /** The media URL the WebView element plays, or `null` when no local file is loaded there. */
+  get localMediaSrc(): string | null {
+    return localMediaSrc(this.localMedia);
+  }
+
+  /** Whether the WebView local file shows video rather than artwork. */
+  get localHasVideo(): boolean {
+    return localMediaHasVideo(this.localMedia);
+  }
+
+  /** Whether the WebView local video has decoded its first frame. */
+  get localVideoReady(): boolean {
+    return localVideoReady(this.localMedia);
+  }
+
   get isLocalVideoActive(): boolean {
     return this.currentSource?.kind === "local-file" && this.localHasVideo;
   }
@@ -250,7 +300,7 @@ class MusicPlayerStore {
   }
 
   get volumeControlValue(): number {
-    return this.deviceVolumeLevel ?? clampVolume(this.snapshot.volume);
+    return this.deviceVolumeLevel ?? this.volumeRequest?.volume ?? clampVolume(this.snapshot.volume);
   }
 
   get volumePercentLabel(): string {
@@ -258,7 +308,7 @@ class MusicPlayerStore {
   }
 
   get volumeFeedbackLabel(): string {
-    return `Sound ${formatVolumePercent(this.muted ? 0 : this.volumeControlValue)}`;
+    return `Sound ${formatVolumePercent(this.muted && !this.volumeRequest?.unmutes ? 0 : this.volumeControlValue)}`;
   }
 
   get isYouTubeActive(): boolean {
@@ -284,14 +334,36 @@ class MusicPlayerStore {
     this.unsubscribeVault = onActiveVaultIdentityChange((previous, next) => {
       if (previous !== next && next) {
         this.stopBrowser(); this.client.reset();
-        void this.connect().catch((error: unknown) => this.reportError(error));
+        void this.connect().catch((error: unknown) => this.reportError(error)).finally(() => this.syncObservation());
       }
     });
-    void this.connect().catch((error: unknown) => this.reportError(error));
-    this.observationTimer = setInterval(() => {
-      void this.heartbeat();
-      if (this.isYouTubeActive) this.youtubeAdapter.post({ action: "snapshot" });
-    }, BROWSER_OBSERVATION_MS);
+    void this.connect().catch((error: unknown) => this.reportError(error)).finally(() => this.syncObservation());
+  }
+
+  /**
+   * Whether the one second observation loop has work: browser playback in this window, whose host lease and position
+   * reports it renews, or a lost native connection, frame read, or acknowledgement to retry. Otherwise native frames
+   * arrive on their own and an idle window sends no Music IPC.
+   */
+  private get needsObservation(): boolean {
+    if (!this.initialized) return false;
+    if (this.client.needsRetry) return true;
+    const status = this.native?.status;
+    return this.decodesBrowserMedia && this.native?.backend === "browser" && this.currentSource !== null
+      && (status === "playing" || status === "loading");
+  }
+
+  private syncObservation(): void {
+    const needed = this.needsObservation;
+    if (needed && this.observationTimer === null) {
+      this.observationTimer = setInterval(() => {
+        void this.heartbeat();
+        if (this.isYouTubeActive) this.youtubeAdapter.post({ action: "snapshot" });
+      }, BROWSER_OBSERVATION_MS);
+    } else if (!needed && this.observationTimer !== null) {
+      clearInterval(this.observationTimer);
+      this.observationTimer = null;
+    }
   }
 
   private async connect(): Promise<void> {
@@ -300,10 +372,12 @@ class MusicPlayerStore {
   }
 
   destroy(): void {
-    this.initialized = false;
+    this.initialized = false; this.volumeRequest = null;
     if (this.observationTimer) clearInterval(this.observationTimer);
+    if (this.snoozeEndTimer !== null) clearTimeout(this.snoozeEndTimer);
+    this.snoozeEndTimer = null;
     this.observationTimer = null;
-    this.client.disconnect(); this.stopBrowser(); this.externalControls.destroy(); this.hostedMediaController.destroy();
+    this.client.disconnect(); this.stopBrowser(); this.externalControls.destroy(); this.artworkPresenter.present(null);
     this.unsubscribeVault?.(); this.unsubscribeVault = null;
     this.unsubscribeDeviceVolume?.(); this.unsubscribeDeviceVolume = null;
     window.removeEventListener("online", this.handleConnectivityChange); window.removeEventListener("offline", this.handleConnectivityChange);
@@ -312,6 +386,7 @@ class MusicPlayerStore {
 
   private readonly handleConnectivityChange = (): void => {
     this.online = navigator.onLine;
+    this.presentQueue();
     void this.command({ kind: "online", online: this.online }, "system").catch((error: unknown) => this.reportError(error));
   };
   private readonly handleVisibilityChange = (): void => { this.refreshDeviceVolume(); void this.heartbeat(); };
@@ -331,30 +406,37 @@ class MusicPlayerStore {
       .finally(() => { this.isPinningSessionVolume = false; });
   }
   private async heartbeat(): Promise<void> {
-    if (!this.initialized || this.isHeartbeatRunning) return;
+    if (!this.initialized) return;
+    this.webviewLocalAdapter.reconcileEnded();
+    if (this.isHeartbeatRunning) return;
     this.isHeartbeatRunning = true;
-    try { await this.client.host(document.visibilityState !== "hidden"); }
+    try {
+      await this.client.host(document.visibilityState !== "hidden");
+      void this.observationSender.retry();
+    }
     catch (error) { this.reportError(error); }
-    finally { this.isHeartbeatRunning = false; }
+    finally { this.isHeartbeatRunning = false; this.syncObservation(); }
   }
   private reportError(error: unknown): void {
-    this.playerError = error instanceof Error ? error.message
-      : typeof error === "object" && error !== null && "message" in error ? String(error.message) : String(error);
+    console.error("Music player command failed.", error);
+    this.playerError = musicErrorMessage(error, getLocalization().t("music.errors.playerFailed"));
   }
 
   private clearNativePresentation(): void {
     this.stopBrowser();
-    this.hostedMediaController.destroy();
+    this.artworkPresenter.present(null);
     this.native = null; this.entries = []; this.currentSource = null;
     this.queue = []; this.activeQueueItemIds = []; this.savedQueueEntries = [];
     this.activePlaylistId = null; this.activePlaylistName = null; this.activeSourceQueueId = null;
-    this.activePlaylistRepeatMode = "off"; this.sourceQueueSnoozedItemIds = []; this.savedQueueRecentItemIds = [];
+    this.activePlaylistRepeatMode = "off"; this.sourceQueueSnoozedItemIds = new Set(); this.savedQueueRecentItemIds = [];
+    if (this.snoozeEndTimer !== null) clearTimeout(this.snoozeEndTimer);
+    this.snoozeEndTimer = null;
     this.savedQueueSkipBreakdown = emptyMusicSkipBreakdown();
     this.contextOwner = "manual"; this.contextPlayback = null;
-    this.nativeArtworkGeneration = -1; this.currentArtworkUrl = null; this.staleVisual = null;
     this.snapshot = { ...this.snapshot, status: "idle", positionMs: 0, durationMs: null, error: null };
-    this.playerError = null; this.sourceActionBusy = false;
+    this.playerError = null; this.sourceActionBusy = false; this.volumeRequest = null;
     this.externalControls.updateBrowser();
+    this.syncObservation();
   }
 
   private applySnapshot(value: NativeMusicSnapshot): void {
@@ -372,12 +454,13 @@ class MusicPlayerStore {
         volume: entry.volume, rate: entry.rate,
       })) : [];
     }
-    this.currentSource = value.currentSource;
-    this.snapshot = { status: value.status, positionMs: value.positionMs, durationMs: value.durationMs, volume: value.volume, rate: value.rate, error: value.error };
+    if (!sameMusicSource(this.currentSource, value.currentSource)) this.currentSource = value.currentSource;
+    // Fields are set one by one, so a position frame wakes only what reads the position.
+    const snapshot = this.snapshot;
+    snapshot.status = value.status; snapshot.positionMs = value.positionMs; snapshot.durationMs = value.durationMs;
+    snapshot.volume = value.volume; snapshot.rate = value.rate; snapshot.error = value.error;
     const { t } = getLocalization();
-    this.playerError = value.error ?? (value.issue === "browser-host-unavailable"
-      ? t(this.decodesBrowserMedia ? "music.nativeSession.browserUnavailable" : "music.nativeSession.browserUnavailableOtherWindow")
-      : value.issue === "interrupted" ? t("music.nativeSession.interrupted") : null);
+    this.playerError = nativeMusicSnapshotMessage(value.error, value.issue, this.decodesBrowserMedia);
     this.muted = value.muted; this.shuffleEnabled = value.order !== "in-order"; this.mixEnabled = value.order === "mix";
     this.pinSessionVolume(value.volume);
     this.activePlaylistId = value.playlistId; this.activePlaylistName = value.queueName || null; this.activePlaylistRepeatMode = value.repeatMode;
@@ -388,44 +471,57 @@ class MusicPlayerStore {
       this.contextPlayback = { ...value.context, owner: value.owner === "calendar-event" ? "calendar-event" : "pomodoro", playlistName: value.queueName || null,
         displayLabel: t("music.assignment.context.selectedBy", t(phaseKey), value.context.eventTitle) };
     } else if (value.owner === "manual") this.contextPlayback = null;
-    this.sourceQueueSnoozedItemIds = this.entries.filter((entry) => entry.snoozedIndefinitely || (entry.snoozedUntil ?? 0) > Date.now()).flatMap((entry) => entry.itemId ? [entry.itemId] : []);
-    this.savedQueueSkipBreakdown = emptyMusicSkipBreakdown();
-    for (const entry of this.entries) {
-      const reason = !entry.enabled ? "disabled" : !entry.phaseAllowed ? "phase-constraint"
-        : entry.snoozedIndefinitely || (entry.snoozedUntil ?? 0) > Date.now() ? "snoozed"
-        : !entry.bound ? "unbound-root" : !this.online && entry.source.kind !== "local-file" ? "offline"
-        : entry.embeddingBlocked ? "embedding-blocked" : entry.availability !== "available" ? "unavailable" : null;
-      if (reason) this.savedQueueSkipBreakdown[reason] += 1;
-    }
-    if (value.backend === "native-audio" && value.currentSource?.kind === "local-file" && this.nativeArtworkGeneration !== value.generation) {
-      this.nativeArtworkGeneration = value.generation;
-      void this.loadArtwork(value.currentSource, value.generation).catch((error: unknown) => {
-        if (this.native?.sessionId === value.sessionId && this.native.generation === value.generation) this.reportError(error);
-      });
-    }
+    if (value.queue) this.presentQueue();
+    this.presentArtwork(value);
     this.externalControls.updateBrowser();
+    this.syncObservation();
   }
 
-  private async loadArtwork(source: MusicSource, generation: number): Promise<void> {
-    if (source.kind !== "local-file") return;
-    const hostedGeneration = this.hostedMediaController.nextGeneration();
-    this.hostedMediaController.startVisualTransition();
-    const artwork = !source.artworkPath
-      ? await registerEmbeddedArtwork(source.path, hostedGeneration)
-      : isManagedMusicArtworkReference(source.artworkPath)
-        ? await registerMusicArtworkAsset(source.artworkPath, hostedGeneration)
-        : await registerMediaFile(source.artworkPath, hostedGeneration);
-    if (this.native?.generation !== generation) {
-      if (artwork) await this.hostedMediaController.unregisterGeneration([artwork], hostedGeneration);
+  /**
+   * Reads the snoozed items and skip counts of the queue. They change only with the queue, the connection, or a snooze
+   * ending, so a position frame does not visit the queue.
+   */
+  private presentQueue(): void {
+    if (this.snoozeEndTimer !== null) clearTimeout(this.snoozeEndTimer);
+    this.snoozeEndTimer = null;
+    const now = Date.now();
+    const presentation = presentMusicQueue(this.entries, this.online, now);
+    if (!sameIdSet(this.sourceQueueSnoozedItemIds, presentation.snoozedItemIds)) this.sourceQueueSnoozedItemIds = presentation.snoozedItemIds;
+    if (!sameSkipBreakdown(this.savedQueueSkipBreakdown, presentation.skipBreakdown)) this.savedQueueSkipBreakdown = presentation.skipBreakdown;
+    if (presentation.nextSnoozeEnd !== null) {
+      this.snoozeEndTimer = setTimeout(() => {
+        this.snoozeEndTimer = null;
+        this.presentQueue();
+      }, Math.min(MAX_TIMER_DELAY_MS, Math.max(0, presentation.nextSnoozeEnd - now)));
+    }
+  }
+
+  /** Shows the cover of a track the native backend plays; a browser source presents its own video instead. */
+  private presentArtwork(value: NativeMusicSnapshot): void {
+    const source = value.currentSource;
+    if (value.backend !== "native-audio" || source?.kind !== "local-file") {
+      this.artworkPresenter.present(null);
       return;
     }
-    this.currentArtworkUrl = artwork; this.localHasVideo = false;
-    await this.hostedMediaController.retainCurrent(hostedGeneration);
+    this.localMedia = transitionWebviewLocalMedia(this.localMedia, { type: "artworkShown" });
+    const artworkPath = source.artworkPath ?? null;
+    this.artworkPresenter.present({
+      key: JSON.stringify([value.sessionId, value.generation, source.path, artworkPath]),
+      path: source.path,
+      artworkPath,
+    });
+  }
+
+  private hostedUrls(): string[] {
+    return [...new Set([this.localMediaSrc, this.currentArtworkUrl, this.previousArtworkUrl])]
+      .filter((url): url is string => url !== null && !url.startsWith("data:"));
   }
 
   private stopBrowser(): void {
     this.loadRuntime.begin(); this.youtubeAdapter.destroy(); this.webviewLocalAdapter.reset();
-    this.browserSessionId = null; this.youtubeHostUrl = null; this.youtubeHostReady = false; this.youtubeHostToken = null;
+    this.hostedMediaController.syncRetention();
+    this.browserPlayback.clear(); this.observationSender.discard();
+    this.browserSessionId = null; this.youtubeHostUrl = null; this.youtubeHostToken = null;
     this.externalControls.updateBrowser();
   }
 
@@ -435,22 +531,23 @@ class MusicPlayerStore {
       this.stopBrowser();
       this.browserSessionId = effect.sessionId; this.browserGeneration = effect.generation; this.browserSequence = 0;
       const load = this.loadRuntime.begin();
+      this.artworkPresenter.present(null);
       this.currentSource = effect.source; this.muted = effect.muted;
-      this.snapshot = { ...this.snapshot, status: "loading", positionMs: effect.positionMs, volume: effect.volume, rate: effect.rate, error: null };
+      this.browserPlayback.snapshot = { ...this.snapshot, status: "loading", positionMs: effect.positionMs, volume: effect.volume, rate: effect.rate, error: null };
       if (isYouTubeSource(effect.source)) {
         await this.youtubeAdapter.load(effect.source, effect.positionMs, load, effect.autoplay);
       } else {
         const source = effect.source;
-        const hostedGeneration = this.hostedMediaController.nextGeneration();
         const probe = await probeLocalMedia(source.path);
-        const media = await registerMediaFile(source.path, hostedGeneration);
-        if (!this.loadRuntime.isCurrent(load)) { await this.hostedMediaController.unregisterGeneration([media], hostedGeneration); return; }
-        this.localMediaSrc = media; this.localHasVideo = true; this.localBackendKind = "webview";
-        this.webviewLocalAdapter.prepare(effect.positionMs, probe.playableStartMs ?? 0);
-        await this.hostedMediaController.retainCurrent(hostedGeneration); await tick();
+        await this.hostedMediaController.host((generation) => registerMediaFile(source.path, generation), (media) => {
+          if (!this.loadRuntime.isCurrent(load)) return;
+          this.localMedia = transitionWebviewLocalMedia(this.localMedia, { type: "loaded", src: media });
+          this.webviewLocalAdapter.prepare(effect.positionMs, probe.playableStartMs ?? 0);
+        });
+        await tick();
         if (!this.loadRuntime.isCurrent(load)) return;
         this.webviewLocalAdapter.configure();
-        if (effect.autoplay) await this.webviewLocalAdapter.play();
+        if (effect.autoplay) this.webviewLocalAdapter.play();
       }
       await this.observeBrowser();
       this.externalControls.updateBrowser();
@@ -458,12 +555,13 @@ class MusicPlayerStore {
     }
     if (effect.generation !== this.browserGeneration || !this.browserSessionId) return;
     if (effect.kind === "settings") {
+      // The effect can be quieter than the session volume, such as while the Focus completion sound plays.
       this.muted = effect.muted; this.snapshot = { ...this.snapshot, volume: effect.volume, rate: effect.rate };
       if (this.isYouTubeActive) { this.youtubeAdapter.post({ action: "volume", volume: this.effectiveVolume() }); this.youtubeAdapter.post({ action: "rate", rate: effect.rate }); }
       else { this.webviewLocalAdapter.applyVolume(); if (this.localMediaElement) this.localMediaElement.playbackRate = effect.rate; }
     } else if (this.isYouTubeActive) {
       this.youtubeAdapter.post(effect.kind === "seek" ? { action: "seek", positionMs: effect.positionMs } : { action: effect.kind, volume: this.effectiveVolume() });
-    } else if (effect.kind === "play") await this.webviewLocalAdapter.play();
+    } else if (effect.kind === "play") this.webviewLocalAdapter.play();
     else if (effect.kind === "pause") this.webviewLocalAdapter.pause();
     else if (effect.kind === "seek") this.webviewLocalAdapter.seek(effect.positionMs);
   }
@@ -473,13 +571,12 @@ class MusicPlayerStore {
     return this.observationSender.request();
   }
 
-  private async sendBrowserObservation(): Promise<void> {
-    if (!this.browserSessionId || !this.currentSource) return;
-    try {
-      await this.client.observe({ sessionId: this.browserSessionId, generation: this.browserGeneration, sequence: ++this.browserSequence,
-        sourceIdentity: this.currentSource.identity, status: this.snapshot.status, positionMs: Math.max(0, Math.round(this.snapshot.positionMs)),
-        durationMs: this.snapshot.durationMs === null ? null : Math.max(0, Math.round(this.snapshot.durationMs)), error: this.snapshot.error });
-    } catch (error) { this.reportError(error); }
+  private async sendBrowserObservation(): Promise<boolean> {
+    if (!this.browserSessionId || !this.currentSource) return true;
+    const { status, positionMs, durationMs, error } = this.browserPlayback.snapshot;
+    return this.client.observe({ sessionId: this.browserSessionId, generation: this.browserGeneration, sequence: ++this.browserSequence,
+      sourceIdentity: this.currentSource.identity, status, positionMs: Math.max(0, Math.round(positionMs)),
+      durationMs: durationMs === null ? null : Math.max(0, Math.round(durationMs)), error });
   }
 
   private async command(intent: NativeMusicIntent, origin: MusicPlaybackActionOrigin = "manual"): Promise<NativeMusicSnapshot> {
@@ -490,11 +587,11 @@ class MusicPlayerStore {
   private async start(queue: NativeMusicQueueIntent, autoplay = true, resume = false): Promise<NativeMusicSnapshot> {
     await this.client.connect();
     this.manualPlaybackActionVersion += 1;
-    return this.client.start({ queue, autoplay, resume, order: this.playbackMode, volume: this.usesDeviceVolume ? MAX_VOLUME : this.snapshot.volume, muted: this.muted, rate: this.snapshot.rate });
+    return this.client.start({ queue, autoplay, resume, order: this.playbackMode, volume: this.usesDeviceVolume ? MAX_VOLUME : this.volumeControlValue, muted: this.muted, rate: this.snapshot.rate });
   }
 
   async loadFromInput(): Promise<void> {
-    const parsed = parseMusicSourceInput(this.sourceInput); this.parseError = parsed.error;
+    const parsed = parseMusicSourceInput(this.sourceInput); this.parseError = parsed.error ? musicSourceInputErrorMessage(parsed.error) : null;
     if (parsed.source) await this.loadSource(parsed.source, { autoplay: true });
   }
   async loadFolder(): Promise<void> {
@@ -567,10 +664,28 @@ class MusicPlayerStore {
       this.deviceVolumeLevel = this.deviceVolume.set(clampVolume(volume));
       if (this.muted) await this.command({ kind: "muted", muted: false });
       this.externalControls.updateBrowser();
-    } else {
-      await this.command({ kind: "volume", volume: clampVolume(volume) }); await this.command({ kind: "muted", muted: false });
+      this.volumeFeedbackId += 1; this.persistPlayerSettings();
+      return;
     }
-    this.volumeFeedbackId += 1; this.persistPlayerSettings();
+    // Unmuting is decided now, so a mute that follows this change stays.
+    this.volumeRequest = { volume: clampVolume(volume), unmutes: this.muted }; this.volumeFeedbackId += 1;
+    await this.volumeSender.request();
+  }
+  /** Sends the requested volume, then hands the display back to the session unless a newer request waits. */
+  private async sendVolumeRequest(): Promise<boolean> {
+    const request = this.volumeRequest;
+    if (!request) return true;
+    try {
+      await this.command({ kind: "volume", volume: request.volume });
+      if (request.unmutes && this.volumeRequest) await this.command({ kind: "muted", muted: false });
+      if (this.volumeRequest === request) this.persistPlayerSettings();
+    } catch (error) {
+      // A vault change drops the request, so its interrupted command is no problem of the vault that is open now.
+      if (this.volumeRequest) throw error;
+    } finally {
+      if (this.volumeRequest === request) this.volumeRequest = null;
+    }
+    return true;
   }
   async toggleMute(): Promise<void> { await this.command({ kind: "muted", muted: !this.muted }); this.volumeFeedbackId += 1; this.persistPlayerSettings(); }
   async adjustVolume(delta: number): Promise<void> { await this.setVolume(this.volumeControlValue + delta); }
@@ -639,12 +754,11 @@ class MusicPlayerStore {
   }
 
   handleArtworkLoaded(): void {
-    this.hostedMediaController.finishVisualTransitionAfterPaint();
+    this.artworkPresenter.imageLoaded();
   }
 
   handleArtworkError(): void {
-    this.currentArtworkUrl = null;
-    this.hostedMediaController.syncRetention();
+    this.artworkPresenter.imageFailed();
   }
 
 }

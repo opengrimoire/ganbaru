@@ -653,6 +653,8 @@ export interface NotesChildPageFromBlockCreate {
 
 export interface NotesDuplicatePageRequest {
   title?: string | null;
+  /** Where the copy goes, with the rules of a page move; without it the copy lands next to the original. */
+  destination?: NotesMovePageRequest | null;
 }
 
 export interface NotesMovePageRequest {

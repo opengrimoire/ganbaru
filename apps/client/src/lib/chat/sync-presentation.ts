@@ -9,20 +9,20 @@ import { notifyChatSyncChanged } from "./sync-events";
 /** Replicated Chat tables, as sync names them in applied notices, conflicts, and recovery offers. */
 export const CHAT_SYNC_TABLES: readonly string[] = [
   "chat_participants",
-  "chat_teammates",
-  "chat_teammate_policy_revisions",
-  "chat_access_profiles",
-  "chat_access_profile_revisions",
+  "chat_agents",
+  "chat_agent_policy_revisions",
   "chat_conversations",
   "chat_conversation_memberships",
-  "chat_teammate_channel_memberships",
-  "chat_teammate_working_folder_grants",
+  "chat_agent_channel_memberships",
+  "chat_agent_app_settings",
+  "chat_project_agent_settings",
   "chat_channels",
   "chat_reply_threads",
   "chat_conversation_items",
   "chat_communication_messages",
   "chat_communication_message_revisions",
   "chat_message_references",
+  "chat_message_reactions",
   "chat_channel_reference_targets",
   "chat_execution_environment_reference_targets",
   "chat_participant_reference_targets",
@@ -35,6 +35,12 @@ export const CHAT_SYNC_TABLES: readonly string[] = [
   "chat_work_assignment_inputs",
   "chat_work_semantic_updates",
 ];
+
+/**
+ * The replicated table where each desktop shares whether it can run each provider family, with its models and plan
+ * limits. Only agent reads show it, so it is not presented in the sync settings.
+ */
+export const CHAT_PROVIDER_STATUS_SYNC_TABLE = "chat_provider_device_status";
 
 /**
  * Chat archives its rows instead of deleting them, so a Chat row is deleted only with its project. Its offer is
@@ -51,9 +57,9 @@ const TABLE_PRESENTATIONS: Readonly<Record<string, SyncTablePresentation>> = {
     conflicts: (t, count) => t("chat.sync.participantConflicts", count),
     recovery: discardOnly((t) => t("chat.sync.participantUntitled")),
   },
-  chat_teammates: {
-    conflicts: (t, count) => t("chat.sync.teammateConflicts", count),
-    recovery: discardOnly((t) => t("chat.sync.teammateUntitled")),
+  chat_agents: {
+    conflicts: (t, count) => t("chat.sync.agentConflicts", count),
+    recovery: discardOnly((t) => t("chat.sync.agentUntitled")),
   },
   chat_conversations: { recovery: discardOnly((t) => t("chat.sync.channelUntitled")) },
   chat_channels: {

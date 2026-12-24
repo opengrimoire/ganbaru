@@ -14,6 +14,7 @@ const backend = vi.hoisted(() => ({
   openCalls: [] as string[],
   deferredOpenPageId: null as string | null,
   pendingOpens: [] as Array<{ reject: (error: Error) => void }>,
+  pendingCompoundEdits: [] as Array<{ reject: (error: Error) => void }>,
   pendingCreates: [] as Array<{
     pageId: string;
     resolve: (page: NotesLoadedPage) => void;
@@ -34,6 +35,10 @@ vi.mock("$lib/vault/config", () => ({
   onConfigChangedElsewhere: () => () => undefined,
   getConfigKey: (_key: string, fallback: unknown) => fallback,
   setConfigKey: vi.fn(),
+}));
+
+vi.mock("$lib/api/notes/compound-edits", () => ({
+  applyNotesCompoundEdit: () => new Promise((_, reject) => backend.pendingCompoundEdits.push({ reject })),
 }));
 
 vi.mock("$lib/api/notes", async (importOriginal) => {
@@ -73,6 +78,10 @@ vi.mock("$lib/api/notes", async (importOriginal) => {
     updateNotesBlock: (_blockId: string, _update: NotesBlockUpdate): Promise<NotesBlock> => (
       new Promise((resolve, reject) => backend.pendingBlockSaves.push({ resolve, reject }))
     ),
+    hydrateNotesBlocks: async ({ page_id }: { page_id: string }): Promise<NotesBlock[]> => {
+      const pageValue = backend.pages.get(page_id);
+      return pageValue ? openResponse(pageValue).blocks.results : [];
+    },
     saveNotesUndoState: async () => undefined,
     isNotesPageActive: async (pageId: string) => backend.pages.has(pageId),
     trashNotesPage: (_pageId: string, _inTrash: boolean): Promise<NotesPage> => (
@@ -109,6 +118,7 @@ function openResponse(pageValue: NotesPage): NotesPageOpenResponse {
   const block: NotesBlock = {
     object: "block",
     id: write.id,
+    edit_revision: "0".repeat(64),
     parent: { type: "page_id", page_id: pageValue.id },
     created_time: now,
     last_edited_time: now,
@@ -144,6 +154,7 @@ describe("Notes page lifecycle", () => {
     backend.openCalls.length = 0;
     backend.deferredOpenPageId = null;
     backend.pendingOpens.length = 0;
+    backend.pendingCompoundEdits.length = 0;
     backend.pendingCreates.length = 0;
     backend.pendingTrashes.length = 0;
     backend.pendingBlockSaves.length = 0;
@@ -228,7 +239,7 @@ describe("Notes page lifecycle", () => {
 
     expect(notes.selectedPageId).not.toBe(rootId);
     expect(backend.pendingCreates).toHaveLength(1);
-    expect(notes.editorSaveError).toBeNull();
+    expect(notes.editorBanner.kind).toBe("none");
   });
 
   it("retains an edited main note while a preview is open and reads it again after leaving the document", async () => {
@@ -341,7 +352,7 @@ describe("Notes page lifecycle", () => {
     expect(notes.navigationPages.some((item) => item.id === newId)).toBe(false);
     expect(notes.selectedPageId).not.toBe(newId);
     expect(notes.trashActionError).toBeNull();
-    expect(notes.editorSaveError).toBeNull();
+    expect(notes.editorBanner.kind).toBe("none");
   });
 
   it("restores navigation when the Trash operation fails", async () => {
@@ -372,7 +383,7 @@ describe("Notes page lifecycle", () => {
     expect(notes.navigationPages.map((item) => item.id)).toEqual([otherId]);
     expect(notes.selectedPageId).toBe(otherId);
     expect(notes.trashActionError).toBeNull();
-    expect(notes.editorSaveError).toBeNull();
+    expect(notes.editorBanner.kind).toBe("none");
     await notes.selectPage(null);
     await notes.selectPage(otherId);
     expect(notes.selectedPageId).toBe(otherId);
@@ -396,7 +407,7 @@ describe("Notes page lifecycle", () => {
     expect(notes.navigationPages.map((item) => item.id)).toEqual([otherId]);
     expect(notes.selectedPageId).toBe(otherId);
     expect(notes.trashActionError).toBeNull();
-    expect(notes.editorSaveError).toBeNull();
+    expect(notes.editorBanner.kind).toBe("none");
     await notes.selectPage(null);
     await notes.selectPage(otherId);
     expect(notes.selectedPageId).toBe(otherId);
@@ -445,6 +456,56 @@ describe("Notes page lifecycle", () => {
     backend.pendingBlockSaves[0]?.resolve(savedBlock);
     await save;
     expect(notes.selectedPageId).toBe(otherId);
+  });
+
+
+  it("keeps a failed reload after a refused write on the banner until Retry reloads the note", async () => {
+    const { getNotes } = await import("./notes.svelte");
+    const notes = getNotes();
+    await notes.load();
+    await notes.selectPage(rootId);
+    const refused = () => new Error(`Notes edit conflict: block block-${rootId} changed; reload before retrying`);
+    backend.deferredOpenPageId = rootId;
+    void notes.insertParagraphAdjacent(`block-${rootId}`, "next").catch(() => undefined);
+    await vi.waitFor(() => expect(backend.pendingCompoundEdits).toHaveLength(1));
+    backend.pendingCompoundEdits[0]?.reject(refused());
+    await vi.waitFor(() => expect(backend.pendingOpens).toHaveLength(1));
+    backend.pendingOpens[0]?.reject(new Error("Vault offline"));
+    await vi.waitFor(() => expect(notes.editorBanner).toEqual({ kind: "reload-failed", error: "Vault offline" }));
+    notes.dismissEditorBanner();
+    expect(notes.editorBanner.kind).toBe("reload-failed");
+
+    backend.deferredOpenPageId = null;
+    await notes.retryEditorMutations();
+    expect(notes.editorBanner.kind).toBe("none");
+  });
+
+  it.each([
+    ["saves typing refused twice", [0, 1], true],
+    ["holds typing that every replay refuses", [0, 1, 2, 3], false],
+  ] as const)("%s", async (_name, refusals, saves) => {
+    const { getNotes } = await import("./notes.svelte");
+    const notes = getNotes();
+    await notes.load();
+    await notes.selectPage(rootId);
+    const blockId = `block-${rootId}`;
+    const refuse = async (index: number) => {
+      await vi.waitFor(() => expect(backend.pendingBlockSaves).toHaveLength(index + 1));
+      backend.pendingBlockSaves[index]?.reject(new Error(`Notes edit conflict: block ${blockId} changed; reload before retrying`));
+    };
+    await notes.updateBlockText(blockId, "Changed");
+    const save = notes.flushPendingWrites().catch(() => undefined);
+    for (const index of refusals) await refuse(index);
+    if (saves) {
+      await vi.waitFor(() => expect(backend.pendingBlockSaves).toHaveLength(refusals.length + 1));
+      const write = createBlockWrite(blockId, "paragraph", "Changed");
+      const [loaded] = openResponse(page(rootId)).blocks.results;
+      backend.pendingBlockSaves.at(-1)?.resolve({ ...loaded, ...write } as NotesBlock);
+    }
+    await save;
+    expect(notes.blockConflicts).toMatchObject(saves ? [] : [{ blockId, kind: "text" }]);
+    expect(notes.blockConflicts).toHaveLength(saves ? 0 : 1);
+    expect(notes.editorBanner.kind).toBe("none");
   });
 
   it("closes an open descendant whose parent is a block in the deleted note", async () => {

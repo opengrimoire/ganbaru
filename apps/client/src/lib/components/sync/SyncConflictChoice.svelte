@@ -9,12 +9,15 @@
   let {
     disabled = false,
     pending = false,
+    label,
     onclick,
     children,
   }: {
     disabled?: boolean;
     /** Marks the choice whose action is running. */
     pending?: boolean;
+    /** An accessible name when the visible label alone does not say what the choice keeps. */
+    label?: string;
     onclick: () => void;
     children: Snippet;
   } = $props();
@@ -25,5 +28,6 @@
   type="button"
   disabled={disabled || pending}
   aria-busy={pending || undefined}
+  aria-label={label}
   {onclick}
 >{#if pending}<Loading layout="inline" />{/if}{@render children()}</button>

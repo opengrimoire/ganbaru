@@ -116,6 +116,9 @@ export const DEFAULT_NOTES_REMINDER_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_NOTES_USER_MENTION_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT = false;
+export const DEFAULT_SYNC_NOTIFICATIONS_ENABLED = true;
+export const DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED = true;
+export const DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT = false;
 export const DEFAULT_NOTES_SHOW_PROPERTY_ICONS = true;
 export const DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS = true;
 export const FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS = Object.freeze(
@@ -125,6 +128,8 @@ export type FocusIdleThresholdMinutes =
   (typeof FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS)[number];
 export const DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES: FocusIdleThresholdMinutes = 3;
 export const DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE = true;
+/** Pickers leave out the experimental Adaptive preset until the user turns it on. */
+export const DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED: boolean = false;
 export const FOCUS_BREAK_SOUND_INTERVAL_SECONDS_OPTIONS = Object.freeze([0, 10, 15, 30, 60] as const);
 export type FocusBreakSoundIntervalSeconds =
   (typeof FOCUS_BREAK_SOUND_INTERVAL_SECONDS_OPTIONS)[number];
@@ -140,6 +145,8 @@ export type FocusBreakExtensionLimit =
   | (typeof FOCUS_BREAK_EXTENSION_LIMIT_OPTIONS)[number]
   | null;
 export const DEFAULT_FOCUS_BREAK_EXTENSION_LIMIT: FocusBreakExtensionLimit = 3;
+/** Desktop overlays keep system shortcuts from leaving them unless the user opts out. */
+export const DEFAULT_FOCUS_BLOCK_SYSTEM_SHORTCUTS = true;
 export const FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_OPTIONS = Object.freeze(
   [0, 3, 5, 10, 15] as const,
 );
@@ -153,6 +160,7 @@ export const TITLE_BAR_CONTROL_IDS = [
   "music",
   "theme",
   "performance",
+  "notifications",
   "settings",
   "compactTabs",
 ] as const;
@@ -165,9 +173,26 @@ export const DEFAULT_TITLE_BAR_VISIBILITY: TitleBarVisibility = Object.freeze({
   music: true,
   theme: true,
   performance: false,
+  notifications: true,
   settings: true,
   compactTabs: false,
 });
+
+/** Every icon of the title bar's movable row, in the order it starts with. The window controls and "More" stay fixed. */
+export const TITLE_BAR_ICON_IDS = [
+  "updates",
+  "pomodoro",
+  "syncDevices",
+  "quickNotes",
+  "music",
+  "theme",
+  "performance",
+  "help",
+  "notifications",
+  "settings",
+] as const;
+
+export type TitleBarIconId = (typeof TITLE_BAR_ICON_IDS)[number];
 
 /**
  * Clamp an arbitrary number into the supported font-scale range. Non-finite
@@ -381,6 +406,22 @@ export function parseFocusPauseNotificationIntervalMinutes(
   fallback: FocusPauseNotificationIntervalMinutes,
 ): FocusPauseNotificationIntervalMinutes {
   return isFocusPauseNotificationIntervalMinutes(value) ? value : fallback;
+}
+
+/**
+ * Normalize a persisted title bar icon order. Unknown and repeated ids are dropped, and an icon the stored order does
+ * not know takes the place right after the icon it follows by default.
+ */
+export function parseTitleBarOrder(value: unknown): TitleBarIconId[] {
+  const stored: readonly unknown[] = Array.isArray(value) ? value : [];
+  const order = TITLE_BAR_ICON_IDS.filter((id) => stored.includes(id))
+    .sort((left, right) => stored.indexOf(left) - stored.indexOf(right));
+  TITLE_BAR_ICON_IDS.forEach((id, index) => {
+    if (order.includes(id)) return;
+    const previous = TITLE_BAR_ICON_IDS[index - 1];
+    order.splice(previous === undefined ? 0 : order.indexOf(previous) + 1, 0, id);
+  });
+  return order;
 }
 
 /**

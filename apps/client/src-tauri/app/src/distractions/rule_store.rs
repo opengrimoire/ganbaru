@@ -6,8 +6,8 @@
 
 use crate::vault;
 use ganbaru_distractions::config::store;
-use ganbaru_sync::domains::distractions::RULES_TOPIC;
-use ganbaru_sync::manifest::vault::distractions::{BLOCK_EVENTS_TABLE, DOMAIN, USAGE_TOTALS_TABLE};
+use ganbaru_sync::domains::distractions::{RULES_TOPIC, is_rule_table};
+use ganbaru_sync::manifest::vault::distractions::DOMAIN;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Runtime};
@@ -16,6 +16,7 @@ use tauri::{AppHandle, Runtime};
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// Assembled rules of one vault at one revision.
+#[derive(Clone)]
 pub(crate) struct RulesSnapshot {
     /// Rule revision captured before the read.
     pub(crate) revision: u64,
@@ -28,17 +29,16 @@ pub(crate) struct RulesSnapshot {
 /// Reads the active vault's rules. The vault must stay active through the read.
 pub(crate) async fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<RulesSnapshot, String> {
     let revision = REVISION.load(Ordering::Acquire);
-    let vault_id = vault::active_vault_id(app)?;
-    let pool = crate::db::connect_vault(app).await?;
-    let config = store::read(&pool)
+    let active = crate::db::connect_active_vault(app).await?;
+    let config = store::read(&active.pool)
         .await
         .map_err(|error| error.to_string())?;
-    if vault::active_vault_id(app)? != vault_id {
+    if !active.is_current() && vault::active_vault_id(app)? != active.vault_id {
         return Err("vault changed while reading distraction rules".into());
     }
     Ok(RulesSnapshot {
         revision,
-        vault_id,
+        vault_id: active.vault_id,
         root: config.to_root_value()?,
     })
 }
@@ -51,7 +51,7 @@ pub(crate) fn is_current(revision: u64) -> bool {
 /// Publishes a committed rule change: revokes snapshots read before it and wakes the blockers,
 /// which reread the rules and republish what browser, desktop, and Android enforcement read.
 pub(crate) fn after_rules_changed<R: Runtime>(app: &AppHandle<R>) {
-    REVISION.fetch_add(1, Ordering::AcqRel);
+    revoke_snapshots();
     #[cfg(desktop)]
     if let Err(error) = super::runtime::commit_configuration(app, || Ok(())) {
         eprintln!("publish distraction rule change: {error}");
@@ -64,6 +64,17 @@ pub(crate) fn after_rules_changed<R: Runtime>(app: &AppHandle<R>) {
     }
     #[cfg(not(any(desktop, target_os = "android")))]
     let _ = app;
+}
+
+/// Makes every snapshot read before this call stale.
+fn revoke_snapshots() {
+    REVISION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The current rule revision, for readers that reuse a snapshot until it changes.
+#[cfg(test)]
+pub(crate) fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
 }
 
 /// Publishes rules a sync pass changed, by apply or recovery restore, through the same path
@@ -79,14 +90,14 @@ pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, changed: &[String]
 fn rules_changed(changed: &[String]) -> bool {
     changed
         .iter()
-        .any(|name| name == RULES_TOPIC || is_rule_table(name))
+        .any(|name| name == RULES_TOPIC || is_rule_table_name(name))
 }
 
-fn is_rule_table(name: &str) -> bool {
+fn is_rule_table_name(name: &str) -> bool {
     DOMAIN
         .tables
         .iter()
-        .filter(|table| table.id != USAGE_TOTALS_TABLE && table.id != BLOCK_EVENTS_TABLE)
+        .filter(|table| is_rule_table(table.id))
         .any(|table| {
             table.name == name || table.owned_children().any(|(_, owned)| owned.table == name)
         })
@@ -94,11 +105,19 @@ fn is_rule_table(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::rules_changed;
+    use super::{is_current, revision, revoke_snapshots, rules_changed};
+
+    #[test]
+    fn a_published_rule_change_makes_earlier_snapshots_stale() {
+        let before = revision();
+        revoke_snapshots();
+        assert!(!is_current(before));
+    }
     use ganbaru_sync::domains::distractions::RULES_TOPIC;
     use ganbaru_sync::manifest::vault::distractions::{
         APP_RULES, BLOCK_EVENTS, BLOCK_RULE_SNAPSHOTS_OWNED, CATEGORY_RULES, CUSTOM_CATEGORIES,
-        HOST_RULES, LIMIT_ENTRIES_OWNED, SETTINGS, USAGE_LIMITS, USAGE_SAMPLES_LOCAL, USAGE_TOTALS,
+        DEVICE_APPS, HOST_RULES, LIMIT_ENTRIES_OWNED, SETTINGS, USAGE_LIMITS, USAGE_SAMPLES_LOCAL,
+        USAGE_TOTALS,
     };
 
     fn names(names: &[&str]) -> Vec<String> {
@@ -122,12 +141,13 @@ mod tests {
     }
 
     #[test]
-    fn applied_usage_totals_and_block_history_do_not_republish_the_rules() {
+    fn applied_usage_block_history_and_app_lists_do_not_republish_the_rules() {
         assert!(!rules_changed(&names(&[
             USAGE_TOTALS.name,
             BLOCK_EVENTS.name,
             BLOCK_RULE_SNAPSHOTS_OWNED,
             USAGE_SAMPLES_LOCAL,
+            DEVICE_APPS.name,
             "calendar_events",
         ])));
         assert!(!rules_changed(&[]));

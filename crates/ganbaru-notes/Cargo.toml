@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 ammonia = { workspace = true }
 ganbaru-atomic-files = { workspace = true }
+ganbaru-contacts = { workspace = true }
 ganbaru-image-metadata = { workspace = true }
 ganbaru-sync = { workspace = true }
 ganbaru-sync-contracts = { workspace = true }

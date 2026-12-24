@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import Hash from "@lucide/svelte/icons/hash";
   import { chatChannelSearchGroups } from "$lib/chat/channel-search";
   import type { ChatChannelRead } from "$lib/chat/contracts";
@@ -24,6 +24,7 @@
   import { useChat } from "$lib/stores/chat.svelte";
   import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { openInNewTabIntent, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import { cn, type MaybePromise } from "$lib/utils";
@@ -42,9 +43,6 @@
     onProjectSelected,
     onChannelSelected,
     onCreateChannel,
-    mobileLayout = false,
-    initialMobileGroupId = null,
-    onMobileProjectOpened = undefined,
     onClose = undefined,
   }: {
     selectedProjectId: string | null;
@@ -57,9 +55,6 @@
     onProjectSelected: () => MaybePromise<void>;
     onChannelSelected: () => MaybePromise<void>;
     onCreateChannel: (projectId: string) => MaybePromise<void>;
-    mobileLayout?: boolean;
-    initialMobileGroupId?: string | null;
-    onMobileProjectOpened?: (projectId: string) => MaybePromise<void>;
     onClose?: () => void;
   } = $props();
 
@@ -68,7 +63,6 @@
   const chatSidebarOrder = getChatSidebarOrder();
   const projects = useProjects();
   const tabs = getWorkspaceTabs();
-  const canOpenChannelTabs = $derived(tabs.canOpenTabs && !mobileLayout);
   const panelGap = 4;
   const panelListPadding = 8;
   const panelRowHeight = 32;
@@ -87,15 +81,19 @@
   $effect(() => () => channelPanelDelay.cancel());
   let previousPanelMode = $state<ProjectNavigatorPanelMode | null>(null);
 
+  $effect(() => {
+    if (!chat.loaded) return;
+    const projectIds = projects.projects.map((project) => project.id);
+    untrack(() => void chat.ensureProjectChannels(projectIds));
+  });
+
   const activeProjectChannels = $derived(
-    activeProjectId ? chatSidebarOrder.sortChannels(activeProjectId, chat.channelsForProject(activeProjectId)) : [],
+    activeProjectId ? chatSidebarOrder.sortChannels(activeProjectId, chat.listedChannelsForProject(activeProjectId)) : [],
   );
   /** The main panel search finds channels across the listed projects, in sidebar order. */
   const channelSearchGroups = $derived(chatChannelSearchGroups(
-    projects.visibleGroups().flatMap((group) => showInactiveProjects
-      ? projects.projectsForGroupIncludingInactive(group.id)
-      : projects.projectsForGroup(group.id)),
-    (projectId) => chatSidebarOrder.sortChannels(projectId, chat.channelsForProject(projectId)),
+    projects.projectLists(showInactiveProjects).flatMap((list) => list.projects),
+    (projectId) => chatSidebarOrder.sortChannels(projectId, chat.listedChannelsForProject(projectId)),
     projectSearch,
   ));
   const channelSearchRowCount = $derived(
@@ -197,15 +195,8 @@
 
   function openProjectInNewTab(project: Project, intent: OpenInNewTabIntent): void {
     closeChannelPanel();
-    tabs.openLocation("project", { kind: "chat", projectId: project.id, item: null }, intent);
+    openPlaceInTab("chat", project.id, null, intent);
     if (!intent.background) onClose?.();
-  }
-
-  async function openMobileProject(project: Project): Promise<void> {
-    await projects.selectProject(project.id);
-    await chat.syncProjectSelection(project.id);
-    closeChannelPanel();
-    await onMobileProjectOpened?.(project.id);
   }
 
   async function selectChannel(channel: ChatChannelRead): Promise<void> {
@@ -220,11 +211,7 @@
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", {
-      kind: "chat",
-      projectId: channel.projectId,
-      item: { type: "chat-channel", id: channel.id },
-    }, intent);
+    openPlaceInTab("chat", channel.projectId, { type: "chat-channel", id: channel.id }, intent);
     if (intent.background) return;
     closeChannelPanel();
     onClose?.();
@@ -232,7 +219,7 @@
 
   /** Route a search result click to a new tab when the gesture asks for one, else select the channel. */
   function handleSearchedChannelClick(event: MouseEvent, channel: ChatChannelRead): void {
-    const intent = canOpenChannelTabs ? openInNewTabIntent(event) : null;
+    const intent = tabs.canOpenTabs ? openInNewTabIntent(event) : null;
     if (intent) {
       event.preventDefault();
       openChannelInNewTab(channel, intent);
@@ -283,7 +270,6 @@
                 type="button"
                 class={cn(
                   "menu-item gap-2 text-popover-foreground",
-                  mobileLayout && "min-h-12 px-3 text-sm",
                   chat.selectedChannelId === channel.id && "font-medium",
                 )}
                 aria-current={chat.selectedChannelId === channel.id ? "page" : undefined}
@@ -291,7 +277,7 @@
                 onclick={(event) => handleSearchedChannelClick(event, channel)}
                 onauxclick={(event) => handleSearchedChannelClick(event, channel)}
               >
-                <StarredIconBadge starred={chatSidebarOrder.isChannelStarred(channel.id)}><Hash size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} /></StarredIconBadge>
+                <StarredIconBadge starred={chatSidebarOrder.isChannelStarred(channel.id)}><Hash size={13} strokeWidth={iconStrokeWidth} /></StarredIconBadge>
                 <span class="min-w-0 flex-1 truncate">{channel.name}</span>
               </button>
             {/each}
@@ -305,7 +291,7 @@
 <ProjectPickerPanels
   {selectedProjectId}
   {selectedGroupId}
-  mode={mobileLayout ? "groups" : panelMode}
+  mode={panelMode}
   {iconStrokeWidth}
   {panelMaxHeight}
   mainVisibleRows={null}
@@ -324,19 +310,16 @@
   searchResultCount={channelSearchRowCount}
   onShowInactiveProjectsChange={onShowInactiveProjectsChange}
   onProjectSelected={selectProject}
-  onProjectOpenInNewTab={tabs.canOpenTabs && !mobileLayout ? openProjectInNewTab : undefined}
+  onProjectOpenInNewTab={tabs.canOpenTabs ? openProjectInNewTab : undefined}
   onProjectPreview={showChannelPanel}
   onProjectPreviewClose={closeChannelPanel}
   projectChildContainsTarget={channelBoundaryContains}
   pointerAimingAtProjectChild={pointerAimingAtChannelPanel}
   projectChildHoverDelay={channelPanelDelay}
-  {mobileLayout}
-  {initialMobileGroupId}
-  onProjectDrilldown={mobileLayout ? openMobileProject : undefined}
   {onClose}
 />
 
-{#if !mobileLayout && activeProjectId && activeProjectAnchorElement && activeProjectPanelElement}
+{#if activeProjectId && activeProjectAnchorElement && activeProjectPanelElement}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={channelPanelBridgeElement}
@@ -361,7 +344,7 @@
     onPointerEnter={channelPanelDelay.cancel}
     onPointerLeave={handleChannelBoundaryLeave}
     onChannelSelected={selectChannel}
-    onChannelOpenInNewTab={canOpenChannelTabs ? openChannelInNewTab : undefined}
+    onChannelOpenInNewTab={tabs.canOpenTabs ? openChannelInNewTab : undefined}
     onCreateChannel={createChannel}
   />
 {/if}

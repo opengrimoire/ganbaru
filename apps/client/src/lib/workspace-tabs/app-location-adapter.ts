@@ -1,7 +1,7 @@
 import { projectViewLabel } from "$lib/components/projects/sidebar/project-view-presentation";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { notesPageTitle } from "$lib/notes/pages/title";
-import { isProjectHostedViewType } from "$lib/projects/views";
+import { isProjectContentViewType } from "$lib/projects/views";
 import type { WorkspaceLocationAdapter } from "$lib/stores/workspace-tabs.svelte";
 import type { ChatStore } from "$lib/stores/chat.svelte";
 import type { NotesWorkspace } from "$lib/stores/notes.svelte";
@@ -45,9 +45,9 @@ function locationStores(
         return view ? projectViewLabel(t, view) : null;
       },
       viewsForProject: (projectId) => projects.viewsForProject(projectId),
-      hostedView: (projectId, viewId) => {
+      contentView: (projectId, viewId) => {
         const view = projects.viewsForProject(projectId).find((candidate) => candidate.id === viewId);
-        return view && isProjectHostedViewType(view.viewType) ? view.viewType : null;
+        return view && isProjectContentViewType(view.viewType) ? view.viewType : null;
       },
       selectProject: (projectId) => projects.selectProject(projectId),
       selectView: (view) => projects.selectView(view),
@@ -64,8 +64,14 @@ function locationStores(
     },
     chat: {
       get selectedChannelId() { return chat.selectedChannelId; },
+      get replyThreadTabId() { return chat.replyThreadTabId; },
       selectChannel: (channelId) => chat.selectChannel(channelId),
+      showReplyThreadTab: (channelId, replyThreadId) => chat.showReplyThreadTab(channelId, replyThreadId),
       channelName,
+      replyThreadTitle: (projectId, channelId) => {
+        const name = channelName(projectId, channelId);
+        return name === null ? null : t("chat.organization.threadInChannel", name);
+      },
     },
   };
 }

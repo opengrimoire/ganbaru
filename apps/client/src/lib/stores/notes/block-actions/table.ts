@@ -133,13 +133,14 @@ export function createNotesTableBlockActions(
   }
 
   async function addTableColumn(tableBlockId: string, afterColumnIndex: number): Promise<void> {
+    await context.flushPendingBlockSaves();
+    // Read after the flush, which can merge cells with text saved elsewhere.
     const table = context.blockById(tableBlockId);
     if (!context.readSelectedPageId() || !table || table.type !== "table") return;
     const rows = context.tableRowsForBlock(tableBlockId);
     const width = notesTableVisibleWidth(table, rows);
     if (!notesTableCanAddColumn(width)) return;
     const insertIndex = tableInsertIndex(afterColumnIndex + 1, width);
-    await context.flushPendingBlockSaves();
     const before = context.undoSnapshot(tableBlockId);
     const emptyRowId = crypto.randomUUID();
     const persist = createNotesCompoundPersistence(context, "table_columns", [{ type: "table_column", table_id: tableBlockId, index: insertIndex, insert: true, empty_row_id: emptyRowId }], rows);
@@ -160,13 +161,13 @@ export function createNotesTableBlockActions(
   }
 
   async function removeTableColumn(tableBlockId: string, columnIndex: number): Promise<void> {
+    await context.flushPendingBlockSaves();
     const table = context.blockById(tableBlockId);
     if (!context.readSelectedPageId() || !table || table.type !== "table") return;
     const rows = context.tableRowsForBlock(tableBlockId);
     const width = notesTableVisibleWidth(table, rows);
     if (!notesTableCanRemoveColumn(width)) return;
     const removeIndex = tableRemoveIndex(columnIndex, width);
-    await context.flushPendingBlockSaves();
     const before = context.undoSnapshot(tableBlockId);
     const persist = createNotesCompoundPersistence(context, "table_columns", [{ type: "table_column", table_id: tableBlockId, index: removeIndex, insert: false, empty_row_id: crypto.randomUUID() }], rows);
     context.localApplyBlockUpdate(tableBlockId, notesTableWithWidth(table, width - 1));

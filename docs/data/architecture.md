@@ -1,73 +1,135 @@
 # Data architecture
 
-Ganbaru uses three storage classes with deliberately different authority: user documents, structured application data, and device-local runtime state. Treating one class as another causes ambiguous recovery, unsafe sync, and data that cannot be inspected outside the app.
+Ganbaru uses three storage classes with different authority: user documents, structured application data, and device-local runtime state. Treating one class as another causes ambiguous recovery, unsafe sync, and data that the user cannot inspect outside the app.
 
 ## Sources of truth
 
 ### User documents
 
-Diary entries, project working documents, generated reports, and attachments are files inside the active Ganbaru folder. When a document format is canonical, the file is the source of truth. SQLite may index its path, metadata, extracted text, tags, or links, but that index must be rebuildable.
+The active Ganbaru folder holds only its marker, its database, and two kinds of files:
 
-Project working-folder Markdown remains ordinary user-owned Markdown. Managed project folders live below the vault. External working folders stay at user-selected paths and are represented in the vault by durable logical identities, never by portable absolute paths.
+- Project working documents under `projects/`.
+- Managed attachment, icon, cover, and artwork bytes under `assets/`.
 
-Keeping canonical documents as files means the user can inspect, edit, back up, and version them with ordinary tools, the folder stays useful without Ganbaru, and import or sync conflicts can be resolved at a visible document boundary.
+When a document format is canonical, the file is the source of truth. SQLite may index it, but that index must be rebuildable. Everything else that Ganbaru produces lives in SQLite. Exports go where the user picks, never into the vault.
+
+Project working-folder Markdown stays ordinary user-owned Markdown. Managed project folders live below the vault, and external working folders stay at user-selected paths. The vault refers to them by logical identities, never by portable absolute paths.
+
+Reason: the user can inspect, edit, back up, and version canonical files with ordinary tools, and the folder stays useful without Ganbaru.
 
 ### Structured data and document graphs
 
-Calendar events, Pomodoro state, projects and tasks, Notes pages and blocks, Quick notes, themes, playlist definitions, and organizational Chat state are structured data. SQLite is authoritative because these domains require transactions, foreign keys, stable identities, ordering, and relational queries. Every authoritative connection, including recycled pool connections, uses WAL, `synchronous=FULL`, foreign keys, and a bounded busy timeout.
+Calendar events, Pomodoro state, projects and tasks, Notes pages and blocks, Quick notes, planned diary entries and project reports, themes, playlist definitions, and organizational Chat state are structured data. SQLite is authoritative because these domains need transactions, foreign keys, stable identities, ordering, and relational queries. Every authoritative connection uses WAL, `synchronous=FULL`, and foreign keys.
 
-Notes is intentionally included here. A Notes page is a graph of blocks, properties, links, comments, history, collaboration operations, database rows, and assets. Markdown cannot preserve that graph without lossy conventions, so Notes Markdown is import, export, or bridge output, never the canonical page.
+A Notes page is a graph of blocks, properties, links, comments, history, database rows, and assets. Markdown cannot keep that graph without loss, so Notes Markdown is import, export, or bridge output, never the canonical page.
 
-Organizational Chat is also structured data. A project channel can outlive any provider session. Replacing or deleting a provider continuation cannot replace, merge, or delete the surrounding channel, membership, approval, decision, checkpoint, or execution history.
+A Chat channel can outlive any provider session. Replacing or deleting a provider continuation never replaces, merges, or deletes the channel, memberships, approvals, checkpoints, or execution history around it.
 
 ### Device-local state
 
-The platform application config directory stores state that is meaningful only on one installation: the active-vault pointer, device identity, external folder bindings, executable paths, provider homes, process state, probe caches, benchmark state, and transient runtime snapshots. Settings scoped to vault IDs that no reachable recent folder holds are forgotten, so deleted vaults leave no device-local residue. Nothing is forgotten while any recent folder is unreachable, such as a vault on a disconnected drive.
+The platform application config directory stores state that has meaning on one installation only: the active-vault pointer, device identity, external folder bindings, executable paths, provider homes, process state, probe caches, benchmark state, and runtime snapshots. The app forgets settings of vaults that no reachable recent folder holds. It forgets nothing while any recent folder is unreachable, such as a vault on a disconnected drive.
 
-Portable rows may refer to a logical working-folder ID. Resolving it to an external absolute path requires a current device-local binding and filesystem identity check. A portable database never acquires authority merely because it contains a path copied from another device.
+Portable rows may refer to a logical working-folder ID. Only a current device-local binding with a filesystem identity check resolves it to an external path. A path copied from another device never gives authority.
 
 ## The active Ganbaru folder
 
-The active folder contains the vault marker, portable configuration, SQLite database, managed project folders, reserved document directories, and managed assets. The canonical tree is maintained in [AGENTS.md](../../AGENTS.md).
+[AGENTS.md](../../AGENTS.md) holds the canonical tree of the active folder. Production and development builds use separate default folders and separate platform config directories.
 
-Production and development builds use separate default folders and separate platform config directories. Folder validation rejects an unrelated non-empty folder, a symlinked fixed entry, an invalid marker, and an unsupported schema version before writing into the folder. A permission failure is reported when the missing skeleton is created, and a database that cannot be opened is reported after selection, when it first opens. The application never deletes or silently recreates a configured vault to recover from one of these errors.
+### Validation and open errors
 
-Resetting local data on desktop moves the database and its sidecar files into `.database-rollbacks/` inside the vault instead of deleting them, keeping a bounded number of the newest copies. Snapshot bootstrap activations on every platform keep the replaced database there too, as described in [device linking and synchronization](sync.md#replacing-and-recovering-vaults). Settings > Data lists them, and restoring one validates its schema catalog and integrity first, keeps the replaced database as another copy, and runs under the same vault operation guard as other replacements. Rollback copies are device-local recovery state and are not included in backups or snapshot bundles. When a backup restore replaces an Android vault with an independent copy, the replaced vault's database is kept in the new vault's `.database-rollbacks/` under its own small retention bound, and restoring it brings back that vault and its id.
+- Before it writes into a folder, the app rejects an unrelated non-empty folder, a symlinked fixed entry, an invalid marker, and an unsupported schema version.
+- The app reports permission failures and a database that cannot open.
+- The app never deletes or silently recreates a configured vault to recover from an error.
+- The app refuses a database or marker from a newer build with "needs a newer version" guidance.
+- Opening a vault never creates a database beside a leftover WAL or rollback journal.
 
-Music bytes remain wherever the user stores them. The vault owns playlist definitions, library metadata, source identities, and playback state, not the music library itself. Backups are encrypted `GBBK` files (see [backups](sync.md#bootstrap-assets-backup-and-compaction)); desktop writes them to a user-selected location outside the active folder and Android to Downloads.
+### Lost database
 
-Vault selection, whole-vault snapshots, snapshot bootstrap, backup restore, and replacement share one native operation guard. A concurrent request receives a retry error instead of queuing. Before the active pointer changes, pools close, or files are replaced, the operation drains the Focus, Music, and anti-distraction native owners, fences managed file writes, and excludes new SQLite connections. A managed writer that does not drain within a bounded budget cancels the operation and leaves the active pointer unchanged. Android restore rechecks the active path and vault identity after quiescence, and validates the archive before touching the vault. Reactivation failures are reported explicitly; a successful file replacement does not imply that native runtimes resumed.
+The marker records when the vault first opened its database (`hasData`). The app refuses to open a vault that records data while its database is missing or empty, instead of starting it over. Only Reset local data clears that record.
 
-A replacement renames the vault to a hidden rollback folder beside it before the new folder takes its place. Startup on every platform, and every later snapshot bootstrap, finishes a swap that an exit interrupted: a missing vault gets its rollback folder back, and an existing vault keeps the rollback folder as a rollback copy. A rollback folder of another vault that shares the parent, such as the vault of the other build, is left alone, since a snapshot bootstrap rollback and a desktop restore rollback always hold the vault they replaced. Only an Android restore rollback can hold another vault, which is kept whole as a rollback copy. After that recovery, and before the sync service starts, startup on every platform also removes the plaintext staging an interrupted backup or restore left.
+After such a refusal, desktop offers another folder and keeps the lost folder where it is. Android keeps its one vault in private storage, so it offers three choices:
+
+- Restore one of that vault's rollback copies in place.
+- Restore a backup file. The restored vault is always an independent copy, because nothing left in the vault can vouch for it.
+- Start a new vault.
+
+Android never deletes the lost folder. It keeps it whole beside the vault in use and lists it in Settings > Sync and in the lost-database view, so it never becomes an orphan in private storage. Starting a new vault and putting a kept folder back both use the journaled swap in [Vault operations](#vault-operations). Putting a folder back keeps the vault in use whole as another kept folder. Both are refused while the phone is enrolled with other devices. Starting a new vault is also refused while an unfinished restore still needs the lost vault.
+
+### Rollback copies
+
+Rollback copies live in `.database-rollbacks/` inside the vault. They are device-local recovery state, and backups and snapshot bundles never include them. Each source keeps a bounded number of the newest copies.
+
+- Reset local data on desktop moves the database there instead of deleting it.
+- A snapshot activation keeps the replaced database there ([sync](sync/enrollment.md#replacing-and-recovering-vaults)).
+- Before an update applies pending migrations, the open keeps a copy there. It refuses to migrate when it cannot keep the copy.
+- A backup restore that replaces an Android vault keeps the replaced database there. Restoring it brings back that vault and its id.
+
+Settings > Sync lists the copies. A copy whose record cannot be read shows as unreadable, and the app never restores, dismisses, or prunes it. A restore first validates the copy's schema and integrity, and keeps the replaced database as another copy.
+
+Journals in `.database-rollbacks/` make reset and restore crash-safe. The next start finishes an interrupted reset or restore when all its data already moved, and undoes it otherwise. The vault never keeps a partial mix. While a reset or restore stays unsettled, the vault does not open.
+
+### Music and backups
+
+Music bytes stay wherever the user stores them. The vault owns playlist definitions, library metadata, source identities, and playback state. Backups are encrypted files ([backups](sync/replication.md#bootstrap-assets-backup-and-compaction)). Desktop writes them to a user-selected location outside the active folder, and Android writes them to Downloads.
+
+### Vault operations
+
+Vault selection, whole-vault snapshots, snapshot bootstrap, backup restore, and replacement share one native operation guard. A concurrent request receives a retry error.
+
+- Before the vault changes, the operation stops the Focus, Music, and anti-distraction native owners, managed file writes, and new SQLite connections. When a writer does not stop in time, the operation cancels and the active vault stays unchanged.
+- Android restore validates the archive before it touches the vault.
+- The app reports reactivation failures explicitly. A successful file replacement does not mean that native runtimes resumed.
+
+A replacement swaps folders through a journal beside the vault. The journal records the decision about the replaced folder: kept as a rollback copy, flagged, kept whole, or discarded after a backup. Startup resumes an interrupted swap, so a crash leaves either vault in place, never an empty location. Rules for that recovery:
+
+- A missing vault gets the replaced folder back.
+- The app leaves a folder untouched when the journal cannot explain its state, and refuses the next swap until someone resolves it.
+- The app never touches folders that no journal names, such as the vault of another build that shares the parent.
+- Startup removes plaintext staging that an interrupted backup or restore left, before the sync service starts.
 
 ## Portable configuration
 
-A Rust preference registry gives every preference key a scope. Portable preferences that follow the person live in the vault table `vault_preferences`, one canonical JSON value per key or per child of a keyed map. Device preferences, such as font scale and the active theme, live in a per-vault file in the app config directory. Chat behavior is portable (`chat.behavior.*`) apart from the device-scoped multiline terminal paste confirmation; Chat provider instances, remembered composer selections, working folder provider preferences, and panel sizes are device-local and live under a `chat` entry of the device file that generic patches never reach. Distraction rules are SQLite rows, and the vault has no configuration file. The frontend reads one composed view and writes key-level patches that Rust routes to the owning store; a key outside the registry or a value that fails its rule is refused, and a stored value that fails its rule reads as the default. Writes never replace a whole store from a stale frontend copy, so independent windows do not overwrite unrelated settings. A batch that spans the portable table and the device file is not atomic across them, so after a write, including a failed one, the window tells the other windows of the vault which keys changed; they reread those keys from disk, keep any local edit still being saved, and refresh the affected views without writing back, so windows do not echo each other. Per-window navigation, such as the selected Notes page and collapsed folders, is not shared.
+A Rust preference registry gives every preference key a scope.
+
+| Scope | Store |
+| --- | --- |
+| Portable preferences that follow the person | Vault table `vault_preferences` |
+| Device preferences, such as font scale and the active theme | A per-vault file in the app config directory |
+| Device-local Chat state, such as provider instances and panel sizes | A protected `chat` entry of the device file |
+| Distraction rules | SQLite rows |
+
+Chat behavior is portable (`chat.behavior.*`), apart from the device-scoped multiline terminal paste confirmation. The vault has no configuration file.
+
+Read and write rules:
+
+- The frontend reads one composed view and writes key-level patches. Rust routes each patch to the owning store.
+- Rust refuses an unknown key or an invalid value. A stored invalid value reads as the default.
+- Writes never replace a whole store from a stale frontend copy, so windows do not overwrite unrelated settings.
+- After a write, other windows of the vault reread the changed keys without writing back.
+- Per-window navigation, such as the selected Notes page, is not shared.
 
 Device-only values never belong in portable preferences: external absolute paths, credential material, executable discovery, provider process state, and the active-folder pointer.
 
 ## Notes import and export
 
-An exported Notes Markdown file is a derivative view. Editing it does not mutate the canonical page until the user performs an explicit import or transfer operation, which validates and converts external content into canonical rows. Exports may be regenerated at any time.
+An exported Notes Markdown file is a derivative view. Editing it changes nothing until the user runs an explicit import, which validates the content and converts it into canonical rows. The app may regenerate exports at any time.
 
-Project working-folder Markdown is different: it is already file-authoritative and appears beside linked Notes content without being copied into the Notes graph.
+Project working-folder Markdown is already file-authoritative. It appears beside linked Notes content without a copy into the Notes graph.
 
-Assets use managed relative identities. Import copies validated bytes into a feature-owned asset directory and records the relationship transactionally. An export may copy or rewrite asset references but never becomes a second canonical asset store.
+Import copies validated asset bytes into a feature-owned asset directory and records the relationship in a transaction. An export never becomes a second canonical asset store.
 
 ## Chat separation
 
-The durable organization layer owns projects, channels, memberships, messages, ordered provider-session links, canonical events, projections, drafts, attachments, checkpoints, access revisions, and cleanup records. Provider-native thread IDs are continuation handles within that layer.
+The organization layer in SQLite owns projects, channels, memberships, messages, provider-session links, events, drafts, attachments, checkpoints, agent access settings, authorization revisions, and cleanup records. Provider-native thread IDs are only continuation handles.
 
-A run may be targetless while it plans or discusses. Before native filesystem, terminal, Git, preview, or process work begins, it resolves exactly one authorized execution target: a project working folder or a private scratch generation. Provider-native trust does not widen that target. See [Chat access control](access-control.md).
-
-Native Chat sessions use Rust application services and an ephemeral, assignment-scoped internal MCP endpoint for host tools. A separately authorized external MCP service and a `ganbaru` CLI are planned. They must reuse service-layer validation and are not current authorization paths.
+[Access control](access-control.md) owns execution targets and host tools. A planned external MCP service and `ganbaru` CLI must reuse service-layer validation.
 
 ## Transactions and filesystem work
 
-Filesystem operations cannot participate in a SQLite transaction, so commands that affect both layers use an explicit staged workflow:
+Filesystem operations cannot take part in a SQLite transaction. Commands that affect both layers use a staged workflow:
 
-1. Validate authority and all input before mutation.
-2. Prepare filesystem work using bounded paths and sibling temporary files where appropriate.
+1. Validate authority and all input before any change.
+2. Prepare filesystem work with bounded paths and sibling temporary files.
 3. Commit the canonical database relationship at a defined point.
 4. Finalize or compensate the filesystem step.
 5. Persist retryable cleanup when immediate compensation is unsafe or incomplete.
@@ -76,7 +138,7 @@ Blocking filesystem, process, and operating-system work must not hold a database
 
 ## Derived data and caches
 
-Search indexes, projections, thumbnails, diagnostic summaries, and exported Markdown are derived. Every derived store needs a declared canonical input, invalidation rule, rebuild path, and size bound. A cache must never become the only copy of user-authored information. Rebuilding a Chat projection or Notes index must preserve authorization and audience filtering.
+Search indexes, projections, thumbnails, diagnostic summaries, and exported Markdown are derived. Every derived store needs a declared canonical input, invalidation rule, rebuild path, and size bound. A cache must never become the only copy of user-authored information. A rebuild keeps authorization and audience filtering.
 
 ## Storage decision checklist
 
@@ -86,11 +148,11 @@ Before adding persisted data, answer:
 2. Does it require relational integrity, transactional multi-row updates, or graph identity? Prefer SQLite.
 3. Is it meaningful only on one device or tied to a native path or process? Keep it device-local.
 4. Is it derivable? Define the canonical input and rebuild path instead of granting the derivative equal authority.
-5. Does it contain a secret? Store only an opaque credential reference and keep secret material in the native credential store.
+5. Does it contain a secret? Store only an opaque credential reference and keep the secret in the native credential store.
 6. Will it synchronize? Give it stable identity, deterministic merge semantics, and explicit authorization first.
 
-Domain records stay normalized. JSON columns are a narrow, named exception: command receipts (typed retry results bound to the complete request) and bounded runtime checkpoints such as accepted Focus control state and device-keyed Music queue state. The owning service validates their encoding on every read and write, and a schema invariant test rejects JSON storage anywhere else.
+Domain records stay normalized. JSON columns are a narrow exception, for command receipts and bounded runtime checkpoints such as Focus control state and Music queue state. The owning service validates them on every read and write, and a schema test rejects JSON storage anywhere else.
 
 ## Snapshot bootstrap and replication
 
-A newly linked device, or one that needs a fresh copy, receives one consistent snapshot of the complete portable vault with its operation log, then every linked device writes and merges changes through concurrent replication. A snapshot replaces the local copy and never merges independently edited vaults. Both are specified in [Device linking and synchronization](sync.md).
+A newly enrolled device, or one that needs a fresh copy, receives one consistent snapshot of the complete portable vault with its operation log. After that, every device writes and merges changes through concurrent replication. A snapshot replaces the local copy and never merges independently edited vaults. [Sync](sync.md) specifies both.

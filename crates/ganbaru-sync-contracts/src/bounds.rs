@@ -25,7 +25,7 @@ pub const MAX_BLOB_FIELD_BYTES: usize = 320 * 1024;
 pub const MAX_FIELDS_PER_VALUE: usize = 16;
 /// Number of field groups a table may declare; group ids are `0..MAX_GROUPS`.
 pub const MAX_GROUPS: u8 = 64;
-/// Largest device identifier in a writer certificate, matching the handoff identifier rule.
+/// Largest device identifier in a writer certificate, matching the device identifier rule.
 pub const MAX_DEVICE_ID_BYTES: usize = 160;
 /// Largest order key in bytes.
 pub const MAX_ORDER_KEY_BYTES: usize = 128;
@@ -34,12 +34,12 @@ pub const MAX_ORDER_KEY_BYTES: usize = 128;
 pub const MAX_WRITERS_PER_SPACE: usize = 4_096;
 /// Writers one device may certify in a space over its lifetime. An installation mints a
 /// successor only after a restore, a copied database, a lost key, or a clone, so this is far
-/// above honest use while it keeps one linked device from flooding the space.
+/// above honest use while it keeps one enrolled device from flooding the space.
 pub const MAX_WRITERS_PER_DEVICE: usize = 64;
 /// Highest authorization revision, log stamp, or writer sequence the store can hold, since
 /// SQLite integers are signed 64 bit.
 pub const MAX_LOG_POSITION: u64 = i64::MAX.unsigned_abs();
-/// Largest device label in an enrollment, matching the handoff device label rule.
+/// Largest device label in an enrollment, matching the device label rule.
 pub const MAX_DEVICE_LABEL_BYTES: usize = 128;
 /// Length of a TLS certificate fingerprint: the SHA-256 of the DER certificate.
 pub const TLS_FINGERPRINT_BYTES: usize = 32;
@@ -48,9 +48,19 @@ pub const DISCOVERY_KEY_BYTES: usize = 32;
 /// Largest writer certificate encoding: the longest device id and a predecessor.
 pub const MAX_CERTIFICATE_BYTES: usize =
     1 + 32 + (1 + MAX_DEVICE_ID_BYTES) + 32 + 8 + (1 + 16) + 64;
-/// Largest space charter encoding: the longest anchor device id.
+/// Largest device certificate encoding: the longest device id.
+pub const MAX_DEVICE_CERTIFICATE_BYTES: usize =
+    1 + 32 + (1 + MAX_DEVICE_ID_BYTES) + 32 + TLS_FINGERPRINT_BYTES + 32 + 1 + 8 + 64;
+/// Largest DER TLS certificate a person device entry carries, matching the pairing certificate
+/// bound.
+pub const MAX_TLS_CERTIFICATE_BYTES: usize = 16 * 1024;
+/// Largest ASN.1 ECDSA P-256 signature: a sequence of two 33-byte integers.
+pub const MAX_TLS_PROOF_SIGNATURE_BYTES: usize = 72;
+/// Largest space charter encoding: a shared space with the longest root key and anchor device id.
 pub const MAX_CHARTER_BYTES: usize = 1
     + 16
+    + 32
+    + (1 + 16 + 1 + 1 + MAX_ROW_KEY_BYTES)
     + (1 + MAX_DEVICE_ID_BYTES)
     + 32
     + TLS_FINGERPRINT_BYTES
@@ -109,3 +119,18 @@ pub const RELAY_ASSET_CHUNK_BYTES: usize = 600 * 1024;
 pub const MAX_RELAY_ASSET_BYTES: usize = 64 * 1024 * 1024;
 /// Most chunks of one relay asset.
 pub const MAX_RELAY_ASSET_CHUNKS: usize = MAX_RELAY_ASSET_BYTES.div_ceil(RELAY_ASSET_CHUNK_BYTES);
+/// Largest encoded record of a person's collaboration records: an invitation or code no larger
+/// than a mailbox body, with the issuing device id under a one-byte length.
+pub const MAX_COLLABORATION_RECORD_BYTES: usize =
+    crate::mailbox::MAX_MAILBOX_BODY_BYTES + 1 + MAX_DEVICE_ID_BYTES;
+/// Largest encoded state of a collaboration record: its merge rank and tag, and at most one
+/// contact card or anchor description.
+pub const MAX_COLLABORATION_STATE_BYTES: usize = 2 * 1024;
+/// Most ancestors a scope context names above one shared root, nearest first.
+pub const MAX_SCOPE_CONTEXT_ANCESTORS: usize = 4;
+/// Most characters of a scope context title, the same bound the device shell keeps.
+pub const MAX_SCOPE_CONTEXT_TITLE_CHARS: usize = 200;
+/// Most characters of a scope context icon, the same bound the device shell keeps.
+pub const MAX_SCOPE_CONTEXT_ICON_CHARS: usize = 128;
+/// Highest palette color slot a scope context names, the Projects palette.
+pub const MAX_SCOPE_CONTEXT_COLOR: u8 = 31;

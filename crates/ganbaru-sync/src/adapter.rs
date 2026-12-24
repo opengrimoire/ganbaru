@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use ganbaru_sync_contracts::{Field, GroupId, GroupValue, RowKey, TableId, Value};
+use ganbaru_sync_contracts::{Cause, Field, GroupId, GroupValue, RowKey, TableId, Value};
 
 use crate::assets::AssetRef;
 
@@ -124,6 +124,19 @@ pub trait DomainAdapter: Send + Sync {
         Ok(())
     }
 
+    /// Checks whether a row of the table may be deleted, from its key and, for a row removed
+    /// through a cascading reference, the deleted row that caused it. Called for every tombstone
+    /// of the table after [`DomainAdapter::validate_key`].
+    fn validate_tombstone(
+        &self,
+        table: TableId,
+        key: &str,
+        cause: Option<&Cause>,
+    ) -> Result<(), AdapterError> {
+        let _ = (table, key, cause);
+        Ok(())
+    }
+
     /// Checks rules that span groups of one row. Called after [`DomainAdapter::validate`] for a
     /// change that writes every group, with the row's key and the groups in ascending order.
     fn validate_row(
@@ -139,6 +152,13 @@ pub trait DomainAdapter: Send + Sync {
     /// Presentation of a retained row from its winning group values.
     fn presentation(&self, table: TableId, values: &[(GroupId, Value)]) -> Presentation;
 
+    /// The table whose row, deleted with a row of `table`, presents it in a recovery offer, for a
+    /// row that names itself only through that one, such as a conversation through its channel.
+    fn presented_by(&self, table: TableId) -> Option<TableId> {
+        let _ = table;
+        None
+    }
+
     /// Whether a deleted row offered for recovery is superseded by another row of the same offer,
     /// read through `offered`, so the offer leaves its presentation out of the unseen text.
     fn superseded_in_offer<'o>(
@@ -150,6 +170,13 @@ pub trait DomainAdapter: Send + Sync {
     ) -> bool {
         let _ = (table, key, values, offered);
         false
+    }
+
+    /// Whether the domain's deleted rows come back with the root they were deleted with, which is of
+    /// this domain when `same_domain` holds, so the offer leaves them out of the unseen text it says
+    /// is lost. A domain whose rows no restore brings back answers false for both.
+    fn restored_with_root(&self, same_domain: bool) -> bool {
+        same_domain
     }
 }
 

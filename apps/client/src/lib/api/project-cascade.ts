@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
+import { withLocalizedProjectsRefusal } from "$lib/projects/refusals";
 import { parseProjectTaskMutation } from "./projects";
 import type { ProjectMutation } from "$lib/projects/types";
 
@@ -111,6 +112,7 @@ export async function previewProjectDependencyCascade(projectId: string): Promis
 
 /** Apply a reviewed cascade. After an uncertain response, retry with the same digest and operation ID. */
 export async function applyProjectDependencyCascade(request: ProjectDependencyCascadeApply): Promise<ProjectMutation> {
-  const value = await invoke<unknown>("projects_apply_dependency_cascade", { dbUrl: await ensureDbUrl(), request });
+  const dbUrl = await ensureDbUrl();
+  const value = await withLocalizedProjectsRefusal(() => invoke<unknown>("projects_apply_dependency_cascade", { dbUrl, request }));
   return parseProjectTaskMutation(value, request.projectId);
 }

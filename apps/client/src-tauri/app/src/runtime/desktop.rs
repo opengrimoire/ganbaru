@@ -3,6 +3,9 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use tauri::Manager;
 
+#[cfg(target_os = "linux")]
+mod main_window_reveal;
+
 static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 static MAIN_WINDOW_FRONTEND_READY: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -35,14 +38,54 @@ fn raise_window_for_second_launch(app: &tauri::AppHandle) {
     crate::app_windows::raise_app_window(app);
 }
 
+/// Shows the initialized main window. `background` is the RGB surface the page paints first; the
+/// native window and WebView take it so no other color shows while the window maps or resizes.
+///
+/// Only the first page load shows and focuses the window. A page that reloads, or one that took
+/// longer than the reveal fallback, finds it on screen already, and showing it again would hide a
+/// WebView that is painting, which can leave the window on its last frame. A window the user closed
+/// to the tray also stays there.
 #[tauri::command]
-fn reveal_main_window(app: tauri::AppHandle) -> Result<(), String> {
+fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "main window is unavailable".to_string())?;
-    window.show().map_err(|error| error.to_string())?;
-    MAIN_WINDOW_FRONTEND_READY.store(true, std::sync::atomic::Ordering::Release);
+    if let Some([red, green, blue]) = background
+        && let Err(error) =
+            window.set_background_color(Some(tauri::window::Color(red, green, blue, u8::MAX)))
+    {
+        eprintln!("failed to set the main window background: {error}");
+    }
+    if MAIN_WINDOW_FRONTEND_READY.load(Ordering::Acquire) || window.is_visible().unwrap_or(false) {
+        MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
+        return Ok(());
+    }
+    show_initialized_main_window(&app, &window)?;
+    MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
     window.set_focus().map_err(|error| error.to_string())
+}
+
+/// Shows the main window. On Linux a window configured to start maximized waits for the window
+/// manager's maximize before its WebView appears, so the first frame paints at the final size.
+fn show_initialized_main_window(
+    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if app
+        .config()
+        .app
+        .windows
+        .iter()
+        .any(|config| config.label == window.label() && config.maximized)
+    {
+        return main_window_reveal::show_after_initial_maximize(window);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+    window.show().map_err(|error| error.to_string())
 }
 
 fn schedule_main_window_reveal_fallback(app: &tauri::AppHandle) {
@@ -114,7 +157,7 @@ fn force_quit(
 async fn reset_database(app: tauri::AppHandle) -> Result<(), String> {
     let _transition = vault::quiescence::reserve_vault_transition()?;
     let writable_vault = vault::active_writable_vault_path(&app)?;
-    distractions::runtime::stop_for_vault_handoff(&app).await?;
+    distractions::runtime::stop_for_vault_replacement(&app).await?;
     distractions::clear_distractions_enforcement_state(&app)?;
     db::close_all_sqlite_pools(&app).await?;
     vault::database_rollback::move_database_to_rollback(
@@ -163,7 +206,9 @@ fn spawn_delayed_relaunch_helper(delay_ms: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn relaunch_target_path(fallback: &std::path::Path) -> PathBuf {
+/// Executable that starts the app again: the AppImage file when the app runs from one, because its
+/// mounted contents go away with the app, and `fallback` otherwise.
+pub(crate) fn relaunch_target_path(fallback: &std::path::Path) -> PathBuf {
     #[cfg(target_os = "linux")]
     if let Ok(appimage) = std::env::var("APPIMAGE") {
         let candidate = PathBuf::from(appimage);
@@ -208,6 +253,20 @@ fn run_delayed_relaunch_helper_if_needed() -> bool {
     true
 }
 
+/// Selects the operating-system credential store on the setup thread before any task opens an
+/// entry. The keyring crate marks its store as selected before it finishes selecting it, so a
+/// second thread opening an entry meanwhile fails with `NoDefaultStore`, and a failed selection
+/// is never retried.
+fn select_credential_store() {
+    if let Err(error) = keyring::Entry::new(CREDENTIAL_STORE_SERVICE, CREDENTIAL_STORE_PROBE) {
+        eprintln!("credential store is unavailable: {error}");
+    }
+}
+
+/// Service and user of the entry that selects the credential store; it is never read or written.
+const CREDENTIAL_STORE_SERVICE: &str = "com.ganbaru";
+const CREDENTIAL_STORE_PROBE: &str = "store-selection";
+
 pub fn run(context: tauri::Context<tauri::Wry>) {
     crate::chat::terminal::capture_launch_environment();
     crate::install_default_tls_crypto_provider();
@@ -215,9 +274,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
     if run_delayed_relaunch_helper_if_needed() {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if pomodoro::overlay::shortcut_watcher::run_if_requested() {
+        return;
+    }
     PROCESS_START.set(std::time::Instant::now()).ok();
 
-    let app = tauri::Builder::default()
+    let app = benchmark::app_run::with_request_marker(tauri::Builder::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             raise_window_for_second_launch(app);
         }))
@@ -228,14 +291,16 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(updates::PendingUpdate::default())
         .manage(vault::write_fence::VaultWriteFence::default())
         .manage(vault::preferences::PreferencesState::default())
-        .manage(vault::handoff::pairing::PairingManager::default())
-        .manage(vault::handoff::CoordinatorLifecycle::default())
-        .manage(vault::handoff::MemberListenerLifecycle::default())
-        .manage(vault::handoff::enrollment_approval::EnrollmentApprovals::default())
-        .manage(vault::handoff::receiver::ReceiverLifecycle::default())
+        .manage(sync::lan::pairing::PairingManager::default())
+        .manage(sync::lan::CoordinatorLifecycle::default())
+        .manage(sync::lan::MemberListenerLifecycle::default())
+        .manage(sync::lan::enrollment_approval::EnrollmentApprovals::default())
+        .manage(sync::lan::receiver::ReceiverLifecycle::default())
         .manage(crate::sync::SyncRuntime::default())
         .manage(crate::sync::SyncSubscribers::default())
+        .manage(crate::collaboration::CollaborationPass::default())
         .manage(notes::notion_api_import::NotionApiImportCancellations::default())
+        .manage(ganbaru_navigation::NavigationSessions::default())
         .manage(sound_effects::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
         .manage(music::player::MediaPlayerState::default())
@@ -244,24 +309,35 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(chat::settings_commands::ChatSettingsState::default())
         .manage(chat::provider_files::ProviderFileState::default())
         .manage(chat::internal_mcp::InternalMcpRegistry::default())
+        .manage(chat::authority_epoch::ChatAuthorityEpoch::default())
+        .manage(chat::live_execution::ChatLiveChanges::default())
+        .manage(chat::secrets::ChatSecretRegistry::default())
         .manage(chat::preview::ChatBrowserManager::default())
         .manage(ganbaru_chat::runtime::ChatRuntimeRegistry::default())
         .manage(chat::review::engine::ChatReviewRegistry::default())
         .manage(chat::terminal::ChatTerminalRegistry::default())
-        .manage(chat::terminal_access::ChatTerminalAccess::default())
         .manage(chat::workspace::mutation::ChatWorkspaceMutationRegistry::default())
         .manage(chat::workspace::commands::ProjectWorkingFolderSelections::default())
         .manage(chat::workspace::observer::ChatWorkspaceObserverRegistry::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(file_drops::FileDrops::default())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 let overlays = window.state::<pomodoro::overlay::PomodoroOverlayState>();
                 if overlays.is_active() {
                     api.prevent_close();
                     overlays.focus(window);
                 }
             }
+            tauri::WindowEvent::Destroyed => {
+                music::media_server::release_window_media(window);
+                music::session::release_window_subscription(window.app_handle(), window.label());
+                pomodoro::native_runtime::release_window_subscriptions(
+                    window.app_handle(),
+                    window.label(),
+                );
+            }
+            _ => {}
         })
         // The `unstable` feature builds every page as a child webview, so file drops arrive as
         // webview events rather than window events.
@@ -324,13 +400,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::terminal_commands::chat_terminal_input,
             chat::terminal_commands::chat_terminal_resize,
             chat::terminal_commands::chat_terminal_close,
-            chat::terminal_commands::chat_reserve_draft_thread,
             chat::checkpoint_commands::chat_run_checkpoint_cleanup,
             chat::diagnostics_commands::chat_read_diagnostics,
             chat::diagnostics_commands::chat_update_diagnostic_preferences,
             chat::diagnostics_commands::chat_delete_diagnostics,
             chat::diagnostics_commands::chat_export_redacted_diagnostics,
             chat::diagnostics_commands::chat_stop_all_processes,
+            chat::diagnostics_commands::chat_list_processes,
+            chat::diagnostics_commands::chat_stop_process,
             chat::diagnostics_commands::chat_rebuild_projections,
             chat::restore_commands::chat_preview_checkpoint_restore,
             chat::restore_commands::chat_execute_checkpoint_restore,
@@ -343,9 +420,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::settings_commands::chat_test_provider,
             chat::settings_commands::chat_confirm_provider_runtime,
             chat::settings_commands::chat_probe_provider,
+            chat::acp_registry::chat_read_acp_registry,
+            chat::acp_registry::chat_read_acp_registry_icons,
+            chat::provider_updates::chat_check_provider_updates,
+            chat::provider_updates::chat_run_provider_update,
             chat::settings_commands::chat_refresh_all_providers,
             chat::settings_commands::chat_refresh_provider_models,
-            chat::settings_commands::chat_update_provider_models,
             chat::settings_commands::chat_update_behavior,
             chat::settings_commands::chat_update_panels,
             chat::settings_commands::chat_set_working_folder_provider_preference,
@@ -361,48 +441,91 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::conflicts::chat_resolve_conflict,
             chat::provenance::chat_message_provenance,
             chat::channels::chat_list_navigation_channels,
+            chat::channels::chat_search_reference_items,
             chat::channels::chat_read_channel,
+            chat::channels::chat_read_local_participant_id,
             chat::channels::chat_create_channel,
             chat::channels::chat_update_channel_details,
             chat::channels::chat_archive_channel,
             chat::channels::chat_restore_channel,
+            chat::channels::chat_delete_channel,
             chat::channels::chat_set_channel_read,
-            chat::organization::chat_list_teammates,
-            chat::organization::chat_read_teammate,
-            chat::organization::chat_create_teammate,
-            chat::organization::chat_archive_teammate,
-            chat::organization::access::chat_list_access_profiles,
-            chat::organization::access::chat_create_access_profile,
-            chat::organization::access::chat_duplicate_access_profile,
-            chat::organization::access::chat_preview_access_profile_revision,
-            chat::organization::access::chat_publish_access_profile_revision,
-            chat::organization::access::chat_archive_access_profile,
-            chat::organization::access::chat_read_teammate_access,
+            chat::organization::chat_list_agents,
+            chat::organization::chat_read_agent,
+            chat::usage_summaries::chat_read_agent_usage,
+            chat::organization::chat_create_agent,
+            chat::organization::chat_set_agent_policy,
+            chat::organization::chat_archive_agent,
+            chat::organization::chat_remove_custom_agent,
+            chat::organization::chat_restore_custom_agent,
+            chat::organization::access::chat_read_app_agent_settings,
+            chat::organization::access::chat_update_app_agent_settings,
+            chat::organization::access::chat_read_project_agent_settings,
+            chat::organization::access::chat_update_project_agent_settings,
+            chat::organization::access::chat_read_channel_agent_settings,
+            chat::organization::access::chat_update_channel_agent_settings,
+            chat::organization::access::chat_add_channel_agent,
+            chat::organization::access::chat_remove_channel_agent,
             chat::organization::access::chat_read_channel_roster,
             chat::organization::access::chat_list_assignment_targets,
             chat::organization::access::chat_preview_channel_membership_removal,
-            chat::organization::access::chat_preview_teammate_access,
-            chat::organization::access::chat_replace_teammate_access,
             chat::scratch::commands::chat_list_scratch_scopes,
             chat::scratch::commands::chat_browse_scratch_generation,
             chat::scratch::commands::chat_promote_scratch_file,
             chat::scratch::commands::chat_preview_scratch_cleanup,
             chat::scratch::commands::chat_cleanup_scratch,
+            chat::scratch::commands::chat_read_scratch_reclaim_report,
             chat::organization::chat_read_project_primary_working_folder,
             chat::organization::chat_set_project_primary_working_folder,
             chat::organization::chat_post_message,
             chat::organization::chat_schedule_message,
+            chat::organization::chat_confirm_schedule_proposal,
+            chat::organization::chat_dismiss_schedule_proposal,
+            chat::organization::chat_read_schedule_proposal_states,
+            chat::organization::chat_confirm_push_request,
+            chat::organization::chat_read_push_request_states,
+            chat::organization::chat_list_push_approvals,
+            chat::organization::chat_revoke_push_approval,
+            chat::organization::chat_list_remembered_approvals,
+            chat::organization::chat_revoke_remembered_approval,
+            chat::organization::chat_list_channel_notes,
+            chat::organization::chat_create_channel_note,
+            chat::organization::chat_update_channel_note,
+            chat::organization::chat_delete_channel_note,
+            chat::organization::chat_accept_note_proposal,
+            chat::organization::chat_dismiss_note_proposal,
+            chat::organization::chat_read_note_proposal_states,
             chat::organization::chat_list_scheduled_messages,
             chat::organization::chat_cancel_scheduled_message,
             chat::organization::chat_retry_scheduled_message,
+            chat::organization::chat_update_scheduled_message,
             chat::organization::chat_send_scheduled_message_now,
             chat::organization::chat_dispatch_due_scheduled_messages,
+            chat::quiet_periods::chat_read_quiet_periods,
+            chat::quiet_periods::chat_save_quiet_periods,
+            chat::quiet_periods::chat_read_quiet_state,
             chat::organization::chat_read_channel_page,
+            chat::organization::direct::chat_read_direct_conversation_page,
+            chat::organization::direct::chat_post_direct_message,
+            chat::organization::direct::chat_schedule_direct_message,
+            chat::organization::direct::chat_list_scheduled_direct_messages,
+            chat::organization::direct::chat_set_direct_conversation_read,
+            chat::organization::message_edits::chat_edit_message,
+            chat::organization::message_edits::chat_delete_message,
+            chat::organization::reactions::chat_toggle_message_reaction,
+            chat::organization::people::chat_list_conversation_people,
+            chat::organization::notices::chat_list_personal_notices,
             chat::organization::chat_read_reply_thread_page,
             chat::organization::chat_search_messages,
             chat::organization::chat_cancel_assignment,
-            chat::organization::chat_accept_assignment_here,
-            chat::organization::chat_list_waiting_assignments,
+            chat::organization::chat_list_assignment_inputs,
+            chat::organization::chat_list_review_queue,
+            chat::organization::chat_edit_assignment_input,
+            chat::organization::chat_cancel_assignment_input,
+            chat::organization::chat_set_assignment_input_held,
+            chat::organization::chat_steer_assignment_input,
+            chat::organization::chat_reorder_assignment_inputs,
+            chat::organization::chat_review_assignment,
             chat::organization::chat_retry_assignment,
             chat::organization::chat_start_mentioned_assignment,
             chat::organization::chat_recover_assignment_dispatch_jobs,
@@ -410,6 +533,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::threads::chat_read_thread_shell,
             chat::threads::chat_read_timeline_page,
             chat::threads::chat_read_timeline_turn,
+            chat::threads::chat_read_timeline_since,
+            chat::threads::chat_read_activity_detail,
             chat::threads::chat_fork_thread,
             chat::threads::chat_open_external_url,
             chat::threads::chat_rename_thread,
@@ -418,6 +543,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::threads::chat_restore_thread,
             chat::threads::chat_delete_thread_permanently,
             chat::git::chat_git_status,
+            chat::git::chat_read_commit_draft_context,
+            chat::git::chat_read_change_request_draft_context,
             chat::git::chat_git_stage,
             chat::git::chat_git_unstage,
             chat::git::chat_git_commit,
@@ -455,11 +582,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::drafts::chat_save_draft,
             chat::drafts::chat_read_draft,
             chat::drafts::chat_delete_draft,
-            chat::interaction_commands::chat_import_image,
+            chat::secrets::chat_provide_secret,
+            chat::secrets::chat_decline_secret,
+            chat::secrets::chat_list_secret_requests,
+            chat::attachment_commands::chat_import_image,
             chat::interaction_commands::chat_pick_images,
-            chat::interaction_commands::chat_attachment_data_url,
-            chat::interaction_commands::chat_read_attachments,
-            chat::interaction_commands::chat_import_text_snippet,
+            chat::attachment_commands::chat_attachment_data_url,
+            chat::attachment_commands::chat_read_attachments,
+            chat::attachment_commands::chat_import_text_snippet,
             chat::interaction_commands::chat_search_working_folder_paths,
             chat::interaction_commands::chat_validate_working_folder_mentions,
             chat::interaction_commands::chat_list_prompt_catalog,
@@ -481,7 +611,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::send_commands::chat_resolve_user_input,
             notifications::desktop::show_event_notification,
             notifications::desktop::show_notes_notification,
+            notifications::desktop::show_chat_notification,
+            notifications::desktop::show_collaboration_notification,
+            notifications::desktop::show_list_notification,
+            tray::tray_set_unread_notifications,
             notifications::desktop::show_project_task_notification,
+            notifications::desktop::show_quick_note_notification,
             notifications::desktop::show_benchmark_notification,
             pomodoro::overlay::dismiss_pomodoro_completion,
             music::music_pick_artwork_file,
@@ -538,7 +673,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_undo_item_repair,
             music::library::commands::music_library_source_collections,
             music::library::commands::music_library_playlist_detail,
-            music::library::commands::music_library_upsert_source_collection,
             music::library::commands::music_library_soundscapes,
             music::library::commands::music_library_soundscape_presets,
             music::library::commands::music_library_upsert_soundscape_preset,
@@ -549,6 +683,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_soundscape_state,
             music::library::commands::music_library_update_soundscape_state,
             music::root_bindings::music_local_root_bindings,
+            music::root_bindings::music_local_root_devices,
             music::root_bindings::music_set_local_root_binding,
             music::root_bindings::music_clear_local_root_binding,
             music::music_pick_media_folder,
@@ -556,11 +691,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::music_pick_root_binding_folder,
             music::music_pick_media_file,
             music::music_pick_soundscape_file,
-            music::media_server::music_register_embedded_artwork,
-            music::media_server::music_register_artwork_asset,
+            music::media_server::music_register_track_artwork,
             music::media_server::music_register_media_file,
             music::media_server::music_retain_hosted_media,
-            music::media_server::music_unregister_hosted_media,
             music::music_reveal_local_file,
             music::session::runtime::music_session_start,
             music::session::runtime::music_session_command,
@@ -584,7 +717,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::soundscape::music_soundscape_set_levels,
             music::soundscape::music_soundscape_recover,
             music::soundscape::music_soundscape_snapshot,
-            tray::update_music_tray,
             force_quit,
             reset_database,
             benchmark::read_benchmark_state,
@@ -595,10 +727,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             benchmark::select_database_target,
             benchmark::seed::benchmark_seed_pomodoro_history,
             benchmark::seed::benchmark_seed_dense_music_library,
+            benchmark::seed::benchmark_seed_chat_timeline,
+            benchmark::seed::benchmark_replay_chat_stream,
+            benchmark::app_run::benchmark_app_run_claim,
+            benchmark::app_run::benchmark_app_run_report,
             restart_app,
             updates::updater_install_context,
             updates::updates_check,
             updates::updates_install,
+            updates::updates_install_package,
             restart_app_after_delay,
             toggle_devtools,
             benchmark::memory::memory_report,
@@ -613,24 +750,24 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::database_rollback::vault_restore_database_rollback,
             vault::database_rollback::vault_dismiss_database_rollback,
             vault::vault_lock::vault_lock_status,
-            vault::handoff::handoff_create_pairing_invitation,
+            sync::lan::sync_create_pairing_invitation,
             #[cfg(target_os = "linux")]
-            vault::handoff::handoff_grant_network_access,
+            sync::lan::sync_grant_network_access,
             #[cfg(target_os = "linux")]
-            vault::handoff::handoff_revoke_network_access,
-            vault::handoff::handoff_decode_pairing_qr,
-            vault::handoff::handoff_enroll,
-            vault::handoff::handoff_enrollment_code,
-            vault::handoff::handoff_suggested_device_label,
-            vault::handoff::handoff_pairing_status,
-            vault::handoff::handoff_unlink,
-            vault::handoff::handoff_respond_enrollment,
-            vault::handoff::receiver::handoff_request_bootstrap,
-            vault::handoff::handoff_recover_local_copy,
-            vault::handoff::receiver::vault_link_status,
-            vault::handoff::receiver::handoff_cancel_receive,
-            vault::handoff::receiver::handoff_pick_link_folder,
-            vault::handoff::receiver::handoff_reset_link_folder,
+            sync::lan::sync_revoke_network_access,
+            sync::lan::sync_decode_pairing_qr,
+            sync::lan::sync_enroll,
+            sync::lan::sync_enrollment_code,
+            sync::lan::sync_suggested_device_name,
+            sync::lan::sync_pairing_status,
+            sync::lan::sync_leave,
+            sync::lan::sync_respond_enrollment,
+            sync::lan::receiver::sync_request_snapshot,
+            sync::lan::sync_recover_local_copy,
+            sync::lan::receiver::sync_device_status,
+            sync::lan::receiver::sync_cancel_join,
+            sync::lan::receiver::sync_pick_join_folder,
+            sync::lan::receiver::sync_reset_join_folder,
             vault::vault_pick_create,
             vault::vault_pick_open,
             vault::vault_reveal_active,
@@ -642,6 +779,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_pick_and_write_theme_json,
             vault::vault_pick_and_write_recovery_kit,
             vault::encrypted_backup::vault_backup_to_file,
+            vault::automatic_backup::vault_automatic_backup_status,
+            vault::automatic_backup::vault_automatic_backup_configure,
+            vault::automatic_backup::vault_automatic_backup_choose_folder,
+            vault::automatic_backup::vault_automatic_backup_reset_folder,
+            vault::automatic_backup::vault_automatic_backup_run_now,
             vault::encrypted_backup::vault_inspect_backup,
             vault::encrypted_backup::vault_restore_backup,
             calendar::reads::calendar_load_window,
@@ -686,9 +828,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::structure_commands::projects_reorder_group_projects,
             projects::project_commands::projects_create_project,
             projects::project_commands::projects_update_project,
+            projects::project_commands::projects_set_project_lifecycle,
             projects::project_commands::projects_update_notes_settings,
+            projects::project_commands::projects_delete_project,
             projects::structure_commands::projects_create_section,
             projects::structure_commands::projects_update_section,
+            projects::structure_commands::projects_set_section_lifecycle,
             projects::structure_commands::projects_create_status,
             projects::structure_commands::projects_update_status,
             projects::structure_commands::projects_delete_status,
@@ -704,6 +849,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::structure_commands::projects_delete_tag,
             projects::relationship_commands::projects_link_task_tag,
             projects::relationship_commands::projects_unlink_task_tag,
+            projects::relationship_commands::projects_add_task_person,
+            projects::agents::projects_agents,
+            projects::agents::projects_add_agent,
+            projects::agents::projects_agent_removal_preview,
+            projects::agents::projects_remove_agent,
+            projects::task_agents::projects_task_agents,
+            projects::relationship_commands::projects_remove_task_person,
             projects::custom_fields::projects_create_custom_field,
             projects::custom_fields::projects_update_custom_field,
             projects::custom_fields::projects_delete_custom_field,
@@ -716,8 +868,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::relationship_commands::projects_search_linkable_events,
             projects::conflicts::projects_conflicts,
             projects::conflicts::projects_resolve_conflict,
+            notes::people_property::notes_people_candidates,
             notes::conflicts::notes_conflicts,
             notes::conflicts::notes_resolve_conflict,
+            notes::conflicts::notes_change_block_text,
+            notes::conflicts::notes_record_set_aside_edit,
+            notes::conflicts::notes_merge_block_text,
             notes::conflicts::notes_preview_mismatched_value,
             notes::conflicts::notes_settle_mismatched_value,
             projects::relationship_commands::projects_create_task_dependency,
@@ -725,6 +881,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::task_commands::projects_update_task,
             projects::task_commands::projects_list_upcoming_task_reminders,
             projects::task_bulk::projects_apply_task_bulk,
+            projects::task_copy::projects_copy_task,
             projects::reorder::projects_reorder_item,
             projects::dependency_cascade::projects_preview_dependency_cascade,
             projects::dependency_cascade::projects_apply_dependency_cascade,
@@ -735,7 +892,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::views::projects_delete_view,
             projects::emojis::projects_create_custom_emoji,
             projects::emojis::projects_delete_custom_emoji,
+            navigation::navigation_search_open,
+            navigation::navigation_search_update,
+            navigation::navigation_search_query,
+            navigation::navigation_search_close,
+            navigation::navigation_filter_names,
             notes::notes_load_workspace_shell,
+            notes::notes_count_project_pages,
             notes::notes_list_trashed_pages,
             notes::notes_list_archived_pages,
             notes::notes_list_sidebar_pages,
@@ -751,6 +914,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::external_links::notes_open_external_url,
             notes::notes_page_breadcrumb,
             notes::notes_page_location,
+            notes::notes_page_project,
+            notes::notes_page_shared_roots,
+            notes::notes_page_move_spaces,
+            notes::notes_block_move_crosses_spaces,
             notes::notes_list_mention_scope,
             notes::notes_search,
             notes::notes_list_page_aliases,
@@ -800,6 +967,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::notes_accept_suggestion,
             notes::notes_reject_suggestion,
             notes::notes_list_pending_mention_notifications,
+            notes::notes_list_recent_mentions,
             notes::notes_mark_mention_notifications_delivered,
             notes::notes_get_page_notification_settings,
             notes::notes_set_page_notification_level,
@@ -882,6 +1050,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_load,
             quick_notes::quick_notes_create,
             quick_notes::quick_notes_update,
+            quick_notes::quick_notes_save_checklist,
+            quick_notes::quick_notes_add_reminder,
+            quick_notes::quick_notes_remove_reminder,
+            quick_notes::quick_notes_upcoming_reminders,
             quick_notes::quick_notes_set_pinned,
             quick_notes::quick_notes_reorder,
             quick_notes::quick_notes_archive,
@@ -900,6 +1072,16 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_resolve_conflict,
             quick_notes::quick_notes_import_image,
             quick_notes::quick_notes_read_image,
+            quick_notes::quick_notes_import_recording,
+            quick_notes::quick_notes_read_recording,
+            #[cfg(target_os = "linux")]
+            quick_notes::quick_notes_recording_cancel,
+            #[cfg(target_os = "linux")]
+            quick_notes::quick_notes_recording_finish,
+            #[cfg(target_os = "linux")]
+            quick_notes::quick_notes_recording_inputs,
+            #[cfg(target_os = "linux")]
+            quick_notes::quick_notes_recording_start,
             quick_notes::quick_notes_pick_images,
             quick_notes::quick_notes_paste_clipboard_image,
             quick_notes::quick_notes_import_dropped_images,
@@ -916,7 +1098,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_quarantine_list,
             crate::sync::commands::sync_quarantine_device,
             crate::sync::commands::sync_quarantine_lift,
-            crate::sync::anchor_server::sync_recover_through_server,
+            crate::sync::server_join::sync_recover_through_server,
+            crate::sync::server_join::sync_decode_server_qr,
+            crate::sync::server_join::sync_join_through_server,
             crate::sync::commands::sync_take_anchor,
             crate::sync::commands::sync_promote_device,
             crate::sync::commands::sync_regenerate_recovery_kit,
@@ -937,14 +1121,72 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_late_change_discard,
             crate::sync::server::sync_add_server,
             crate::sync::server::sync_remove_server,
+            crate::sync::server::sync_server_delivers,
             crate::sync::server::sync_server_status,
+            crate::sync::companion::sync_companion_available,
+            crate::sync::companion::sync_turn_off_companion,
+            crate::sync::companion::sync_turn_on_companion,
             crate::sync::commands::sync_remove_device,
+            crate::collaboration::collaboration_create_mailbox,
+            crate::collaboration::collaboration_create_mailbox_on_vault_relay,
+            crate::collaboration::collaboration_vault_relay,
+            crate::collaboration::commands::collaboration_mailbox,
+            crate::collaboration::commands::collaboration_invitations,
+            crate::collaboration::commands::collaboration_accept,
+            crate::collaboration::commands::collaboration_decline,
+            crate::collaboration::commands::collaboration_leave,
+            crate::collaboration::scoped::collaboration_scope_access,
+            crate::collaboration::scoped::collaboration_set_access,
+            crate::collaboration::scoped::delivery::collaboration_send_lapsed_again,
+            crate::collaboration::scoped::collaboration_set_restricted,
+            crate::collaboration::scoped::collaboration_remove_person,
+            crate::collaboration::channel_admins::collaboration_set_channel_admin,
+            crate::collaboration::channel_admins::collaboration_leave_private_channel,
+            crate::collaboration::channel_admins::collaboration_leave_blockers,
+            crate::collaboration::scoped::collaboration_withdraw_invitation,
+            crate::collaboration::scoped::collaboration_share,
+            crate::collaboration::scoped::collaboration_adopt_earlier_share,
+            crate::collaboration::private_chat::collaboration_private_conversations,
+            crate::collaboration::private_chat::starts::collaboration_start_direct_conversation,
+            crate::collaboration::private_chat::starts::collaboration_start_private_channel,
+            crate::collaboration::private_chat::starts::collaboration_retry_private_start,
+            crate::collaboration::private_chat::starts::collaboration_discard_private_start,
+            crate::collaboration::agent_grants::collaboration_agent_access,
+            crate::collaboration::agent_grants::collaboration_agent_grants,
+            crate::collaboration::agent_grants::collaboration_publish_agent,
+            crate::collaboration::agent_grants::collaboration_set_agent_grant,
+            crate::collaboration::agent_grants::collaboration_revoke_agent_grant,
+            crate::collaboration::private_chat::collaboration_create_private_channel,
+            crate::collaboration::private_chat::collaboration_open_direct_conversation,
+            crate::collaboration::private_chat::collaboration_finish_private_conversation,
+            crate::collaboration::private_chat::collaboration_discard_private_conversation,
+            crate::collaboration::shared::collaboration_shared_scopes,
+            crate::collaboration::shared::collaboration_delivered_scopes,
+            crate::collaboration::scoped::collaboration_issue_invitation,
+            crate::collaboration::scoped::collaboration_stop_sharing,
+            crate::collaboration::transfer::collaboration_transfer_ownership,
+            crate::collaboration::transfer::collaboration_transfer_offers,
+            crate::collaboration::transfer::collaboration_answer_transfer,
+            crate::collaboration::transfer::collaboration_withdraw_transfer,
+            crate::collaboration::codes::collaboration_create_code,
+            crate::collaboration::codes::collaboration_redeem_code,
+            crate::collaboration::codes::collaboration_pending_approvals,
+            crate::collaboration::codes::collaboration_approve,
+            crate::collaboration::codes::collaboration_scope_codes,
+            crate::collaboration::codes::collaboration_revoke_code,
+            crate::collaboration::codes::collaboration_set_code_access,
+            crate::collaboration::codes::collaboration_set_code_expiry,
+            crate::collaboration::hidden::collaboration_hide_invitations,
+            crate::collaboration::waiting::collaboration_waiting_codes,
+            crate::collaboration::waiting::collaboration_forget_waiting_code,
+            crate::collaboration::notices::collaboration_claim_invitation_notices,
             contacts::contacts_list,
             contacts::contacts_local_card,
             contacts::contacts_regenerate_card,
             contacts::contacts_parse_card,
             contacts::contacts_decode_card_qr,
             contacts::contacts_send_request,
+            contacts::contacts_send_member_request,
             contacts::contacts_accept_request,
             contacts::contacts_decline_request,
             contacts::contacts_cancel_request,
@@ -967,13 +1209,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             distractions::state_files::distractions_extension_status,
             distractions::limits_read::distractions_load_usage_projection,
             distractions::catalog::distractions_list_desktop_apps,
-            distractions::commands::distractions_open_extension_install_docs,
+            distractions::extension_install::distractions_install_browser_extension,
+            distractions::extension_install::distractions_reveal_browser_extension,
             distractions::rule_commands::distractions_rules_load,
             distractions::rule_commands::distractions_rules_set_mode,
             distractions::rule_commands::distractions_rules_set_enabled,
             distractions::rule_commands::distractions_rules_add_hosts,
             distractions::rule_commands::distractions_rules_add_desktop_app,
             distractions::rule_commands::distractions_rules_add_mobile_app,
+            distractions::rule_commands::distractions_device_apps_list,
             distractions::rule_commands::distractions_rules_remove,
             distractions::rule_commands::distractions_rules_save_custom_category,
             distractions::rule_commands::distractions_rules_save_usage_limit,
@@ -984,16 +1228,18 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_record_dismissal,
             themes::themes_load_dismissals,
             themes::themes_rename,
-            themes::themes_reset_token_to_seed,
-            themes::themes_reset_to_seed,
             themes::themes_conflict,
             themes::themes_resolve_conflict,
         ])
         .setup(|app| {
+            select_credential_store();
             if let Err(error) = vault::secure_app_config_dir(app.handle()) {
                 eprintln!("app config directory permissions are unchanged: {error}");
             }
-            vault::handoff::initialize(app.handle());
+            app.manage(chat::live_execution::RemoteApprovals::new(
+                app.handle().clone(),
+            ));
+            sync::lan::initialize(app.handle());
             if let Err(error) =
                 vault::backup::recover_interrupted_replacements_for_app(app.handle())
             {
@@ -1003,18 +1249,27 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
             crate::sync::setup(app.handle());
-            if let Err(error) = vault::handoff::start_desktop(app.handle()) {
-                eprintln!("vault handoff coordinator is unavailable: {error}");
+            crate::collaboration::setup(app.handle());
+            if let Err(error) = sync::lan::start_desktop(app.handle()) {
+                eprintln!("sync coordinator is unavailable: {error}");
             }
             clear_distractions_enforcement_state_best_effort(app.handle(), "during startup");
             schedule_main_window_reveal_fallback(app.handle());
             app.manage(chat::sync::RevocationWaker::new(app.handle().clone()));
             app.manage(chat::sync::AssignmentWaker::new(app.handle().clone()));
+            #[cfg(target_os = "linux")]
+            app.manage(quick_notes::VoiceCaptureState::default());
             chat::revocation::start_job_drain(app.handle());
             chat::cleanup_service::start(app.handle());
+            vault::automatic_backup::start(app.handle());
+            chat::usage_summaries::start(app.handle());
+            chat::provider_status::start(app.handle());
+            #[cfg(target_os = "linux")]
+            tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
             music::setup_youtube_host(app.handle())?;
             music::session::setup(app.handle());
             distractions::runtime::setup(app.handle());
+            distractions::extension_install::refresh_installed(app.handle());
             music::media_controls::setup_media_controls(app.handle())?;
             if let Err(err) = pomodoro::overlay::shortcuts::restore_stale_shortcuts(app.handle()) {
                 eprintln!("failed to restore stale Linux shortcuts: {err}");
@@ -1086,15 +1341,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             app_handle
                 .state::<chat::preview::ChatBrowserManager>()
                 .close_all(app_handle);
+            app_handle.state::<sync::lan::CoordinatorLifecycle>().stop();
             app_handle
-                .state::<vault::handoff::CoordinatorLifecycle>()
-                .stop();
-            app_handle
-                .state::<vault::handoff::MemberListenerLifecycle>()
+                .state::<sync::lan::MemberListenerLifecycle>()
                 .stop_now();
             clear_distractions_enforcement_state_best_effort(app_handle, "before app exit");
             if let Err(error) = tauri::async_runtime::block_on(
-                distractions::runtime::stop_for_vault_handoff(app_handle),
+                distractions::runtime::stop_for_vault_replacement(app_handle),
             ) {
                 eprintln!("Distractions shutdown flush failed: {error}");
             }

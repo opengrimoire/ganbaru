@@ -3,7 +3,17 @@
 use super::write_fence::VaultWriteFence;
 use crate::db;
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 use tauri::{Manager, Runtime};
+
+/// How long one native owner may take to pause before a vault transition fails. Pausing on Android
+/// can start the separate Guardian process, which Android ends after ten seconds when a phone short
+/// on memory starts it too slowly, so the limit leaves room for further starts.
+pub(crate) const RUNTIME_PAUSE_LIMIT: Duration = if cfg!(target_os = "android") {
+    Duration::from_secs(30)
+} else {
+    Duration::from_secs(5)
+};
 
 static VAULT_TRANSITION_GATE: LazyLock<Arc<tokio::sync::Mutex<()>>> =
     LazyLock::new(|| Arc::new(tokio::sync::Mutex::new(())));
@@ -48,6 +58,16 @@ impl ResumeRuntimes {
     }
 }
 
+/// Names a failed pause that depends on Android's Guardian process, so the join screen can explain
+/// it; other platforms pause in process and keep the owner's error.
+fn guardian_pause_error(error: String) -> String {
+    if cfg!(target_os = "android") {
+        format!("Android background service did not pause for the vault change: {error}")
+    } else {
+        error
+    }
+}
+
 async fn freeze_runtimes<R: Runtime>(
     app: &tauri::AppHandle<R>,
     transition: VaultTransition,
@@ -61,13 +81,17 @@ async fn freeze_runtimes<R: Runtime>(
     app.state::<crate::chat::terminal::ChatTerminalRegistry>()
         .suspend_creation()
         .map_err(|error| format!("pause Chat terminals: {}", error.message))?;
-    crate::sync::stop_for_vault_handoff(app).await?;
-    crate::pomodoro::stop_for_vault_handoff(app).await?;
-    crate::music::session::stop_for_vault_handoff(app).await?;
+    crate::sync::stop_for_vault_replacement(app).await?;
+    crate::pomodoro::stop_for_vault_replacement(app)
+        .await
+        .map_err(guardian_pause_error)?;
+    crate::music::session::stop_for_vault_replacement(app).await?;
     #[cfg(desktop)]
-    crate::distractions::runtime::stop_for_vault_handoff(app).await?;
+    crate::distractions::runtime::stop_for_vault_replacement(app).await?;
     #[cfg(target_os = "android")]
-    crate::distractions::android::runtime::stop_for_vault_handoff(app).await?;
+    crate::distractions::android::runtime::stop_for_vault_replacement(app)
+        .await
+        .map_err(guardian_pause_error)?;
     Ok(resume)
 }
 

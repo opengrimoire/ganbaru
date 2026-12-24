@@ -68,8 +68,8 @@ impl IdleGraceClock {
         }
         Some(IdleEpisode {
             generation,
-            detected_at_ms: snapshot.idle_detected_at_ms?,
-            visible_at_ms: snapshot.idle_overlay_visible_at_ms?,
+            detected_at_ms: snapshot.mode.idle_detected_at_ms()?,
+            visible_at_ms: snapshot.mode.idle_overlay_visible_at_ms()?,
         })
     }
 }
@@ -77,6 +77,27 @@ impl IdleGraceClock {
 /// New work may advance a scheduled wake, but unrelated traffic cannot postpone it.
 pub(super) fn earlier_wake(current: Instant, now: Instant, delay: std::time::Duration) -> Instant {
     current.min(now + delay)
+}
+
+/// Whether a due heartbeat must open a write transaction. An open run persists its heartbeat
+/// and expiry. Without one, Calendar edits and occurrence boundaries reconcile through their
+/// own wakes, so only a new device-local date since the last reconciliation can change what
+/// Calendar commits this device to.
+pub(crate) fn heartbeat_needs_write(
+    snapshot: Option<&FocusExecutionSnapshot>,
+    reconciled_date: Option<chrono::NaiveDate>,
+    today: chrono::NaiveDate,
+) -> bool {
+    let Some(snapshot) = snapshot else {
+        return true;
+    };
+    let open_run = snapshot
+        .run
+        .as_ref()
+        .is_some_and(|run| run.ended_at_ms.is_none());
+    open_run
+        || !(snapshot.mode == FocusMode::Stopped || snapshot.mode == FocusMode::Expired)
+        || reconciled_date != Some(today)
 }
 
 pub(super) struct ClockObservation {

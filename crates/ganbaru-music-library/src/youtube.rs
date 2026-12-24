@@ -418,8 +418,9 @@ async fn upsert_collection(
     Ok((collection_id, generation))
 }
 
-/// Finds the collection that mirrors `playlist_id`, by playlist id and then identity key, or
-/// creates it under the derived collection key, and marks it running on this device.
+/// Finds the collection that mirrors `playlist_id`, or creates it under the derived collection
+/// key, and marks it running on this device. The table check ties a YouTube collection's
+/// identity key to its playlist id, so the playlist id alone finds it.
 async fn ensure_collection(
     transaction: &mut Transaction<'_, Sqlite>,
     playlist_id: &str,
@@ -429,11 +430,8 @@ async fn ensure_collection(
     let identity_key = youtube_playlist_identity_key(playlist_id);
     let existing: Option<(String, i64)> = sqlx::query_as(
         "SELECT id, discovery_enabled FROM music_source_collections
-         WHERE kind = 'youtube-playlist' AND (youtube_playlist_id = ? OR identity_key = ?)
-         ORDER BY youtube_playlist_id = ? DESC LIMIT 1",
+         WHERE kind = 'youtube-playlist' AND youtube_playlist_id = ?",
     )
-    .bind(playlist_id)
-    .bind(&identity_key)
     .bind(playlist_id)
     .fetch_optional(&mut **transaction)
     .await
@@ -1024,7 +1022,15 @@ mod tests {
             let item = youtube_item_id("abcDEF_1234");
             for (table, key) in [(&COLLECTIONS, &first.collection_id), (&ITEMS, &item)] {
                 sqlx::query(
-                    "INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, ?, 'live')",
+                    "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+                     VALUES (zeroblob(16), 'vault', 0)",
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, ?, (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 'live')",
                 )
                 .bind(i64::from(table.id.0))
                 .bind(key)

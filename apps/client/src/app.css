@@ -67,65 +67,68 @@
 
 @custom-variant dark (&:is(.dark *));
 
-.music-seek-slider {
-  --music-seek-thumb-size: 0.875rem;
-  --music-seek-track-height: 0.25rem;
-  --music-seek-track-color: color-mix(in srgb, var(--foreground) 22%, transparent);
-  --music-seek-thumb-border: color-mix(in srgb, var(--foreground) 18%, transparent);
+/*
+ * A sound slider, for playback positions and volume levels: a track with semicircle ends and no thumb, filled between
+ * `--sound-slider-start` and `--sound-slider-end`. The input keeps a taller hit area and the track pseudo-element
+ * paints the bar, so its radius is half its own height.
+ */
+.sound-slider {
+  --sound-slider-start: 0%;
+  --sound-slider-end: 0%;
+  --sound-slider-hit-height: 0.875rem;
+  --sound-slider-track-height: 0.25rem;
+  --sound-slider-fill-color: var(--primary);
+  --sound-slider-track-color: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --sound-slider-fill: linear-gradient(
+    to right,
+    var(--sound-slider-track-color) var(--sound-slider-start),
+    var(--sound-slider-fill-color) var(--sound-slider-start),
+    var(--sound-slider-fill-color) var(--sound-slider-end),
+    var(--sound-slider-track-color) var(--sound-slider-end)
+  );
 
-  height: var(--music-seek-thumb-size);
+  height: var(--sound-slider-hit-height);
+  padding: 0;
+  border: 0;
   appearance: none;
   cursor: pointer;
-  background:
-    linear-gradient(
-      to right,
-      var(--primary) 0%,
-      var(--primary) var(--music-seek-progress),
-      var(--music-seek-track-color) var(--music-seek-progress),
-      var(--music-seek-track-color) 100%
-    )
-    center / calc(100% - var(--music-seek-thumb-size)) var(--music-seek-track-height) no-repeat;
+  background: transparent;
 }
 
-.music-seek-slider:disabled {
+.sound-slider:disabled {
   cursor: default;
 }
 
-.music-seek-slider-edge-aligned {
-  width: calc(100% + 0.5rem);
-  margin-inline: -0.25rem;
-  background-size: calc(100% - 0.5rem) var(--music-seek-track-height);
+.sound-slider::-webkit-slider-runnable-track {
+  height: var(--sound-slider-track-height);
+  border-radius: calc(var(--sound-slider-track-height) / 2);
+  background: var(--sound-slider-fill);
 }
 
-.music-seek-slider::-webkit-slider-runnable-track {
-  height: var(--music-seek-track-height);
-  border-radius: 999px;
-  background: transparent;
-}
-
-.music-seek-slider::-webkit-slider-thumb {
-  width: var(--music-seek-thumb-size);
-  height: var(--music-seek-thumb-size);
-  margin-top: calc((var(--music-seek-track-height) - var(--music-seek-thumb-size)) / 2);
+/* A zero-width thumb maps the value across the whole track, so the fill meets the position exactly. */
+.sound-slider::-webkit-slider-thumb {
+  width: 0;
+  height: var(--sound-slider-track-height);
   appearance: none;
-  border: 1px solid var(--music-seek-thumb-border);
-  border-radius: 999px;
-  background: var(--card);
-}
-
-.music-seek-slider::-moz-range-track,
-.music-seek-slider::-moz-range-progress {
-  height: var(--music-seek-track-height);
-  border-radius: 999px;
+  border: 0;
   background: transparent;
 }
 
-.music-seek-slider::-moz-range-thumb {
-  width: var(--music-seek-thumb-size);
-  height: var(--music-seek-thumb-size);
-  border: 1px solid var(--music-seek-thumb-border);
-  border-radius: 999px;
-  background: var(--card);
+.sound-slider::-moz-range-track {
+  height: var(--sound-slider-track-height);
+  border-radius: calc(var(--sound-slider-track-height) / 2);
+  background: var(--sound-slider-fill);
+}
+
+.sound-slider::-moz-range-progress {
+  background: transparent;
+}
+
+.sound-slider::-moz-range-thumb {
+  width: 0;
+  height: var(--sound-slider-track-height);
+  border: 0;
+  background: transparent;
 }
 
 :root {
@@ -166,9 +169,13 @@
   --input: rgba(0, 0, 20, 0.08);
   --ring: #8C8C98;
   --selection-background: rgba(37, 99, 235, 0.28);
-  --app-scrollbar-thumb: color-mix(in srgb, var(--foreground) 18%, transparent);
-  --app-scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 36%, transparent);
-  --app-scrollbar-size: 8px;
+  /* Matches the Android selection handle drawables in src-tauri/gen/android/app/src/main/res/values/colors.xml. */
+  --selection-handle: #3B82F6;
+  /* Native and hand-drawn scrollbars share the theme-derived Calendar thumb; floating and dialog surfaces mix their own in ui-foundations.css. */
+  --app-scrollbar-thumb: var(--cal-scrollbar-thumb);
+  --app-scrollbar-thumb-hover: var(--cal-scrollbar-thumb-hover);
+  --app-scrollbar-native-size: 8px;
+  --app-scrollbar-size: var(--app-scrollbar-native-size);
 
   /* Frame / contour (titlebar) */
   --sidebar: #EEEEF1;
@@ -192,6 +199,7 @@
   /* Action semantics (light) */
   --action-confirm: #059669;
   --action-confirm-foreground: #FFFFFF;
+  --action-confirm-signal: #007E52;
   --action-danger-armed: #B91C1C;
   --action-danger-armed-foreground: #FFFFFF;
 
@@ -210,7 +218,14 @@
   /* Whole pixels: with the 15px root size, rem gaps put content edges between device pixels and blur their hairline. */
   --shell-gap: 6px;
   --content-radius: 8px;
-  --titlebar-h: 36px;
+  --titlebar-h: 34px;
+  /* Height of a tab or group label in the title bar. The bar leaves the same space above and below it, also in device pixels at common display scales, and a group's line runs inside the space below. */
+  --tab-height: 28px;
+  /* Space between the tabs and group labels of the title bar. */
+  --tab-gap: 4px;
+  /* A tab group's line: two device pixels at display scales from 100% to 133%, starting and ending just inside the group. */
+  --tab-group-line: 1.6px;
+  --tab-group-line-inset: 2px;
   --toolbar-h: 40px;
   --panel-margin: 0.5rem;
   --safe-area-top: env(safe-area-inset-top, 0px);
@@ -218,8 +233,13 @@
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
   --keyboard-inset: 0px;
+  --page-keyboard-inset: 0px;
+  --keyboard-surface-height: 100vh;
   --visual-viewport-width: 100vw;
   --visual-viewport-height: 100vh;
+  --visual-viewport-full-height: 100vh;
+  /* How far the keyboard raises a lifted surface, which is how far its color continues below it. */
+  --keyboard-skirt-height: calc(var(--visual-viewport-full-height) - var(--keyboard-surface-height));
   --visual-viewport-offset-top: 0px;
   --visual-viewport-offset-left: 0px;
   --mobile-topbar-h: 48px;
@@ -227,11 +247,24 @@
   --mobile-bottom-chrome-h: 0px;
   --mobile-nav-rail-w: 72px;
   --touch-target-min: 48px;
-  /* Phone chrome icon columns: the top bar and every action row share one button width and edge inset, so icons stack in columns from either edge, and the leading column centers under the top bar pill icon. */
+  /* Phone chrome icon columns: the top bar and every action row share one button width and edge inset, so icons stack in columns from either edge, and the leading column centers under the top bar context switcher. */
   --mobile-chrome-column: 2.75rem;
   --mobile-chrome-inset: 0.25rem;
   /* Diameter of the round pressed and open highlight inside a chrome column. */
   --mobile-chrome-highlight: 2rem;
+  /* Size and stroke of a line icon alone in a chrome column, matching the Quick notes and Music header icons. */
+  --mobile-chrome-icon-size: 1.25rem;
+  --mobile-chrome-icon-stroke: 1.5;
+}
+
+/* Touch layouts raise collection rows to the 44px target that their header menu triggers already use. These stay outside the layers so they win over the default above. */
+html[data-shell="mobile"] {
+  --collection-table-row-height: 2.75rem;
+}
+@media (any-pointer: coarse) and (any-hover: none) {
+  :root {
+    --collection-table-row-height: 2.75rem;
+  }
 }
 
 svg.lucide:not(.app-title-bar *, .explorer-sidebar *) {
@@ -291,6 +324,7 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   /* Action semantics (dark) */
   --action-confirm: #065F46;
   --action-confirm-foreground: #D1FAE5;
+  --action-confirm-signal: #12A57C;
   --action-danger-armed: #991B1B;
   --action-danger-armed-foreground: #FFFFFF;
 
@@ -362,6 +396,7 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   --color-form-indicator: var(--form-indicator);
   --color-action-confirm: var(--action-confirm);
   --color-action-confirm-foreground: var(--action-confirm-foreground);
+  --color-action-confirm-signal: var(--action-confirm-signal);
   --color-action-danger-armed: var(--action-danger-armed);
   --color-action-danger-armed-foreground: var(--action-danger-armed-foreground);
   --color-status-accepted: var(--status-accepted);
@@ -480,28 +515,21 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   html[data-shell="mobile"] body {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    background: var(--background);
+    background: var(--cal-bg);
   }
   html[data-shell="mobile"] {
     --titlebar-h: var(--mobile-topbar-h);
-    --toolbar-h: 56px;
-    --collection-table-row-height: 2.75rem;
   }
   .mobile-viewport-height {
-    height: 100%;
+    height: calc(100% - var(--page-keyboard-inset));
   }
   @supports (height: 100dvh) {
     .mobile-viewport-height {
-      height: 100dvh;
-    }
-  }
-  @media (any-pointer: coarse) and (any-hover: none) {
-    :root {
-      --collection-table-row-height: 2.75rem;
+      height: calc(100dvh - var(--page-keyboard-inset));
     }
   }
   html[data-shell="mobile"] :where(button, a, input, select, textarea) {
-    scroll-margin-bottom: calc(var(--keyboard-inset) + var(--safe-area-bottom));
+    scroll-margin-bottom: var(--safe-area-bottom);
   }
   ::selection {
     color: inherit;
@@ -517,6 +545,64 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   html[data-theme-switching="true"] *::after {
     transition: none !important;
   }
+}
+
+/*
+ * The modal surface holding focus follows the soft keyboard while the page and dialogs behind it keep their size. A
+ * surface that fills the screen lifts its bottom edge above the keyboard; any other surface keeps its size and moves
+ * up only when the keyboard would cover it. A page drawn inside a lifted surface follows the keyboard as it would alone.
+ * These rules stay outside the layers so they win over positioning utilities such as inset-0; inline styles still win.
+ */
+html[data-shell="mobile"] [data-keyboard-surface="lift"] {
+  --visual-viewport-height: var(--keyboard-surface-height);
+  --page-keyboard-inset: var(--keyboard-inset);
+  bottom: var(--keyboard-inset);
+}
+html[data-shell="mobile"] [data-keyboard-surface="shift"] {
+  translate: 0 calc(-1 * var(--keyboard-shift, 0px));
+}
+
+/*
+ * The mobile shell shows no native scrollbars and reserves no space for them; the scroll edge fade signals vertical
+ * overflow instead (see installMobileScrollFades), with the bottom fade at twice the desktop size so it reads on a
+ * phone. The rules win over component stylesheets that style their own bars.
+ */
+html[data-shell="mobile"] {
+  --app-scrollbar-size: 0px;
+  --scroll-fade-bottom-size: 3rem;
+}
+html[data-shell="mobile"] .explorer-list {
+  --explorer-list-scrollbar-gap: 0px;
+}
+html[data-shell="mobile"] * {
+  scrollbar-width: none !important;
+}
+html[data-shell="mobile"] *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/*
+ * A scrolling onboarding screen with text fields. The soft keyboard covers its lower part and the navigation below it,
+ * and the screen keeps its size so what is behind the keyboard is already drawn when the keyboard leaves. It only gains
+ * the room to scroll a focused field above the keyboard, which the bottom scroll fade does not announce.
+ *
+ * Its column is as wide as the screen's container, so the scrollbar lies over the side margin: the content neither moves
+ * when it appears nor loses its alignment with the navigation.
+ */
+.onboarding-scroller {
+  display: grid;
+  grid-template-columns: 100cqw;
+  align-content: start;
+  padding-bottom: max(0px, var(--page-keyboard-inset) - var(--onboarding-nav-height, 0px));
+}
+/* The scrollbar starts beside the title instead of in the corner. */
+.onboarding-scroller::-webkit-scrollbar-track {
+  margin-block: 3rem 1rem;
+}
+html[data-shell="mobile"] .onboarding-scroller {
+  --scroll-fade-bottom-size: max(0px, 3rem - var(--page-keyboard-inset));
 }
 
 @layer utilities {
@@ -701,21 +787,41 @@ html[data-hover-suppressed] .content-panel * {
   display: none;
 }
 
-/* Scroll containers using the scroll edge fade action fade the edges that have more content beyond them. */
+/*
+ * Scroll containers using the scroll edge fade action fade the edges that have more content beyond them. Each fade is
+ * as long as the distance left to scroll toward its edge, up to its full size, so it eases in and out with the scroll
+ * position. The distances are registered as non-inherited so writing them on every scroll frame restyles only the
+ * container.
+ */
+@property --scroll-fade-top-distance {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-fade-bottom-distance {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 :root {
   --scroll-fade-size: 1.5rem;
+  --scroll-fade-bottom-size: var(--scroll-fade-size);
 }
-[data-scroll-fade="top"] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-size), black);
-  mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-size), black);
-}
-[data-scroll-fade="bottom"] {
-  -webkit-mask-image: linear-gradient(to bottom, black, black calc(100% - var(--scroll-fade-size)), transparent);
-  mask-image: linear-gradient(to bottom, black, black calc(100% - var(--scroll-fade-size)), transparent);
-}
-[data-scroll-fade="both"] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-size), black calc(100% - var(--scroll-fade-size)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-size), black calc(100% - var(--scroll-fade-size)), transparent);
+[data-scroll-fade] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black min(var(--scroll-fade-size), var(--scroll-fade-top-distance, 0px)),
+    black calc(100% - min(var(--scroll-fade-bottom-size), var(--scroll-fade-bottom-distance, 0px))),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black min(var(--scroll-fade-size), var(--scroll-fade-top-distance, 0px)),
+    black calc(100% - min(var(--scroll-fade-bottom-size), var(--scroll-fade-bottom-distance, 0px))),
+    transparent
+  );
 }
 
 /*
@@ -757,6 +863,11 @@ html[data-hover-suppressed] .content-panel * {
   cursor: grabbing !important;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* A menu or dialog a kept view portaled out of its pane hides with the pane, over any display its own classes set. */
+.kept-pane-portal-hidden {
+  display: none !important;
 }
 
 /* Cover geometry follows the page container, including narrow page previews. */
@@ -803,6 +914,7 @@ html[data-hover-suppressed] .content-panel * {
   --explorer-toolbar-icon-size: var(--explorer-row-icon-size);
   --explorer-action-size: 1.75rem;
   --explorer-row-action-end-inset: 0.375rem;
+  --explorer-row-radius: 0.375rem;
   --explorer-icon-stroke: var(--icon-stroke-width-compact);
   --explorer-text-size: calc(0.866667rem * var(--type-scale));
   --explorer-line-height: calc(1.3rem * var(--type-scale));
@@ -823,6 +935,11 @@ html[data-hover-suppressed] .content-panel * {
   --explorer-row-selected: var(--sidebar-accent);
   --explorer-icon-hover: var(--sidebar-accent);
   color: var(--sidebar-foreground);
+}
+
+/* In a phone side drawer the explorer shows the drawer's own background, which changes color as the drawer moves. */
+.explorer-chrome .explorer-panel {
+  --explorer-background: transparent;
 }
 
 /* A docked desktop explorer collapses to a rail by clipping fixed-width content, so its rows never reflow while the width animates. */
@@ -955,7 +1072,7 @@ html[data-hover-suppressed] .content-panel * {
 .explorer-row {
   --explorer-row-highlight: var(--explorer-row-hover, color-mix(in oklab, var(--accent) 50%, transparent));
   min-height: var(--explorer-row-height, 2rem);
-  border-radius: 0.375rem;
+  border-radius: var(--explorer-row-radius, 0.375rem);
 }
 
 /* Touch shows press feedback only while pressed; a tap would otherwise leave a sticky hover highlight. */
@@ -1036,10 +1153,6 @@ html[data-hover-suppressed] .content-panel * {
   }
 }
 
-.explorer-touch .explorer-toolbar {
-  --explorer-toolbar-height: calc(var(--touch-target-min) + 0.5rem);
-  padding-block: 0.25rem;
-}
 
 .explorer-touch :is(.explorer-icon, .explorer-row-disclosure, .channel-row, .archive-button, .section-heading > button) {
   min-height: var(--touch-target-min);
@@ -1113,10 +1226,53 @@ html[data-hover-suppressed] .content-panel * {
   --explorer-background: transparent;
   --explorer-row-hover: var(--accent);
   --explorer-row-icon-size: 18px;
+  --explorer-row-padding: 0.25rem;
+  /* Dense like a phone file tree: a long press, not a row button, holds the actions. See ui-foundations.md. */
+  --explorer-row-height: 2.5rem;
+  /* Rows highlight as pills, matching the search field above them. */
+  --explorer-row-radius: 9999px;
 }
 
-.explorer-panel :is(.explorer-row, .section-heading > button, .explorer-icon) {
-  border-radius: 0.75rem;
+/* Row and heading buttons share the pill shape. */
+.explorer-panel :is(.section-heading > button, .explorer-icon) {
+  border-radius: var(--explorer-row-radius);
+}
+
+/* The phone toolbar continues the view's action row beside it: the same row height, icon columns, and round highlight. */
+.explorer-panel .explorer-toolbar {
+  gap: 0;
+  padding-inline: var(--mobile-chrome-inset);
+}
+
+.explorer-panel .explorer-toolbar .explorer-icon {
+  @apply mobile-chrome-button;
+  min-height: 0;
+}
+
+/* Without a toolbar, the first row centers on the view's action row instead. */
+.explorer-panel-rows-first {
+  padding-top: calc((var(--toolbar-h) - var(--explorer-row-height)) / 2);
+}
+
+.explorer-panel .explorer-row :is(.channel-row, .explorer-row-disclosure) {
+  min-height: var(--explorer-row-height);
+}
+
+.explorer-panel .explorer-row .explorer-row-disclosure {
+  width: 2rem;
+  min-width: 2rem;
+}
+
+/* The row actions open with a long press; the button stays reachable for screen readers and keyboards. */
+.explorer-panel .explorer-row .explorer-row-action:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .explorer-sidebar .explorer-row > button.explorer-row-label,

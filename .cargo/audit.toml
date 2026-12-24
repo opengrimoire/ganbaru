@@ -1,10 +1,8 @@
 [advisories]
-# Reviewed on July 9, 2026. The affected `quick-xml` versions are limited to
-# trusted Wayland protocol XML at compile time and XML escaping on Windows.
-# The vulnerable parsing APIs are not reachable. See docs/data/security/dependency-audits.md.
+# Every ignore needs a path review recorded in docs/data/security/dependency-audits.md.
 ignore = [
-  "RUSTSEC-2026-0194",
-  "RUSTSEC-2026-0195",
+  # libsqlite3-sys below 0.39 bundles SQLite before 3.54.0; sqlx 0.9.0 caps it below 0.38.
+  "RUSTSEC-2026-0459",
 ]
 
 [output]

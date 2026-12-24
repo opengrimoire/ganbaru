@@ -1,13 +1,16 @@
-//! Reversible vault replacement: a database reset and a handoff replacement of the
+//! Reversible vault replacement: a database reset and a snapshot replacement of the
 //! same vault move the previous data into a bounded set of rollback copies that the
 //! user can restore from Settings.
 //!
-//! A reset keeps the database. A handoff replacement keeps the replaced database,
+//! A reset keeps the database. A snapshot replacement keeps the replaced database,
 //! and when the replacement holds drastically less data, the whole replaced vault
 //! layout, flagged for review on this device.
 //!
 //! A restore of another vault into the folder, as an Android backup restore does,
 //! keeps the whole replaced vault. Its own copies stay hidden until it is restored.
+//!
+//! Before an update applies pending migrations to an existing database, a copy of it is kept,
+//! so the data from before the update stays restorable after the schema moves forward.
 
 use super::backup::holds_vault;
 use super::{APP_SQLITE_FILE, VAULT_MANIFEST_FILE, active_writable_vault_path};
@@ -23,18 +26,29 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+mod reset_journal;
+mod restore_journal;
+
+pub(crate) use restore_journal::{
+    Recovery as RestoreRecovery, is_pending as has_unfinished_restore, recover as recover_restore,
+    recover_or_refuse as recover_restore_or_refuse,
+};
+
 /// Vault-root directory that holds rollback copies. It is outside the bundle
-/// layout, so backups and handoff never carry it off this device.
+/// layout, so backups and snapshot copies never carry it off this device.
 pub(crate) const DATABASE_ROLLBACK_DIRECTORY: &str = ".database-rollbacks";
 /// Most reset and restore copies kept per vault; older copies are deleted.
 pub(crate) const MAX_DATABASE_ROLLBACKS: usize = 3;
-/// Most unflagged handoff replacement copies kept per vault, counted apart from
+/// Most unflagged snapshot replacement copies kept per vault, counted apart from
 /// resets so routine refreshes never evict a reset copy.
 pub(crate) const MAX_REPLACEMENT_ROLLBACKS: usize = 3;
 /// Most flagged replacement copies kept per vault. The earliest copies the user
 /// has not dismissed are kept first, so a later replacement never evicts the copy
 /// from before an unwanted one.
 pub(crate) const MAX_FLAGGED_REPLACEMENTS: usize = 2;
+/// Most copies kept before an update migrated the database, counted apart so updates never
+/// evict a reset copy.
+pub(crate) const MAX_UPGRADE_ROLLBACKS: usize = 2;
 /// Most whole copies of another vault that a restore replaced, counted apart so a routine
 /// copy never evicts one.
 pub(crate) const MAX_OTHER_VAULT_ROLLBACKS: usize = 2;
@@ -59,51 +73,209 @@ pub enum RollbackOrigin {
     /// A database reset, or the database a restore replaced.
     #[default]
     Reset,
-    /// A handoff or backup replacement of the same vault.
+    /// A snapshot or backup replacement of the same vault.
     Replacement,
+    /// An update that migrated the database to a newer schema.
+    Upgrade,
 }
 
-/// Retention record stored in [`RETENTION_FILE`].
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Retention {
-    pub origin: RollbackOrigin,
-    /// The replacement held drastically less data than this copy.
-    pub flagged: bool,
-    /// The user dismissed the flagged notice.
-    pub dismissed: bool,
-    /// The copy holds the whole vault layout, not only the database.
-    pub full: bool,
-    /// The copy is a whole other vault that a restore replaced; restoring it brings that
-    /// vault back in this folder.
-    #[serde(default)]
-    pub other_vault: bool,
-    /// The vault this copy belongs to, recorded when another vault replaced it. A copy of
-    /// another vault than the one in the folder is hidden and never restored, until that
-    /// vault is back.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vault: Option<String>,
+/// Why a rollback copy was kept and what it holds, decoded strictly from [`RETENTION_FILE`].
+/// Copies of the vault in the folder name their `owner` once another vault replaced them
+/// there, so they stay with the vault they belong to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Retention {
+    /// A reset, or the data a rollback restore replaced. A `full` copy holds the whole vault
+    /// layout, as the data a whole-layout restore replaced does.
+    Reset { full: bool, owner: Option<String> },
+    /// The database a replacement of the same vault replaced.
+    Replacement { owner: Option<String> },
+    /// The database as it was before an update applied pending migrations.
+    Upgrade { owner: Option<String> },
+    /// The whole layout a replacement of the same vault replaced while holding drastically less
+    /// data, shown for review until the user dismisses it.
+    Flagged {
+        dismissed: bool,
+        owner: Option<String>,
+    },
+    /// The whole other vault `vault` that a restore replaced; restoring it brings that vault
+    /// back in this folder.
+    OtherVault { vault: String },
+}
+
+impl Default for Retention {
+    /// A copy without a retention file is a reset copy.
+    fn default() -> Self {
+        Self::Reset {
+            full: false,
+            owner: None,
+        }
+    }
 }
 
 impl Retention {
     /// Retention of a same-vault replacement, keeping the whole layout when flagged.
     pub(crate) fn replacement(flagged: bool) -> Self {
-        Self {
-            origin: RollbackOrigin::Replacement,
-            flagged,
-            full: flagged,
-            ..Self::default()
+        if flagged {
+            Self::Flagged {
+                dismissed: false,
+                owner: None,
+            }
+        } else {
+            Self::Replacement { owner: None }
         }
     }
 
     /// Retention of the whole vault `vault_id` that a restore of another vault replaced.
     fn other_vault(vault_id: &str) -> Self {
+        Self::OtherVault {
+            vault: vault_id.to_string(),
+        }
+    }
+
+    pub(crate) fn origin(&self) -> RollbackOrigin {
+        match self {
+            Self::Reset { .. } => RollbackOrigin::Reset,
+            Self::Upgrade { .. } => RollbackOrigin::Upgrade,
+            Self::Replacement { .. } | Self::Flagged { .. } | Self::OtherVault { .. } => {
+                RollbackOrigin::Replacement
+            }
+        }
+    }
+
+    pub(crate) fn flagged(&self) -> bool {
+        matches!(self, Self::Flagged { .. })
+    }
+
+    pub(crate) fn dismissed(&self) -> bool {
+        matches!(
+            self,
+            Self::Flagged {
+                dismissed: true,
+                ..
+            }
+        )
+    }
+
+    fn is_other_vault(&self) -> bool {
+        matches!(self, Self::OtherVault { .. })
+    }
+
+    /// Whether the copy holds the whole vault layout, not only the database.
+    fn full(&self) -> bool {
+        match self {
+            Self::Reset { full, .. } => *full,
+            Self::Replacement { .. } | Self::Upgrade { .. } => false,
+            Self::Flagged { .. } | Self::OtherVault { .. } => true,
+        }
+    }
+
+    /// The vault the copy belongs to, when it is recorded.
+    fn vault(&self) -> Option<&str> {
+        match self {
+            Self::Reset { owner, .. }
+            | Self::Replacement { owner }
+            | Self::Upgrade { owner }
+            | Self::Flagged { owner, .. } => owner.as_deref(),
+            Self::OtherVault { vault } => Some(vault),
+        }
+    }
+
+    /// The same copy recorded as belonging to `vault_id`. A whole other vault already names
+    /// its vault and stays as it is.
+    fn claimed_by(self, vault_id: &str) -> Self {
+        let owner = Some(vault_id.to_string());
+        match self {
+            Self::Reset { full, .. } => Self::Reset { full, owner },
+            Self::Replacement { .. } => Self::Replacement { owner },
+            Self::Upgrade { .. } => Self::Upgrade { owner },
+            Self::Flagged { dismissed, .. } => Self::Flagged { dismissed, owner },
+            other @ Self::OtherVault { .. } => other,
+        }
+    }
+
+    /// The same copy with its review notice dismissed. Only a flagged copy has one.
+    fn dismissed_notice(self) -> Self {
+        match self {
+            Self::Flagged { owner, .. } => Self::Flagged {
+                dismissed: true,
+                owner,
+            },
+            other => other,
+        }
+    }
+}
+
+/// The retention record as [`RETENTION_FILE`] stores it.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredRetention {
+    origin: RollbackOrigin,
+    flagged: bool,
+    dismissed: bool,
+    full: bool,
+    other_vault: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vault: Option<String>,
+}
+
+impl From<&Retention> for StoredRetention {
+    fn from(retention: &Retention) -> Self {
         Self {
-            origin: RollbackOrigin::Replacement,
-            full: true,
-            other_vault: true,
-            vault: Some(vault_id.to_string()),
-            ..Self::default()
+            origin: retention.origin(),
+            flagged: retention.flagged(),
+            dismissed: retention.dismissed(),
+            full: retention.full(),
+            other_vault: retention.is_other_vault(),
+            vault: retention.vault().map(str::to_string),
+        }
+    }
+}
+
+impl TryFrom<StoredRetention> for Retention {
+    type Error = String;
+
+    /// Refuses every field combination that no [`Retention`] holds.
+    fn try_from(stored: StoredRetention) -> Result<Self, String> {
+        let StoredRetention {
+            origin,
+            flagged,
+            dismissed,
+            full,
+            other_vault,
+            vault,
+        } = stored;
+        let inconsistent =
+            |detail: &str| Err(format!("rollback retention is inconsistent: {detail}"));
+        if dismissed && !flagged {
+            return inconsistent("only a flagged copy can be dismissed");
+        }
+        match (origin, other_vault, flagged) {
+            (RollbackOrigin::Replacement, true, false) => match (full, vault) {
+                (true, Some(vault)) => Ok(Self::OtherVault { vault }),
+                (false, _) => inconsistent("a whole other vault must hold the whole layout"),
+                (true, None) => inconsistent("a whole other vault must name its vault"),
+            },
+            (_, true, _) => inconsistent("a whole other vault is a plain replacement"),
+            (RollbackOrigin::Reset, false, false) => Ok(Self::Reset { full, owner: vault }),
+            (RollbackOrigin::Reset, false, true) => inconsistent("a reset copy is never flagged"),
+            (RollbackOrigin::Upgrade, false, true) => {
+                inconsistent("a copy kept before an update is never flagged")
+            }
+            (RollbackOrigin::Upgrade, false, false) if full => {
+                inconsistent("a copy kept before an update keeps only the database")
+            }
+            (RollbackOrigin::Upgrade, false, false) => Ok(Self::Upgrade { owner: vault }),
+            (RollbackOrigin::Replacement, false, false) if full => {
+                inconsistent("an unflagged replacement keeps only the database")
+            }
+            (RollbackOrigin::Replacement, false, false) => Ok(Self::Replacement { owner: vault }),
+            (RollbackOrigin::Replacement, false, true) if !full => {
+                inconsistent("a flagged replacement keeps the whole layout")
+            }
+            (RollbackOrigin::Replacement, false, true) => Ok(Self::Flagged {
+                dismissed,
+                owner: vault,
+            }),
         }
     }
 }
@@ -112,26 +284,50 @@ impl DatabaseRollback {
     /// Whether the copy shows for the vault `current` in the folder: a whole other vault
     /// always shows, and any other copy only while the vault it belongs to is there.
     fn shows_for(&self, current: Option<&str>) -> bool {
-        self.other_vault || self.vault.is_none() || self.vault.as_deref() == current
+        self.retention.is_other_vault()
+            || self
+                .retention
+                .vault()
+                .is_none_or(|vault| Some(vault) == current)
     }
 }
 
-/// One restorable copy.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// One restorable copy whose retention record decoded.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DatabaseRollback {
     pub id: String,
     pub created_at: String,
     pub size_bytes: u64,
-    pub origin: RollbackOrigin,
-    pub flagged: bool,
-    pub dismissed: bool,
+    pub(crate) retention: Retention,
+}
+
+/// The copy as the webview reads it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RollbackView<'a> {
+    id: &'a str,
+    created_at: &'a str,
+    size_bytes: u64,
+    origin: RollbackOrigin,
+    flagged: bool,
+    dismissed: bool,
     /// The copy is a whole other vault that a restore replaced.
-    pub other_vault: bool,
-    #[serde(skip)]
-    full: bool,
-    #[serde(skip)]
-    vault: Option<String>,
+    other_vault: bool,
+}
+
+impl Serialize for DatabaseRollback {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        RollbackView {
+            id: &self.id,
+            created_at: &self.created_at,
+            size_bytes: self.size_bytes,
+            origin: self.retention.origin(),
+            flagged: self.retention.flagged(),
+            dismissed: self.retention.dismissed(),
+            other_vault: self.retention.is_other_vault(),
+        }
+        .serialize(serializer)
+    }
 }
 
 fn rollback_root(vault: &Path) -> PathBuf {
@@ -201,25 +397,32 @@ fn move_entries(from: &Path, to: &Path, names: &[String]) -> Result<(), String> 
     Ok(())
 }
 
-fn read_retention(directory: &Path) -> Retention {
+/// Reads the retention record of the copy in `directory`. A copy without one is a reset copy.
+/// A record that cannot be read or decoded is an error, so the copy is never mistaken for a
+/// database-only reset copy that retention may delete or a restore may move only in part.
+fn read_retention(directory: &Path) -> Result<Retention, String> {
     let path = directory.join(RETENTION_FILE);
-    let Ok(file) = fs::File::open(&path) else {
-        return Retention::default();
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Retention::default());
+        }
+        Err(error) => return Err(format!("read database rollback retention: {error}")),
     };
     let mut bytes = Vec::new();
-    if file
-        .take(MAX_RETENTION_FILE_BYTES + 1)
+    file.take(MAX_RETENTION_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() as u64 > MAX_RETENTION_FILE_BYTES
-    {
-        return Retention::default();
+        .map_err(|error| format!("read database rollback retention: {error}"))?;
+    if bytes.len() as u64 > MAX_RETENTION_FILE_BYTES {
+        return Err("database rollback retention is too large".to_string());
     }
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    let stored: StoredRetention = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("decode database rollback retention: {error}"))?;
+    Retention::try_from(stored)
 }
 
-fn write_retention(directory: &Path, retention: Retention) -> Result<(), String> {
-    let bytes = serde_json::to_vec(&retention)
+fn write_retention(directory: &Path, retention: &Retention) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&StoredRetention::from(retention))
         .map_err(|error| format!("encode database rollback retention: {error}"))?;
     ganbaru_atomic_files::write_file_atomically(
         &directory.join(RETENTION_FILE),
@@ -229,16 +432,38 @@ fn write_retention(directory: &Path, retention: Retention) -> Result<(), String>
     .map_err(|error| format!("write database rollback retention: {error}"))
 }
 
-/// Lists rollback directories, newest first, ignoring entries that are not
-/// rollback IDs or that hold no regular database file.
-pub(crate) fn list_rollbacks(vault: &Path) -> Result<Vec<DatabaseRollback>, String> {
+/// A copy named by a rollback ID that holds a regular database file but whose retention record
+/// does not decode. It is shown so the user knows it is there, and never restored, dismissed,
+/// or pruned, so it stays on disk untouched.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadableRollback {
+    pub id: String,
+    pub created_at: String,
+    pub size_bytes: u64,
+}
+
+/// Every copy in a rollback folder, newest first, split by whether its retention decoded.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RollbackListing {
+    pub restorable: Vec<DatabaseRollback>,
+    pub unreadable: Vec<UnreadableRollback>,
+}
+
+/// Lists rollback directories, newest first, ignoring entries that are not rollback IDs or
+/// that hold no regular database file, and setting apart copies whose retention record does
+/// not decode.
+pub(crate) fn scan_rollbacks(vault: &Path) -> Result<RollbackListing, String> {
     let root = rollback_root(vault);
     let entries = match fs::read_dir(&root) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(RollbackListing::default());
+        }
         Err(error) => return Err(format!("read database rollbacks: {error}")),
     };
-    let mut rollbacks = Vec::new();
+    let mut listing = RollbackListing::default();
     for entry in entries {
         let entry = entry.map_err(|error| format!("read database rollbacks: {error}"))?;
         let Some(id) = entry.file_name().to_str().map(str::to_string) else {
@@ -256,31 +481,51 @@ pub(crate) fn list_rollbacks(vault: &Path) -> Result<Vec<DatabaseRollback>, Stri
         if !metadata.is_file() {
             continue;
         }
-        let retention = read_retention(&entry.path());
-        rollbacks.push(DatabaseRollback {
-            id,
-            created_at: created.to_rfc3339_opts(SecondsFormat::Millis, true),
-            size_bytes: metadata.len(),
-            origin: retention.origin,
-            flagged: retention.flagged,
-            dismissed: retention.dismissed,
-            other_vault: retention.other_vault,
-            full: retention.full,
-            vault: retention.vault,
-        });
+        let created_at = created.to_rfc3339_opts(SecondsFormat::Millis, true);
+        let size_bytes = metadata.len();
+        match read_retention(&entry.path()) {
+            Ok(retention) => listing.restorable.push(DatabaseRollback {
+                id,
+                created_at,
+                size_bytes,
+                retention,
+            }),
+            Err(_) => listing.unreadable.push(UnreadableRollback {
+                id,
+                created_at,
+                size_bytes,
+            }),
+        }
     }
-    rollbacks.sort_by(|left, right| right.id.cmp(&left.id));
-    Ok(rollbacks)
+    listing
+        .restorable
+        .sort_by(|left, right| right.id.cmp(&left.id));
+    listing
+        .unreadable
+        .sort_by(|left, right| right.id.cmp(&left.id));
+    Ok(listing)
+}
+
+/// The copies in `vault` whose retention decoded, newest first. A copy whose retention does
+/// not decode is never shown as restorable, restored, or pruned.
+pub(crate) fn list_rollbacks(vault: &Path) -> Result<Vec<DatabaseRollback>, String> {
+    Ok(scan_rollbacks(vault)?.restorable)
 }
 
 /// The rollbacks of the vault in the folder `vault`, newest first, leaving out the copies of
-/// a vault that another one replaced there.
-pub(crate) fn visible_rollbacks(vault: &Path) -> Result<Vec<DatabaseRollback>, String> {
+/// a vault that another one replaced there. Unreadable copies are all listed, as their
+/// retention cannot say which vault they belong to.
+pub(crate) fn visible_rollbacks(vault: &Path) -> Result<RollbackListing, String> {
     let vault_id = vault_id_at(vault)?;
-    Ok(list_rollbacks(vault)?
-        .into_iter()
-        .filter(|rollback| rollback.shows_for(Some(&vault_id)))
-        .collect())
+    let listing = scan_rollbacks(vault)?;
+    Ok(RollbackListing {
+        restorable: listing
+            .restorable
+            .into_iter()
+            .filter(|rollback| rollback.shows_for(Some(&vault_id)))
+            .collect(),
+        unreadable: listing.unreadable,
+    })
 }
 
 /// Records `vault_id` on every copy in `vault` that is not a whole other vault and names no
@@ -289,16 +534,12 @@ pub(crate) fn visible_rollbacks(vault: &Path) -> Result<Vec<DatabaseRollback>, S
 fn claim_rollbacks(vault: &Path, vault_id: &str) -> Result<(), String> {
     let root = rollback_root(vault);
     for rollback in list_rollbacks(vault)? {
-        if rollback.other_vault || rollback.vault.is_some() {
+        if rollback.retention.vault().is_some() {
             continue;
         }
-        let directory = root.join(&rollback.id);
         write_retention(
-            &directory,
-            Retention {
-                vault: Some(vault_id.to_string()),
-                ..read_retention(&directory)
-            },
+            &root.join(&rollback.id),
+            &rollback.retention.claimed_by(vault_id),
         )?;
     }
     Ok(())
@@ -323,16 +564,16 @@ fn pruned_rollbacks(
     }
     let kept_vaults: Vec<&str> = shown
         .iter()
-        .filter(|rollback| rollback.other_vault && !stale.contains(&rollback.id))
-        .filter_map(|rollback| rollback.vault.as_deref())
+        .filter(|rollback| rollback.retention.is_other_vault() && !stale.contains(&rollback.id))
+        .filter_map(|rollback| rollback.retention.vault())
         .collect();
     stale.extend(
         hidden
             .iter()
             .filter(|rollback| {
                 rollback
-                    .vault
-                    .as_deref()
+                    .retention
+                    .vault()
                     .is_none_or(|vault| !kept_vaults.contains(&vault))
             })
             .map(|rollback| rollback.id.clone()),
@@ -348,44 +589,36 @@ fn stale_rollbacks(rollbacks: &[DatabaseRollback], now: DateTime<Utc>) -> Vec<St
     let mut stale = Vec::new();
     let mut resets = 0;
     let mut replacements = 0;
+    let mut upgrades = 0;
     let mut other_vaults = 0;
-    let mut flagged: Vec<&DatabaseRollback> = Vec::new();
+    let mut flagged: Vec<(&DatabaseRollback, bool)> = Vec::new();
     for rollback in rollbacks {
-        if rollback.other_vault {
-            other_vaults += 1;
-            if other_vaults > MAX_OTHER_VAULT_ROLLBACKS {
-                stale.push(rollback.id.clone());
-            }
-            continue;
-        }
-        let count = match (rollback.origin, rollback.flagged) {
-            (_, true) => {
-                let expired = rollback.dismissed
+        let (count, limit) = match &rollback.retention {
+            Retention::OtherVault { .. } => (&mut other_vaults, MAX_OTHER_VAULT_ROLLBACKS),
+            Retention::Reset { .. } => (&mut resets, MAX_DATABASE_ROLLBACKS),
+            Retention::Replacement { .. } => (&mut replacements, MAX_REPLACEMENT_ROLLBACKS),
+            Retention::Upgrade { .. } => (&mut upgrades, MAX_UPGRADE_ROLLBACKS),
+            Retention::Flagged { dismissed, .. } => {
+                let expired = *dismissed
                     && parse_rollback_id(&rollback.id)
                         .is_ok_and(|created| created + DISMISSED_FLAGGED_RETENTION < now);
                 if expired {
                     stale.push(rollback.id.clone());
                 } else {
-                    flagged.push(rollback);
+                    flagged.push((rollback, *dismissed));
                 }
                 continue;
             }
-            (RollbackOrigin::Reset, false) => &mut resets,
-            (RollbackOrigin::Replacement, false) => &mut replacements,
         };
         *count += 1;
-        let limit = match rollback.origin {
-            RollbackOrigin::Reset => MAX_DATABASE_ROLLBACKS,
-            RollbackOrigin::Replacement => MAX_REPLACEMENT_ROLLBACKS,
-        };
         if *count > limit {
             stale.push(rollback.id.clone());
         }
     }
-    flagged.sort_by(|left, right| {
-        left.dismissed
-            .cmp(&right.dismissed)
-            .then_with(|| match left.dismissed {
+    flagged.sort_by(|(left, left_dismissed), (right, right_dismissed)| {
+        left_dismissed
+            .cmp(right_dismissed)
+            .then_with(|| match left_dismissed {
                 false => left.id.cmp(&right.id),
                 true => right.id.cmp(&left.id),
             })
@@ -394,13 +627,19 @@ fn stale_rollbacks(rollbacks: &[DatabaseRollback], now: DateTime<Utc>) -> Vec<St
         flagged
             .into_iter()
             .skip(MAX_FLAGGED_REPLACEMENTS)
-            .map(|rollback| rollback.id.clone()),
+            .map(|(rollback, _)| rollback.id.clone()),
     );
     stale
 }
 
-/// Deletes the rollbacks retention no longer keeps.
+/// Deletes the rollbacks retention no longer keeps, refusing while a restore is unfinished.
 fn prune_rollbacks(vault: &Path, now: DateTime<Utc>) -> Result<(), String> {
+    restore_journal::refuse_pending(vault)?;
+    prune_unchecked(vault, now)
+}
+
+/// [`prune_rollbacks`] for the restore that holds the journal.
+fn prune_unchecked(vault: &Path, now: DateTime<Utc>) -> Result<(), String> {
     let root = rollback_root(vault);
     let current = vault_id_at(vault).ok();
     for stale in pruned_rollbacks(&list_rollbacks(vault)?, current.as_deref(), now) {
@@ -412,14 +651,43 @@ fn prune_rollbacks(vault: &Path, now: DateTime<Utc>) -> Result<(), String> {
 
 /// Moves the vault database into a new reset copy and prunes old copies.
 /// Returns `None` when the vault has no database to move.
+///
+/// The reset is journaled: an error or a crash before every database file durably reached the
+/// copy moves them back, so the vault never holds the database apart from its log.
 #[cfg(any(test, desktop))]
 pub(crate) fn move_database_to_rollback(
     vault: &Path,
     at: DateTime<Utc>,
 ) -> Result<Option<String>, String> {
-    let created = create_rollback(vault, at, Retention::default())?;
-    prune_rollbacks(vault, at)?;
-    Ok(created)
+    restore_journal::refuse_pending(vault)?;
+    if fs::symlink_metadata(database_file(vault, "")).is_err() {
+        return Ok(None);
+    }
+    let (directory, id) = create_rollback_directory(vault, at)?;
+    let mut record = match reset_journal::ResetRecord::begin(vault, &id) {
+        Ok(record) => record,
+        Err(error) => {
+            let _ = fs::remove_dir(&directory);
+            return Err(error);
+        }
+    };
+    let root = rollback_root(vault);
+    let moved = move_entries(vault, &directory, &moved_entry_names(false))
+        .and_then(|()| restore_journal::flush(&[&directory, &root, vault]))
+        .and_then(|()| record.advance(reset_journal::Event::MovedOut));
+    match (moved, record.resume(at)) {
+        (Ok(()), Ok(RestoreRecovery::Settled)) => Ok(Some(id)),
+        // The database is durably in the copy, so the reset stands; the journal stays and the
+        // next open of the vault finishes it.
+        (Ok(()), Ok(RestoreRecovery::Pending(reason)) | Err(reason)) => {
+            eprintln!("Reset cleanup: {reason}");
+            Ok(Some(id))
+        }
+        (Err(error), Ok(RestoreRecovery::Settled)) => Err(error),
+        (Err(error), Ok(RestoreRecovery::Pending(undo)) | Err(undo)) => {
+            Err(format!("{error}; undo the reset: {undo}"))
+        }
+    }
 }
 
 /// Keeps the data of `replaced`, a vault folder another copy of the same vault is
@@ -455,40 +723,107 @@ pub(crate) fn prune_after_replacement(vault: &Path, at: DateTime<Utc>) -> Result
     prune_rollbacks(vault, at)
 }
 
+/// Name the copy kept before an update is written under until it is complete, so a crash
+/// mid-copy never leaves a database file a restore would offer.
+const PARTIAL_UPGRADE_COPY: &str = "ganbaru.sqlite.partial";
+
+/// Keeps a copy of the vault database at `database`, which `pool` holds open, before pending
+/// migrations move it to a schema older builds cannot read, and applies retention limits. Any
+/// other database file, such as the benchmark database, keeps no copy.
+///
+/// The copy is a consistent snapshot through `VACUUM INTO`, written under a partial name and
+/// renamed once complete. A failure removes the copy and is returned, so the open is refused
+/// rather than migrating with no way back.
+pub(crate) async fn keep_before_upgrade(
+    pool: sqlx::SqlitePool,
+    database: PathBuf,
+    at: DateTime<Utc>,
+) -> Result<(), String> {
+    if database.file_name() != Some(std::ffi::OsStr::new(APP_SQLITE_FILE)) {
+        return Ok(());
+    }
+    let Some(vault) = database.parent() else {
+        return Ok(());
+    };
+    restore_journal::refuse_pending(vault)?;
+    let (directory, id) = create_rollback_directory(vault, at)?;
+    let partial = directory.join(PARTIAL_UPGRADE_COPY);
+    let kept = async {
+        write_retention(&directory, &Retention::Upgrade { owner: None })?;
+        ganbaru_atomic_files::create_private_file(&partial)
+            .map_err(|error| format!("create the copy kept before the update: {error}"))?;
+        let target = partial
+            .to_str()
+            .ok_or_else(|| "the vault path is not valid UTF-8".to_string())?
+            .to_string();
+        sqlx::query("VACUUM INTO ?")
+            .bind(target)
+            .execute(&pool)
+            .await
+            .map_err(|error| format!("copy the database before the update: {error}"))?;
+        fs::rename(&partial, database_file(&directory, ""))
+            .map_err(|error| format!("finish the copy kept before the update: {error}"))?;
+        [directory.as_path(), rollback_root(vault).as_path()]
+            .into_iter()
+            .try_for_each(ganbaru_atomic_files::sync_directory_entries)
+            .map_err(|error| format!("flush the copy kept before the update: {error}"))
+    }
+    .await;
+    if let Err(error) = kept {
+        return Err(match fs::remove_dir_all(&directory) {
+            Ok(()) => error,
+            Err(cleanup) => format!("{error}; remove copy {id}: {cleanup}"),
+        });
+    }
+    // The copy is in place, so retention trouble only leaves an extra copy for the next prune.
+    if let Err(error) = prune_rollbacks(vault, at) {
+        eprintln!("Rollback retention after the update copy: {error}");
+    }
+    Ok(())
+}
+
+/// Whether the vault folder at `vault` holds the rollback copy `id`.
+pub(crate) fn holds_rollback(vault: &Path, id: &str) -> bool {
+    parse_rollback_id(id).is_ok() && rollback_root(vault).join(id).is_dir()
+}
+
+/// The creation time of the newest rollback directory in `root`, counting every directory
+/// named by a rollback ID, including copies [`list_rollbacks`] ignores.
+fn newest_rollback_time(root: &Path) -> Result<Option<DateTime<Utc>>, String> {
+    let entries =
+        fs::read_dir(root).map_err(|error| format!("read database rollbacks: {error}"))?;
+    let mut newest = None;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("read database rollbacks: {error}"))?;
+        let created = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| parse_rollback_id(name).ok());
+        newest = newest.max(created);
+    }
+    Ok(newest)
+}
+
 /// Moves the vault data a copy keeps into a new rollback directory whose ID sorts
 /// after every existing copy, so a clock step backwards or a pruned ID never makes
-/// the new copy the oldest. Returns `None` when there is no database to move.
+/// the new copy the oldest. Returns `None` when there is no database to move. Refuses while a
+/// restore is unfinished, since that restore's recovery owns the copies.
 fn create_rollback(
     vault: &Path,
     at: DateTime<Utc>,
     retention: Retention,
 ) -> Result<Option<String>, String> {
+    restore_journal::refuse_pending(vault)?;
     if fs::symlink_metadata(database_file(vault, "")).is_err() {
         return Ok(None);
     }
+    let (directory, id) = create_rollback_directory(vault, at)?;
     let root = rollback_root(vault);
-    ganbaru_atomic_files::create_private_directories(&root)
-        .map_err(|error| format!("create database rollbacks: {error}"))?;
-    let mut created = at;
-    if let Some(newest) = list_rollbacks(vault)?.first() {
-        let after_newest = parse_rollback_id(&newest.id)? + TimeDelta::milliseconds(1);
-        created = created.max(after_newest);
-    }
-    let directory = loop {
-        let candidate = root.join(rollback_id(created));
-        match ganbaru_atomic_files::create_private_directory(&candidate) {
-            Ok(()) => break candidate,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                created += TimeDelta::milliseconds(1);
-            }
-            Err(error) => return Err(format!("create database rollback: {error}")),
-        }
-    };
-    let names = moved_entry_names(retention.full);
+    let names = moved_entry_names(retention.full());
     let kept = if retention == Retention::default() {
         Ok(())
     } else {
-        write_retention(&directory, retention)
+        write_retention(&directory, &retention)
     }
     .and_then(|()| move_entries(vault, &directory, &names));
     if let Err(error) = kept {
@@ -497,7 +832,36 @@ fn create_rollback(
             Err(cleanup) => format!("{error}; remove empty database rollback: {cleanup}"),
         });
     }
-    Ok(Some(rollback_id(created)))
+    // A replacement deletes what is left of `vault` after this returns, so the moves must reach
+    // stable storage first. A failed flush keeps the moved entries where they are.
+    [directory.as_path(), root.as_path(), vault]
+        .into_iter()
+        .try_for_each(ganbaru_atomic_files::sync_directory_entries)
+        .map_err(|error| format!("flush database rollback: {error}"))?;
+    Ok(Some(id))
+}
+
+/// Creates an empty private rollback directory in `vault` whose ID sorts after every existing
+/// copy, and returns it with its ID.
+fn create_rollback_directory(vault: &Path, at: DateTime<Utc>) -> Result<(PathBuf, String), String> {
+    let root = rollback_root(vault);
+    ganbaru_atomic_files::create_private_directories(&root)
+        .map_err(|error| format!("create database rollbacks: {error}"))?;
+    let mut created = at;
+    if let Some(newest) = newest_rollback_time(&root)? {
+        created = created.max(newest + TimeDelta::milliseconds(1));
+    }
+    loop {
+        let id = rollback_id(created);
+        let candidate = root.join(&id);
+        match ganbaru_atomic_files::create_private_directory(&candidate) {
+            Ok(()) => return Ok((candidate, id)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                created += TimeDelta::milliseconds(1);
+            }
+            Err(error) => return Err(format!("create database rollback: {error}")),
+        }
+    }
 }
 
 /// Checks that a rollback copy is a Ganbaru database whose schema is a prefix of
@@ -544,16 +908,13 @@ async fn validate_rollback(vault: &Path, id: &str) -> Result<(PathBuf, Retention
     if !is_directory || !is_file {
         return Err("unknown database rollback".to_string());
     }
-    let retention = read_retention(&directory);
-    if retention.other_vault {
-        if !retention.full {
-            return Err("unknown database rollback".to_string());
-        }
+    let retention = read_retention(&directory)?;
+    if retention.is_other_vault() {
         vault_id_at(&directory)?;
-    } else if retention.vault.is_some() || retention.full {
+    } else if retention.vault().is_some() || retention.full() {
         let current = vault_id_at(vault)?;
-        let belongs = retention.vault.as_deref().is_none_or(|id| id == current);
-        if !belongs || (retention.full && !holds_vault(&directory, &current)) {
+        let belongs = retention.vault().is_none_or(|id| id == current);
+        if !belongs || (retention.full() && !holds_vault(&directory, &current)) {
             return Err("database rollback belongs to a different vault".to_string());
         }
     }
@@ -565,36 +926,89 @@ async fn validate_rollback(vault: &Path, id: &str) -> Result<(PathBuf, Retention
 /// rollback first, so a restore is itself reversible. Restoring a whole other vault
 /// keeps the current vault as a whole other vault in turn. Returns whether the folder
 /// now holds another vault.
+///
+/// The restore is journaled: an error or a crash before the chosen copy is wholly in place
+/// moves everything back, so the vault never holds part of either copy.
 pub(crate) async fn restore_rollback(
     vault: &Path,
     id: &str,
     at: DateTime<Utc>,
 ) -> Result<bool, String> {
+    restore_journal::refuse_pending(vault)?;
     let (directory, retention) = validate_rollback(vault, id).await?;
-    let replaced_retention = if retention.other_vault {
+    let names = moved_entry_names(retention.full());
+    let replaced_retention = if retention.is_other_vault() {
         let current = vault_id_at(vault)?;
         claim_rollbacks(vault, &current)?;
         Retention::other_vault(&current)
     } else {
-        Retention {
-            full: retention.full,
-            ..Retention::default()
+        Retention::Reset {
+            full: retention.full(),
+            owner: None,
         }
     };
-    let replaced = create_rollback(vault, at, replaced_retention)?;
-    if let Err(error) = move_entries(&directory, vault, &moved_entry_names(retention.full)) {
-        if let Some(replaced) = &replaced {
-            let _ = move_entries(
-                &rollback_root(vault).join(replaced),
-                vault,
-                &moved_entry_names(retention.full),
-            );
+    // Whatever the copy would replace is set aside as a rollback, even a stray journal file left
+    // beside a database that is gone, so the restore never deletes or refuses over it.
+    let holds_entries = names
+        .iter()
+        .any(|name| fs::symlink_metadata(vault.join(name)).is_ok());
+    let replaced = if holds_entries {
+        Some(create_rollback_directory(vault, at)?)
+    } else {
+        None
+    };
+    let journal = restore_journal::Journal {
+        phase: if replaced.is_some() {
+            restore_journal::Phase::Replacing
+        } else {
+            restore_journal::Phase::Restoring
+        },
+        source: id.to_string(),
+        replaced: replaced.as_ref().map(|(_, id)| id.clone()),
+        full: retention.full(),
+    };
+    let mut record = match restore_journal::RestoreRecord::begin(vault, journal) {
+        Ok(record) => record,
+        Err(error) => {
+            if let Some((replaced, _)) = &replaced {
+                let _ = fs::remove_dir(replaced);
+            }
+            return Err(error);
         }
-        return Err(error);
+    };
+    let root = rollback_root(vault);
+    let moved = (|| {
+        if let Some((replaced, _)) = &replaced {
+            if replaced_retention != Retention::default() {
+                write_retention(replaced, &replaced_retention)?;
+            }
+            move_entries(vault, replaced, &names)?;
+            restore_journal::flush(&[replaced, &root, vault])?;
+            record.advance(restore_journal::Event::MovedOut)?;
+        }
+        move_entries(&directory, vault, &names)?;
+        restore_journal::flush(&[vault, &directory, &root])?;
+        record.advance(restore_journal::Event::MovedIn)
+    })();
+    let settled = record.resume(at);
+    match (moved, settled) {
+        (Ok(()), Ok(restore_journal::Recovery::Settled)) => Ok(retention.is_other_vault()),
+        // The chosen copy is durably in place, so the restore stands; the journal stays and the
+        // next open of the vault removes the emptied copy.
+        (Ok(()), Ok(restore_journal::Recovery::Pending(reason))) => {
+            eprintln!("Rollback restore cleanup: {reason}");
+            Ok(retention.is_other_vault())
+        }
+        (Ok(()), Err(error)) => {
+            eprintln!("Rollback restore cleanup: {error}");
+            Ok(retention.is_other_vault())
+        }
+        (Err(error), Ok(restore_journal::Recovery::Settled)) => Err(error),
+        (Err(error), Ok(restore_journal::Recovery::Pending(reason))) => {
+            Err(format!("{error}; undo the rollback restore: {reason}"))
+        }
+        (Err(error), Err(undo)) => Err(format!("{error}; undo the rollback restore: {undo}")),
     }
-    fs::remove_dir_all(&directory).map_err(|error| format!("remove restored rollback: {error}"))?;
-    prune_rollbacks(vault, at)?;
-    Ok(retention.other_vault)
 }
 
 /// Marks a flagged rollback as reviewed, so its notice no longer shows. The copy
@@ -605,24 +1019,16 @@ pub(crate) fn dismiss_rollback(vault: &Path, id: &str) -> Result<(), String> {
     if !fs::symlink_metadata(&directory).is_ok_and(|meta| meta.is_dir()) {
         return Err("unknown database rollback".to_string());
     }
-    let retention = read_retention(&directory);
-    if !retention.flagged || retention.dismissed {
+    let retention = read_retention(&directory)?;
+    if !retention.flagged() || retention.dismissed() {
         return Ok(());
     }
-    write_retention(
-        &directory,
-        Retention {
-            dismissed: true,
-            ..retention
-        },
-    )
+    write_retention(&directory, &retention.dismissed_notice())
 }
 
-/// Lists the active vault's database rollbacks, newest first.
+/// Lists the active vault's database rollbacks, newest first, with the copies that cannot be read.
 #[tauri::command]
-pub async fn vault_database_rollbacks(
-    app: tauri::AppHandle,
-) -> Result<Vec<DatabaseRollback>, String> {
+pub async fn vault_database_rollbacks(app: tauri::AppHandle) -> Result<RollbackListing, String> {
     let (vault, _) = super::active_vault(&app)?;
     visible_rollbacks(&vault)
 }
@@ -641,16 +1047,16 @@ pub async fn vault_dismiss_database_rollback(
 }
 
 /// Refuses restoring the copy described by `retention` when it is another vault and this
-/// Android device is `linked` now, as a restored backup is refused there.
+/// Android device is `enrolled` now, as a restored backup is refused there.
 fn refuse_other_vault_rollback(
     platform: super::encrypted_backup::RestorePlatform,
     retention: &Retention,
-    linked: bool,
+    enrolled: bool,
 ) -> Result<(), String> {
-    if !retention.other_vault {
+    if !retention.is_other_vault() {
         return Ok(());
     }
-    super::encrypted_backup::refuse_other_vault_while_linked(platform, linked)
+    super::encrypted_backup::refuse_other_vault_while_enrolled(platform, enrolled)
 }
 
 /// The head of a vault's selected authorization log, seen from one device.
@@ -765,11 +1171,11 @@ pub async fn vault_restore_database_rollback(
     let transition = super::quiescence::reserve_vault_transition()?;
     let writable_vault = active_writable_vault_path(&app)?;
     let (copy_dir, retention) = validate_rollback(writable_vault.as_ref(), &id).await?;
-    if retention.other_vault {
+    if retention.is_other_vault() {
         refuse_other_vault_rollback(
             super::encrypted_backup::PLATFORM,
             &retention,
-            super::encrypted_backup::device_linked(&app)?,
+            super::encrypted_backup::device_enrolled(&app)?,
         )?;
     }
     let device_id = super::ensure_device_id(&app)?;
@@ -781,7 +1187,7 @@ pub async fn vault_restore_database_rollback(
     .await?;
     let vault: &Path = writable_vault.as_ref();
     let restored = async {
-        if !retention.other_vault {
+        if !retention.is_other_vault() {
             refuse_anchor_rewind(vault, &copy_dir, &device_id).await?;
         }
         restore_rollback(vault, &id, super::now_utc()).await
@@ -856,13 +1262,259 @@ mod tests {
             id: rollback_id(at(id_second)),
             created_at: String::new(),
             size_bytes: 0,
-            origin: retention.origin,
-            flagged: retention.flagged,
-            dismissed: retention.dismissed,
-            other_vault: retention.other_vault,
-            full: retention.full,
-            vault: retention.vault,
+            retention,
         }
+    }
+
+    fn every_retention() -> Vec<Retention> {
+        let owners = [None, Some("vault-a".to_string())];
+        let mut all = vec![Retention::OtherVault {
+            vault: "vault-a".to_string(),
+        }];
+        for owner in owners {
+            for flag in [false, true] {
+                all.push(Retention::Reset {
+                    full: flag,
+                    owner: owner.clone(),
+                });
+                all.push(Retention::Flagged {
+                    dismissed: flag,
+                    owner: owner.clone(),
+                });
+            }
+            all.push(Retention::Upgrade {
+                owner: owner.clone(),
+            });
+            all.push(Retention::Replacement { owner });
+        }
+        all
+    }
+
+    /// The retention a stored record holds, stated from the rules each copy follows.
+    fn expected(stored: &StoredRetention) -> Option<Retention> {
+        let owner = stored.vault.clone();
+        match stored {
+            StoredRetention {
+                origin: RollbackOrigin::Replacement,
+                flagged: false,
+                dismissed: false,
+                full: true,
+                other_vault: true,
+                vault: Some(vault),
+            } => Some(Retention::OtherVault {
+                vault: vault.clone(),
+            }),
+            StoredRetention {
+                other_vault: true, ..
+            } => None,
+            StoredRetention {
+                origin: RollbackOrigin::Reset,
+                flagged: false,
+                dismissed: false,
+                full,
+                ..
+            } => Some(Retention::Reset { full: *full, owner }),
+            StoredRetention {
+                origin: RollbackOrigin::Replacement,
+                flagged: false,
+                dismissed: false,
+                full: false,
+                ..
+            } => Some(Retention::Replacement { owner }),
+            StoredRetention {
+                origin: RollbackOrigin::Upgrade,
+                flagged: false,
+                dismissed: false,
+                full: false,
+                ..
+            } => Some(Retention::Upgrade { owner }),
+            StoredRetention {
+                origin: RollbackOrigin::Replacement,
+                flagged: true,
+                dismissed,
+                full: true,
+                ..
+            } => Some(Retention::Flagged {
+                dismissed: *dismissed,
+                owner,
+            }),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn every_stored_combination_decodes_only_to_a_retention_it_can_hold() {
+        let mut decoded = 0;
+        for origin in [
+            RollbackOrigin::Reset,
+            RollbackOrigin::Replacement,
+            RollbackOrigin::Upgrade,
+        ] {
+            for bits in 0..16u8 {
+                for vault in [None, Some("vault-a".to_string())] {
+                    let stored = StoredRetention {
+                        origin,
+                        flagged: bits & 1 != 0,
+                        dismissed: bits & 2 != 0,
+                        full: bits & 4 != 0,
+                        other_vault: bits & 8 != 0,
+                        vault,
+                    };
+                    let want = expected(&stored);
+                    let label = format!("{stored:?}");
+                    let got = Retention::try_from(stored).ok();
+                    assert_eq!(got, want, "{label}");
+                    decoded += usize::from(got.is_some());
+                }
+            }
+        }
+        assert_eq!(decoded, every_retention().len());
+    }
+
+    #[test]
+    fn every_retention_round_trips_through_its_stored_record() {
+        for retention in every_retention() {
+            let bytes = serde_json::to_vec(&StoredRetention::from(&retention)).unwrap();
+            let stored: StoredRetention = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(Retention::try_from(stored), Ok(retention.clone()));
+        }
+        let record =
+            serde_json::to_value(StoredRetention::from(&Retention::other_vault("v"))).unwrap();
+        assert_eq!(
+            record,
+            serde_json::json!({
+                "origin": "replacement",
+                "flagged": false,
+                "dismissed": false,
+                "full": true,
+                "otherVault": true,
+                "vault": "v",
+            })
+        );
+    }
+
+    #[test]
+    fn claiming_and_dismissing_change_only_the_owner_and_the_notice() {
+        for retention in every_retention() {
+            let claimed = retention.clone().claimed_by("vault-b");
+            let dismissed = retention.clone().dismissed_notice();
+            for changed in [&claimed, &dismissed] {
+                assert_eq!(changed.origin(), retention.origin(), "{retention:?}");
+                assert_eq!(changed.full(), retention.full(), "{retention:?}");
+                assert_eq!(changed.flagged(), retention.flagged(), "{retention:?}");
+                assert_eq!(changed.is_other_vault(), retention.is_other_vault());
+            }
+            match &retention {
+                Retention::OtherVault { .. } => assert_eq!(claimed, retention),
+                _ => assert_eq!(claimed.vault(), Some("vault-b"), "{retention:?}"),
+            }
+            assert_eq!(claimed.dismissed(), retention.dismissed());
+            assert_eq!(dismissed.vault(), retention.vault());
+            assert_eq!(dismissed.dismissed(), retention.flagged(), "{retention:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_copy_kept_before_an_update_restores_the_database_as_it_was() {
+        let vault = test_vault("upgrade-copy");
+        create_database(&vault, BEFORE_RESET).await;
+        let registry = ganbaru_db::DatabasePoolRegistry::default();
+        let path = database_file(&vault, "");
+        for second in 0..(MAX_UPGRADE_ROLLBACKS as u32 + 1) {
+            let pool = registry.connect_path(&path).await.unwrap();
+            keep_before_upgrade(pool, path.clone(), at(second))
+                .await
+                .unwrap();
+        }
+        let pool = registry.connect_path(&path).await.unwrap();
+        sqlx::query(AFTER_RESET).execute(&pool).await.unwrap();
+        registry.close_all().await.unwrap();
+
+        let kept = list_rollbacks(&vault).unwrap();
+        assert_eq!(
+            ids(&kept),
+            vec![rollback_id(at(2)), rollback_id(at(1))],
+            "retention keeps the newest copies"
+        );
+        assert!(
+            kept.iter()
+                .all(|copy| copy.retention == Retention::Upgrade { owner: None })
+        );
+        let directory = rollback_root(&vault).join(rollback_id(at(2)));
+        assert!(!directory.join(PARTIAL_UPGRADE_COPY).exists());
+        assert_eq!(marker(&vault).await, 2);
+        restore_rollback(&vault, &rollback_id(at(2)), at(10))
+            .await
+            .unwrap();
+        assert_eq!(marker(&vault).await, 1);
+        fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_the_vault_database_keeps_a_copy_before_an_update() {
+        let vault = test_vault("upgrade-copy-other-file");
+        let path = vault.join("benchmark.sqlite");
+        let registry = ganbaru_db::DatabasePoolRegistry::default();
+        let pool = registry.connect_path(&path).await.unwrap();
+        keep_before_upgrade(pool, path, at(0)).await.unwrap();
+        registry.close_all().await.unwrap();
+        assert!(!rollback_root(&vault).exists());
+        fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_copy_whose_retention_does_not_decode_is_kept_and_never_pruned_or_restored() {
+        let vault = test_vault("undecodable-retention");
+        for second in 0..(MAX_DATABASE_ROLLBACKS as u32 + 2) {
+            fs::write(database_file(&vault, ""), [second as u8]).unwrap();
+            move_database_to_rollback(&vault, at(second)).unwrap();
+            if second == 0 {
+                let oldest = rollback_root(&vault).join(rollback_id(at(0)));
+                fs::write(
+                    oldest.join(RETENTION_FILE),
+                    br#"{"origin":"reset","flagged":true,"dismissed":false,"full":false,"otherVault":false}"#,
+                )
+                .unwrap();
+            }
+        }
+        let oldest = rollback_root(&vault).join(rollback_id(at(0)));
+        assert!(
+            database_file(&oldest, "").exists(),
+            "the unreadable copy stays"
+        );
+        let listed = ids(&list_rollbacks(&vault).unwrap());
+        assert_eq!(listed.len(), MAX_DATABASE_ROLLBACKS);
+        assert!(!listed.contains(&rollback_id(at(0))));
+        write_manifest(&vault, "vault-a");
+        let shown = visible_rollbacks(&vault).unwrap();
+        assert_eq!(ids(&shown.restorable), listed);
+        assert_eq!(
+            shown.unreadable,
+            vec![UnreadableRollback {
+                id: rollback_id(at(0)),
+                created_at: at(0).to_rfc3339_opts(SecondsFormat::Millis, true),
+                size_bytes: 1,
+            }],
+            "the unreadable copy shows apart from the restorable ones"
+        );
+        let view = serde_json::to_value(&shown).unwrap();
+        assert_eq!(view["unreadable"][0]["sizeBytes"], 1);
+        assert!(view["unreadable"][0].get("origin").is_none());
+        assert_eq!(view["restorable"][0]["origin"], "reset");
+        assert!(read_retention(&oldest).is_err());
+        assert!(dismiss_rollback(&vault, &rollback_id(at(0))).is_err());
+        let refused = restore_rollback(&vault, &rollback_id(at(0)), at(50)).await;
+        assert!(refused.unwrap_err().contains("retention"));
+
+        fs::write(database_file(&vault, ""), b"db").unwrap();
+        let newer = create_rollback(&vault, at(0), Retention::default())
+            .unwrap()
+            .unwrap();
+        assert!(
+            parse_rollback_id(&newer).unwrap() > at(MAX_DATABASE_ROLLBACKS as u32 + 1),
+            "a new copy sorts after every copy on disk"
+        );
+        let _ = fs::remove_dir_all(vault);
     }
 
     #[test]
@@ -905,8 +1557,8 @@ mod tests {
         }
         let listed = &list_rollbacks(&vault).unwrap()[0];
         assert_eq!(listed.id, id);
-        assert_eq!(listed.origin, RollbackOrigin::Reset);
-        assert!(!listed.flagged);
+        assert_eq!(listed.retention.origin(), RollbackOrigin::Reset);
+        assert!(!listed.retention.flagged());
         assert_eq!(move_database_to_rollback(&vault, at(2)).unwrap(), None);
         let _ = fs::remove_dir_all(vault);
     }
@@ -954,10 +1606,7 @@ mod tests {
     #[test]
     fn retention_keeps_the_earliest_undismissed_flagged_copies() {
         let flagged = Retention::replacement(true);
-        let dismissed = Retention {
-            dismissed: true,
-            ..flagged.clone()
-        };
+        let dismissed = flagged.clone().dismissed_notice();
         let rollbacks = vec![
             rollback(9, flagged.clone()),
             rollback(8, dismissed.clone()),
@@ -981,22 +1630,15 @@ mod tests {
         fs::write(database_file(&vault, ""), b"db").unwrap();
         let reset = move_database_to_rollback(&vault, at(1)).unwrap().unwrap();
         dismiss_rollback(&vault, &reset).unwrap();
-        assert!(!list_rollbacks(&vault).unwrap()[0].dismissed);
+        assert!(!list_rollbacks(&vault).unwrap()[0].retention.dismissed());
 
         fs::write(database_file(&vault, ""), b"db").unwrap();
-        let flagged = create_rollback(
-            &vault,
-            at(2),
-            Retention {
-                full: false,
-                ..Retention::replacement(true)
-            },
-        )
-        .unwrap()
-        .unwrap();
+        let flagged = create_rollback(&vault, at(2), Retention::replacement(true))
+            .unwrap()
+            .unwrap();
         dismiss_rollback(&vault, &flagged).unwrap();
         let listed = list_rollbacks(&vault).unwrap();
-        assert!(listed[0].flagged && listed[0].dismissed);
+        assert!(listed[0].retention.flagged() && listed[0].retention.dismissed());
         assert!(dismiss_rollback(&vault, "../ganbaru.sqlite").is_err());
         let _ = fs::remove_dir_all(vault);
     }
@@ -1019,6 +1661,28 @@ mod tests {
             .unwrap();
         assert_eq!(marker(&vault).await, 2);
         let _ = fs::remove_dir_all(vault);
+    }
+
+    #[tokio::test]
+    async fn restore_reopens_a_vault_whose_database_is_gone_and_keeps_what_was_left() {
+        for (name, leftover) in [("lost-database-wal", "-wal"), ("lost-database-empty", "")] {
+            let vault = test_vault(name);
+            create_database(&vault, BEFORE_RESET).await;
+            let before = move_database_to_rollback(&vault, at(1)).unwrap().unwrap();
+            fs::write(database_file(&vault, leftover), b"").unwrap();
+            write_manifest(&vault, "vault-a");
+            assert!(super::super::refuse_lost_database(&vault).is_err());
+
+            restore_rollback(&vault, &before, at(2)).await.unwrap();
+            assert_eq!(marker(&vault).await, 1, "{name}");
+            super::super::refuse_lost_database(&vault).unwrap();
+            let replaced = rollback_root(&vault).join(rollback_id(at(2)));
+            assert!(
+                database_file(&replaced, leftover).exists(),
+                "{name}: the leftover file is kept beside the rollbacks"
+            );
+            let _ = fs::remove_dir_all(vault);
+        }
     }
 
     #[tokio::test]
@@ -1050,7 +1714,7 @@ mod tests {
 
     fn write_manifest(vault: &Path, vault_id: &str) {
         let manifest = format!(
-            r#"{{"app":"ganbaru","schemaVersion":1,"vaultId":"{vault_id}","displayName":"Vault","createdAt":"2026-10-20T00:00:00Z"}}"#
+            r#"{{"app":"ganbaru","schemaVersion":1,"vaultId":"{vault_id}","displayName":"Vault","createdAt":"2026-10-20T00:00:00Z","hasData":true}}"#
         );
         fs::write(vault.join(VAULT_MANIFEST_FILE), manifest).unwrap();
     }
@@ -1065,10 +1729,7 @@ mod tests {
     #[test]
     fn retention_keeps_hidden_copies_only_with_their_whole_vault() {
         let other = |vault: &str| Retention::other_vault(vault);
-        let owned = |vault: &str| Retention {
-            vault: Some(vault.to_string()),
-            ..Retention::default()
-        };
+        let owned = |vault: &str| Retention::default().claimed_by(vault);
         let rollbacks = vec![
             rollback(9, other("vault-c")),
             rollback(8, other("vault-b")),
@@ -1088,21 +1749,21 @@ mod tests {
     async fn another_vault_replacement_keeps_and_restores_the_whole_replaced_vault() {
         let vault = test_vault("other-vault");
         write_manifest(&vault, "vault-a");
-        fs::create_dir_all(vault.join("notes")).unwrap();
-        fs::write(vault.join("notes").join("a.md"), b"a").unwrap();
+        fs::create_dir_all(vault.join("assets")).unwrap();
+        fs::write(vault.join("assets").join("a.png"), b"a").unwrap();
         create_database(&vault, BEFORE_RESET).await;
         let reset_a = move_database_to_rollback(&vault, at(1)).unwrap().unwrap();
         create_database(&vault, BEFORE_RESET).await;
 
         let kept_a = retain_other_vault(&vault, at(2)).unwrap();
         assert!(!vault.join(VAULT_MANIFEST_FILE).exists());
-        assert!(!vault.join("notes").exists());
+        assert!(!vault.join("assets").exists());
         write_manifest(&vault, "vault-b");
         create_database(&vault, AFTER_RESET).await;
 
-        let shown = visible_rollbacks(&vault).unwrap();
+        let shown = visible_rollbacks(&vault).unwrap().restorable;
         assert_eq!(ids(&shown), vec![kept_a.clone()]);
-        assert!(shown[0].other_vault);
+        assert!(shown[0].retention.is_other_vault());
         assert!(
             restore_rollback(&vault, &reset_a, at(3)).await.is_err(),
             "a copy of the replaced vault never restores into another vault"
@@ -1111,12 +1772,12 @@ mod tests {
 
         assert!(restore_rollback(&vault, &kept_a, at(4)).await.unwrap());
         assert_eq!(vault_id_at(&vault).unwrap(), "vault-a");
-        assert_eq!(fs::read(vault.join("notes").join("a.md")).unwrap(), b"a");
+        assert_eq!(fs::read(vault.join("assets").join("a.png")).unwrap(), b"a");
         assert_eq!(marker(&vault).await, 1);
-        let shown = visible_rollbacks(&vault).unwrap();
+        let shown = visible_rollbacks(&vault).unwrap().restorable;
         assert_eq!(shown.len(), 2);
-        assert!(shown[0].other_vault);
-        assert_eq!(shown[0].vault.as_deref(), Some("vault-b"));
+        assert!(shown[0].retention.is_other_vault());
+        assert_eq!(shown[0].retention.vault(), Some("vault-b"));
         assert_eq!(shown[1].id, reset_a);
 
         assert!(restore_rollback(&vault, &shown[0].id, at(5)).await.unwrap());
@@ -1126,47 +1787,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn another_vault_rollback_is_refused_while_linked_on_android() {
-        use super::super::encrypted_backup::{LINKED_ANDROID_RESTORE_ERROR, RestorePlatform};
-        use crate::vault::handoff::receiver::{is_linked, test_linked_phone};
-        let vault = test_vault("other-vault-linked");
+    async fn another_vault_rollback_is_refused_while_enrolled_on_android() {
+        use super::super::encrypted_backup::{ENROLLED_ANDROID_RESTORE_ERROR, RestorePlatform};
+        use crate::sync::lan::receiver::{is_enrolled, test_enrolled_phone};
+        let vault = test_vault("other-vault-enrolled");
         write_manifest(&vault, "vault-a");
         create_database(&vault, BEFORE_RESET).await;
         let kept_a = retain_other_vault(&vault, at(2)).unwrap();
         write_manifest(&vault, "vault-b");
         create_database(&vault, AFTER_RESET).await;
         let pairing_root = test_vault("other-vault-pairing");
-        let phone = test_linked_phone(&pairing_root);
+        let phone = test_enrolled_phone(&pairing_root);
 
         let (_, other) = validate_rollback(&vault, &kept_a).await.unwrap();
-        assert!(other.other_vault);
-        let linked = is_linked(&phone).unwrap();
+        assert!(other.is_other_vault());
+        let enrolled = is_enrolled(&phone).unwrap();
         assert_eq!(
-            refuse_other_vault_rollback(RestorePlatform::Android, &other, linked),
-            Err(LINKED_ANDROID_RESTORE_ERROR.to_string())
+            refuse_other_vault_rollback(RestorePlatform::Android, &other, enrolled),
+            Err(ENROLLED_ANDROID_RESTORE_ERROR.to_string())
         );
         assert_eq!(
-            refuse_other_vault_rollback(RestorePlatform::Desktop, &other, linked),
+            refuse_other_vault_rollback(RestorePlatform::Desktop, &other, enrolled),
             Ok(())
         );
-        let same = Retention {
-            vault: Some("vault-b".to_string()),
-            ..Retention::default()
-        };
+        let same = Retention::default().claimed_by("vault-b");
         assert_eq!(
-            refuse_other_vault_rollback(RestorePlatform::Android, &same, linked),
+            refuse_other_vault_rollback(RestorePlatform::Android, &same, enrolled),
             Ok(()),
             "a copy of the same vault is not another vault"
         );
-        phone.unlink().unwrap();
+        phone.leave().unwrap();
         assert_eq!(
             refuse_other_vault_rollback(
                 RestorePlatform::Android,
                 &other,
-                is_linked(&phone).unwrap()
+                is_enrolled(&phone).unwrap()
             ),
             Ok(()),
-            "a phone that unlinked restores another vault's copy"
+            "a phone that left sync restores another vault's copy"
         );
         let _ = fs::remove_dir_all(vault);
         let _ = fs::remove_dir_all(pairing_root);
@@ -1217,6 +1875,7 @@ mod tests {
             recovery_admin_key: admin,
             kit_admin_key: admin,
             retired_admin_keys: std::collections::BTreeSet::new(),
+            offered_admin_keys: std::collections::BTreeSet::new(),
             devices,
             discovery_key: [4; 32],
             previous_discovery_key: None,
@@ -1224,6 +1883,8 @@ mod tests {
             recovery_encryption_key: None,
             pending_removal: None,
             server: None,
+            closed_revision: None,
+            owner: ganbaru_contacts::PersonPublicKey::from_bytes([3; 32]),
         }
     }
 

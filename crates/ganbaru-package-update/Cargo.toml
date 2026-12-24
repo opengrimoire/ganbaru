@@ -1,0 +1,18 @@
+[package]
+name = "ganbaru-package-update"
+version = "0.1.0"
+description = "Root-run Linux helper that upgrades the installed Ganbaru package with the system package manager"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "ganbaru-package-update"
+path = "src/main.rs"
+
+[lints]
+workspace = true

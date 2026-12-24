@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatUpdateCheckTime,
   parseAvailableUpdate,
   parseUpdateDownloadEvent,
   parseUpdateInstallContext,
@@ -7,8 +8,24 @@ import {
   releasePageUrl,
   shouldRunAutomaticUpdateCheck,
   UPDATE_AUTO_CHECK_INTERVAL_MS,
+  updateCheckErrorMessage,
+  packageAuthorizationDismissed,
   updatePrimaryAction,
 } from "./update-policy";
+
+describe("formatUpdateCheckTime", () => {
+  it("shows the local date and a padded 24-hour time", () => {
+    const afternoon = new Date(2026, 2, 7, 15, 4).toISOString();
+    const earlyMorning = new Date(2026, 10, 30, 0, 9).toISOString();
+
+    expect(formatUpdateCheckTime(afternoon)).toBe("2026-03-07 15:04");
+    expect(formatUpdateCheckTime(earlyMorning)).toBe("2026-11-30 00:09");
+  });
+
+  it("rejects an unusable timestamp", () => {
+    expect(formatUpdateCheckTime("not a date")).toBeNull();
+  });
+});
 
 describe("automatic update checks", () => {
   it("runs a startup check when enabled even if a previous check exists", () => {
@@ -99,7 +116,41 @@ describe("update helpers", () => {
 
     expect(context.packageManager).toBe("apt");
     expect(context.copyCommand).toBe("sudo apt update && sudo apt install ganbaru");
+    expect(context.packageUpdate).toBe(false);
     expect(updatePrimaryAction(context)).toBe("copy-command");
+  });
+
+  it("offers the in-app package update and keeps the command to copy", () => {
+    const context = parseUpdateInstallContext(
+      {
+        selfUpdater: false,
+        packageManager: "dnf",
+        packageUpdate: true,
+        copyCommand: "sudo dnf upgrade --refresh ganbaru",
+        releasePageUrl: "https://github.com/opengrimoire/ganbaru/releases/latest",
+      },
+      "opengrimoire/ganbaru",
+    );
+
+    expect(context.packageUpdate).toBe(true);
+    expect(context.copyCommand).toBe("sudo dnf upgrade --refresh ganbaru");
+    expect(updatePrimaryAction(context)).toBe("package-update");
+  });
+
+  it("recognizes only a dismissed password prompt as a quiet package update end", () => {
+    expect(packageAuthorizationDismissed("administrator authentication was cancelled or denied")).toBe(true);
+    expect(packageAuthorizationDismissed("the package update failed: apt-get install failed")).toBe(false);
+    expect(packageAuthorizationDismissed(new Error("administrator authentication was cancelled or denied"))).toBe(false);
+  });
+
+  it("never offers a package update beside the self-updater", () => {
+    const context = parseUpdateInstallContext(
+      { selfUpdater: true, packageManager: null, packageUpdate: true, copyCommand: null, releasePageUrl: null },
+      "opengrimoire/ganbaru",
+    );
+
+    expect(context.packageUpdate).toBe(false);
+    expect(updatePrimaryAction(context)).toBe("self-updater");
   });
 
   it("falls back to the release page when install context is unusable", () => {
@@ -156,5 +207,19 @@ describe("Rust updater payloads", () => {
     expect(parseUpdateDownloadEvent({ event: "Progress", data: { chunkLength: 1.5 } })).toBeNull();
     expect(parseUpdateDownloadEvent({ event: "Other", data: {} })).toBeNull();
     expect(parseUpdateDownloadEvent("Finished")).toBeNull();
+  });
+});
+
+describe("update check errors", () => {
+  it("explains a missing release feed configuration", () => {
+    expect(updateCheckErrorMessage(new Error("updater pubkey is not configured"))).toBe(
+      "This build does not have a release update feed configured",
+    );
+  });
+
+  it("never shows unmatched updater text", () => {
+    expect(updateCheckErrorMessage("error sending request for url (https://example.test/latest.json)")).toBe(
+      "Update check failed",
+    );
   });
 });

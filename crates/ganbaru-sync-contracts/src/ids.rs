@@ -1,7 +1,9 @@
 //! Space, writer, operation, row, table, and group identifiers.
 
 use crate::bounds::{MAX_GROUPS, MAX_ROW_KEY_BYTES};
-use crate::signing::{PERSONAL_SPACE_DOMAIN, WRITER_ID_DOMAIN, WriterPublicKey, domain_digest};
+use crate::signing::{
+    PERSONAL_SPACE_DOMAIN, SHARED_SPACE_DOMAIN, WRITER_ID_DOMAIN, WriterPublicKey, domain_digest,
+};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
@@ -89,7 +91,8 @@ macro_rules! fixed_id {
 }
 
 fixed_id!(
-    /// A replication space. The personal space of a vault derives from its vault id.
+    /// A replication space. The personal space of a vault derives from its vault id, and a
+    /// shared space from the founding fields of its charter.
     SpaceId
 );
 
@@ -102,6 +105,12 @@ impl SpaceId {
     /// The personal space of a vault.
     pub fn personal(vault_id: &str) -> Self {
         Self(truncated_digest(PERSONAL_SPACE_DOMAIN, vault_id.as_bytes()))
+    }
+
+    /// The shared space whose charter has the founding encoding `founding`: every charter field
+    /// except the space id, see [`crate::Charter::shared_space_id`].
+    pub(crate) fn shared(founding: &[u8]) -> Self {
+        Self(truncated_digest(SHARED_SPACE_DOMAIN, founding))
     }
 }
 
@@ -262,9 +271,8 @@ impl fmt::Display for RowKey {
     }
 }
 
-/// Prefix of the placeholder keys a converting migration writes before the domain's conversion
-/// pass derives the real ones; no published key starts with it.
-pub const PENDING_KEY_PREFIX: &str = "pending:";
+/// Prefix of `collaboration_scope_context` keys, derived over the space id and the ancestor position.
+pub const SCOPE_CONTEXT_KEY_PREFIX: &str = "scope-context";
 /// Longest prefix [`derived_key`] accepts.
 pub const MAX_DERIVED_KEY_PREFIX_BYTES: usize = 32;
 /// Hexadecimal digits of the SHA-256 digest that follow the prefix of a derived key.
@@ -274,7 +282,7 @@ pub const DERIVED_KEY_DIGITS: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DerivedKeyError {
     /// The prefix is empty, longer than [`MAX_DERIVED_KEY_PREFIX_BYTES`], not made of lowercase
-    /// ASCII letters, digits, `_`, or `-`, or is the reserved placeholder prefix.
+    /// ASCII letters, digits, `_`, or `-`.
     Prefix,
     /// No parts were given.
     NoParts,
@@ -304,8 +312,7 @@ pub fn derived_key(prefix: &str, parts: &[&str]) -> Result<RowKey, DerivedKeyErr
         && prefix.len() <= MAX_DERIVED_KEY_PREFIX_BYTES
         && prefix.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
-        })
-        && PENDING_KEY_PREFIX.strip_suffix(':') != Some(prefix);
+        });
     if !valid_prefix {
         return Err(DerivedKeyError::Prefix);
     }

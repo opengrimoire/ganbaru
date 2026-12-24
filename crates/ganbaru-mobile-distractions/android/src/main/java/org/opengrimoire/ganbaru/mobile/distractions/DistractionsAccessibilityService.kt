@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import java.util.concurrent.ExecutorService
@@ -21,13 +22,18 @@ class DistractionsAccessibilityService : AccessibilityService() {
   private var destroyed = false
   private val handler = Handler(Looper.getMainLooper())
   private val engineExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-  private val checkpoint = object : Runnable {
-    override fun run() {
-      if (destroyed) return
-      submitEngineCheck("periodic checkpoint") {
-        engine.onCheckpoint(System.currentTimeMillis())
-      }
-      handler.postDelayed(this, CHECKPOINT_INTERVAL_MS)
+  private val checkpointTimer = object : CheckpointTimer {
+    override fun postDelayed(task: Runnable, delayMs: Long) {
+      handler.postDelayed(task, delayMs)
+    }
+
+    override fun cancel(task: Runnable) {
+      handler.removeCallbacks(task)
+    }
+  }
+  private val checkpointSchedule = DistractionsCheckpointSchedule(checkpointTimer) {
+    submitEngineCheck("periodic checkpoint") {
+      engine.onCheckpoint(System.currentTimeMillis())
     }
   }
   private val runtimeReceiver = object : BroadcastReceiver() {
@@ -43,11 +49,20 @@ class DistractionsAccessibilityService : AccessibilityService() {
       }
     }
   }
-  private val screenOffReceiver = object : BroadcastReceiver() {
+  /**
+   * Runs a checkpoint when the screen goes off and pauses the schedule until the screen comes
+   * back; turning the screen on or unlocking runs a checkpoint at once and restarts it.
+   */
+  private val screenReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-      if (intent.action != Intent.ACTION_SCREEN_OFF) return
-      submitEngineCheck("screen-off checkpoint") {
-        engine.onCheckpoint(System.currentTimeMillis())
+      when (intent.action) {
+        Intent.ACTION_SCREEN_OFF -> {
+          checkpointSchedule.pause()
+          submitEngineCheck("screen-off checkpoint") {
+            engine.onCheckpoint(System.currentTimeMillis())
+          }
+        }
+        Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> checkpointSchedule.resume()
       }
     }
   }
@@ -70,8 +85,8 @@ class DistractionsAccessibilityService : AccessibilityService() {
         true
       }
     }
-    handler.removeCallbacks(checkpoint)
-    handler.postDelayed(checkpoint, CHECKPOINT_INTERVAL_MS)
+    val screenOn = getSystemService(PowerManager::class.java)?.isInteractive != false
+    if (screenOn) checkpointSchedule.start()
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -90,10 +105,10 @@ class DistractionsAccessibilityService : AccessibilityService() {
 
   override fun onDestroy() {
     destroyed = true
-    handler.removeCallbacks(checkpoint)
+    checkpointSchedule.stop()
     if (receiverRegistered) {
       unregisterIfRegistered(runtimeReceiver)
-      unregisterIfRegistered(screenOffReceiver)
+      unregisterIfRegistered(screenReceiver)
       receiverRegistered = false
     }
     if (::engine.isInitialized) {
@@ -128,7 +143,12 @@ class DistractionsAccessibilityService : AccessibilityService() {
       registerReceiver(runtimeReceiver, filter, permission, null)
     }
     try {
-      registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+      val screenFilter = IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_OFF)
+        addAction(Intent.ACTION_SCREEN_ON)
+        addAction(Intent.ACTION_USER_PRESENT)
+      }
+      registerReceiver(screenReceiver, screenFilter)
     } catch (error: Exception) {
       unregisterIfRegistered(runtimeReceiver)
       throw error
@@ -172,6 +192,5 @@ class DistractionsAccessibilityService : AccessibilityService() {
 
   companion object {
     private const val LOG_TAG = "GanbaruDistractions"
-    private const val CHECKPOINT_INTERVAL_MS = 30_000L
   }
 }

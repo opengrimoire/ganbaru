@@ -1,4 +1,5 @@
 import type { PanelAnchor } from "$lib/components/calendar/edit-session.svelte";
+import { touchMovedBeyondSlop } from "$lib/utils/touch-hold";
 
 interface OutsideCloseOptions {
   closeGuardMs: number;
@@ -6,6 +7,8 @@ interface OutsideCloseOptions {
   getLastDragEndTime: () => number;
   isPanelCommitHidden: () => boolean;
   isSessionClosed: () => boolean;
+  /** Whether a press on `target` leaves the session open and reaches the grid, such as a touch layout moving a draft. */
+  keepsOpenFor?: (target: Element) => boolean;
   onClose: () => void;
 }
 
@@ -88,9 +91,18 @@ export function createCalendarOutsideCloseAction({
   getLastDragEndTime,
   isPanelCommitHidden,
   isSessionClosed,
+  keepsOpenFor,
   onClose,
 }: OutsideCloseOptions) {
   let suppressOutsideClickUntil = 0;
+  /** A touch that closes the session if it lifts as a tap; it is dropped once the finger moves or the page scrolls. */
+  let pendingTouchClose: { pointerId: number; x: number; y: number } | null = null;
+
+  function close(): void {
+    suppressOutsideClickUntil = performance.now() + 750;
+    if (Date.now() - getLastDragEndTime() < closeGuardMs) return;
+    onClose();
+  }
 
   function handleOutsidePointerDown(e: PointerEvent): void {
     if (getConfirmOpen()) return;
@@ -99,13 +111,27 @@ export function createCalendarOutsideCloseAction({
     if (isPanelOrEventTarget(e.target)) return;
     if (isInteractiveControlTarget(e.target)) return;
     if (!isCalendarEditCloseTarget(e.target)) return;
+    if (e.target instanceof Element && keepsOpenFor?.(e.target)) return;
 
-    suppressOutsideClickUntil = performance.now() + 750;
     e.preventDefault();
     e.stopPropagation();
+    // A touch may be the start of a scroll, so it closes only when it ends as a tap.
+    if (e.pointerType === "touch") {
+      pendingTouchClose = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      return;
+    }
+    close();
+  }
 
-    if (Date.now() - getLastDragEndTime() < closeGuardMs) return;
-    onClose();
+  function handlePendingTouchMove(e: PointerEvent): void {
+    if (pendingTouchClose?.pointerId !== e.pointerId) return;
+    if (touchMovedBeyondSlop(e.clientX - pendingTouchClose.x, e.clientY - pendingTouchClose.y)) pendingTouchClose = null;
+  }
+
+  function handlePendingTouchEnd(e: PointerEvent): void {
+    if (pendingTouchClose?.pointerId !== e.pointerId) return;
+    pendingTouchClose = null;
+    if (e.type === "pointerup" && !isSessionClosed()) close();
   }
 
   function handleOutsideClick(e: MouseEvent): void {
@@ -122,10 +148,16 @@ export function createCalendarOutsideCloseAction({
   return function outsideClose(node: HTMLElement) {
     node.addEventListener("pointerdown", handleOutsidePointerDown, true);
     node.addEventListener("click", handleOutsideClick, true);
+    node.addEventListener("pointermove", handlePendingTouchMove, true);
+    node.addEventListener("pointerup", handlePendingTouchEnd, true);
+    node.addEventListener("pointercancel", handlePendingTouchEnd, true);
     return {
       destroy() {
         node.removeEventListener("pointerdown", handleOutsidePointerDown, true);
         node.removeEventListener("click", handleOutsideClick, true);
+        node.removeEventListener("pointermove", handlePendingTouchMove, true);
+        node.removeEventListener("pointerup", handlePendingTouchEnd, true);
+        node.removeEventListener("pointercancel", handlePendingTouchEnd, true);
       },
     };
   };

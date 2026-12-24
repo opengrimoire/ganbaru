@@ -309,6 +309,10 @@ export function createNotesUndoSnapshot(
 
 /**
  * Capture only blocks affected by a local editor operation.
+ *
+ * @param includeChildLists Whether to copy the sibling lists that hold the blocks. An edit of block content leaves
+ *   every list as it was, so its before and after snapshots both leave them out; a keystroke then costs the same on
+ *   a page of any width, and undoing it plans no moves either way.
  */
 export function createNotesUndoSnapshotForBlocks(
   pageId: string | null,
@@ -317,21 +321,27 @@ export function createNotesUndoSnapshotForBlocks(
   blockIds: readonly string[],
   extraBlocks: readonly NotesBlock[] = [],
   focusSelection: NotesTextSelection | null = null,
+  includeChildLists = true,
 ): NotesUndoSnapshot | null {
   if (!pageId) return null;
   const extraBlocksById = new Map(extraBlocks.map((block) => [block.id, block]));
   const uniqueBlockIds = [...new Set(blockIds)];
+  // A block's list is the one its parent names, so only those lists are read, not every parent's.
+  const parentIds = includeChildLists ? new Set(uniqueBlockIds.flatMap((blockId) => [state.blocksById[blockId], extraBlocksById.get(blockId)]
+    .filter((block): block is NotesBlock => block !== undefined)
+    .map(parentIdForBlock))) : new Set<string>();
+  const childIdsByParentId: Record<string, string[]> = {};
+  for (const parentId of parentIds) {
+    const ids = state.childIdsByParentId[parentId];
+    if (ids?.some((id) => uniqueBlockIds.includes(id))) childIdsByParentId[parentId] = [...ids];
+  }
   return {
     pageId,
     blocks: uniqueBlockIds
       .map((blockId) => extraBlocksById.get(blockId) ?? state.blocksById[blockId])
       .filter((block): block is NotesBlock => block !== undefined)
       .map(cloneBlock),
-    childIdsByParentId: Object.fromEntries(
-      Object.entries(state.childIdsByParentId)
-        .filter(([, ids]) => ids.some((id) => uniqueBlockIds.includes(id)))
-        .map(([parentId, ids]) => [parentId, [...ids]]),
-    ),
+    childIdsByParentId,
     focusBlockId,
     focusSelection: focusSelection ? { ...focusSelection } : null,
   };
@@ -508,17 +518,29 @@ export function trimNotesUndoStateToByteLimit(
   state: NotesUndoState,
   maxBytes = NOTES_UNDO_STATE_MAX_BYTES,
 ): NotesUndoState {
-  let undo = [...state.undo];
-  let redo = [...state.redo];
-  while (undo.length > 0 || redo.length > 0) {
-    const candidate = { undo, redo };
-    if (notesUndoStateByteLength(candidate) <= maxBytes) return candidate;
-    const oldestUndo = undo[0];
-    const oldestRedo = redo[0];
+  // Each entry serializes to the same text inside the state as alone, with one comma between
+  // neighbours, so the state's size is the empty state's plus each entry's and the commas.
+  const encoder = new TextEncoder();
+  const entryBytes = (entry: NotesUndoEntry) => encoder.encode(JSON.stringify(entry)).byteLength;
+  const undoBytes = state.undo.map(entryBytes);
+  const redoBytes = state.redo.map(entryBytes);
+  const commas = (count: number) => Math.max(0, count - 1);
+  const sum = (sizes: readonly number[]) => sizes.reduce((total, size) => total + size, 0);
+  let total = notesUndoStateByteLength({ undo: [], redo: [] })
+    + sum(undoBytes) + commas(undoBytes.length)
+    + sum(redoBytes) + commas(redoBytes.length);
+  let undoStart = 0;
+  let redoStart = 0;
+  while (undoStart < state.undo.length || redoStart < state.redo.length) {
+    if (total <= maxBytes) return { undo: state.undo.slice(undoStart), redo: state.redo.slice(redoStart) };
+    const oldestUndo = state.undo[undoStart];
+    const oldestRedo = state.redo[redoStart];
     if (!oldestRedo || (oldestUndo && oldestUndo.updatedAt <= oldestRedo.updatedAt)) {
-      undo = undo.slice(1);
+      total -= (undoBytes[undoStart] ?? 0) + (undoStart < state.undo.length - 1 ? 1 : 0);
+      undoStart += 1;
     } else {
-      redo = redo.slice(1);
+      total -= (redoBytes[redoStart] ?? 0) + (redoStart < state.redo.length - 1 ? 1 : 0);
+      redoStart += 1;
     }
   }
   return { undo: [], redo: [] };

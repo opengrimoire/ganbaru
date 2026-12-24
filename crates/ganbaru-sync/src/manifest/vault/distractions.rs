@@ -9,18 +9,20 @@
 //! writes and which only grows. Usage samples stay on the device as its accounting journal.
 //!
 //! Block events are written once. An event during a Focus run publishes with the closed run and
-//! goes with it when the run is deleted; an event outside a run publishes at once. Ids 280 to 287
-//! are reserved.
+//! goes with it when the run is deleted; an event outside a run publishes at once.
+//!
+//! Each phone publishes the list of its launchable apps, so rules for them can be written on any
+//! device. Ids 281 to 287 are reserved.
 
 use ganbaru_sync_contracts::bounds::MAX_DEVICE_ID_BYTES;
 use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::domains::distractions::{
     MAX_APP_IDENTITY_CHARS, MAX_APP_NAME_CHARS, MAX_BLOCK_ENUM_CHARS, MAX_BLOCK_TEXT_CHARS,
-    MAX_CATEGORY_NAME_CHARS, MAX_COLOR, MAX_ENUM_CHARS, MAX_HOST_CHARS, MAX_ID_CHARS,
-    MAX_LIMIT_ENTRIES, MAX_LIMIT_NAME_CHARS, MAX_MATCH_NAMES_JSON_CHARS, MAX_MINUTES_PER_DAY,
-    MAX_MINUTES_PER_WEEK, MAX_PACKAGE_CHARS, MAX_USAGE_DAY_SECONDS, MAX_USAGE_LABEL_CHARS,
-    MAX_USAGE_SOURCE_KEY_CHARS, USAGE_DATE_CHARS,
+    MAX_CATEGORY_NAME_CHARS, MAX_COLOR, MAX_DEVICE_APPS_JSON_CHARS, MAX_ENUM_CHARS, MAX_HOST_CHARS,
+    MAX_ID_CHARS, MAX_LIMIT_ENTRIES, MAX_LIMIT_NAME_CHARS, MAX_MATCH_NAMES_JSON_CHARS,
+    MAX_MINUTES_PER_DAY, MAX_MINUTES_PER_WEEK, MAX_PACKAGE_CHARS, MAX_USAGE_DAY_SECONDS,
+    MAX_USAGE_LABEL_CHARS, MAX_USAGE_SOURCE_KEY_CHARS, USAGE_DATE_CHARS,
 };
 use crate::manifest::vault::focus::{RUNS_TABLE, SEGMENTS_TABLE};
 use crate::manifest::{
@@ -51,6 +53,8 @@ pub const USAGE_LIMITS_TABLE: TableId = TableId(277);
 pub const USAGE_TOTALS_TABLE: TableId = TableId(278);
 /// `distractions_block_events`.
 pub const BLOCK_EVENTS_TABLE: TableId = TableId(279);
+/// `distractions_device_apps`.
+pub const DEVICE_APPS_TABLE: TableId = TableId(280);
 
 /// The owned rule snapshot of a block event.
 pub const BLOCK_RULE_SNAPSHOTS_OWNED: &str = "distractions_block_event_rule_snapshots";
@@ -191,6 +195,14 @@ pub mod block_event_group {
     pub const SNAPSHOT: GroupId = group_id(3);
 }
 
+/// App list field groups.
+pub mod device_apps_group {
+    use super::{GroupId, group_id};
+
+    /// `apps_json`.
+    pub const APPS: GroupId = group_id(0);
+}
+
 /// A hidden, non-recoverable group without references.
 const fn group(
     id: GroupId,
@@ -307,6 +319,7 @@ const BASE: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `distractions_settings`, the seeded singleton row [`SETTINGS_KEY`]. It is never deleted.
@@ -698,6 +711,26 @@ pub const BLOCK_EVENTS: TableSpec = TableSpec {
     ..BASE
 };
 
+/// `distractions_device_apps`, the launchable apps of one phone, keyed by its stable device id.
+/// Only the device a row names may write it, which every replica enforces. The whole list is one
+/// register, so an app installed, renamed, or removed on the phone replaces one value. Rows are
+/// never deleted: readers skip the list of a device removed from sync.
+pub const DEVICE_APPS: TableSpec = TableSpec {
+    id: DEVICE_APPS_TABLE,
+    name: "distractions_device_apps",
+    key_column: "device_id",
+    owner: Some(RowOwner::KeyIsDevice {
+        device_column: "device_id",
+    }),
+    groups: &[group(
+        device_apps_group::APPS,
+        "apps",
+        MergeKind::Register,
+        &[text("apps_json", MAX_DEVICE_APPS_JSON_CHARS)],
+    )],
+    ..BASE
+};
+
 /// A device table without domain triggers.
 const fn device(name: &'static str) -> DeviceTable {
     DeviceTable {
@@ -724,10 +757,10 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         USAGE_LIMITS,
         USAGE_TOTALS,
         BLOCK_EVENTS,
+        DEVICE_APPS,
     ],
     derived: &[],
     local: &[device(USAGE_SAMPLES_LOCAL)],
     engine: &[],
-    unconverted: &[],
     assets: &[],
 };

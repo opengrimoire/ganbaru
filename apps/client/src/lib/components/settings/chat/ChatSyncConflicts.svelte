@@ -19,7 +19,7 @@
   import { formatSyncTime, syncDeviceName } from "$lib/sync/status";
 
   /**
-   * Chat rows edited on two linked devices, each with its versions to choose from. Renders nothing while there are
+   * Chat rows edited on two enrolled devices, each with its versions to choose from. Renders nothing while there are
    * none.
    */
   const localization = getLocalization();
@@ -72,8 +72,11 @@
   function title(conflict: ChatConflict): string {
     switch (conflict.target) {
       case "participant": return t("chat.conflict.participantTitle");
-      case "teammate": return t("chat.conflict.teammateTitle");
+      case "app_agent_instructions": return t("chat.conflict.appInstructionsTitle");
+      case "project_agent_instructions": return t("chat.conflict.projectInstructionsTitle");
+      case "channel_agent_instructions": return t("chat.conflict.channelInstructionsTitle");
       case "channel": return t("chat.conflict.channelTitle");
+      case "channel_note": return t("chat.conflict.channelNoteTitle");
       case "message": return t("chat.conflict.messageTitle");
     }
   }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::task_views::RELATED_TASKS_FILTER;
 use std::collections::{HashMap, HashSet};
 
 #[test]
@@ -33,7 +34,7 @@ fn normalize_optional_date_filter_rejects_malformed_dates() {
     );
 }
 
-fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
+pub(super) fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
     ProjectTaskViewRequest {
         project_id: "project-a".to_string(),
         view: ProjectViewId::List,
@@ -51,6 +52,7 @@ fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
         due_range_end: String::new(),
         today: "2026-07-11".to_string(),
         week_end: "2026-07-18".to_string(),
+        utc_offset_minutes: 0,
         schedule_filter: "all".to_string(),
         dependency_filter: "all".to_string(),
         tag_filter: "all".to_string(),
@@ -58,6 +60,7 @@ fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
         sort_mode: "manual".to_string(),
         sort_direction: "asc".to_string(),
         candidate_event_ids: Vec::new(),
+        dashboard_slices: ProjectDashboardSlices::default(),
     }
 }
 
@@ -200,7 +203,10 @@ fn task_view_list_is_keyset_paginated_and_body_bounded() {
             first.tasks.len(),
             crate::task_views::LIST_RESPONSE_TASK_CAP as usize
         );
-        assert!(serde_json::to_vec(&first).unwrap().len() < 100_000);
+        assert!(
+            serde_json::to_vec(&first).unwrap().len()
+                < 1_000 * crate::task_views::LIST_RESPONSE_TASK_CAP as usize
+        );
         let first_ids: HashSet<_> = first.tasks.iter().map(|task| task.id.as_str()).collect();
 
         let mut next_request = list_task_view_request(100);
@@ -289,7 +295,62 @@ fn task_view_filters_bodies_without_returning_them_and_detail_hydrates_one_task(
 }
 
 #[test]
-fn kanban_and_dashboard_return_counts_with_bounded_samples() {
+fn task_detail_related_tasks_read_seeks_indexes_without_a_project_scan() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        let sql = format!("SELECT t.id FROM project_tasks t WHERE {RELATED_TASKS_FILTER}");
+        let plan = ganbaru_db::test_support::plan_guard::explain(&pool, &sql)
+            .await
+            .unwrap();
+        let details: Vec<&str> = plan.iter().map(|row| row.detail.as_str()).collect();
+        assert!(
+            details.iter().all(|detail| (*detail == "SCAN CONSTANT ROW"
+                || !detail.starts_with("SCAN"))
+                && !detail.contains("AUTOMATIC")
+                && !detail.contains("(project_id=?)")),
+            "{details:?}"
+        );
+    });
+}
+
+#[test]
+fn task_detail_related_tasks_hold_the_task_parent_subtasks_and_dependencies() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        sqlx::query("UPDATE project_tasks SET parent_task_id = 'task-a' WHERE id = 'task-b'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO project_task_dependencies (id, blocking_task_id, blocked_task_id, sync_key)
+             VALUES ('dep-1', 'task-c', 'task-a', 'dep-1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let related = |detail: &ProjectTaskDetailData| -> HashSet<String> {
+            detail
+                .related_tasks
+                .iter()
+                .map(|task| task.id.clone())
+                .collect()
+        };
+        let parent = load_task_detail(&pool, "task-a").await.unwrap();
+        assert_eq!(
+            related(&parent),
+            HashSet::from(["task-a", "task-b", "task-c"].map(String::from))
+        );
+        let child = load_task_detail(&pool, "task-b").await.unwrap();
+        assert_eq!(
+            related(&child),
+            HashSet::from(["task-a", "task-b"].map(String::from))
+        );
+    });
+}
+
+#[test]
+fn kanban_counts_columns_and_dashboard_names_no_tasks_without_signals() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
@@ -302,7 +363,515 @@ fn kanban_and_dashboard_return_counts_with_bounded_samples() {
         let mut dashboard = list_task_view_request(100);
         dashboard.view = ProjectViewId::Dashboard;
         let dashboard_page = load_task_view(&pool, dashboard).await.unwrap();
-        assert_eq!(dashboard_page.tasks.len(), 3);
+        assert!(dashboard_page.tasks.is_empty());
         assert_eq!(dashboard_page.aggregates.unwrap().total, 3);
+    });
+}
+
+/// The person assigned to task-a by `insert_dashboard_fixture`.
+fn dashboard_fixture_person() -> String {
+    format!("person:{}", "a".repeat(32))
+}
+
+/// Adds to the project graph fixture an overdue estimated task-a with an assignee, an archived task-d, a blocked
+/// task-e due within the week, and task-c completed five days after its creation.
+async fn insert_dashboard_fixture(pool: &sqlx::SqlitePool) {
+    insert_project_graph_fixture(pool).await;
+    sqlx::raw_sql(
+        "UPDATE project_tasks SET due_date = '2026-07-08', estimate_minutes = 30 WHERE id = 'task-a';
+         DELETE FROM project_tasks WHERE id = 'task-c';
+         INSERT INTO project_tasks
+           (id, project_id, section_id, status_id, title, section_order_key, status_order_key,
+            created_at, archived_at, due_date, blocker_reason)
+         VALUES ('task-d', 'project-a', 'section-a', 'status-a', 'Archived', 'a4', 'a4',
+                 '2026-07-01T10:00:00.000Z', '2026-07-02T10:00:00.000Z', '2026-07-01', ''),
+                ('task-e', 'project-a', 'section-a', 'status-a', 'Waiting', 'a5', 'a5',
+                 '2026-07-10T23:30:00.000Z', NULL, '2026-07-12', 'waiting'),
+                ('task-c', 'project-a', 'section-a', 'status-a', 'Shipped', 'a3', 'a3',
+                 '2026-07-04T12:00:00.000Z', NULL, NULL, '');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO project_task_people (task_id, role, participant_id, sync_key) VALUES ('task-a', 'assignee', ?, 'assignee-a')",
+    )
+    .bind(dashboard_fixture_person())
+    .execute(pool)
+    .await
+    .unwrap();
+    complete_fixture_task(pool, "task-c", "2026-07-09T12:00:00.000Z").await;
+}
+
+fn dashboard_request() -> ProjectTaskViewRequest {
+    let mut request = list_task_view_request(100);
+    request.view = ProjectViewId::Dashboard;
+    request.utc_offset_minutes = 60;
+    request
+}
+
+/// The breakdown rows of one dimension as (key, open, completed, overdue, open estimate).
+fn breakdown(
+    aggregates: &ProjectDashboardTaskAggregates,
+    dimension: ProjectDashboardDimension,
+) -> Vec<(String, i64, i64, i64, i64)> {
+    aggregates
+        .breakdowns
+        .iter()
+        .filter(|row| row.dimension == dimension)
+        .map(|row| {
+            (
+                row.key.clone(),
+                row.open,
+                row.completed,
+                row.overdue,
+                row.open_estimate_minutes,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn dashboard_counts_lists_and_history_cover_the_whole_filtered_project() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_dashboard_fixture(&pool).await;
+        let page = load_task_view(&pool, dashboard_request()).await.unwrap();
+        let aggregates = page.aggregates.as_ref().unwrap();
+        assert_eq!(
+            (
+                aggregates.total,
+                aggregates.completed,
+                aggregates.open_estimate_minutes
+            ),
+            (4, 1, 30)
+        );
+        assert_eq!(
+            (
+                aggregates.overdue,
+                aggregates.due_this_week,
+                aggregates.blocked,
+                aggregates.stalled
+            ),
+            (1, 1, 1, 0)
+        );
+        assert_eq!(
+            (
+                aggregates.unscheduled_due,
+                aggregates.missing_estimate,
+                aggregates.unassigned
+            ),
+            (2, 2, 2)
+        );
+        assert_eq!(aggregates.overdue_task_ids, ["task-a"]);
+        assert_eq!(aggregates.blocked_task_ids, ["task-e"]);
+        assert_eq!(aggregates.unscheduled_task_ids, ["task-a", "task-e"]);
+        assert_eq!(aggregates.due_task_ids, ["task-a", "task-e"]);
+        let due_days: Vec<_> = aggregates
+            .due_days
+            .iter()
+            .map(|day| (day.date.as_str(), day.open, day.milestones))
+            .collect();
+        assert_eq!(due_days, [("2026-07-08", 1, 0), ("2026-07-12", 1, 0)]);
+
+        let key = |value: &str| value.to_string();
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Status),
+            [
+                (key("status-a"), 3, 0, 1, 30),
+                (key("status-done"), 0, 1, 0, 0)
+            ]
+        );
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Assignee),
+            [
+                (key(""), 2, 1, 0, 0),
+                (dashboard_fixture_person(), 1, 0, 1, 30)
+            ]
+        );
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Tag),
+            [(key(""), 3, 1, 1, 30)]
+        );
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Type),
+            [(key("task"), 3, 1, 1, 30)]
+        );
+
+        let flow: Vec<_> = aggregates
+            .daily_flow
+            .iter()
+            .map(|day| (day.date.as_str(), day.created, day.completed))
+            .collect();
+        assert_eq!(
+            flow,
+            [
+                ("2026-07-04", 1, 0),
+                ("2026-07-09", 0, 1),
+                ("2026-07-11", 1, 0)
+            ]
+        );
+        let lead_times: Vec<_> = aggregates
+            .lead_times
+            .iter()
+            .map(|lead| {
+                (
+                    lead.task_id.as_str(),
+                    lead.completed_date.as_str(),
+                    lead.days,
+                )
+            })
+            .collect();
+        assert_eq!(lead_times, [("task-c", "2026-07-09", 5.0)]);
+        let task_ids: HashSet<_> = page.tasks.iter().map(|task| task.id.as_str()).collect();
+        assert_eq!(task_ids, HashSet::from(["task-a", "task-c", "task-e"]));
+    });
+}
+
+#[test]
+fn dashboard_slices_cross_filter_every_figure_but_their_own_breakdown() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_dashboard_fixture(&pool).await;
+        let mut request = dashboard_request();
+        request.dashboard_slices.assignee = Some(dashboard_fixture_person());
+        let page = load_task_view(&pool, request).await.unwrap();
+        let aggregates = page.aggregates.as_ref().unwrap();
+        assert_eq!(
+            (aggregates.total, aggregates.overdue, aggregates.blocked),
+            (1, 1, 0)
+        );
+        assert_eq!(aggregates.due_task_ids, ["task-a"]);
+        let key = |value: &str| value.to_string();
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Assignee),
+            [
+                (key(""), 2, 1, 0, 0),
+                (dashboard_fixture_person(), 1, 0, 1, 30)
+            ]
+        );
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Status),
+            [(key("status-a"), 1, 0, 1, 30)]
+        );
+
+        let mut request = dashboard_request();
+        request.dashboard_slices.assignee = Some(String::new());
+        request.dashboard_slices.tag_id = Some(String::new());
+        request.dashboard_slices.status_id = Some("status-done".to_string());
+        let aggregates = load_task_view(&pool, request)
+            .await
+            .unwrap()
+            .aggregates
+            .unwrap();
+        assert_eq!((aggregates.total, aggregates.completed), (1, 1));
+        assert_eq!(
+            breakdown(&aggregates, ProjectDashboardDimension::Status),
+            [
+                (key("status-a"), 2, 0, 0, 0),
+                (key("status-done"), 0, 1, 0, 0)
+            ]
+        );
+        assert_eq!(aggregates.lead_times.len(), 1);
+
+        let mut request = dashboard_request();
+        request.dashboard_slices.task_type = Some("epic".to_string());
+        let error = load_task_view(&pool, request).await.err().unwrap();
+        assert!(error.contains("dashboard type slice"), "{error}");
+        let mut request = dashboard_request();
+        request.dashboard_slices.priority = Some(" ".to_string());
+        assert!(load_task_view(&pool, request).await.is_err());
+    });
+}
+
+#[test]
+fn dashboard_finds_stalled_work_and_unscheduled_due_tasks() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_dashboard_fixture(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO project_statuses (id, project_id, name, category, order_key, terminal)
+             VALUES ('status-active', 'project-a', 'Doing', 'active', 'a2', 0);
+             UPDATE project_tasks SET status_id = 'status-active' WHERE id IN ('task-a', 'task-b');
+             INSERT INTO project_task_change_events (id, task_id, event_type, occurred_at)
+             VALUES ('change-a', 'task-a', 'status_changed', '2026-07-05T10:00:00.000Z'),
+                    ('change-b', 'task-b', 'status_changed', '2026-06-20T10:00:00.000Z');
+             INSERT INTO calendar_events (id, title, start_time, end_time)
+             VALUES ('event-linked', 'Linked', '2026-07-10T10:00:00.000Z', '2026-07-10T11:00:00.000Z'),
+                    ('event-other', 'Other', '2026-07-10T12:00:00.000Z', '2026-07-10T13:00:00.000Z');
+             INSERT INTO project_task_event_links (task_id, event_id, link_kind, sync_key)
+             VALUES ('task-a', 'event-linked', 'scheduled', 'link-a'),
+                    ('task-e', 'event-linked', 'reference', 'link-e');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let aggregates = load_task_view(&pool, dashboard_request())
+            .await
+            .unwrap()
+            .aggregates
+            .unwrap();
+        assert_eq!(aggregates.stalled, 1);
+        assert_eq!(aggregates.stalled_task_ids, ["task-b"]);
+        assert_eq!(aggregates.unscheduled_due, 1);
+
+        let mut request = dashboard_request();
+        request.dashboard_slices.status_id = Some("status-done".to_string());
+        let aggregates = load_task_view(&pool, request)
+            .await
+            .unwrap()
+            .aggregates
+            .unwrap();
+        assert_eq!(aggregates.stalled, 0);
+        assert_eq!(aggregates.unscheduled_due, 0);
+    });
+}
+
+#[test]
+fn dashboard_rejects_an_offset_beyond_any_time_zone() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let mut request = list_task_view_request(100);
+        request.view = ProjectViewId::Dashboard;
+        request.utc_offset_minutes = 19 * 60;
+        let error = load_task_view(&pool, request).await.err().unwrap();
+        assert_eq!(error, "utc_offset_minutes is out of range");
+    });
+}
+
+#[test]
+fn task_view_counts_a_person_only_value_as_filled() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let person = ganbaru_contacts::PersonKeyPair::from_seed(&[7; 32])
+            .unwrap()
+            .public_key()
+            .contact_id();
+        sqlx::raw_sql("INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key) VALUES ('owner', 'project-a', 'Owner', 'person', 'a1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql("INSERT INTO project_custom_field_values (task_id, field_id, sync_key) VALUES ('task-b', 'owner', 'value-b-owner')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO project_custom_field_person_values (value_key, ordinal, person_id) VALUES ('value-b-owner', 0, ?)")
+            .bind(&person)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (mode, expected) in [
+            ("filled", vec!["task-b"]),
+            ("empty", vec!["task-a", "task-c"]),
+        ] {
+            let mut request = list_task_view_request(10);
+            request.custom_field_filters = vec![ProjectTaskCustomFieldFilterRequest {
+                field_id: "owner".to_string(),
+                mode: mode.to_string(),
+                checked: None,
+                option_id: None,
+            }];
+            let result = load_task_view(&pool, request).await.unwrap();
+            let mut ids: Vec<&str> = result.tasks.iter().map(|task| task.id.as_str()).collect();
+            ids.sort_unstable();
+            assert_eq!(ids, expected, "{mode}");
+        }
+        let all = load_task_view(&pool, list_task_view_request(10))
+            .await
+            .unwrap();
+        let owner = all
+            .column_calculations
+            .iter()
+            .find(|entry| entry.column == "custom:owner")
+            .unwrap();
+        assert_eq!(owner.filled, 1);
+    });
+}
+
+/// Seeds `count` tasks whose sort fields repeat and go missing, so every sort key has ties and NULLs.
+async fn insert_paging_fixture(pool: &sqlx::SqlitePool, count: usize) {
+    insert_project_graph_fixture(pool).await;
+    sqlx::raw_sql("DELETE FROM project_tasks;
+        INSERT INTO project_statuses (id, project_id, name, category, order_key, terminal) VALUES ('status-b', 'project-a', 'Doing', 'active', 'a2', 0);
+        INSERT INTO project_priorities (id, project_id, name, color, order_key, sync_key) VALUES ('high', 'project-a', 'High', 1, 'a1', 'priority-high'), ('low', 'project-a', 'Low', 2, 'a2', 'priority-low');
+        INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key) VALUES ('points', 'project-a', 'Points', 'number', 'a1');")
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    for index in 0..count {
+        let id = format!("task-{index:05}");
+        let parent = (index % 11 == 3 && index > 3).then(|| format!("task-{:05}", index - 3));
+        let due_date = (index % 4 != 0).then(|| format!("2026-07-{:02}", 1 + index % 5));
+        let due_time = (index % 8 == 1).then(|| format!("{:02}:00", 8 + index % 3));
+        let start_date = (index % 3 == 0).then(|| format!("2026-06-{:02}", 1 + index % 4));
+        let estimate = (index % 5 != 0).then_some((1 + index % 6) as i64 * 15);
+        sqlx::query(
+            "INSERT INTO project_tasks
+             (id, project_id, section_id, status_id, parent_task_id, title, priority, estimate_minutes,
+              due_date, due_time, start_date, section_order_key, status_order_key, created_at, updated_at)
+             VALUES (?, 'project-a', 'section-a', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(if index % 2 == 0 { "status-a" } else { "status-b" })
+        .bind(parent)
+        .bind(format!("Task {}", ["alpha", "Beta", "gamma", "alpha"][index % 4]))
+        .bind(["high", "low", "normal"][index % 3])
+        .bind(estimate)
+        .bind(due_date)
+        .bind(due_time)
+        .bind(start_date)
+        .bind(crate::order::rank_key(index % 17).unwrap().into_string())
+        .bind(crate::order::rank_key(index % 13).unwrap().into_string())
+        .bind(format!("2026-05-{:02}T00:00:00.000Z", 1 + index % 7))
+        .bind(format!("2026-05-{:02}T00:00:00.000Z", 1 + index % 9))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        if index % 3 != 2 {
+            sqlx::query(
+                "INSERT INTO project_custom_field_values (task_id, field_id, sync_key, number_value) VALUES (?, 'points', ?, ?)",
+            )
+            .bind(&id)
+            .bind(format!("points-{id}"))
+            .bind((index % 4) as f64)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+    }
+    tx.commit().await.unwrap();
+}
+
+/// Every id of `request`, read page by page through the cursor.
+async fn paged_ids(pool: &sqlx::SqlitePool, mut request: ProjectTaskViewRequest) -> Vec<String> {
+    let mut ids = Vec::new();
+    loop {
+        let page = load_task_view(pool, request.clone()).await.unwrap();
+        ids.extend(page.tasks.iter().map(|task| task.id.clone()));
+        match page.next_cursor {
+            Some(cursor) => request.cursor = Some(cursor),
+            None => return ids,
+        }
+    }
+}
+
+#[test]
+fn task_view_pages_join_into_the_single_read_order_for_every_sort() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_paging_fixture(&pool, 157).await;
+        let modes = [
+            "manual",
+            "title",
+            "start",
+            "status",
+            "section",
+            "priority",
+            "due",
+            "scheduled",
+            "created",
+            "updated",
+            "estimate",
+            "custom:points",
+        ];
+        for mode in modes {
+            for direction in ["asc", "desc"] {
+                let mut whole = list_task_view_request(1_000);
+                whole.sort_mode = mode.to_string();
+                whole.sort_direction = direction.to_string();
+                let expected = load_task_view(&pool, whole.clone()).await.unwrap();
+                assert_eq!(expected.tasks.len(), 157, "{mode} {direction}");
+                assert!(expected.next_cursor.is_none());
+                let expected: Vec<_> = expected.tasks.iter().map(|task| task.id.clone()).collect();
+                for page_size in [1, 7, 50] {
+                    let mut paged = whole.clone();
+                    paged.page_size = page_size;
+                    assert_eq!(
+                        paged_ids(&pool, paged).await,
+                        expected,
+                        "{mode} {direction} pages of {page_size}"
+                    );
+                }
+            }
+        }
+        let mut board = list_task_view_request(50);
+        board.view = ProjectViewId::Kanban;
+        for direction in ["asc", "desc"] {
+            board.sort_direction = direction.to_string();
+            let first = load_task_view(&pool, board.clone()).await.unwrap();
+            for column in &first.column_counts {
+                let expected = column_ids(&pool, &board, &column.status_id).await;
+                assert_eq!(expected.len() as i64, column.count);
+                let mut paged = board.clone();
+                paged.page_size = 3;
+                assert_eq!(
+                    column_ids(&pool, &paged, &column.status_id).await,
+                    expected,
+                    "column {} {direction}",
+                    column.status_id
+                );
+            }
+        }
+    });
+}
+
+/// Every id of one Kanban column, read page by page through its column cursor.
+async fn column_ids(
+    pool: &sqlx::SqlitePool,
+    board: &ProjectTaskViewRequest,
+    status_id: &str,
+) -> Vec<String> {
+    let mut request = board.clone();
+    let mut ids = Vec::new();
+    loop {
+        let page = load_task_view(pool, request.clone()).await.unwrap();
+        ids.extend(
+            page.tasks
+                .iter()
+                .filter(|task| task.status_id == status_id)
+                .map(|task| task.id.clone()),
+        );
+        let cursor = page
+            .column_counts
+            .iter()
+            .find(|count| count.status_id == status_id)
+            .and_then(|count| count.next_cursor.clone());
+        match cursor {
+            Some(cursor) => {
+                request.column_cursors = HashMap::from([(status_id.to_string(), cursor)]);
+            }
+            None => return ids,
+        }
+    }
+}
+
+/// Prints the read time of list pages 1 and 5 for the sort modes, for the PR2 scoreboard.
+#[test]
+#[ignore = "timing probe"]
+fn task_view_page_timing_probe() {
+    block_on(async {
+        for count in [1_000, 5_000, 20_000] {
+            let pool = migrated_memory_pool().await;
+            insert_paging_fixture(&pool, count).await;
+            for mode in ["manual", "due", "title", "custom:points"] {
+                let mut request = list_task_view_request(100);
+                request.sort_mode = mode.to_string();
+                let mut timings = Vec::new();
+                for _ in 0..5 {
+                    let started = std::time::Instant::now();
+                    let page = load_task_view(&pool, request.clone()).await.unwrap();
+                    timings.push(started.elapsed().as_secs_f64() * 1_000.0);
+                    request.cursor = page.next_cursor;
+                }
+                println!(
+                    "[probe] tasks={count} sort={mode} page1={:.1}ms page5={:.1}ms",
+                    timings[0], timings[4]
+                );
+            }
+        }
     });
 }

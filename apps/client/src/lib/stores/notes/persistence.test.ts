@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   applyBlockUpdate,
   blockConvertedToType,
@@ -9,13 +9,26 @@ import {
 import type { NotesBlock, NotesBlockUpdate, NotesParent } from "$lib/notes/types";
 import { createNotesBlockPersistence, NotesHeldEditError, type NotesBlockEditConflict } from "./persistence";
 
-const { updateNotesBlock, appendNotesBlockChildren, trashNotesBlock } = vi.hoisted(() => ({
+type NotesTextGroup = Record<string, unknown>;
+
+const {
+  updateNotesBlock, appendNotesBlockChildren, trashNotesBlock, recordNotesSetAsideEdit, mergeNotesBlockText,
+} = vi.hoisted(() => ({
+  mergeNotesBlockText: vi.fn(
+    async (_base: NotesTextGroup, _local: NotesTextGroup, _canonical: NotesTextGroup): Promise<NotesTextGroup | null> => null,
+  ),
   updateNotesBlock: vi.fn(),
   appendNotesBlockChildren: vi.fn(),
   trashNotesBlock: vi.fn(),
+  recordNotesSetAsideEdit: vi.fn(async () => "snapshot"),
 }));
 
 vi.mock("$lib/api/notes", () => ({ updateNotesBlock, appendNotesBlockChildren, trashNotesBlock }));
+vi.mock("$lib/api/notes/conflicts", () => ({ recordNotesSetAsideEdit, mergeNotesBlockText }));
+
+beforeEach(() => {
+  mergeNotesBlockText.mockReset().mockResolvedValue(null);
+});
 
 const refused = () => new Error(`Notes edit conflict: block ${blockId} changed; reload before retrying`);
 
@@ -43,6 +56,8 @@ function conflictHarness(local: NotesBlock, canonical: NotesBlock | null) {
     onCanonicalChanged,
     debounceMs: 250,
   });
+  // A debounced save left by one test must not call the mocks of the next.
+  onTestFinished(() => persistence.discardPendingEditorWrites());
   return {
     persistence,
     conflicts,
@@ -251,7 +266,7 @@ describe("notes block persistence", () => {
 
     await expect(persistence.saveBlockNow(blockId, update)).resolves.toBeUndefined();
 
-    expect(updateNotesBlock).toHaveBeenCalledWith(blockId, update, "a".repeat(64));
+    expect(updateNotesBlock).toHaveBeenCalledWith(blockId, update, "a".repeat(64), { changesDatabases: true });
     expect(persistence.hasLocalChanges(blockId)).toBe(false);
     expect(onConflict).toHaveBeenCalledOnce();
     expect(onCommitted).not.toHaveBeenCalled();
@@ -330,7 +345,7 @@ describe("notes block persistence after a remote change", () => {
 
     await persistence.resolveBlockConflict(blockId, "mine");
 
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, expect.objectContaining({ type: "paragraph" }), "b".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, expect.objectContaining({ type: "paragraph" }), "b".repeat(64), { changesDatabases: true });
     expect(presentText(read())).toBe("Mine");
     expect(conflicts.at(-1)).toBeNull();
     expect(persistence.readBlockConflict(blockId)).toBeUndefined();
@@ -367,11 +382,47 @@ describe("notes block persistence after a remote change", () => {
     persistence.localApplyBlockUpdate(blockId, draft);
     await persistence.saveBlockNow(blockId, draft);
 
+    recordNotesSetAsideEdit.mockClear();
+
     await persistence.resolveBlockConflict(blockId, "theirs");
 
+    expect(recordNotesSetAsideEdit).toHaveBeenCalledWith(pageId, blockId, draft);
     expect(presentText(read())).toBe("Theirs");
     expect(persistence.hasLocalChanges(blockId)).toBe(false);
     expect(updateNotesBlock).toHaveBeenCalledOnce();
+  });
+
+  it("records the saved text a kept draft replaces in the page's history before writing", async () => {
+    const canonical = { ...paragraph("Theirs"), content_revision: "b".repeat(64) };
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused())
+      .mockImplementation(async (_id: string, update: NotesBlockUpdate) => applyBlockUpdate(canonical, update));
+    const { persistence } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "Mine");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    await persistence.saveBlockNow(blockId, draft);
+    recordNotesSetAsideEdit.mockClear();
+
+    await persistence.resolveBlockConflict(blockId, "mine");
+
+    const [recordedPage, recordedBlock, recorded] = recordNotesSetAsideEdit.mock.calls[0] as unknown as [string, string, NotesBlockUpdate];
+    expect([recordedPage, recordedBlock]).toEqual([pageId, blockId]);
+    expect(notesText(recorded)).toBe("Theirs");
+    expect(recordNotesSetAsideEdit.mock.invocationCallOrder[0]).toBeLessThan(updateNotesBlock.mock.invocationCallOrder.at(-1) ?? 0);
+  });
+
+  it("keeps the edit held when the discarded text cannot be recorded", async () => {
+    const canonical = { ...paragraph("Theirs"), content_revision: "b".repeat(64) };
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused());
+    const { persistence, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "Mine");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    await persistence.saveBlockNow(blockId, draft);
+    recordNotesSetAsideEdit.mockRejectedValueOnce(new Error("Disk unavailable"));
+
+    await expect(persistence.resolveBlockConflict(blockId, "theirs")).rejects.toThrow("Disk unavailable");
+
+    expect(persistence.readBlockConflict(blockId)).toBeDefined();
+    expect(presentText(read())).toBe("Mine");
   });
 
   it("restores a block removed elsewhere when the user keeps the draft", async () => {
@@ -387,7 +438,7 @@ describe("notes block persistence after a remote change", () => {
     await persistence.resolveBlockConflict(blockId, "mine");
 
     expect(trashNotesBlock).toHaveBeenCalledWith(blockId, false);
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, expect.anything(), "c".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, expect.anything(), "c".repeat(64), { changesDatabases: true });
     expect(onCanonicalChanged).toHaveBeenCalledOnce();
   });
 
@@ -427,7 +478,7 @@ describe("notes block persistence after a remote change", () => {
 
     expect(readCanonicalBlock).toHaveBeenLastCalledWith(blockId, pageId);
     expect(trashNotesBlock).not.toHaveBeenCalled();
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, draft, "b".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, draft, "b".repeat(64), { changesDatabases: true });
   });
 
   it("holds typing made during a replay that clashes with the text the replay took", async () => {
@@ -457,3 +508,426 @@ describe("notes block persistence after a remote change", () => {
     expect(persistence.readBlockConflict(blockId)?.theirs).toMatchObject({ type: "heading_1" });
   });
 });
+
+describe("notes block persistence when both sides changed the text", () => {
+  const base = { ...paragraph("one two"), content_revision: "a".repeat(64) };
+  const canonical = { ...paragraph("one 2"), content_revision: "b".repeat(64) };
+
+  /** A save of "1 two" that is refused, then replayed when `finishReplay` runs. */
+  async function replaying() {
+    let finishReplay!: () => void;
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused())
+      .mockImplementationOnce(async (_id: string, update: NotesBlockUpdate) => {
+        await new Promise<void>((resolve) => { finishReplay = resolve; });
+        return { ...applyBlockUpdate(canonical, update), content_revision: "c".repeat(64) };
+      })
+      .mockImplementation(async (_id: string, update: NotesBlockUpdate) => (
+        { ...applyBlockUpdate(canonical, update), content_revision: "d".repeat(64) }
+      ));
+    mergeNotesBlockText.mockResolvedValueOnce(textGroup("1 2"));
+    const harness = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    harness.persistence.localApplyBlockUpdate(blockId, draft);
+    const save = harness.persistence.saveBlockNow(blockId, draft);
+    await vi.waitFor(() => expect(updateNotesBlock).toHaveBeenCalledTimes(2));
+    const type = (content: string) => {
+      const update = blockWithText(base, content);
+      harness.persistence.localApplyBlockUpdate(blockId, update);
+      harness.persistence.scheduleBlockSave(blockId, update);
+    };
+    return { ...harness, save, type, finishReplay: () => finishReplay() };
+  }
+
+  it("saves the merged text on the canonical revision as an ordinary edit", async () => {
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused())
+      .mockImplementation(async (_id: string, update: NotesBlockUpdate) => applyBlockUpdate(canonical, update));
+    mergeNotesBlockText.mockResolvedValueOnce(textGroup("1 2"));
+    const { persistence, conflicts, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await persistence.saveBlockNow(blockId, draft);
+
+    expect(mergeNotesBlockText).toHaveBeenCalledWith(textGroup("one two"), textGroup("1 two"), textGroup("one 2"));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2"), "b".repeat(64), { changesDatabases: true });
+    expect(presentText(read())).toBe("1 2");
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+    expect(conflicts).toEqual([]);
+  });
+
+  it("holds the edit when the merge fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused());
+    mergeNotesBlockText.mockRejectedValueOnce(new Error("worker failed"));
+    const { persistence, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await persistence.saveBlockNow(blockId, draft);
+
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ kind: "text", mine: draft, theirs: canonical });
+    expect(presentText(read())).toBe("1 two");
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it("neither saves nor holds a merge whose page was discarded meanwhile", async () => {
+    let finishMerge!: () => void;
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused());
+    mergeNotesBlockText.mockImplementationOnce(() => new Promise((resolve) => {
+      finishMerge = () => resolve(null);
+    }));
+    const { persistence, conflicts } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    const save = persistence.saveBlockNow(blockId, draft);
+    await vi.waitFor(() => expect(mergeNotesBlockText).toHaveBeenCalledOnce());
+
+    persistence.discardPendingEditorWrites();
+    finishMerge();
+    await save;
+
+    expect(updateNotesBlock).toHaveBeenCalledOnce();
+    expect(conflicts).toEqual([]);
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+  });
+
+  it("merges again from the original base when the canonical content changes during the replay", async () => {
+    const newer = { ...paragraph("one 2 three"), content_revision: "c".repeat(64) };
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused()).mockRejectedValueOnce(refused())
+      .mockImplementation(async (_id: string, update: NotesBlockUpdate) => applyBlockUpdate(newer, update));
+    mergeNotesBlockText.mockResolvedValueOnce(textGroup("1 2")).mockResolvedValueOnce(textGroup("1 2 three"));
+    const { persistence, read, readCanonicalBlock } = conflictHarness(base, newer);
+    readCanonicalBlock.mockResolvedValueOnce(canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await persistence.saveBlockNow(blockId, draft);
+
+    expect(mergeNotesBlockText).toHaveBeenLastCalledWith(textGroup("one two"), textGroup("1 two"), textGroup("one 2 three"));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 three"), "c".repeat(64), { changesDatabases: true });
+    expect(presentText(read())).toBe("1 2 three");
+  });
+
+  it("holds the edit when the canonical content keeps changing", async () => {
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2"));
+    const { persistence, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await persistence.saveBlockNow(blockId, draft);
+
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ kind: "text", mine: draft });
+    expect(presentText(read())).toBe("1 two");
+  });
+
+  it("merges typing made during the replay onto the text it saved", async () => {
+    const { persistence, save, type, finishReplay, read } = await replaying();
+    type("1 two more");
+    mergeNotesBlockText.mockResolvedValueOnce(textGroup("1 2 more"));
+
+    finishReplay();
+    await save;
+
+    expect(mergeNotesBlockText).toHaveBeenLastCalledWith(textGroup("1 two"), textGroup("1 two more"), textGroup("1 2"));
+    expect(presentText(read())).toBe("1 2 more");
+
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 more"), "c".repeat(64), { changesDatabases: true });
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+  });
+
+  it("merges again when typing continues during the merge", async () => {
+    const { save, type, finishReplay, read } = await replaying();
+    type("1 two more");
+    let finishMerge!: () => void;
+    mergeNotesBlockText
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        finishMerge = () => resolve(textGroup("1 2 more"));
+      }))
+      .mockResolvedValueOnce(textGroup("1 2 more words"));
+    finishReplay();
+    await vi.waitFor(() => expect(mergeNotesBlockText).toHaveBeenCalledTimes(2));
+
+    type("1 two more words");
+    finishMerge();
+    await save;
+
+    expect(mergeNotesBlockText).toHaveBeenLastCalledWith(textGroup("1 two"), textGroup("1 two more words"), textGroup("1 2"));
+    expect(presentText(read())).toBe("1 2 more words");
+  });
+
+  it("sends the merged typing instead of a save queued before the replay finished", async () => {
+    const { persistence, save, type, finishReplay, read } = await replaying();
+    type("1 two more");
+    const flushed = persistence.flushBlockSave(blockId);
+    mergeNotesBlockText.mockResolvedValueOnce(textGroup("1 2 more"));
+
+    finishReplay();
+    await save;
+    await flushed;
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(3);
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 more"), "c".repeat(64), { changesDatabases: true });
+    expect(presentText(read())).toBe("1 2 more");
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+  });
+
+  it("never sends any of several saves queued before the replay finished", async () => {
+    const { persistence, save, type, finishReplay, read } = await replaying();
+    type("1 two more");
+    const first = persistence.flushBlockSave(blockId);
+    type("1 two more words");
+    const second = persistence.flushBlockSave(blockId);
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2 more words"));
+
+    finishReplay();
+    await Promise.all([save, first, second]);
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock.mock.calls.slice(2).map(([, update]) => update))
+      .toEqual([blockWithText(base, "1 2 more words")]);
+    expect(presentText(read())).toBe("1 2 more words");
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+  });
+
+  it("sends typing and direct saves made after the block became clean on the merged text", async () => {
+    const { persistence, save, type, finishReplay, read } = await replaying();
+    finishReplay();
+    await save;
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+
+    await persistence.saveBlockNow(blockId, blockWithText(base, "1 2 direct"));
+    type("1 2 direct typed");
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock.mock.calls.slice(2).map(([, update]) => update))
+      .toEqual([blockWithText(base, "1 2 direct"), blockWithText(base, "1 2 direct typed")]);
+    expect(presentText(read())).toBe("1 2 direct typed");
+  });
+
+  it("retries a bounded number of times and holds the newest canonical content", async () => {
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2"));
+    const { persistence, readCanonicalBlock } = conflictHarness(base, canonical);
+    const newest = { ...paragraph("one 2 newest"), content_revision: "d".repeat(64) };
+    readCanonicalBlock.mockResolvedValueOnce(canonical).mockResolvedValueOnce(canonical).mockResolvedValueOnce(newest);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await persistence.saveBlockNow(blockId, draft);
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(4);
+    expect(readCanonicalBlock).toHaveBeenCalledTimes(3);
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ kind: "text", mine: draft, theirs: newest });
+  });
+
+  it("holds the edit as removed when the block is removed during a retry", async () => {
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockResolvedValueOnce(textGroup("1 2"));
+    const { persistence, readCanonicalBlock } = conflictHarness(base, null);
+    readCanonicalBlock.mockResolvedValueOnce(canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await persistence.saveBlockNow(blockId, draft);
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(2);
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ kind: "removed", mine: draft, theirs: null });
+  });
+
+  it("keeps the write for Retry when a retry fails for another reason", async () => {
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused()).mockRejectedValueOnce(new Error("disk full"))
+      .mockRejectedValueOnce(refused())
+      .mockImplementation(async (_id: string, update: NotesBlockUpdate) => applyBlockUpdate(canonical, update));
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2"));
+    const { persistence, read, conflicts } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+
+    await expect(persistence.saveBlockNow(blockId, draft)).rejects.toThrow("disk full");
+    expect(presentText(read())).toBe("1 two");
+    expect(persistence.hasLocalChanges(blockId)).toBe(true);
+
+    await persistence.retryEditorMutations();
+
+    expect(presentText(read())).toBe("1 2");
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+    expect(conflicts).toEqual([]);
+  });
+
+  it.each(["first", "second"])("holds nothing when the page is discarded during the %s refusal", async (refusal) => {
+    let refuse!: () => void;
+    const pending = () => new Promise<NotesBlock>((_resolve, reject) => { refuse = () => reject(refused()); });
+    updateNotesBlock.mockReset();
+    if (refusal === "second") updateNotesBlock.mockRejectedValueOnce(refused());
+    updateNotesBlock.mockImplementationOnce(pending);
+    mergeNotesBlockText.mockResolvedValueOnce(refusal === "second" ? textGroup("1 2") : null);
+    const { persistence, conflicts } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    const save = persistence.saveBlockNow(blockId, draft);
+    await vi.waitFor(() => expect(updateNotesBlock).toHaveBeenCalledTimes(refusal === "second" ? 2 : 1));
+
+    persistence.discardPendingEditorWrites();
+    refuse();
+    await save;
+
+    expect(conflicts).toEqual([]);
+    expect(persistence.hasLocalChanges(blockId)).toBe(false);
+  });
+
+  it("holds instead of merging when a structural edit that captured the block is queued", async () => {
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockResolvedValue(textGroup("1 2"));
+    const { persistence, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    persistence.scheduleBlockSave(blockId, draft);
+    persistence.localApplyBlockUpdate(blockId, blockWithText(base, "1"));
+    const structural = vi.fn(async () => { throw refused(); });
+
+    await persistence.enqueueEditorMutation(structural);
+
+    expect(updateNotesBlock).toHaveBeenCalledOnce();
+    expect(structural).toHaveBeenCalledOnce();
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ kind: "text", mine: draft, theirs: canonical });
+    expect(presentText(read())).toBe("1 two");
+  });
+
+  it("holds instead of merging when the structural edit is queued while the merge runs", async () => {
+    let finishMerge!: () => void;
+    updateNotesBlock.mockReset().mockRejectedValue(refused());
+    mergeNotesBlockText.mockImplementationOnce(() => new Promise((resolve) => {
+      finishMerge = () => resolve(textGroup("1 2"));
+    }));
+    const { persistence, read } = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "1 two");
+    persistence.localApplyBlockUpdate(blockId, draft);
+    const save = persistence.saveBlockNow(blockId, draft);
+    await vi.waitFor(() => expect(mergeNotesBlockText).toHaveBeenCalledOnce());
+
+    persistence.localApplyBlockUpdate(blockId, blockWithText(base, "1"));
+    const structural = persistence.enqueueEditorMutation(async () => { throw refused(); });
+    finishMerge();
+    await Promise.all([save, structural]);
+
+    expect(updateNotesBlock).toHaveBeenCalledOnce();
+    expect(persistence.readBlockConflict(blockId)).toMatchObject({ mine: draft, theirs: canonical });
+    expect(presentText(read())).toBe("1 two");
+  });
+
+  it("holds the edit when a structural edit is queued while the merged save is in flight", async () => {
+    const { persistence, save, finishReplay, read } = await replaying();
+    persistence.localApplyBlockUpdate(blockId, blockWithText(base, "1"));
+    const structural = persistence.enqueueEditorMutation(async () => { throw refused(); });
+
+    finishReplay();
+    await Promise.all([save, structural]);
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(2);
+    expect(persistence.readBlockConflict(blockId)?.mine).toEqual(blockWithText(base, "1 two"));
+    expect(presentText(persistence.readBlockConflict(blockId)?.theirs ?? undefined)).toBe("1 2");
+    expect(presentText(read())).toBe("1 two");
+  });
+
+  it("holds the edit when a structural edit is queued while later typing is merged", async () => {
+    const { persistence, save, type, finishReplay, read } = await replaying();
+    type("1 two more");
+    let finishMerge!: () => void;
+    mergeNotesBlockText.mockImplementationOnce(() => new Promise((resolve) => {
+      finishMerge = () => resolve(textGroup("1 2 more"));
+    }));
+    finishReplay();
+    await vi.waitFor(() => expect(mergeNotesBlockText).toHaveBeenCalledTimes(2));
+
+    persistence.localApplyBlockUpdate(blockId, blockWithText(base, "1"));
+    const structural = persistence.enqueueEditorMutation(async () => { throw refused(); });
+    finishMerge();
+    await Promise.all([save, structural]);
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(2);
+    expect(persistence.readBlockConflict(blockId)?.mine).toEqual(blockWithText(base, "1 two more"));
+    expect(presentText(read())).toBe("1 two more");
+  });
+
+  it("holds typing queued for a block that a structural edit removed while its merge was in flight", async () => {
+    const { persistence, save, type, finishReplay, write } = await replaying();
+    type("1 two more");
+    write(undefined);
+    finishReplay();
+    await save;
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock).toHaveBeenCalledTimes(2);
+    expect(persistence.readBlockConflict(blockId)?.mine).toEqual(blockWithText(base, "1 two more"));
+  });
+});
+
+describe("notes block persistence while an edit is held", () => {
+  const base = { ...paragraph("Base"), content_revision: "a".repeat(64) };
+  const canonical = { ...paragraph("Theirs"), content_revision: "b".repeat(64) };
+
+  async function held() {
+    updateNotesBlock.mockReset().mockRejectedValueOnce(refused())
+      .mockImplementation(async (_id: string, update: NotesBlockUpdate) => applyBlockUpdate(canonical, update));
+    appendNotesBlockChildren.mockReset().mockResolvedValue({ results: [] });
+    trashNotesBlock.mockReset();
+    const harness = conflictHarness(base, canonical);
+    const draft = blockWithText(base, "Mine");
+    harness.persistence.localApplyBlockUpdate(blockId, draft);
+    await harness.persistence.saveBlockNow(blockId, draft);
+    expect(harness.persistence.readBlockConflict(blockId)).toBeDefined();
+    return harness;
+  }
+
+  it("keeps typing made in a held block as the held text without saving it", async () => {
+    const { persistence, conflicts, read } = await held();
+    const later = blockWithText(base, "Mine and more");
+    persistence.localApplyBlockUpdate(blockId, later);
+    persistence.scheduleBlockSave(blockId, later);
+    await persistence.flushPendingBlockSaves();
+
+    expect(updateNotesBlock).toHaveBeenCalledOnce();
+    expect(presentText(read())).toBe("Mine and more");
+    expect(notesText(persistence.readBlockConflict(blockId)?.mine)).toBe("Mine and more");
+    expect(notesText(conflicts.at(-1)?.mine)).toBe("Mine and more");
+  });
+
+  it("keeps a held block unsaved when a structural edit commits", async () => {
+    const { persistence } = await held();
+    await persistence.enqueueEditorMutation(async () => undefined);
+    expect(persistence.hasLocalChanges(blockId)).toBe(true);
+    expect(persistence.readBlockConflict(blockId)).toBeDefined();
+  });
+
+  it("lets a later choice settle a held edit after a failed choice", async () => {
+    const { persistence, read } = await held();
+    updateNotesBlock.mockRejectedValueOnce(new Error("Disk unavailable"));
+    await expect(persistence.resolveBlockConflict(blockId, "mine")).rejects.toThrow("Disk unavailable");
+    expect(persistence.readBlockConflict(blockId)).toBeDefined();
+
+    await persistence.resolveBlockConflict(blockId, "theirs");
+
+    expect(persistence.readBlockConflict(blockId)).toBeUndefined();
+    expect(presentText(read())).toBe("Theirs");
+    const later = vi.fn(async () => undefined);
+    await persistence.enqueueEditorMutation(later);
+    expect(later).toHaveBeenCalledOnce();
+  });
+});
+
+/** The text group of a paragraph. */
+function textGroup(content: string): NotesTextGroup {
+  const block = paragraph(content);
+  if (block.type !== "paragraph") throw new Error("expected paragraph");
+  return { rich_text: block.paragraph.rich_text };
+}
+
+/** Plain text of a block update, or `null` when absent. */
+function notesText(update: NotesBlockUpdate | undefined): string | null {
+  return update ? blockPlainText(applyBlockUpdate(paragraph(""), update)) : null;
+}

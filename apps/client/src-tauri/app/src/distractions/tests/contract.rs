@@ -5,7 +5,8 @@ fn command_adapters_are_registered_at_their_defining_modules() {
         "/src/runtime/desktop.rs"
     ));
     for command in [
-        "distractions::commands::distractions_open_extension_install_docs",
+        "distractions::extension_install::distractions_install_browser_extension",
+        "distractions::extension_install::distractions_reveal_browser_extension",
         "distractions::state_files::distractions_extension_status",
         "distractions::limits_read::distractions_load_usage_projection",
     ] {

@@ -135,40 +135,12 @@ fn empty_workspace_shell_contains_summaries_only() {
 }
 
 #[test]
-fn workspace_shell_accepts_built_in_project_ids() {
-    crate::test_block_on(async {
-        let pool = migrated_memory_pool().await;
-        let shell = workspace_shell::load_workspace_shell(
-            &pool,
-            NoteWorkspaceShellRequest {
-                project_id: Some("project-routine-learning".to_string()),
-                expanded_page_ids: Vec::new(),
-                seed_page_ids: Vec::new(),
-                selected_page_id: None,
-                page_cursor: None,
-                folder_cursor: None,
-                destination_candidates: false,
-                page_query: None,
-                include_navigation_index: false,
-            },
-        )
-        .await
-        .expect("load shell for built-in project");
-
-        let value = serde_json::to_value(shell).expect("serialize shell");
-        assert_eq!(value["total_page_count"], 0);
-    });
-}
-
-#[test]
 fn workspace_shell_can_include_cross_project_navigation_metadata() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('notes-navigation-test-group', 'Test group', 'a1');
-             INSERT INTO projects (id, group_id, name, order_key)
-             VALUES ('notes-navigation-project-a', 'notes-navigation-test-group', 'Project A', 'a1'),
-                    ('notes-navigation-project-b', 'notes-navigation-test-group', 'Project B', 'a2');",
+             INSERT INTO projects (id, name) VALUES ('notes-navigation-project-a', 'Project A'), ('notes-navigation-project-b', 'Project B'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('notes-navigation-project-a', 'notes-navigation-test-group', 'a1'), ('notes-navigation-project-b', 'notes-navigation-test-group', 'a2');",
         )
         .execute(&pool)
         .await

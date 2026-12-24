@@ -1,4 +1,4 @@
-import { shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
+import { TITLE_BAR_SHORTCUTS, shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
 import type { Translate } from "$lib/i18n/translator.svelte";
 
 export interface ShortcutItem {
@@ -19,19 +19,23 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Mod + T"], action: "New tab" },
       { keys: ["Mod + W"], action: "Close tab" },
       { keys: ["Mod + Shift + T"], action: "Reopen closed tab" },
+      { keys: ["F6", "Mod + L"], action: "Go to a place in this tab" },
+      { keys: ["F5", "Mod + R"], action: "Reload tab" },
       { keys: ["Mod + Tab", "Mod + Page down"], action: "Next tab" },
       { keys: ["Mod + Shift + Tab", "Mod + Page up"], action: "Previous tab" },
       { keys: ["Alt + 1-8"], action: "Go to tab by position" },
       { keys: ["Alt + 9"], action: "Go to last tab" },
-      { keys: ["Mod + Shift + M"], action: "Toggle music panel" },
-      { keys: ["Mod + Shift + N"], action: "Toggle Quick notes" },
-      { keys: ["Mod + ,"], action: "Open or close settings" },
+      { keys: [TITLE_BAR_SHORTCUTS.music], action: "Toggle music panel" },
+      { keys: [TITLE_BAR_SHORTCUTS.quickNotes], action: "Toggle Quick notes" },
+      { keys: [TITLE_BAR_SHORTCUTS.notifications], action: "Toggle notifications" },
+      { keys: ["Mod + Shift + B"], action: "Toggle sidebar" },
+      { keys: [TITLE_BAR_SHORTCUTS.settings], action: "Open or close settings" },
       { keys: ["Mod + +"], action: "Zoom in" },
       { keys: ["Mod + -"], action: "Zoom out" },
       { keys: ["Mod + 0"], action: "Reset zoom" },
-      { keys: ["Mod + Shift + L"], action: "Toggle light/dark mode" },
-      { keys: ["Mod + Shift + O"], action: "Open theme picker" },
-      { keys: ["Mod + Shift + D"], action: "Toggle diagnostics panel" },
+      { keys: [TITLE_BAR_SHORTCUTS.themeToggle], action: "Toggle light/dark mode" },
+      { keys: [TITLE_BAR_SHORTCUTS.themePicker], action: "Open theme picker" },
+      { keys: [TITLE_BAR_SHORTCUTS.diagnostics], action: "Toggle diagnostics panel" },
       { keys: ["F12", "Ctrl + Shift + I"], action: "Toggle DevTools (dev only)" },
       { keys: ["Mod + Shift + W"], action: "Close app" },
       { keys: ["F1"], action: "Open shortcuts" },
@@ -76,11 +80,21 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Mod + F"], action: "Focus channel search" },
       { keys: ["Mod + L"], action: "Focus composer" },
       { keys: ["Alt + Arrow up", "Alt + Arrow down"], action: "Previous or next channel" },
-      { keys: ["Mod + B"], action: "Toggle channel explorer" },
       { keys: ["Mod + Shift + J"], action: "Toggle Chat inspector" },
       { keys: ["Mod + ."], action: "Stop active turn" },
       { keys: ["Enter", "Mod + Enter"], action: "Send Chat message" },
+      { keys: ["Enter"], action: "Queue Chat reply while an agent works" },
+      { keys: ["Mod + Enter"], action: "Steer the working agent" },
       { keys: ["Shift + Enter"], action: "Insert Chat newline" },
+      { keys: ["Mod + B"], action: "Bold Chat text" },
+      { keys: ["Mod + I"], action: "Italicize Chat text" },
+      { keys: ["Mod + Shift + X"], action: "Strike through Chat text" },
+      { keys: ["Mod + Shift + C"], action: "Format Chat text as code" },
+      { keys: ["Mod + Shift + 7"], action: "Numbered list in Chat" },
+      { keys: ["Mod + Shift + 8"], action: "Bulleted list in Chat" },
+      { keys: ["Mod + Shift + 9"], action: "Quote in Chat" },
+      { keys: ["Mod + Alt + Shift + C"], action: "Code block in Chat" },
+      { keys: ["Alt + F10"], action: "Focus Chat formatting toolbar" },
       { keys: ["Mod + Shift + P"], action: "Open Chat command menu" },
     ],
   },
@@ -128,6 +142,10 @@ function localizedAction(action: string, t: Translate): string {
       return t("settings.shortcuts.action.nextView");
     case "Previous tab":
       return t("settings.shortcuts.action.previousView");
+    case "Go to a place in this tab":
+      return t("settings.shortcuts.action.addressTab");
+    case "Reload tab":
+      return t("settings.shortcuts.action.reloadTab");
     case "Go to tab by position":
       return t("settings.shortcuts.action.goToTab");
     case "Go to last tab":
@@ -140,20 +158,44 @@ function localizedAction(action: string, t: Translate): string {
       return t("settings.shortcuts.action.focusComposer");
     case "Previous or next channel":
       return t("settings.shortcuts.action.previousNextThread");
-    case "Toggle channel explorer":
-      return t("settings.shortcuts.action.toggleThreadRail");
+    case "Toggle sidebar":
+      return t("settings.shortcuts.action.toggleSidebar");
     case "Toggle Chat inspector":
       return t("settings.shortcuts.action.toggleChatInspector");
     case "Stop active turn":
       return t("settings.shortcuts.action.stopActiveTurn");
     case "Send Chat message":
       return t("settings.shortcuts.action.sendChatMessage");
+    case "Queue Chat reply while an agent works":
+      return t("settings.shortcuts.action.queueChatReply");
+    case "Steer the working agent":
+      return t("settings.shortcuts.action.steerChatTurn");
     case "Insert Chat newline":
       return t("settings.shortcuts.action.insertChatNewline");
+    case "Bold Chat text":
+      return t("settings.shortcuts.action.boldChatText");
+    case "Italicize Chat text":
+      return t("settings.shortcuts.action.italicChatText");
+    case "Strike through Chat text":
+      return t("settings.shortcuts.action.strikeChatText");
+    case "Format Chat text as code":
+      return t("settings.shortcuts.action.codeChatText");
+    case "Numbered list in Chat":
+      return t("settings.shortcuts.action.orderedChatList");
+    case "Bulleted list in Chat":
+      return t("settings.shortcuts.action.bulletedChatList");
+    case "Quote in Chat":
+      return t("settings.shortcuts.action.quoteChatText");
+    case "Code block in Chat":
+      return t("settings.shortcuts.action.chatCodeBlock");
+    case "Focus Chat formatting toolbar":
+      return t("settings.shortcuts.action.focusChatFormattingToolbar");
     case "Open Chat command menu":
       return t("settings.shortcuts.action.openChatCommandMenu");
     case "Toggle Quick notes":
       return t("settings.shortcuts.action.toggleQuickNotes");
+    case "Toggle notifications":
+      return t("settings.shortcuts.action.toggleNotifications");
     case "Toggle music panel":
       return t("settings.shortcuts.action.toggleMusicPanel");
     case "Open or close settings":

@@ -19,6 +19,7 @@ import { notesConflicts } from "$lib/stores/notes-conflicts.svelte";
 import { registerWindowCloseFlusher } from "$lib/windows/close-flush";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
 
 export interface NotesEditorPane {
   id: string;
@@ -45,7 +46,7 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
   let activePaneId = $state(untrack(() => main.id));
   const active = $derived(preview?.id === activePaneId ? preview : main);
   const panes = $derived(preview ? [main, preview] : [main]);
-  let previewsFollowProject = true;
+  let selectionFollowsNotes = true;
 
   function createPane(restoreSelection = false): NotesEditorPane {
     const id = `notes-pane-${++nextPaneId}`;
@@ -116,7 +117,7 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
 
   /** Follow the active document's owning project without reopening its content. */
   async function synchronizeProjectContext(pane: NotesEditorPane): Promise<void> {
-    if (!previewsFollowProject && pane.id !== main.id) return;
+    if (!selectionFollowsNotes) return;
     const page = pane.store.loadedPage;
     if (!page || page.id !== pane.store.selectedPageId) return;
     const projectId = notesPageProjectId(page);
@@ -235,14 +236,15 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
   let recoveryListener: Promise<() => void> | null = null;
   let stopLocalRecoveryListener: (() => void) | null = null;
 
-  /** Refresh every pane and the sidebar after sync changed Notes rows outside this workspace. */
-  function refreshAfterSync(): void {
+  /**
+   * Refresh every pane and the sidebar after sync changed Notes rows outside this workspace, at once for the first
+   * notice of a burst and once more for the rest.
+   */
+  const refreshAfterSync = coalesceRefresh(async () => {
     notesConflicts.invalidate();
-    for (const pane of panes) {
-      void pane.store.refreshAfterSync()
-        .catch((error: unknown) => console.warn("Notes refresh after sync failed", error));
-    }
-  }
+    await Promise.all(Array.from(panes, (pane) => pane.store.refreshAfterSync()
+      .catch((error: unknown) => console.warn("Notes refresh after sync failed", error))));
+  }, (error: unknown) => console.warn("Notes refresh after sync failed", error));
 
   /**
    * Refresh every pane after sync applied Notes rows from another device, or after a recovery offer restored Notes
@@ -286,8 +288,11 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
     get previewPane(): NotesEditorPane | null { return preview; },
     get activePaneId(): string { return activePaneId; },
     activatePane,
-    /** Choose whether opening or focusing a preview moves the project selection to its note, as the Notes tab does. */
-    setPreviewsFollowProject(follow: boolean): void { previewsFollowProject = follow; },
+    /**
+     * Choose whether opening or focusing a note selects its project. Notes shown inside a project turns it off, since
+     * there the selected project is the tab's place.
+     */
+    setSelectionFollowsNotes(follow: boolean): void { selectionFollowsNotes = follow; },
     closePane,
     showPaneAs,
     closeContextualPage: () => preview ? closePreview() : closePane(main.id),
@@ -307,6 +312,10 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
     flushPendingWrites: async () => {
       for (const pane of panes) await pane.store.flushPendingWrites();
     },
+    /** Saves every pane's edits, then its undo history, before the window closes. */
+    prepareWindowClose: async () => {
+      for (const pane of panes) await pane.store.prepareToClose();
+    },
   };
   return new Proxy(workspace as NotesEditorStore & typeof workspace, {
     get(target, key): unknown {
@@ -325,7 +334,7 @@ const workspaces: Record<WorkspacePaneScope, NotesWorkspace> = {
   primary: createNotesWorkspace({ scope: "primary", remembersSelection: true }),
   secondary: createNotesWorkspace({ scope: "secondary", remembersSelection: false }),
 };
-for (const workspace of Object.values(workspaces)) registerWindowCloseFlusher(() => workspace.flushPendingWrites());
+for (const workspace of Object.values(workspaces)) registerWindowCloseFlusher(() => workspace.prepareWindowClose());
 
 /**
  * The window's primary Notes workspace: its shared workspace controls and the live editor that currently owns input

@@ -1,5 +1,5 @@
 use crate::links::{
-    LocalLinkResolver, block_id_from_local_notes_url, page_ids_from_local_notes_url,
+    LocalLinkResolver, PageLinks, block_id_from_local_notes_url, page_ids_from_local_notes_url,
 };
 use crate::models::NoteHtmlExportDiagnosticDto;
 use crate::transfers::html_export::format::{escape_attr, escape_html, relative_link};
@@ -36,7 +36,7 @@ pub(crate) fn render_page(input: HtmlRenderInput<'_>) -> HtmlRenderOutput {
         page_paths: input.page_paths,
         asset_paths: input.asset_paths,
         databases: input.databases,
-        local_link_resolver: input.local_link_resolver,
+        page_links: input.local_link_resolver.on_page(&input.page.row.id),
         diagnostics: Vec::new(),
         exported_block_count: 0,
         exported_comment_count: 0,
@@ -75,7 +75,7 @@ struct HtmlRenderer<'a> {
     page_paths: &'a HashMap<String, String>,
     asset_paths: &'a HashMap<String, String>,
     databases: &'a HashMap<String, ExportDatabase>,
-    local_link_resolver: &'a LocalLinkResolver,
+    page_links: PageLinks<'a>,
     diagnostics: Vec<NoteHtmlExportDiagnosticDto>,
     exported_block_count: i64,
     exported_comment_count: i64,
@@ -492,6 +492,7 @@ impl HtmlRenderer<'_> {
         let label = item
             .get("plain_text")
             .and_then(Value::as_str)
+            .filter(|label| !label.is_empty())
             .unwrap_or("Mention");
         if item
             .get("mention")
@@ -534,9 +535,7 @@ impl HtmlRenderer<'_> {
         comment_id: Option<&str>,
     ) -> String {
         if href.contains("#notes?") {
-            if let Some(page_id) =
-                page_ids_from_local_notes_url(href, self.local_link_resolver).first()
-            {
+            if let Some(page_id) = page_ids_from_local_notes_url(href, self.page_links).first() {
                 if let Some(path) = self.page_paths.get(page_id) {
                     let mut link = relative_link(self.current_page_path, path);
                     if let Some(block_id) = block_id_from_local_notes_url(href) {

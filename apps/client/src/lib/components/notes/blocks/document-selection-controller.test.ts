@@ -697,6 +697,31 @@ describe("Notes document selection", () => {
     h.destroy();
   });
 
+  it.each([1, 3])("leaves the caret in a text field outside a %i-block selection when the window resizes", async (count) => {
+    const h = harness(count);
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    h.editor(0).tabIndex = -1;
+    h.editor(0).focus();
+    h.key(0, "a", { ctrlKey: true });
+    expect(h.controller.selection).not.toBeNull();
+    const select = vi.spyOn(window.getSelection()!, "setBaseAndExtent");
+    const resize = async (): Promise<void> => {
+      window.dispatchEvent(new Event("resize"));
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    };
+
+    field.focus();
+    await resize();
+    expect(select).not.toHaveBeenCalled();
+
+    h.editor(0).focus();
+    await resize();
+    expect(select).toHaveBeenCalled();
+    field.remove();
+    h.destroy();
+  });
+
   it("repaints and edits the complete restored selection after replacement", async () => {
     class TestHighlight {
       constructor(...ranges: Range[]) { this.ranges = ranges; }
@@ -761,6 +786,24 @@ describe("Notes document selection", () => {
     h.key(0, "X");
     await vi.waitFor(() => expect(h.hydrate).toHaveBeenCalled());
     h.controller.clear();
+    h.key(0, "a", { ctrlKey: true });
+    h.key(0, "Y");
+    h.key(0, "Z");
+    release();
+    await vi.waitFor(() => expect(h.replace).toHaveBeenCalledExactlyOnceWith(h.ids, 0, Number.MAX_SAFE_INTEGER, "YZ", undefined, { anchor: { blockId: h.ids[0], offset: 0 }, focus: { blockId: h.ids[h.ids.length - 1], offset: Number.MAX_SAFE_INTEGER } }));
+    h.destroy();
+  });
+
+  it("types over a range selected again while an earlier replacement still loads", async () => {
+    const h = harness();
+    const missing = h.blocks.get(h.ids[2])!;
+    h.blocks.delete(missing.id);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    h.hydrate.mockImplementation(async () => { await gate; h.blocks.set(missing.id, missing); });
+    h.key(0, "a", { ctrlKey: true });
+    h.key(0, "X");
+    await vi.waitFor(() => expect(h.hydrate).toHaveBeenCalled());
     h.key(0, "a", { ctrlKey: true });
     h.key(0, "Y");
     h.key(0, "Z");

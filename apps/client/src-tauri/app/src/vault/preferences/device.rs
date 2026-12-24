@@ -14,7 +14,7 @@ const DEVICE_PREFERENCES_EXTENSION: &str = "json";
 
 /// The device preference file of `vault_id` under `app_config_dir`.
 pub(crate) fn device_file_path(app_config_dir: &Path, vault_id: &str) -> Result<PathBuf, String> {
-    ganbaru_handoff::protocol::validate_identifier("Ganbaru folder id", vault_id)?;
+    ganbaru_sync_network::protocol::validate_identifier("Ganbaru folder id", vault_id)?;
     Ok(app_config_dir
         .join(DEVICE_PREFERENCES_DIRECTORY)
         .join(format!("{vault_id}.{DEVICE_PREFERENCES_EXTENSION}")))

@@ -2,6 +2,7 @@
   import type { NotesMentionCatalog } from "./mention-data-controller.svelte";
   import { tick } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import { notesBlockAnchorId } from "$lib/notes/links/block-link";
   import { notesEmbeddedCalloutLayers } from "$lib/notes/block-types/callout-layout";
   import { notesBlockContextMenuPoint } from "$lib/notes/blocks/handle";
@@ -310,6 +311,9 @@
   } = $props();
 
   const { t } = getLocalization();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
+  const commentable = $derived(pageAccess().comment);
   let focusButton: HTMLButtonElement | null = $state(null);
   let slashOpen = $state(false);
   let columnDropTargetId = $state<string | null>(null);
@@ -447,6 +451,7 @@
   let contextMenuRequestId = 0;
 
   function openBlockContextMenu(event: MouseEvent): void {
+    if (!editable && !commentable) return;
     const point = notesBlockContextMenuPoint(event);
     if (point) contextMenuRequest = { ...point, id: ++contextMenuRequestId };
   }
@@ -465,9 +470,9 @@
   class:notes-block-drop-inside={dropPosition === "inside"}
   class:notes-block-drop-outdent={dropPosition === "outdent"}
   style={`--notes-depth: ${item.depth}`}
-  ondragover={(event) => onDragOver(block.id, event)}
-  ondragleave={(event) => onDragLeave(block.id, event)}
-  ondrop={(event) => onDrop(block.id, event)}
+  ondragover={(event) => { if (editable) onDragOver(block.id, event); }}
+  ondragleave={(event) => { if (editable) onDragLeave(block.id, event); }}
+  ondrop={(event) => { if (editable) onDrop(block.id, event); }}
   oncontextmenu={openBlockContextMenu}
 >
   <div
@@ -477,7 +482,10 @@
     {#if item.depth > 0}
       <div class="notes-block-indent shrink-0"></div>
     {/if}
+    {#if editable || commentable}
     <NotesBlockHandle
+      {editable}
+      {commentable}
       {contextMenuRequest}
       onTurnInto={openTurnIntoMenu}
       canSetColor={false}
@@ -493,9 +501,11 @@
       onDelete={() => onDelete(block.id)}
       onMenuOpenChange={(open) => onHandleMenuOpenChange(block.id, open)}
     />
+    {/if}
 
     <div class="relative min-w-0 flex-1">
       <section class="notes-column-layout my-1 min-w-0" aria-label={t("notes.blockType.columns")}>
+        {#if editable}
         <div class="notes-column-toolbar" role="toolbar" aria-label={t("notes.columnLayoutActions")}>
           <button
             type="button"
@@ -511,6 +521,7 @@
             <span class="sr-only">{t("notes.addColumn")}</span>
           </button>
         </div>
+        {/if}
         {#if columnItems.length === 0}
           <button
             bind:this={focusButton}
@@ -518,7 +529,7 @@
             class="min-h-8 w-full rounded px-1 text-left text-[0.8rem] text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onkeydown={handleKeydown}
             onclick={() => {
-              void Promise.resolve(onAddColumn(block.id, 0));
+              if (editable) void Promise.resolve(onAddColumn(block.id, 0));
             }}
           >
             {t("notes.emptyColumns")}
@@ -530,6 +541,7 @@
                 class="notes-column min-w-0"
                 aria-label={t("notes.column", columnIndex + 1)}
               >
+                {#if editable}
                 <div
                   class="notes-column-header"
                   role="toolbar"
@@ -603,6 +615,7 @@
                     {columnWidthPercent(columnIndex)}%
                   </span>
                 </div>
+                {/if}
                 {#if columnItem.items.length === 0}
                   <button
                     bind:this={focusButton}

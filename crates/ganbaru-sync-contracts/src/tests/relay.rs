@@ -1,15 +1,21 @@
 //! Relay records and relay asset chunks: frozen encodings, round trips, header authentication,
 //! slot checks, epochs, bounds, and chunk set reassembly.
 
+mod authorization;
+mod head;
+mod proposal;
+
 use super::fixtures::{
-    certificate_for, golden_chain, other_writer_id, other_writer_key, writer_key,
+    XorShift, certificate_for, golden_chain, other_writer_id, other_writer_key, writer_key,
 };
 use super::golden::assert_vector;
+use super::mutation::mutate;
 use crate::bounds::{
     MAX_RELAY_ASSET_BYTES, MAX_RELAY_ASSET_CHUNKS, MAX_RELAY_RECORD_PLAINTEXT_BYTES,
     RELAY_ASSET_CHUNK_BYTES,
 };
 use crate::codec::{CodecError, Writer};
+use crate::compatibility::OlderSide;
 use crate::crypto::{CryptoError, SPACE_KEY_BYTES, SpaceKey};
 use crate::ids::{SpaceId, hex};
 use crate::relay::{
@@ -260,16 +266,48 @@ fn a_relay_record_opens_only_with_the_key_of_its_epoch() {
     );
 }
 
+/// Whether `bytes` decode as a relay record that is its own canonical encoding and opens.
+fn record_decodes_canonically_and_opens(bytes: &[u8], key: &SpaceKey) -> bool {
+    let Ok(record) = RelayRecord::decode(bytes) else {
+        return false;
+    };
+    assert_eq!(record.encode(), bytes, "accepted a non-canonical encoding");
+    record.open(key).is_ok()
+}
+
+#[test]
+fn every_prefix_and_seeded_mutation_of_a_relay_record_fails_to_open() {
+    let key = space_key(1, 0x41);
+    let bytes = record(&key).encode();
+    assert!(record_decodes_canonically_and_opens(&bytes, &key));
+    for length in 0..bytes.len() {
+        assert!(
+            !record_decodes_canonically_and_opens(&bytes[..length], &key),
+            "{length}"
+        );
+    }
+    let mut random = XorShift::new(0x7265_0001);
+    for _ in 0..1_500 {
+        let mutated = mutate(&bytes, &mut random);
+        if mutated != bytes {
+            assert!(
+                !record_decodes_canonically_and_opens(&mutated, &key),
+                "{mutated:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn relay_record_bounds_and_versions_are_typed_rejections() {
     let key = space_key(1, 0x41);
     let bytes = record(&key).encode();
     let mut newer = bytes.clone();
     newer[4] = 2;
-    assert_eq!(
+    assert!(matches!(
         RelayRecord::decode(&newer).unwrap_err(),
-        RelayError::Version(2)
-    );
+        RelayError::Version(gap) if gap.remote == 2 && gap.older() == OlderSide::Local
+    ));
     let mut zero = bytes.clone();
     zero[4] = 0;
     assert_eq!(
@@ -492,10 +530,10 @@ fn relay_asset_chunk_lengths_and_counts_are_bounded() {
     let bytes = seal(1, 2, &[1]).unwrap().encode();
     let mut newer = bytes.clone();
     newer[4] = 2;
-    assert_eq!(
+    assert!(matches!(
         RelayAssetChunk::decode(&newer).unwrap_err(),
-        RelayError::Version(2)
-    );
+        RelayError::Version(gap) if gap.remote == 2 && gap.older() == OlderSide::Local
+    ));
     assert_eq!(
         RelayAssetChunk::decode(&bytes[..RELAY_ASSET_HEADER_BYTES + RELAY_NONCE_BYTES + 16])
             .unwrap_err(),

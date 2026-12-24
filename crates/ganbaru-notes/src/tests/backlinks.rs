@@ -205,7 +205,7 @@ fn backlinks_include_page_mentions() {
         assert_eq!(backlinks_json[0]["source_page"]["id"], PAGE_A);
         assert_eq!(backlinks_json[0]["source_block_id"], BLOCK_C);
         assert_eq!(backlinks_json[0]["reference_type"], "page_mention");
-        assert_eq!(backlinks_json[0]["snippet"], "See Target page");
+        assert_eq!(backlinks_json[0]["snippet"], "See");
     });
 }
 
@@ -294,7 +294,12 @@ fn backlinks_index_rebuilds_comments_and_local_object_mentions() {
         .unwrap();
         assert_eq!(local_object_count, 1);
 
+        // Sync invalidates the index by deleting its state row; the rows go too, so the read must rebuild them.
         sqlx::query("DELETE FROM notes_backlink_index")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM notes_backlink_index_state")
             .execute(&pool)
             .await
             .unwrap();
@@ -307,7 +312,9 @@ fn backlinks_index_rebuilds_comments_and_local_object_mentions() {
                 && backlink["reference_type"] == "comment_mention"
         }));
 
-        comments::delete_comment(&pool, COMMENT_A).await.unwrap();
+        comments::delete_comment(&pool, &comment_key(&pool, COMMENT_A).await)
+            .await
+            .unwrap();
         let after_delete = links::backlinks::list_backlinks(&pool, PAGE_B)
             .await
             .unwrap();

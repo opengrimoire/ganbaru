@@ -2,6 +2,11 @@ use serde::Deserialize;
 use sqlx::{Row, Sqlite, Transaction};
 use tauri::{AppHandle, Runtime};
 
+use super::chat_timeline::{
+    ChatStreamReplaySummary, ChatTimelineDatasetShape, ChatTimelineSeedSummary,
+    benchmark_thread_id, replay_chat_stream_with_idle_flush, seed_chat_timeline,
+};
+use crate::chat::ingestion::TauriChatChangeEmitter;
 use crate::db::connect_benchmark_database;
 use ganbaru_music_library::fixtures::{DenseMusicFixtureSummary, seed_dense_music_fixture};
 
@@ -309,8 +314,8 @@ async fn insert_segment(
     sqlx::query(
         "INSERT OR REPLACE INTO pomodoro_segments
             (id, event_id, event_date, run_id, rhythm_position, phase,
-             planned_start, planned_end, actual_start, actual_end, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             planned_start, planned_end, actual_start, actual_end, status, end_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&segment.id)
     .bind(&segment.event_id)
@@ -323,6 +328,7 @@ async fn insert_segment(
     .bind(&segment.actual_start)
     .bind(&segment.actual_end)
     .bind(&segment.status)
+    .bind(segment_end_reason(&segment.status))
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("seed benchmark pomodoro segment: {e}"))?;
@@ -359,6 +365,12 @@ fn validate_payload(payload: &BenchmarkPomodoroHistoryPayload) -> Result<(), Str
         require_non_empty(&segment.planned_start, "planned_start")?;
         require_non_empty(&segment.planned_end, "planned_end")?;
         validate_status(&segment.status)?;
+        if segment.actual_end.is_some() != segment_end_reason(&segment.status).is_some() {
+            return Err(format!(
+                "pomodoro segment {} end does not match its status",
+                segment.id
+            ));
+        }
         for pause in &segment.pauses {
             require_non_empty(&pause.started_at, "pause.started_at")?;
             if !matches!(pause.reason.as_str(), "idle" | "manual" | "suspend") {
@@ -453,9 +465,50 @@ fn validate_break_phase(phase: &str) -> Result<(), String> {
     }
 }
 
+/// The end reason a seeded segment records for its status, since a closed segment always
+/// says why it ended and an active one never does.
+fn segment_end_reason(status: &str) -> Option<&'static str> {
+    match status {
+        "completed" => Some("completed"),
+        "interrupted" => Some("stopped"),
+        _ => None,
+    }
+}
+
 fn validate_status(status: &str) -> Result<(), String> {
     match status {
         "completed" | "interrupted" | "active" => Ok(()),
         _ => Err(format!("invalid pomodoro segment status: {status}")),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkChatTimelineSeedRequest {
+    thread_id: String,
+    shape: ChatTimelineDatasetShape,
+}
+
+/// Seeds one Chat timeline dataset into the benchmark database.
+#[tauri::command]
+pub async fn benchmark_seed_chat_timeline<R: Runtime>(
+    app: AppHandle<R>,
+    request: BenchmarkChatTimelineSeedRequest,
+) -> Result<ChatTimelineSeedSummary, String> {
+    let thread_id = benchmark_thread_id(&request.thread_id)?;
+    let pool = connect_benchmark_database(app).await?;
+    seed_chat_timeline(&pool, &thread_id, request.shape).await
+}
+
+/// Replays the Chat stream flood into a seeded benchmark thread through the production event
+/// ingestor, announcing each stored change to the webviews as a provider session does.
+#[tauri::command]
+pub async fn benchmark_replay_chat_stream<R: Runtime>(
+    app: AppHandle<R>,
+    thread_id: String,
+) -> Result<ChatStreamReplaySummary, String> {
+    let thread_id = benchmark_thread_id(&thread_id)?;
+    let pool = connect_benchmark_database(app.clone()).await?;
+    let emitter = std::sync::Arc::new(TauriChatChangeEmitter::new(app));
+    replay_chat_stream_with_idle_flush(pool, emitter, &thread_id).await
 }

@@ -17,10 +17,17 @@ fn copy_limits_reject_a_large_page_without_creating_a_partial_copy() {
         .execute(&pool)
         .await
         .unwrap();
-        let error = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
-            .await
-            .err()
-            .unwrap();
+        let error = writes::duplicate_page(
+            &pool,
+            PAGE_A,
+            NoteDuplicatePage {
+                title: None,
+                destination: None,
+            },
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(error.contains("record limit"), "{error}");
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM notes_pages")
             .fetch_one(&pool)
@@ -47,10 +54,17 @@ fn copy_limits_reject_excessive_block_depth_without_truncating_content() {
         .execute(&pool)
         .await
         .unwrap();
-        let error = writes::duplicate_page(&pool, PAGE_A, NoteDuplicatePage { title: None })
-            .await
-            .err()
-            .unwrap();
+        let error = writes::duplicate_page(
+            &pool,
+            PAGE_A,
+            NoteDuplicatePage {
+                title: None,
+                destination: None,
+            },
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(error.contains("nesting limit"), "{error}");
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM notes_blocks")
             .fetch_one(&pool)
@@ -122,7 +136,7 @@ fn copy_limits_accumulate_database_source_bytes_across_one_compound_edit() {
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 70)
              INSERT INTO notes_data_source_properties
                  (data_source_id, property_id, sync_key, name, type, config, order_key)
-             SELECT ?1, 'bulk-' || i, 'pending:bulk-' || i, 'Bulk ' || i, 'rich_text',
+             SELECT ?1, 'bulk-' || i, 'key-bulk-' || i, 'Bulk ' || i, 'rich_text',
                     json_object('description', replace(hex(zeroblob(250 * 1024)), '00', 'x')),
                     'a0'
              FROM n",

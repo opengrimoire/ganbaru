@@ -14,6 +14,8 @@ export interface SidebarOrderDragOptions {
   save: (orderedIds: string[]) => Promise<void>;
   /** Describes the list in the error logged when a save fails. */
   description: string;
+  /** Called when a touch hold on an item ends without moving it, such as to open its actions. */
+  onHoldRelease?: (id: string, event: PointerEvent) => void;
 }
 
 /**
@@ -44,6 +46,7 @@ export function createSidebarOrderDrag(options: SidebarOrderDragOptions) {
     canStart: () => options.enabled() && !saving,
     commit: (id, targetIndex) => save(movedToIndex(siblingsOf(id), id, targetIndex)),
     touchHold: true,
+    onHoldRelease: options.onHoldRelease,
   });
 
   /** Whether `id` has a sibling to swap with one place up (`-1`) or down (`1`). */

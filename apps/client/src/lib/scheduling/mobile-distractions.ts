@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listDistractionsPhoneApps, type DistractionsPhoneApp } from "$lib/api/distractions";
 import { translate } from "$lib/i18n/translator.svelte";
 
 const PLUGIN_COMMAND = "plugin:ganbaru-mobile-distractions";
@@ -21,11 +22,7 @@ export interface MobileDistractionsAccessStatus {
   accessibility: boolean;
 }
 
-export interface MobileDistractionsAppCandidate {
-  name: string;
-  packageName: string;
-}
-
+export type MobileDistractionsAppCandidate = DistractionsPhoneApp;
 
 /** Read whether Android has granted the two accesses required for app enforcement. */
 export async function mobileDistractionsAccessStatus(): Promise<MobileDistractionsAccessStatus> {
@@ -42,8 +39,12 @@ export async function openMobileDistractionsAccessibilitySettings(): Promise<voi
   await invoke(`${PLUGIN_COMMAND}|openAccessibilitySettings`);
 }
 
-/** List launchable Android applications that are safe to select for blocking. */
+/**
+ * List launchable Android applications that are safe to select for blocking: the phone's own on Android, and the
+ * ones the phones in sync share anywhere else.
+ */
 export async function listMobileDistractionsApps(): Promise<MobileDistractionsAppCandidate[]> {
+  if (__GANBARU_BUILD_PLATFORM__ !== "android") return await listDistractionsPhoneApps();
   return await invoke<MobileDistractionsAppCandidate[]>(`${PLUGIN_COMMAND}|listLaunchableApps`);
 }
 

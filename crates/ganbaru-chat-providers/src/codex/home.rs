@@ -10,9 +10,6 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-const MAX_CUSTOM_MODELS: usize = 128;
-const MAX_CUSTOM_MODEL_BYTES: usize = 256;
-const MAX_CUSTOM_MODEL_LABEL_BYTES: usize = 160;
 #[cfg(windows)]
 const MAX_SHIM_BYTES: u64 = 64 * 1024;
 const SHARED_DIRECTORY_NAMES: &[&str] = &[
@@ -35,9 +32,6 @@ const SHADOW_LOCAL_ENTRY_NAMES: &[&str] = &["log", "memories", "tmp"];
 pub struct CodexProviderSettings {
     pub shadow_home_path: Option<String>,
     pub refresh_mcp_before_turn: bool,
-    pub allow_custom_models: bool,
-    pub custom_model_ids: Vec<String>,
-    pub custom_model_labels: BTreeMap<String, String>,
 }
 
 impl CodexProviderSettings {
@@ -45,47 +39,13 @@ impl CodexProviderSettings {
         if configuration.provider_config.schema_version != 1 {
             return Err(ChatError::validation(
                 "providerConfig.schemaVersion",
-                "Codex provider config schema is unsupported",
+                "OpenAI provider config schema is unsupported",
             ));
         }
         let settings: Self = serde_json::from_value(configuration.provider_config.value.clone())
             .map_err(|_| {
-                ChatError::validation("providerConfig", "Codex provider config is invalid")
+                ChatError::validation("providerConfig", "OpenAI provider config is invalid")
             })?;
-        if settings.custom_model_ids.len() > MAX_CUSTOM_MODELS
-            || settings.custom_model_ids.iter().any(|model| {
-                model.trim().is_empty()
-                    || model.len() > MAX_CUSTOM_MODEL_BYTES
-                    || model.chars().any(char::is_control)
-            })
-        {
-            return Err(ChatError::validation(
-                "providerConfig.customModelIds",
-                "Codex custom model configuration is invalid",
-            ));
-        }
-        if !settings.allow_custom_models && !settings.custom_model_ids.is_empty() {
-            return Err(ChatError::validation(
-                "providerConfig.customModelIds",
-                "Codex custom models require the advanced custom-model option",
-            ));
-        }
-        let custom_ids = settings.custom_model_ids.iter().collect::<BTreeSet<_>>();
-        if settings
-            .custom_model_labels
-            .iter()
-            .any(|(model_id, label)| {
-                !custom_ids.contains(model_id)
-                    || label.trim().is_empty()
-                    || label.len() > MAX_CUSTOM_MODEL_LABEL_BYTES
-                    || label.chars().any(char::is_control)
-            })
-        {
-            return Err(ChatError::validation(
-                "providerConfig.customModelLabels",
-                "Codex custom model labels are invalid",
-            ));
-        }
         if settings
             .shadow_home_path
             .as_deref()
@@ -93,7 +53,7 @@ impl CodexProviderSettings {
         {
             return Err(ChatError::validation(
                 "providerConfig.shadowHomePath",
-                "Codex shadow home path cannot be empty",
+                "OpenAI shadow home path cannot be empty",
             ));
         }
         Ok(settings)
@@ -113,7 +73,7 @@ impl CodexHomeLayout {
         organizational_authority: bool,
     ) -> ChatResult<ContinuationGroupId> {
         let mut digest = Sha256::new();
-        digest.update(b"ganbaru-chat-codex-home-v2\0");
+        digest.update(b"ganbaru-chat-codex-home-v1\0");
         digest.update(path_identity_bytes(&self.shared_home));
         digest.update([u8::from(organizational_authority)]);
         ContinuationGroupId::new(format!("codex-home-{:x}", digest.finalize()))
@@ -143,11 +103,11 @@ pub fn resolve_codex_home_layout(
     if !shared_home.is_dir() {
         return Err(ChatError::validation(
             "providerHome",
-            "Codex home must be an existing directory",
+            "OpenAI home must be an existing directory",
         ));
     }
     let shared_home = fs::canonicalize(&shared_home).map_err(|_| {
-        ChatError::validation("providerHome", "Codex home could not be canonicalized")
+        ChatError::validation("providerHome", "OpenAI home could not be canonicalized")
     })?;
     let Some(shadow_home) = settings.shadow_home_path.as_deref() else {
         return Ok(CodexHomeLayout {
@@ -160,7 +120,7 @@ pub fn resolve_codex_home_layout(
     if paths_resolve_equal(&shared_home, &effective_home) {
         return Err(ChatError::validation(
             "providerConfig.shadowHomePath",
-            "Codex shadow home must differ from the shared home",
+            "OpenAI shadow home must differ from the shared home",
         ));
     }
     Ok(CodexHomeLayout {
@@ -179,13 +139,13 @@ pub fn materialize_codex_shadow_home(layout: &mut CodexHomeLayout) -> ChatResult
     layout.effective_home = fs::canonicalize(&layout.effective_home).map_err(|_| {
         ChatError::validation(
             "providerConfig.shadowHomePath",
-            "Codex shadow home could not be canonicalized",
+            "OpenAI shadow home could not be canonicalized",
         )
     })?;
     if layout.shared_home == layout.effective_home {
         return Err(ChatError::validation(
             "providerConfig.shadowHomePath",
-            "Codex shadow home resolves to the shared home",
+            "OpenAI shadow home resolves to the shared home",
         ));
     }
     if !ganbaru_atomic_files::is_owned_by_current_user(&layout.effective_home)
@@ -193,7 +153,7 @@ pub fn materialize_codex_shadow_home(layout: &mut CodexHomeLayout) -> ChatResult
     {
         return Err(ChatError::validation(
             "providerConfig.shadowHomePath",
-            "Codex shadow home must belong to the current user",
+            "OpenAI shadow home must belong to the current user",
         ));
     }
     for directory in SHARED_DIRECTORY_NAMES {
@@ -243,8 +203,8 @@ pub fn codex_process_environment(
     layout: &CodexHomeLayout,
 ) -> ChatResult<BTreeMap<String, String>> {
     let mut environment = BTreeMap::new();
-    for name in minimal_inherited_environment_names() {
-        if let Ok(value) = std::env::var(name) {
+    for name in crate::host_path::BASE_VARIABLE_NAMES {
+        if let Some(value) = crate::host_path::host_variable(name) {
             if !value.contains('\0') {
                 environment.insert((*name).to_string(), value);
             }
@@ -261,7 +221,7 @@ pub fn codex_process_environment(
         {
             return Err(ChatError::validation(
                 "environment",
-                "Codex environment contains a prohibited entry",
+                "OpenAI environment contains a prohibited entry",
             ));
         }
         environment.insert(name.clone(), value.clone());
@@ -347,7 +307,7 @@ pub fn resolve_codex_executable(
     if configured.is_empty() || configured.contains('\0') {
         return Err(ChatError::validation(
             "executable",
-            "Codex executable is required",
+            "OpenAI executable is required",
         ));
     }
     let candidate = if path_has_separator(configured) {
@@ -370,7 +330,7 @@ fn ensure_shared_link(layout: &CodexHomeLayout, entry: &str) -> ChatResult<()> {
             if !metadata.file_type().is_symlink() {
                 return Err(ChatError::validation(
                     "providerConfig.shadowHomePath",
-                    format!("Codex shadow entry '{entry}' already contains local data"),
+                    format!("OpenAI shadow entry '{entry}' already contains local data"),
                 ));
             }
             verify_link_target(&link, &target, entry)
@@ -395,7 +355,7 @@ fn verify_link_target(link: &Path, target: &Path, entry: &str) -> ChatResult<()>
     if !metadata.file_type().is_symlink() {
         return Err(ChatError::validation(
             "providerConfig.shadowHomePath",
-            format!("Codex shadow entry '{entry}' is not a shared link"),
+            format!("OpenAI shadow entry '{entry}' is not a shared link"),
         ));
     }
     let existing_target = fs::read_link(link).map_err(|_| shadow_home_error())?;
@@ -411,7 +371,7 @@ fn verify_link_target(link: &Path, target: &Path, entry: &str) -> ChatResult<()>
     if resolved != target {
         return Err(ChatError::validation(
             "providerConfig.shadowHomePath",
-            format!("Codex shadow entry '{entry}' points to a different location"),
+            format!("OpenAI shadow entry '{entry}' points to a different location"),
         ));
     }
     Ok(())
@@ -421,7 +381,7 @@ fn reject_symlink(path: &Path, entry: &str) -> ChatResult<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => Err(ChatError::validation(
             "providerConfig.shadowHomePath",
-            format!("Codex private shadow entry '{entry}' cannot be a symlink"),
+            format!("OpenAI private shadow entry '{entry}' cannot be a symlink"),
         )),
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -519,25 +479,6 @@ fn path_identity_bytes(path: &Path) -> Vec<u8> {
     }
 }
 
-fn minimal_inherited_environment_names() -> &'static [&'static str] {
-    #[cfg(windows)]
-    {
-        &[
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "WINDIR",
-            "USERPROFILE",
-            "TEMP",
-            "TMP",
-        ]
-    }
-    #[cfg(not(windows))]
-    {
-        &["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]
-    }
-}
-
 fn path_has_separator(value: &str) -> bool {
     value.contains('/') || value.contains('\\') || Path::new(value).is_absolute()
 }
@@ -617,7 +558,7 @@ fn resolve_windows_command_shim(
     if metadata.len() > MAX_SHIM_BYTES {
         return Err(ChatError::new(
             ChatErrorCode::ConfigurationInvalid,
-            "Codex Windows command shim is too large to inspect safely",
+            "OpenAI Windows command shim is too large to inspect safely",
             true,
         ));
     }
@@ -627,7 +568,7 @@ fn resolve_windows_command_shim(
     let end = lower.find(marker).ok_or_else(|| {
         ChatError::new(
             ChatErrorCode::ConfigurationInvalid,
-            "Codex Windows shim does not reference the official Codex entry point",
+            "OpenAI Windows shim does not reference the official OpenAI entry point",
             true,
         )
     })? + marker.len();
@@ -667,7 +608,7 @@ fn resolve_windows_command_shim(
 fn executable_missing_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::ExecutableMissing,
-        "Codex executable could not be resolved",
+        "OpenAI executable could not be resolved",
         true,
     )
 }
@@ -675,7 +616,7 @@ fn executable_missing_error() -> ChatError {
 fn shadow_home_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::ConfigurationInvalid,
-        "Codex shadow home could not be prepared safely",
+        "OpenAI shadow home could not be prepared safely",
         true,
     )
 }
@@ -683,7 +624,7 @@ fn shadow_home_error() -> ChatError {
 fn identifier_error(_error: String) -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Codex continuation identity could not be created",
+        "OpenAI continuation identity could not be created",
         false,
     )
 }

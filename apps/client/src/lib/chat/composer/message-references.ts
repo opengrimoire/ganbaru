@@ -46,6 +46,10 @@ export function chatReferenceSemanticKey(reference: ChatMessageReference): strin
       return `workspace-path:${reference.workingFolderId}:${reference.pathKind}:${reference.relativePath}`;
     case "executionEnvironment":
       return `execution-environment:${reference.executionEnvironmentId}`;
+    case "task":
+      return `task:${reference.taskId}`;
+    case "notesPage":
+      return `notes-page:${reference.pageId}`;
   }
 }
 

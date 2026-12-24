@@ -17,6 +17,7 @@
     ProjectLucideIconNode,
   } from "$lib/projects/icons/lucide-catalog.generated";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { Theme } from "$lib/themes";
   import { cn } from "$lib/utils";
   import LucideNodeIcon from "./LucideNodeIcon.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -34,7 +35,8 @@
     skinTonePanelOpen = $bindable(false),
     askIconColorEveryTime,
     showColorControl,
-    colorSelectionBorder,
+    theme,
+    touch = false,
     gridScrollable,
     gridCanScrollUp,
     gridCanScrollDown,
@@ -45,7 +47,6 @@
     primaryLucideCategoryOptions,
     automaticIconColor,
     iconColorLabel,
-    iconColorSwatch,
     iconColorStyle,
     lucideRecentPreviewValue,
     onScroll,
@@ -69,7 +70,9 @@
     skinTonePanelOpen: boolean;
     askIconColorEveryTime: boolean;
     showColorControl: boolean;
-    colorSelectionBorder: string;
+    theme: Theme;
+    /** Uses color swatches sized for touch. */
+    touch?: boolean;
     gridScrollable: boolean;
     gridCanScrollUp: boolean;
     gridCanScrollDown: boolean;
@@ -80,7 +83,6 @@
     primaryLucideCategoryOptions: readonly IconPickerLucideCategoryOption[];
     automaticIconColor: string;
     iconColorLabel: (color: IconPickerColor) => string;
-    iconColorSwatch: (color: EventColor) => string;
     iconColorStyle: (color: EventColor) => string;
     lucideRecentPreviewValue: (rawValue: string) => string;
     onScroll: () => void;
@@ -103,7 +105,7 @@
 </script>
 
 <div class="flex shrink-0 items-center gap-2 px-3 pt-3">
-  <div class="field flex h-8 min-w-0 flex-1 items-center gap-2 py-0">
+  <div class="field flex min-w-0 flex-1 items-center gap-2 py-0">
     <Search size={14} strokeWidth={1.75} class="shrink-0 text-muted-foreground" />
     <input
       bind:value={iconQuery}
@@ -125,10 +127,10 @@
       color={iconColor}
       label={t("projects.iconPicker.iconColor")}
       askEveryTime={askIconColorEveryTime}
-      {colorSelectionBorder}
+      {theme}
+      {touch}
       automaticColor={automaticIconColor}
       colorLabel={iconColorLabel}
-      colorSwatch={iconColorSwatch}
       onSelect={onSelectIconColor}
       onOpen={() => { onDefaultIconColorPanelOpen(); skinTonePanelOpen = false; }}
       onAskEveryTimeChange={onAskIconColorEveryTimeChange}

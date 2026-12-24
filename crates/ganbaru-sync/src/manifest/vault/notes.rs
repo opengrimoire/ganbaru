@@ -27,7 +27,8 @@
 //! comment, and template JSON name the files they reference. Project history asset pins are a
 //! device table whose asset ids keep pinned files from the sweep.
 //!
-//! Search, link, backlink, asset reference, and rollup indexes and their state rows are derived.
+//! Search, link, backlink, asset reference, and rollup indexes, their state rows, and the search
+//! queue are derived.
 //! Undo state, edit receipts, read and mute state, notification settings and notifications, view
 //! state, and every history table stay on the device. Ids 310 to 351 are reserved.
 
@@ -77,12 +78,18 @@ pub const ASSET_CLASS_NAMES: &[&str] = &[
     FILES_CLASS.name,
 ];
 
-/// `notes_local_users`.
-pub const LOCAL_USERS_TABLE: TableId = TableId(288);
 /// `notes_folders`.
 pub const FOLDERS_TABLE: TableId = TableId(289);
 /// `notes_pages`.
 pub const PAGES_TABLE: TableId = TableId(290);
+/// A trigger that queues the changed row for the Notes search index, engine writes included.
+const fn search_queue(name: &'static str) -> DomainTrigger {
+    DomainTrigger {
+        name,
+        policy: TriggerPolicy::DerivedIndex,
+    }
+}
+
 /// `notes_page_aliases`.
 pub const ALIASES_TABLE: TableId = TableId(291);
 /// `notes_blocks`.
@@ -150,14 +157,10 @@ pub const MAX_TEMPLATE_BLOCKS: usize = 1_024;
 pub const MAX_FOLDER_DEPTH: u8 = 64;
 /// Greatest database row hierarchy depth, as Notes checks it.
 pub const MAX_ROW_DEPTH: u8 = 32;
-
-/// Local user field groups.
-pub mod local_user_group {
-    use super::{GroupId, group_id};
-
-    /// `created_time`.
-    pub const CREATED: GroupId = group_id(0);
-}
+/// Greatest block nesting depth, as Notes checks it.
+pub const MAX_BLOCK_DEPTH: u8 = 64;
+/// Greatest page nesting depth through blocks, databases, and data sources, as Notes checks it.
+pub const MAX_PAGE_DEPTH: u8 = 64;
 
 /// Folder field groups.
 pub mod folder_group {
@@ -594,7 +597,7 @@ const LAST_EDITED_TIME: ColumnSpec = timestamp("last_edited_time");
 
 /// A table keyed by `id` that the Notes adapter checks; each table overrides what it declares.
 const BASE: TableSpec = TableSpec {
-    id: LOCAL_USERS_TABLE,
+    id: FOLDERS_TABLE,
     name: "",
     key_column: "id",
     groups: &[],
@@ -618,20 +621,7 @@ const BASE: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
-};
-
-/// `notes_local_users`.
-pub const LOCAL_USERS: TableSpec = TableSpec {
-    id: LOCAL_USERS_TABLE,
-    name: "notes_local_users",
-    groups: &[group(
-        local_user_group::CREATED,
-        "created",
-        MergeKind::Immutable,
-        &[CREATED_TIME],
-        &[],
-    )],
-    ..BASE
+    creator_bound: false,
 };
 
 /// `notes_folders`.
@@ -716,13 +706,17 @@ pub const PAGES: TableSpec = TableSpec {
                 reference_column("folder_id", FOLDERS_TABLE, OnDelete::SetNull),
             ],
         ),
-        reference(
-            page_group::PROJECT,
-            "project",
-            &[optional_row_key("project_id")],
-            PROJECTS_TABLE,
-            OnDelete::SetNull,
-        ),
+        // A move out of a project concurrent with its deletion offers the page for recovery.
+        GroupSpec {
+            recoverable: true,
+            ..reference(
+                page_group::PROJECT,
+                "project",
+                &[optional_row_key("project_id")],
+                PROJECTS_TABLE,
+                OnDelete::Cascade,
+            )
+        },
         reference(
             page_group::ROW_PARENT,
             "row_parent",
@@ -762,6 +756,10 @@ pub const PAGES: TableSpec = TableSpec {
             &["folder_id", "child_block_id", "parent_data_source_id"],
             page_group::PLACEMENT,
         ),
+        within(
+            &["in_trash", "trashed_time", "trash_owner"],
+            page_group::LIFECYCLE,
+        ),
     ],
     tree: Some(TreeSpec {
         parent_group: page_group::ROW_PARENT,
@@ -772,6 +770,10 @@ pub const PAGES: TableSpec = TableSpec {
         gated("notes_pages_local_nesting_insert"),
         gated("notes_pages_local_nesting_update"),
         gated("notes_pages_park_child_page_blocks"),
+        search_queue("notes_search_dirty_page_insert"),
+        search_queue("notes_search_dirty_page_update"),
+        search_queue("notes_search_dirty_page_links_update"),
+        search_queue("notes_search_dirty_page_delete"),
     ],
     ..BASE
 };
@@ -806,11 +808,16 @@ pub const ALIASES: TableSpec = TableSpec {
         ),
         updated(alias_group::UPDATED),
     ],
-    resolutions: &[Resolution::DuplicateRepair {
+    resolutions: &[Resolution::SpaceUnique {
         columns: &["normalized_alias"],
         collation: Collation::Binary,
     }],
     redirects: true,
+    triggers: &[
+        search_queue("notes_search_dirty_alias_insert"),
+        search_queue("notes_search_dirty_alias_update"),
+        search_queue("notes_search_dirty_alias_delete"),
+    ],
     ..BASE
 };
 
@@ -883,6 +890,12 @@ pub const BLOCKS: TableSpec = TableSpec {
         &["parent_page_id", "parent_block_id"],
         block_group::PLACEMENT,
     )],
+    triggers: &[
+        search_queue("notes_search_dirty_block_insert"),
+        search_queue("notes_search_dirty_block_update"),
+        search_queue("notes_search_dirty_block_type_update"),
+        search_queue("notes_search_dirty_block_delete"),
+    ],
     ..BASE
 };
 
@@ -993,6 +1006,10 @@ pub const DATABASES: TableSpec = TableSpec {
         updated(database_group::UPDATED),
     ],
     hook_columns: &["parent_type", "parent_page_id", "parent_block_id"],
+    triggers: &[
+        search_queue("notes_search_dirty_database_insert"),
+        search_queue("notes_search_dirty_database_update"),
+    ],
     ..BASE
 };
 
@@ -1039,6 +1056,10 @@ pub const DATA_SOURCES: TableSpec = TableSpec {
             OnDelete::SetNull,
         ),
         updated(data_source_group::UPDATED),
+    ],
+    triggers: &[
+        search_queue("notes_search_dirty_data_source_insert"),
+        search_queue("notes_search_dirty_data_source_update"),
     ],
     ..BASE
 };
@@ -1207,6 +1228,11 @@ pub const PROPERTIES: TableSpec = TableSpec {
         prefix: Some(PROPERTY_KEY_PREFIX),
         key_inputs: &["data_source_id", "property_id"],
     }),
+    triggers: &[
+        search_queue("notes_search_dirty_property_insert"),
+        search_queue("notes_search_dirty_property_update"),
+        search_queue("notes_search_dirty_property_delete"),
+    ],
     ..KEYED
 };
 
@@ -1253,6 +1279,11 @@ pub const OPTIONS: TableSpec = TableSpec {
         prefix: Some(OPTION_KEY_PREFIX),
         key_inputs: &["data_source_id", "property_id", "option_id"],
     }),
+    triggers: &[
+        search_queue("notes_search_dirty_option_insert"),
+        search_queue("notes_search_dirty_option_update"),
+        search_queue("notes_search_dirty_option_delete"),
+    ],
     ..KEYED
 };
 
@@ -1283,6 +1314,11 @@ pub const VALUES: TableSpec = TableSpec {
         prefix: Some(VALUE_KEY_PREFIX),
         key_inputs: &["page_id", "property_id"],
     }),
+    triggers: &[
+        search_queue("notes_search_dirty_value_insert"),
+        search_queue("notes_search_dirty_value_update"),
+        search_queue("notes_search_dirty_value_delete"),
+    ],
     ..KEYED
 };
 
@@ -1312,6 +1348,11 @@ pub const RELATION_EDGES: TableSpec = TableSpec {
         prefix: Some(RELATION_EDGE_KEY_PREFIX),
         key_inputs: &["source_page_id", "source_property_id", "target_page_id"],
     }),
+    triggers: &[
+        search_queue("notes_search_dirty_edge_insert"),
+        search_queue("notes_search_dirty_edge_update"),
+        search_queue("notes_search_dirty_edge_delete"),
+    ],
     ..KEYED
 };
 
@@ -1416,6 +1457,8 @@ pub const THREADS: TableSpec = TableSpec {
             thread_group::STATUS,
         ),
     ],
+    creator_bound: true,
+    triggers: &[search_queue("notes_search_dirty_thread_update")],
     ..BASE
 };
 
@@ -1492,6 +1535,12 @@ pub const COMMENTS: TableSpec = TableSpec {
         ),
         updated(comment_group::UPDATED),
     ],
+    creator_bound: true,
+    triggers: &[
+        search_queue("notes_search_dirty_comment_insert"),
+        search_queue("notes_search_dirty_comment_update"),
+        search_queue("notes_search_dirty_comment_delete"),
+    ],
     ..BASE
 };
 
@@ -1542,7 +1591,7 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
             "content",
             &[
                 row_key("block_id"),
-                row_key("created_by"),
+                text("created_by", MAX_NAME_CHARS),
                 optional_text("display_name", MAX_TEXT_CHARS),
                 offset("range_start", 0),
                 offset("range_end", 1),
@@ -1552,10 +1601,11 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
                 text("suffix_text", MAX_CONTEXT_CHARS),
                 CREATED_TIME,
             ],
-            &[
-                reference_column("block_id", BLOCKS_TABLE, OnDelete::Cascade),
-                reference_column("created_by", LOCAL_USERS_TABLE, OnDelete::Cascade),
-            ],
+            &[reference_column(
+                "block_id",
+                BLOCKS_TABLE,
+                OnDelete::Cascade,
+            )],
         ),
         group(
             suggestion_group::STATUS,
@@ -1564,14 +1614,11 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
             &[
                 text("status", MAX_NAME_CHARS),
                 optional_timestamp("accepted_at"),
-                optional_row_key("accepted_by"),
+                optional_text("accepted_by", MAX_NAME_CHARS),
                 optional_timestamp("rejected_at"),
-                optional_row_key("rejected_by"),
+                optional_text("rejected_by", MAX_NAME_CHARS),
             ],
-            &[
-                reference_column("accepted_by", LOCAL_USERS_TABLE, OnDelete::SetNull),
-                reference_column("rejected_by", LOCAL_USERS_TABLE, OnDelete::SetNull),
-            ],
+            &[],
         ),
         updated(suggestion_group::UPDATED),
     ],
@@ -1589,6 +1636,7 @@ pub const SUGGESTIONS: TableSpec = TableSpec {
             suggestion_group::STATUS,
         ),
     ],
+    creator_bound: true,
     ..BASE
 };
 
@@ -1645,6 +1693,7 @@ pub const ASSETS: TableSpec = TableSpec {
         },
     ],
     resolutions: &[within(&["kind", "content_type"], asset_group::CONTENT)],
+    triggers: &[search_queue("notes_search_dirty_asset_update")],
     ..BASE
 };
 
@@ -1692,7 +1741,6 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         last: 351,
     },
     tables: &[
-        LOCAL_USERS,
         FOLDERS,
         PAGES,
         BLOCKS,
@@ -1720,6 +1768,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         "notes_data_source_rollup_cache",
         "notes_link_facts",
         "notes_link_facts_state",
+        "notes_search_dirty",
         "notes_search_fts",
         "notes_search_index",
         "notes_search_index_state",
@@ -1727,7 +1776,14 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         "notes_unresolved_link_index_state",
     ],
     local: &[
-        device("notes_block_view_state"),
+        DeviceTable {
+            triggers: &[
+                search_queue("notes_search_dirty_view_state_insert"),
+                search_queue("notes_search_dirty_view_state_update"),
+                search_queue("notes_search_dirty_view_state_delete"),
+            ],
+            ..device("notes_block_view_state")
+        },
         device("notes_comment_thread_mutes"),
         device("notes_comment_thread_reads"),
         device("notes_edit_receipts"),
@@ -1780,6 +1836,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         },
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[PAGE_ICONS_CLASS, PAGE_COVERS_CLASS, FILES_CLASS],
 };

@@ -5,7 +5,7 @@ use super::authority::{self, AuthorityView, LateChangesView, OutboxEntryView};
 use super::contests::{self, ContestsDto};
 use super::host::{AppHost, SyncHost};
 use super::recovery::{self, RecoveryAction, RecoveryChoice, RecoveryEntryView};
-use super::recovery_kit::{self, KIT_LOCK, RecoveryKitState};
+use super::recovery_kit::{self, RecoveryKitState};
 #[cfg(desktop)]
 use super::service::{AuthorityAction, AuthorityAnswer, ForceRequest, LateDecision};
 use super::service::{SyncRuntime, blocking};
@@ -18,9 +18,9 @@ use ganbaru_sync_contracts::bounds::{MAX_DEVICE_ID_BYTES, MAX_WRITERS_PER_SPACE}
 use ganbaru_sync_contracts::ids::parse_hex;
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, KitCode, LateResolution};
+use ganbaru_sync_replica::authority::RECOVERY_KIT_LOCK;
 use ganbaru_sync_replica::quarantine::Quarantine;
 use serde::Deserialize;
-#[cfg(desktop)]
 use serde::Serialize;
 use std::time::Duration;
 use tauri::ipc::Channel;
@@ -29,7 +29,6 @@ use tauri::{AppHandle, Runtime, State, Webview};
 /// How long a recovery action may wait for the service to run it.
 const RECOVERY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long Reset sync state may wait for the service to run it.
-#[cfg(desktop)]
 const RESET_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long an authority action may wait for the service to run it.
 #[cfg(desktop)]
@@ -94,15 +93,20 @@ pub fn sync_now(runtime: State<'_, SyncRuntime>) {
 /// Reports whether the phone app is in the foreground. Going to the background stops the
 /// member listener before the command returns, so the phone listens only while it is visible;
 /// coming to the foreground reports what background passes applied, so views left loaded reload,
-/// and runs a pass, which starts the listener when this phone is a linked member.
+/// and runs a pass, which starts the listener when this phone is an enrolled member.
+///
+/// Coming to the foreground also removes the system notifications posted for rows of the
+/// notifications list, and reports whether one of them was tapped. Going to the background marks
+/// the rows unread then as announced, so a later background pass posts only newer ones.
 #[cfg(any(mobile, test))]
 #[tauri::command]
 pub async fn sync_set_foreground<R: Runtime>(
     app: AppHandle<R>,
     runtime: State<'_, SyncRuntime>,
     visible: bool,
-) -> Result<(), String> {
+) -> Result<ForegroundReport, String> {
     runtime.set_foreground(visible);
+    let mut report = ForegroundReport::default();
     if visible {
         let changes = super::background_changes::take();
         if !changes.is_empty() {
@@ -112,10 +116,57 @@ pub async fn sync_set_foreground<R: Runtime>(
                 .await;
         }
         runtime.sync_now();
+        report.open_notifications = take_phone_notices(&app).await;
     } else {
         AppHost::of(&app).stop_serving_members().await;
+        match tauri::Manager::path(&app).app_config_dir() {
+            Ok(config_dir) => {
+                if let Err(error) = crate::notifications::phone::mark_seen(&config_dir).await {
+                    eprintln!("phone notifications: {error}");
+                }
+            }
+            Err(error) => eprintln!("phone notifications: find app config directory: {error}"),
+        }
     }
-    Ok(())
+    Ok(report)
+}
+
+/// What the app learns when it reports coming to the foreground.
+#[cfg(any(mobile, test))]
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForegroundReport {
+    /// A notification for a row of the notifications list opened the app, so it shows the list.
+    pub open_notifications: bool,
+}
+
+/// Removes the posted phone notifications and returns whether one of them opened the app. The
+/// plugin call blocks on the Android main thread, so it runs on the blocking pool.
+#[cfg(any(mobile, test))]
+async fn take_phone_notices<R: Runtime>(app: &AppHandle<R>) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        use ganbaru_mobile_sync::MobileSyncExt;
+        let Some(plugin) = app.mobile_sync() else {
+            return false;
+        };
+        match tauri::async_runtime::spawn_blocking(move || plugin.take_phone_notices()).await {
+            Ok(Ok(opened)) => opened,
+            Ok(Err(error)) => {
+                eprintln!("{error}");
+                false
+            }
+            Err(error) => {
+                eprintln!("take phone notifications: {error}");
+                false
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 /// Pauses or resumes exchanges on this device. Local changes keep sealing while paused.
@@ -161,10 +212,11 @@ pub async fn sync_recovery_discard(
         .map(|_| ())
 }
 
-/// Resets sync state on the coordinating computer: unlinks every device linked for the vault,
-/// clears the engine tables and this installation's writer state, and founds a new space that
-/// republishes every current row. Unlinked devices pair again. A client refuses it.
-#[cfg(desktop)]
+/// Resets sync state on the coordinating computer or a removed device: removes every device
+/// enrolled for the vault and clears the engine tables and this installation's writer state. A
+/// computer then founds a new space that republishes every current row, unless it lost its
+/// sync network key; a phone or a computer without its key enrolls again after a restart. Unenrolled
+/// devices pair again. A client refuses it.
 #[tauri::command]
 pub async fn sync_reset_state(runtime: State<'_, SyncRuntime>) -> Result<(), String> {
     let reply = runtime.request_reset()?;
@@ -224,7 +276,7 @@ pub async fn sync_quarantine_lift<R: Runtime>(
     Ok(())
 }
 
-/// Seals a handover that makes this linked admin desktop the anchor of the vault's sync space,
+/// Seals a handover that makes this enrolled admin desktop the anchor of the vault's sync space,
 /// after an exchange that leaves it current with the coordinator. Returns the authorization
 /// revision of the handover.
 #[cfg(desktop)]
@@ -236,7 +288,7 @@ pub async fn sync_take_anchor(runtime: State<'_, SyncRuntime>) -> Result<u64, St
     }
 }
 
-/// On the coordinating computer, proposes making a linked desktop an admin with the admin key
+/// On the coordinating computer, proposes making an enrolled desktop an admin with the admin key
 /// it sent at pairing, so it can take the anchor.
 #[cfg(desktop)]
 #[tauri::command]
@@ -256,7 +308,6 @@ pub async fn sync_promote_device(
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn sync_regenerate_recovery_kit(runtime: State<'_, SyncRuntime>) -> Result<(), String> {
-    let _kit = KIT_LOCK.lock().await;
     match run_authority(&runtime, AuthorityAction::RegenerateRecoveryKit).await? {
         AuthorityAnswer::RecoveryKit => Ok(()),
         _ => Err("sync answered the recovery kit request with something else".to_string()),
@@ -274,7 +325,6 @@ pub async fn sync_rotate_recovery_kit(
     kit_code: String,
 ) -> Result<(), String> {
     let kit_code = KitCode::new(kit_code);
-    let _kit = KIT_LOCK.lock().await;
     match run_authority(&runtime, AuthorityAction::RotateRecoveryKit(kit_code)).await? {
         AuthorityAnswer::RecoveryKit => Ok(()),
         _ => Err("sync answered the recovery kit request with something else".to_string()),
@@ -287,7 +337,7 @@ pub async fn sync_rotate_recovery_kit(
 pub async fn sync_recovery_kit_state<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<RecoveryKitState, String> {
-    let _kit = KIT_LOCK.lock().await;
+    let _kit = RECOVERY_KIT_LOCK.lock().await;
     let pool = crate::db::connect_active_vault_for_sync(&app).await?;
     let mut conn = acquire_kit_connection(&pool).await?;
     recovery_kit::state(
@@ -299,10 +349,10 @@ pub async fn sync_recovery_kit_state<R: Runtime>(
 }
 
 /// Creates or replaces the recovery kit of an active vault that does not sync yet; its public
-/// keys found the charter when the vault first links.
+/// keys found the charter when the vault first enrolls a device.
 #[tauri::command]
 pub async fn sync_create_recovery_kit<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    let _kit = KIT_LOCK.lock().await;
+    let _kit = RECOVERY_KIT_LOCK.lock().await;
     let pool = crate::db::connect_active_vault_for_sync(&app).await?;
     let mut conn = acquire_kit_connection(&pool).await?;
     recovery_kit::create(
@@ -322,7 +372,7 @@ pub async fn sync_recovery_kit_saved<R: Runtime>(
     app: AppHandle<R>,
     last_group: String,
 ) -> Result<bool, String> {
-    let _kit = KIT_LOCK.lock().await;
+    let _kit = RECOVERY_KIT_LOCK.lock().await;
     let pool = crate::db::connect_active_vault_for_sync(&app).await?;
     let mut conn = acquire_kit_connection(&pool).await?;
     recovery_kit::confirm_saved(
@@ -365,7 +415,7 @@ pub struct EntryTarget {
     revision: u64,
 }
 
-/// Forces the anchor to this linked desktop after the anchor is lost: an admin desktop signs
+/// Forces the anchor to this enrolled desktop after the anchor is lost: an admin desktop signs
 /// the handover with its admin key, any other enrolled desktop with the recovery admin key
 /// `kit_code` derives, which then also promotes it to admin. A kit handover continues from
 /// `point`, a kit point the contest view offers, or by default from the point the engine

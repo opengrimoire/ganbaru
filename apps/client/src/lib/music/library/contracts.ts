@@ -1,3 +1,5 @@
+import { mapSyncDeviceRef, type SyncDeviceRef } from "$lib/api/sync";
+
 export type MusicLibrarySourceKind = "local-file" | "youtube-video";
 export type MusicMediaKind = "audio" | "video" | "unknown";
 export type MusicReviewState = "unreviewed" | "reviewed" | "deferred" | "ignored";
@@ -12,7 +14,6 @@ export type MusicRelinkPlanState = "planning" | "ready" | "applied" | "cancelled
 export type MusicRelinkMatchKind = "exact" | "likely" | "ambiguous" | "missing" | "new";
 export type MusicRepairMatchStrength = "exact" | "likely" | "weak";
 export type MusicWeight = "rarely" | "less-often" | "normal" | "more-often" | "much-more-often";
-export type MusicIntendedUse = "general" | "focus" | "reading" | "relaxation" | "energizing";
 export type MusicItemSignal = "lyrics" | "sudden-changes" | "high-intensity" | "calm" | "repetitive" | "energizing";
 export type MusicSnoozeScope = "playlist" | "all-playlists";
 export type MusicRepeatMode = "off" | "all" | "one";
@@ -43,7 +44,6 @@ export interface MusicPlaylistCreate {
   shuffleEnabled: boolean;
   mixEnabled: boolean;
   repeatMode: MusicRepeatMode;
-  intendedUses: MusicIntendedUse[];
   createdAtMs: number;
 }
 export interface MusicPlaylistUpdate extends Omit<MusicPlaylistCreate, "createdAtMs"> {
@@ -189,14 +189,6 @@ export interface MusicSnoozeWrite {
 }
 export interface MusicInterchangeImportResult { playlistCount: number; itemCount: number; membershipCount: number; assignmentCount: number }
 export interface MusicItemSignalsWrite { itemIds: string[]; signals: MusicItemSignal[]; updatedAtMs: number }
-/** Source collection save; Rust derives the collection key from the kind and its root or playlist id. */
-export interface MusicCollectionWrite {
-  kind: MusicCollectionKind;
-  name: string;
-  localRootId: string | null;
-  youtubePlaylistId: string | null;
-  updatedAtMs: number;
-}
 /** Local root creation; the receipt id is the derived source collection key. */
 export interface MusicLocalRootCreate {
   rootId: string;
@@ -290,7 +282,6 @@ export interface MusicPlaylistSummary {
   shuffleEnabled: boolean;
   mixEnabled: boolean;
   repeatMode: MusicRepeatMode;
-  intendedUses: MusicIntendedUse[];
   /** Playlists sort by `(orderKey, id)` compared by code unit, never by locale. */
   orderKey: string;
   totalCount: number;
@@ -541,7 +532,6 @@ export interface MusicPlaylist {
   shuffleEnabled: boolean;
   mixEnabled: boolean;
   repeatMode: MusicRepeatMode;
-  intendedUses: MusicIntendedUse[];
   /** Playlists sort by `(orderKey, id)` compared by code unit, never by locale. */
   orderKey: string;
   createdAtMs: number;
@@ -550,6 +540,10 @@ export interface MusicPlaylist {
 }
 export interface MusicSearchRebuildResult { indexedItemCount: number; schemaVersion: number; fingerprint: string; rebuiltAtMs: number }
 export interface LocalRootBinding { rootId: string; folderPath: string | null; status: LocalRootBindingStatus }
+/** A device that has a folder linked for a local root, as every device of the vault records it. */
+export interface MusicLocalRootDevice { rootId: string; device: SyncDeviceRef }
+/** This device and the devices that have a folder linked for each local root. */
+export interface MusicLocalRootDevices { thisDevice: SyncDeviceRef; links: MusicLocalRootDevice[] }
 
 const sourceKinds = ["local-file", "youtube-video"] as const;
 const mediaKinds = ["audio", "video", "unknown"] as const;
@@ -565,7 +559,6 @@ const relinkPlanStates = ["planning", "ready", "applied", "cancelled"] as const;
 const relinkMatchKinds = ["exact", "likely", "ambiguous", "missing", "new"] as const;
 const repairMatchStrengths = ["exact", "likely", "weak"] as const;
 const weights = ["rarely", "less-often", "normal", "more-often", "much-more-often"] as const;
-const intendedUses = ["general", "focus", "reading", "relaxation", "energizing"] as const;
 const signals = ["lyrics", "sudden-changes", "high-intensity", "calm", "repetitive", "energizing"] as const;
 const snoozeScopes = ["playlist", "all-playlists"] as const;
 const repeatModes = ["off", "all", "one"] as const;
@@ -693,7 +686,6 @@ function parsePlaylistSummary(value: unknown, label: string): MusicPlaylistSumma
   const row = object(value, label); return {
     id: string(row.id, `${label}.id`), name: string(row.name, `${label}.name`), icon: string(row.icon, `${label}.icon`),
     shuffleEnabled: boolean(row.shuffleEnabled, `${label}.shuffleEnabled`), mixEnabled: boolean(row.mixEnabled, `${label}.mixEnabled`), repeatMode: enumeration(row.repeatMode, repeatModes, `${label}.repeatMode`),
-    intendedUses: array(row.intendedUses, (entry, entryLabel) => enumeration(entry, intendedUses, entryLabel), `${label}.intendedUses`),
     orderKey: string(row.orderKey, `${label}.orderKey`),
     totalCount: number(row.totalCount, `${label}.totalCount`), eligibleCount: number(row.eligibleCount, `${label}.eligibleCount`), unavailableCount: number(row.unavailableCount, `${label}.unavailableCount`),
     snoozedCount: number(row.snoozedCount, `${label}.snoozedCount`), localCount: number(row.localCount, `${label}.localCount`), onlineCount: number(row.onlineCount, `${label}.onlineCount`), version: number(row.version, `${label}.version`),
@@ -743,10 +735,18 @@ function parseRoot(value: unknown, label: string): MusicLocalRoot { const row = 
 export const parseRoots = (value: unknown): MusicLocalRoot[] => array(value, parseRoot, "music roots");
 function parseCollection(value: unknown, label: string): MusicSourceCollection { const row = object(value, label); return { id: string(row.id, `${label}.id`), kind: enumeration(row.kind, collectionKinds, `${label}.kind`), identityKey: string(row.identityKey, `${label}.identityKey`), name: string(row.name, `${label}.name`), localRootId: nullable(row.localRootId, string, `${label}.localRootId`), youtubePlaylistId: nullable(row.youtubePlaylistId, string, `${label}.youtubePlaylistId`), refreshState: enumeration(row.refreshState, refreshStates, `${label}.refreshState`), lastSuccessfulRefreshAtMs: nullable(row.lastSuccessfulRefreshAtMs, number, `${label}.lastSuccessfulRefreshAtMs`), previousSuccessfulRefreshAtMs: nullable(row.previousSuccessfulRefreshAtMs, number, `${label}.previousSuccessfulRefreshAtMs`), lastRefreshErrorCode: nullable(row.lastRefreshErrorCode, string, `${label}.lastRefreshErrorCode`), snapshotGeneration: number(row.snapshotGeneration, `${label}.snapshotGeneration`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), version: number(row.version, `${label}.version`), discoveryEnabled: boolean(row.discoveryEnabled, `${label}.discoveryEnabled`), removedAtMs: nullable(row.removedAtMs, number, `${label}.removedAtMs`) }; }
 export const parseCollections = (value: unknown): MusicSourceCollection[] => array(value, parseCollection, "music collections");
-export function parsePlaylist(value: unknown): MusicPlaylist { const row = object(value, "music playlist"); return { id: string(row.id, "music playlist.id"), name: string(row.name, "music playlist.name"), icon: string(row.icon, "music playlist.icon"), shuffleEnabled: boolean(row.shuffleEnabled, "music playlist.shuffleEnabled"), mixEnabled: boolean(row.mixEnabled, "music playlist.mixEnabled"), repeatMode: enumeration(row.repeatMode, repeatModes, "music playlist.repeatMode"), intendedUses: array(row.intendedUses, (entry, label) => enumeration(entry, intendedUses, label), "music playlist.intendedUses"), orderKey: string(row.orderKey, "music playlist.orderKey"), createdAtMs: number(row.createdAtMs, "music playlist.createdAtMs"), updatedAtMs: number(row.updatedAtMs, "music playlist.updatedAtMs"), version: number(row.version, "music playlist.version") }; }
+export function parsePlaylist(value: unknown): MusicPlaylist { const row = object(value, "music playlist"); return { id: string(row.id, "music playlist.id"), name: string(row.name, "music playlist.name"), icon: string(row.icon, "music playlist.icon"), shuffleEnabled: boolean(row.shuffleEnabled, "music playlist.shuffleEnabled"), mixEnabled: boolean(row.mixEnabled, "music playlist.mixEnabled"), repeatMode: enumeration(row.repeatMode, repeatModes, "music playlist.repeatMode"), orderKey: string(row.orderKey, "music playlist.orderKey"), createdAtMs: number(row.createdAtMs, "music playlist.createdAtMs"), updatedAtMs: number(row.updatedAtMs, "music playlist.updatedAtMs"), version: number(row.version, "music playlist.version") }; }
 function parseBinding(value: unknown, label: string): LocalRootBinding { const row = object(value, label); return { rootId: string(row.rootId, `${label}.rootId`), folderPath: nullable(row.folderPath, string, `${label}.folderPath`), status: enumeration(row.status, rootStatuses, `${label}.status`) }; }
 export const parseBindings = (value: unknown): LocalRootBinding[] => array(value, parseBinding, "music root bindings");
 export const parseBindingResult = (value: unknown): LocalRootBinding => parseBinding(value, "music root binding");
+function parseRootDevice(value: unknown, label: string): MusicLocalRootDevice { const row = object(value, label); return { rootId: string(row.rootId, `${label}.rootId`), device: mapSyncDeviceRef(row.device, `${label}.device`) }; }
+export function parseRootDevices(value: unknown): MusicLocalRootDevices {
+  const row = object(value, "music root devices");
+  return {
+    thisDevice: mapSyncDeviceRef(row.thisDevice, "music root devices.thisDevice"),
+    links: array(row.links, parseRootDevice, "music root devices.links"),
+  };
+}
 function parsePlaylistPlaybackEntry(value: unknown, label: string): MusicPlaylistPlaybackEntry {
   const row = object(value, label);
   return {

@@ -168,3 +168,15 @@ export async function listNotesSidebarPages(
     trashed_parent_page_ids: shellStringArray(record.trashed_parent_page_ids, "trashed_parent_page_ids"),
   };
 }
+
+/** Counts the pages a person loses when a project is deleted: those outside Trash, without database rows. */
+export async function countProjectNotes(projectId: string): Promise<number> {
+  const dbUrl = await ensureDbUrl();
+  return shellNumber(await invoke<unknown>("notes_count_project_pages", { dbUrl, projectId }), "notes_count_project_pages response");
+}
+
+/** Read the project a page belongs to through its ancestors, or null for a page outside every project. */
+export async function loadNotesPageProjectId(pageId: string): Promise<string | null> {
+  const dbUrl = await ensureDbUrl();
+  return shellNullableString(await invoke<unknown>("notes_page_project", { dbUrl, pageId }), "notes_page_project response");
+}

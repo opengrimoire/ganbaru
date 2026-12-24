@@ -56,8 +56,6 @@ fn configuration(family_id: &str) -> ProviderInstanceConfig {
         "launchArguments": [],
         "environment": {},
         "credentialReferences": {},
-        "visibleModelIds": [],
-        "favoriteModelIds": [],
         "providerConfig": { "schemaVersion": 7, "value": { "future": true } },
         "futureCommonField": { "nested": [1, 2, 3] }
     }))
@@ -65,7 +63,7 @@ fn configuration(family_id: &str) -> ProviderInstanceConfig {
 }
 
 #[test]
-fn registry_lists_five_known_families_in_stable_order() {
+fn registry_lists_every_known_family_as_available_in_stable_order() {
     let metadata = ProviderDriverRegistry.list_metadata();
     let family_ids = metadata
         .iter()
@@ -74,40 +72,59 @@ fn registry_lists_five_known_families_in_stable_order() {
 
     assert_eq!(
         family_ids,
-        ["codex", "claude", "cursor", "grok", "opencode"]
+        [
+            "codex", "claude", "google", "grok", "github", "opencode", "kiro", "meta", "pi", "acp"
+        ]
     );
     assert_eq!(
         metadata
             .iter()
             .map(|entry| entry.display_name.as_str())
             .collect::<Vec<_>>(),
-        ["OpenAI", "Anthropic", "Cursor", "xAI", "OpenCode"]
+        [
+            "OpenAI",
+            "Anthropic",
+            "Google",
+            "xAI",
+            "GitHub",
+            "OpenCode",
+            "Kiro",
+            "Meta",
+            "Pi",
+            "ACP agent"
+        ]
     );
-    assert_eq!(
-        metadata[0].implementation_status,
-        ProviderImplementationStatus::Available
+    for entry in &metadata {
+        assert_eq!(
+            entry.implementation_status,
+            ProviderImplementationStatus::Available
+        );
+        assert!(entry.unavailable_reason.is_none());
+    }
+}
+
+#[test]
+fn generic_acp_driver_is_available_without_a_version_range() {
+    let mut configuration = configuration("acp");
+    configuration.provider_config = ganbaru_chat_contracts::models::VersionedJson {
+        schema_version: 1,
+        value: json!({}),
+    };
+    let driver = ProviderDriverRegistry.create_driver(configuration).unwrap();
+
+    assert_eq!(driver.metadata().display_name, "ACP agent");
+    assert!(driver.metadata().default_executable_candidates.is_empty());
+    assert!(driver.metadata().minimum_tested_cli_version.is_none());
+    assert!(
+        driver
+            .capabilities()
+            .supports(ganbaru_chat_contracts::models::ProviderCapability::Approvals)
     );
-    assert!(metadata[0].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[1].implementation_status,
-        ProviderImplementationStatus::Available
+    assert!(
+        !driver
+            .capabilities()
+            .supports(ganbaru_chat_contracts::models::ProviderCapability::StructuredQuestions)
     );
-    assert!(metadata[1].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[2].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[2].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[3].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[3].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[4].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[4].unavailable_reason.is_none());
 }
 
 #[test]
@@ -127,28 +144,6 @@ fn opencode_driver_is_available_with_a_version_floor() {
         driver
             .capabilities()
             .supports(ganbaru_chat_contracts::models::ProviderCapability::NativePlan)
-    );
-    assert!(
-        driver
-            .capabilities()
-            .entries
-            .iter()
-            .all(|entry| entry.supported)
-    );
-}
-
-#[test]
-fn cursor_driver_is_available_with_an_acp_version_floor() {
-    let mut configuration = configuration("cursor");
-    configuration.provider_config = ganbaru_chat_contracts::models::VersionedJson {
-        schema_version: 1,
-        value: json!({}),
-    };
-    let driver = ProviderDriverRegistry.create_driver(configuration).unwrap();
-
-    assert_eq!(
-        driver.metadata().minimum_tested_cli_version.as_deref(),
-        Some("2026.04.08")
     );
     assert!(
         driver
@@ -223,15 +218,27 @@ fn only_verified_providers_enforce_a_restricted_project_configuration() {
             ProjectConfigurationRestriction::Unavailable,
         ),
         (
-            "cursor",
-            json!({}),
-            ProjectConfigurationRestriction::Unavailable,
-        ),
-        (
             "grok",
             json!({}),
             ProjectConfigurationRestriction::Unavailable,
         ),
+        (
+            "google",
+            json!({}),
+            ProjectConfigurationRestriction::Unavailable,
+        ),
+        (
+            "github",
+            json!({}),
+            ProjectConfigurationRestriction::Unavailable,
+        ),
+        ("kiro", json!({}), ProjectConfigurationRestriction::Enforced),
+        (
+            "meta",
+            json!({}),
+            ProjectConfigurationRestriction::Unavailable,
+        ),
+        ("pi", json!({}), ProjectConfigurationRestriction::Enforced),
     ] {
         let mut configuration = configuration(family_id);
         configuration.provider_config = ganbaru_chat_contracts::models::VersionedJson {

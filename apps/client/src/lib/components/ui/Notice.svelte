@@ -64,6 +64,9 @@
 
   let retryState = $state<FeedbackState>("idle");
   let copyState = $state<FeedbackState>("idle");
+  /** Names the latest retry and copy press, so feedback from an earlier press never resets a later one. */
+  let retryCycle = 0;
+  let copyCycle = 0;
   let destroyed = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -77,14 +80,23 @@
     });
   }
 
-  async function settleFeedback(set: (state: FeedbackState) => void, state: FeedbackState): Promise<void> {
+  /**
+   * Shows `state` for a moment, then returns to idle unless a later press took over.
+   *
+   * @param set - Writes the feedback state.
+   * @param state - The feedback to show.
+   * @param isCurrent - Whether the press that shows this feedback is still the latest one.
+   */
+  async function settleFeedback(set: (state: FeedbackState) => void, state: FeedbackState, isCurrent: () => boolean): Promise<void> {
     set(state);
     await wait(FEEDBACK_MS);
-    if (!destroyed) set("idle");
+    if (!destroyed && isCurrent()) set("idle");
   }
 
   async function retry(): Promise<void> {
     if (!onRetry || retryState === "pending") return;
+    const cycle = ++retryCycle;
+    const isCurrent = (): boolean => cycle === retryCycle;
     retryState = "pending";
     const startedAt = performance.now();
     let succeeded = true;
@@ -96,19 +108,21 @@
     }
     const remaining = RETRY_MIN_SPIN_MS - (performance.now() - startedAt);
     if (remaining > 0) await wait(remaining);
-    if (destroyed) return;
-    if (succeeded) await settleFeedback((state) => { retryState = state; }, "done");
+    if (destroyed || !isCurrent()) return;
+    if (succeeded) await settleFeedback((state) => { retryState = state; }, "done", isCurrent);
     else retryState = "idle";
   }
 
   async function copyMessage(): Promise<void> {
     if (copyText === null) return;
+    const cycle = ++copyCycle;
+    const isCurrent = (): boolean => cycle === copyCycle;
     try {
       await writeTextToClipboard(copyText);
-      if (!destroyed) await settleFeedback((state) => { copyState = state; }, "done");
+      if (!destroyed && isCurrent()) await settleFeedback((state) => { copyState = state; }, "done", isCurrent);
     } catch (error: unknown) {
       console.warn("Notice copy failed", error);
-      if (!destroyed) await settleFeedback((state) => { copyState = state; }, "failed");
+      if (!destroyed && isCurrent()) await settleFeedback((state) => { copyState = state; }, "failed", isCurrent);
     }
   }
 
@@ -163,7 +177,6 @@
   .notice-floating { position: fixed; inset: 0; z-index: 100; width: fit-content; max-width: min(26rem, calc(100vw - 2rem)); height: fit-content; margin: auto; padding: 0.5rem 0.625rem; color: var(--popover-foreground); }
   .notice-icon { display: flex; height: 1lh; flex: 0 0 auto; align-items: center; color: var(--muted-foreground); }
   .notice-icon :global(svg) { width: 1.1em; height: 1.1em; }
-  .notice[data-notice-tone="warning"] .notice-icon { color: var(--status-tentative); }
   .notice-message { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
   .notice-actions { display: flex; min-height: 1lh; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.125em; margin-block: -0.125em; }
   .notice-action-icon { display: grid; width: 1.625em; height: 1.625em; flex: 0 0 auto; place-items: center; border-radius: var(--floating-item-radius); color: var(--muted-foreground); transition: background-color 120ms ease, color 120ms ease; }

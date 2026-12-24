@@ -1,6 +1,7 @@
 <script lang="ts">
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { musicErrorMessage } from "$lib/music/user-errors";
   import type { MusicSourceCollection } from "$lib/music/library/contracts";
   import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
@@ -41,7 +42,7 @@
       if (choice === "binding" && collection.localRootId) await controller.forgetBinding(collection.localRootId);
       else await controller.confirmRemoval(collection, choice === "orphans");
       onRemoved();
-    } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
+    } catch (cause) { error = musicErrorMessage(cause, t("music.errors.sourceRemoveFailed")); }
     finally { saving = false; }
   }
 </script>
@@ -84,7 +85,7 @@
 </MusicBuilderDialog>
 
 <style>
-  .choice-row { position: relative; display: grid; min-height: 2.75rem; cursor: pointer; grid-template-columns: 1.1rem minmax(0, 1fr); align-items: center; column-gap: 0.75rem; font-size: calc(0.8rem * var(--type-scale)); }
+  .choice-row { position: relative; display: grid; min-height: 2.75rem; cursor: pointer; grid-template-columns: 1.1rem minmax(0, 1fr); align-items: center; column-gap: 0.75rem; font-size: var(--text-sm); }
   .choice-input { position: absolute; height: 1px; width: 1px; overflow: hidden; opacity: 0; }
   .choice-control { display: grid; height: 1rem; width: 1rem; place-items: center; border: 1.5px solid color-mix(in srgb, var(--foreground) 28%, transparent); border-radius: 999px; }
   .choice-control::after { height: 0.45rem; width: 0.45rem; border-radius: 999px; background: var(--foreground); content: ""; opacity: 0; transform: scale(0.5); transition: opacity 100ms ease, transform 100ms ease; }

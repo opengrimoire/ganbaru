@@ -33,6 +33,11 @@ const backend = vi.hoisted(() => {
   };
 });
 
+vi.mock("$lib/build-info", () => ({
+  BUILD_REF: "0.0.0+test",
+  GITHUB_REPOSITORY: "opengrimoire/ganbaru",
+}));
+
 vi.mock("./component-registry", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./component-registry")>();
   return {

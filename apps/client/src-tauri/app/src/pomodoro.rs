@@ -15,10 +15,10 @@ pub(crate) use native_runtime::{
     FocusNativeContext, capture_native_context, native_control_in_context,
 };
 pub(crate) use native_runtime::{
-    invalidate_calendar, resume_after_vault_handoff, setup, stop_for_vault_handoff,
+    invalidate_calendar, resume_after_vault_replacement, setup, stop_for_vault_replacement,
 };
 
-/// A fresh Focus activity row of another linked device, named from the linked-device records.
+/// A fresh Focus activity row of another enrolled device, named from the enrolled-device records.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusOtherDeviceActivity {
@@ -51,7 +51,7 @@ fn name_activity(
         .collect()
 }
 
-/// Read what other linked devices are focusing on: their fresh running or paused activity rows,
+/// Read what other enrolled devices are focusing on: their fresh running or paused activity rows,
 /// newest first. Expired rows never count as focusing.
 #[tauri::command]
 pub async fn focus_device_activity<R: Runtime>(

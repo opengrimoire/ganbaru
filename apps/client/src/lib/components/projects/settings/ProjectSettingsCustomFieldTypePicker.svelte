@@ -1,15 +1,17 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import {
-    pickSelectPopoverGeometry,
+    measureNaturalWidth,
     type SelectPopoverGeometry,
-    type SelectPopoverRect,
   } from "$lib/utils/select-popover-position";
+  import { placeSelectPopover } from "$lib/utils/select-popover-placement";
   import { COLLECTION_PROPERTY_ICONS } from "$lib/components/collections/property-icons";
   import { projectCustomFieldKind } from "$lib/components/projects/list/property-kinds";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { projectCustomFieldTypeLabel } from "$lib/projects/display";
   import {
     PROJECT_CUSTOM_FIELD_TYPES,
@@ -17,6 +19,7 @@
   } from "$lib/projects/types";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
+  import { trackOutsideScroll } from "$lib/utils/outside-scroll";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
   let {
@@ -28,6 +31,7 @@
   } = $props();
 
   const { t } = getLocalization();
+  const viewport = getViewport();
 
   const CUSTOM_FIELD_TYPE_PICKER_ESTIMATED_HEIGHT = 224;
   const DEFAULT_CUSTOM_FIELD_TYPE_PICKER_GEOMETRY: SelectPopoverGeometry = {
@@ -47,55 +51,17 @@
   let pickerGeometry = $state<SelectPopoverGeometry>(DEFAULT_CUSTOM_FIELD_TYPE_PICKER_GEOMETRY);
   let pickerReady = $state(false);
 
-  function toSelectPopoverRect(rect: DOMRect): SelectPopoverRect {
-    return {
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-      left: rect.left,
-      width: rect.width,
-      height: rect.height,
-    };
-  }
-
-  function pickerBoundaryRect(): SelectPopoverRect {
-    const viewportRect: SelectPopoverRect = {
-      top: 0,
-      right: window.innerWidth,
-      bottom: window.innerHeight,
-      left: 0,
-      width: window.innerWidth,
-      height: window.innerHeight,
-    };
-    if (!triggerElement) return viewportRect;
-    const boundaryElement =
-      triggerElement.closest<HTMLElement>("[data-settings-content]")
-      ?? triggerElement.closest<HTMLElement>("[data-settings-modal-panel]");
-    if (!boundaryElement) return viewportRect;
-    const boundary = boundaryElement.getBoundingClientRect();
-    const top = Math.max(viewportRect.top, boundary.top);
-    const right = Math.min(viewportRect.right, boundary.right);
-    const bottom = Math.min(viewportRect.bottom, boundary.bottom);
-    const left = Math.max(viewportRect.left, boundary.left);
-    return {
-      top,
-      right,
-      bottom,
-      left,
-      width: Math.max(0, right - left),
-      height: Math.max(0, bottom - top),
-    };
-  }
-
   function computePickerPosition(): void {
     if (!triggerElement) return;
-    pickerGeometry = pickSelectPopoverGeometry({
-      triggerRect: toSelectPopoverRect(triggerElement.getBoundingClientRect()),
-      boundaryRect: pickerBoundaryRect(),
+    pickerGeometry = placeSelectPopover({
+      trigger: triggerElement,
+      popover: panelElement,
+      boundary: triggerElement.closest<HTMLElement>("[data-settings-content]")
+        ?? triggerElement.closest<HTMLElement>("[data-settings-modal-panel]"),
       contentHeight: panelElement
         ? panelElement.offsetHeight - (scrollElement?.clientHeight ?? 0) + (scrollElement?.scrollHeight ?? 0)
         : CUSTOM_FIELD_TYPE_PICKER_ESTIMATED_HEIGHT,
-      contentWidth: panelElement?.scrollWidth,
+      contentWidth: panelElement ? measureNaturalWidth(panelElement) : undefined,
       horizontalAlign: "end",
     });
     pickerReady = true;
@@ -127,6 +93,16 @@
     pickerOpen = false;
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
+
+  $effect(() => {
+    if (!pickerOpen) return;
+    // The trigger can move on every frame of the soft keyboard's slide.
+    viewport.visibleBottom;
+    void tick().then(() => { if (pickerOpen) computePickerPosition(); });
+  });
+
   $effect(() => {
     if (!pickerOpen) return;
     function handleClickOutside(event: MouseEvent): void {
@@ -136,26 +112,27 @@
       if (panelElement?.contains(target)) return;
       pickerOpen = false;
     }
-    function handleScroll(event: Event): void {
-      if (event.target instanceof Node && panelElement?.contains(event.target)) return;
-      pickerOpen = false;
-    }
     function handleResize(): void {
       computePickerPosition();
     }
     function handleKeydown(event: KeyboardEvent): void {
+      if (!paneShown()) return;
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       pickerOpen = false;
     }
     window.addEventListener("mousedown", handleClickOutside, true);
-    window.addEventListener("scroll", handleScroll, true);
+    const stopScrollTracking = trackOutsideScroll({
+      isInside: (node) => panelElement?.contains(node) ?? false,
+      onUserScroll: () => { pickerOpen = false; },
+      onLayoutScroll: computePickerPosition,
+    });
     window.addEventListener("resize", handleResize);
     window.addEventListener("keydown", handleKeydown, true);
     return () => {
       window.removeEventListener("mousedown", handleClickOutside, true);
-      window.removeEventListener("scroll", handleScroll, true);
+      stopScrollTracking();
       window.removeEventListener("resize", handleResize);
       window.removeEventListener("keydown", handleKeydown, true);
     };
@@ -171,7 +148,7 @@
   <button
     bind:this={triggerElement}
     type="button"
-    class="flex h-7 w-full max-w-full items-center justify-between gap-2 rounded-md border border-border bg-transparent px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent"
+    class="flex h-(--control-height) w-full max-w-full items-center justify-between gap-2 rounded-md border border-border bg-transparent px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent"
     aria-haspopup="listbox"
     aria-expanded={pickerOpen}
     aria-label={t("projects.customFields.fieldType")}

@@ -1,6 +1,6 @@
-use crate::local_user;
 use crate::models::{NoteSuggestionCreate, NoteSuggestionDto, NoteSuggestionRow};
 use crate::validation::require_uuid;
+use crate::{creator_keys, local_user};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 const SUGGESTION_MAX_TEXT_LENGTH: usize = 2000;
@@ -73,6 +73,11 @@ pub async fn create_suggestion(
         return Err("suggestion original text must exist in the block".to_string());
     }
     let local_user = local_user::current_local_user_tx(&mut tx).await?;
+    let suggestion_id = creator_keys::mint(
+        creator_keys::SUGGESTION_KEY_PREFIX,
+        &local_user.id,
+        request.id.trim(),
+    )?;
     sqlx::query(
         "INSERT INTO notes_suggestions (
             id,
@@ -88,7 +93,7 @@ pub async fn create_suggestion(
          )
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(request.id.trim())
+    .bind(&suggestion_id)
     .bind(&block.page_id)
     .bind(&block.id)
     .bind(&local_user.id)
@@ -101,7 +106,7 @@ pub async fn create_suggestion(
     .execute(&mut *tx)
     .await
     .map_err(|e| format!("create notes suggestion: {e}"))?;
-    let row = load_suggestion_row_tx(&mut tx, request.id.trim()).await?;
+    let row = load_suggestion_row_tx(&mut tx, &suggestion_id).await?;
     crate::project_history::mark_page_dirty_tx(&mut tx, &row.page_id, "suggestion_create", false)
         .await?;
     let local_author_name = local_user::local_author_name(&mut tx).await?;
@@ -131,7 +136,7 @@ async fn decide_suggestion(
     status: &'static str,
 ) -> Result<NoteSuggestionDto, String> {
     let suggestion_id = suggestion_id.trim();
-    require_uuid(suggestion_id, "suggestion_id")?;
+    creator_keys::require_creator_key(suggestion_id, "suggestion_id")?;
     let page_id: Option<String> =
         sqlx::query_scalar("SELECT page_id FROM notes_suggestions WHERE id = ?")
             .bind(suggestion_id)

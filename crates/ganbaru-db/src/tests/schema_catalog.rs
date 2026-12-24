@@ -46,10 +46,17 @@ async fn forged_vault(name: &str, edit: impl Fn(&str) -> String) -> (PathBuf, Pa
         .execute(&pool)
         .await
         .unwrap();
-    let mut transaction = pool.begin().await.unwrap();
     for migration in crate::up_migrations() {
+        // A no-transaction migration manages its own transaction, as sqlx runs it.
+        let mut connection = pool.acquire().await.unwrap();
+        if !migration.no_tx {
+            sqlx::raw_sql("BEGIN")
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+        }
         sqlx::raw_sql(sqlx::AssertSqlSafe(edit(migration.sql.as_str())))
-            .execute(&mut *transaction)
+            .execute(&mut *connection)
             .await
             .unwrap();
         sqlx::query(
@@ -59,11 +66,16 @@ async fn forged_vault(name: &str, edit: impl Fn(&str) -> String) -> (PathBuf, Pa
         .bind(migration.version)
         .bind(migration.description.as_ref())
         .bind(migration.checksum.as_ref())
-        .execute(&mut *transaction)
+        .execute(&mut *connection)
         .await
         .unwrap();
+        if !migration.no_tx {
+            sqlx::raw_sql("COMMIT")
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+        }
     }
-    transaction.commit().await.unwrap();
     pool.close().await;
     (directory, path)
 }
@@ -225,8 +237,8 @@ fn history_that_is_not_a_prefix_of_the_embedded_migrations_is_rejected() {
             (
                 "INSERT INTO _sqlx_migrations
                     (version, description, success, checksum, execution_time)
-                 SELECT version + 1, 'later', 1, X'00', 0 FROM _sqlx_migrations",
-                "does not match the current migration set",
+                 SELECT MAX(version) + 1, 'later', 1, X'00', 0 FROM _sqlx_migrations",
+                crate::NEWER_DATABASE_ERROR,
             ),
             (
                 "UPDATE _sqlx_migrations SET version = version - 1",

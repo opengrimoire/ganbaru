@@ -6,6 +6,7 @@ import {
 } from "$lib/calendar/event-notifications";
 import { parseCalendarDate } from "$lib/calendar/utils";
 import type { Translate } from "$lib/i18n/translator.svelte";
+import type { CalendarTimeFormat } from "$lib/stores/preference-options";
 import { localTimezone } from "$lib/stores/calendar/event-payloads";
 import { loadNativeCalendarWindow } from "$lib/stores/calendar/native-window";
 
@@ -56,6 +57,7 @@ interface MobileCalendarNotificationCopy {
 interface BuildNativeNotificationsOptions {
   nowMs: number;
   locale: string | readonly string[];
+  timeFormat: CalendarTimeFormat;
   t: Translate;
   titleFallback: string;
 }
@@ -117,6 +119,7 @@ export function buildNativeCalendarNotifications(
           formatEventNotificationBody(event, new Date(deadlineMs), {
             t: options.t,
             locale: options.locale,
+            timeFormat: options.timeFormat,
           }),
           1_000,
         ),
@@ -274,6 +277,7 @@ export class MobileCalendarNotificationScheduler {
   constructor(
     private readonly t: Translate,
     private readonly locale: () => string,
+    private readonly timeFormat: () => CalendarTimeFormat,
   ) {}
 
   reconcile(): Promise<void> {
@@ -303,6 +307,7 @@ export class MobileCalendarNotificationScheduler {
     const desired = buildNativeCalendarNotifications(events, {
       nowMs: Date.now(),
       locale: this.locale(),
+      timeFormat: this.timeFormat(),
       t: this.t,
       titleFallback: this.t("calendar.notification.titleFallback"),
     });

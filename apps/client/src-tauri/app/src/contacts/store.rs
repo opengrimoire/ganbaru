@@ -8,6 +8,7 @@ use ganbaru_contacts::{
 use ganbaru_sync::manifest::vault::contacts::CONTACT_ID_PREFIX;
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, Executor, FromRow, Sqlite, SqlitePool};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -87,6 +88,26 @@ impl RequestState {
     }
 }
 
+/// A final state a pending request moves to. A closed request never returns to pending, so the
+/// writers that close requests take only these targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClosedRequestState {
+    Accepted,
+    Declined,
+    Expired,
+}
+
+impl ClosedRequestState {
+    /// The stored state this closure writes.
+    pub(crate) const fn state(self) -> RequestState {
+        match self {
+            Self::Accepted => RequestState::Accepted,
+            Self::Declined => RequestState::Declined,
+            Self::Expired => RequestState::Expired,
+        }
+    }
+}
+
 pub(crate) fn now() -> DateTime<Utc> {
     std::time::SystemTime::now().into()
 }
@@ -136,12 +157,25 @@ pub(crate) fn color_from_row(value: i64) -> u8 {
         .unwrap_or(30)
 }
 
+/// The full name a stored card shares, `None` when the person shares none or the card does not
+/// verify or belongs to another key. Cards replicate between enrolled devices, so the read checks
+/// the card again instead of trusting the row.
+pub(crate) fn card_full_name(card: Option<&str>, public_key: &str) -> Option<String> {
+    let signed = ganbaru_contacts::decode_card_text(card?).ok()?;
+    if signed.card.public_key.to_text() != public_key || signed.card.full_name.is_empty() {
+        return None;
+    }
+    Some(signed.card.full_name)
+}
+
 #[derive(Debug, Clone, FromRow)]
 pub(crate) struct ContactRow {
     pub id: String,
     pub public_key: String,
     pub display_name: String,
     pub color: i64,
+    /// The person's signed card in text form, absent for a person blocked before any card arrived.
+    pub card: Option<String>,
     pub state: String,
     pub invite_trust: String,
     pub invite_trust_expires_at: Option<String>,
@@ -166,10 +200,12 @@ impl ContactRow {
             Some(&self.created_at),
             Some(&self.updated_at),
         ])?;
+        let full_name = card_full_name(self.card.as_deref(), &self.public_key);
         Ok(ContactView {
             id: self.id,
             public_key: self.public_key,
             display_name: self.display_name,
+            full_name,
             color: color_from_row(self.color),
             state,
             invite_trust: parse_trust(&self.invite_trust)?,
@@ -192,6 +228,8 @@ pub(crate) struct RequestRow {
     pub public_key: String,
     pub display_name: String,
     pub color: i64,
+    /// The requester's or recipient's signed card in text form.
+    pub card: String,
     pub endpoint_hint: String,
     pub coordinator_fingerprint: String,
     pub invite_trust: String,
@@ -225,6 +263,7 @@ impl RequestRow {
             public_key: self.public_key.clone(),
             contact_id: public_key.contact_id(),
             display_name: self.display_name.clone(),
+            full_name: card_full_name(Some(&self.card), &self.public_key),
             color: color_from_row(self.color),
             verification_code: public_key.verification_code(),
             invite_trust: parse_trust(&self.invite_trust)?,
@@ -240,11 +279,11 @@ impl RequestRow {
     }
 }
 
-const CONTACT_COLUMNS: &str = "id, public_key, display_name, color, state, invite_trust, \
+const CONTACT_COLUMNS: &str = "id, public_key, display_name, color, card, state, invite_trust, \
     invite_trust_expires_at, message_trust, message_trust_expires_at, accepted_at, blocked_at, \
     revision, created_at, updated_at";
 
-const REQUEST_COLUMNS: &str = "id, direction, public_key, display_name, color, \
+const REQUEST_COLUMNS: &str = "id, direction, public_key, display_name, color, card, \
     endpoint_hint, coordinator_fingerprint, invite_trust, message_trust, state, expires_at, \
     last_attempt_at, last_error_code, revision, created_at, updated_at";
 
@@ -282,6 +321,96 @@ where
     .map_err(|error| db_error("load contact", error))
 }
 
+/// The public keys of every person this vault blocks, whether or not they were ever a contact.
+pub(crate) async fn blocked_keys<'e, E>(executor: E) -> Result<HashSet<String>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let keys: Vec<String> =
+        sqlx::query_scalar("SELECT public_key FROM contacts WHERE state = 'blocked'")
+            .fetch_all(executor)
+            .await
+            .map_err(|error| db_error("list blocked people", error))?;
+    Ok(keys.into_iter().collect())
+}
+
+/// When this vault blocked each person it blocks, keyed by their public key. A row whose block
+/// time does not parse counts as blocked since the earliest time, so it hides everything later.
+pub(crate) async fn blocked_since<'e, E>(
+    executor: E,
+) -> Result<HashMap<String, DateTime<Utc>>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT public_key, blocked_at FROM contacts WHERE state = 'blocked'")
+            .fetch_all(executor)
+            .await
+            .map_err(|error| db_error("list blocked people", error))?;
+    Ok(rows
+        .into_iter()
+        .map(|(key, blocked_at)| {
+            let since = blocked_at
+                .and_then(|text| DateTime::parse_from_rfc3339(&text).ok())
+                .map_or(DateTime::<Utc>::MIN_UTC, |time| time.with_timezone(&Utc));
+            (key, since)
+        })
+        .collect())
+}
+
+/// Number of colors in the shared palette (`PALETTE_SIZE` in `calendar/types.ts`).
+const PALETTE_SIZE: i64 = 32;
+
+/// Degrees in a full turn of the hue circle a member directory row publishes.
+const FULL_TURN: i64 = 360;
+
+/// The palette slot a published hue falls in, matching `personColor` in the interface.
+fn palette_color_of_hue(hue: i64) -> u8 {
+    let turn = hue.rem_euclid(FULL_TURN);
+    u8::try_from(turn * PALETTE_SIZE / FULL_TURN).unwrap_or(0)
+}
+
+/// The name and palette color a person publishes in the member directory of a shared space
+/// this vault holds, `None` when no space lists them. A person in several spaces is read from
+/// one of them in a stable order.
+pub(crate) async fn member_directory_entry<'e, E>(
+    executor: E,
+    person: &PersonPublicKey,
+) -> Result<Option<(String, u8)>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let row: Option<(String, i64)> = sqlx::query_as(
+        "SELECT name, hue FROM collaboration_space_members WHERE person_id = ?
+         ORDER BY space_id LIMIT 1",
+    )
+    .bind(person.contact_id())
+    .fetch_optional(executor)
+    .await
+    .map_err(|error| db_error("load member directory row", error))?;
+    Ok(row.map(|(name, hue)| (name, palette_color_of_hue(hue))))
+}
+
+/// The name this vault knows a person by: the contact name when they are a contact, else the name
+/// they publish in the member directory of a shared space this vault holds, so people met through
+/// a shared space are named without being contacts. `None` when neither gives a name fit to show.
+pub(crate) async fn known_person_name(
+    pool: &SqlitePool,
+    person: &PersonPublicKey,
+) -> Result<Option<String>, String> {
+    let contact = contact_by_key(pool, &person.to_text())
+        .await?
+        .map(|contact| contact.display_name)
+        .filter(|name| ganbaru_collaboration::shows_name(name));
+    if contact.is_some() {
+        return Ok(contact);
+    }
+    Ok(member_directory_entry(pool, person)
+        .await?
+        .map(|(name, _)| name)
+        .filter(|name| ganbaru_collaboration::shows_name(name)))
+}
+
 #[cfg(test)]
 pub(crate) async fn contact_by_id<'e, E>(
     executor: E,
@@ -299,7 +428,7 @@ where
     .map_err(|error| db_error("load contact", error))
 }
 
-/// The row id of the contact for a person, derived from the public key so every linked device
+/// The row id of the contact for a person, derived from the public key so every enrolled device
 /// names the same person with the same row.
 pub(crate) fn contact_id(public_key: &str) -> String {
     format!("{CONTACT_ID_PREFIX}{public_key}")
@@ -310,10 +439,13 @@ pub(crate) struct NewContact<'a> {
     pub public_key: &'a str,
     pub display_name: &'a str,
     pub color: u8,
+    /// The person's verified signed card in text form, when one is known.
+    pub card: Option<&'a str>,
 }
 
 /// Creates or updates an active contact with the given trust grants. A blocked contact is left
-/// unchanged, because only an explicit unblock may clear a block. Returns whether a row was written.
+/// unchanged, because only an explicit unblock may clear a block. A known card replaces the
+/// stored one; callers check it against the pinned card first. Returns whether a row was written.
 pub(crate) async fn upsert_active_contact<'e, E>(
     executor: E,
     contact: NewContact<'_>,
@@ -328,12 +460,14 @@ where
     let id = contact_id(contact.public_key);
     let result = sqlx::query(
         "INSERT INTO contacts (
-            id, public_key, display_name, color, state, invite_trust, invite_trust_expires_at,
-            message_trust, message_trust_expires_at, accepted_at, blocked_at, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, NULL, ?, ?)
+            id, public_key, display_name, color, card, state, invite_trust,
+            invite_trust_expires_at, message_trust, message_trust_expires_at, accepted_at,
+            blocked_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, NULL, ?, ?)
          ON CONFLICT(public_key) DO UPDATE SET
             display_name = excluded.display_name,
             color = excluded.color,
+            card = coalesce(excluded.card, contacts.card),
             state = 'active',
             invite_trust = excluded.invite_trust,
             invite_trust_expires_at = excluded.invite_trust_expires_at,
@@ -347,6 +481,7 @@ where
     .bind(contact.public_key)
     .bind(contact.display_name)
     .bind(i64::from(contact.color))
+    .bind(contact.card)
     .bind(invite.kind.as_str())
     .bind(&invite.expires_at)
     .bind(message.kind.as_str())
@@ -373,9 +508,12 @@ where
     let id = contact_id(contact.public_key);
     sqlx::query(
         "INSERT INTO contacts (
-            id, public_key, display_name, color, state, invite_trust, invite_trust_expires_at,
-            message_trust, message_trust_expires_at, accepted_at, blocked_at, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, 'blocked', 'not_allowed', NULL, 'not_allowed', NULL, NULL, ?, ?, ?)
+            id, public_key, display_name, color, card, state, invite_trust,
+            invite_trust_expires_at, message_trust, message_trust_expires_at, accepted_at,
+            blocked_at, created_at, updated_at
+         ) VALUES (
+            ?, ?, ?, ?, ?, 'blocked', 'not_allowed', NULL, 'not_allowed', NULL, NULL, ?, ?, ?
+         )
          ON CONFLICT(public_key) DO UPDATE SET
             state = 'blocked',
             invite_trust = 'not_allowed',
@@ -389,6 +527,7 @@ where
     .bind(contact.public_key)
     .bind(contact.display_name)
     .bind(i64::from(contact.color))
+    .bind(contact.card)
     .bind(&time)
     .bind(&time)
     .bind(&time)
@@ -396,6 +535,24 @@ where
     .await
     .map_err(|error| db_error("block contact", error))?;
     Ok(())
+}
+
+/// The card text stored for a person, whatever their standing. Removing a contact keeps the
+/// card, so a later re-add is still checked against the key it pinned.
+pub(crate) async fn stored_contact_card<'e, E>(
+    executor: E,
+    public_key: &str,
+) -> Result<Option<String>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let card: Option<Option<String>> =
+        sqlx::query_scalar("SELECT card FROM contacts WHERE public_key = ?")
+            .bind(public_key)
+            .fetch_optional(executor)
+            .await
+            .map_err(|error| db_error("load contact card", error))?;
+    Ok(card.flatten())
 }
 
 /// Updates both trust scopes of an active contact. Returns false on a revision mismatch.
@@ -432,7 +589,7 @@ where
 /// Removes a contact in the given state by giving it the removed standing with no trust.
 /// Returns false on a revision or state mismatch.
 ///
-/// The row stays so a removal merges with concurrent edits on linked devices as a standing:
+/// The row stays so a removal merges with concurrent edits on enrolled devices as a standing:
 /// a concurrent block still wins, and a concurrent accept or trust change cannot revive the
 /// contact. Readers treat a removed row as no contact.
 pub(crate) async fn remove_contact<'e, E>(
@@ -475,7 +632,7 @@ where
     .map_err(|error| db_error("list contact requests", error))
 }
 
-/// Pending requests in both directions, newest first, one per direction and person. Linked
+/// Pending requests in both directions, newest first, one per direction and person. Enrolled
 /// devices can each store a pending row for the same person, so only the newest is listed.
 /// Handled requests, pending ones past their deadline, and ones created past the clock tolerance
 /// are never listed; the last would otherwise sort as newest and hide the person's real request.
@@ -535,7 +692,7 @@ where
         .map_err(|error| db_error("load contact request card", error))
 }
 
-/// The newest unexpired pending request in one direction with a person. Linked devices may
+/// The newest unexpired pending request in one direction with a person. Enrolled devices may
 /// each have stored one, so several rows can be pending at once.
 pub(crate) async fn pending_request<'e, E>(
     executor: E,
@@ -676,6 +833,7 @@ where
 }
 
 /// Removes pending rows in one direction from a person so a newer request can replace them.
+#[cfg(any(desktop, test))]
 pub(crate) async fn delete_pending<'e, E>(
     executor: E,
     direction: RequestDirection,
@@ -696,12 +854,75 @@ where
     Ok(())
 }
 
+/// Removes the pending requests sent to a person other than `kept`, which replaces them.
+pub(crate) async fn delete_other_pending_sent<'e, E>(
+    executor: E,
+    public_key: &str,
+    kept: &str,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "DELETE FROM contact_requests
+         WHERE direction = 'sent' AND public_key = ? AND state = 'pending' AND id <> ?",
+    )
+    .bind(public_key)
+    .bind(kept)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("replace pending contact requests", error))?;
+    Ok(())
+}
+
+/// Removes the pending sent request `id`, which never reached its recipient.
+#[cfg(any(desktop, test))]
+pub(crate) async fn delete_pending_sent<'e, E>(executor: E, id: &str) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "DELETE FROM contact_requests
+         WHERE id = ? AND direction = 'sent' AND state = 'pending'",
+    )
+    .bind(id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("remove an undelivered contact request", error))?;
+    Ok(())
+}
+
+/// Replaces the trust the pending sent request `id` grants once accepted.
+pub(crate) async fn set_sent_trust<'e, E>(
+    executor: E,
+    id: &str,
+    invite_trust: TrustKind,
+    message_trust: TrustKind,
+    now: DateTime<Utc>,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "UPDATE contact_requests SET invite_trust = ?, message_trust = ?, updated_at = ?
+         WHERE id = ? AND direction = 'sent' AND state = 'pending'",
+    )
+    .bind(invite_trust.as_str())
+    .bind(message_trust.as_str())
+    .bind(format_time(now))
+    .bind(id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("update contact request trust", error))?;
+    Ok(())
+}
+
 /// Moves every pending request in one direction from a person to a final state.
 pub(crate) async fn close_pending_from<'e, E>(
     executor: E,
     direction: RequestDirection,
     public_key: &str,
-    state: RequestState,
+    state: ClosedRequestState,
     now: DateTime<Utc>,
 ) -> Result<(), String>
 where
@@ -712,7 +933,7 @@ where
          SET state = ?, updated_at = ?
          WHERE direction = ? AND public_key = ? AND state = 'pending'",
     )
-    .bind(state.as_str())
+    .bind(state.state().as_str())
     .bind(format_time(now))
     .bind(direction.as_str())
     .bind(public_key)
@@ -727,7 +948,7 @@ pub(crate) async fn set_request_state<'e, E>(
     executor: E,
     id: &str,
     expected_revision: Option<i64>,
-    state: RequestState,
+    state: ClosedRequestState,
     error_code: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<bool, String>
@@ -739,7 +960,7 @@ where
          SET state = ?, last_error_code = ?, updated_at = ?
          WHERE id = ? AND state = 'pending' AND (? IS NULL OR revision = ?)",
     )
-    .bind(state.as_str())
+    .bind(state.state().as_str())
     .bind(error_code)
     .bind(format_time(now))
     .bind(id)
@@ -765,25 +986,206 @@ where
     .map_err(|error| db_error("count pending contact requests", error))
 }
 
-/// Deletes the oldest pending received requests until at most `keep` remain. A deleted request
-/// looks pending to its requester until it expires on their side.
+/// Whether the request row `r` comes from a person this person knows: an active contact, or
+/// someone they sent a request that is still pending. Binds the current time once.
 #[cfg(any(desktop, test))]
-pub(crate) async fn delete_oldest_pending_received<'e, E>(
+const FROM_KNOWN_PERSON: &str = "(
+    EXISTS (
+        SELECT 1 FROM contacts c WHERE c.public_key = r.public_key AND c.state = 'active'
+    )
+    OR EXISTS (
+        SELECT 1 FROM contact_requests s
+        WHERE s.direction = 'sent' AND s.public_key = r.public_key AND s.state = 'pending'
+          AND s.expires_at > ?
+    )
+)";
+
+/// Whether this person knows `public_key`, as [`FROM_KNOWN_PERSON`] defines it.
+#[cfg(any(desktop, test))]
+pub(crate) async fn is_known_person<'e, E>(
     executor: E,
-    keep: i64,
+    public_key: &str,
+    now: DateTime<Utc>,
+) -> Result<bool, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {FROM_KNOWN_PERSON} FROM (SELECT ? AS public_key) r"
+    )))
+    .bind(format_time(now))
+    .bind(public_key)
+    .fetch_one(executor)
+    .await
+    .map_err(|error| db_error("read whether a person is known", error))
+}
+
+/// Records that the answer to the stored request `peer_request_id` of `public_key` is owed
+/// through the requester's mailbox. It writes nothing when no such request is stored, or when
+/// the requester is blocked.
+#[cfg(any(desktop, test))]
+pub(crate) async fn owe_mailbox_answer<'e, E>(
+    executor: E,
+    public_key: &str,
+    peer_request_id: &str,
 ) -> Result<(), String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "DELETE FROM contact_requests
-         WHERE id IN (
-            SELECT id FROM contact_requests
-            WHERE direction = 'received' AND state = 'pending'
-            ORDER BY created_at DESC, id DESC
-            LIMIT -1 OFFSET ?
+        "INSERT OR IGNORE INTO contact_mailbox_answers (request_id)
+         SELECT r.id FROM contact_requests r
+         WHERE r.direction = 'received' AND r.public_key = ? AND r.peer_request_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM contacts c WHERE c.public_key = r.public_key AND c.state = 'blocked'
+           )",
+    )
+    .bind(public_key)
+    .bind(peer_request_id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("record an owed contact answer", error))?;
+    Ok(())
+}
+
+/// Deletes the owed answers that will never be sent: their request is gone, expired, or past
+/// its deadline, or its requester is blocked. With no owed answer it writes nothing, so the
+/// mailbox pass of a vault without contacts stays read-only.
+#[cfg(any(desktop, test))]
+pub(crate) async fn prune_mailbox_answers(
+    pool: &SqlitePool,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    let any_owed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM contact_mailbox_answers)")
+        .fetch_one(pool)
+        .await
+        .map_err(|error| db_error("check owed contact answers", error))?;
+    if !any_owed {
+        return Ok(());
+    }
+    sqlx::query(
+        "DELETE FROM contact_mailbox_answers
+         WHERE NOT EXISTS (
+            SELECT 1 FROM contact_requests r
+            WHERE r.id = contact_mailbox_answers.request_id AND r.direction = 'received'
+              AND r.state <> 'expired' AND r.expires_at > ?
+              AND NOT EXISTS (
+                SELECT 1 FROM contacts c
+                WHERE c.public_key = r.public_key AND c.state = 'blocked'
+              )
          )",
     )
+    .bind(format_time(now))
+    .execute(pool)
+    .await
+    .map_err(|error| db_error("prune owed contact answers", error))?;
+    Ok(())
+}
+
+/// The row ids, requester-chosen ids, and attempt counts of owed answers whose request was
+/// answered and whose next attempt is due, in the order they fell due.
+#[cfg(any(desktop, test))]
+pub(crate) async fn due_mailbox_answers<'e, E>(
+    executor: E,
+    now: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<(String, String, i64)>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query_as(
+        "SELECT a.request_id, r.peer_request_id, a.attempts
+         FROM contact_mailbox_answers a
+         JOIN contact_requests r ON r.id = a.request_id
+         WHERE r.state IN ('accepted', 'declined') AND r.peer_request_id IS NOT NULL
+           AND a.next_at_ms <= ?
+         ORDER BY a.next_at_ms, a.request_id
+         LIMIT ?",
+    )
+    .bind(now.timestamp_millis())
+    .bind(limit)
+    .fetch_all(executor)
+    .await
+    .map_err(|error| db_error("list due contact answers", error))
+}
+
+/// Schedules the next attempt of the owed answer to the request row `id` after one that failed.
+#[cfg(any(desktop, test))]
+pub(crate) async fn retry_mailbox_answer<'e, E>(
+    executor: E,
+    id: &str,
+    next_at_ms: i64,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "UPDATE contact_mailbox_answers SET attempts = attempts + 1, next_at_ms = ?
+         WHERE request_id = ?",
+    )
+    .bind(next_at_ms)
+    .bind(id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("schedule a contact answer", error))?;
+    Ok(())
+}
+
+/// Forgets the owed answer to the request row `id`.
+#[cfg(any(desktop, test))]
+pub(crate) async fn forget_mailbox_answer<'e, E>(executor: E, id: &str) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query("DELETE FROM contact_mailbox_answers WHERE request_id = ?")
+        .bind(id)
+        .execute(executor)
+        .await
+        .map_err(|error| db_error("forget a contact answer", error))?;
+    Ok(())
+}
+
+/// How many pending received requests come from people this person knows.
+#[cfg(any(desktop, test))]
+pub(crate) async fn known_pending_received_count<'e, E>(
+    executor: E,
+    now: DateTime<Utc>,
+) -> Result<i64, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT count(*) FROM contact_requests r
+         WHERE r.direction = 'received' AND r.state = 'pending' AND {FROM_KNOWN_PERSON}"
+    )))
+    .bind(format_time(now))
+    .fetch_one(executor)
+    .await
+    .map_err(|error| db_error("count pending contact requests of known people", error))
+}
+
+/// Deletes pending received requests until at most `keep` remain: those of strangers first, and
+/// the oldest first among each. A deleted request looks pending to its requester until it
+/// expires on their side.
+#[cfg(any(desktop, test))]
+pub(crate) async fn delete_oldest_pending_received<'e, E>(
+    executor: E,
+    keep: i64,
+    now: DateTime<Utc>,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(AssertSqlSafe(format!(
+        "DELETE FROM contact_requests
+         WHERE id IN (
+            SELECT r.id FROM contact_requests r
+            WHERE r.direction = 'received' AND r.state = 'pending'
+            ORDER BY {FROM_KNOWN_PERSON} DESC, r.created_at DESC, r.id DESC
+            LIMIT -1 OFFSET ?
+         )"
+    )))
+    .bind(format_time(now))
     .bind(keep)
     .execute(executor)
     .await
@@ -823,7 +1225,9 @@ where
 }
 
 /// Records a delivery or polling attempt on a sent request. Attempts are device-local and
-/// leave the replicated columns untouched, so polling publishes nothing to linked devices.
+/// leave the replicated columns untouched, so polling publishes nothing to enrolled devices. Only
+/// a pending request records attempts: a late attempt result after a local close leaves the
+/// closed row as it was.
 pub(crate) async fn touch_request_attempt<'e, E>(
     executor: E,
     id: &str,
@@ -836,7 +1240,7 @@ where
     sqlx::query(
         "UPDATE contact_requests
          SET last_attempt_at = ?, last_error_code = ?
-         WHERE id = ?",
+         WHERE id = ? AND state = 'pending'",
     )
     .bind(format_time(now))
     .bind(error_code)
@@ -855,6 +1259,16 @@ pub(crate) async fn expire_stale_requests(
     pool: &SqlitePool,
     now: DateTime<Utc>,
 ) -> Result<(), String> {
+    // A write with nothing to change still takes the write lock and signals a commit, so a vault
+    // with no pending request stays read-only on every poll.
+    let any_pending: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM contact_requests WHERE state = 'pending')")
+            .fetch_one(pool)
+            .await
+            .map_err(|error| db_error("check pending contact requests", error))?;
+    if !any_pending {
+        return Ok(());
+    }
     let time = format_time(now);
     sqlx::query(
         "UPDATE contact_requests

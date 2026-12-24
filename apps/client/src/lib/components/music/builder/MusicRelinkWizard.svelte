@@ -2,6 +2,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { musicErrorMessage } from "$lib/music/user-errors";
   import type { MusicSourceCollection } from "$lib/music/library/contracts";
   import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
@@ -25,7 +26,7 @@
       const plan = await controller.planRelink(collection.localRootId!, replacementPath);
       step = plan.state === "ready" ? "review" : "choose";
     }
-    catch (cause) { error = cause instanceof Error ? cause.message : String(cause); step = "choose"; }
+    catch (cause) { error = musicErrorMessage(cause, t("music.errors.folderRelinkFailed")); step = "choose"; }
   }
 
   async function apply(): Promise<void> {
@@ -35,7 +36,7 @@
     try {
       await controller.applyRelink(Object.entries(decisions).flatMap(([entryId, itemId]) => itemId ? [{ entryId, itemId }] : []));
       onApplied();
-    } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); step = "review"; }
+    } catch (cause) { error = musicErrorMessage(cause, t("music.errors.folderRelinkFailed")); step = "review"; }
   }
 
   async function close(): Promise<void> {
@@ -80,8 +81,8 @@
 <style>
   .relink-scroll { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent; }
   .relink-stat { display: flex; min-width: 0; flex-direction: column; padding: 0 0.65rem; }
-  .relink-stat strong { font-size: calc(0.8rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
-  .relink-stat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: calc(0.58rem * var(--type-scale)); }
-  .decision { display: inline-flex; min-height: 1.7rem; max-width: 100%; align-items: center; gap: 0.25rem; overflow: hidden; border: 1px solid var(--border); border-radius: 0.55rem; padding-inline: 0.55rem; color: var(--muted-foreground); font-size: calc(0.61rem * var(--type-scale)); text-overflow: ellipsis; white-space: nowrap; }
+  .relink-stat strong { font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .relink-stat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-xs); }
+  .decision { display: inline-flex; min-height: 1.7rem; max-width: 100%; align-items: center; gap: 0.25rem; overflow: hidden; border: 1px solid var(--border); border-radius: 0.55rem; padding-inline: 0.55rem; color: var(--muted-foreground); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
   .selected-decision { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); background: color-mix(in srgb, var(--primary) 10%, var(--card)); color: var(--foreground); }
 </style>

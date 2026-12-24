@@ -29,8 +29,24 @@ describe("ConfirmDialog", () => {
       },
     });
 
-    expect(target.textContent).toContain("Keep (Esc)");
-    expect(target.textContent).toContain("Delete (Enter)");
+    expect(document.body.textContent).toContain("Keep (Esc)");
+    expect(document.body.textContent).toContain("Delete (Enter)");
+  });
+
+  it("renders on the body rather than inside its caller, so the caller's stacking layer cannot cover it", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ConfirmDialog, {
+      target,
+      props: { message: "Discard changes?", onConfirm: () => undefined, onCancel: () => undefined },
+    });
+    await tick();
+
+    expect(target.querySelector(".confirm-dialog")).toBeNull();
+    expect(document.body.querySelector(":scope > div > .confirm-dialog")).not.toBeNull();
+    await unmount(component);
+    component = undefined;
+    expect(document.body.querySelector(".confirm-dialog")).toBeNull();
   });
 
   it("adds the standard keyboard hints to the default labels", () => {
@@ -45,8 +61,8 @@ describe("ConfirmDialog", () => {
       },
     });
 
-    expect(target.textContent).toContain("No (Esc)");
-    expect(target.textContent).toContain("Yes (Enter)");
+    expect(document.body.textContent).toContain("No (Esc)");
+    expect(document.body.textContent).toContain("Yes (Enter)");
   });
 
   it("offers an alternate action between cancel and confirm that keys never trigger", async () => {
@@ -68,13 +84,13 @@ describe("ConfirmDialog", () => {
     });
     await tick();
 
-    const buttons = target.querySelectorAll<HTMLButtonElement>(".confirm-dialog button");
+    const buttons = document.body.querySelectorAll<HTMLButtonElement>(".confirm-dialog button");
     expect([...buttons].map((button) => button.textContent?.trim())).toEqual([
       "Keep editing (Esc)",
       "Overwrite",
       "Save as copy (Enter)",
     ]);
-    target.querySelector<HTMLElement>(".confirm-dialog")?.dispatchEvent(
+    document.body.querySelector<HTMLElement>(".confirm-dialog")?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
     );
     expect(onConfirm).toHaveBeenCalledOnce();
@@ -97,7 +113,7 @@ describe("ConfirmDialog", () => {
       },
     });
 
-    expect(target.querySelectorAll(".confirm-dialog button")).toHaveLength(2);
+    expect(document.body.querySelectorAll(".confirm-dialog button")).toHaveLength(2);
   });
 
   it("separates dismissing the dialog from its explicit cancel action", async () => {
@@ -116,13 +132,13 @@ describe("ConfirmDialog", () => {
     });
     await tick();
 
-    target.querySelector<HTMLElement>(".confirm-dialog")?.dispatchEvent(
+    document.body.querySelector<HTMLElement>(".confirm-dialog")?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
     );
     expect(onDismiss).toHaveBeenCalledOnce();
     expect(onCancel).not.toHaveBeenCalled();
 
-    target.querySelectorAll<HTMLButtonElement>(".confirm-dialog button").item(0).click();
+    document.body.querySelectorAll<HTMLButtonElement>(".confirm-dialog button").item(0).click();
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
@@ -141,7 +157,7 @@ describe("ConfirmDialog", () => {
     });
     await tick();
 
-    const cancelButton = target.querySelector<HTMLButtonElement>(".confirm-dialog button");
+    const cancelButton = document.body.querySelector<HTMLButtonElement>(".confirm-dialog button");
     cancelButton?.focus();
     expect(document.activeElement).toBe(cancelButton);
 

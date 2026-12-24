@@ -10,19 +10,20 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getNotesEditor } from "$lib/components/notes/editor-context";
+  import { getNotesEditor, getNotesPageAccess } from "$lib/components/notes/editor-context";
   import type NotesCalloutIconPicker from "./NotesCalloutIconPicker.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import {
-    notesCommentAnchorsForBlock,
+    notesCommentAnchorsForRichText,
     unreadNotesCommentThreadCount,
   } from "$lib/notes/collaboration/comments";
   import { filterNotesDiscussions } from "$lib/notes/collaboration/discussions";
   import {
-    notesSuggestionAnchorsForBlock,
+    notesSuggestionAnchorsForRichText,
   } from "$lib/notes/collaboration/suggestions";
   import type { NotesUnsupportedConversionTarget } from "$lib/notes/block-types/unsupported";
   import {
+    blockEditableRichText,
     blockPlainText,
     headingIsToggleable,
     headingToggleOpen,
@@ -315,6 +316,9 @@
   const localization = getLocalization();
   const { t } = localization;
   const notes = getNotesEditor();
+  const pageAccess = getNotesPageAccess();
+  const editable = $derived(pageAccess().edit);
+  const commentable = $derived(pageAccess().comment);
 
   function breadcrumbStatusLabel(crumb: NotesPageBreadcrumbItem): string | null {
     switch (crumb.status) {
@@ -370,8 +374,8 @@
     if (latest) notes.requestDiscussion(latest.id);
     else onComment(block.id);
   }
-  const commentAnchors = $derived(notesCommentAnchorsForBlock(notes.commentThreads, block.id, text));
-  const suggestionAnchors = $derived(notesSuggestionAnchorsForBlock(notes.suggestions, block.id, text));
+  const commentAnchors = $derived(notesCommentAnchorsForRichText(notes.commentThreads, block.id, blockEditableRichText(block)));
+  const suggestionAnchors = $derived(notesSuggestionAnchorsForRichText(notes.suggestions, block.id, blockEditableRichText(block)));
   const calloutContainerOnly = $derived(notesCalloutIsOwnTextHidden(
     block,
     notes.childIdsByParentId[block.id]?.length ?? 0,
@@ -403,7 +407,8 @@
     }
     return { target, nestedLayerCount: Math.max(0, count - 1) };
   });
-  const calloutColorTarget = $derived(calloutContext.target);
+  // Child props read `calloutContext.target` directly: a derived that only child props read is evaluated outside any
+  // tracking reaction on Svelte before 5.57.2 and then stays subscribed to the workspace store after the row is destroyed.
   const visualDepth = $derived(Math.max(0, item.depth - calloutContext.nestedLayerCount));
   const directCalloutChild = $derived(
     block.parent.type === "block_id"
@@ -605,7 +610,7 @@
   }
 
   function changeBlockColor(color: NotesColor): void {
-    const targetId = color.endsWith("_background") ? calloutColorTarget?.id : null;
+    const targetId = color.endsWith("_background") ? calloutContext.target?.id : null;
     onColorChange(targetId ?? block.id, color);
   }
 
@@ -639,6 +644,7 @@
   let contextMenuRequestId = 0;
 
   function openBlockContextMenu(event: MouseEvent): void {
+    if (!editable && !commentable) return;
     const point = notesBlockContextMenuPoint(event);
     if (point) contextMenuRequest = { ...point, id: ++contextMenuRequestId };
   }
@@ -658,9 +664,9 @@
   class:notes-block-drop-outdent={dropPosition === "outdent"}
   class:notes-callout-container-only={calloutContainerOnly}
   style={`--notes-depth: ${visualDepth}`}
-  ondragover={(event) => onDragOver(block.id, event)}
-  ondragleave={(event) => onDragLeave(block.id, event)}
-  ondrop={(event) => onDrop(block.id, event)}
+  ondragover={(event) => { if (editable) onDragOver(block.id, event); }}
+  ondragleave={(event) => { if (editable) onDragLeave(block.id, event); }}
+  ondrop={(event) => { if (editable) onDrop(block.id, event); }}
   oncontextmenu={openBlockContextMenu}
 >
   <div
@@ -673,13 +679,16 @@
     {#if visualDepth > 0}
       <div class="notes-block-indent shrink-0"></div>
     {/if}
+    {#if editable || commentable}
     <NotesBlockHandle
       {contextMenuRequest}
+      {editable}
+      {commentable}
       onTurnInto={openTurnIntoMenu}
       canTurnInto={block.type !== "child_database"}
       canSetColor={blockSupportsColor}
       currentColor={currentColor}
-      currentBackgroundColor={calloutColorTarget?.color ?? currentColor}
+      currentBackgroundColor={calloutContext.target?.color ?? currentColor}
       backgroundOnly={block.type === "callout"}
       onColorSelect={changeBlockColor}
       onCopyLink={() => onCopyLink(block.id)}
@@ -695,11 +704,13 @@
       onDelete={() => onDelete(block.id)}
       onMenuOpenChange={(open) => onHandleMenuOpenChange(block.id, open)}
     />
+    {/if}
     {#if block.type === "to_do"}
       <input
         class="mt-2 size-4 shrink-0 accent-primary"
         type="checkbox"
         checked={block.to_do.checked}
+        disabled={!editable}
         aria-label={t("notes.todoChecked")}
         onchange={(event) => {
           const target = event.currentTarget;
@@ -737,7 +748,13 @@
         {/if}
       </button>
     {:else if block.type === "callout"}
-      {#if CalloutIconPicker}
+      {#if !editable}
+        <div class="notes-callout-icon flex size-6 shrink-0 items-center justify-center rounded">
+          {#if block.callout.icon}
+            <NotesPageIcon icon={block.callout.icon} size={16} class="notes-callout-icon-glyph" />
+          {/if}
+        </div>
+      {:else if CalloutIconPicker}
         <CalloutIconPicker
           icon={block.callout.icon}
           initiallyOpen={calloutIconPickerRequested}
@@ -772,7 +789,7 @@
           class="my-2 h-5 w-full rounded-sm px-1 focus-visible:outline-none"
           aria-label={t("notes.blockType.divider")}
           onkeydown={handleKeydown}
-          onclick={() => onConvert(block.id, "paragraph", true)}
+          onclick={() => { if (editable) onConvert(block.id, "paragraph", true); }}
         >
           <span class="block border-t border-border"></span>
         </button>
@@ -1018,8 +1035,8 @@
       {:else if showTextEditor}
         <NotesTextBlockEditor
           indentationDepth={item.depth}
-          calloutBackgroundTargetId={calloutColorTarget?.id ?? null}
-          calloutBackgroundColor={calloutColorTarget?.color ?? null}
+          calloutBackgroundTargetId={calloutContext.target?.id ?? null}
+          calloutBackgroundColor={calloutContext.target?.color ?? null}
           {block}
           {previousBlockType}
           {isOnlyBlock}
@@ -1070,7 +1087,7 @@
       {#if advancedBlockFamily && advancedBlockLoadState?.status === "failed" && advancedBlockLoadState.key === advancedBlockFamily}
         <Notice class="my-1 text-[0.8rem]" message={t("common.viewLoadFailed", block.type)} copy={false} onRetry={() => requestAdvancedBlock(true)} />
       {:else if advancedBlockFamily && advancedBlockFamily !== "child-database" && advancedBlockLoadState?.status !== "ready"}
-        <NotesLoadingSkeleton kind={advancedBlockFamily === "table" ? "table" : "block"} />
+        <NotesLoadingSkeleton kind={advancedBlockFamily === "table" ? "simple-table" : "block"} />
       {/if}
 
       {#if slashOpen}

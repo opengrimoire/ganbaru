@@ -1,4 +1,6 @@
 #[cfg(desktop)]
+use crate::native_dialogs::with_file_dialog;
+#[cfg(desktop)]
 use base64::{Engine as _, engine::general_purpose};
 #[cfg(desktop)]
 use path_authority::{MusicPathKind, authorize, grant_path};
@@ -6,7 +8,7 @@ use path_authority::{MusicPathKind, authorize, grant_path};
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     fs,
     path::{Path, PathBuf},
 };
@@ -32,10 +34,14 @@ pub(crate) mod player;
 pub(crate) mod root_bindings;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod session;
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub(crate) mod soundscape;
-#[cfg(desktop)]
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod soundscape_loops;
+#[cfg(not(target_os = "ios"))]
 pub(crate) mod soundscape_paths;
+#[cfg(target_os = "android")]
+pub(crate) mod soundscape_service;
 pub(crate) mod sync;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod youtube;
@@ -45,7 +51,8 @@ pub(crate) use media_server::setup_youtube_host;
 
 #[cfg(desktop)]
 use ganbaru_music_library::artwork::{
-    extract_embedded_artwork, find_track_artwork, sniff_image_content_type as artwork_content_type,
+    ArtworkFolderCache, ArtworkImage, extract_embedded_artwork, find_track_artwork,
+    read_artwork_file,
 };
 #[cfg(not(target_os = "ios"))]
 use ganbaru_music_library::managed_artwork;
@@ -54,18 +61,18 @@ use ganbaru_music_library::media::{MEDIA_EXTENSIONS, is_supported_media_path};
 
 #[cfg(not(target_os = "ios"))]
 const MAX_MEDIA_FOLDER_FILES: usize = 5_000;
-#[cfg(not(target_os = "ios"))]
+#[cfg(target_os = "android")]
 const MAX_ARTWORK_BYTES: u64 = 12 * 1024 * 1024;
 #[cfg(not(target_os = "ios"))]
 const MAX_INTERCHANGE_BYTES: u64 = 8 * 1024 * 1024;
 #[cfg(desktop)]
 static MEDIA_FOLDER_SCAN_GENERATION: AtomicU64 = AtomicU64::new(0);
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 const SOUNDSCAPE_AUDIO_EXTENSIONS: &[&str] = &["flac", "m4a", "mp3", "mp4", "oga", "ogg", "wav"];
 
 /// Reports whether a background audio path has an extension the soundscape engine accepts.
-#[cfg(desktop)]
-pub(crate) fn is_soundscape_audio_path(path: &Path) -> bool {
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn is_soundscape_audio_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
@@ -142,7 +149,10 @@ pub async fn music_pick_media_folder(
             picker = picker.set_directory(directory);
         }
 
-        let Some(folder) = picker.blocking_pick_folder().map(dialog_path).transpose()? else {
+        let Some(folder) = with_file_dialog(|| picker.blocking_pick_folder())
+            .map(dialog_path)
+            .transpose()?
+        else {
             return Ok(None);
         };
         grant_path(&app, MusicPathKind::Folder, &folder)?;
@@ -264,7 +274,10 @@ pub async fn music_pick_root_binding_folder(
         if let Some(directory) = music_folder_start_directory(&app) {
             picker = picker.set_directory(directory);
         }
-        let Some(folder) = picker.blocking_pick_folder().map(dialog_path).transpose()? else {
+        let Some(folder) = with_file_dialog(|| picker.blocking_pick_folder())
+            .map(dialog_path)
+            .transpose()?
+        else {
             return Ok(None);
         };
         grant_path(&app, MusicPathKind::Folder, &folder)?;
@@ -325,20 +338,29 @@ pub async fn music_pick_soundscape_file(app: tauri::AppHandle) -> Result<Option<
     Ok(selected.map(|path| path.to_string_lossy().into_owned()))
 }
 
+/// Lets the user pick an audio document and returns the path of this device's copy of it, or
+/// `None` when canceled.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn music_pick_soundscape_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    soundscape_loops::pick(&app).await
+}
+
 /// Lets the user pick an image and copies it into the active vault as managed artwork.
 /// Returns the managed reference an artwork override stores, or `None` when canceled.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn music_pick_artwork_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app
-            .dialog()
-            .file()
-            .set_title("Select playlist artwork")
-            .add_filter("Images", &managed_artwork::ARTWORK_EXTENSIONS)
-            .blocking_pick_file()
-            .map(dialog_path)
-            .transpose()?
+        let Some(path) = with_file_dialog(|| {
+            app.dialog()
+                .file()
+                .set_title("Select playlist artwork")
+                .add_filter("Images", &managed_artwork::ARTWORK_EXTENSIONS)
+                .blocking_pick_file()
+        })
+        .map(dialog_path)
+        .transpose()?
         else {
             return Ok(None);
         };
@@ -427,14 +449,15 @@ pub async fn music_pick_and_read_interchange_file(
     app: tauri::AppHandle,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app
-            .dialog()
-            .file()
-            .set_title("Import music playlists")
-            .add_filter("Music playlists", &["json", "m3u8", "m3u"])
-            .blocking_pick_file()
-            .map(dialog_path)
-            .transpose()?
+        let Some(path) = with_file_dialog(|| {
+            app.dialog()
+                .file()
+                .set_title("Import music playlists")
+                .add_filter("Music playlists", &["json", "m3u8", "m3u"])
+                .blocking_pick_file()
+        })
+        .map(dialog_path)
+        .transpose()?
         else {
             return Ok(None);
         };
@@ -504,15 +527,16 @@ pub async fn music_pick_and_write_interchange_file(
     };
     let file_name = music_interchange_file_name(&default_name, extension)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app
-            .dialog()
-            .file()
-            .set_title("Export music playlists")
-            .set_file_name(file_name)
-            .add_filter(label, &[extension])
-            .blocking_save_file()
-            .map(dialog_path)
-            .transpose()?
+        let Some(path) = with_file_dialog(|| {
+            app.dialog()
+                .file()
+                .set_title("Export music playlists")
+                .set_file_name(file_name)
+                .add_filter(label, &[extension])
+                .blocking_save_file()
+        })
+        .map(dialog_path)
+        .transpose()?
         else {
             return Ok(false);
         };
@@ -586,13 +610,7 @@ fn music_interchange_file_name(default_name: &str, extension: &str) -> Result<St
 pub async fn music_artwork_data_url(app: tauri::AppHandle, path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = authorize(&app, &path, MusicPathKind::File)?;
-        let bytes = read_bounded_artwork(&path, MAX_ARTWORK_BYTES)?;
-        let content_type = artwork_content_type(&bytes)
-            .ok_or_else(|| "selected artwork is not a supported image".to_string())?;
-        Ok(format!(
-            "data:{content_type};base64,{}",
-            general_purpose::STANDARD.encode(bytes)
-        ))
+        Ok(artwork_data_url(&read_artwork_file(&path)?))
     })
     .await
     .map_err(|error| format!("artwork loading task failed: {error}"))?
@@ -617,17 +635,7 @@ pub async fn music_embedded_artwork_data_url(
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = authorize(&app, &path, MusicPathKind::File)?;
-        let Some(artwork) = extract_embedded_artwork(&path)? else {
-            return Ok(None);
-        };
-        if artwork.bytes.len() as u64 > MAX_ARTWORK_BYTES {
-            return Err("embedded artwork exceeds the 12 MB display limit".to_string());
-        }
-        Ok(Some(format!(
-            "data:{};base64,{}",
-            artwork.content_type,
-            general_purpose::STANDARD.encode(artwork.bytes)
-        )))
+        Ok(extract_embedded_artwork(&path)?.map(|artwork| artwork_data_url(&artwork)))
     })
     .await
     .map_err(|error| format!("embedded artwork loading task failed: {error}"))?
@@ -644,6 +652,15 @@ pub async fn music_embedded_artwork_data_url(
     app.mobile_media()
         .artwork_data_url(&path, true, MAX_ARTWORK_BYTES)
         .await
+}
+
+#[cfg(desktop)]
+fn artwork_data_url(artwork: &ArtworkImage) -> String {
+    format!(
+        "data:{};base64,{}",
+        artwork.content_type,
+        general_purpose::STANDARD.encode(&artwork.bytes)
+    )
 }
 
 /// Reads at most `limit` bytes from one open handle, so a file that grows or is swapped after
@@ -700,7 +717,7 @@ fn scan_media_folder_with_cancel(
     let mut queue = VecDeque::from([folder.to_path_buf()]);
     let mut tracks = Vec::new();
     let mut truncated = false;
-    let mut artwork_cache: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    let mut artwork_cache = ArtworkFolderCache::default();
 
     while let Some(directory) = queue.pop_front() {
         if is_cancelled() {
@@ -765,7 +782,10 @@ fn pick_granted_file(
     app: &tauri::AppHandle,
     picker: tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>,
 ) -> Result<Option<PathBuf>, String> {
-    let Some(file) = picker.blocking_pick_file().map(dialog_path).transpose()? else {
+    let Some(file) = with_file_dialog(|| picker.blocking_pick_file())
+        .map(dialog_path)
+        .transpose()?
+    else {
         return Ok(None);
     };
     grant_path(app, MusicPathKind::File, &file)?;
@@ -869,8 +889,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/music");
         for (file, command) in [
             ("media_server.rs", "music_register_media_file"),
-            ("media_server.rs", "music_register_embedded_artwork"),
-            ("media_server.rs", "music_register_artwork_asset"),
+            ("media_server.rs", "music_register_track_artwork"),
             ("player.rs", "media_player_probe"),
         ] {
             let source =
@@ -1095,19 +1114,6 @@ mod tests {
             media_content_type(Path::new("/music/folder.webp")),
             "image/webp"
         );
-    }
-
-    #[test]
-    fn artwork_data_url_sniffing_rejects_extension_only_files() {
-        assert_eq!(
-            artwork_content_type(b"\x89PNG\r\n\x1a\nrest"),
-            Some("image/png")
-        );
-        assert_eq!(
-            artwork_content_type(&[0xff, 0xd8, 0xff, 0xdb]),
-            Some("image/jpeg")
-        );
-        assert_eq!(artwork_content_type(b"not an image"), None);
     }
 
     #[cfg(windows)]

@@ -1,3 +1,4 @@
+import { projectIconUpdate, projectImageUpdate } from "$lib/projects/image";
 import type {
   Project,
   ProjectChecklistItem,
@@ -66,7 +67,6 @@ export function taskUpdatePayload(task: ProjectTask, patch: ProjectTaskUpdatePat
     startTime: merged.startDate ? merged.startTime ?? null : null,
     startReminderMinutes: taskDateReminderMinutes(merged.startDate, merged.startTime, merged.startReminderMinutes),
     targetEndDate: merged.targetEndDate ?? null,
-    archivedAt: merged.archivedAt ?? null,
     blockerReason: merged.blockerReason ?? null,
     milestone: merged.milestone,
     changeReason: patch.changeReason ?? null,
@@ -127,13 +127,14 @@ export function customFieldOptionUpdatePayload(
 
 export function groupUpdatePayload(
   group: ProjectGroup,
-  patch: Partial<Pick<ProjectGroup, "name" | "icon" | "color" | "collapsed">> & PlacementPatch,
+  patch: Partial<Pick<ProjectGroup, "name" | "image" | "icon" | "color" | "collapsed">> & PlacementPatch,
 ): ProjectGroupUpdate {
   const merged = { ...group, ...patch };
   return {
     id: merged.id,
     name: merged.name,
-    icon: merged.icon,
+    image: projectImageUpdate(merged.image),
+    icon: projectIconUpdate(merged.icon),
     color: merged.color ?? null,
     ...placementField(patch.placement),
     collapsed: merged.collapsed,
@@ -146,10 +147,10 @@ export function projectUpdatePayload(project: Project, patch: Partial<Project> &
     id: merged.id,
     groupId: merged.groupId,
     name: merged.name,
-    icon: merged.icon,
+    image: projectImageUpdate(merged.image),
+    icon: projectIconUpdate(merged.icon),
     color: merged.color ?? null,
     ...placementField(patch.placement),
-    status: merged.status,
     defaultEventName: merged.defaultEventName,
     defaultEventTimeMode: merged.defaultEventTimeMode,
     defaultEventDurationMinutes: merged.defaultEventDurationMinutes,
@@ -171,7 +172,7 @@ export function projectUpdatePayload(project: Project, patch: Partial<Project> &
 
 export function sectionUpdatePayload(
   section: ProjectSection,
-  patch: Partial<Pick<ProjectSection, "name" | "collapsed" | "hiddenAt" | "archivedAt">> & PlacementPatch,
+  patch: Partial<Pick<ProjectSection, "name" | "collapsed">> & PlacementPatch,
 ): ProjectSectionUpdate {
   const merged = { ...section, ...patch };
   return {
@@ -179,7 +180,5 @@ export function sectionUpdatePayload(
     name: merged.name,
     ...placementField(patch.placement),
     collapsed: merged.collapsed,
-    hiddenAt: merged.hiddenAt ?? null,
-    archivedAt: merged.archivedAt ?? null,
   };
 }

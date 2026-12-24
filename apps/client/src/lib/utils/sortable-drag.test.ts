@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   sortableDragBounds,
   sortableDragLanding,
+  sortableDragScrollStep,
   sortableDragShift,
   sortableDragTarget,
   type SortableSlot,
@@ -66,5 +67,15 @@ describe("sortable drag", () => {
     expect(sortableDragLanding(UNEVEN, 1, 2)).toBe(36);
     expect(sortableDragLanding(UNEVEN, 2, 0)).toBe(-144);
     expect(sortableDragLanding(UNEVEN, 0, 2)).toBe(144);
+  });
+
+  it("scrolls near an edge of the scroller, faster closer to it and no faster past it", () => {
+    expect(sortableDragScrollStep(200, 0, 400)).toBe(0);
+    expect(sortableDragScrollStep(48, 0, 400)).toBe(0);
+    expect(sortableDragScrollStep(24, 0, 400)).toBe(-5);
+    expect(sortableDragScrollStep(0, 0, 400)).toBe(-10);
+    expect(sortableDragScrollStep(376, 0, 400)).toBe(5);
+    expect(sortableDragScrollStep(450, 0, 400)).toBe(10);
+    expect(sortableDragScrollStep(0, 0, 0)).toBe(0);
   });
 });

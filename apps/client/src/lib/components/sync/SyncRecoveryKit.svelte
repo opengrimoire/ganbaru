@@ -1,13 +1,21 @@
 <script lang="ts">
   import type { SyncAuthorityDevice, SyncContests, SyncPendingRecoveryKit } from "$lib/api/sync";
+  import KeyRound from "@lucide/svelte/icons/key-round";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import Settings2 from "@lucide/svelte/icons/settings-2";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import SyncKitUnsavedMark from "./SyncKitUnsavedMark.svelte";
+  import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { syncAuthorityDeviceName, type SyncKitUse } from "$lib/sync/authority";
   import SyncRecoveryKitSheet from "./SyncRecoveryKitSheet.svelte";
+  import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
   import { syncContestDeviceName, syncKitPointLabel, syncKitPoints, syncKitReviewDevices } from "$lib/sync/contests";
 
   let {
@@ -44,10 +52,14 @@
 
   const { t } = getLocalization();
   const authorityState = getSyncAuthorityState();
-  let busy = $state(false);
-  let message = $state("");
-  let failed = $state(false);
+  let actions = $state<SyncActionState<"kit">>(IDLE_SYNC_ACTIONS);
+  const actionAccess: SyncActionAccess<"kit"> = { read: () => actions, write: (next) => { actions = next; } };
+  const busy = $derived(actions.running.length > 0);
   let confirmation = $state<"regenerate" | "force" | "rotate" | null>(null);
+  /** Whether the dialog with the kit and its actions is open. */
+  let open = $state(false);
+  const unsaved = $derived(pendingKit !== null && (canManage || canRotate));
+  const rowDescription = $derived(canManage || canRotate || use ? t("sync.kit.description") : t("sync.kit.adminOnly"));
   let code = $state("");
   let rotating = $state(false);
   let rotateCode = $state("");
@@ -77,23 +89,18 @@
 
   /**
    * Runs a kit action and shows `success`, or the message it derives from the action's result,
-   * or `failure` when the action throws.
+   * or `failure` when the action throws. Resolves with whether the action ran and succeeded.
    */
-  async function run<T>(action: () => Promise<T>, success: string | ((result: T) => string), failure: string): Promise<void> {
-    if (busy) return;
-    busy = true;
-    message = "";
-    failed = false;
-    try {
-      const result = await action();
-      message = typeof success === "function" ? success(result) : success;
-    } catch (cause: unknown) {
-      console.warn("recovery kit action failed", cause);
-      failed = true;
-      message = failure;
-    } finally {
-      busy = false;
-    }
+  async function run<T>(task: () => Promise<T>, success: string | ((result: T) => string), failure: string): Promise<boolean> {
+    const outcome = await runSyncAction(actionAccess, "kit", task, {
+      exclusive: true,
+      success: (result) => (typeof success === "function" ? success(result) : success),
+      failure: (cause) => {
+        console.warn("recovery kit action failed", cause);
+        return failure;
+      },
+    });
+    return outcome.ok;
   }
 
   async function useKit(event: SubmitEvent): Promise<void> {
@@ -104,8 +111,7 @@
       confirmation = "force";
       return;
     }
-    await run(() => authorityState.useKit(entered), t("sync.kit.useSent"), t("sync.kit.useFailed"));
-    if (!failed) code = "";
+    if (await run(() => authorityState.useKit(entered), t("sync.kit.useSent"), t("sync.kit.useFailed"))) code = "";
   }
 
   /**
@@ -121,12 +127,12 @@
       .filter((entry) => reviewMarked(entry.device.deviceId, entry.preselected))
       .map((entry) => entry.device.deviceId);
     const request = { kitCode: entered, point, removeDevices, quarantineAnchor: quarantineAnchor && anchor !== null };
-    await run(
+    const forced = await run(
       () => authorityState.forceAnchor(request),
       (outcome) => (outcome.incomplete > 0 ? t("sync.kit.forcePartial") : t("sync.kit.forceDone")),
       t("sync.kit.useFailed"),
     );
-    if (!failed) {
+    if (forced) {
       code = "";
       quarantineAnchor = false;
       reviewMarks = {};
@@ -143,8 +149,7 @@
   async function rotateKit(): Promise<void> {
     const entered = rotateCode.trim();
     if (!entered) return;
-    await run(() => authorityState.rotateKit(entered), "", t("sync.kit.rotateFailed"));
-    if (!failed) {
+    if (await run(() => authorityState.rotateKit(entered), "", t("sync.kit.rotateFailed"))) {
       rotateCode = "";
       rotating = false;
     }
@@ -153,31 +158,52 @@
   function confirm(): void {
     const current = confirmation;
     confirmation = null;
-    if (current === "regenerate") void run(authorityState.regenerateKit, "", t("sync.kit.regenerateFailed"));
+    if (current === "regenerate") void run(() => authorityState.regenerateKit(), "", t("sync.kit.regenerateFailed"));
     else if (current === "force") void forceWithKit();
     else if (current === "rotate") void rotateKit();
   }
 </script>
 
-<div class="flex min-w-0 flex-col gap-2">
-  <div class="px-1">
-    <div class="text-[0.866667rem] text-foreground">{t("sync.kit.heading")}</div>
-    <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("sync.kit.description")}</div>
-  </div>
+<SettingsActionRow label={t("sync.kit.heading")} description={rowDescription} actions={kitButton} labelAdornment={unsaved ? unsavedMark : undefined} />
+
+{#snippet unsavedMark()}<SyncKitUnsavedMark />{/snippet}
+{#if !open}{@render feedback()}{/if}
+
+{#snippet kitButton()}
+  {#if unsaved || canInstallKey || canRotate || use}
+    <button type="button" class={buttonClass} onclick={() => { open = true; }}>
+      {#if unsaved || use}
+        <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+      {:else}
+        <Settings2 size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+      {/if}
+      {unsaved ? t("sync.kit.save") : use ? t("sync.kit.useAction") : t("sync.manage")}
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet feedback()}
+  {#if actions.feedback.kind === "failed"}
+    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
+  {:else if actions.feedback.kind === "done" && actions.feedback.message}
+    <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
+  {/if}
+{/snippet}
+
+{#if open}
+<SettingsDialog title={t("sync.kit.heading")} onClose={() => { open = false; }}>
   {#if pendingKit && (canManage || canRotate)}
     <SyncRecoveryKitSheet kit={pendingKit} {buttonClass} onConfirm={authorityState.confirmKitSaved} />
   {:else}
-    {#if !canManage && !canRotate}
-      <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.kit.adminOnly")}</p>
-    {/if}
     {#if canRotate && rotating}
       <form class="flex min-w-0 flex-col gap-2 px-1" onsubmit={askRotate}>
         <label class="text-[0.8rem] text-muted-foreground" for="sync-recovery-kit-rotate-code">
           {t("sync.kit.rotateDescription")}
         </label>
-        <input
+        <MaskedCodeInput
           id="sync-recovery-kit-rotate-code"
-          class="field h-9 w-full px-3 font-mono text-sm"
+          class="field w-full px-3 font-mono text-sm"
+          clearLabel={t("common.clearKit")}
           dir="ltr"
           autocomplete="off"
           autocapitalize="characters"
@@ -188,6 +214,7 @@
         />
         <div class="flex flex-wrap gap-2">
           <button type="submit" class={buttonClass} disabled={busy || rotateCode.trim().length === 0}>
+            <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.kit.rotateSubmit")}
           </button>
           <button type="button" class={buttonClass} disabled={busy} onclick={() => { rotating = false; rotateCode = ""; }}>
@@ -199,11 +226,13 @@
       <div class="flex flex-wrap gap-2">
         {#if canInstallKey}
           <button type="button" class={buttonClass} disabled={busy} onclick={() => { confirmation = "regenerate"; }}>
+            <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.kit.regenerate")}
           </button>
         {/if}
         {#if canRotate}
           <button type="button" class={buttonClass} disabled={busy} onclick={() => { rotating = true; }}>
+            <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.kit.rotateAction")}
           </button>
         {/if}
@@ -215,9 +244,10 @@
       <label class="text-[0.8rem] text-muted-foreground" for="sync-recovery-kit-code">
         {contested ? t("sync.kit.contestDescription") : use === "force" ? t("sync.kit.forceDescription") : t("sync.kit.useDescription")}
       </label>
-      <input
+      <MaskedCodeInput
         id="sync-recovery-kit-code"
-        class="field h-9 w-full px-3 font-mono text-sm"
+        class="field w-full px-3 font-mono text-sm"
+        clearLabel={t("common.clearKit")}
         dir="ltr"
         autocomplete="off"
         autocapitalize="characters"
@@ -269,19 +299,15 @@
       {/if}
       <div class="flex flex-wrap gap-2">
         <button type="submit" class={buttonClass} disabled={busy || code.trim().length === 0}>
+          <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {use === "force" ? t("sync.kit.forceSubmit") : t("sync.kit.useSubmit")}
         </button>
       </div>
     </form>
   {/if}
-  {#if message}
-    {#if failed}
-      <Notice class="px-1 text-[0.8rem] leading-5" {message} copy={false} />
-    {:else}
-      <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{message}</p>
-    {/if}
-  {/if}
-</div>
+  {@render feedback()}
+</SettingsDialog>
+{/if}
 
 {#if confirmation === "force"}
   <ConfirmDialog

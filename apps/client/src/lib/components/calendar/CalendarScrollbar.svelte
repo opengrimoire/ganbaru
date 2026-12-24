@@ -1,10 +1,13 @@
 <script lang="ts">
   import { useCalendarZoom } from "$lib/stores/calendar-zoom.svelte";
   import {
+    CALENDAR_SCROLLBAR_TRACK_PX,
+    calendarScrollbarThumb,
     CALENDAR_FORWARDED_WHEEL_EVENT,
     getSmoothScrollDelta,
     type CalendarForwardedWheelDetail,
   } from "$lib/calendar/timeline-scroll";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
 
   let {
     scrollContainer,
@@ -23,7 +26,8 @@
   } = $props();
 
   const calendarZoom = useCalendarZoom();
-  const SCROLLBAR_VISIBILITY_THRESHOLD_PX = 2;
+  /** The mobile shell shows no scrollbars. */
+  const visible = BUILD_PLATFORM_PROFILE.shell !== "mobile";
 
   let trackEl: HTMLDivElement | undefined = $state();
   let thumbTop = $state(0);
@@ -39,19 +43,9 @@
     // scroll or resize event after the zoom animation completes.
     if (calendarZoom.isAnimating) return;
     if (!scrollContainer || !trackEl) return;
-    const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
-    const scrollRange = scrollHeight - clientHeight;
-    if (scrollRange <= SCROLLBAR_VISIBILITY_THRESHOLD_PX) {
-      thumbHeight = 0;
-      thumbTop = 0;
-      return;
-    }
-    const trackHeight = trackEl.clientHeight;
-    const ratio = clientHeight / scrollHeight;
-    thumbHeight = Math.max(ratio * trackHeight, 24);
-    thumbTop = scrollRange > 0
-      ? (scrollTop / scrollRange) * (trackHeight - thumbHeight)
-      : 0;
+    const thumb = calendarScrollbarThumb(scrollContainer, trackEl.clientHeight);
+    thumbTop = thumb.top;
+    thumbHeight = thumb.height;
   }
 
   $effect(() => {
@@ -60,14 +54,24 @@
     updateThumb();
     el.addEventListener("scroll", updateThumb, { passive: true });
     el.addEventListener("zoomcommit", updateThumb);
-    const observer = new ResizeObserver(updateThumb);
-    observer.observe(el);
-    const content = el.firstElementChild;
-    if (content) observer.observe(content as Element);
+    const resizeObserver = new ResizeObserver(updateThumb);
+    const observeContent = () => {
+      resizeObserver.disconnect();
+      resizeObserver.observe(el);
+      for (const child of el.children) resizeObserver.observe(child);
+    };
+    observeContent();
+    // Content swapped in place (a different settings section, a lazily loaded view) changes the scroll height without resizing the container, so the observed children follow the container's current children.
+    const childListObserver = new MutationObserver(() => {
+      observeContent();
+      updateThumb();
+    });
+    childListObserver.observe(el, { childList: true });
     return () => {
       el.removeEventListener("scroll", updateThumb);
       el.removeEventListener("zoomcommit", updateThumb);
-      observer.disconnect();
+      childListObserver.disconnect();
+      resizeObserver.disconnect();
     };
   });
 
@@ -160,29 +164,31 @@
   });
 </script>
 
-<!-- Absolute overlay: positioned outside scroll container so it never scrolls -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  bind:this={trackEl}
-  class="{wheelPassthrough ? 'pointer-events-none' : 'pointer-events-auto'} absolute right-0 z-48"
-  style="top: {stickyTop}px; bottom: {stickyBottom}px; width: 8px;"
-  onpointerdown={handleTrackPointerDown}
-  onpointermove={handlePointerMove}
-  onpointerup={handlePointerUp}
-  onpointerenter={() => (hovering = true)}
-  onpointerleave={() => { if (!dragging) hovering = false; }}
-  onwheel={handleWheel}
->
-  {#if thumbHeight > 0}
-    <div
-      class="absolute left-0.5 right-0.5 rounded-full transition-opacity duration-150"
-      style="
-        top: {thumbTop}px;
-        height: {thumbHeight}px;
-        background-color: {activeThumb || dragging || hovering
-          ? 'var(--cal-scrollbar-thumb-hover, var(--muted-foreground))'
-          : 'var(--cal-scrollbar-thumb, var(--muted))'};
-      "
-    ></div>
-  {/if}
-</div>
+{#if visible}
+  <!-- Absolute overlay: positioned outside scroll container so it never scrolls -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    bind:this={trackEl}
+    class="{wheelPassthrough ? 'pointer-events-none' : 'pointer-events-auto'} absolute right-0 z-48"
+    style="top: {stickyTop}px; bottom: {stickyBottom}px; width: {CALENDAR_SCROLLBAR_TRACK_PX}px;"
+    onpointerdown={handleTrackPointerDown}
+    onpointermove={handlePointerMove}
+    onpointerup={handlePointerUp}
+    onpointerenter={() => (hovering = true)}
+    onpointerleave={() => { if (!dragging) hovering = false; }}
+    onwheel={handleWheel}
+  >
+    {#if thumbHeight > 0}
+      <div
+        class="absolute left-0.5 right-0.5 rounded-full transition-opacity duration-150"
+        style="
+          top: {thumbTop}px;
+          height: {thumbHeight}px;
+          background-color: {activeThumb || dragging || hovering
+            ? 'var(--cal-scrollbar-thumb-hover, var(--muted-foreground))'
+            : 'var(--cal-scrollbar-thumb, var(--muted))'};
+        "
+      ></div>
+    {/if}
+  </div>
+{/if}

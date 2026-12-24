@@ -214,6 +214,7 @@ describe("project task detail helpers", () => {
             taskId: "task-a",
             fieldId: textField.id,
             textValue: "Launch notes",
+            personEntries: [],
             updatedAt: "2026-06-21T00:00:00.000Z",
           }
           : undefined,
@@ -235,6 +236,7 @@ describe("project task detail helpers", () => {
             taskId: "task-a",
             fieldId: numberField.id,
             numberValue: "3",
+            personEntries: [],
             updatedAt: "2026-06-21T00:00:00.000Z",
           }
           : undefined,
@@ -249,6 +251,7 @@ describe("project task detail helpers", () => {
         taskId: "task-a",
         fieldId: numberField.id,
         numberValue: "3",
+        personEntries: [],
         updatedAt: "2026-06-21T00:00:00.000Z",
       },
       optionValues: [],
@@ -261,6 +264,17 @@ describe("project task detail helpers", () => {
       value: undefined,
       optionValues: [option("option-a", multiField.id), option("option-b", multiField.id)],
     })).toBe(true);
+  });
+
+  it("never marks a person field dirty, since its picker saves each change itself", () => {
+    const personField = field("field-person", "person");
+    const drafts = projectTaskDetailCustomFieldDrafts({
+      fields: [personField],
+      valueForField: () => undefined,
+      optionValuesForField: () => [],
+    });
+    drafts.textDrafts[personField.id] = "Dana";
+    expect(projectTaskDetailCustomFieldDirty({ field: personField, drafts, value: undefined, optionValues: [] })).toBe(false);
   });
 
   it("parses custom field save drafts", () => {
@@ -281,6 +295,7 @@ describe("project task detail helpers", () => {
         numberValue: null,
         dateValue: "2026-06-21",
         checkboxValue: null,
+        personEntries: [],
         optionIds: [],
       },
     });
@@ -291,6 +306,7 @@ describe("project task detail helpers", () => {
         numberValue: null,
         dateValue: null,
         checkboxValue: null,
+        personEntries: [],
         optionIds: ["option-a"],
       },
     });
@@ -345,6 +361,7 @@ describe("project task detail helpers", () => {
         numberValue: "3.5",
         dateValue: null,
         checkboxValue: null,
+        personEntries: [],
         optionIds: [],
       },
       submittedRawDraft,
@@ -376,6 +393,7 @@ describe("project task detail helpers", () => {
         numberValue: "3.5",
         dateValue: null,
         checkboxValue: null,
+        personEntries: [],
         optionIds: [],
       },
       submittedRawDraft,
@@ -405,6 +423,7 @@ describe("project task detail helpers", () => {
         numberValue: "3.5",
         dateValue: null,
         checkboxValue: null,
+        personEntries: [],
         optionIds: [],
       },
       submittedRawDraft,

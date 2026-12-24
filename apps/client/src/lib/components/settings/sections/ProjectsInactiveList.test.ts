@@ -14,7 +14,6 @@ function group(id: string, name: string): ProjectGroup {
   return {
     id,
     name,
-    icon: "lucide:folder",
     orderKey: "0",
     collapsed: false,
     createdAt: "2026-01-01T00:00:00Z",
@@ -31,18 +30,23 @@ vi.mock("$lib/stores/projects.svelte", () => ({
     loadError: null,
     customEmojis: [],
     ensureLoaded: () => Promise.resolve(),
-    visibleGroups: () => groups,
-    projectsForGroupIncludingInactive: (groupId: string) => store.projects.filter((entry) => entry.groupId === groupId),
+    projectLists: (includeInactive: boolean) => {
+      const listed = (groupId: string | null) => store.projects.filter((entry) =>
+        entry.groupId === groupId && (includeInactive || entry.status === "active"));
+      return [
+        ...groups.map((entry) => ({ key: `group:${entry.id}`, group: entry, projects: listed(entry.id) })),
+        { key: "ungrouped", group: null, projects: listed(null) },
+      ];
+    },
     setProjectStatus: store.setProjectStatus,
   }),
 }));
 
-function project(id: string, groupId: string, status: ProjectLifecycleStatus): Project {
+function project(id: string, groupId: string | null, status: ProjectLifecycleStatus): Project {
   return {
     id,
     groupId,
     name: id,
-    icon: "lucide:folder",
     color: 8,
     orderKey: "0",
     status,
@@ -97,6 +101,19 @@ describe("Settings list of hidden and archived projects", () => {
     expect([...target.querySelectorAll("li button")].map((button) => button.textContent?.trim())).toEqual(["Show", "Restore"]);
   });
 
+  it("lists inactive projects outside every group after the groups, with the status alone", () => {
+    store.projects = [
+      project("Loose", null, "archived"),
+      project("Draft", "group-b", "hidden"),
+    ];
+    render();
+
+    expect(rowLabels()).toEqual(["Show Draft", "Restore Loose"]);
+    const rows = [...target.querySelectorAll("li")];
+    expect(rows[1]?.textContent).toContain("Archived");
+    expect(rows[1]?.textContent).not.toContain("·");
+  });
+
   it("makes a project active again from its row", async () => {
     store.projects = [project("Draft", "group-a", "hidden")];
     render();
@@ -113,7 +130,33 @@ describe("Settings list of hidden and archived projects", () => {
     render();
 
     target.querySelector<HTMLButtonElement>("li button")?.click();
-    await vi.waitFor(() => expect(target.textContent).toContain("Could not update Draft: locked"));
+    await vi.waitFor(() => expect(target.textContent).toContain("Could not update Draft."));
+  });
+
+  it("keeps a project busy until its own activation settles when another one finishes first", async () => {
+    store.projects = [project("Draft", "group-a", "hidden"), project("Errands", "group-b", "archived")];
+    let finishDraft = (): void => {};
+    store.setProjectStatus
+      .mockReturnValueOnce(new Promise<void>((resolve) => {
+        finishDraft = resolve;
+      }))
+      .mockReturnValueOnce(new Promise<void>(() => {}));
+    render();
+
+    const [draftButton, errandsButton] = [...target.querySelectorAll<HTMLButtonElement>("li button")];
+    draftButton?.click();
+    flushSync();
+    errandsButton?.click();
+    flushSync();
+    finishDraft();
+    await Promise.resolve();
+    await Promise.resolve();
+    flushSync();
+
+    expect(draftButton?.disabled).toBe(false);
+    expect(errandsButton?.disabled).toBe(true);
+    errandsButton?.click();
+    expect(store.setProjectStatus).toHaveBeenCalledTimes(2);
   });
 
   it("says when nothing is hidden or archived", () => {

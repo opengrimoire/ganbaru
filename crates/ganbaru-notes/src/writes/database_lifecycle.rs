@@ -1,5 +1,6 @@
 //! Ownership-aware trash journaling for Notes page and block graphs.
 
+use crate::page_lifecycle::{self, PageMove};
 use crate::{data_sources, page_history, project_history};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,6 +9,13 @@ use std::collections::{HashSet, VecDeque};
 
 const JOURNAL_KEY: &str = "__ganbaru_trash";
 const MAX_TRASH_OBJECTS: usize = super::database_copy::MAX_COPY_OBJECTS;
+
+/// A restored `child_page` block shows only a live page nested through it, so restoring an older
+/// block deletion never shows the block of a page that was trashed or archived since.
+const CHILD_PAGE_BLOCK_RESTORABLE_SQL: &str = "(notes_blocks.type <> 'child_page' OR EXISTS (
+    SELECT 1 FROM notes_pages WHERE notes_pages.id = notes_blocks.id
+      AND notes_pages.child_block_id = notes_blocks.id
+      AND notes_pages.in_trash = 0 AND notes_pages.archived = 0))";
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 enum TrashObject {
@@ -44,6 +52,119 @@ pub(super) async fn set_page_trash(
     set_graph_trash(tx, TrashObject::Page(id.to_string()), in_trash).await
 }
 
+/// The root of a trash or restore a caller asks to check before it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteTrashRoot {
+    /// A page, with its nested pages and owned database rows.
+    Page(String),
+    /// A block, with its child blocks and the pages nested through them.
+    Block(String),
+}
+
+/// The pages, blocks, databases, and data sources a trash or restore changes, so a caller can
+/// check every one before it writes, not only the row it names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoteTrashCascade {
+    /// Pages the operation moves into or out of the trash.
+    pub pages: Vec<String>,
+    /// Blocks the operation moves into or out of the trash.
+    pub blocks: Vec<String>,
+    /// Databases the operation moves into or out of the trash.
+    pub databases: Vec<String>,
+    /// Data sources the operation moves into or out of the trash.
+    pub sources: Vec<String>,
+}
+
+/// The rows `set_page_trash` or `set_block_trash` would change for `root`, read in a
+/// transaction that is rolled back. A root already in the requested state changes nothing.
+pub async fn trash_cascade(
+    pool: &sqlx::SqlitePool,
+    root: &NoteTrashRoot,
+    in_trash: bool,
+) -> Result<NoteTrashCascade, String> {
+    let object = match root {
+        NoteTrashRoot::Page(id) => TrashObject::Page(id.trim().to_string()),
+        NoteTrashRoot::Block(id) => TrashObject::Block(id.trim().to_string()),
+    };
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("begin Notes trash cascade read: {e}"))?;
+    let journal = graph_to_change(&mut tx, &object, in_trash).await?;
+    tx.rollback()
+        .await
+        .map_err(|e| format!("end Notes trash cascade read: {e}"))?;
+    let (_, _, id) = root_location(&object);
+    let root_page = matches!(object, TrashObject::Page(_)).then(|| id.to_string());
+    let root_block = matches!(object, TrashObject::Block(_)).then(|| id.to_string());
+    let mut cascade = match journal {
+        Some(journal) => NoteTrashCascade {
+            pages: journal.pages,
+            blocks: journal.blocks,
+            databases: journal.databases,
+            sources: journal.sources,
+        },
+        None => NoteTrashCascade {
+            pages: root_page.into_iter().collect(),
+            blocks: root_block.into_iter().collect(),
+            ..NoteTrashCascade::default()
+        },
+    };
+    for ids in [
+        &mut cascade.pages,
+        &mut cascade.blocks,
+        &mut cascade.databases,
+        &mut cascade.sources,
+    ] {
+        ids.sort();
+        ids.dedup();
+    }
+    Ok(cascade)
+}
+
+/// The graph `set_graph_trash` changes for `root`: the active graph for a trash, the journal
+/// or owner graph for a restore, and `None` when a restore touches only the root itself.
+async fn graph_to_change(
+    tx: &mut Transaction<'_, Sqlite>,
+    root: &TrashObject,
+    in_trash: bool,
+) -> Result<Option<TrashJournal>, String> {
+    let (table, column, id) = root_location(root);
+    let state: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT in_trash FROM {table} WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| format!("load Notes trash root: {e}"))?
+    .ok_or_else(|| "Notes trash target not found".to_string())?;
+    if in_trash {
+        if state != 0 {
+            return Ok(Some(TrashJournal::default()));
+        }
+        return collect_graph(tx, root.clone(), None).await.map(Some);
+    }
+    if let Some(column) = column {
+        let journal = read_metadata(tx, table, column, id)
+            .await?
+            .get(JOURNAL_KEY)
+            .cloned()
+            .map(serde_json::from_value::<TrashJournal>)
+            .transpose()
+            .map_err(|e| format!("parse Notes trash journal: {e}"))?;
+        if let Some(journal) = journal {
+            validate_journal(&journal)?;
+            return Ok(Some(journal));
+        }
+    }
+    match root_trash_owner(tx, root).await? {
+        Some(token) => collect_graph(tx, root.clone(), Some(&token))
+            .await
+            .map(Some),
+        None => Ok(None),
+    }
+}
+
 async fn set_graph_trash(
     tx: &mut Transaction<'_, Sqlite>,
     root: TrashObject,
@@ -68,14 +189,19 @@ async fn set_graph_trash(
         }
         let mut journal = collect_graph(tx, root.clone(), None).await?;
         journal.token = super::ids::new_note_id(tx, &mut HashSet::new()).await?;
+        let since = page_lifecycle::lifecycle_now_tx(tx).await?;
         for page in &journal.pages {
             page_history::record_page_snapshot_tx(tx, page, "trash_page").await?;
             project_history::mark_page_dirty_tx(tx, page, "Trash Notes content", true).await?;
-            sqlx::query("UPDATE notes_pages SET in_trash = 1, trashed_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-                trash_owner = ?,
-                last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND in_trash = 0")
-                .bind(&journal.token).bind(page).execute(&mut **tx).await
-                .map_err(|e| format!("trash owned Notes page: {e}"))?;
+            // A trashed root page forgets its archive, while a nested page keeps its own
+            // archive choice and returns to Archive when the deletion is restored.
+            let keep_archive = !matches!(&root, TrashObject::Page(root_id) if root_id == page);
+            let request = PageMove::Trash {
+                owner: Some(journal.token.clone()),
+                since: since.clone(),
+                keep_archive,
+            };
+            page_lifecycle::move_page_lifecycle_tx(tx, page, &request).await?;
             data_sources::rollups::invalidate_rollup_cache_for_page_tx(tx, page).await?;
         }
         for block in &journal.blocks {
@@ -124,20 +250,23 @@ async fn set_graph_trash(
         } else {
             // History restoration and page moves can trash individual records without a graph journal.
             // Restore only that record, preserving independently trashed descendants.
-            sqlx::query(AssertSqlSafe(format!(
-                "UPDATE {table} SET in_trash = 0,
-                last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
-            )))
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|e| format!("restore individual Notes trash root: {e}"))?;
             if table == "notes_pages" {
-                sqlx::query("UPDATE notes_pages SET trashed_time = NULL WHERE id = ?")
-                    .bind(id)
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(|e| format!("clear restored Notes trash time: {e}"))?;
+                let request = PageMove::Restore { owner: None };
+                page_lifecycle::move_page_lifecycle_tx(tx, id, &request).await?;
+            } else {
+                let child_page_guard = if table == "notes_blocks" {
+                    format!(" AND {CHILD_PAGE_BLOCK_RESTORABLE_SQL}")
+                } else {
+                    String::new()
+                };
+                sqlx::query(AssertSqlSafe(format!(
+                    "UPDATE {table} SET in_trash = 0,
+                    last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?{child_page_guard}"
+                )))
+                .bind(id)
+                .execute(&mut **tx)
+                .await
+                .map_err(|e| format!("restore individual Notes trash root: {e}"))?;
             }
         }
     }
@@ -362,16 +491,17 @@ async fn restore_journal(
             SELECT 1 FROM notes_blocks WHERE id = notes_data_sources.database_id AND trash_owner = ?)")
             .bind(id).bind(&journal.token).execute(&mut **tx).await.map_err(|e| format!("restore owned Notes data source: {e}"))?;
     }
+    let restore = PageMove::Restore {
+        owner: Some(journal.token.clone()),
+    };
     for id in &journal.pages {
-        sqlx::query("UPDATE notes_pages SET in_trash = 0, trashed_time = NULL,
-            trash_owner = NULL,
-            last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND trash_owner = ?")
-            .bind(id).bind(&journal.token).execute(&mut **tx).await.map_err(|e| format!("restore owned Notes page: {e}"))?;
+        page_lifecycle::move_page_lifecycle_tx(tx, id, &restore).await?;
         data_sources::rollups::invalidate_rollup_cache_for_page_tx(tx, id).await?;
     }
     for id in &journal.blocks {
-        sqlx::query("UPDATE notes_blocks SET in_trash = 0, trash_owner = NULL,
-            last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND trash_owner = ?")
+        sqlx::query(AssertSqlSafe(format!("UPDATE notes_blocks SET in_trash = 0, trash_owner = NULL,
+            last_edited_time = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND trash_owner = ?
+            AND {CHILD_PAGE_BLOCK_RESTORABLE_SQL}")))
             .bind(id).bind(&journal.token).execute(&mut **tx).await.map_err(|e| format!("restore owned Notes block: {e}"))?;
     }
     Ok(())

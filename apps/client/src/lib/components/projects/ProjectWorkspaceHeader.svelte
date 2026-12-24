@@ -1,19 +1,17 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import Check from "@lucide/svelte/icons/check";
-  import PanelLeft from "@lucide/svelte/icons/panel-left";
   import Columns3 from "@lucide/svelte/icons/columns-3";
   import Layers from "@lucide/svelte/icons/layers";
   import ListFilter from "@lucide/svelte/icons/list-filter";
   import MessageSquare from "@lucide/svelte/icons/message-square";
+  import PanelLeft from "@lucide/svelte/icons/panel-left";
+  import Settings from "@lucide/svelte/icons/settings";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import {
-    COMPACT_IDENTITY_EMOJI_SCALE,
-    COMPACT_IDENTITY_ICON_SIZE,
-    COMPACT_IDENTITY_ICON_STROKE_WIDTH,
-  } from "$lib/icon-sizing";
+  import { COMPACT_IDENTITY_AVATAR_SIZE, MOBILE_CHROME_AVATAR_SIZE } from "$lib/icon-sizing";
   import {
     projectNavigatorPanelGeometry,
     projectToolbarPanelsForView,
@@ -31,13 +29,16 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
-  import ProjectIcon from "./ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ProjectNavigator from "./ProjectNavigator.svelte";
-  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import ProjectSidebarPanel from "./ProjectSidebarPanel.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
   import ProjectMobileViewSwitcher from "./ProjectMobileViewSwitcher.svelte";
+  import ProjectViewStrip from "./ProjectViewStrip.svelte";
+  import ProjectShareButton from "./ProjectShareButton.svelte";
+  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
   let {
     selectedProject,
@@ -52,14 +53,14 @@
     onProjectSelected,
     onToggleToolbarPanel,
     onCreateTask,
-    onOpenSidebar = undefined,
-    onSelectView = undefined,
+    onSelectView,
     mobileLayout = false,
     projectChat = null,
     viewControlsTarget = $bindable(null),
   }: {
     selectedProject: Project;
-    selectedGroup: ProjectGroup;
+    /** The selected project's group, or undefined when the project is outside every group. */
+    selectedGroup: ProjectGroup | undefined;
     selectedProjectId: string | null;
     showInactiveProjects: boolean;
     projectToolbarPanel: ProjectToolbarPanel | null;
@@ -69,11 +70,10 @@
     onShowInactiveProjectsChange: (value: boolean) => void;
     onProjectSelected: () => void;
     onToggleToolbarPanel: (panel: ProjectToolbarPanel) => void;
-    onCreateTask: () => void;
-    /** Opens the mobile Projects sidebar, where views are chosen and managed. */
-    onOpenSidebar?: () => void;
-    /** Opens a view of the selected project from the phone toolbar view switcher. */
-    onSelectView?: (view: ProjectView) => void;
+    /** Null when the viewer cannot add tasks to the project, which hides the add button. */
+    onCreateTask: (() => void) | null;
+    /** Opens a view of the selected project from the header view strip or the phone view switcher. */
+    onSelectView: (view: ProjectView) => void;
     mobileLayout?: boolean;
     projectChat?: ProjectChatIntegration | null;
     /** The header slot where the active view may show its own controls, or null while they do not fit. */
@@ -84,20 +84,26 @@
   const mobileBackStack = getMobileBackStack();
   const viewport = getViewport();
   const { t } = getLocalization();
-  const projectIdentityIconSize = COMPACT_IDENTITY_ICON_SIZE;
-  const projectIdentityIconStrokeWidth = COMPACT_IDENTITY_ICON_STROKE_WIDTH;
-  const projectIdentityEmojiScale = COMPACT_IDENTITY_EMOJI_SCALE;
 
   let projectNavigatorOpen = $state(false);
+  /** Whether the phone shows its project sidebar, which stands in for the navigator there. */
+  let projectSidebarOpen = $state(false);
+  /** Calendar pages its days with the same swipe, and a Notes or Chat view swipes open its own sidebar. */
+  const swipeOpens = $derived(projects.activeTaskView !== null && projects.activeTaskView !== "calendar");
   let mobileCustomizationMenuOpen = $state(false);
   let projectNavigatorMode = $state<ProjectNavigatorPanelMode>("groups");
+  /**
+   * The project crumb lists its group's projects; a project outside every group has no group crumb, so its crumb lists
+   * the groups, which end with the projects outside every group.
+   */
+  const projectCrumbMode = $derived<ProjectNavigatorPanelMode>(selectedGroup ? "projects" : "groups");
   let projectHeaderElement = $state<HTMLDivElement | null>(null);
   let headerSpacerElement = $state<HTMLDivElement | null>(null);
   let viewControlsSlot = $state<HTMLDivElement | null>(null);
   let viewControlsFit = $state(true);
   let viewControlsShown = $state(false);
   let viewControlsWidth = 0;
-  let projectNavigatorAnchorElement = $state<HTMLButtonElement | null>(null);
+  let projectNavigatorAnchorElement = $state<HTMLElement | null>(null);
   let projectGroupTriggerElement = $state<HTMLButtonElement | null>(null);
   let projectTriggerElement = $state<HTMLButtonElement | null>(null);
   let projectNavigatorPanelElement = $state<HTMLDivElement | null>(null);
@@ -143,8 +149,7 @@
     );
   }
 
-  const toolbarPanels = $derived(projects.activeTaskView ? projectToolbarPanelsForView(projects.activeTaskView) : (["settings"] as const));
-  const customizationPanels = $derived(toolbarPanels.filter((panel) => panel !== "settings"));
+  const toolbarPanels = $derived(projects.activeTaskView ? projectToolbarPanelsForView(projects.activeTaskView) : []);
 
   function panelIcon(panel: ProjectToolbarPanel) {
     if (panel === "filters") return ListFilter;
@@ -159,6 +164,7 @@
     if (panel === "sort") return t("projects.toolbar.sort");
     if (panel === "customize") return t("projects.toolbar.customize");
     if (panel === "group") return t("projects.toolbar.group");
+    if (panel === "taskSettings") return t("projects.header.taskSettings");
     return t("projects.header.projectSettings");
   }
 
@@ -199,13 +205,7 @@
   }
 
   function refreshProjectNavigatorPanelGeometry(): void {
-    if (!projectNavigatorOpen) return;
-    if (mobileLayout) {
-      projectNavigatorPanelStyle = "";
-      projectNavigatorPanelMaxHeight = 0;
-      return;
-    }
-    if (!projectNavigatorAnchorElement) return;
+    if (!projectNavigatorOpen || !projectNavigatorAnchorElement) return;
     const rect = projectNavigatorAnchorElement.getBoundingClientRect();
     const bounds = projectNavigatorBounds();
     const geometry = projectNavigatorPanelGeometry({
@@ -226,25 +226,22 @@
     projectNavigatorPanelMaxHeight = geometry.height;
   }
 
-  function openProjectNavigator(mode: ProjectNavigatorPanelMode): void {
-    closeMobileMenus();
+  function openProjectNavigator(mode: ProjectNavigatorPanelMode, anchor: HTMLElement | null): void {
     projectNavigatorMode = mode;
-    projectNavigatorAnchorElement = mode === "groups"
-      ? projectGroupTriggerElement
-      : projectTriggerElement;
+    projectNavigatorAnchorElement = anchor;
     projectNavigatorOpen = true;
     refreshProjectNavigatorPanelGeometry();
     requestAnimationFrame(refreshProjectNavigatorPanelGeometry);
   }
 
-  function toggleProjectNavigator(mode: ProjectNavigatorPanelMode): void {
+  function toggleProjectNavigator(mode: ProjectNavigatorPanelMode, anchor: HTMLElement | null): void {
     const triggerPanelOpen = projectNavigatorOpen && projectNavigatorMode === mode;
     if (projectNavigatorHover.claimClick(triggerPanelOpen)) return;
     if (triggerPanelOpen) {
       projectNavigatorOpen = false;
       return;
     }
-    openProjectNavigator(mode);
+    openProjectNavigator(mode, anchor);
   }
 
   function closeProjectNavigator(): void {
@@ -292,20 +289,33 @@
     observer.observe(projectHeaderElement);
     observer.observe(viewControlsSlot);
     observer.observe(headerSpacerElement);
+    const viewNames = viewStripNames();
+    if (viewNames) observer.observe(viewNames);
     return () => observer.disconnect();
   });
 
+  /** The scrolling list of view names, which shrinks before the row overflows. */
+  function viewStripNames(): HTMLElement | null {
+    return projectHeaderElement?.querySelector<HTMLElement>("[data-project-view-strip] nav") ?? null;
+  }
+
   /**
-   * Keeps view controls in the header row only while the whole row fits. Shown controls leave as soon as the row
-   * overflows, and return once the free space can hold their last measured width.
+   * Keeps view controls in the header row only while the whole row fits with every view name in sight. Shown controls
+   * leave as soon as the row or the view names overflow, and return once the free space can hold their last measured
+   * width.
    */
+  /** Whether the pane is on screen; a kept hidden pane reads zero widths, so it keeps the fit it last measured. */
+  const paneShown = getWorkspacePaneShown();
+
   function refreshViewControlsFit(): void {
-    if (!projectHeaderElement || !viewControlsSlot || !headerSpacerElement) return;
+    if (!projectHeaderElement || !paneShown() || !viewControlsSlot || !headerSpacerElement) return;
     const slotWidth = viewControlsSlot.getBoundingClientRect().width;
     viewControlsShown = slotWidth > 0;
     if (slotWidth > 0) {
       viewControlsWidth = slotWidth;
-      if (projectHeaderElement.scrollWidth > projectHeaderElement.clientWidth + 1) viewControlsFit = false;
+      const viewNames = viewStripNames();
+      const namesOverflow = viewNames !== null && viewNames.scrollWidth > viewNames.clientWidth + 1;
+      if (namesOverflow || projectHeaderElement.scrollWidth > projectHeaderElement.clientWidth + 1) viewControlsFit = false;
       return;
     }
     const gap = Number.parseFloat(getComputedStyle(projectHeaderElement).columnGap);
@@ -314,9 +324,44 @@
       || headerSpacerElement.getBoundingClientRect().width >= requiredWidth;
   }
 
+  function openProjectSidebar(): void {
+    projectSidebarOpen = true;
+  }
+
+  // A swipe opens the sidebar too, over a menu that may still be open.
+  $effect(() => {
+    if (projectSidebarOpen) closeMobileMenus();
+  });
+
+  const mobileTopBarLeading = getMobileTopBarLeading();
+  $effect(() => {
+    if (!mobileLayout) return;
+    return mobileTopBarLeading.provide(topBarSwitcher);
+  });
 </script>
 
+<!-- The phone draws the project switcher at the start of its top bar. -->
+{#snippet topBarSwitcher()}
+  <MobileContextSwitcher
+    title={selectedProject.name}
+    expanded={projectSidebarOpen}
+    onclick={openProjectSidebar}
+  >
+    {#snippet icon()}
+      <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
+    {/snippet}
+  </MobileContextSwitcher>
+{/snippet}
+
 <svelte:window onpointerdown={handleProjectWindowPointerDown} />
+
+{#if mobileLayout}
+  <ProjectSidebarPanel
+    bind:open={projectSidebarOpen}
+    {swipeOpens}
+    {onProjectSelected}
+  />
+{/if}
 
 <div
   bind:this={projectHeaderElement}
@@ -333,97 +378,69 @@
     class={cn(
       "relative",
       mobileLayout
-        ? "min-w-0 flex-1 overflow-hidden"
+        ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
         : "min-w-36 shrink-0 min-[760px]:max-w-md",
     )}
   >
     {#if mobileLayout}
-      <MobileContextSwitcher
-        bind:triggerElement={projectTriggerElement}
-        title={selectedProject.name}
-        expanded={projectNavigatorOpen}
-        onclick={() => toggleProjectNavigator("projects")}
-      >
-        {#snippet icon()}
-          <ProjectIcon
-            name={selectedProject.icon}
-            size={projectIdentityIconSize}
-            strokeWidth={projectIdentityIconStrokeWidth}
-            emojiScale={projectIdentityEmojiScale}
-          />
-        {/snippet}
-      </MobileContextSwitcher>
-      <div class="flex h-12 min-w-0 items-center">
-        {#if onOpenSidebar}
-          <button
-            type="button"
-            class={toolbarIconButtonClass(false)}
-            aria-label={t("projects.sidebar.expand")}
-            title={t("projects.sidebar.expand")}
-            data-project-mobile-sidebar-button
-            onclick={() => {
-              closeMobileMenus();
-              projectNavigatorOpen = false;
-              onOpenSidebar();
-            }}
-          >
-            <PanelLeft size={16} strokeWidth={1.75} />
-          </button>
-        {/if}
-        {#if onSelectView}
-          <ProjectMobileViewSwitcher projectId={selectedProject.id} {onSelectView} />
-        {/if}
+      <div class="flex h-12 min-w-0 flex-1 items-center">
+        <button
+          type="button"
+          class={toolbarIconButtonClass(false)}
+          aria-label={t("notes.expandExplorerSidebar")}
+          title={t("notes.expandExplorerSidebar")}
+          data-project-sidebar-button
+          onclick={openProjectSidebar}
+        >
+          <PanelLeft size={16} strokeWidth={1.75} />
+        </button>
+        <ProjectMobileViewSwitcher projectId={selectedProject.id} {onSelectView} />
       </div>
     {:else}
     <div class="flex h-7 min-w-0 max-w-full items-center gap-0.5 text-identity font-medium">
-      <button
-        bind:this={projectGroupTriggerElement}
-        type="button"
-        class={cn(
-          "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-accent",
-          projectNavigatorOpen && projectNavigatorMode === "groups" && "bg-accent",
-        )}
-        aria-label={t("projects.navigator.open")}
-        aria-haspopup="dialog"
-        aria-expanded={projectNavigatorOpen && projectNavigatorMode === "groups"}
-        onpointerenter={(event) => { projectNavigatorHover.enterTrigger(event, () => openProjectNavigator("groups")); }}
-        onpointerleave={projectNavigatorHover.leave}
-        onclick={() => toggleProjectNavigator("groups")}
-      >
-        <ProjectIcon
-          name={selectedGroup.icon}
-          size={projectIdentityIconSize}
-          strokeWidth={projectIdentityIconStrokeWidth}
-          emojiScale={projectIdentityEmojiScale}
-          class="shrink-0"
-        />
-        <span class="min-w-0 truncate text-foreground">{selectedGroup.name}</span>
-      </button>
-      <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
+      {#if selectedGroup}
+        <button
+          bind:this={projectGroupTriggerElement}
+          type="button"
+          class={cn(
+            "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-accent",
+            projectNavigatorOpen && projectNavigatorMode === "groups" && "bg-accent",
+          )}
+          aria-label={t("projects.navigator.open")}
+          aria-haspopup="dialog"
+          aria-expanded={projectNavigatorOpen && projectNavigatorMode === "groups"}
+          onpointerenter={(event) => {
+            projectNavigatorHover.enterTrigger(event, () => openProjectNavigator("groups", projectGroupTriggerElement));
+          }}
+          onpointerleave={projectNavigatorHover.leave}
+          onclick={() => toggleProjectNavigator("groups", projectGroupTriggerElement)}
+        >
+          <ProjectAvatar place={selectedGroup} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
+          <span class="min-w-0 truncate text-foreground">{selectedGroup.name}</span>
+        </button>
+        <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
+      {/if}
       <button
         bind:this={projectTriggerElement}
         type="button"
         class={cn(
           "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-accent",
-          projectNavigatorOpen && projectNavigatorMode === "projects" && "bg-accent",
+          projectNavigatorOpen && projectNavigatorMode === projectCrumbMode && "bg-accent",
         )}
         aria-label={t("projects.navigator.open")}
         aria-haspopup="dialog"
-        aria-expanded={projectNavigatorOpen && projectNavigatorMode === "projects"}
-        onpointerenter={(event) => { projectNavigatorHover.enterTrigger(event, () => openProjectNavigator("projects")); }}
+        aria-expanded={projectNavigatorOpen && projectNavigatorMode === projectCrumbMode}
+        onpointerenter={(event) => {
+          projectNavigatorHover.enterTrigger(event, () => openProjectNavigator(projectCrumbMode, projectTriggerElement));
+        }}
         onpointerleave={projectNavigatorHover.leave}
-        onclick={() => toggleProjectNavigator("projects")}
+        onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
       >
-        <ProjectIcon
-          name={selectedProject.icon}
-          size={projectIdentityIconSize}
-          strokeWidth={projectIdentityIconStrokeWidth}
-          emojiScale={projectIdentityEmojiScale}
-          class="shrink-0"
-        />
+        <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
         <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
         <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
       </button>
+      {#if onCreateTask}
       <button
         type="button"
         class={toolbarIconButtonClass(false)}
@@ -434,67 +451,45 @@
       >
         <WorkspaceBreadcrumbTerminalIcon kind="plus" />
       </button>
+      {/if}
     </div>
     {/if}
     {#if projectNavigatorOpen}
-      {#if mobileLayout}
-        <ProjectPickerMobileDialog
-          label={t("projects.navigator.pickerLabel")}
-          closeLabel={t("projects.navigator.closePicker")}
+      <div
+        bind:this={projectNavigatorPanelElement}
+        class="fixed z-80"
+        style={projectNavigatorPanelStyle}
+        role="dialog"
+        tabindex="-1"
+        aria-label={t("projects.navigator.pickerLabel")}
+        onpointerenter={projectNavigatorHover.enterPanel}
+        onpointerleave={projectNavigatorHover.leave}
+        onpointerdown={projectNavigatorHover.pin}
+        onkeydown={projectNavigatorHover.pin}
+      >
+        <ProjectNavigator
+          {selectedProjectId}
+          {showInactiveProjects}
+          panelMode={projectNavigatorMode}
+          panelMaxHeight={projectNavigatorPanelMaxHeight}
+          onShowInactiveProjectsChange={onShowInactiveProjectsChange}
+          onProjectSelected={() => {
+            closeProjectNavigator();
+            onProjectSelected();
+          }}
           onClose={closeProjectNavigator}
-        >
-          <ProjectNavigator
-            {selectedProjectId}
-            selectedGroupId={selectedGroup.id}
-            {showInactiveProjects}
-            panelMode="groups"
-            initialMobileGroupId={projectNavigatorMode === "projects" ? selectedGroup.id : null}
-            onShowInactiveProjectsChange={onShowInactiveProjectsChange}
-            onProjectSelected={() => {
-              closeProjectNavigator();
-              onProjectSelected();
-            }}
-            mobileLayout
-            onClose={closeProjectNavigator}
-          />
-        </ProjectPickerMobileDialog>
-      {:else}
-        <div
-          bind:this={projectNavigatorPanelElement}
-          class="fixed z-80"
-          style={projectNavigatorPanelStyle}
-          role="dialog"
-          tabindex="-1"
-          aria-label={t("projects.navigator.pickerLabel")}
-          onpointerenter={projectNavigatorHover.enterPanel}
-          onpointerleave={projectNavigatorHover.leave}
-          onpointerdown={projectNavigatorHover.pin}
-          onkeydown={projectNavigatorHover.pin}
-        >
-          <ProjectNavigator
-            {selectedProjectId}
-            selectedGroupId={selectedGroup.id}
-            {showInactiveProjects}
-            panelMode={projectNavigatorMode}
-            panelMaxHeight={projectNavigatorPanelMaxHeight}
-            onShowInactiveProjectsChange={onShowInactiveProjectsChange}
-            onProjectSelected={() => {
-              closeProjectNavigator();
-              onProjectSelected();
-            }}
-            onClose={closeProjectNavigator}
-          />
-        </div>
-      {/if}
+        />
+      </div>
     {/if}
   </div>
   {#if mobileLayout}
     <div class="flex shrink-0 items-center gap-0">
+      {#if toolbarPanels.length > 0}
       <div class="relative shrink-0">
         <button
           type="button"
           class={toolbarIconButtonClass(
-            customizationPanels.some(panelActive),
+            toolbarPanels.some(panelActive),
             mobileCustomizationMenuOpen,
           )}
           aria-label={t("projects.toolbar.customization")}
@@ -502,7 +497,6 @@
           aria-haspopup="menu"
           aria-expanded={mobileCustomizationMenuOpen}
           onclick={() => {
-            projectNavigatorOpen = false;
             mobileCustomizationMenuOpen = !mobileCustomizationMenuOpen;
           }}
         >
@@ -517,7 +511,7 @@
             role="menu"
             aria-label={t("projects.toolbar.customization")}
           >
-            {#each customizationPanels as panel (panel)}
+            {#each toolbarPanels as panel (panel)}
               {@const Icon = panelIcon(panel)}
               {@const label = panelLabel(panel)}
               {@const active = panelActive(panel) || projectToolbarPanel === panel}
@@ -535,7 +529,19 @@
           </div>
         {/if}
       </div>
+      {/if}
 
+      <ProjectShareButton
+        projectId={selectedProject.id}
+        open={projectToolbarPanel === "members"}
+        avatars={false}
+        buttonClass={(open) => toolbarIconButtonClass(false, open)}
+        iconSize={16}
+        onOpen={() => {
+          closeMobileMenus();
+          onToggleToolbarPanel("members");
+        }}
+      />
       <button
         type="button"
         data-project-toolbar-trigger="settings"
@@ -545,17 +551,30 @@
         aria-expanded={projectToolbarPanel === "settings"}
         onclick={() => {
           closeMobileMenus();
-          projectNavigatorOpen = false;
           onToggleToolbarPanel("settings");
         }}
       >
-        <Settings2 size={16} strokeWidth={1.75} />
+        <Settings size={16} strokeWidth={1.75} />
       </button>
     </div>
   {:else}
     <div bind:this={headerSpacerElement} class="flex-1"></div>
+    <ProjectViewStrip
+      projectId={selectedProject.id}
+      activeViewId={projects.activeViewId}
+      settingsOpen={projectToolbarPanel === "settings"}
+      {onSelectView}
+      onToggleSettings={() => onToggleToolbarPanel("settings")}
+    />
+    <div class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-project-view-divider></div>
     <div class="flex shrink-0 items-center gap-1">
       <div bind:this={viewControlsSlot} class="flex shrink-0 items-center empty:hidden"></div>
+      <ProjectShareButton
+        projectId={selectedProject.id}
+        open={projectToolbarPanel === "members"}
+        buttonClass={(open) => toolbarIconButtonClass(false, open)}
+        onOpen={() => onToggleToolbarPanel("members")}
+      />
       {#if projectChat}
         <button
           type="button"

@@ -5,7 +5,7 @@ use super::{
     NoteAgentBridgeExportRequest, NoteAgentBridgeExportSaveDto, NoteDataSourceCsvExportRequest,
     NoteDataSourceCsvExportSaveDto, NoteHtmlArchiveSaveDto, NoteHtmlExportRequest,
     NoteJsonGraphExportRequest, NoteJsonGraphExportSaveDto, NoteNotionExportImportDto,
-    NoteNotionExportImportRequest, on_dialog_thread,
+    NoteNotionExportImportRequest, on_file_dialog_thread,
 };
 use crate::vault;
 use ganbaru_notes::{blocking::run_blocking, data_sources::csv_export, transfers};
@@ -33,7 +33,7 @@ async fn pick_save_path<R: Runtime>(
         .set_title(target.title)
         .set_file_name(target.file_name)
         .add_filter(target.filter_name, &[target.extension]);
-    on_dialog_thread(move || dialog.blocking_save_file())
+    on_file_dialog_thread(move || dialog.blocking_save_file())
         .await?
         .map(dialog_path)
         .transpose()
@@ -57,7 +57,7 @@ pub(super) async fn pick_and_import_notion_export<R: Runtime>(
     request: NoteNotionExportImportRequest,
 ) -> Result<Option<NoteNotionExportImportDto>, String> {
     let dialog = app.dialog().file().set_title("Import Notion export folder");
-    let selection = on_dialog_thread(move || dialog.blocking_pick_folder()).await?;
+    let selection = on_file_dialog_thread(move || dialog.blocking_pick_folder()).await?;
     let Some(export_root) = picked_folder(selection)? else {
         return Ok(None);
     };
@@ -98,8 +98,9 @@ pub(super) async fn pick_and_write_csv<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
     data_source_id: &str,
-    request: NoteDataSourceCsvExportRequest,
+    mut request: NoteDataSourceCsvExportRequest,
 ) -> Result<NoteDataSourceCsvExportSaveDto, String> {
+    request.people_names = super::people_property::people_names(app, pool, data_source_id).await?;
     let export = csv_export::export_spreadsheet_csv(pool, data_source_id, request).await?;
     let target = SaveTarget {
         title: "Export Notes database CSV",

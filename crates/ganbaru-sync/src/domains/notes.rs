@@ -140,7 +140,7 @@ fn optional_json(field: &Field, what: &'static str) -> Result<(), AdapterError> 
     if is_null(field) {
         return Ok(());
     }
-    serde_json::from_str::<serde_json::Value>(text(field)?)
+    ganbaru_sync_contracts::json::parse::<serde_json::Value>(text(field)?)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
@@ -151,7 +151,7 @@ fn json_object(field: &Field, max_bytes: usize, what: &'static str) -> Result<()
     if json.len() > max_bytes {
         return Err(AdapterError(what));
     }
-    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)
+    ganbaru_sync_contracts::json::parse::<serde_json::Map<String, serde_json::Value>>(json)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
@@ -188,7 +188,15 @@ fn validate_page(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
             optional_json(icon, "notes page icon")?;
             optional_json(cover, "notes page cover")
         }
-        (page_group::LIFECYCLE, [_, _, owner]) => optional_not_blank(owner, "notes trash owner"),
+        (page_group::LIFECYCLE, [in_trash, trashed_time, owner]) => {
+            optional_not_blank(owner, "notes trash owner")?;
+            // Mirrors the notes_pages CHECK: a trashed page has a trash time, and a page outside
+            // Trash has neither a time nor an owner.
+            match (in_trash, is_null(trashed_time), is_null(owner)) {
+                (Field::Integer(1), false, _) | (Field::Integer(0), true, true) => Ok(()),
+                _ => Err(AdapterError("notes page trash state")),
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -226,14 +234,14 @@ fn validate_block(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> 
 
 /// Valid JSON of any shape.
 fn json(field: &Field, what: &'static str) -> Result<(), AdapterError> {
-    serde_json::from_str::<serde_json::Value>(text(field)?)
+    ganbaru_sync_contracts::json::parse::<serde_json::Value>(text(field)?)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
 
 /// A JSON array.
 fn json_array(field: &Field, what: &'static str) -> Result<(), AdapterError> {
-    serde_json::from_str::<Vec<serde_json::Value>>(text(field)?)
+    ganbaru_sync_contracts::json::parse::<Vec<serde_json::Value>>(text(field)?)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
@@ -274,6 +282,13 @@ fn validate_property(group: GroupId, fields: &[Field]) -> Result<(), AdapterErro
 
 fn validate_value(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
     match (group, fields) {
+        (value_group::VALUE, [value_type, value]) if text(value_type)? == "people" => {
+            let value = ganbaru_sync_contracts::json::parse::<serde_json::Value>(text(value)?)
+                .map_err(|_| AdapterError("notes property value"))?;
+            ganbaru_sync_contracts::notes_people::notes_people_entries(&value)
+                .map(|_| ())
+                .map_err(|_| AdapterError("notes people value"))
+        }
         (value_group::VALUE, [_, value]) => json(value, "notes property value"),
         _ => Ok(()),
     }
@@ -422,8 +437,8 @@ fn comment_attachments(field: &Field) -> Result<(), AdapterError> {
     if json.len() > MAX_COMMENT_ATTACHMENTS_BYTES {
         return Err(AdapterError(WHAT));
     }
-    let attachments =
-        serde_json::from_str::<Vec<serde_json::Value>>(json).map_err(|_| AdapterError(WHAT))?;
+    let attachments = ganbaru_sync_contracts::json::parse::<Vec<serde_json::Value>>(json)
+        .map_err(|_| AdapterError(WHAT))?;
     if attachments.len() > MAX_COMMENT_ATTACHMENTS || !attachments.iter().all(|a| a.is_object()) {
         return Err(AdapterError(WHAT));
     }
@@ -701,7 +716,7 @@ fn collect_field_assets(fields: &[Field], owned: Option<&OwnedTable>, assets: &m
     for field in fields {
         match field {
             Field::Text(text) if text.contains("ganbaru_asset_path") => {
-                if let Ok(json) = serde_json::from_str::<serde_json::Value>(text) {
+                if let Ok(json) = ganbaru_sync_contracts::json::parse::<serde_json::Value>(text) {
                     collect_json_assets(&json, assets);
                 }
             }
@@ -904,6 +919,11 @@ impl DomainAdapter for NotesAdapter {
             preview: preview(table, values),
         }
     }
+
+    /// Restoring a project brings its pages and folders back with it.
+    fn restored_with_root(&self, _same_domain: bool) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]
@@ -947,6 +967,76 @@ mod tests {
                 adapter
                     .derived(BLOCKS_TABLE, block_group::PLACEMENT, &invalid)
                     .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn page_trash_state_mirrors_the_table_check() {
+        let adapter = NotesAdapter;
+        let lifecycle = |in_trash: i64, since: Option<&str>, owner: Option<&str>| {
+            value(vec![
+                Field::Integer(in_trash),
+                since.map_or(Field::Null, t),
+                owner.map_or(Field::Null, t),
+            ])
+        };
+        for valid in [
+            lifecycle(0, None, None),
+            lifecycle(1, Some("2026-11-21T00:00:00.000Z"), None),
+            lifecycle(1, Some("2026-11-21T00:00:00.000Z"), Some("token")),
+        ] {
+            adapter
+                .validate(PAGES_TABLE, page_group::LIFECYCLE, &valid)
+                .unwrap();
+        }
+        for invalid in [
+            lifecycle(1, None, None),
+            lifecycle(1, None, Some("token")),
+            lifecycle(0, Some("2026-11-21T00:00:00.000Z"), None),
+            lifecycle(0, None, Some("token")),
+            lifecycle(1, Some("2026-11-21T00:00:00.000Z"), Some("  ")),
+            lifecycle(2, Some("2026-11-21T00:00:00.000Z"), None),
+        ] {
+            assert!(
+                adapter
+                    .validate(PAGES_TABLE, page_group::LIFECYCLE, &invalid)
+                    .is_err(),
+                "{invalid:?} should be held invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn people_values_follow_the_entry_rules() {
+        let adapter = NotesAdapter;
+        let people = |value_type: &str, payload: &str| value(vec![t(value_type), t(payload)]);
+        for valid in [
+            people("people", "[]"),
+            people(
+                "people",
+                r#"[{"id":"person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},{"name":"Ada"}]"#,
+            ),
+            people("people", r#"[{"object":"user","id":"u1","name":"Grace"}]"#),
+            people("rich_text", r#"[{"name":"Ada"},{"name":"Ada"}]"#),
+        ] {
+            adapter
+                .validate(VALUES_TABLE, value_group::VALUE, &valid)
+                .unwrap();
+        }
+        for invalid in [
+            people("people", "{}"),
+            people(
+                "people",
+                r#"[{"id":"person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","name":"Bob"}]"#,
+            ),
+            people("people", r#"[{"name":"Ada"},{"name":"Ada"}]"#),
+        ] {
+            assert!(
+                adapter
+                    .validate(VALUES_TABLE, value_group::VALUE, &invalid)
+                    .is_err(),
+                "{invalid:?} should be held invalid"
             );
         }
     }

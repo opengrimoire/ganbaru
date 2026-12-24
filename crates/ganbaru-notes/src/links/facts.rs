@@ -194,7 +194,7 @@ async fn append_block_entries(
         push_scanned_many(
             entries,
             &source,
-            collect_json_references(&payload, link_resolver),
+            collect_json_references(&payload, link_resolver.on_page(&row.page_id)),
             catalog,
             &row.created_time,
             &row.last_edited_time,
@@ -248,7 +248,7 @@ async fn append_property_entries(
             push_scanned_many(
                 entries,
                 &source,
-                collect_json_references(property, link_resolver),
+                collect_json_references(property, link_resolver.on_page(&row.page_id)),
                 catalog,
                 &row.created_time,
                 &row.last_edited_time,
@@ -302,7 +302,7 @@ async fn append_comment_entries(
             push_scanned_many(
                 entries,
                 &source,
-                collect_json_references(&value, link_resolver),
+                collect_json_references(&value, link_resolver.on_page(&row.page_id)),
                 catalog,
                 &row.created_time,
                 &row.last_edited_time,
@@ -528,7 +528,14 @@ async fn source_fingerprint(pool: &SqlitePool) -> Result<SourceFingerprint, Stri
          UNION ALL SELECT 'relation_links', COUNT(*), COALESCE(MAX(created_time), '') FROM notes_relation_links
          UNION ALL SELECT 'assets', COUNT(*), COALESCE(MAX(updated_at), '') FROM notes_assets
          UNION ALL SELECT 'asset_references', COUNT(*), COALESCE(MAX(updated_at), '') FROM notes_asset_references
-         UNION ALL SELECT 'page_aliases', COUNT(*), COALESCE(MAX(last_edited_time), '') FROM notes_page_aliases",
+         UNION ALL SELECT 'page_aliases', COUNT(*), COALESCE(MAX(last_edited_time), '') FROM notes_page_aliases
+         UNION ALL SELECT 'folders', COUNT(*), COALESCE(MAX(last_edited_time), '') FROM notes_folders
+         UNION ALL SELECT 'scope_roots', COUNT(*), COALESCE(group_concat(root, ','), '') FROM (
+             SELECT scope_kind || ':' || root_key || ':' || hex(space_id) AS root
+             FROM sync_scopes
+             WHERE scope_kind IN ('notes_page', 'notes_folder', 'project')
+             ORDER BY scope_kind, root_key
+         )",
     )
     .fetch_all(pool)
     .await

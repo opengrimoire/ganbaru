@@ -9,6 +9,7 @@
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { createBackdropPress } from "$lib/utils/backdrop-press";
+  import { portal } from "$lib/utils/portal";
 
   const { t } = getLocalization();
   const mobileBackStack = getMobileBackStack();
@@ -103,8 +104,11 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- A confirmation answers whatever opened it, so it leaves any stacking layer of its caller for the body and paints
+  above every modal and floating surface there. -->
 <div
-  class="fixed z-90 flex items-center justify-center"
+  use:portal
+  class="fixed z-120 flex items-center justify-center"
   style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: calc(var(--safe-area-top) + 1rem) calc(var(--safe-area-right) + 1rem) calc(var(--safe-area-bottom) + 1rem) calc(var(--safe-area-left) + 1rem);"
   onpointerdown={backdropPress.start}
   onclick={(e) => { e.stopPropagation(); if (backdropPress.isClick(e)) onDismiss(); }}

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { chatErrorMessage } from "$lib/chat/error-presentation";
+  import { MAX_CHANNEL_NAME_LENGTH, applyChannelNameDraft, channelName } from "$lib/chat/channel-name";
 
   let {
     title,
@@ -26,7 +28,7 @@
 
   async function commit(): Promise<void> {
     if (committing) return;
-    const nextTitle = draft.trim();
+    const nextTitle = channelName(draft);
     if (!nextTitle) {
       error = t("chat.header.emptyTitle");
       return;
@@ -36,7 +38,7 @@
     try {
       await onCommit(nextTitle);
     } catch (cause: unknown) {
-      error = cause instanceof Error ? cause.message : String(cause);
+      error = chatErrorMessage(cause);
     } finally {
       committing = false;
     }
@@ -46,8 +48,10 @@
 <div class="max-w-sm" data-chat-title-editor>
   <input
     bind:this={input}
-    class="field h-7 w-full px-2 text-identity font-medium"
-    bind:value={draft}
+    class="field w-full px-2 text-identity font-medium"
+    value={draft}
+    maxlength={MAX_CHANNEL_NAME_LENGTH}
+    oninput={(event) => { draft = applyChannelNameDraft(event.currentTarget); }}
     disabled={committing}
     onkeydown={(event) => {
       if (event.key === "Enter") {

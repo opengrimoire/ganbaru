@@ -11,6 +11,8 @@ import {
   DEFAULT_MUSIC_PAUSE_ON_POMODORO_PAUSE,
   DEFAULT_MUSIC_PAUSE_SOUNDSCAPE_WITH_MUSIC,
   DEFAULT_CALENDAR_TIME_FORMAT,
+  DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED,
+  DEFAULT_FOCUS_BLOCK_SYSTEM_SHORTCUTS,
   DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
   DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
   DEFAULT_FOCUS_BREAK_END_WARNING_SECONDS,
@@ -20,6 +22,9 @@ import {
   DEFAULT_FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES,
   DEFAULT_NOTES_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
+  DEFAULT_SYNC_NOTIFICATIONS_ENABLED,
+  DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
   DEFAULT_NOTES_REMINDER_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_USER_MENTION_NOTIFICATIONS_ENABLED,
@@ -38,6 +43,7 @@ import {
   type LanguagePreference,
   type ContactTrustDuration,
   type TitleBarControlId,
+  type TitleBarIconId,
   type TitleBarVisibility,
   clampFocusIdleThresholdMinutes,
   clampFontScale,
@@ -54,6 +60,7 @@ import {
   parseFocusBreakExtensionLimit,
   parseFocusBreakSoundIntervalSeconds,
   parseFocusPauseNotificationIntervalMinutes,
+  parseTitleBarOrder,
   parseTitleBarVisibility,
   normalizeProfileDisplayName,
   normalizeProfileFullName,
@@ -61,6 +68,7 @@ import {
 } from "./preference-options";
 import { configKeyChanged, getConfigKey, onConfigChangedElsewhere, setConfigKey } from "../vault/config";
 import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
+import { QUICK_NOTE_BACKGROUNDS, type QuickNoteBackground } from "$lib/quick-notes/types";
 import {
   isDefaultProfileImageCrop,
   isProfileImageCrop,
@@ -93,6 +101,7 @@ const CALENDAR_VIEW_MODE_CONFIG_KEY = "preferences.calendarViewMode";
 const CALENDAR_DIM_PAST_EVENTS_CONFIG_KEY = "preferences.calendarDimPastEvents";
 const FOCUS_IDLE_THRESHOLD_MINUTES_CONFIG_KEY = "preferences.focusIdleThresholdMinutes";
 const FOCUS_IDLE_PAUSE_ON_EVENT_CREATE_CONFIG_KEY = "preferences.focusIdlePauseOnEventCreate";
+const FOCUS_ADAPTIVE_PRESET_ENABLED_CONFIG_KEY = "preferences.focusAdaptivePresetEnabled";
 const FOCUS_BREAK_FINISHED_REPEAT_SECONDS_CONFIG_KEY =
   "preferences.focusBreakFinishedRepeatSeconds";
 const FOCUS_BREAK_END_WARNING_SECONDS_CONFIG_KEY =
@@ -101,11 +110,13 @@ const FOCUS_BREAK_END_ESC_PRESSES_CONFIG_KEY =
   "preferences.focusBreakEndEscPresses";
 const FOCUS_BREAK_EXTENSION_LIMIT_CONFIG_KEY =
   "preferences.focusBreakExtensionLimit";
+const FOCUS_BLOCK_SYSTEM_SHORTCUTS_CONFIG_KEY = "preferences.focusBlockSystemShortcuts";
 const FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_CONFIG_KEY =
   "preferences.focusPauseNotificationIntervalMinutes";
 const MUSIC_PAUSE_ON_POMODORO_PAUSE_CONFIG_KEY = "preferences.musicPauseOnPomodoroPause";
 const MUSIC_PAUSE_SOUNDSCAPE_WITH_MUSIC_CONFIG_KEY = "preferences.musicPauseSoundscapeWithMusic";
 const QUICK_NOTES_DEFAULT_COLOR_CONFIG_KEY = "preferences.quickNotesDefaultColor";
+const QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY = "preferences.quickNotesDefaultBackground";
 const NOTES_DEFAULT_OPEN_MODE_CONFIG_KEY = "preferences.notesDefaultOpenMode";
 const NOTES_SIDEBAR_ORDER_CONFIG_KEY = "preferences.notesSidebarOrder";
 const PROJECTS_SIDEBAR_ORDER_CONFIG_KEY = "preferences.projectsSidebarOrder";
@@ -120,9 +131,15 @@ const NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
   "preferences.notesTaskMentionNotificationsEnabled";
 const NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
   "preferences.notesNotificationIncludeContent";
+const SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY = "preferences.syncNotificationsEnabled";
+const COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
+  "preferences.collaborationInvitationNotificationsEnabled";
+const COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
+  "preferences.collaborationNotificationIncludeContent";
 const NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.notesShowPropertyIcons";
 const PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.projectsShowPropertyIcons";
 const TITLE_BAR_VISIBILITY_CONFIG_KEY = "preferences.titleBarVisibility";
+const TITLE_BAR_ORDER_CONFIG_KEY = "preferences.titleBarOrder";
 const CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY = "contacts.trustDefaults.invite";
 const CONTACTS_MESSAGE_TRUST_DEFAULT_CONFIG_KEY = "contacts.trustDefaults.message";
 
@@ -215,6 +232,18 @@ function loadSavedFocusIdlePauseOnEventCreate(): boolean {
   return DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE;
 }
 
+function loadSavedFocusAdaptivePresetEnabled(): boolean {
+  const saved = getConfigKey<unknown>(FOCUS_ADAPTIVE_PRESET_ENABLED_CONFIG_KEY, undefined);
+  if (typeof saved === "boolean") return saved;
+  return DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED;
+}
+
+function loadSavedFocusBlockSystemShortcuts(): boolean {
+  const saved = getConfigKey<unknown>(FOCUS_BLOCK_SYSTEM_SHORTCUTS_CONFIG_KEY, undefined);
+  if (typeof saved === "boolean") return saved;
+  return DEFAULT_FOCUS_BLOCK_SYSTEM_SHORTCUTS;
+}
+
 function loadSavedFocusBreakFinishedRepeatSeconds(): FocusBreakSoundIntervalSeconds {
   const saved = getConfigKey<unknown>(FOCUS_BREAK_FINISHED_REPEAT_SECONDS_CONFIG_KEY, undefined);
   return parseFocusBreakSoundIntervalSeconds(
@@ -270,6 +299,11 @@ function loadSavedQuickNotesDefaultColor(): EventColor {
   return isProfileColor(saved) ? saved : FALLBACK_COLOR_INDEX;
 }
 
+function loadSavedQuickNotesDefaultBackground(): QuickNoteBackground | null {
+  const saved = getConfigKey<unknown>(QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY, undefined);
+  return QUICK_NOTE_BACKGROUNDS.find((design) => design === saved) ?? null;
+}
+
 function loadSavedBooleanPreference(key: string, fallback: boolean): boolean {
   const saved = getConfigKey<unknown>(key, undefined);
   if (typeof saved === "boolean") return saved;
@@ -292,6 +326,10 @@ function loadSavedContactTrustDuration(key: string): ContactTrustDuration {
   return isContactTrustDuration(saved) ? saved : DEFAULT_CONTACT_TRUST_DURATION;
 }
 
+function loadSavedTitleBarOrder(): TitleBarIconId[] {
+  return parseTitleBarOrder(getConfigKey<unknown>(TITLE_BAR_ORDER_CONFIG_KEY, undefined));
+}
+
 function loadSavedTitleBarVisibility(): TitleBarVisibility {
   const saved = getConfigKey<unknown>(TITLE_BAR_VISIBILITY_CONFIG_KEY, undefined);
   return parseTitleBarVisibility(saved);
@@ -311,6 +349,7 @@ let calendarViewMode = $state<CalendarViewMode>(loadSavedCalendarViewMode());
 let calendarDimPastEvents = $state<boolean>(loadSavedCalendarDimPastEvents());
 let focusIdleThresholdMinutes = $state<number>(loadSavedFocusIdleThresholdMinutes());
 let focusIdlePauseOnEventCreate = $state<boolean>(loadSavedFocusIdlePauseOnEventCreate());
+let focusAdaptivePresetEnabled = $state<boolean>(loadSavedFocusAdaptivePresetEnabled());
 let focusBreakFinishedRepeatSeconds = $state<FocusBreakSoundIntervalSeconds>(
   loadSavedFocusBreakFinishedRepeatSeconds(),
 );
@@ -323,12 +362,14 @@ let focusBreakEndEscPresses = $state<FocusBreakEndEscPresses>(
 let focusBreakExtensionLimit = $state<FocusBreakExtensionLimit>(
   loadSavedFocusBreakExtensionLimit(),
 );
+let focusBlockSystemShortcuts = $state<boolean>(loadSavedFocusBlockSystemShortcuts());
 let focusPauseNotificationIntervalMinutes = $state<FocusPauseNotificationIntervalMinutes>(
   loadSavedFocusPauseNotificationIntervalMinutes(),
 );
 let musicPauseOnPomodoroPause = $state<boolean>(loadSavedMusicPauseOnPomodoroPause());
 let musicPauseSoundscapeWithMusic = $state<boolean>(loadSavedMusicPauseSoundscapeWithMusic());
 let quickNotesDefaultColor = $state<EventColor>(loadSavedQuickNotesDefaultColor());
+let quickNotesDefaultBackground = $state<QuickNoteBackground | null>(loadSavedQuickNotesDefaultBackground());
 let notesDefaultOpenMode = $state<NotesPageOpenMode>(loadSavedNotesDefaultOpenMode());
 let notesSidebarOrder = $state<SidebarSortOrder>(loadSavedSidebarOrder(NOTES_SIDEBAR_ORDER_CONFIG_KEY));
 let projectsSidebarOrder = $state<SidebarSortOrder>(loadSavedSidebarOrder(PROJECTS_SIDEBAR_ORDER_CONFIG_KEY));
@@ -363,6 +404,21 @@ let notesNotificationIncludeContent = $state<boolean>(
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
   ),
 );
+let syncNotificationsEnabled = $state<boolean>(
+  loadSavedBooleanPreference(SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY, DEFAULT_SYNC_NOTIFICATIONS_ENABLED),
+);
+let collaborationInvitationNotificationsEnabled = $state<boolean>(
+  loadSavedBooleanPreference(
+    COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  ),
+);
+let collaborationNotificationIncludeContent = $state<boolean>(
+  loadSavedBooleanPreference(
+    COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
+    DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
+  ),
+);
 let notesShowPropertyIcons = $state<boolean>(
   loadSavedBooleanPreference(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_NOTES_SHOW_PROPERTY_ICONS),
 );
@@ -370,6 +426,7 @@ let projectsShowPropertyIcons = $state<boolean>(
   loadSavedBooleanPreference(PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS),
 );
 let titleBarVisibility = $state<TitleBarVisibility>(loadSavedTitleBarVisibility());
+let titleBarOrder = $state.raw<readonly TitleBarIconId[]>(loadSavedTitleBarOrder());
 let contactsInviteTrustDefault = $state<ContactTrustDuration>(
   loadSavedContactTrustDuration(CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY),
 );
@@ -394,8 +451,11 @@ if (typeof document !== "undefined") {
 /** Config branches this store reads, so a change another window saved under them reloads it. */
 const PREFERENCE_CONFIG_BRANCHES = ["preferences", "profile", "contacts.trustDefaults"] as const;
 
-/** Reread every preference from the cache after another window saved some of them. */
-function reloadSavedPreferences(): void {
+/**
+ * Reread every preference from the cache, after another window saved some of them or once a vault opened behind a screen
+ * that had already loaded this store.
+ */
+export function reloadSavedPreferences(): void {
   fontFamilyId = loadSavedFontFamilyId();
   fontScale = loadSavedFontScale();
   eventTimezoneDisplay = loadSavedEventTimezoneDisplay();
@@ -410,14 +470,17 @@ function reloadSavedPreferences(): void {
   calendarDimPastEvents = loadSavedCalendarDimPastEvents();
   focusIdleThresholdMinutes = loadSavedFocusIdleThresholdMinutes();
   focusIdlePauseOnEventCreate = loadSavedFocusIdlePauseOnEventCreate();
+  focusAdaptivePresetEnabled = loadSavedFocusAdaptivePresetEnabled();
   focusBreakFinishedRepeatSeconds = loadSavedFocusBreakFinishedRepeatSeconds();
   focusBreakEndWarningSeconds = loadSavedFocusBreakEndWarningSeconds();
   focusBreakEndEscPresses = loadSavedFocusBreakEndEscPresses();
   focusBreakExtensionLimit = loadSavedFocusBreakExtensionLimit();
+  focusBlockSystemShortcuts = loadSavedFocusBlockSystemShortcuts();
   focusPauseNotificationIntervalMinutes = loadSavedFocusPauseNotificationIntervalMinutes();
   musicPauseOnPomodoroPause = loadSavedMusicPauseOnPomodoroPause();
   musicPauseSoundscapeWithMusic = loadSavedMusicPauseSoundscapeWithMusic();
   quickNotesDefaultColor = loadSavedQuickNotesDefaultColor();
+  quickNotesDefaultBackground = loadSavedQuickNotesDefaultBackground();
   notesDefaultOpenMode = loadSavedNotesDefaultOpenMode();
   notesSidebarOrder = loadSavedSidebarOrder(NOTES_SIDEBAR_ORDER_CONFIG_KEY);
   projectsSidebarOrder = loadSavedSidebarOrder(PROJECTS_SIDEBAR_ORDER_CONFIG_KEY);
@@ -442,12 +505,25 @@ function reloadSavedPreferences(): void {
     NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
   );
+  syncNotificationsEnabled = loadSavedBooleanPreference(
+    SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_SYNC_NOTIFICATIONS_ENABLED,
+  );
+  collaborationInvitationNotificationsEnabled = loadSavedBooleanPreference(
+    COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
+  );
+  collaborationNotificationIncludeContent = loadSavedBooleanPreference(
+    COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
+    DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
+  );
   notesShowPropertyIcons = loadSavedBooleanPreference(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_NOTES_SHOW_PROPERTY_ICONS);
   projectsShowPropertyIcons = loadSavedBooleanPreference(
     PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY,
     DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS,
   );
   titleBarVisibility = loadSavedTitleBarVisibility();
+  titleBarOrder = loadSavedTitleBarOrder();
   contactsInviteTrustDefault = loadSavedContactTrustDuration(CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY);
   contactsMessageTrustDefault = loadSavedContactTrustDuration(CONTACTS_MESSAGE_TRUST_DEFAULT_CONFIG_KEY);
   applyPreferencesToDom();
@@ -571,6 +647,11 @@ function setFocusIdlePauseOnEventCreate(value: boolean): void {
   setConfigKey(FOCUS_IDLE_PAUSE_ON_EVENT_CREATE_CONFIG_KEY, value);
 }
 
+function setFocusAdaptivePresetEnabled(value: boolean): void {
+  focusAdaptivePresetEnabled = value;
+  setConfigKey(FOCUS_ADAPTIVE_PRESET_ENABLED_CONFIG_KEY, value);
+}
+
 function setFocusBreakFinishedRepeatSeconds(value: number): void {
   const parsed = parseFocusBreakSoundIntervalSeconds(
     value,
@@ -607,6 +688,11 @@ function setFocusBreakExtensionLimit(value: number | null): void {
   setConfigKey(FOCUS_BREAK_EXTENSION_LIMIT_CONFIG_KEY, parsed);
 }
 
+function setFocusBlockSystemShortcuts(value: boolean): void {
+  focusBlockSystemShortcuts = value;
+  setConfigKey(FOCUS_BLOCK_SYSTEM_SHORTCUTS_CONFIG_KEY, value);
+}
+
 function setFocusPauseNotificationIntervalMinutes(value: number): void {
   const parsed = parseFocusPauseNotificationIntervalMinutes(
     value,
@@ -630,6 +716,12 @@ function setQuickNotesDefaultColor(value: EventColor): void {
   if (!isProfileColor(value)) return;
   quickNotesDefaultColor = value;
   setConfigKey(QUICK_NOTES_DEFAULT_COLOR_CONFIG_KEY, value === FALLBACK_COLOR_INDEX ? undefined : value);
+}
+
+function setQuickNotesDefaultBackground(value: QuickNoteBackground | null): void {
+  if (value !== null && !QUICK_NOTE_BACKGROUNDS.includes(value)) return;
+  quickNotesDefaultBackground = value;
+  setConfigKey(QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY, value ?? undefined);
 }
 
 function setNotesDefaultOpenMode(value: NotesPageOpenMode): void {
@@ -681,6 +773,21 @@ function setNotesNotificationIncludeContent(value: boolean): void {
   setConfigKey(NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY, value);
 }
 
+function setSyncNotificationsEnabled(value: boolean): void {
+  syncNotificationsEnabled = value;
+  setConfigKey(SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY, value);
+}
+
+function setCollaborationInvitationNotificationsEnabled(value: boolean): void {
+  collaborationInvitationNotificationsEnabled = value;
+  setConfigKey(COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY, value);
+}
+
+function setCollaborationNotificationIncludeContent(value: boolean): void {
+  collaborationNotificationIncludeContent = value;
+  setConfigKey(COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY, value);
+}
+
 function setNotesShowPropertyIcons(value: boolean): void {
   notesShowPropertyIcons = value;
   setConfigKey(NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY, value);
@@ -699,6 +806,12 @@ function setTitleBarControlVisible(id: TitleBarControlId, visible: boolean): voi
 
 function toggleTitleBarControl(id: TitleBarControlId): void {
   setTitleBarControlVisible(id, !titleBarVisibility[id]);
+}
+
+/** Reorder the title bar icons, keeping every icon exactly once. */
+function setTitleBarOrder(order: readonly string[]): void {
+  titleBarOrder = parseTitleBarOrder(order);
+  setConfigKey(TITLE_BAR_ORDER_CONFIG_KEY, [...titleBarOrder]);
 }
 
 function resetTitleBarVisibility(): void {
@@ -741,7 +854,7 @@ export function getPreferences() {
     get profileUseImage(): boolean {
       return profileUseImage;
     },
-    /** Picture the avatar shows, or null when there is none or the color is preferred. */
+    /** Picture the avatar shows, or null when there is none or the person turned it off. */
     get profileAvatarImagePath(): string | null {
       return profileUseImage ? profileImage?.path ?? null : null;
     },
@@ -774,6 +887,10 @@ export function getPreferences() {
     get focusIdlePauseOnEventCreate(): boolean {
       return focusIdlePauseOnEventCreate;
     },
+    /** Whether pickers offer the experimental Adaptive preset. */
+    get focusAdaptivePresetEnabled(): boolean {
+      return focusAdaptivePresetEnabled;
+    },
     get focusBreakFinishedRepeatSeconds(): FocusBreakSoundIntervalSeconds {
       return focusBreakFinishedRepeatSeconds;
     },
@@ -785,6 +902,10 @@ export function getPreferences() {
     },
     get focusBreakExtensionLimit(): FocusBreakExtensionLimit {
       return focusBreakExtensionLimit;
+    },
+    /** Whether desktop Focus overlays block system shortcuts that would leave them. */
+    get focusBlockSystemShortcuts(): boolean {
+      return focusBlockSystemShortcuts;
     },
     get focusPauseNotificationIntervalMinutes(): FocusPauseNotificationIntervalMinutes {
       return focusPauseNotificationIntervalMinutes;
@@ -799,6 +920,10 @@ export function getPreferences() {
     /** Palette slot new untagged quick notes start with; existing notes keep theirs when it changes. */
     get quickNotesDefaultColor(): EventColor {
       return quickNotesDefaultColor;
+    },
+    /** Design new untagged quick notes start with, or null for none; existing notes keep theirs when it changes. */
+    get quickNotesDefaultBackground(): QuickNoteBackground | null {
+      return quickNotesDefaultBackground;
     },
     get notesDefaultOpenMode(): NotesPageOpenMode {
       return notesDefaultOpenMode;
@@ -829,6 +954,18 @@ export function getPreferences() {
     get notesNotificationIncludeContent(): boolean {
       return notesNotificationIncludeContent;
     },
+    /** Whether sync, recovery, and backup rows show a desktop notification on this device. */
+    get syncNotificationsEnabled(): boolean {
+      return syncNotificationsEnabled;
+    },
+    /** Whether a received invitation shows a desktop notification; shared by every enrolled device. */
+    get collaborationInvitationNotificationsEnabled(): boolean {
+      return collaborationInvitationNotificationsEnabled;
+    },
+    /** Whether invitation notifications on this device name the sender and the shared item. */
+    get collaborationNotificationIncludeContent(): boolean {
+      return collaborationNotificationIncludeContent;
+    },
     /** Whether Notes database column headers show their property type icon. */
     get notesShowPropertyIcons(): boolean {
       return notesShowPropertyIcons;
@@ -836,6 +973,10 @@ export function getPreferences() {
     /** Whether Projects List column headers show their property type icon. */
     get projectsShowPropertyIcons(): boolean {
       return projectsShowPropertyIcons;
+    },
+    /** Every title bar icon in the order it shows, hidden ones included. */
+    get titleBarOrder(): readonly TitleBarIconId[] {
+      return titleBarOrder;
     },
     get titleBarVisibility(): TitleBarVisibility {
       return titleBarVisibility;
@@ -863,14 +1004,17 @@ export function getPreferences() {
     setCalendarDimPastEvents,
     setFocusIdleThresholdMinutes,
     setFocusIdlePauseOnEventCreate,
+    setFocusAdaptivePresetEnabled,
     setFocusBreakFinishedRepeatSeconds,
     setFocusBreakEndWarningSeconds,
     setFocusBreakEndEscPresses,
     setFocusBreakExtensionLimit,
+    setFocusBlockSystemShortcuts,
     setFocusPauseNotificationIntervalMinutes,
     setMusicPauseOnPomodoroPause,
     setMusicPauseSoundscapeWithMusic,
     setQuickNotesDefaultColor,
+    setQuickNotesDefaultBackground,
     setNotesDefaultOpenMode,
     setNotesSidebarOrder,
     setProjectsSidebarOrder,
@@ -880,10 +1024,14 @@ export function getPreferences() {
     setNotesUserMentionNotificationsEnabled,
     setNotesTaskMentionNotificationsEnabled,
     setNotesNotificationIncludeContent,
+    setSyncNotificationsEnabled,
+    setCollaborationInvitationNotificationsEnabled,
+    setCollaborationNotificationIncludeContent,
     setNotesShowPropertyIcons,
     setProjectsShowPropertyIcons,
     setTitleBarControlVisible,
     toggleTitleBarControl,
+    setTitleBarOrder,
     setContactsInviteTrustDefault,
     setContactsMessageTrustDefault,
     resetFontFamily() {
@@ -909,6 +1057,9 @@ export function getPreferences() {
     },
     resetFocusIdlePauseOnEventCreate() {
       setFocusIdlePauseOnEventCreate(DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE);
+    },
+    resetFocusAdaptivePresetEnabled() {
+      setFocusAdaptivePresetEnabled(DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED);
     },
     resetFocusBreakFinishedRepeatSeconds() {
       setFocusBreakFinishedRepeatSeconds(DEFAULT_FOCUS_BREAK_FINISHED_REPEAT_SECONDS);
@@ -959,6 +1110,15 @@ export function getPreferences() {
     },
     resetNotesNotificationIncludeContent() {
       setNotesNotificationIncludeContent(DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT);
+    },
+    resetSyncNotificationsEnabled() {
+      setSyncNotificationsEnabled(DEFAULT_SYNC_NOTIFICATIONS_ENABLED);
+    },
+    resetCollaborationInvitationNotificationsEnabled() {
+      setCollaborationInvitationNotificationsEnabled(DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED);
+    },
+    resetCollaborationNotificationIncludeContent() {
+      setCollaborationNotificationIncludeContent(DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT);
     },
     resetNotesShowPropertyIcons() {
       setNotesShowPropertyIcons(DEFAULT_NOTES_SHOW_PROPERTY_ICONS);

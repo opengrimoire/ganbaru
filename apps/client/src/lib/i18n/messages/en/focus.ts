@@ -1,8 +1,6 @@
 export const focusDialog = {
-  stopTitle: "Stop the focus session?",
   stopMessage: "All focus features will stop",
   stopSession: "Stop session",
-  undoChanges: "Undo changes",
   resumeTitle: "Resume focus session?",
   awayMessage: (duration: string) => `You were away for ${duration}`,
   resume: "Resume",
@@ -15,20 +13,19 @@ export const focusDialog = {
 
 export const pomodoroOverlay = {
   focusPausedTitle: "Focus session paused",
-  focusPausedBody: "No activity detected. Return to resume your session.",
   focusFailedTitle: "Focus session failed",
   breakCompleteTitle: "Ready to return",
   eventFinishedTitle: "Event finished",
   dayCompletedTitle: "Day completed",
   workweekCompletedTitle: "Workweek completed",
   pressAnyKey: "press any key to continue",
+  tapToContinue: "tap to continue",
   resumeFocus: "resume focus",
   restartFocus: "restart focus",
   extendBreak: "extend the break",
   endBreakNow: "end your break now",
   press: "Press",
   to: "to",
-  keyHint: (key: string, label: string) => `Press ${key} to ${label}`,
   extendBreakHint: (shortcut: string) => `Press ${shortcut} to extend the break`,
   endBreakHint: (shortcut: string) => `Press ${shortcut} to end your break now`,
 } as const;
@@ -40,9 +37,6 @@ export const pomodoroNotification = {
   pausedReminderBody: "Your focus session is still paused.",
   resumeFocusLabel: "Resume focus",
   dismissPromptsLabel: "Stop asking",
-  startScheduledSession: "Start scheduled session",
-  noCommitmentDue: "No focus session is due. Schedule one in Calendar.",
-  startFailed: "The session could not be saved. Try starting it again.",
   activityOtherDevice: "Another device",
   activityFocusing: (device: string, event: string | null) =>
     event ? `${device} is focusing on ${event}` : `${device} is focusing`,
@@ -50,11 +44,8 @@ export const pomodoroNotification = {
     event ? `${device} is on a break from ${event}` : `${device} is on a break`,
   activityPaused: (device: string, event: string | null) =>
     event ? `${device} paused ${event}` : `${device} paused focus`,
-  startElsewhereQuestion: "Start here as well?",
-  startAnyway: "Start anyway",
-  cancelStart: "Cancel",
   commitmentDueTitle: "Focus session due",
-  commitmentDueText: "Your scheduled session is due. Open Ganbaru when you are ready to start.",
+  commitmentDueText: "Open Ganbaru to start your scheduled session.",
   channelName: "Focus sessions",
   channelDescription: "Persistent progress for active focus sessions",
   alertsChannelName: "Focus alerts",

@@ -1,8 +1,8 @@
 # SQLite schema
 
-Ganbaru stores structured application data and document graphs in the active vault's `ganbaru.sqlite` database. This directory explains durable domain relationships and non-obvious constraints. It is not a handwritten copy of every column or index.
+Ganbaru stores structured application data and document graphs in the `ganbaru.sqlite` database of the active vault. This directory explains durable domain relationships and constraints that SQL alone does not make clear. It is not a handwritten copy of every column or index.
 
-The authoritative schema is the ordered migration set in `crates/ganbaru-db/migrations/`. The `ganbaru-db` crate embeds it with SQLx and owns pool and migration services. Schema invariant tests verify the resulting database.
+The ordered migration set in `crates/ganbaru-db/migrations/` is the authoritative schema. The `ganbaru-db` crate embeds it with SQLx and owns the pool and migration services. Schema invariant tests verify the resulting database.
 
 ## Domain map
 
@@ -11,16 +11,26 @@ The authoritative schema is the ordered migration set in `crates/ganbaru-db/migr
 - [Notes and projects](notes-and-projects.md) covers the Notes graph, databases, assets, history, project planning, tasks, templates, and managed working folders.
 - [Chat](chat.md) covers organizational channels, provider execution, assignments, working-folder identity, canonical events, attachments, checkpoints, and cleanup.
 - [Supporting domains](supporting-domains.md) covers Quick notes, themes, Music, the distraction blocker, and other smaller persisted surfaces.
+- [Collaboration](collaboration.md) covers invitation records, shared space members and context, and the device-local exchanges of joins, codes, and ownership offers.
 - [Sync engine](sync.md) covers replication spaces, local capture, writers, the operation log, register versions, tombstones, and the guards on replicated tables.
-- [Query plans](query-plans.md) records latency-sensitive reads whose index use is protected by tests.
+- [Query plans](query-plans.md) records latency-sensitive reads whose index use tests protect.
 
 ## Migration policy
 
-The app has no external users yet. `20261031060000_baseline_schema.sql` is the fresh-start schema, and later changes are additive migrations named `YYYYMMDDHHMMSS_description.sql` with a UTC timestamp. SQLx discovers them at compile time, so they are never registered manually. Older development databases, internal exports, and device state are unsupported when their contracts change and must be recreated explicitly; do not keep compatibility readers or upgrade shims for them, and never delete local vaults automatically. Once a user-capable release can have applied a migration, it is immutable. A schema squash requires explicit maintainer approval.
+The app has no external users yet. `20261218193604_baseline_schema.sql` is the consolidated pre-user schema.
 
-Every migration slows each first vault open on a new version and every test process that builds the schema, and a table rebuild costs far more than an added column because SQLite reparses the whole schema after each `ALTER TABLE`. Prefer `ADD COLUMN` over rebuilding a table, and group unavoidable rebuilds into one migration. Adding or changing a migration also requires regenerating `crates/ganbaru-db/schema-catalog.txt`, the committed catalog that read-write opens compare against (see [test authoring](../../testing/test-authoring.md#rust-and-sqlite)).
+- Name later migrations `YYYYMMDDHHMMSS_description.sql` with a UTC timestamp. Make them additive.
+- Do not register migrations manually. SQLx discovers them at compile time.
+- Older development databases, internal exports, and device state are unsupported when their contracts change. Recreate them explicitly.
+- Do not keep compatibility readers or upgrade shims for them. Never delete local vaults automatically.
+- Do not change a migration after a user-capable release can have applied it.
+- A schema squash requires explicit maintainer approval.
 
-Before changing persistent state, check:
+Every migration slows the first vault open on a new version and every test process that builds the schema. A table rebuild costs far more than an added column, because SQLite parses the whole schema again after each `ALTER TABLE`. Prefer `ADD COLUMN` to a table rebuild, and put unavoidable rebuilds in one migration.
+
+When you add or change a migration, regenerate `crates/ganbaru-db/schema-catalog.txt`. Read-write opens compare against this committed catalog. See [test authoring](../../testing/test-authoring.md#rust-and-sqlite).
+
+Before you change persistent state, check:
 
 - Partially populated rows in the current format.
 - Supported external imports and current internal exports.
@@ -31,30 +41,38 @@ Before changing persistent state, check:
 
 ## Encoding rules
 
-Identity and time encodings are domain-specific contracts, not global assumptions.
+Each domain owns its identity and time encodings. They are not global assumptions.
 
-Many user-authored entities use client-generated UUID text, but stable semantic IDs, hashes, compound source identities, singleton IDs, and built-in values such as the local calendar are also valid. New IDs must be globally stable where synchronization or import requires it and must not expose authority through guessability.
+Many user-authored entities use client-generated UUID text. Stable semantic IDs, hashes, compound source identities, singleton IDs, and built-in values such as the local calendar are also valid. A new ID must be globally stable where sync or import requires it. Its guessability must not expose authority.
 
-Calendar, Pomodoro, Notes, Projects, and Chat primarily use normalized text timestamps named `*_at`. Integer Unix epoch milliseconds always carry an `_ms` suffix (`created_at_ms`, `review_deferred_until_ms`), both in columns and in the Rust and TypeScript contracts that carry them (`createdAtMs`), so the encoding is visible from the name. Music, themes, and distraction usage samples use integer milliseconds. Notes pages and blocks keep `created_time` and `last_edited_time` because they mirror the Notion object model. A new field follows its domain convention and documents timezone or precision semantics. Do not claim that every timestamp has a Z suffix.
+Timestamps follow these rules:
 
-SQLite foreign-key enforcement is required on every connection. Constraints and triggers protect invariants that must hold regardless of caller. Application services still validate first so users receive domain-specific errors rather than raw constraint failures.
+- Calendar, Pomodoro, Notes, Projects, and Chat mostly use normalized text timestamps named `*_at`.
+- Integer Unix epoch milliseconds always carry an `_ms` suffix, such as `created_at_ms` and `review_deferred_until_ms`. The Rust and TypeScript contracts keep the suffix too (`createdAtMs`), so the name shows the encoding.
+- Music, themes, and distraction usage samples use integer milliseconds.
+- Notes pages and blocks keep `created_time` and `last_edited_time`, because they mirror the Notion object model.
+- A new field follows its domain convention and documents its timezone or precision. Do not claim that every timestamp has a Z suffix.
 
-Foreign keys that must block deleting a referenced row use `ON DELETE NO ACTION`, not `RESTRICT`. SQLite checks `RESTRICT` immediately, so a cascade that removes both rows in one statement could fail depending on table creation order; `NO ACTION` is checked when the statement ends, which keeps deletes independent of table order.
+Every connection must enforce SQLite foreign keys. Constraints and triggers protect invariants that must hold for every caller. Application services still validate first, so users get domain errors instead of raw constraint failures.
+
+A foreign key that must block the delete of a referenced row uses `ON DELETE NO ACTION`, not `RESTRICT`. SQLite checks `RESTRICT` immediately, so a cascade that removes both rows in one statement can fail, depending on table creation order. SQLite checks `NO ACTION` at the end of the statement, so deletes do not depend on table order.
 
 ## Naming and layout
 
-Table names are plural snake case and start with their owner. Domains that hold many independent aggregates use the domain name (`notes_`, `music_`, `chat_`, `pomodoro_`, `distractions_`, `calendar_`); child tables of a single aggregate root use the root in singular form (`project_tasks`, `quick_note_tags`, `theme_tokens`). Preserved iCalendar data uses `icalendar_` because it mirrors RFC 5545 objects rather than app concepts. Booleans are `INTEGER` 0 or 1 guarded by a `CHECK`, and index names follow `idx_<table>_<purpose>`.
+Table names are plural snake case and start with their owner. Domains with many independent aggregates use the domain name (`notes_`, `music_`, `chat_`, `pomodoro_`, `distractions_`, `calendar_`). Child tables of a single aggregate root use the root in singular form (`project_tasks`, `quick_note_tags`, `theme_tokens`). Preserved iCalendar data uses `icalendar_`, because it mirrors RFC 5545 objects instead of app concepts. Booleans are `INTEGER` 0 or 1 with a `CHECK`. Index names follow `idx_<table>_<purpose>`.
 
-The baseline groups tables by domain with parents before children, follows each table with its indexes, ends each section with its triggers, and seeds data last. New migrations keep new objects in the same naming scheme.
+The baseline groups tables by domain. Each domain section has its tables with their indexes, then its seed rows, then its views and triggers. Tables are in name order, but a table comes after the tables of its section that it references. Columns have one order: primary key, sync key, attributes, ordering key, revision, creation time, update time. New migrations use the same naming scheme and column order.
 
 ## Canonical, derived, and device-local state
 
-Canonical tables contain user-authored state or durable execution evidence. Search indexes, projections, and summaries may be persisted but remain rebuildable from canonical rows. Derived tables need an invalidation and rebuild path.
+Canonical tables hold user-authored state or durable execution evidence. Search indexes, projections, and summaries can be persisted, but they stay rebuildable from canonical rows. A derived table needs an invalidation and rebuild path.
 
-External absolute paths, provider homes, executable paths, process state, and native credential material are device-local and do not belong in the vault database. Portable rows refer to logical identities whose current device binding is revalidated before use.
+External absolute paths, provider homes, executable paths, process state, and native credential material are device-local. They do not belong in the vault database. Portable rows refer to logical identities, and the app checks the current device binding again before use.
+
+A command receipt makes a retried command return its first result. Receipts are device-local and never replicate. The app prunes receipts older than seven days at vault open and hourly in small batches, because a client retries within seconds. This applies to Calendar, Notes, Music session and transfer, Focus execution, and Projects bulk, reorder, and dependency cascade receipts. Chat command receipts keep the same week, counted from when they settle, as [Chat](chat.md#coordination-and-command-receipts) describes.
 
 See [Data architecture](../architecture.md) for the complete source-of-truth model and [Data invariants](../invariants.md) for cross-domain rules.
 
 ## Documentation rule
 
-Add a schema note when a relationship, identity, deletion effect, migration decision, or recovery rule would be difficult to infer safely from SQL alone. Do not add routine field inventories. When a migration changes one of these contracts, update the smallest domain document in the same change.
+Add a schema note when SQL alone does not make a relationship, identity, deletion effect, migration decision, or recovery rule safe to infer. Do not add routine field inventories. When a migration changes one of these contracts, update the smallest domain document in the same change.

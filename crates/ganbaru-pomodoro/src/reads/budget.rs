@@ -9,7 +9,7 @@ const REPLAY_AGGREGATE_ROWS: i64 = 1_000_000;
 
 /// Why adaptive evidence could not be read.
 ///
-/// Replicated rows can exceed a bound on any linked device, so `Oversized`
+/// Replicated rows can exceed a bound on any enrolled device, so `Oversized`
 /// describes the data and callers skip the adaptive decision. `Storage` means
 /// the read itself failed and the transition cannot continue.
 #[derive(Debug)]

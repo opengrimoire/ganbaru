@@ -13,7 +13,7 @@ import type {
 import type { AppLocale } from "$lib/i18n/locales";
 import { formatDateTime } from "$lib/i18n/formatters";
 import type { Translate } from "$lib/i18n/translator.svelte";
-import { formatSyncTime, syncDeviceName } from "./status";
+import { formatSyncTime, syncDeviceGivenName, syncDeviceName } from "./status";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -97,8 +97,8 @@ export function syncOwnDevice(authority: SyncAuthorityView): SyncAuthorityDevice
  *
  * Quarantine is local to this installation, so any device may use it on another live device
  * that is not the anchor. Removal and promotion are admin proposals, so they need an admin
- * desktop and a space that is not frozen. The coordinator removes linked devices by unlinking
- * them, so it proposes removal only for a server, and it is the only installation that
+ * desktop and a space that is not frozen. The coordinator removes enrolled devices from its own
+ * pairing record, so it proposes removal only for a server, and it is the only installation that
  * promotes, since it holds the admin keys sent at pairing. It never promotes the anchor, whose
  * role only the anchor, the printed kit, or a recovery key can change.
  */
@@ -128,7 +128,7 @@ export function syncDeviceActions(context: SyncAuthorityContext, device: SyncAut
 }
 
 /**
- * Whether this installation deals with the anchor directly: a linked desktop, or a coordinator
+ * Whether this installation deals with the anchor directly: an enrolled desktop, or a coordinator
  * whose anchor is a server, which it reaches like any other device.
  */
 function reachesAnchorDirectly(context: SyncAuthorityContext): boolean {
@@ -137,7 +137,7 @@ function reachesAnchorDirectly(context: SyncAuthorityContext): boolean {
 }
 
 /** Whether this is a desktop beside the anchor, enrolled and live, that does not hold it. */
-function linkedDesktopBesideAnchor(context: SyncAuthorityContext): boolean {
+function enrolledDesktopBesideAnchor(context: SyncAuthorityContext): boolean {
   const own = syncOwnDevice(context.authority);
   return !context.mobileLayout
     && reachesAnchorDirectly(context)
@@ -148,7 +148,7 @@ function linkedDesktopBesideAnchor(context: SyncAuthorityContext): boolean {
 }
 
 /** Whether this is a desktop beside the anchor, enrolled even if since removed, that does not hold it. */
-function linkedDesktopInContest(context: SyncAuthorityContext): boolean {
+function enrolledDesktopInContest(context: SyncAuthorityContext): boolean {
   const own = syncOwnDevice(context.authority);
   return !context.mobileLayout
     && reachesAnchorDirectly(context)
@@ -157,22 +157,22 @@ function linkedDesktopInContest(context: SyncAuthorityContext): boolean {
     && !own.anchor;
 }
 
-/** Whether this linked admin desktop may take the anchor in a planned handover. */
+/** Whether this enrolled admin desktop may take the anchor in a planned handover. */
 export function canTakeSyncAnchor(context: SyncAuthorityContext): boolean {
   return adminHere(context)
     && !context.authority.frozen
-    && linkedDesktopBesideAnchor(context);
+    && enrolledDesktopBesideAnchor(context);
 }
 
 /**
- * Whether this linked admin desktop may sign a forced handover to itself because the anchor
+ * Whether this enrolled admin desktop may sign a forced handover to itself because the anchor
  * stopped answering. A pause for an earlier handover does not block it, since a lost anchor
  * may be what left the space paused.
  */
 export function canForceSyncAnchor(context: SyncAuthorityContext): boolean {
   return adminHere(context)
     && context.anchorUnreachableSinceMs !== null
-    && linkedDesktopBesideAnchor(context);
+    && enrolledDesktopBesideAnchor(context);
 }
 
 /** The anchor's enrolled entry, when it is another live device this installation could quarantine. */
@@ -222,10 +222,10 @@ export function canRotateSyncRecoveryKit(context: SyncAuthorityContext): boolean
 
 /**
  * How this desktop may use a recovery kit, or null when it may not. An enrolled desktop that is
- * not an admin yet proposes its promotion while its last exchange reached the anchor; a linked
+ * not an admin yet proposes its promotion while its last exchange reached the anchor; an enrolled
  * one forces the handover to itself once the anchor stopped answering. A desktop that is not
  * enrolled cannot use a kit, since the forced anchor must already be an enrolled device. When a
- * contest offers the kit, any linked enrolled desktop that is not the anchor, admin or not,
+ * contest offers the kit, any enrolled desktop that is not the anchor, admin or not,
  * forces the handover with it, even one a losing branch removed, since the kit may continue from
  * before that removal.
  */
@@ -234,9 +234,9 @@ export function syncRecoveryKitUse(
   state: SyncState,
   kitContested = false,
 ): SyncKitUse | null {
-  if (kitContested && linkedDesktopInContest(context)) return "force";
+  if (kitContested && enrolledDesktopInContest(context)) return "force";
   if (context.authority.ownIsAdmin) return null;
-  if (context.anchorUnreachableSinceMs !== null) return linkedDesktopBesideAnchor(context) ? "force" : null;
+  if (context.anchorUnreachableSinceMs !== null) return enrolledDesktopBesideAnchor(context) ? "force" : null;
   const own = syncOwnDevice(context.authority);
   const proposing = !context.mobileLayout
     && !context.authority.frozen
@@ -252,9 +252,25 @@ export function canResetSyncState(statusRole: SyncRole | null, mobileLayout: boo
   return !mobileLayout && statusRole === "hub";
 }
 
-/** Names an enrolled device for the authority list. */
+/**
+ * Names an enrolled device for the authority list. This device shows the name the other devices see, marked as this
+ * device, and falls back to a plain "This device" while it has no name.
+ */
 export function syncAuthorityDeviceName(t: Translate, device: SyncAuthorityDevice): string {
+  if (device.device.ownDevice) {
+    const given = syncDeviceGivenName(device.device);
+    return given ? t("sync.authority.ownDeviceName", given) : t("sync.authority.thisDevice");
+  }
   return syncDeviceName(device.device, t("sync.authority.thisDevice"), t("sync.authority.unnamedDevice"));
+}
+
+/**
+ * Asks to confirm a device's removal. A device that syncs through a VPN keeps its place there, so the text also says to
+ * remove it from the VPN.
+ */
+export function syncDeviceRemovalMessage(t: Translate, device: SyncAuthorityDevice, status: Pick<SyncStatusView, "connection">): string {
+  const message = t("sync.authority.removeMessage", syncAuthorityDeviceName(t, device));
+  return status.connection?.network === "overlay" ? `${message} ${t("sync.authority.removeFromVpn")}` : message;
 }
 
 /**
@@ -269,6 +285,32 @@ export function syncKitCodeLines(code: string, groupsPerLine = SYNC_KIT_GROUPS_P
     lines.push(groups.slice(index, index + groupsPerLine).join(KIT_GROUP_SEPARATOR));
   }
   return lines;
+}
+
+/** Crockford base32 alphabet of kit codes, which the blurred placeholder draws from. */
+const KIT_PLACEHOLDER_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/** Stride through the alphabet, coprime with its length, so neighboring placeholder characters differ. */
+const KIT_PLACEHOLDER_STRIDE = 7;
+
+/**
+ * Code shown blurred in place of a kit code until the user reveals it. It has one line of groups fewer than the
+ * code, so the reveal visibly changes its length, and characters that depend only on their position, so undoing
+ * the blur leaks nothing.
+ */
+export function syncKitPlaceholderCode(code: string, groupsPerLine = SYNC_KIT_GROUPS_PER_LINE): string {
+  const groups = code.trim().split(KIT_GROUP_SEPARATOR).filter((group) => group.length > 0);
+  const lastFullLineStart = Math.floor((groups.length - 1) / groupsPerLine - 1) * groupsPerLine;
+  const kept = lastFullLineStart >= 0
+    ? [...groups.slice(0, lastFullLineStart), ...groups.slice(lastFullLineStart + groupsPerLine)]
+    : groups;
+  let position = 0;
+  return kept
+    .map((group) => group.replace(/./g, () => {
+      const character = KIT_PLACEHOLDER_ALPHABET[(position * KIT_PLACEHOLDER_STRIDE + 3) % KIT_PLACEHOLDER_ALPHABET.length];
+      position += 1;
+      return character;
+    }))
+    .join(KIT_GROUP_SEPARATOR);
 }
 
 /** Default file name of a saved recovery kit. */
@@ -308,6 +350,7 @@ export function syncOutboxChangeLabel(t: Translate, entry: SyncOutboxEntry): str
     case "replaceRecoveryKit": return t("sync.outbox.change.replaceRecoveryKit");
     case "resolveLate": return t("sync.outbox.change.resolveLate");
     case "handover": return t("sync.outbox.change.handover");
+    case "serverConfig": return t("sync.outbox.change.serverConfig");
     case "unknown": return t("sync.outbox.change.unknown");
   }
 }
@@ -315,8 +358,10 @@ export function syncOutboxChangeLabel(t: Translate, entry: SyncOutboxEntry): str
 function outboxStateLabel(t: Translate, state: SyncOutboxState): string {
   switch (state) {
     case "pending": return t("sync.outbox.state.pending");
+    case "awaitingUpdate": return t("sync.outbox.state.awaitingUpdate");
     case "held": return t("sync.outbox.state.held");
     case "rejected": return t("sync.outbox.state.rejected");
+    case "lapsed": return t("sync.outbox.state.lapsed");
   }
 }
 
@@ -342,6 +387,20 @@ export function syncRejectionLabel(t: Translate, rejection: SyncProposalRejectio
     case "key_unavailable": return t("sync.outbox.rejection.key_unavailable");
     case "anchor_only": return t("sync.outbox.rejection.anchor_only");
     case "rotation_pending": return t("sync.outbox.rejection.rotation_pending");
+    case "scope_taken": return t("sync.outbox.rejection.scope_taken");
+    case "unknown_person": return t("sync.outbox.rejection.unknown_person");
+    case "person_admitted": return t("sync.outbox.rejection.person_admitted");
+    case "not_permitted": return t("sync.outbox.rejection.not_permitted");
+    case "above_own_access": return t("sync.outbox.rejection.above_own_access");
+    case "names_owner": return t("sync.outbox.rejection.names_owner");
+    case "space_closed": return t("sync.outbox.rejection.space_closed");
+    case "people_remain": return t("sync.outbox.rejection.people_remain");
+    case "not_parent_member": return t("sync.outbox.rejection.not_parent_member");
+    case "not_own_device": return t("sync.outbox.rejection.not_own_device");
+    case "author_not_device": return t("sync.outbox.rejection.author_not_device");
+    case "child_not_bound": return t("sync.outbox.rejection.child_not_bound");
+    case "not_listed": return t("sync.outbox.rejection.not_listed");
+    case "newer_entry": return t("sync.outbox.rejection.newer_entry");
   }
 }
 
@@ -379,7 +438,7 @@ export function syncLateChangeKey(change: SyncLateChange): string {
 
 /**
  * Says since when no pass reached the anchor, or returns null while it answers. The status
- * tracks this on linked devices and on a coordinator whose anchor is a server.
+ * tracks this on enrolled devices and on a coordinator whose anchor is a server.
  */
 export function syncAnchorUnreachableLine(
   t: Translate,
@@ -392,11 +451,11 @@ export function syncAnchorUnreachableLine(
 }
 
 /**
- * Whether this device may be told to take over the anchor after a long wait: a linked admin
+ * Whether this device may be told to take over the anchor after a long wait: an enrolled admin
  * desktop beside the anchor, the only kind of device that can act on it.
  */
 export function canSuggestSyncHandover(context: SyncAuthorityContext | null): boolean {
-  return context !== null && adminHere(context) && linkedDesktopBesideAnchor(context);
+  return context !== null && adminHere(context) && enrolledDesktopBesideAnchor(context);
 }
 
 /** What the interface says about changes the anchor has not confirmed storing. */
@@ -432,4 +491,27 @@ export function syncUnconfirmedNotice(
   const suggestHandover = canSuggest && status.unconfirmed > 0 && oldest !== null && nowMs - oldest >= thresholdMs;
   if (suggestHandover) lines.push(t("sync.unconfirmedHandover", Math.floor(thresholdMs / DAY_MS)));
   return { lines, suggestHandover };
+}
+
+const DEVICE_KIND_ORDER: Readonly<Record<SyncAuthorityDevice["kind"], number>> = { desktop: 0, mobile: 1, server: 2 };
+
+/**
+ * Orders enrolled devices the way every device list shows them: computers, then phones, then servers, with this device
+ * first among its kind and the rest by name.
+ *
+ * @param devices The enrolled devices.
+ * @param name Names a device as the list shows it.
+ * @param locale Locale whose collation orders the names.
+ */
+export function syncSortedDevices(
+  devices: readonly SyncAuthorityDevice[],
+  name: (device: SyncAuthorityDevice) => string,
+  locale: AppLocale,
+): SyncAuthorityDevice[] {
+  const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
+  return [...devices].sort((left, right) =>
+    DEVICE_KIND_ORDER[left.kind] - DEVICE_KIND_ORDER[right.kind]
+    || Number(right.device.ownDevice) - Number(left.device.ownDevice)
+    || collator.compare(name(left), name(right))
+    || left.device.deviceId.localeCompare(right.device.deviceId));
 }

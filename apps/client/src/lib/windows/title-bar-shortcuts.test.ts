@@ -78,10 +78,12 @@ describe("title bar shortcuts", () => {
     expect(result.state).toEqual({ pressCount: 1, lastPressAtMs: 10_001 });
   });
 
-  it("classifies the Music and Quick notes panel shortcuts", () => {
+  it("classifies the panel shortcuts", () => {
     expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, shiftKey: true, key: "m" }))).toBe("music-toggle");
     expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, key: "m" }))).toBeNull();
-    expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, shiftKey: true, key: "n" }))).toBe("quick-notes-toggle");
+    expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, shiftKey: true, key: "q" }))).toBe("quick-notes-toggle");
+    expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, key: "q" }))).toBeNull();
+    expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, shiftKey: true, key: "n" }))).toBe("notifications-toggle");
     expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, key: "n" }))).toBeNull();
   });
 

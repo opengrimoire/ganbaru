@@ -81,7 +81,17 @@ fn prepare(
     let zone = source.home_zone;
     let template = Template::from_stored(source)?;
     let scope = template.plan_scope(date(selected), EditScope::This, evidence, clock())?;
-    let result = template.prepare_timing(&scope, &timing, &mut recurrence, zone, clock(), false)?;
+    let result = template.prepare_timing(
+        &scope,
+        &mut GeometryDraft {
+            timing: &timing,
+            recurrence: &mut recurrence,
+            source_zone: zone,
+            metadata_changed: false,
+            ends_now: false,
+        },
+        clock(),
+    )?;
     Ok((result, recurrence))
 }
 
@@ -334,11 +344,14 @@ fn future_scope_can_prepare_edits_without_rewriting_the_selected_historical_occu
         template
             .prepare_timing(
                 &scope,
-                &timing,
-                &mut RecurrenceIntent::Unchanged,
-                "UTC",
-                clock(),
-                false
+                &mut GeometryDraft {
+                    timing: &timing,
+                    recurrence: &mut RecurrenceIntent::Unchanged,
+                    source_zone: "UTC",
+                    metadata_changed: false,
+                    ends_now: false,
+                },
+                clock()
             )
             .is_ok()
     );
@@ -360,11 +373,14 @@ fn opening_protected_occurrence_with_no_changes_is_allowed_but_metadata_edits_ar
         template
             .prepare_timing(
                 &scope,
-                &TimingIntent::default(),
-                &mut RecurrenceIntent::Unchanged,
-                "UTC",
-                clock(),
-                false
+                &mut GeometryDraft {
+                    timing: &TimingIntent::default(),
+                    recurrence: &mut RecurrenceIntent::Unchanged,
+                    source_zone: "UTC",
+                    metadata_changed: false,
+                    ends_now: false,
+                },
+                clock()
             )
             .is_ok()
     );
@@ -372,11 +388,14 @@ fn opening_protected_occurrence_with_no_changes_is_allowed_but_metadata_edits_ar
         template
             .prepare_timing(
                 &scope,
-                &TimingIntent::default(),
-                &mut RecurrenceIntent::Unchanged,
-                "UTC",
-                clock(),
-                true
+                &mut GeometryDraft {
+                    timing: &TimingIntent::default(),
+                    recurrence: &mut RecurrenceIntent::Unchanged,
+                    source_zone: "UTC",
+                    metadata_changed: true,
+                    ends_now: false,
+                },
+                clock()
             )
             .err()
             .unwrap()

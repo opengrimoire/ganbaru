@@ -1,14 +1,14 @@
 # Pomodoro progress displays
 
-Pomodoro progress appears in app chrome, the desktop tray, an Android ongoing notification, and the Calendar timeline rail. They share canonical run and segment state but answer different immediate questions.
+Pomodoro progress appears in the app chrome, the desktop tray, an Android ongoing notification, and the Calendar timeline rail. All of them read the same run and segment state, but each answers a different question.
 
 ## Shared principle
 
-Glance surfaces show time until the next meaningful transition, not total productivity, cycle statistics, or a reward score. The user should be able to decide whether to finish the current thought or prepare for a break without reading a dashboard.
+Glance surfaces show the time until the next meaningful transition. They do not show total productivity, cycle statistics, or a reward score. A glance tells the user whether to finish the current thought or prepare for a break.
 
 ## App chrome ring
 
-The title-bar or mobile top-bar ring appears during active focus, including manual pause. Its arc is the remaining focus opportunity, clipped by the Calendar event end: full at focus start, shrinking toward empty. Manual pause uses a restrained pulse; if the event end approaches during pause, the arc reflects that hard boundary.
+The title-bar or mobile top-bar ring appears during active focus, including manual pause. Its arc is the remaining focus opportunity, clipped by the Calendar event end: full at focus start, then shrinking toward empty. Manual pause shows a quiet pulse. When the event end approaches during a pause, the arc follows that hard boundary.
 
 The ring is hidden during breaks and when no focus is active. It does not show cycle number, total focus, future breaks, or daily statistics. Its menu exposes applicable Pomodoro actions and compact Music controls.
 
@@ -18,13 +18,13 @@ The tray mirrors the app chrome ring's focus-only metric and pause state, and st
 
 ## Android ongoing notification
 
-Android shows an ongoing notification during active focus, break, and manual pause, with a system countdown to the deadline and a progress indicator. It names the event when available, otherwise the phase. Paused state is explicit.
+Android shows an ongoing notification during active focus, break, and manual pause. It has a system countdown to the deadline and a progress indicator. It names the event when available, otherwise the phase. It shows the paused state explicitly. During a manual pause, it offers a Resume action bound to the paused run and phase. When Ganbaru is running, Resume works without opening the app; otherwise it opens the app to resume.
 
-A foreground service and the native accepted phase own background continuity. Notification visibility is not the correctness boundary, because newer Android versions allow individual dismissal. Phase-completion alerts use a separate channel. See [Android native services](../../platforms/android/native-services-and-data.md).
+A foreground service and the native accepted phase keep the run going in the background. The notification is not the correctness boundary, because newer Android versions let the user dismiss it. Phase-completion alerts use a separate channel. See [Android native services](../../platforms/android/native-services-and-data.md).
 
 ## Calendar rail
 
-Day, work-cycle, and week views show a narrow time-aligned rail beside Pomodoro-enabled events. Month view omits it because its cells cannot show this detail legibly and it is primarily for planning. Days without a Pomodoro-enabled event have no rail.
+Day, work-cycle, and week views show a narrow time-aligned rail beside Pomodoro-enabled events. Month view omits it, because its cells cannot show this detail legibly and month view is for planning. Days without a Pomodoro-enabled event have no rail.
 
 | State | Meaning |
 | --- | --- |
@@ -39,6 +39,7 @@ Theme tokens own the colors, with no extra shade for active, projected, or histo
 - Focus fill runs from a segment's actual start to its end (or now while active), minus every pause. One segment with several pauses shows several bands. Future focus is never painted as done.
 - Persisted breaks show only the interval that actually ran, capped at planned end plus ten seconds. Extensions move the planned end and therefore count.
 - Projected breaks come from the current run plan. When an event still has time but no active run, projections restart from now to show that recovery remains reachable. Projections are never persisted, and a break that never starts leaves no historical marker.
+- When a change to the event, its length, its Focus settings, or an adjacent or overlapping event moves a planned break, its marker moves smoothly to the new place. Markers stay clipped to their event and follow a dragged event at once. Recorded and active breaks never animate, and reduced motion removes the transition.
 - Historical fill renders from the original occurrence identity, so recurrence edits never move past focus onto a newly edited schedule.
 
 ## Visibility matrix

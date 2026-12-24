@@ -79,7 +79,8 @@ function activateDismissal(node: HTMLElement): () => void {
   const handleScroll = (event: Event): void => {
     if (event.target instanceof Node && event.target.contains(node)) dismissHeldMessageActions();
   };
-  const releaseBack = getMobileBackStack().activate({ handle: dismissHeldMessageActions });
+  // A hold starts on screen and any touch elsewhere, such as leaving the place, dismisses it first.
+  const releaseBack = getMobileBackStack(() => true).activate({ handle: dismissHeldMessageActions });
   window.addEventListener("pointerdown", handlePointerDown, { capture: true });
   document.addEventListener("scroll", handleScroll, { capture: true, passive: true });
   return () => {

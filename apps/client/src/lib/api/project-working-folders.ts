@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
+import { withLocalizedProjectsRefusal } from "$lib/projects/refusals";
 import { decideTrustAfterBinding } from "$lib/api/working-folder-trust";
 import type {
   CreateProjectWorkingFolderRequest,
@@ -29,9 +30,11 @@ export async function pickProjectWorkingFolder(projectId: string, title: string,
 
 /** Persist only a selection authorized by the native picker for this project. */
 export async function addSelectedProjectWorkingFolder(request: CreateProjectWorkingFolderRequest, selection: ProjectWorkingFolderSelectionRead): Promise<ProjectWorkingFolderRead> {
-  return decideTrustAfterBinding(parseProjectWorkingFolderRead(await invoke<unknown>("projects_add_selected_working_folder", {
-    dbUrl: await ensureDbUrl(), request, selectionId: selection.selectionId,
-  })));
+  const dbUrl = await ensureDbUrl();
+  return decideTrustAfterBinding(parseProjectWorkingFolderRead(await withLocalizedProjectsRefusal(() => invoke<unknown>(
+    "projects_add_selected_working_folder",
+    { dbUrl, request, selectionId: selection.selectionId },
+  ))));
 }
 
 /** Apply a previously authorized selection to its existing external folder. */
@@ -59,11 +62,12 @@ export async function addExternalProjectWorkingFolder(
   request: CreateProjectWorkingFolderRequest,
   title: string,
 ): Promise<ProjectWorkingFolderRead | null> {
-  const value = await invoke<unknown>("projects_add_external_working_folder", {
-    dbUrl: await ensureDbUrl(),
+  const dbUrl = await ensureDbUrl();
+  const value = await withLocalizedProjectsRefusal(() => invoke<unknown>("projects_add_external_working_folder", {
+    dbUrl,
     request,
     title,
-  });
+  }));
   return value === null ? null : decideTrustAfterBinding(parseProjectWorkingFolderRead(value));
 }
 

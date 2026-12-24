@@ -25,7 +25,7 @@ use ganbaru_sync_contracts::{
 };
 use sqlx::{Connection, Row, SqliteConnection};
 
-use crate::authorization::{load_charter, rederive};
+use crate::authorization::{load_charter, names_derived_anchor, rederive};
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log::{self, clamp_ms, seq_i64, stored_u64};
 use crate::sql;
@@ -33,7 +33,7 @@ use crate::sql;
 /// What a stored envelope is to the record store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
-    /// A kind 4 authorization record.
+    /// An authorization record.
     Record,
     /// A writer certificate, carried by its genesis operation.
     Certificate,
@@ -447,53 +447,63 @@ pub(crate) async fn walked(
     Ok(())
 }
 
+/// The wanted set of space `?1` with charter hash `?2`, as kind and key rows.
+const WANTED_SET: &str =
+    "SELECT 'entry' AS kind, r.previous_entry_hash AS key FROM sync_auth_envelopes r
+     WHERE r.space_id = ?1 AND r.role = 'record' AND r.previous_entry_hash != ?2
+       AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes p
+                       WHERE p.space_id = ?1 AND p.role = 'record'
+                         AND p.entry_hash = r.previous_entry_hash)
+     UNION
+     SELECT 'envelope', e.previous_hash FROM sync_auth_envelopes e
+     WHERE e.space_id = ?1 AND e.seq > 1
+       AND (e.role = 'evidence'
+            OR EXISTS (SELECT 1 FROM sync_auth_envelopes t
+                       WHERE t.space_id = ?1 AND t.writer_id = e.writer_id
+                         AND t.seq = e.seq AND t.envelope_hash != e.envelope_hash))
+       AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes p
+                       WHERE p.space_id = ?1 AND p.envelope_hash = e.previous_hash)
+     UNION
+     SELECT 'writer', e.writer_id FROM sync_auth_envelopes e
+     WHERE e.space_id = ?1
+       AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes c
+                       WHERE c.space_id = ?1 AND c.role = 'certificate'
+                         AND c.writer_id = e.writer_id)";
+
 /// Recomputes what the store lacks: the entry each record continues from, the envelope each
-/// fork continues from, and a certificate of each stored writer.
+/// fork continues from, and a certificate of each stored writer. A wanted set that already
+/// matches is left alone, so a refresh that finds nothing new commits nothing.
 pub(crate) async fn refresh_wanted(
     conn: &mut SqliteConnection,
     space: SpaceId,
     charter_hash: &Digest32,
 ) -> SyncResult<()> {
     let space_bytes = space.as_bytes().as_slice();
+    let wanted: Vec<(String, Vec<u8>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT kind, key FROM ({WANTED_SET}) ORDER BY kind, key"
+    )))
+    .bind(space_bytes)
+    .bind(charter_hash.as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    let stored: Vec<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT kind, key FROM sync_auth_wanted WHERE space_id = ? ORDER BY kind, key",
+    )
+    .bind(space_bytes)
+    .fetch_all(&mut *conn)
+    .await?;
+    if stored == wanted {
+        return Ok(());
+    }
     sqlx::query("DELETE FROM sync_auth_wanted WHERE space_id = ?")
         .bind(space_bytes)
         .execute(&mut *conn)
         .await?;
-    sqlx::query(
-        "INSERT OR IGNORE INTO sync_auth_wanted (space_id, kind, key)
-         SELECT ?1, 'entry', r.previous_entry_hash FROM sync_auth_envelopes r
-         WHERE r.space_id = ?1 AND r.role = 'record' AND r.previous_entry_hash != ?2
-           AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes p
-                           WHERE p.space_id = ?1 AND p.role = 'record'
-                             AND p.entry_hash = r.previous_entry_hash)",
-    )
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO sync_auth_wanted (space_id, kind, key) SELECT ?1, kind, key FROM ({WANTED_SET})"
+    )))
     .bind(space_bytes)
     .bind(charter_hash.as_slice())
-    .execute(&mut *conn)
-    .await?;
-    sqlx::query(
-        "INSERT OR IGNORE INTO sync_auth_wanted (space_id, kind, key)
-         SELECT ?1, 'envelope', e.previous_hash FROM sync_auth_envelopes e
-         WHERE e.space_id = ?1 AND e.seq > 1
-           AND (e.role = 'evidence'
-                OR EXISTS (SELECT 1 FROM sync_auth_envelopes t
-                           WHERE t.space_id = ?1 AND t.writer_id = e.writer_id
-                             AND t.seq = e.seq AND t.envelope_hash != e.envelope_hash))
-           AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes p
-                           WHERE p.space_id = ?1 AND p.envelope_hash = e.previous_hash)",
-    )
-    .bind(space_bytes)
-    .execute(&mut *conn)
-    .await?;
-    sqlx::query(
-        "INSERT OR IGNORE INTO sync_auth_wanted (space_id, kind, key)
-         SELECT DISTINCT ?1, 'writer', e.writer_id FROM sync_auth_envelopes e
-         WHERE e.space_id = ?1
-           AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes c
-                           WHERE c.space_id = ?1 AND c.role = 'certificate'
-                             AND c.writer_id = e.writer_id)",
-    )
-    .bind(space_bytes)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -505,13 +515,40 @@ struct Slot {
     stamp: u64,
 }
 
-/// Derives the nodes, certificates, and provable forks of the verified envelopes `space` stores,
-/// whose chains start at `charter_hash`.
-pub(crate) async fn load(
+/// One verified envelope row of a space, every column [`derive`] reads, kept whole so what the
+/// rows derive can be cached against the exact rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VerifiedRow {
+    role: String,
+    envelope_hash: Vec<u8>,
+    writer_id: Vec<u8>,
+    seq: i64,
+    previous_hash: Vec<u8>,
+    stamp: i64,
+    device_id: Option<String>,
+    device_key: Option<Vec<u8>>,
+    envelope: Vec<u8>,
+}
+
+impl VerifiedRow {
+    /// The bytes the row holds, which bound what a cache keeps of it.
+    pub(crate) fn size(&self) -> usize {
+        self.role.len()
+            + self.envelope_hash.len()
+            + self.writer_id.len()
+            + self.previous_hash.len()
+            + self.device_id.as_ref().map_or(0, String::len)
+            + self.device_key.as_ref().map_or(0, Vec::len)
+            + self.envelope.len()
+            + 16
+    }
+}
+
+/// The verified envelope rows `space` stores, in the order the store returns them.
+pub(crate) async fn verified_rows(
     conn: &mut SqliteConnection,
     space: SpaceId,
-    charter_hash: &Digest32,
-) -> SyncResult<Loaded> {
+) -> SyncResult<Vec<VerifiedRow>> {
     let rows = sqlx::query(
         "SELECT role, envelope_hash, writer_id, seq, previous_hash, stamp, device_id, device_key,
             envelope
@@ -520,17 +557,46 @@ pub(crate) async fn load(
     .bind(space.as_bytes().as_slice())
     .fetch_all(&mut *conn)
     .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(VerifiedRow {
+                role: row.try_get(0)?,
+                envelope_hash: row.try_get(1)?,
+                writer_id: row.try_get(2)?,
+                seq: row.try_get(3)?,
+                previous_hash: row.try_get(4)?,
+                stamp: row.try_get(5)?,
+                device_id: row.try_get(6)?,
+                device_key: row.try_get(7)?,
+                envelope: row.try_get(8)?,
+            })
+        })
+        .collect()
+}
+
+/// Derives the nodes, certificates, and provable forks of the verified envelopes `space` stores,
+/// whose chains start at `charter_hash`.
+pub(crate) async fn load(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    charter_hash: &Digest32,
+) -> SyncResult<Loaded> {
+    derive(&verified_rows(conn, space).await?, charter_hash)
+}
+
+/// What `rows`, the verified envelopes of a space whose chains start at `charter_hash`, derive.
+/// It reads nothing but its arguments.
+pub(crate) fn derive(rows: &[VerifiedRow], charter_hash: &Digest32) -> SyncResult<Loaded> {
     let mut loaded = Loaded::default();
     let mut slots: BTreeMap<WriterId, BTreeMap<Seq, Vec<Slot>>> = BTreeMap::new();
     let mut stamps: BTreeMap<Digest32, u64> = BTreeMap::new();
     let mut bodies: BTreeMap<Digest32, (AuthorizationRecord, Vec<Carrier>)> = BTreeMap::new();
-    for row in &rows {
-        let role: String = row.try_get(0)?;
-        let hash = log::digest(&row.try_get::<Vec<u8>, _>(1)?)?;
-        let writer = log::writer_id(&row.try_get::<Vec<u8>, _>(2)?)?;
-        let seq = stored_u64(row.try_get(3)?, "sequence")?;
-        let previous_hash = log::digest(&row.try_get::<Vec<u8>, _>(4)?)?;
-        let stamp = stored_u64(row.try_get(5)?, "stamp")?;
+    for row in rows {
+        let hash = log::digest(&row.envelope_hash)?;
+        let writer = log::writer_id(&row.writer_id)?;
+        let seq = stored_u64(row.seq, "sequence")?;
+        let previous_hash = log::digest(&row.previous_hash)?;
+        let stamp = stored_u64(row.stamp, "stamp")?;
         if stamps.insert(hash, stamp).is_some() {
             continue;
         }
@@ -543,20 +609,20 @@ pub(crate) async fn load(
                 previous_hash,
                 stamp,
             });
-        match role.as_str() {
+        match row.role.as_str() {
             "certificate" => {
-                let device_id: String = row.try_get(6)?;
-                let key: Vec<u8> = row.try_get(7)?;
-                let key = DevicePublicKey::from_bytes(log::digest(&key)?);
+                let (Some(device_id), Some(key)) = (&row.device_id, &row.device_key) else {
+                    return Err(corrupt("a stored certificate names no device"));
+                };
+                let key = DevicePublicKey::from_bytes(log::digest(key)?);
                 loaded
                     .certificates
                     .entry(writer)
                     .or_default()
-                    .push((device_id, key));
+                    .push((device_id.clone(), key));
             }
             "record" => {
-                let envelope: Vec<u8> = row.try_get(8)?;
-                let record = crate::authorization::record_of(&envelope)
+                let record = crate::authorization::record_of(&row.envelope)
                     .ok_or_else(|| corrupt("a stored authorization record does not decode"))?;
                 let carrier = Carrier {
                     writer,
@@ -699,6 +765,10 @@ pub enum WriterRetirement {
     /// The selected chain removed the writer's device while the writer belonged to it, so a
     /// device enrolled again under the same key seals with a new writer.
     Removed,
+    /// A narrowing of the person the writer's device belongs to ended the writer, or one of its
+    /// operations claimed a revision older than its floor, so the device seals with a new writer
+    /// whose operations are judged at the narrowed level.
+    Narrowed,
 }
 
 /// What re-verifying a staged copy's authorization record store kept and dropped.
@@ -798,7 +868,10 @@ impl crate::Engine {
         charter: &SignedCharter,
         now_ms: u64,
     ) -> SyncResult<ReverifyReport> {
-        if charter.charter.space != ctx.space || charter.verify(&ctx.person_key).is_err() {
+        if charter.charter.space != ctx.space
+            || charter.verify(&ctx.person_key).is_err()
+            || !names_derived_anchor(charter)
+        {
             return Err(SyncError::InvalidCharter);
         }
         let live_rows = match live {
@@ -873,15 +946,23 @@ impl crate::Engine {
         if forked {
             return Ok(Some(WriterRetirement::Forked));
         }
-        let removed: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM sync_writers
-             WHERE space_id = ? AND writer_id = ? AND removal_cutoff_seq IS NOT NULL)",
+        // A cut writer whose device the selected chain did not remove was narrowed.
+        let cut: Option<bool> = sqlx::query_scalar(
+            "SELECT d.removed_revision IS NOT NULL FROM sync_writers w
+             LEFT JOIN sync_devices d ON d.space_id = w.space_id AND d.device_id = w.device_id
+             WHERE w.space_id = ? AND w.writer_id = ? AND w.removal_cutoff_seq IS NOT NULL",
         )
         .bind(ctx.space.as_bytes().as_slice())
         .bind(writer.as_bytes().as_slice())
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-        Ok(removed.then_some(WriterRetirement::Removed))
+        Ok(cut.map(|removed| {
+            if removed {
+                WriterRetirement::Removed
+            } else {
+                WriterRetirement::Narrowed
+            }
+        }))
     }
 }
 

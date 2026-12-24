@@ -1,18 +1,25 @@
 import { BUILD_REF, GITHUB_REPOSITORY } from "$lib/build-info";
 import { getLocalization } from "$lib/i18n/translator.svelte";
-import { errorText, latestReleasePageUrl } from "./update-policy";
+import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
+import { latestReleasePageUrl } from "./update-policy";
+import { compareVersions, parseVersion } from "$lib/utils/semver";
+import {
+  installMobileUpdate,
+  loadMobileUpdateAvailability,
+  toMobileUpdateError,
+} from "$lib/api/mobile-updates";
+import {
+  IDLE_MOBILE_UPDATE_INSTALL,
+  isMobileUpdateInFlight,
+  transitionMobileUpdateInstall,
+  type MobileUpdateInstallEvent,
+  type MobileUpdateInstallState,
+} from "./mobile-update-install-flow";
+
+export { compareVersions, parseVersion, type ParsedSemVer } from "$lib/utils/semver";
 
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-const SEMVER_PATTERN =
-  /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:-(?<prerelease>[0-9A-Za-z.-]+))?(?:\+(?<build>[0-9A-Za-z.-]+))?$/u;
 const RELEASE_TAG_PREFIX = "app-v";
-
-export interface ParsedSemVer {
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-  readonly prerelease: readonly string[];
-}
 
 export interface LatestRelease {
   readonly version: string;
@@ -35,78 +42,6 @@ function isRecord(value: unknown): value is RawReleasePayload {
 
 function isNonBlankString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
-}
-
-export function parseVersion(version: string): ParsedSemVer | null {
-  const normalized = version.trim();
-  const match = SEMVER_PATTERN.exec(normalized);
-  if (!match?.groups) return null;
-
-  const major = Number.parseInt(match.groups.major, 10);
-  const minor = Number.parseInt(match.groups.minor, 10);
-  const patch = Number.parseInt(match.groups.patch, 10);
-  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) return null;
-
-  const prerelease = match.groups.prerelease
-    ?.trim()
-    .split(".")
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0) ?? [];
-
-  return {
-    major,
-    minor,
-    patch,
-    prerelease,
-  };
-}
-
-function comparePrerelease(left: readonly string[], right: readonly string[]): number {
-  const sharedCount = Math.min(left.length, right.length);
-
-  for (let index = 0; index < sharedCount; index += 1) {
-    const leftPart = left[index];
-    const rightPart = right[index];
-    if (leftPart === rightPart) continue;
-
-    const leftIsNumeric = /^\d+$/u.test(leftPart);
-    const rightIsNumeric = /^\d+$/u.test(rightPart);
-    if (leftIsNumeric && rightIsNumeric) {
-      const leftNumber = Number.parseInt(leftPart, 10);
-      const rightNumber = Number.parseInt(rightPart, 10);
-      if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) {
-        if (leftNumber > rightNumber) return 1;
-        return -1;
-      }
-    }
-
-    if (leftIsNumeric) return -1;
-    if (rightIsNumeric) return 1;
-
-    return leftPart > rightPart ? 1 : -1;
-  }
-
-  if (left.length === right.length) return 0;
-  return left.length > right.length ? 1 : -1;
-}
-
-export function compareVersions(leftVersion: string, rightVersion: string): number {
-  const left = parseVersion(leftVersion);
-  const right = parseVersion(rightVersion);
-  if (!left || !right) return 0;
-
-  if (left.major !== right.major) return left.major > right.major ? 1 : -1;
-  if (left.minor !== right.minor) return left.minor > right.minor ? 1 : -1;
-  if (left.patch !== right.patch) return left.patch > right.patch ? 1 : -1;
-
-  const leftPrerelease = left.prerelease;
-  const rightPrerelease = right.prerelease;
-
-  if (leftPrerelease.length === 0 && rightPrerelease.length === 0) return 0;
-  if (leftPrerelease.length === 0) return 1;
-  if (rightPrerelease.length === 0) return -1;
-
-  return comparePrerelease(leftPrerelease, rightPrerelease);
 }
 
 export function parseInstalledVersion(buildRef: string): string | null {
@@ -200,6 +135,54 @@ class MobileUpdateStore {
   latestApkUrl = $state<string | null>(null);
   publishedAt = $state<string | null>(null);
   errorMessage = $state<string | null>(null);
+  /** Whether this build can install updates in the app; false until the backend answers. */
+  installAvailable = $state(false);
+  /** The in-app install lifecycle; `applyInstallEvent` is its only writer. */
+  install = $state<MobileUpdateInstallState>(IDLE_MOBILE_UPDATE_INSTALL);
+  installInFlight = $derived(isMobileUpdateInFlight(this.install));
+  private nextInstallToken = 1;
+  private availabilityPromise: Promise<void> | null = null;
+
+  /** Ask the backend once whether this build updates itself in the app. */
+  loadInstallAvailability(): Promise<void> {
+    this.availabilityPromise ??= loadMobileUpdateAvailability().then(
+      (available) => {
+        this.installAvailable = available;
+      },
+      (error: unknown) => {
+        console.warn("In-app update availability is unknown:", error);
+        this.installAvailable = false;
+      },
+    );
+    return this.availabilityPromise;
+  }
+
+  /** Download, verify, and install the latest release found by the last check. */
+  async installLatest(): Promise<void> {
+    const version = this.latestVersion;
+    if (!this.installAvailable || this.status !== "available" || !version || this.installInFlight) return;
+    const token = this.nextInstallToken++;
+    this.applyInstallEvent({ type: "start", token, version });
+    try {
+      const outcome = await installMobileUpdate(version, (event) => {
+        this.applyInstallEvent({ type: "progress", token, event });
+      });
+      this.applyInstallEvent({ type: "finished", token, outcome });
+    } catch (cause: unknown) {
+      const error = toMobileUpdateError(cause);
+      console.warn("In-app update failed:", error.code, error.message);
+      this.applyInstallEvent({ type: "failed", token, code: error.code });
+    }
+  }
+
+  /** Clear a failed install so the regular update actions show again. */
+  dismissInstallFailure(): void {
+    this.applyInstallEvent({ type: "dismiss" });
+  }
+
+  private applyInstallEvent(event: MobileUpdateInstallEvent): void {
+    this.install = transitionMobileUpdateInstall(this.install, event);
+  }
 
   statusCopy = $derived.by(() => {
     const { t } = this.localization;
@@ -257,20 +240,11 @@ class MobileUpdateStore {
       });
 
       if (!response.ok) {
-        let message = this.localization.t("updates.checkFailed");
-        try {
-          const body = (await response.json()) as { message?: unknown };
-          if (isRecord(body) && isNonBlankString(body.message) && body.message.length > 0) {
-            message = body.message;
-          }
-        } catch {
-          message = `${message}: ${response.statusText || response.status}`;
-        }
-        throw new Error(message);
+        throw new Error(`release feed responded ${response.status} ${response.statusText}`.trim());
       }
 
       const release = parseReleasePayload(await response.json(), this.repository);
-      if (!release) throw new Error(this.localization.t("updates.feedNotConfigured"));
+      if (!release) throw new LocalizedError(this.localization.t("updates.feedNotConfigured"));
 
       this.latestVersion = release.version;
       this.latestReleaseUrl = release.releasePageUrl;
@@ -285,7 +259,8 @@ class MobileUpdateStore {
       this.errorMessage = null;
     } catch (error: unknown) {
       this.status = "error";
-      this.errorMessage = errorText(error);
+      console.warn("Update check failed:", error);
+      this.errorMessage = userErrorMessage(error, this.localization.t("updates.checkFailed"));
     }
   }
 }

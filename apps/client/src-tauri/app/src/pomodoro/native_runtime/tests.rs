@@ -1,4 +1,5 @@
 use super::*;
+use ganbaru_pomodoro::FocusModeState;
 
 fn snapshot() -> FocusExecutionSnapshot {
     serde_json::from_value(serde_json::json!({
@@ -61,9 +62,99 @@ fn native_displayed_controls_reject_changed_run_segment_phase_mode_and_idle_epis
     changed.segment.as_mut().unwrap().phase = FocusPhase::ShortBreak;
     assert!(!context.matches_phase(3, &changed));
     changed = snapshot.clone();
-    changed.mode = FocusMode::ManualPause;
+    changed.mode = FocusModeState::ManualPause {
+        paused_prompts_dismissed: false,
+    };
     assert!(!context.matches_phase(3, &changed));
+    let idle_pause = |idle_detected_at_ms| FocusModeState::IdlePause {
+        idle_started_at_ms: 1000,
+        idle_detected_at_ms,
+        idle_overlay_visible_at_ms: None,
+        paused_prompts_dismissed: false,
+    };
+    let idle_context = FocusNativeContext {
+        mode: FocusMode::IdlePause,
+        idle_detected_at_ms: Some(1500),
+        ..context
+    };
     changed = snapshot;
-    changed.idle_detected_at_ms = Some(2000);
-    assert!(!context.matches_phase(3, &changed));
+    changed.mode = idle_pause(1500);
+    assert!(idle_context.matches_phase(3, &changed));
+    changed.mode = idle_pause(2000);
+    assert!(!idle_context.matches_phase(3, &changed));
+}
+
+#[test]
+fn quiet_focus_activity_counts_only_a_focus_phase_in_progress() {
+    let mut running = snapshot();
+    running.phase_deadline_ms = Some(100_000);
+    assert_eq!(
+        focus_phase_activity_of(Some(&running)),
+        Some(FocusPhaseActivity {
+            deadline_ms: Some(100_000)
+        })
+    );
+
+    let mut paused = running.clone();
+    paused.mode = FocusModeState::ManualPause {
+        paused_prompts_dismissed: false,
+    };
+    assert_eq!(
+        focus_phase_activity_of(Some(&paused)),
+        Some(FocusPhaseActivity { deadline_ms: None })
+    );
+
+    let mut on_break = running.clone();
+    if let Some(segment) = on_break.segment.as_mut() {
+        segment.phase = FocusPhase::ShortBreak;
+    }
+    assert_eq!(focus_phase_activity_of(Some(&on_break)), None);
+
+    let mut stopped = running.clone();
+    stopped.mode = FocusModeState::Stopped;
+    assert_eq!(focus_phase_activity_of(Some(&stopped)), None);
+
+    let mut without_segment = running;
+    without_segment.segment = None;
+    assert_eq!(focus_phase_activity_of(Some(&without_segment)), None);
+    assert_eq!(focus_phase_activity_of(None), None);
+}
+
+#[test]
+fn vault_access_is_frozen_until_attached_and_only_resuming_carries_a_revision() {
+    assert!(!VaultAccess::Attached.is_frozen());
+    assert!(VaultAccess::Frozen.is_frozen());
+    assert!(VaultAccess::Resuming { revision: 7 }.is_frozen());
+    assert_eq!(VaultAccess::Attached.resume_revision(), None);
+    assert_eq!(VaultAccess::Frozen.resume_revision(), None);
+    assert_eq!(
+        VaultAccess::Resuming { revision: 7 }.resume_revision(),
+        Some(7)
+    );
+}
+
+#[test]
+fn activity_probes_run_only_while_automatic_admission_is_open() {
+    let mut stopped = snapshot();
+    stopped.mode = FocusModeState::Stopped;
+    let run = stopped.run.take().unwrap();
+    let commitment = ganbaru_pomodoro::FocusCommitment {
+        event_id: "event".into(),
+        occurrence_id: run.occurrence_id.clone(),
+        event_date: run.event_date.clone(),
+        title: None,
+        start_ms: 1000,
+        end_ms: 100_000,
+        configuration: run.configuration.clone(),
+        calendar_revision: "revision".into(),
+    };
+    assert!(!execution::admission_open(None, &stopped));
+    assert!(execution::admission_open(Some(&commitment), &stopped));
+    stopped.automatic_admission_suppressed = true;
+    assert!(!execution::admission_open(Some(&commitment), &stopped));
+    stopped.automatic_admission_suppressed = false;
+    stopped.dismissed_occurrence_id = Some(run.occurrence_id.clone());
+    assert!(!execution::admission_open(Some(&commitment), &stopped));
+    stopped.dismissed_occurrence_id = Some("event::2026-10-02".into());
+    assert!(execution::admission_open(Some(&commitment), &stopped));
 }

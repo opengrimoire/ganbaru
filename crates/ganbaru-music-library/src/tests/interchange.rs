@@ -22,7 +22,7 @@ pub(super) fn request(conflict: MusicImportPlaylistConflict) -> MusicInterchange
     MusicInterchangeImportRequest {
         document: MusicInterchangeDocument {
             format: "ganbaru/music-playlists".to_string(),
-            version: 2,
+            version: 1,
             exported_at: 1_700_000_000_000,
             roots: vec![MusicInterchangeRoot {
                 id: "root-1".to_string(),
@@ -35,7 +35,6 @@ pub(super) fn request(conflict: MusicImportPlaylistConflict) -> MusicInterchange
                 shuffle_enabled: true,
                 mix_enabled: true,
                 repeat_mode: MusicRepeatMode::All,
-                intended_uses: vec![MusicIntendedUse::Focus],
                 memberships: vec![MusicInterchangeMembership {
                     item: item("local:fingerprint-1"),
                     weight: MusicWeight::LessOften,
@@ -152,7 +151,7 @@ fn interchange_import_rejects_unsafe_paths_before_writing() {
                 .fetch_one(&pool)
                 .await
                 .unwrap(),
-            super::defaults::BUILT_IN_MUSIC_PLAYLISTS.len() as i64
+            0
         );
     });
 }

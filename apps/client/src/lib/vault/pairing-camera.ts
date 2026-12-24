@@ -1,8 +1,24 @@
-import { decodePairingQr } from "$lib/api/vault-handoff";
+import { decodePairingQr } from "$lib/api/sync-devices";
 
 const IDEAL_CAMERA_WIDTH = 1920;
 const IDEAL_CAMERA_HEIGHT = 1080;
 const MAX_SCAN_SIDE = 1080;
+
+/** Whether a scanner started the camera in this app session, which means the camera permission is in place. */
+let cameraStartedThisSession = false;
+
+/**
+ * Whether a scanner may start the camera without the user asking for it first: the camera already started in this
+ * session or the WebView reports its permission as granted. An unreadable permission counts as not granted.
+ */
+export async function cameraAllowedWithoutAsking(): Promise<boolean> {
+  if (cameraStartedThisSession) return true;
+  try {
+    return (await navigator.permissions.query({ name: "camera" })).state === "granted";
+  } catch {
+    return false;
+  }
+}
 
 export interface PairingFrameCrop {
   sourceX: number;
@@ -80,6 +96,7 @@ export class PairingCameraScanner {
     this.#video.srcObject = this.#stream;
     this.#video.playsInline = true;
     await this.#video.play();
+    cameraStartedThisSession = true;
   }
 
   /** Decodes the current preview frame, returning the validated payload string. */

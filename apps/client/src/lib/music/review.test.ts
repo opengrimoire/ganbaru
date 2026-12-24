@@ -30,7 +30,7 @@ import {
 import type { MusicInspectorDetail, MusicPlaylistSummary } from "$lib/music/library/contracts";
 
 const playlist = (id: string, name: string, orderKey = "a0"): MusicPlaylistSummary => ({
-  id, orderKey, name, icon: "lucide:list-music", shuffleEnabled: true, mixEnabled: false, repeatMode: "all", intendedUses: [], totalCount: 0,
+  id, orderKey, name, icon: "lucide:list-music", shuffleEnabled: true, mixEnabled: false, repeatMode: "all", totalCount: 0,
   eligibleCount: 0, unavailableCount: 0, snoozedCount: 0, localCount: 0, onlineCount: 0, version: 1,
 });
 

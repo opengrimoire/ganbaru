@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
+  import DatabaseBackup from "@lucide/svelte/icons/database-backup";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import BackupKitPrompt from "$lib/components/vault/BackupKitPrompt.svelte";
@@ -98,10 +100,11 @@
     </div>
     <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => void backUp()}>
       {#if busy === "backup"}
-        <LoaderCircle size={14} strokeWidth={2.1} class="animate-spin" aria-hidden="true" />
+        <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
       {:else}
-        {t("settings.data.backupAction")}
+        <DatabaseBackup size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
       {/if}
+      {t("settings.data.backupAction")}
     </button>
   </div>
 
@@ -116,10 +119,11 @@
     </div>
     <button type="button" class={buttonClass} disabled={busy !== null} onclick={requestRestore}>
       {#if busy === "restore"}
-        <LoaderCircle size={14} strokeWidth={2.1} class="animate-spin" aria-hidden="true" />
+        <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
       {:else}
-        {t("settings.data.restoreAction")}
+        <ArchiveRestore size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
       {/if}
+      {t("settings.data.restoreAction")}
     </button>
   </div>
 

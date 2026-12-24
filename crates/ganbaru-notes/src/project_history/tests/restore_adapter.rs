@@ -73,14 +73,26 @@ fn project_restore_brings_back_comment_reactions() {
         )
         .await
         .unwrap();
-        crate::comments::toggle_comment_reaction(&pool, COMMENT_ID, "👍")
+        let comment_key = {
+            let mut connection = pool.acquire().await.unwrap();
+            let person_id = crate::local_user::current_person_id(&mut connection)
+                .await
+                .unwrap();
+            crate::creator_keys::mint(
+                crate::creator_keys::COMMENT_KEY_PREFIX,
+                &person_id,
+                COMMENT_ID,
+            )
+            .unwrap()
+        };
+        crate::comments::toggle_comment_reaction(&pool, &comment_key, "👍")
             .await
             .unwrap();
         let reacted = create_checkpoint(&pool, PROJECT_ID, "manual", None, None, "With reaction")
             .await
             .unwrap()
             .unwrap();
-        crate::comments::toggle_comment_reaction(&pool, COMMENT_ID, "👍")
+        crate::comments::toggle_comment_reaction(&pool, &comment_key, "👍")
             .await
             .unwrap();
 
@@ -90,7 +102,7 @@ fn project_restore_brings_back_comment_reactions() {
 
         let reactions: Vec<String> =
             sqlx::query_scalar("SELECT emoji FROM notes_comment_reactions WHERE comment_id = ?")
-                .bind(COMMENT_ID)
+                .bind(&comment_key)
                 .fetch_all(&pool)
                 .await
                 .unwrap();

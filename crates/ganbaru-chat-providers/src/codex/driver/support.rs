@@ -1,4 +1,5 @@
 use super::*;
+use crate::registry::{CoreVersion, admit_version, admits_sessions, version_refusal};
 
 pub(crate) fn validated_app_server_arguments(arguments: &[String]) -> ChatResult<Vec<String>> {
     let mut output = Vec::new();
@@ -24,12 +25,12 @@ pub(crate) fn validated_app_server_arguments(arguments: &[String]) -> ChatResult
             "--config" | "-c" | "--enable" | "--disable"
         ) {
             let value = arguments.get(index + 1).ok_or_else(|| {
-                ChatError::validation("launchArguments", "Codex option requires a value")
+                ChatError::validation("launchArguments", "OpenAI option requires a value")
             })?;
             if value.is_empty() || value.starts_with('-') {
                 return Err(ChatError::validation(
                     "launchArguments",
-                    "Codex option value is invalid",
+                    "OpenAI option value is invalid",
                 ));
             }
             output.push(argument.clone());
@@ -39,7 +40,7 @@ pub(crate) fn validated_app_server_arguments(arguments: &[String]) -> ChatResult
         }
         return Err(ChatError::validation(
             "launchArguments",
-            "Codex app-server accepts only configuration and feature arguments",
+            "OpenAI app-server accepts only configuration and feature arguments",
         ));
     }
     Ok(output)
@@ -70,7 +71,7 @@ pub(crate) fn append_project_configuration_arguments(
         .ok_or_else(|| {
             ChatError::validation(
                 "workspace",
-                "Codex workspace path cannot be expressed in Codex configuration",
+                "OpenAI workspace path cannot be expressed in OpenAI configuration",
             )
         })?;
     arguments.push("-c".to_string());
@@ -78,14 +79,34 @@ pub(crate) fn append_project_configuration_arguments(
     Ok(())
 }
 
+/// Interrupts the running turn. A turn waiting out a capacity retry has no provider turn to
+/// interrupt, so the retry is cancelled and the chat turn settles as interrupted here.
 pub(super) async fn interrupt_live_turn(
     live: &mut CodexLiveSession,
     context: &DriverOperationContext,
 ) -> ChatResult<()> {
-    let state = live.route.lock().map_err(|_| driver_state_error())?.clone();
-    let (Some(provider_thread_id), Some(provider_turn_id)) =
-        (state.provider_thread_id, state.active_provider_turn_id)
-    else {
+    let (state, waiting_retry) = {
+        let mut state = live.route.lock().map_err(|_| driver_state_error())?;
+        let waiting_retry = state
+            .turn()
+            .retry()
+            .is_some_and(CodexCapacityRetry::retrying);
+        state.cancel_capacity_retry();
+        (state.clone(), waiting_retry)
+    };
+    if waiting_retry && state.turn().provider_turn().is_none() && state.turn().chat_turn().is_some()
+    {
+        let event = {
+            let mut state = live.route.lock().map_err(|_| driver_state_error())?;
+            live.normalizer
+                .settled_turn(&mut state, None, ChatTurnState::Interrupted, None)?
+        };
+        return live.sink.emit(event).await;
+    }
+    let (Some(provider_thread_id), Some(provider_turn_id)) = (
+        state.provider_thread_id.clone(),
+        state.turn().provider_turn().map(str::to_string),
+    ) else {
         return Ok(());
     };
     live.connection
@@ -117,7 +138,7 @@ pub(super) async fn wait_for_provider_thread(
             receiver.changed().await.map_err(|_| {
                 ChatError::new(
                     ChatErrorCode::TransportUnavailable,
-                    "Codex thread notification stream closed",
+                    "OpenAI thread notification stream closed",
                     true,
                 )
             })?;
@@ -126,14 +147,14 @@ pub(super) async fn wait_for_provider_thread(
     let provider_thread = tokio::time::timeout(timeout, wait).await.map_err(|_| {
         ChatError::new(
             ChatErrorCode::Protocol,
-            "Codex did not confirm the provider thread before the deadline",
+            "OpenAI did not confirm the provider thread before the deadline",
             true,
         )
     })??;
     if provider_thread != expected {
         return Err(ChatError::new(
             ChatErrorCode::Protocol,
-            "Codex confirmed a different provider thread",
+            "OpenAI confirmed a different provider thread",
             false,
         ));
     }
@@ -207,11 +228,11 @@ pub(super) fn canonical_verified_workspace(
     if !path.is_absolute() || !path.is_dir() {
         return Err(ChatError::validation(
             "workspace",
-            "Codex workspace binding is invalid",
+            "OpenAI workspace binding is invalid",
         ));
     }
     std::fs::canonicalize(path).map_err(|_| {
-        ChatError::validation("workspace", "Codex workspace could not be canonicalized")
+        ChatError::validation("workspace", "OpenAI workspace could not be canonicalized")
     })
 }
 
@@ -219,14 +240,14 @@ pub(super) fn verify_reported_home(layout: &CodexHomeLayout, reported: &Path) ->
     let reported = std::fs::canonicalize(reported).map_err(|_| {
         ChatError::new(
             ChatErrorCode::ConfigurationInvalid,
-            "Codex reported an unavailable home directory",
+            "OpenAI reported an unavailable home directory",
             true,
         )
     })?;
     if reported != layout.effective_home {
         return Err(ChatError::new(
             ChatErrorCode::ConfigurationInvalid,
-            "Codex app-server used a different home directory",
+            "OpenAI app-server used a different home directory",
             true,
         ));
     }
@@ -315,7 +336,7 @@ pub(super) fn now_utc() -> ChatResult<UtcTimestamp> {
     UtcTimestamp::new(now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)).map_err(|_| {
         ChatError::new(
             ChatErrorCode::Internal,
-            "Codex timestamp could not be created",
+            "OpenAI timestamp could not be created",
             false,
         )
     })
@@ -324,6 +345,30 @@ pub(super) fn now_utc() -> ChatResult<UtcTimestamp> {
 pub(super) fn parse_user_agent_version(user_agent: &str) -> Option<String> {
     let (_, suffix) = user_agent.split_once('/')?;
     suffix.split_whitespace().next().map(str::to_string)
+}
+
+/// Where the Codex version in `user_agent` falls in `CODEX_COMPATIBILITY`, refusing one below the
+/// minimum or at or above the ceiling. A user agent without a readable version is `Unreadable`
+/// and still starts.
+pub(in crate::codex) fn ensure_supported_user_agent(
+    user_agent: &str,
+) -> ChatResult<ProviderVersionAdmission> {
+    let Some(version) = parse_user_agent_version(user_agent) else {
+        return Ok(ProviderVersionAdmission::Unreadable);
+    };
+    let admission = admit_version::<CoreVersion>(&CODEX_COMPATIBILITY, &version)?;
+    if admits_sessions(admission) {
+        return Ok(admission);
+    }
+    Err(version_refusal(
+        admission,
+        &version,
+        format!(
+            "OpenAI {version} is unsupported; Ganbaru supports versions from {MINIMUM_CODEX_VERSION} and below {}",
+            CODEX_COMPATIBILITY.ceiling_exclusive.unwrap_or_default()
+        ),
+        true,
+    ))
 }
 
 pub(super) fn probe_state_for_error(code: ChatErrorCode) -> ProbeState {
@@ -342,12 +387,12 @@ pub(super) fn probe_state_for_error(code: ChatErrorCode) -> ProbeState {
 
 pub(super) fn probe_detail(code: ChatErrorCode) -> &'static str {
     match probe_state_for_error(code) {
-        ProbeState::ExecutableMissing => "Codex executable is unavailable",
-        ProbeState::UnsupportedVersion => "Codex app-server protocol is unsupported",
-        ProbeState::AuthenticationRequired => "Codex authentication is required",
-        ProbeState::ConfigurationInvalid => "Codex configuration is invalid",
-        ProbeState::TransportUnavailable => "Codex app-server transport is unavailable",
-        ProbeState::Healthy => "Codex is ready",
+        ProbeState::ExecutableMissing => "OpenAI executable is unavailable",
+        ProbeState::UnsupportedVersion => "OpenAI app-server protocol is unsupported",
+        ProbeState::AuthenticationRequired => "OpenAI authentication is required",
+        ProbeState::ConfigurationInvalid => "OpenAI configuration is invalid",
+        ProbeState::TransportUnavailable => "OpenAI app-server transport is unavailable",
+        ProbeState::Healthy => "OpenAI is ready",
     }
 }
 
@@ -365,7 +410,7 @@ pub(super) fn operation_receipt(
 pub(super) fn permission_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Permission,
-        "Codex did not confirm the requested approval and sandbox policy",
+        "OpenAI did not confirm the requested approval and sandbox policy",
         false,
     )
 }
@@ -373,7 +418,7 @@ pub(super) fn permission_error() -> ChatError {
 pub(super) fn protocol_identifier_error(label: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::Protocol,
-        format!("Codex returned an invalid {label} identifier"),
+        format!("OpenAI returned an invalid {label} identifier"),
         false,
     )
 }
@@ -381,7 +426,7 @@ pub(super) fn protocol_identifier_error(label: &str) -> ChatError {
 pub(super) fn driver_state_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Codex driver state is unavailable",
+        "OpenAI driver state is unavailable",
         false,
     )
 }

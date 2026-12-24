@@ -4,10 +4,11 @@
 use std::collections::HashMap;
 
 use super::projects_recovery::Pair;
-use super::{HUB_DEVICE, NOW_MS, PHONE_DEVICE, Replica, VAULT_ID, block_on};
+use super::{HUB_DEVICE, NOW_MS, PHONE_DEVICE, Replica, block_on};
 use ganbaru_notes::conflicts::{
     NotesConflictError, NotesConflictResolution, conflicts_from_pool, resolve_from_pool,
 };
+use ganbaru_notes::people::NotesPersonLabel;
 use ganbaru_sync::DeviceNames;
 use serde_json::{Value, json};
 
@@ -59,12 +60,22 @@ fn edit_block_sql(content: &str) -> String {
     )
 }
 
+/// Names every person by a fixed label, so a version whose device the chain ties to a person
+/// shows a name and the others show none.
+fn person_label(contact_id: &str) -> NotesPersonLabel {
+    NotesPersonLabel {
+        name: Some(format!("person {contact_id}")),
+        hue: Some(0),
+        own: false,
+    }
+}
+
 /// The Notes conflicts of the shared page on `replica`, as the frontend receives them.
 async fn conflicts(replica: &Replica, device: &str) -> Value {
     let read = conflicts_from_pool(
         &replica.pool,
-        VAULT_ID,
         &DeviceNames::new(device, HashMap::new()),
+        &person_label,
         PAGE,
     )
     .await
@@ -127,7 +138,44 @@ async fn single_conflict(pair: &Pair) -> Value {
             .map(|version| version["version"].clone())
     };
     assert_eq!(displayed(&hub), displayed(&phone));
+    let author = format!("person {}", super::person().public_key().contact_id());
+    for version in conflict["versions"].as_array().expect("versions") {
+        assert_eq!(version["person"]["name"], author.as_str(), "{version}");
+    }
     conflict
+}
+
+#[test]
+fn a_history_snapshot_of_a_remote_change_names_the_person_behind_the_writing_device() {
+    block_on(async {
+        let mut pair = Pair::new("notes-history-remote-author").await;
+        pair.hub_edit(&page_sql()).await;
+        pair.converge().await;
+        fill_block_page(&pair.phone).await;
+        sqlx::query("INSERT INTO notes_page_history_pending (page_id, queued_at) VALUES (?, ?)")
+            .bind(PAGE)
+            .bind(CREATED)
+            .execute(&pair.phone.pool)
+            .await
+            .expect("queue history snapshot");
+        let flushed = ganbaru_notes::page_history::flush_pending_remote_snapshots(&pair.phone.pool)
+            .await
+            .expect("flush history snapshots");
+        assert_eq!(flushed, 1);
+        let authors: Vec<String> = sqlx::query_scalar(
+            "SELECT created_by FROM notes_page_history_snapshots WHERE page_id = ?",
+        )
+        .bind(PAGE)
+        .fetch_all(&pair.phone.pool)
+        .await
+        .expect("read history authors");
+        assert_eq!(
+            authors,
+            vec![super::person().public_key().contact_id()],
+            "the hub's device is enrolled for the test person"
+        );
+        pair.finish().await;
+    });
 }
 
 #[test]
@@ -150,7 +198,6 @@ fn a_block_text_conflict_resolved_with_the_hidden_version_writes_it_everywhere()
 
         let refused = resolve_from_pool(
             &pair.hub.pool,
-            VAULT_ID,
             request(
                 OTHER_PAGE,
                 json!({ "kind": "version", "version": hidden["version"] }),
@@ -162,7 +209,6 @@ fn a_block_text_conflict_resolved_with_the_hidden_version_writes_it_everywhere()
 
         resolve_from_pool(
             &pair.hub.pool,
-            VAULT_ID,
             request(
                 PAGE,
                 json!({ "kind": "version", "version": hidden["version"] }),
@@ -205,7 +251,6 @@ fn a_block_text_conflict_kept_as_displayed_closes_everywhere() {
 
         resolve_from_pool(
             &pair.phone.pool,
-            VAULT_ID,
             request(PAGE, json!({ "kind": "displayed" })),
             NOW_MS + 1,
         )
@@ -223,6 +268,159 @@ fn a_block_text_conflict_kept_as_displayed_closes_everywhere() {
             ))
             .await;
         assert!(stored[0].contains(&displayed), "{stored:?}");
+        pair.finish().await;
+    });
+}
+
+/// The text of `displayed` or the other version of a conflict read.
+fn version_text(conflict: &Value, displayed: bool) -> String {
+    conflict["versions"]
+        .as_array()
+        .expect("versions")
+        .iter()
+        .find(|version| version["displayed"] == displayed)
+        .expect("version")["text"]
+        .as_str()
+        .expect("text")
+        .to_string()
+}
+
+/// The authors of the page history snapshots on `replica` that keep set-aside block text,
+/// newest first, with their ids.
+async fn set_aside_snapshots(replica: &Replica) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT id, created_by FROM notes_page_history_snapshots WHERE page_id = ? AND reason = ?
+         ORDER BY created_time DESC, id DESC",
+    )
+    .bind(PAGE)
+    .bind(ganbaru_notes::page_history::SET_ASIDE_REASON)
+    .fetch_all(&replica.pool)
+    .await
+    .expect("read set-aside snapshots")
+}
+
+#[test]
+fn a_version_set_aside_by_a_resolution_is_restorable_from_page_history_afterwards() {
+    block_on(async {
+        let mut pair = pair_with_block_conflict("notes-conflict-block-set-aside").await;
+        let conflict = single_conflict(&pair).await;
+        let hidden = version_text(&conflict, false);
+
+        resolve_from_pool(
+            &pair.hub.pool,
+            request(PAGE, json!({ "kind": "displayed" })),
+            NOW_MS + 1,
+        )
+        .await
+        .expect("keep the displayed version");
+        pair.hub.seal().await;
+        pair.converge().await;
+        assert_eq!(
+            conflicts(&pair.hub, HUB_DEVICE).await["conflicts"],
+            json!([])
+        );
+
+        // Nothing of the resolution stays in a view; the page history alone brings it back.
+        let snapshots = set_aside_snapshots(&pair.hub).await;
+        assert_eq!(snapshots.len(), 1, "{snapshots:?}");
+        let (snapshot, author) = &snapshots[0];
+        assert_eq!(author, &super::person().public_key().contact_id());
+        ganbaru_notes::page_history::restore_page_history_snapshot(&pair.hub.pool, PAGE, snapshot)
+            .await
+            .expect("restore the set-aside version");
+        let stored: String = sqlx::query_scalar("SELECT text FROM notes_blocks WHERE id = ?")
+            .bind(BLOCK)
+            .fetch_one(&pair.hub.pool)
+            .await
+            .expect("read block");
+        assert!(stored.contains(&hidden), "{stored}");
+        pair.finish().await;
+    });
+}
+
+#[test]
+fn keeping_the_displayed_version_closes_a_conflict_on_a_block_trashed_meanwhile() {
+    block_on(async {
+        let mut pair = pair_with_block_conflict("notes-conflict-block-trashed").await;
+        single_conflict(&pair).await;
+        pair.hub_edit(&format!(
+            "UPDATE notes_blocks SET in_trash = 1 WHERE id = '{BLOCK}'"
+        ))
+        .await;
+
+        let outcome = resolve_from_pool(
+            &pair.hub.pool,
+            request(PAGE, json!({ "kind": "displayed" })),
+            NOW_MS + 1,
+        )
+        .await
+        .expect("keep the displayed version of a trashed block");
+        assert_eq!(outcome, None);
+        pair.hub.seal().await;
+        pair.converge().await;
+
+        for (replica, device) in [(&pair.hub, HUB_DEVICE), (&pair.phone, PHONE_DEVICE)] {
+            assert_eq!(conflicts(replica, device).await["conflicts"], json!([]));
+        }
+        assert_eq!(set_aside_snapshots(&pair.hub).await.len(), 1);
+        pair.finish().await;
+    });
+}
+
+#[test]
+fn a_block_text_conflict_kept_both_ways_adds_the_hidden_version_after_the_block_everywhere() {
+    block_on(async {
+        let mut pair = pair_with_block_conflict("notes-conflict-block-both").await;
+        let conflict = single_conflict(&pair).await;
+        assert_eq!(conflict["keepBoth"], true, "{conflict}");
+        let version_text = |displayed: bool| {
+            conflict["versions"]
+                .as_array()
+                .expect("versions")
+                .iter()
+                .find(|version| version["displayed"] == displayed)
+                .expect("version")["text"]
+                .as_str()
+                .expect("text")
+                .to_string()
+        };
+        let (shown, hidden) = (version_text(true), version_text(false));
+
+        let outcome = resolve_from_pool(
+            &pair.hub.pool,
+            request(PAGE, json!({ "kind": "both" })),
+            NOW_MS + 1,
+        )
+        .await
+        .expect("keep both")
+        .expect("block text outcome");
+        assert_eq!(outcome.block_id, BLOCK);
+        assert_eq!(outcome.inserted.len(), 1, "{outcome:?}");
+        pair.hub.seal().await;
+        pair.converge().await;
+
+        for (replica, device) in [(&pair.hub, HUB_DEVICE), (&pair.phone, PHONE_DEVICE)] {
+            assert_eq!(conflicts(replica, device).await["conflicts"], json!([]));
+        }
+        // The stored text, not the hook-derived plain text, since this harness applies without
+        // domain hooks.
+        let blocks = pair
+            .texts(format!(
+                "SELECT id || ' ' || type || ' ' || text FROM notes_blocks
+                 WHERE parent_page_id = '{PAGE}' AND in_trash = 0 ORDER BY order_key, id"
+            ))
+            .await;
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        for (block, (id, content)) in blocks.iter().zip([
+            (BLOCK, shown.as_str()),
+            (outcome.inserted[0].block_id.as_str(), hidden.as_str()),
+        ]) {
+            assert!(block.starts_with(&format!("{id} paragraph ")), "{blocks:?}");
+            assert!(
+                block.contains(&format!("\"plain_text\":\"{content}\"")),
+                "{blocks:?}"
+            );
+        }
         pair.finish().await;
     });
 }

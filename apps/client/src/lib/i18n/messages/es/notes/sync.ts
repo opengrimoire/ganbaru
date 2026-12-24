@@ -5,32 +5,32 @@ export const syncMessages = {
   sync: {
     pageConflicts: (count: number) =>
       count === 1
-        ? "1 título de página se editó en dos dispositivos. Abre la página para elegir qué conservar."
-        : `${count} títulos de página se editaron en dos dispositivos. Abre las páginas para elegir qué conservar.`,
+        ? "1 título de página se editó en más de un dispositivo. Abre la página para elegir qué conservar."
+        : `${count} títulos de página se editaron en más de un dispositivo. Abre las páginas para elegir qué conservar.`,
     blockConflicts: (count: number) =>
       count === 1
-        ? "1 bloque se editó en dos dispositivos. Abre su página para elegir qué conservar."
-        : `${count} bloques se editaron en dos dispositivos. Abre sus páginas para elegir qué conservar.`,
+        ? "1 bloque se editó en dos lugares a la vez. Abre su página para elegir qué conservar."
+        : `${count} bloques se editaron en dos lugares a la vez. Abre sus páginas para elegir qué conservar.`,
     propertyConflicts: (count: number) =>
       count === 1
-        ? "1 propiedad de base de datos cambió en dos dispositivos. Se conserva la versión que se muestra ahora."
-        : `${count} propiedades de base de datos cambiaron en dos dispositivos. Se conserva la versión que se muestra ahora.`,
+        ? "1 propiedad de base de datos cambió en más de un dispositivo. Se conserva la versión que se muestra ahora."
+        : `${count} propiedades de base de datos cambiaron en más de un dispositivo. Se conserva la versión que se muestra ahora.`,
     valueConflicts: (count: number) =>
       count === 1
-        ? "1 valor de propiedad se editó en dos dispositivos. Abre su página para elegir qué conservar."
-        : `${count} valores de propiedad se editaron en dos dispositivos. Abre sus páginas para elegir qué conservar.`,
+        ? "1 valor de propiedad se editó en más de un dispositivo. Abre su página para elegir qué conservar."
+        : `${count} valores de propiedad se editaron en más de un dispositivo. Abre sus páginas para elegir qué conservar.`,
     templateConflicts: (count: number) =>
       count === 1
-        ? "1 plantilla se editó en dos dispositivos. Se conserva la versión que se muestra ahora."
-        : `${count} plantillas se editaron en dos dispositivos. Se conserva la versión que se muestra ahora.`,
+        ? "1 plantilla se editó en más de un dispositivo. Se conserva la versión que se muestra ahora."
+        : `${count} plantillas se editaron en más de un dispositivo. Se conserva la versión que se muestra ahora.`,
     threadConflicts: (count: number) =>
       count === 1
-        ? "1 conversación se resolvió y se reabrió en dos dispositivos. Abre su página para elegir qué conservar."
-        : `${count} conversaciones se resolvieron y se reabrieron en dos dispositivos. Abre sus páginas para elegir qué conservar.`,
+        ? "1 conversación se resolvió y se reabrió en más de un dispositivo. Abre su página para elegir qué conservar."
+        : `${count} conversaciones se resolvieron y se reabrieron en más de un dispositivo. Abre sus páginas para elegir qué conservar.`,
     commentConflicts: (count: number) =>
       count === 1
-        ? "1 comentario se editó en dos dispositivos. Abre su página para elegir qué conservar."
-        : `${count} comentarios se editaron en dos dispositivos. Abre sus páginas para elegir qué conservar.`,
+        ? "1 comentario se editó en más de un dispositivo. Abre su página para elegir qué conservar."
+        : `${count} comentarios se editaron en más de un dispositivo. Abre sus páginas para elegir qué conservar.`,
     pageUntitled: "Página sin título",
     blockUntitled: "Bloque sin título",
     threadUntitled: "Conversación",
@@ -61,19 +61,35 @@ export const syncMessages = {
     templateRestoreFailed: "No se pudo restaurar la plantilla",
   },
   conflict: {
-    titleTitle: "El título de esta página se editó en dos dispositivos",
-    blockTitle: "Este bloque se editó en dos dispositivos",
-    valueTitle: (property: string) => `${property} se editó en dos dispositivos`,
-    threadTitle: "Esta conversación se resolvió y se reabrió en dos dispositivos",
-    commentTitle: "Este comentario se editó en dos dispositivos",
+    titleTitle: "El título de esta página se editó en más de un dispositivo",
+    blockTitle: "Este bloque se editó en dos lugares a la vez",
+    valueTitle: (property: string) => `${property} se editó en más de un dispositivo`,
+    threadTitle: "Esta conversación se resolvió y se reabrió en más de un dispositivo",
+    commentTitle: "Este comentario se editó en más de un dispositivo",
     hint: "Elige la versión que quieres conservar.",
-    keepBothHint: "Conservar ambas deja el texto del otro dispositivo en este bloque y añade el tuyo como un bloque nuevo después.",
+    blockHint: "Elige la versión que quieres conservar, o conserva ambas como bloques separados.",
+    blockHintAll: "Elige la versión que quieres conservar, o consérvalas todas como bloques separados.",
+    keepBothHint: "Tu texto se queda en el editor hasta que elijas, y conservar ambas lo añade como un bloque nuevo después del texto guardado.",
     empty: "Vacío",
     shown: "Se muestra ahora",
-    keepThis: "Conservar esta",
-    useOther: "Usar esta",
+    keepVersion: "Conservar esta versión",
+    keepVersionBy: (source: string) => `Conservar la versión de ${source}`,
+    copyVersion: "Copiar texto",
+    copyVersionBy: (source: string) => `Copiar el texto de ${source}`,
+    copyFailed: "No se pudo copiar este texto",
     keepBoth: "Conservar ambas",
-    versionFrom: (device: string, time: string) => `${device}, ${time}`,
+    keepAll: "Conservar todas las versiones",
+    keptVersion: "Versión conservada",
+    keptBoth: "Ambas versiones se conservaron como bloques separados",
+    keptAll: "Todas las versiones se conservaron como bloques separados",
+    keptAdded: (count: number) => `${count} ${count === 1 ? "bloque añadido" : "bloques añadidos"} después`,
+    showBlock: "Mostrar el bloque",
+    undo: "Deshacer",
+    hide: "Ocultar",
+    changed: "Este bloque se editó después de la elección, así que no se puede deshacer",
+    versionBy: (person: string, device: string, time: string) => `${person}, ${device}, ${time}`,
+    you: "Tú",
+    unknownPerson: "Persona desconocida",
     thisDevice: "Este dispositivo",
     otherDevice: "Otro dispositivo",
     resolved: "Este conflicto ya se resolvió",
@@ -82,8 +98,8 @@ export const syncMessages = {
     threadOpen: "Abierta",
     threadResolved: "Resuelta",
     unnamedProperty: "Una propiedad",
-    editTitle: "Tu edición de este bloque choca con un cambio de otro dispositivo",
-    editHint: "Tu texto se queda en el editor hasta que elijas. Elige antes de salir de la página o cerrar la ventana.",
+    editTitle: "Tu edición de este bloque choca con un cambio guardado más reciente",
+    editHint: "Tu texto se queda en el editor hasta que elijas qué conservar.",
     chooseFirst: "Elige qué conservar antes de salir de esta página o cerrar la ventana.",
     heldNotice: "Una edición de Notas espera tu elección",
     heldOpen: "Abrir página",
@@ -92,9 +108,9 @@ export const syncMessages = {
     removedCopyFailed: "No se pudo copiar tu texto sin guardar",
     editRemovedTitle: "Este bloque se eliminó en otro dispositivo mientras lo editabas",
     mine: "Tu texto",
-    theirs: "Texto de otro dispositivo",
-    useMine: "Usar el mío",
-    useTheirs: "Usar el otro",
+    theirs: "Texto guardado",
+    useMine: "Usar tu texto",
+    useTheirs: "Usar el texto guardado",
     restoreMine: "Restaurar con mi texto",
     discardMine: "Descartar mi texto",
   },

@@ -1,0 +1,12 @@
+{
+  "absent": [
+    {
+      "scenario": "compaction",
+      "reason": "No ACP session update reports context compaction; the driver handles no such frame."
+    },
+    {
+      "scenario": "usage_limit",
+      "reason": "No Google account was signed in while recording, and a provider error reaches the client only as message text."
+    }
+  ]
+}

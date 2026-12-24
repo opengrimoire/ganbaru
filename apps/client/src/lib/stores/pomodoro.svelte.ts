@@ -1,15 +1,12 @@
 import { NativeFocusClient, reportIdleOverlayVisible, type FocusControlScope } from "$lib/api/focus";
 import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-import { focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusSegmentForRail, focusSnapshotAgeMs, type FocusIntent, type FocusProjection } from "$lib/pomodoro/native-focus";
+import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSnapshotAgeMs, mergeFocusRailSegments, type FocusIntent, type FocusProjection } from "$lib/pomodoro/native-focus";
 import { DEFAULT_POMODORO_CONFIG, type PomodoroConfig } from "$lib/pomodoro/rhythm";
 import type { PersistedSegment } from "$lib/calendar/types";
 
-const VISUAL_INTERVAL_MS = 180;
-const MAX_PRESENTATION_SEGMENTS = 128;
 const FOCUS_EXTENSION_SECONDS = 180;
-const PAUSE_PULSE = [0, 0, 0, 0, 0, 0.067, 0.25, 0.5, 0.75, 0.933, 1, 1, 1, 1, 1, 1, 0.933, 0.75, 0.5, 0.25, 0.067, 0] as const;
 let projection = $state.raw<FocusProjection | null>(null);
-let segments = $state<PersistedSegment[]>([]);
+let segments = $state.raw<PersistedSegment[]>([]);
 let segmentVersion = $state(0);
 let visualNow = $state(0);
 let receivedAt = 0;
@@ -32,12 +29,7 @@ function acceptProjection(next: FocusProjection): void {
   connectionError = next.error;
   if (previous?.vaultGeneration !== next.vaultGeneration) segments = [];
   const snapshot = next.snapshot;
-  if (snapshot) {
-    const mapped = new Map(segments.map((segment) => [segment.id, segment]));
-    for (const changed of snapshot.changedSegments) mapped.set(changed.id, focusSegmentForRail(changed, snapshot.run?.occurrenceId ?? ""));
-    if (snapshot.segment) mapped.set(snapshot.segment.id, focusSegmentForRail(snapshot.segment, snapshot.run?.occurrenceId ?? ""));
-    segments = [...mapped.values()].slice(-MAX_PRESENTATION_SEGMENTS);
-  }
+  if (snapshot) segments = mergeFocusRailSegments(segments, snapshot);
   if (previous?.vaultGeneration !== next.vaultGeneration || previous?.snapshot?.revision !== snapshot?.revision) segmentVersion += 1;
   syncVisualClock();
 }
@@ -47,7 +39,7 @@ function syncVisualClock(): void {
   const needed = presentationActive && focusNeedsVisualClock(projection?.snapshot);
   if (needed && visualTimer === null) {
     visualNow = performance.now();
-    visualTimer = setInterval(() => { visualNow = performance.now(); }, VISUAL_INTERVAL_MS);
+    visualTimer = setInterval(() => { visualNow = performance.now(); }, FOCUS_VISUAL_INTERVAL_MS);
   } else if (!needed && visualTimer !== null) {
     clearInterval(visualTimer);
     visualTimer = null;
@@ -59,6 +51,12 @@ function beginPresentation(): void {
   visualNow = performance.now();
   syncVisualClock();
   void client.initialize().catch(recordFailure);
+  // The mobile shell checks the stream through `recoverMobileRun` when the app returns to the foreground.
+  if (BUILD_PLATFORM_PROFILE.shell === "desktop" && typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void client.resume().catch(recordFailure);
+    });
+  }
 }
 function command(intent: FocusIntent): Promise<void> { return client.command(intent); }
 function dispatch(intent: FocusIntent): void { void command(intent).catch(recordFailure); }
@@ -103,7 +101,7 @@ export function getPomodoro() {
       const snapshot = projection?.snapshot;
       return isActive() && snapshot?.segment?.phase === "focus" && (snapshot.mode === "running" || snapshot.mode === "manual_pause");
     },
-    get pausedPulseAmount() { return projection?.snapshot?.mode === "manual_pause" ? PAUSE_PULSE[Math.floor(visualNow / VISUAL_INTERVAL_MS) % PAUSE_PULSE.length] : 0; },
+    get pausedPulseAmount() { return projection?.snapshot?.mode === "manual_pause" ? focusPausedPulseAmount(visualNow) : 0; },
     get formattedTime() { const seconds = remainingSeconds(); return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`; },
     get activeOccurrenceId() { return isActive() ? projection?.snapshot?.run?.occurrenceId ?? null : null; },
     get activeRunId() { return isActive() ? projection?.snapshot?.run?.id ?? null : null; },
@@ -118,31 +116,31 @@ export function getPomodoro() {
       }
     },
     get breakOvertimeSeconds() {
-      const start = projection?.snapshot?.returnStartedAtMs;
-      const observed = projection?.snapshot?.observedAtMs;
-      return start !== null && start !== undefined && observed !== undefined ? Math.floor(Math.max(0, observed - start + visualElapsedMs()) / 1000) : 0;
+      const snapshot = projection?.snapshot;
+      return snapshot?.mode === "return_wait"
+        ? Math.floor(Math.max(0, snapshot.observedAtMs - snapshot.returnStartedAtMs + visualElapsedMs()) / 1000) : 0;
     },
     get idleElapsedSeconds() {
       const snapshot = projection?.snapshot;
-      return snapshot?.idleStartedAtMs === null || snapshot?.idleStartedAtMs === undefined ? 0
+      return snapshot?.mode !== "idle_pause" && snapshot?.mode !== "idle_failed" ? 0
         : Math.floor(Math.max(0, snapshot.observedAtMs - snapshot.idleStartedAtMs + visualElapsedMs()) / 1000);
     },
     get segments() { return segments; },
     get segmentVersion() { return segmentVersion; },
     get suspendedAway() {
       const snapshot = projection?.snapshot;
-      return snapshot?.mode === "suspended" ? { awaySeconds: Math.floor(Math.max(0, (snapshot.suspendReturnedAtMs ?? snapshot.observedAtMs) - (snapshot.suspendStartedAtMs ?? snapshot.observedAtMs)) / 1000) } : null;
+      return snapshot?.mode === "suspended" ? { awaySeconds: Math.floor(Math.max(0, snapshot.suspendReturnedAtMs - snapshot.suspendStartedAtMs) / 1000) } : null;
     },
     async dismissSuspend(resume: boolean) { await command({ kind: "resolve_suspend", resume }); },
     get idlePaused() {
       const snapshot = projection?.snapshot;
       if (!snapshot || (snapshot.mode !== "idle_pause" && snapshot.mode !== "idle_failed")) return null;
       return {
-        idleSeconds: Math.floor(Math.max(0, (snapshot.idleDetectedAtMs ?? snapshot.observedAtMs) - (snapshot.idleStartedAtMs ?? snapshot.observedAtMs)) / 1000),
+        idleSeconds: Math.floor(Math.max(0, snapshot.idleDetectedAtMs - snapshot.idleStartedAtMs) / 1000),
         nativeOverlay: BUILD_PLATFORM_PROFILE.shell === "desktop" && projection?.error === null,
-        idleStartMs: snapshot.idleStartedAtMs ?? snapshot.observedAtMs,
-        overlayStartedAtMs: snapshot.idleDetectedAtMs ?? snapshot.observedAtMs,
-        focusFailed: snapshot.mode === "idle_failed", focusFailedAtMs: snapshot.focusFailedAtMs,
+        idleStartMs: snapshot.idleStartedAtMs,
+        overlayStartedAtMs: snapshot.idleDetectedAtMs,
+        focusFailed: snapshot.mode === "idle_failed", focusFailedAtMs: snapshot.mode === "idle_failed" ? snapshot.focusFailedAtMs : null,
       };
     },
     async dismissIdle(resume: boolean) { await command({ kind: "resolve_idle", resume }); },
@@ -150,23 +148,23 @@ export function getPomodoro() {
     async reportIdleVisibility() {
       const current = projection;
       const snapshot = current?.snapshot;
-      if (!current || !snapshot?.run || !snapshot.segment || snapshot.mode !== "idle_pause"
-        || snapshot.idleDetectedAtMs === null) return;
+      if (!current || !snapshot?.run || !snapshot.segment || snapshot.mode !== "idle_pause") return;
       await reportIdleOverlayVisible({
         vaultGeneration: current.vaultGeneration, runId: snapshot.run.id,
         segmentId: snapshot.segment.id, idleDetectedAtMs: snapshot.idleDetectedAtMs,
       });
     },
     /** Native Calendar resolves configuration; editor drafts cannot become execution input. */
-    async startScheduledSession() { await command({ kind: "start_scheduled", occurrenceId: null }); },
     setActiveIdleThresholdMinutes(minutes: number) { dispatch({ kind: "set_idle_timeout", minutes }); },
     async stopSession() { await command({ kind: "stop" }); },
     pause() { dispatch({ kind: "pause" }); },
     start() { dispatch({ kind: projection?.snapshot?.mode === "manual_pause" ? "resume" : "advance" }); },
     skip() { dispatch({ kind: "advance" }); },
     addFocusTime(seconds: number = FOCUS_EXTENSION_SECONDS) { dispatch({ kind: "extend_focus", seconds }); },
-    async cleanupOrphans() { await client.initialize(); await client.refresh(); },
-    async recoverMobileRun() { beginPresentation(); await client.initialize(); return client.refresh(); },
+    /** Subscribe and read the startup projection once; native execution reconciles orphans on its own tick. */
+    async cleanupOrphans() { await client.initialize(); },
+    /** Start the presentation, or check its stream and read the projection once when the app returns. */
+    async recoverMobileRun() { beginPresentation(); await client.initialize(); await client.resume(); },
     prepareForMobileBackground() { presentationActive = false; syncVisualClock(); },
     get nativeSnapshot() { return projection?.snapshot ?? null; },
     async controlOverlay(intent: FocusIntent, scope: FocusControlScope) { await client.command(intent, scope); },

@@ -130,3 +130,48 @@ export function profileImageCropWithZoom(
 ): ProfileImageCrop {
   return clampProfileImageCrop({ ...crop, zoom }, image);
 }
+
+/** A position over the avatar square in avatar sides, from its top left corner. */
+export interface ProfileImagePoint {
+  x: number;
+  y: number;
+}
+
+/** The two finger positions of a pinch. */
+export type ProfileImagePinch = readonly [ProfileImagePoint, ProfileImagePoint];
+
+function pinchSpread([first, second]: ProfileImagePinch): number {
+  return Math.hypot(second.x - first.x, second.y - first.y);
+}
+
+function pinchMidpoint([first, second]: ProfileImagePinch): ProfileImagePoint {
+  return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+}
+
+/**
+ * Zoom and move the image with two fingers. `crop` is the placement when the fingers were at `start`; the image point
+ * between them stays between them at `current`, until an image edge or zoom limit stops it.
+ */
+export function profileImageCropFromPinch(
+  crop: ProfileImageCrop,
+  start: ProfileImagePinch,
+  current: ProfileImagePinch,
+  image: ProfileImageSize,
+): ProfileImageCrop {
+  const startSpread = pinchSpread(start);
+  const ratio = startSpread > 0 ? pinchSpread(current) / startSpread : 1;
+  const zoom = clamp(crop.zoom * ratio, PROFILE_IMAGE_MIN_ZOOM, PROFILE_IMAGE_MAX_ZOOM);
+  const before = scaledImageExtent(image, crop.zoom);
+  const after = scaledImageExtent(image, zoom);
+  if (!before || !after) return clampProfileImageCrop({ ...crop, zoom }, image);
+  const from = pinchMidpoint(start);
+  const to = pinchMidpoint(current);
+  return clampProfileImageCrop(
+    {
+      x: crop.x + (from.x - 0.5) / before.width - (to.x - 0.5) / after.width,
+      y: crop.y + (from.y - 0.5) / before.height - (to.y - 0.5) / after.height,
+      zoom,
+    },
+    image,
+  );
+}

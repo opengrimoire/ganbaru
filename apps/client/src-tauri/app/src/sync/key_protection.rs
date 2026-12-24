@@ -3,27 +3,27 @@
 //! of key files found unsealed, and the recovery once sealed keys can no longer be opened.
 //! Desktop keeps the same keys in the operating-system keyring instead.
 //!
-//! Losing protected keys is never repaired in place. A linked device first unlinks with
-//! [`UnlinkReason::KeyProtectionLost`]; then the key files sealed with the lost platform key and
-//! that key itself go, and the keys are created again. An unlinked device replaces a lost
-//! linking key with a fresh identity on its own.
+//! Losing protected keys is never repaired in place. An enrolled device first leaves sync with
+//! [`RemovalReason::KeyProtectionLost`]; then the key files sealed with the lost platform key and
+//! that key itself go, and the keys are created again. A removed device replaces a lost
+//! sync network key with a fresh identity on its own.
 
-use crate::vault::handoff::pairing::{PairingManager, UnlinkReason};
-use ganbaru_handoff::key_wrap::WrapError;
-use ganbaru_handoff::key_wrap::{self, KeyWrapper, ProtectedIdentityKeyStore};
+use crate::sync::lan::pairing::{PairingManager, RemovalReason};
+use ganbaru_sync_network::key_wrap::WrapError;
+use ganbaru_sync_network::key_wrap::{self, KeyWrapper, ProtectedIdentityKeyStore};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// Directory under the app config directory that holds the sealed linking TLS key.
-const LINKING_KEY_DIRECTORY: &str = "linking";
+/// Directory under the app config directory that holds the sealed sync network TLS key.
+const NETWORK_KEY_DIRECTORY: &str = "sync-network";
 
 /// Directories under the app config directory that hold sealed private key files: the sync
-/// keys, the person key, and the linking key.
+/// keys, the person key, and the sync network key.
 const KEY_DIRECTORIES: [&str; 3] = [
     super::host::SYNC_DIRECTORY,
     crate::contacts::identity::KEY_DIRECTORY,
-    LINKING_KEY_DIRECTORY,
+    NETWORK_KEY_DIRECTORY,
 ];
 
 /// Directories under the app config directory that hold the key files a vault's platform key
@@ -91,22 +91,22 @@ impl KeyWrapper for NoPlatformKey {
     }
 }
 
-/// Where the linking TLS key of this device is sealed, inside the app config directory
+/// Where the sync network TLS key of this device is sealed, inside the app config directory
 /// `config_dir`.
 #[cfg_attr(not(any(mobile, test)), allow(dead_code))]
 pub(crate) fn identity_key_store(
     config_dir: &Path,
     wrapper: Arc<dyn KeyWrapper>,
 ) -> ProtectedIdentityKeyStore {
-    ProtectedIdentityKeyStore::new(config_dir.join(LINKING_KEY_DIRECTORY), wrapper)
+    ProtectedIdentityKeyStore::new(config_dir.join(NETWORK_KEY_DIRECTORY), wrapper)
 }
 
 /// The platform key wrapper every key file of the process goes through. It records each key
 /// reference [`key_wrap::open`] reports as lost, by alias, which is the only signal that starts
 /// a recovery: error text can carry messages from a remote hub, so it never decides that keys
 /// are lost. A reference leaves the record once its key seals or opens again or its file is
-/// removed, so a loss already repaired (a replaced linking identity, a platform key the store
-/// generated again) never unlinks a device later. An alias counts as lost while any of its
+/// removed, so a loss already repaired (a replaced sync network identity, a platform key the store
+/// generated again) never removes a device from sync later. An alias counts as lost while any of its
 /// references does, so a healthy key under one alias never clears a damaged key under the same
 /// alias. The health probe's alias is never recorded.
 pub(crate) struct KeyProtection {
@@ -171,9 +171,9 @@ impl KeyWrapper for KeyProtection {
 }
 
 /// Deletes every private key file in the app config directory `config_dir` that is not sealed,
-/// such as one an older build wrote in plaintext. A linked device unlinks durably first, because
-/// a key that sat in plaintext may have been copied; if the unlink fails the files stay, so the
-/// next start unlinks and deletes again. Failures are logged.
+/// such as one an older build wrote in plaintext. An enrolled device leaves sync durably first, because
+/// a key that sat in plaintext may have been copied; if leaving fails the files stay, so the
+/// next start leaves sync and deletes again. Failures are logged.
 #[cfg_attr(not(any(mobile, test)), allow(dead_code))]
 pub(crate) fn remove_unprotected_keys(config_dir: &Path, pairing: &PairingManager) {
     let mut found = Vec::new();
@@ -186,34 +186,34 @@ pub(crate) fn remove_unprotected_keys(config_dir: &Path, pairing: &PairingManage
     if found.is_empty() {
         return;
     }
-    match pairing.has_links() {
+    match pairing.has_enrollments() {
         Ok(false) => {}
         Ok(true) => {
-            if let Err(error) = pairing.unlink_for(UnlinkReason::KeyProtectionLost) {
-                eprintln!("key protection: unlink before removing unsealed keys: {error}");
+            if let Err(error) = pairing.leave_for(RemovalReason::KeyProtectionLost) {
+                eprintln!("key protection: leave sync before removing unsealed keys: {error}");
                 return;
             }
-            eprintln!("key protection: unlinked because private key files were not sealed");
+            eprintln!("key protection: left sync because private key files were not sealed");
         }
         Err(error) => {
             eprintln!("key protection: {error}");
             return;
         }
     }
-    let linking = config_dir.join(LINKING_KEY_DIRECTORY);
+    let network_keys = config_dir.join(NETWORK_KEY_DIRECTORY);
     let mut removed = 0_usize;
-    let mut linking_key_removed = false;
+    let mut network_key_removed = false;
     for path in found {
         match key_wrap::remove_key_file(&path) {
             Ok(()) => {
                 removed += 1;
-                linking_key_removed |= path.parent() == Some(linking.as_path());
+                network_key_removed |= path.parent() == Some(network_keys.as_path());
             }
             Err(error) => eprintln!("key protection: {error}"),
         }
     }
     eprintln!("key protection: removed {removed} private key files that were not sealed");
-    if linking_key_removed && let Err(error) = pairing.forget_cached_identity_key() {
+    if network_key_removed && let Err(error) = pairing.forget_cached_identity_key() {
         eprintln!("key protection: {error}");
     }
 }
@@ -232,42 +232,44 @@ fn key_store_is_healthy(wrapper: &dyn KeyWrapper) -> bool {
     healthy
 }
 
-/// Whether the key file stem `stem` holds a key of `vault_id`, sealed with its vault alias. A
-/// writer key stem is `writer-key-{vault}-{writer}` with a hexadecimal writer ID, so the part
-/// after the vault ID must be hexadecimal alone: the key of a vault whose ID extends `vault_id`
-/// with `-...` never matches. A vault ID the identifier rules refuse matches nothing.
+/// Whether the key file stem `stem` holds a key of `vault_id`, sealed with its vault alias. A stem
+/// is `{kind}-{vault}`, or `{kind}-{vault}-{device}` for a key that belongs to a device id of this
+/// installation, and must match whole, so the key of a vault whose ID extends `vault_id` with
+/// `-...` never matches. Writer and admin keys have no files: they derive from the device root. A
+/// vault ID the identifier rules refuse matches nothing.
 #[cfg(any(mobile, test))]
 fn is_vault_key_file(stem: &str, vault_id: &str) -> bool {
-    if ganbaru_handoff::protocol::validate_identifier("vault id", vault_id).is_err() {
+    if ganbaru_sync_network::protocol::validate_identifier("vault id", vault_id).is_err() {
         return false;
     }
-    let is_writer_key = stem
-        .strip_prefix(&format!("writer-key-{vault_id}-"))
-        .is_some_and(|writer| {
-            !writer.is_empty() && writer.bytes().all(|byte| byte.is_ascii_hexdigit())
+    let of_vault = ["recovery-seed", "person-key"]
+        .iter()
+        .any(|kind| stem == format!("{kind}-{vault_id}"));
+    let of_device = ["device-root", "device-key", "device-encryption-key"]
+        .iter()
+        .any(|kind| {
+            stem.strip_prefix(&format!("{kind}-{vault_id}-"))
+                .is_some_and(ganbaru_sync_contracts::is_derived_device_id)
         });
-    is_writer_key
-        || ["device-key", "admin-key", "recovery-seed", "person-key"]
-            .iter()
-            .any(|kind| stem == format!("{kind}-{vault_id}"))
+    of_vault || of_device
 }
 
-/// Whether a lost alias in `lost` held keys the device's links depend on: its own linking key,
-/// or the keys of a vault it is linked for. The keys of a vault no link uses go without
-/// unlinking.
+/// Whether a lost alias in `lost` held keys the device's enrollments depend on: its own sync network key,
+/// or the keys of a vault it is enrolled for. The keys of a vault no enrollment uses go without
+/// leaving sync.
 #[cfg(any(mobile, test))]
-fn loses_link(
+fn loses_enrollment(
     pairing: &PairingManager,
     lost: &[String],
-    linking_alias: &str,
+    network_alias: &str,
     vault_prefix: &str,
 ) -> Result<bool, String> {
     for alias in lost {
-        if alias == linking_alias {
+        if alias == network_alias {
             return Ok(true);
         }
         if let Some(vault_id) = alias.strip_prefix(vault_prefix)
-            && pairing.is_linked_for(vault_id)?
+            && pairing.is_enrolled_for(vault_id)?
         {
             return Ok(true);
         }
@@ -277,13 +279,13 @@ fn loses_link(
 
 /// Recovers from the platform key aliases in `lost`, whose sealed key files can no longer be
 /// opened. Nothing happens unless a probe shows the key store working, so an unavailable store
-/// is retried later instead of read as a loss. A linked device unlinks durably before any file
-/// goes, but only when it lost its linking key or the keys of a vault it is linked for. Then
+/// is retried later instead of read as a loss. An enrolled device leaves sync durably before any file
+/// goes, but only when it lost its sync network key or the keys of a vault it is enrolled for. Then
 /// each lost vault alias loses that vault's key files and its platform key, and a
-/// lost linking key of a device that was linked loses its file, cached copy, and platform key;
-/// an unlinked device replaces its linking identity on the next read instead. Key files of other
-/// vaults stay. An active handoff keeps the device linked and its keys in place until it
-/// finishes; the next pass that fails to open a key tries again.
+/// lost sync network key of a device that was enrolled loses its file, cached copy, and platform key;
+/// a removed device replaces its sync network identity at the next start instead, once every vault
+/// releases it. Key files of other vaults stay. An active snapshot transfer keeps the device enrolled and its
+/// keys in place until it finishes; the next pass that fails to open a key tries again.
 #[cfg(any(mobile, test))]
 pub(crate) fn recover_after_key_loss(
     config_dir: &Path,
@@ -297,23 +299,23 @@ pub(crate) fn recover_after_key_loss(
     if !key_store_is_healthy(wrapper) {
         return Err("the key store failed a health check; keys are kept for a later pass".into());
     }
-    let linked = pairing.has_links()?;
+    let enrolled = pairing.has_enrollments()?;
     let device_id = pairing.device_id()?;
-    let linking_alias = key_wrap::linking_key_alias(&device_id);
+    let network_alias = key_wrap::network_key_alias(&device_id);
     let vault_prefix = key_wrap::vault_keys_alias("");
-    if linked && loses_link(pairing, lost, &linking_alias, &vault_prefix)? {
+    if enrolled && loses_enrollment(pairing, lost, &network_alias, &vault_prefix)? {
         pairing
-            .unlink_for(UnlinkReason::KeyProtectionLost)
-            .map_err(|error| format!("unlink after losing protected keys: {error}"))?;
-        eprintln!("key protection: unlinked because protected keys can no longer be opened");
+            .leave_for(RemovalReason::KeyProtectionLost)
+            .map_err(|error| format!("leave sync after losing protected keys: {error}"))?;
+        eprintln!("key protection: left sync because protected keys can no longer be opened");
     }
     for alias in lost {
-        if *alias == linking_alias {
-            if !linked {
+        if *alias == network_alias {
+            if !enrolled {
                 continue;
             }
-            let stem = format!("linking-key-{device_id}");
-            key_wrap::remove_key_files_where(&config_dir.join(LINKING_KEY_DIRECTORY), |name| {
+            let stem = format!("sync-network-key-{device_id}");
+            key_wrap::remove_key_files_where(&config_dir.join(NETWORK_KEY_DIRECTORY), |name| {
                 name == stem
             })?;
             pairing.forget_cached_identity_key()?;
@@ -339,7 +341,7 @@ pub(crate) fn recover_after_key_loss(
 /// before Rust needs a key; until then every call is unavailable.
 #[cfg(target_os = "android")]
 pub(crate) mod android {
-    use ganbaru_handoff::key_wrap::{self, KeyWrapper, WrapError};
+    use ganbaru_sync_network::key_wrap::{self, KeyWrapper, WrapError};
     use std::sync::OnceLock;
     use tauri::wry::prelude::jni;
 
@@ -546,7 +548,8 @@ pub(crate) mod android {
 mod tests {
     use super::*;
     use crate::vault::process_managers::ProcessManagers;
-    use ganbaru_handoff::key_wrap::TestKeyWrapper;
+    use ganbaru_sync_network::key_wrap::TestKeyWrapper;
+    use ganbaru_sync_replica::writer::{SyncKey, key_reference};
 
     struct ConfigDirectory(std::path::PathBuf);
 
@@ -554,7 +557,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let path = std::env::temp_dir().join(format!(
                 "ganbaru-key-protection-{label}-{}",
-                ganbaru_handoff::pairing::random_token("test").expect("token")
+                ganbaru_sync_network::pairing::random_token("test").expect("token")
             ));
             std::fs::create_dir_all(&path).expect("create config directory");
             Self(path)
@@ -573,45 +576,39 @@ mod tests {
     }
 
     #[test]
-    fn an_unlinked_device_drops_unsealed_keys_and_stays_unlinked_without_a_reason() {
-        let config = ConfigDirectory::new("unlinked");
+    fn an_unenrolled_device_drops_unsealed_keys_and_stays_unenrolled_without_a_reason() {
+        let config = ConfigDirectory::new("unenrolled");
         let plaintext = config.0.join("sync").join("device-key-vault-1.key");
         write(&plaintext, &[0x30, 0x51]);
         let managers = ProcessManagers::with_key_wrapper(Arc::new(TestKeyWrapper::default()));
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
+        managers.load_pairing(&config.0).expect("load pairing");
         assert!(!plaintext.exists());
-        assert_eq!(managers.pairing().unlink_reason().expect("reason"), None);
+        assert_eq!(managers.pairing().removal_reason().expect("reason"), None);
     }
 
     #[test]
-    fn the_linking_key_is_sealed_on_its_first_use() {
-        let config = ConfigDirectory::new("linking");
+    fn the_network_key_is_sealed_on_its_first_use() {
+        let config = ConfigDirectory::new("network-key");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        managers.pairing().identity().expect("identity");
-        let state = std::fs::read_to_string(config.0.join("vault-handoff.json")).expect("state");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, _) = managers.pairing().identity().expect("identity");
+        let state = std::fs::read_to_string(config.0.join("sync-pairing.json")).expect("state");
         assert!(!state.contains("privateKey"));
-        let sealed = identity_key_store(&config.0, wrapper.clone()).path("device-phone");
+        let sealed = identity_key_store(&config.0, wrapper.clone()).path(&device_id);
         assert!(key_wrap::is_envelope(
             &std::fs::read(sealed).expect("sealed key")
         ));
-        assert!(wrapper.has_key(&key_wrap::linking_key_alias("device-phone")));
+        assert!(wrapper.has_key(&key_wrap::network_key_alias(&device_id)));
     }
 
     #[test]
-    fn an_unlinked_device_loses_only_the_keys_of_the_vault_whose_platform_key_is_gone() {
+    fn an_unenrolled_device_loses_only_the_keys_of_the_vault_whose_platform_key_is_gone() {
         let config = ConfigDirectory::new("lost");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        let (_, original) = managers.pairing().identity().expect("identity");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, original) = managers.pairing().identity().expect("identity");
         let seal = |directory: &str, vault_id: &str, reference: &str| {
             let path = config
                 .0
@@ -628,18 +625,21 @@ mod tests {
             path
         };
         let person = seal("contacts", "vault-1", "person-key:vault-1");
-        let writer = seal("sync", "vault-1", "writer-key:vault-1:0a1b");
-        let other = seal("sync", "vault-12", "device-key:vault-12");
-        let extended = seal("sync", "vault-1-2", "writer-key:vault-1-2:0a1b");
+        let seal_sync = |vault_id: &str, key: SyncKey| {
+            seal("sync", vault_id, &key_reference(&device_id, vault_id, key))
+        };
+        let root = seal_sync("vault-1", SyncKey::DeviceRoot);
+        let other = seal_sync("vault-12", SyncKey::Device);
+        let extended = seal_sync("vault-1-2", SyncKey::DeviceRoot);
         let lost = vec![
             key_wrap::vault_keys_alias("vault-1"),
-            key_wrap::linking_key_alias("device-phone"),
+            key_wrap::network_key_alias(&device_id),
         ];
 
         recover_after_key_loss(&config.0, managers.pairing(), wrapper.as_ref(), &lost)
             .expect("recover");
-        assert_eq!(managers.pairing().unlink_reason().expect("reason"), None);
-        assert!(!person.exists() && !writer.exists());
+        assert_eq!(managers.pairing().removal_reason().expect("reason"), None);
+        assert!(!person.exists() && !root.exists());
         assert!(other.exists());
         assert!(
             extended.exists(),
@@ -649,11 +649,11 @@ mod tests {
         assert!(wrapper.has_key(&key_wrap::vault_keys_alias("vault-12")));
         assert!(
             identity_key_store(&config.0, wrapper.clone())
-                .path("device-phone")
+                .path(&device_id)
                 .exists(),
-            "an unlinked device replaces its own linking identity"
+            "a removed device replaces its own sync network identity"
         );
-        assert!(wrapper.has_key(&key_wrap::linking_key_alias("device-phone")));
+        assert!(wrapper.has_key(&key_wrap::network_key_alias(&device_id)));
         let (_, kept) = managers.pairing().identity().expect("identity");
         assert_eq!(kept.certificate, original.certificate);
     }
@@ -663,9 +663,7 @@ mod tests {
         let config = ConfigDirectory::new("unavailable");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
+        managers.load_pairing(&config.0).expect("load pairing");
         let person = config.0.join("contacts").join("person-key-vault-1.key");
         key_wrap::write_protected_file(
             wrapper.as_ref(),
@@ -725,34 +723,46 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_linking_identity_leaves_no_recorded_loss() {
+    fn a_replaced_network_identity_leaves_no_recorded_loss() {
         let config = ConfigDirectory::new("replaced");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        let (_, original) = managers.pairing().identity().expect("identity");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, original) = managers.pairing().identity().expect("identity");
         wrapper
-            .forget(&key_wrap::linking_key_alias("device-phone"))
-            .expect("lose the linking key");
-        managers
-            .pairing()
-            .forget_cached_identity_key()
-            .expect("forget cached key");
-        let (_, replaced) = managers.pairing().identity().expect("replaced identity");
+            .forget(&key_wrap::network_key_alias(&device_id))
+            .expect("lose the sync network key");
+        let managers = ProcessManagers::with_key_wrapper(wrapper);
+        managers.load_pairing(&config.0).expect("reload pairing");
+        let (replaced_id, replaced) = managers.pairing().identity().expect("replaced identity");
         assert_ne!(replaced.certificate, original.certificate);
+        assert_ne!(replaced_id, device_id);
+        assert_eq!(
+            crate::vault::ensure_device_id_in(&config.0).expect("device id"),
+            replaced_id,
+            "app state names the replacement"
+        );
         assert!(
             managers.key_protection().take_lost().is_empty(),
-            "a relinked device must not read the replaced key as lost"
+            "a re-enrolled device must not read the replaced key as lost"
         );
     }
 
     #[test]
     fn vault_key_files_match_only_their_own_vault() {
-        assert!(is_vault_key_file("writer-key-vault-1-0a1b", "vault-1"));
-        assert!(!is_vault_key_file("writer-key-vault-1-2-0a1b", "vault-1"));
-        assert!(!is_vault_key_file("writer-key-vault-1-", "vault-1"));
+        let device = "d-tcqtgpbwk9t3dcprf29ykxf6a3jmjv3a";
+        for kind in ["device-root", "device-key", "device-encryption-key"] {
+            let stem = format!("{kind}-vault-1-{device}");
+            assert!(is_vault_key_file(&stem, "vault-1"), "{stem}");
+            assert!(!is_vault_key_file(&stem, "vault"), "{stem}");
+            let other = format!("{kind}-vault-1-2-{device}");
+            assert!(!is_vault_key_file(&other, "vault-1"), "{other}");
+        }
+        assert!(is_vault_key_file("recovery-seed-vault-1", "vault-1"));
+        assert!(is_vault_key_file("person-key-vault-1", "vault-1"));
+        assert!(!is_vault_key_file("recovery-seed-vault-1-2", "vault-1"));
+        assert!(!is_vault_key_file("device-root-vault-1-2", "vault-1"));
+        assert!(!is_vault_key_file("device-root-vault-1-", "vault-1"));
         assert!(!is_vault_key_file("device-key-vault/1", "vault/1"));
     }
 }

@@ -54,8 +54,6 @@ function provider(state: ProviderInstanceRead["lastProbe"] extends infer _Probe 
       launchArguments: [],
       environment: {},
       credentialReferences: {},
-      visibleModelIds: [],
-      favoriteModelIds: [],
       providerConfig: { schemaVersion: 1, value: {} },
     },
     runtimeReview: [],
@@ -65,6 +63,8 @@ function provider(state: ProviderInstanceRead["lastProbe"] extends infer _Probe 
       version: "1.0",
       negotiatedProtocolVersion: "2",
       accountLabel: null,
+      authSource: null,
+      accountPlan: null,
       capabilities: { entries: [] },
       authoritySupport: {
         isolatedConversation: true,
@@ -75,11 +75,17 @@ function provider(state: ProviderInstanceRead["lastProbe"] extends infer _Probe 
         confinedCommands: true,
         networkBoundary: true,
         classifiedPublish: true,
+        personApprovedCommands: false,
       },
       checkedAt: timestamp,
       detail: null,
+      versionAdmission: "supported",
+      agentMinimumVersion: null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: timestamp,
+    usageLimits: null,
+    lastUsedAt: null, duplicateOf: null,
     modelCatalog: null,
   };
 }
@@ -122,10 +128,12 @@ describe("Chat shell model", () => {
   });
 
   it("routes every first-use and unavailable state precisely", () => {
-    const base = { providers: [provider()], workingFolders: [workspace()], selectedProjectId: "project", selectedProjectArchived: false, selectedWorkingFolderId: "workspace", selectedThreadId: null, threads: [] };
+    const base = { providers: [provider()], workingFolders: [workspace()], selectedProjectId: "project", selectedProjectArchived: false, selectedProjectHasNoChannels: false, selectedWorkingFolderId: "workspace", selectedThreadId: null, threads: [] };
     expect(resolveChatFirstUseState({ ...base, providers: [] }).kind).toBe("no_provider");
     expect(resolveChatFirstUseState({ ...base, selectedProjectId: null }).kind).toBe("no_project");
     expect(resolveChatFirstUseState({ ...base, selectedProjectArchived: true }).kind).toBe("archived_project");
+    expect(resolveChatFirstUseState({ ...base, selectedProjectHasNoChannels: true, providers: [] }).kind).toBe("no_channels");
+    expect(resolveChatFirstUseState({ ...base, selectedProjectHasNoChannels: true, selectedProjectArchived: true }).kind).toBe("archived_project");
     expect(resolveChatFirstUseState({ ...base, workingFolders: [] }).kind).toBe("no_project");
     expect(resolveChatFirstUseState({ ...base, workingFolders: [{ ...workspace(), bindingStatus: "missing" }] }).kind).toBe("missing_binding");
     expect(resolveChatFirstUseState(base).kind).toBe("no_thread");

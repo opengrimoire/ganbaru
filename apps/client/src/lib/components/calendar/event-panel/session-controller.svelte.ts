@@ -13,13 +13,11 @@ import type {
 } from "$lib/calendar/types";
 import type { Project } from "$lib/projects/types";
 import type { CalendarTimeFormat } from "$lib/stores/preference-options";
-import { effectiveProjectDefaultEventName } from "$lib/projects/system-defaults";
 import {
   projectDefaultIdleTimeoutMinutes,
   projectDefaultPomodoroConfig,
 } from "$lib/projects/default-pomodoro";
 import {
-  createdProjectColorForSave,
   projectAllDayDefaultForSelection,
   projectDefaultEventTitleForSelection,
   projectDurationDefaultForSelection,
@@ -36,11 +34,14 @@ import {
 import { hasMeetingState } from "$lib/calendar/meeting-state";
 import {
   COUNT_PRESET_RHYTHMS,
+  DEFAULT_POMODORO_PRESET_KEY,
   type SequencePomodoroRhythmStep,
 } from "$lib/pomodoro/rhythm";
 import { EventPanelDateTimeController } from "./date-time-controller.svelte";
 
 type PomodoroPreset = "adaptive" | "creative" | "balanced" | "deep" | "extended" | "custom";
+
+const DEFAULT_PRESET_RHYTHM = COUNT_PRESET_RHYTHMS[DEFAULT_POMODORO_PRESET_KEY];
 
 export interface EventPanelSessionProjects {
   projectById(id: string | undefined): Project | undefined;
@@ -78,8 +79,6 @@ export class EventPanelSessionController {
   endDate = $state("");
   color = $state<EventColor>();
   projectId = $state<string>();
-  /** Project created from this panel's picker; it takes the event color on save while it has none. */
-  createdProjectId = $state<string>();
   environmentId = $state<string>();
   playlistId = $state<string>();
   description = $state("");
@@ -100,11 +99,11 @@ export class EventPanelSessionController {
   geo = $state<GeoCoordinates>();
   rdate = $state<string[]>();
   pomodoroEnabled = $state(false);
-  pomodoroPreset = $state<PomodoroPreset>("adaptive");
-  focusDurationMinutes = $state(40);
-  shortBreakMinutes = $state(5);
-  longBreakMinutes = $state(10);
-  longBreakAfterFocusCount = $state(4);
+  pomodoroPreset = $state<PomodoroPreset>(DEFAULT_POMODORO_PRESET_KEY);
+  focusDurationMinutes = $state(DEFAULT_PRESET_RHYTHM.focusDurationMinutes);
+  shortBreakMinutes = $state(DEFAULT_PRESET_RHYTHM.shortBreakMinutes);
+  longBreakMinutes = $state(DEFAULT_PRESET_RHYTHM.longBreakMinutes);
+  longBreakAfterFocusCount = $state(DEFAULT_PRESET_RHYTHM.longBreakAfterFocusCount);
   customRhythmMode = $state<"simple" | "sequence">("simple");
   sequenceSteps = $state<SequencePomodoroRhythmStep[]>([]);
   idleTimeoutEnabled = $state(true);
@@ -176,23 +175,28 @@ export class EventPanelSessionController {
     return this.options.preferences();
   }
 
+  /** Selects the default preset and copies its rhythm into the Focus fields. */
+  applyDefaultPomodoroPreset(): void {
+    this.pomodoroPreset = DEFAULT_POMODORO_PRESET_KEY;
+    this.focusDurationMinutes = DEFAULT_PRESET_RHYTHM.focusDurationMinutes;
+    this.shortBreakMinutes = DEFAULT_PRESET_RHYTHM.shortBreakMinutes;
+    this.longBreakMinutes = DEFAULT_PRESET_RHYTHM.longBreakMinutes;
+    this.longBreakAfterFocusCount = DEFAULT_PRESET_RHYTHM.longBreakAfterFocusCount;
+  }
+
   applyPomodoroConfigDraft(
     config: CalendarEvent["pomodoroConfig"],
     fallbackEnabled: boolean,
   ): void {
     this.pomodoroEnabled = !!config || fallbackEnabled;
     if (!config) {
-      this.focusDurationMinutes = 40;
-      this.shortBreakMinutes = 5;
-      this.longBreakMinutes = 10;
-      this.longBreakAfterFocusCount = 4;
+      this.applyDefaultPomodoroPreset();
       this.customRhythmMode = "simple";
       this.sequenceSteps = [{
         focusDurationMinutes: 40,
         breakPhase: "short_break",
         breakDurationMinutes: 5,
       }];
-      this.pomodoroPreset = "adaptive";
       this.applyDefaultIdleTimeoutPreference();
       return;
     }
@@ -240,7 +244,6 @@ export class EventPanelSessionController {
     this.assignTimes(event.start, event.end);
     this.color = event.color;
     this.projectId = event.projectId;
-    this.createdProjectId = undefined;
     this.environmentId = event.environmentId;
     this.playlistId = event.playlistId;
     this.recurrence = event.recurrence ? { ...event.recurrence } : undefined;
@@ -283,7 +286,6 @@ export class EventPanelSessionController {
     this.assignTimes(initialStart, initialEnd);
     this.color = createData.color;
     this.projectId = createData.projectId;
-    this.createdProjectId = undefined;
     this.environmentId = createData.environmentId;
     this.playlistId = createData.playlistId;
     this.description = createData.description ?? "";
@@ -395,22 +397,6 @@ export class EventPanelSessionController {
     this.assignTimes(start, end);
   }
 
-  /** Selects a project just created from the picker, keeping the event color the person already chose. */
-  handleProjectCreated(projectId: string): void {
-    this.createdProjectId = projectId;
-    this.handleProjectSelect(projectId);
-  }
-
-  /** The color to give the panel's created project after a save of `saved`, or null to leave it unchanged. */
-  createdProjectColorForSave(saved: { projectId?: string; color?: EventColor }): EventColor | null {
-    return createdProjectColorForSave({
-      createdProjectId: this.createdProjectId,
-      projectId: saved.projectId,
-      eventColor: saved.color,
-      projectColor: this.options.projects.projectById(saved.projectId)?.color,
-    });
-  }
-
   handleProjectSelect(nextProjectId: string | undefined): void {
     this.projectId = nextProjectId;
     const selectedProject = this.options.projects.projectById(nextProjectId);
@@ -422,11 +408,9 @@ export class EventPanelSessionController {
     }
     this.title = projectDefaultEventTitleForSelection({
       currentTitle: this.title,
-      defaultEventName: effectiveProjectDefaultEventName(selectedProject),
+      defaultEventName: selectedProject.defaultEventName,
     });
-    if (nextProjectId !== this.createdProjectId || selectedProject.color !== undefined) {
-      this.color = selectedProject.color;
-    }
+    this.color = selectedProject.color;
     if (projectAllDayDefaultForSelection({
       mode: this.options.mode(),
       allDay: this.allDay,

@@ -8,6 +8,11 @@ export interface AnchoredPanelInput {
   /** Intrinsic border-box height, measured independently of the scroll viewport. */
   contentHeight?: number;
   horizontalAlign?: "start" | "end";
+  /**
+   * Side the panel opens on while its whole content fits there; otherwise it opens on the side with more room, so a
+   * panel never shrinks into a scrolling sliver while the other side could show it. Defaults to below.
+   */
+  preferredSide?: "above" | "below";
   margin?: number;
   gap?: number;
 }
@@ -56,7 +61,9 @@ export function anchoredPanelStyle(
   const belowTop = input.triggerRect.bottom + gap;
   const aboveAvailable = Math.max(0, input.triggerRect.top - margin - gap);
   const belowAvailable = Math.max(0, input.viewportHeight - belowTop - margin);
-  const openAbove = belowAvailable < Math.min(180, contentHeight) && aboveAvailable > belowAvailable;
+  const openAbove = input.preferredSide === "above"
+    ? aboveAvailable >= contentHeight || aboveAvailable >= belowAvailable
+    : belowAvailable < contentHeight && aboveAvailable > belowAvailable;
   const maxHeight = Math.max(0, Math.min(preferredMaxHeight, openAbove ? aboveAvailable : belowAvailable));
   const height = Math.min(contentHeight, maxHeight);
   const top = openAbove

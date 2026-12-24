@@ -2,13 +2,14 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getConfigKey, setConfigKey } from "$lib/vault/config";
 import { formatNumber } from "$lib/i18n/formatters";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { userErrorMessage } from "$lib/i18n/user-errors";
 import {
   DEFAULT_AUTO_UPDATE_NOTIFICATIONS,
   type AutomaticUpdateCheckKind,
   type AvailableUpdate,
   type UpdateDownloadEvent,
   type UpdateInstallContext,
-  errorText,
+  type UpdateStatus,
   parseAvailableUpdate,
   parseStoredUpdateCheckAt,
   parseUpdateDownloadEvent,
@@ -17,20 +18,17 @@ import {
   shouldRunAutomaticUpdateCheck,
   updatePrimaryAction,
   updateCheckErrorMessage,
+  updateInProgress,
+  packageAuthorizationDismissed,
 } from "./update-policy";
 import { GITHUB_REPOSITORY } from "$lib/build-info";
+import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
 
-export type UpdateStatus =
-  | "idle"
-  | "checking"
-  | "current"
-  | "available"
-  | "downloading"
-  | "installed"
-  | "error";
+export { updateInProgress, type UpdateStatus } from "./update-policy";
 
 const AUTO_UPDATE_NOTIFICATIONS_CONFIG_KEY = "updates.autoNotifications";
-const LAST_AUTO_UPDATE_CHECK_AT_CONFIG_KEY = "updates.lastAutoCheckAt";
+/** Persisted name kept from when only automatic checks were recorded. */
+const LAST_UPDATE_CHECK_AT_CONFIG_KEY = "updates.lastAutoCheckAt";
 
 interface CheckForUpdatesOptions {
   automatic?: boolean;
@@ -48,9 +46,9 @@ function loadAutoUpdateNotifications(): boolean {
   return typeof saved === "boolean" ? saved : DEFAULT_AUTO_UPDATE_NOTIFICATIONS;
 }
 
-function loadLastAutoCheckAt(): string | null {
+function loadLastCheckAt(): string | null {
   return parseStoredUpdateCheckAt(
-    getConfigKey<unknown>(LAST_AUTO_UPDATE_CHECK_AT_CONFIG_KEY, undefined),
+    getConfigKey<unknown>(LAST_UPDATE_CHECK_AT_CONFIG_KEY, undefined),
   );
 }
 
@@ -65,7 +63,8 @@ class UpdateManagerStore {
   downloadedBytes = $state(0);
   contentLength = $state<number | null>(null);
   autoNotifications = $state(loadAutoUpdateNotifications());
-  lastAutoCheckAt = $state<string | null>(loadLastAutoCheckAt());
+  /** When this device last checked for updates, automatically or on request. */
+  lastCheckAt = $state<string | null>(loadLastCheckAt());
   promptDismissed = $state(false);
   installContext = $state<UpdateInstallContext | null>(null);
   private automaticCheckPromise: Promise<void> | null = null;
@@ -94,6 +93,8 @@ class UpdateManagerStore {
         return this.progressPercent === null
           ? t("updates.downloadingBytes", this.formatBytes(this.downloadedBytes))
           : t("updates.downloadingPercent", this.progressPercent);
+      case "installing":
+        return t("updates.installingPackage");
       case "installed":
         return t("updates.installedRestarting");
       case "error":
@@ -105,9 +106,7 @@ class UpdateManagerStore {
 
   showPrompt = $derived(
     !this.promptDismissed
-      && (this.status === "available"
-        || this.status === "downloading"
-        || this.status === "installed"),
+      && (this.status === "available" || updateInProgress(this.status)),
   );
 
   releasePageUrl = $derived(
@@ -118,7 +117,7 @@ class UpdateManagerStore {
 
   primaryAction = $derived(updatePrimaryAction(this.installContext));
 
-  canInstallUpdate = $derived(this.primaryAction === "self-updater");
+  canInstallUpdate = $derived(this.primaryAction === "self-updater" || this.primaryAction === "package-update");
 
   copyCommand = $derived(this.installContext?.copyCommand ?? null);
 
@@ -161,17 +160,11 @@ class UpdateManagerStore {
 
   async checkAutomatically(options: CheckAutomaticallyOptions = {}): Promise<void> {
     if (import.meta.env.DEV || this.automaticCheckPromise) return;
-    if (
-      this.status === "available"
-      || this.status === "downloading"
-      || this.status === "installed"
-    ) {
-      return;
-    }
+    if (this.status === "available" || updateInProgress(this.status)) return;
     if (
       !shouldRunAutomaticUpdateCheck(
         this.autoNotifications,
-        this.lastAutoCheckAt,
+        this.lastCheckAt,
         Date.now(),
         options.kind ?? "startup",
       )
@@ -186,22 +179,15 @@ class UpdateManagerStore {
   }
 
   async checkForUpdates(options: CheckForUpdatesOptions = {}): Promise<void> {
-    if (
-      this.status === "checking"
-      || this.status === "downloading"
-      || this.status === "installed"
-    ) {
-      return;
-    }
+    if (this.status === "checking" || updateInProgress(this.status)) return;
 
     const automatic = options.automatic === true;
     if (automatic && !this.autoNotifications) return;
 
-    if (automatic) {
-      const checkedAt = new Date().toISOString();
-      this.lastAutoCheckAt = checkedAt;
-      setConfigKey(LAST_AUTO_UPDATE_CHECK_AT_CONFIG_KEY, checkedAt);
-    }
+    // A check on request also counts, so the daily automatic check waits a full interval after it.
+    const checkedAt = new Date().toISOString();
+    this.lastCheckAt = checkedAt;
+    setConfigKey(LAST_UPDATE_CHECK_AT_CONFIG_KEY, checkedAt);
 
     this.resetUpdateState();
     this.status = "checking";
@@ -234,9 +220,13 @@ class UpdateManagerStore {
 
   async installUpdate(): Promise<void> {
     if (!this.pendingUpdate || this.status !== "available") return;
-    const context = await this.loadInstallContext();
-    if (!context.selfUpdater) return;
+    // The install claims the offer before any await, so a second press finds it taken.
     this.status = "downloading";
+    const context = await this.loadInstallContext();
+    if (!context.selfUpdater) {
+      this.status = "available";
+      return;
+    }
     this.errorMessage = null;
     this.downloadedBytes = 0;
     this.contentLength = null;
@@ -251,7 +241,49 @@ class UpdateManagerStore {
       void invoke("restart_app");
     } catch (error: unknown) {
       this.status = "error";
-      this.errorMessage = errorText(error);
+      console.warn("Update install failed:", error);
+      this.errorMessage = userErrorMessage(error, this.localization.t("updates.installFailed"));
+    }
+  }
+
+  /** Asks whether the app may close and restart to install its update. */
+  async confirmRestart(): Promise<boolean> {
+    const { t } = this.localization;
+    return requestConfirmation({
+      title: t("updates.restartConfirmTitle"),
+      message: t("updates.restartConfirmMessage"),
+      confirmLabel: t("updates.restartConfirmAction"),
+    });
+  }
+
+  /**
+   * Runs the in-app install this build offers, either the self-updater or the system package upgrade, after the person
+   * agrees to the restart.
+   *
+   * @param confirmed Whether the restart was already confirmed, as by an action that updates everything.
+   */
+  async installOffered(confirmed = false): Promise<void> {
+    if (!this.canInstallUpdate || this.status !== "available") return;
+    if (!confirmed && !(await this.confirmRestart())) return;
+    if (this.primaryAction === "package-update") await this.installPackageUpdate();
+    else if (this.primaryAction === "self-updater") await this.installUpdate();
+  }
+
+  /** Upgrades a system package install through the system password prompt, then restarts into the new version. */
+  async installPackageUpdate(): Promise<void> {
+    if (this.status !== "available" || this.primaryAction !== "package-update") return;
+    this.status = "installing";
+    this.errorMessage = null;
+    try {
+      await invoke<void>("updates_install_package");
+      this.status = "installed";
+      void invoke("restart_app");
+    } catch (error: unknown) {
+      // The offer stays, so a dismissed password prompt or a failed upgrade can be retried from the same row.
+      this.status = "available";
+      if (packageAuthorizationDismissed(error)) return;
+      console.warn("Package update failed:", error);
+      this.errorMessage = userErrorMessage(error, this.localization.t("updates.installFailed"));
     }
   }
 

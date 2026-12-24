@@ -7,6 +7,8 @@ use super::models::{
     ProjectViewPreferenceRow, ProjectsMutationRows,
 };
 use super::order::OrderGroup;
+use super::placement::PROJECT_ROW_SELECT;
+use sqlx::AssertSqlSafe;
 
 macro_rules! define_mutation_loader {
     ($name:ident, $field:ident, $row:ty, $table:literal) => {
@@ -27,7 +29,22 @@ macro_rules! define_mutation_loader {
 }
 
 define_mutation_loader!(group_mutation, groups, ProjectGroupRow, "project_groups");
-define_mutation_loader!(project_mutation, projects, ProjectRow, "projects");
+/// Loads the project row as the caller sees it, with their placement.
+pub(super) async fn project_mutation(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+) -> Result<ProjectsMutationRows, String> {
+    let row = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(format!(
+        "{PROJECT_ROW_SELECT} WHERE p.id = ?"
+    )))
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("load mutation result from projects: {e}"))?;
+    let mut mutation = ProjectsMutationRows::default();
+    mutation.projects.push(row);
+    Ok(mutation)
+}
 define_mutation_loader!(
     section_mutation,
     sections,

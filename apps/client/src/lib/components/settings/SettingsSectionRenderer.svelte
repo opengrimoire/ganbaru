@@ -8,10 +8,12 @@
   import ProjectsSection from "$lib/components/settings/sections/ProjectsSection.svelte";
   import NotesSection from "$lib/components/settings/sections/NotesSection.svelte";
   import ChatSection from "$lib/components/settings/sections/ChatSection.svelte";
+  import AgentsSection from "$lib/components/settings/sections/AgentsSection.svelte";
   import FocusSection from "$lib/components/settings/sections/FocusSection.svelte";
   import MusicSection from "$lib/components/settings/sections/MusicSection.svelte";
+  import NotificationsSection from "$lib/components/settings/sections/NotificationsSection.svelte";
   import DistractionsSection from "$lib/components/settings/distractions/DistractionsSection.svelte";
-  import UpdatesSection from "$lib/components/settings/sections/UpdatesSection.svelte";
+  import AboutBuildSection from "$lib/components/settings/sections/AboutBuildSection.svelte";
   import ShortcutsSection from "$lib/components/settings/sections/ShortcutsSection.svelte";
   import AboutSection from "$lib/components/settings/sections/AboutSection.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -26,17 +28,9 @@
   let {
     activeSection,
     initialDistractionsTab,
-    initialContactsTab,
-    activeChatSubsection,
-    initialChatTeammateId,
-    initialChatChannelId,
-    initialChatCreateTeammate,
     onOpenDistractionsLimitEditor,
     onOpenNotesTransferPanel,
     onOpenChatProviderSetup,
-    onChatSubsectionChange,
-    onRequestNavigation,
-    onDraftStateChange,
   }: SettingsSectionRendererProps = $props();
 
   const { t } = getLocalization();
@@ -68,18 +62,23 @@
     projects: ProjectsSection,
     focus: FocusSection,
     music: MusicSection,
-    updates: UpdatesSection,
+    notifications: NotificationsSection,
     shortcuts: ShortcutsSection,
-    about: AboutSection,
   };
 
   const activeBasicSection = $derived(BASIC_SECTION_COMPONENTS[activeSection]);
 </script>
 
 {#if activeSection === "profile"}
-  <ProfileSection {onDraftStateChange} />
+  <ProfileSection />
+{:else if activeSection === "about"}
+  <AboutSection>
+    {#snippet build()}
+      <AboutBuildSection />
+    {/snippet}
+  </AboutSection>
 {:else if activeSection === "contacts"}
-  <ContactsSection initialTab={initialContactsTab} />
+  <ContactsSection />
 {:else if activeSection === "notes"}
   <NotesSection onOpenTransferPanel={onOpenNotesTransferPanel} />
 {:else if activeSection === "distractions"}
@@ -88,16 +87,9 @@
     onOpenLimitEditor={onOpenDistractionsLimitEditor}
   />
 {:else if activeSection === "chat"}
-  <ChatSection
-    initialSubsection={activeChatSubsection}
-    {initialChatTeammateId}
-    {initialChatChannelId}
-    {initialChatCreateTeammate}
-    onOpenProviderSetup={onOpenChatProviderSetup}
-    onSubsectionChange={onChatSubsectionChange}
-    {onRequestNavigation}
-    onTeammateDraftStateChange={(open: boolean) => onDraftStateChange(open ? "teammate" : null)}
-  />
+  <ChatSection />
+{:else if activeSection === "agents"}
+  <AgentsSection onOpenProviderSetup={onOpenChatProviderSetup} />
 {:else if activeSection === "data"}
   {#if DataSection}
     <DataSection />

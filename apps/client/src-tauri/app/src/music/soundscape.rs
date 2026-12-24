@@ -27,6 +27,9 @@ const START_FADE: Duration = Duration::from_millis(2_500);
 const GLIDE_TICK: Duration = Duration::from_millis(20);
 /// Longest a command waits for the engine worker before reporting the engine unavailable.
 const ENGINE_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a playing soundscape waits before reopening an output the system took away, so a
+/// route change such as plugging in headphones can settle on its new device first.
+const OUTPUT_REOPEN_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -269,19 +272,61 @@ impl Source for StreamingLoopSource {
 
 fn open_decoder(path: &str) -> Result<Decoder<BufReader<File>>, SoundscapeError> {
     let path = Path::new(path);
-    // `stat` first so a FIFO or device never blocks the worker in `open`.
+    require_regular_file(path)?;
+    let file = File::open(path).map_err(|_| SoundscapeError::local_file())?;
+    Decoder::try_from(file).map_err(|_| SoundscapeError::local_file())
+}
+
+/// Refuses anything but a regular file. `stat` comes first so a FIFO or device never blocks the
+/// worker in `open`.
+#[cfg(desktop)]
+fn require_regular_file(path: &Path) -> Result<(), SoundscapeError> {
     crate::music::path_authority::path_key(path).map_err(|_| SoundscapeError::local_file())?;
     crate::music::path_authority::require_kind(
         path,
         crate::music::path_authority::MusicPathKind::File,
     )
-    .map_err(|_| SoundscapeError::local_file())?;
-    let file = File::open(path).map_err(|_| SoundscapeError::local_file())?;
-    Decoder::try_from(file).map_err(|_| SoundscapeError::local_file())
+    .map_err(|_| SoundscapeError::local_file())
+}
+
+/// Refuses anything but a regular file. `stat` comes first so a FIFO or device never blocks the
+/// worker in `open`.
+#[cfg(target_os = "android")]
+fn require_regular_file(path: &Path) -> Result<(), SoundscapeError> {
+    std::fs::metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|_| ())
+        .ok_or_else(SoundscapeError::local_file)
+}
+
+/// Tells the engine worker that the output it opened as `generation` was lost, for example when
+/// the audio route changed or the system invalidated the stream.
+#[derive(Clone)]
+struct OutputLossNotice {
+    sender: Option<mpsc::Sender<EngineMessage>>,
+    generation: u64,
+}
+
+impl OutputLossNotice {
+    fn report(&self, error: &rodio::cpal::StreamError) {
+        match error {
+            rodio::cpal::StreamError::DeviceNotAvailable
+            | rodio::cpal::StreamError::StreamInvalidated => {
+                if let Some(sender) = &self.sender {
+                    let _ = sender.send(EngineMessage::OutputLost(self.generation));
+                }
+            }
+            rodio::cpal::StreamError::BufferUnderrun => {}
+            error => eprintln!("soundscape output: {error}"),
+        }
+    }
 }
 
 struct ActiveOutput {
     sink: MixerDeviceSink,
+    /// Generation the engine gave this output, matched against later loss reports.
+    generation: u64,
     players: Vec<Player>,
     /// Source id of each player, in the same order.
     ids: Vec<String>,
@@ -291,6 +336,7 @@ impl ActiveOutput {
     fn open(
         request: &SoundscapeStartRequest,
         guard: Option<&OutputGuard>,
+        notice: &OutputLossNotice,
     ) -> Result<Self, SoundscapeError> {
         check_output_guard(guard)?;
         let sample_rate = if let Some(path) = request.local_path.as_deref() {
@@ -299,7 +345,12 @@ impl ActiveOutput {
             nonzero_sample_rate(OUTPUT_SAMPLE_RATE)
         };
         let mut sink = DeviceSinkBuilder::from_default_device()
-            .map(|builder| builder.with_sample_rate(sample_rate))
+            .map(|builder| {
+                let notice = notice.clone();
+                builder
+                    .with_sample_rate(sample_rate)
+                    .with_error_callback(move |error| notice.report(&error))
+            })
             .and_then(|builder| builder.open_sink_or_fallback())
             .map_err(|_| SoundscapeError::audio_device())?;
         sink.log_on_drop(false);
@@ -311,6 +362,7 @@ impl ActiveOutput {
         check_output_guard(guard)?;
         Ok(Self {
             sink,
+            generation: notice.generation,
             players,
             ids: layers.into_iter().map(|layer| layer.source_id).collect(),
         })
@@ -382,6 +434,16 @@ struct EngineCore {
     /// Whether a Music pause paused the soundscape, so resuming Music resumes it too. Any other
     /// playback choice clears it.
     paused_by_music: bool,
+    /// Channel the worker hears output loss on; each opened output reports through a clone.
+    loss_sender: Option<mpsc::Sender<EngineMessage>>,
+    /// Generation given to the most recently opened output.
+    output_generation: u64,
+    /// When a playing soundscape whose output was lost opens a new one.
+    reopen_at: Option<Instant>,
+    /// Receives each change of playback status, for platform playback services.
+    status_observer: Option<StatusObserver>,
+    /// Status last given to the observer.
+    observed_status: Option<SoundscapeStatus>,
 }
 
 impl EngineCore {
@@ -444,10 +506,39 @@ impl EngineCore {
             StreamingLoopSource::open(path)?;
         }
         check_output_guard(guard)?;
-        if request.keep_playing_layers && self.snapshot.status == SoundscapeStatus::Playing {
+        if request.keep_playing_layers
+            && self.snapshot.status == SoundscapeStatus::Playing
+            && self.output.is_some()
+        {
             return self.change_layers(request);
         }
-        match ActiveOutput::open(&request, guard) {
+        self.output_generation = self.output_generation.wrapping_add(1);
+        let notice = OutputLossNotice {
+            sender: self.loss_sender.clone(),
+            generation: self.output_generation,
+        };
+        self.replace_output(request, guard, |request, guard| {
+            ActiveOutput::open(request, guard, &notice)
+        })
+    }
+
+    /// Replaces the output with a newly opened one for the request. When opening fails, the
+    /// earlier mix stops too, so an error is never reported over audible output, and the
+    /// request stays as the one a later recovery retries.
+    fn replace_output<O>(
+        &mut self,
+        request: SoundscapeStartRequest,
+        guard: Option<&OutputGuard>,
+        open: O,
+    ) -> Result<SoundscapeSnapshot, SoundscapeError>
+    where
+        O: FnOnce(
+            &SoundscapeStartRequest,
+            Option<&OutputGuard>,
+        ) -> Result<ActiveOutput, SoundscapeError>,
+    {
+        self.reopen_at = None;
+        match open(&request, guard) {
             Ok(output) => {
                 check_output_guard(guard)?;
                 self.stop_output();
@@ -466,9 +557,13 @@ impl EngineCore {
                 Ok(self.snapshot.clone())
             }
             Err(error) => {
-                self.snapshot.status = SoundscapeStatus::Error;
-                self.snapshot.source_id = Some(request.source_id);
-                self.snapshot.error_code = Some(error.code.clone());
+                self.stop_output();
+                self.snapshot = SoundscapeSnapshot {
+                    status: SoundscapeStatus::Error,
+                    source_id: Some(request.source_id.clone()),
+                    error_code: Some(error.code.clone()),
+                };
+                self.last_request = Some(request);
                 Err(error)
             }
         }
@@ -542,9 +637,50 @@ impl EngineCore {
         }
     }
 
-    /// How long the worker may wait for a command before moving the glide again.
-    fn glide_tick(&self) -> Option<Duration> {
-        self.glide.as_ref().map(|_| GLIDE_TICK)
+    /// How long the worker may wait for a command before moving the glide or reopening a lost output.
+    fn next_wake(&self, now: Instant) -> Option<Duration> {
+        let reopen = self.reopen_at.map(|at| at.saturating_duration_since(now));
+        let glide = self.glide.as_ref().map(|_| GLIDE_TICK);
+        match (glide, reopen) {
+            (Some(glide), Some(reopen)) => Some(glide.min(reopen)),
+            (glide, reopen) => glide.or(reopen),
+        }
+    }
+
+    /// Drops an output the system took away. A playing soundscape opens a new one shortly after;
+    /// a paused one opens it when it resumes. Reports about earlier outputs are ignored.
+    fn output_lost(&mut self, generation: u64, now: Instant) {
+        if self.output.as_ref().map(|output| output.generation) != Some(generation) {
+            return;
+        }
+        self.stop_output();
+        if self.snapshot.status == SoundscapeStatus::Playing {
+            self.reopen_at = Some(now + OUTPUT_REOPEN_DELAY);
+        }
+    }
+
+    /// Opens a new output for a playing soundscape once its reopen delay has passed. A failure
+    /// leaves the error in the snapshot for a later recovery.
+    fn reopen_lost_output(&mut self, now: Instant) {
+        if !self.reopen_at.is_some_and(|at| now >= at) {
+            return;
+        }
+        self.reopen_at = None;
+        if self.snapshot.status == SoundscapeStatus::Playing && self.output.is_none() {
+            let _ = self.recover(None);
+        }
+    }
+
+    /// Gives the observer the current status when it changed since the last report.
+    fn report_status(&mut self) {
+        let status = self.snapshot.status;
+        if self.observed_status == Some(status) {
+            return;
+        }
+        if let Some(observer) = &self.status_observer {
+            observer(status);
+            self.observed_status = Some(status);
+        }
     }
 
     fn pause(&mut self) -> SoundscapeSnapshot {
@@ -554,6 +690,9 @@ impl EngineCore {
             for player in &output.players {
                 player.pause();
             }
+        }
+        // A playing soundscape waiting to reopen a lost output pauses without one.
+        if self.output.is_some() || self.reopen_at.take().is_some() {
             self.snapshot.status = SoundscapeStatus::Paused;
         }
         self.snapshot.clone()
@@ -603,6 +742,7 @@ impl EngineCore {
 
     fn stop(&mut self) -> SoundscapeSnapshot {
         self.stop_output();
+        self.reopen_at = None;
         self.last_request = None;
         self.snapshot = SoundscapeSnapshot::default();
         self.snapshot.clone()
@@ -707,8 +847,16 @@ enum EngineMessage {
         EngineCommand,
         mpsc::Sender<Result<SoundscapeSnapshot, SoundscapeError>>,
     ),
+    /// The output opened as this generation was lost.
+    OutputLost(u64),
+    /// Installs the observer of playback status changes.
+    #[cfg(target_os = "android")]
+    ObserveStatus(StatusObserver),
     Shutdown,
 }
+
+/// Receives each change of soundscape playback status on the engine worker. It must not block.
+pub(crate) type StatusObserver = Box<dyn Fn(SoundscapeStatus) + Send>;
 
 struct EngineController {
     sender: mpsc::Sender<EngineMessage>,
@@ -718,13 +866,18 @@ struct EngineController {
 impl EngineController {
     fn new() -> Self {
         let (sender, receiver) = mpsc::channel();
+        // The worker keeps a sender for output loss reports, so it ends on Shutdown, which Drop sends.
+        let loss_sender = sender.clone();
         let worker = thread::Builder::new()
             .name("ganbaru-soundscape".into())
             .spawn(move || {
-                let mut core = EngineCore::default();
+                let mut core = EngineCore {
+                    loss_sender: Some(loss_sender),
+                    ..EngineCore::default()
+                };
                 loop {
-                    // A running glide wakes the worker on every tick; otherwise it sleeps until a command arrives.
-                    let message = match core.glide_tick() {
+                    // A running glide or a pending reopen wakes the worker; otherwise it sleeps until a message arrives.
+                    let message = match core.next_wake(Instant::now()) {
                         Some(tick) => match receiver.recv_timeout(tick) {
                             Ok(message) => Some(message),
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -739,13 +892,24 @@ impl EngineController {
                         Some(EngineMessage::Command(command, reply)) => {
                             let _ = reply.send(core.handle(command));
                         }
+                        Some(EngineMessage::OutputLost(generation)) => {
+                            core.output_lost(generation, Instant::now());
+                        }
+                        #[cfg(target_os = "android")]
+                        Some(EngineMessage::ObserveStatus(observer)) => {
+                            core.status_observer = Some(observer);
+                            core.observed_status = None;
+                        }
                         Some(EngineMessage::Shutdown) => {
                             core.stop_output();
                             break;
                         }
                         None => {}
                     }
-                    core.advance_glide(Instant::now());
+                    let now = Instant::now();
+                    core.advance_glide(now);
+                    core.reopen_lost_output(now);
+                    core.report_status();
                 }
             })
             .expect("failed to start soundscape worker");
@@ -761,6 +925,12 @@ impl EngineController {
             .send(EngineMessage::Command(command, reply))
             .map_err(|_| SoundscapeError::backend())?;
         await_reply(&receiver, ENGINE_REPLY_TIMEOUT)
+    }
+
+    /// Installs the observer of playback status changes; it first hears the current status.
+    #[cfg(target_os = "android")]
+    fn observe_status(&self, observer: StatusObserver) {
+        let _ = self.sender.send(EngineMessage::ObserveStatus(observer));
     }
 
     /// Queues a command without waiting, for callers that must never block on audio work.
@@ -831,14 +1001,28 @@ fn authorize_request(
         if !crate::music::is_soundscape_audio_path(Path::new(path)) {
             return Err(SoundscapeError::local_file());
         }
-        crate::music::path_authority::authorize(
-            app,
-            path,
-            crate::music::path_authority::MusicPathKind::File,
-        )
-        .map_err(|_| SoundscapeError::local_file())?;
+        authorize_loop_path(app, path)?;
     }
     Ok(())
+}
+
+#[cfg(desktop)]
+fn authorize_loop_path(app: &tauri::AppHandle, path: &str) -> Result<(), SoundscapeError> {
+    crate::music::path_authority::authorize(
+        app,
+        path,
+        crate::music::path_authority::MusicPathKind::File,
+    )
+    .map(|_| ())
+    .map_err(|_| SoundscapeError::local_file())
+}
+
+/// On Android a loop plays only from the copy this device made of a picked document.
+#[cfg(target_os = "android")]
+fn authorize_loop_path(app: &tauri::AppHandle, path: &str) -> Result<(), SoundscapeError> {
+    crate::music::soundscape_loops::authorize(app, Path::new(path))
+        .map(|_| ())
+        .map_err(|_| SoundscapeError::local_file())
 }
 
 /// Runs engine work off the main thread; the worker may open files and audio devices.
@@ -899,6 +1083,42 @@ pub(crate) fn resume_with_music(app: &tauri::AppHandle, guard: OutputGuard) {
             .controller
             .notify(EngineCommand::ResumeWithMusic(guard));
     }
+}
+
+/// Installs the observer that hears each change of soundscape playback status.
+#[cfg(target_os = "android")]
+pub(crate) fn observe_status(app: &tauri::AppHandle, observer: StatusObserver) {
+    if let Some(state) = app.try_state::<SoundscapeEngineState>() {
+        state.controller.observe_status(observer);
+    }
+}
+
+/// A listener's playback choice made outside the webview, such as from the soundscape notification.
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NativeControl {
+    Pause,
+    Resume,
+    Stop,
+}
+
+/// Applies a listener's choice from outside the webview from a blocking context.
+#[cfg(target_os = "android")]
+pub(crate) fn apply_native_control(
+    app: &tauri::AppHandle,
+    control: NativeControl,
+) -> Result<SoundscapeSnapshot, SoundscapeError> {
+    let command = match control {
+        NativeControl::Pause => EngineCommand::Pause,
+        NativeControl::Stop => EngineCommand::Stop,
+        NativeControl::Resume => EngineCommand::ResumeGuarded(
+            crate::music::session::runtime::background_output_guard(app)
+                .map_err(SoundscapeError::validation)?,
+        ),
+    };
+    app.state::<SoundscapeEngineState>()
+        .controller
+        .dispatch(command)
 }
 
 #[tauri::command]
@@ -1193,6 +1413,120 @@ mod tests {
         );
         assert_eq!(core.snapshot.status, SoundscapeStatus::Idle);
         assert!(core.output.is_none());
+    }
+
+    fn generated_request(source_id: &str, kind: GeneratedNoiseKind) -> SoundscapeStartRequest {
+        SoundscapeStartRequest {
+            source_id: source_id.into(),
+            generated_kind: Some(kind),
+            local_path: None,
+            level: 1.0,
+            extra_sources: Vec::new(),
+            preset_level: 0.5,
+            keep_playing_layers: false,
+        }
+    }
+
+    #[test]
+    fn a_failed_output_open_stops_the_earlier_mix_and_keeps_the_chosen_one_for_recovery() {
+        let mut core = EngineCore {
+            last_request: Some(generated_request("brown", GeneratedNoiseKind::Brown)),
+            snapshot: SoundscapeSnapshot {
+                status: SoundscapeStatus::Playing,
+                source_id: Some("brown".into()),
+                error_code: None,
+            },
+            master: 1.0,
+            ..EngineCore::default()
+        };
+        let chosen = generated_request("pink", GeneratedNoiseKind::Pink);
+        assert!(
+            core.replace_output(chosen, None, |_, _| Err(SoundscapeError::backend()))
+                .is_err()
+        );
+        assert_eq!(core.snapshot.status, SoundscapeStatus::Error);
+        assert_eq!(core.snapshot.source_id.as_deref(), Some("pink"));
+        assert!(core.output.is_none());
+        assert_eq!(
+            core.last_request
+                .as_ref()
+                .map(|request| request.source_id.as_str()),
+            Some("pink")
+        );
+    }
+
+    fn waiting_to_reopen(now: Instant) -> EngineCore {
+        let mut core = EngineCore::default();
+        core.snapshot.status = SoundscapeStatus::Playing;
+        core.reopen_at = Some(now + OUTPUT_REOPEN_DELAY);
+        core
+    }
+
+    #[test]
+    fn a_loss_report_about_an_earlier_output_changes_nothing() {
+        let now = Instant::now();
+        let mut core = EngineCore::default();
+        core.snapshot.status = SoundscapeStatus::Playing;
+        core.output_generation = 3;
+        core.output_lost(2, now);
+        assert_eq!(core.snapshot.status, SoundscapeStatus::Playing);
+        assert!(core.reopen_at.is_none());
+    }
+
+    #[test]
+    fn the_worker_wakes_for_the_earlier_of_a_glide_tick_and_a_pending_reopen() {
+        let now = Instant::now();
+        let mut core = waiting_to_reopen(now);
+        assert_eq!(core.next_wake(now), Some(OUTPUT_REOPEN_DELAY));
+        assert_eq!(
+            core.next_wake(now + OUTPUT_REOPEN_DELAY * 2),
+            Some(Duration::ZERO)
+        );
+        core.reopen_at = None;
+        assert_eq!(core.next_wake(now), None);
+    }
+
+    #[test]
+    fn a_reopen_waits_for_its_delay() {
+        let now = Instant::now();
+        let mut core = waiting_to_reopen(now);
+        core.reopen_lost_output(now);
+        assert!(core.reopen_at.is_some());
+        assert_eq!(core.snapshot.status, SoundscapeStatus::Playing);
+    }
+
+    #[test]
+    fn pausing_while_waiting_to_reopen_cancels_the_reopen() {
+        let mut core = waiting_to_reopen(Instant::now());
+        let snapshot = core.handle(EngineCommand::Pause).unwrap();
+        assert_eq!(snapshot.status, SoundscapeStatus::Paused);
+        assert!(core.reopen_at.is_none());
+    }
+
+    #[test]
+    fn stopping_while_waiting_to_reopen_cancels_the_reopen() {
+        let mut core = waiting_to_reopen(Instant::now());
+        let snapshot = core.handle(EngineCommand::Stop).unwrap();
+        assert_eq!(snapshot.status, SoundscapeStatus::Idle);
+        assert!(core.reopen_at.is_none());
+    }
+
+    #[test]
+    fn the_status_observer_hears_each_change_once() {
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&heard);
+        let mut core = EngineCore {
+            status_observer: Some(Box::new(move |status| sink.lock().unwrap().push(status))),
+            ..EngineCore::default()
+        };
+        core.report_status();
+        core.report_status();
+        core.snapshot.status = SoundscapeStatus::Paused;
+        core.report_status();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            vec![SoundscapeStatus::Idle, SoundscapeStatus::Paused]
+        );
     }
 
     fn paused_by_music() -> EngineCore {

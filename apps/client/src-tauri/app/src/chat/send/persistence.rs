@@ -2,11 +2,14 @@
 
 use super::support::{corrupt_data_error, i64_value, json_error, persistence_error};
 use super::validation::{prompt_preview, prompt_title, wire_interaction, wire_safety};
-use crate::chat::interaction::MAX_IMAGE_COUNT;
+use crate::chat::attachment_commands::MAX_IMAGE_COUNT;
 use crate::chat::send_commands::{SendChatTurnCommand, SendChatTurnResult, SteerChatTurnCommand};
 use crate::vault;
 use ganbaru_chat::agent_runs::{StartingAgentRun, TurnOrigin};
 use ganbaru_chat::repository::receipts::{CommandReceiptRead, CommandReceiptState};
+use ganbaru_chat::repository::state_writes::{
+    StateWriteColumns, StateWriteValue, guarded_thread_state_assignment, persist_turn_transition,
+};
 use ganbaru_chat::repository::{attachments, reads};
 use ganbaru_chat_contracts::models::*;
 use serde_json::json;
@@ -90,10 +93,50 @@ pub(super) async fn read_thread_runtime_data(
     })
 }
 
+/// Which working folders a turn's attachments may belong to.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum AttachmentFolderScope<'a> {
+    /// A turn sent in a folder's thread: the attachments belong to the turn's folder, when it has
+    /// one.
+    Folder(Option<&'a ProjectWorkingFolderId>),
+    /// An organizational run: the attachments come from a message in a channel of the run folder's
+    /// project, imported into any folder of that project, such as the primary folder a phone
+    /// attaches to while the run works in another.
+    Project(Option<&'a ProjectWorkingFolderId>),
+}
+
+/// Returns whether `attachment_folder_id` is within `scope`.
+pub(super) async fn attachment_folder_in_scope(
+    pool: &SqlitePool,
+    scope: AttachmentFolderScope<'_>,
+    attachment_folder_id: &ProjectWorkingFolderId,
+) -> ChatResult<bool> {
+    match scope {
+        AttachmentFolderScope::Folder(None) | AttachmentFolderScope::Project(None) => Ok(true),
+        AttachmentFolderScope::Folder(Some(folder)) => Ok(attachment_folder_id == folder),
+        AttachmentFolderScope::Project(Some(folder)) => {
+            if attachment_folder_id == folder {
+                return Ok(true);
+            }
+            let same_project: Option<bool> = sqlx::query_scalar(
+                "SELECT attachment_folder.project_id = run_folder.project_id
+                 FROM project_working_folders attachment_folder, project_working_folders run_folder
+                 WHERE attachment_folder.id = ? AND run_folder.id = ?",
+            )
+            .bind(attachment_folder_id.as_str())
+            .bind(folder.as_str())
+            .fetch_optional(pool)
+            .await
+            .map_err(persistence_error)?;
+            Ok(same_project == Some(true))
+        }
+    }
+}
+
 pub(super) async fn read_attachment_references(
     app: &tauri::AppHandle,
     pool: &SqlitePool,
-    working_folder_id: Option<&ProjectWorkingFolderId>,
+    scope: AttachmentFolderScope<'_>,
     attachment_ids: &[ChatAttachmentId],
 ) -> ChatResult<Vec<PromptAttachmentReference>> {
     if attachment_ids.len() > MAX_IMAGE_COUNT {
@@ -121,9 +164,7 @@ pub(super) async fn read_attachment_references(
                     true,
                 )
             })?;
-        if working_folder_id
-            .is_some_and(|working_folder_id| &attachment.working_folder_id != working_folder_id)
-        {
+        if !attachment_folder_in_scope(pool, scope, &attachment.working_folder_id).await? {
             return Err(ChatError::new(
                 ChatErrorCode::Permission,
                 "Chat attachment belongs to another workspace",
@@ -385,28 +426,33 @@ pub(super) async fn persist_user_turn(context: PersistUserTurnContext<'_>) -> Ch
     .execute(&mut *transaction)
     .await
     .map_err(persistence_error)?;
-    sqlx::query(
+    // A thread closed after the send read it stays closed.
+    let statement = format!(
         "UPDATE chat_threads SET model_selection_data = ?, safety_mode = ?,
-                interaction_mode = ?, state = 'active', latest_turn_state = 'pending',
+                interaction_mode = ?, {}, latest_turn_state = ?,
                 latest_preview = ?, message_count = message_count + 1,
                 revision = revision + 1, last_activity_at = ?, updated_at = ?
          WHERE id = ?",
-    )
-    .bind(model_selection)
-    .bind(wire_safety(request.modes.safety_mode))
-    .bind(wire_interaction(request.modes.interaction_mode))
-    .bind(prompt_preview(&request.prompt))
-    .bind(now.as_str())
-    .bind(now.as_str())
-    .bind(thread_id.as_str())
-    .execute(&mut *transaction)
-    .await
-    .map_err(persistence_error)?;
-    if let Some(binding) = origin.run() {
+        guarded_thread_state_assignment(ChatThreadState::Active)
+    );
+    sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+        .bind(model_selection)
+        .bind(wire_safety(request.modes.safety_mode))
+        .bind(wire_interaction(request.modes.interaction_mode))
+        .bind(ChatTurnState::Pending.as_str())
+        .bind(prompt_preview(&request.prompt))
+        .bind(now.as_str())
+        .bind(now.as_str())
+        .bind(thread_id.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
+    if let Some((binding, launch)) = origin.assignment_run() {
         ganbaru_chat::agent_runs::insert_starting_run(
             &mut transaction,
             StartingAgentRun {
                 binding,
+                launch,
                 provider_turn_id: &request.turn_id,
                 provider_thread_id: thread_id,
                 now,
@@ -414,6 +460,51 @@ pub(super) async fn persist_user_turn(context: PersistUserTurnContext<'_>) -> Ch
         )
         .await?;
     }
+    transaction.commit().await.map_err(persistence_error)
+}
+
+/// Rewrites a starting continuation as the handoff `launch` once the provider opened a fresh
+/// native session: the run records its new attempt, the user message of `request` holds the
+/// full package `prompt` the turn now sends, and requests open from the lost session are
+/// interrupted. Fails without writing when the run already left `starting`.
+pub(super) async fn persist_fresh_session_handoff(
+    pool: &SqlitePool,
+    thread_id: &ChatThreadId,
+    request: &SendChatTurnCommand,
+    binding: &ganbaru_chat::agent_runs::AgentRunBinding,
+    launch: &ganbaru_chat::agent_runs::RunLaunch,
+    prompt: &str,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    ganbaru_chat::agent_runs::record_fresh_session_handoff(
+        &mut transaction,
+        binding,
+        &launch.attempt,
+        now,
+    )
+    .await?;
+    sqlx::query(
+        "UPDATE chat_messages SET normalized_markdown = ?, updated_at = ?
+         WHERE id = ? AND thread_id = ?",
+    )
+    .bind(prompt)
+    .bind(now.as_str())
+    .bind(request.message_id.as_str())
+    .bind(thread_id.as_str())
+    .execute(&mut *transaction)
+    .await
+    .map_err(persistence_error)?;
+    sqlx::query(
+        "UPDATE chat_threads SET latest_preview = ?, revision = revision + 1, updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(prompt_preview(prompt))
+    .bind(now.as_str())
+    .bind(thread_id.as_str())
+    .execute(&mut *transaction)
+    .await
+    .map_err(persistence_error)?;
     transaction.commit().await.map_err(persistence_error)
 }
 
@@ -470,29 +561,40 @@ pub(super) async fn mark_turn_dispatch_failed(
 ) -> ChatResult<()> {
     let error_data = serde_json::to_string(error).map_err(json_error)?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
-    sqlx::query(
-        "UPDATE chat_turns SET state = 'failed', completed_at = ?, stop_reason = ?,
-                error_schema_version = 1, error_data = ?, updated_at = ?
-         WHERE id = ? AND thread_id = ?",
+    // A provider can settle the turn before the dispatch error reaches this point; a settled
+    // turn keeps its outcome and the thread is left as its own events projected it.
+    let outcome = persist_turn_transition(
+        &mut transaction,
+        thread_id.as_str(),
+        turn_id.as_str(),
+        ChatTurnState::Failed,
+        StateWriteColumns {
+            assignments: "completed_at = ?, stop_reason = ?, error_schema_version = 1,
+                          error_data = ?, updated_at = ?",
+            values: &[
+                StateWriteValue::Text(now.as_str()),
+                StateWriteValue::Text(&error.message),
+                StateWriteValue::Text(&error_data),
+                StateWriteValue::Text(now.as_str()),
+            ],
+        },
     )
-    .bind(now.as_str())
-    .bind(&error.message)
-    .bind(error_data)
-    .bind(now.as_str())
-    .bind(turn_id.as_str())
-    .bind(thread_id.as_str())
-    .execute(&mut *transaction)
-    .await
-    .map_err(persistence_error)?;
-    sqlx::query(
-        "UPDATE chat_threads SET state = 'error', latest_turn_state = 'failed',
+    .await?;
+    if !outcome.is_applied() {
+        return transaction.commit().await.map_err(persistence_error);
+    }
+    let statement = format!(
+        "UPDATE chat_threads SET {}, latest_turn_state = ?,
                 revision = revision + 1, updated_at = ? WHERE id = ?",
-    )
-    .bind(now.as_str())
-    .bind(thread_id.as_str())
-    .execute(&mut *transaction)
-    .await
-    .map_err(persistence_error)?;
+        guarded_thread_state_assignment(ChatThreadState::Error)
+    );
+    sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+        .bind(ChatTurnState::Failed.as_str())
+        .bind(now.as_str())
+        .bind(thread_id.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
     transaction.commit().await.map_err(persistence_error)
 }
 

@@ -69,6 +69,10 @@ pub async fn set_thread_read(
     require_updated(pool, thread_id, updated.rows_affected()).await
 }
 
+/// Archives or unarchives a thread.
+///
+/// `archived_at` is the only record of archiving. The activity state stays as it is, so turn
+/// events keep projecting into an archived thread and unarchiving shows its real state.
 pub async fn set_thread_archived(
     pool: &SqlitePool,
     thread_id: &ChatThreadId,
@@ -77,13 +81,11 @@ pub async fn set_thread_archived(
     now: &UtcTimestamp,
 ) -> ChatResult<u64> {
     let archived_at = archived.then_some(now.as_str());
-    let state = if archived { "archived" } else { "idle" };
     let updated = sqlx::query(
-        "UPDATE chat_threads SET archived_at = ?, state = ?, revision = revision + 1,
+        "UPDATE chat_threads SET archived_at = ?, revision = revision + 1,
                 updated_at = ? WHERE id = ? AND revision = ?",
     )
     .bind(archived_at)
-    .bind(state)
     .bind(now.as_str())
     .bind(thread_id.as_str())
     .bind(i64_value(expected_revision))
@@ -93,6 +95,10 @@ pub async fn set_thread_archived(
     require_updated(pool, thread_id, updated.rows_affected()).await
 }
 
+/// Deletes a thread with its turns, and queues the files and checkpoint refs only it used.
+///
+/// A thread of private scratch has no working folder, which every cleanup job belongs to, so only
+/// its rows go; its directory belongs to the scratch generation.
 pub async fn permanently_delete_thread(
     pool: &SqlitePool,
     thread_id: &ChatThreadId,
@@ -112,7 +118,7 @@ pub async fn permanently_delete_thread(
         Some(value) if value != i64_value(expected_revision) => return Err(stale_error()),
         Some(_) => {}
     }
-    let working_folder_id: String =
+    let working_folder_id: Option<String> =
         sqlx::query_scalar("SELECT working_folder_id FROM chat_threads WHERE id = ?")
             .bind(thread_id.as_str())
             .fetch_one(&mut *transaction)
@@ -135,7 +141,7 @@ pub async fn permanently_delete_thread(
                 kind: "checkpoint_ref",
                 target: &hidden_ref,
                 repository_identity: Some(&repository_identity),
-                working_folder_id: Some(&working_folder_id),
+                working_folder_id: working_folder_id.as_deref(),
                 expected_object_id: Some(&object_id),
                 available_at: now,
                 now,
@@ -198,7 +204,7 @@ pub async fn permanently_delete_thread(
                     kind: "attachment_file",
                     target: &relative_path,
                     repository_identity: None,
-                    working_folder_id: Some(&working_folder_id),
+                    working_folder_id: working_folder_id.as_deref(),
                     expected_object_id: None,
                     available_at: cleanup_available_at,
                     now,
@@ -233,7 +239,7 @@ pub async fn permanently_delete_thread(
                     kind: "attachment_file",
                     target: &relative_path,
                     repository_identity: None,
-                    working_folder_id: Some(&working_folder_id),
+                    working_folder_id: working_folder_id.as_deref(),
                     expected_object_id: None,
                     available_at: cleanup_available_at,
                     now,
@@ -282,10 +288,14 @@ struct CleanupRequest<'a> {
     now: &'a UtcTimestamp,
 }
 
+/// Queues a cleanup job, or nothing for a thread without a working folder.
 async fn enqueue_cleanup(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     request: CleanupRequest<'_>,
 ) -> ChatResult<()> {
+    let Some(working_folder_id) = request.working_folder_id else {
+        return Ok(());
+    };
     sqlx::query(
         "INSERT INTO chat_cleanup_jobs
             (id, source_thread_id, cleanup_kind, exact_target, repository_identity,
@@ -304,7 +314,7 @@ async fn enqueue_cleanup(
     .bind(request.available_at.as_str())
     .bind(request.now.as_str())
     .bind(request.now.as_str())
-    .bind(request.working_folder_id)
+    .bind(working_folder_id)
     .bind(request.expected_object_id)
     .execute(&mut **transaction)
     .await

@@ -9,6 +9,7 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
+  import { trackOutsideScroll } from "$lib/utils/outside-scroll";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import {
     COLOR_PICKER_EDGE_MARGIN,
@@ -386,24 +387,21 @@
       if (popoverEl?.contains(target)) return;
       close();
     }
-    // Close on scroll instead of repositioning: cheaper, and the popover is
-    // tied to a specific anchor, so letting it drift with the layout looks
-    // broken. Resize gets a reposition since users expect the panel to track
-    // the trigger across window resizes.
-    function handleScroll(e: Event) {
-      const target = e.target;
-      if (target instanceof Node && popoverEl?.contains(target)) return;
-      close();
-    }
     function handleResize() {
       computePosition();
     }
     window.addEventListener("mousedown", handleClickOutside, true);
-    window.addEventListener("scroll", handleScroll, true);
+    // A person's scroll closes the popover, since it is tied to its anchor and drifting with the page looks broken.
+    // Resizes and scrolls the layout causes keep it open beside the trigger.
+    const stopScrollTracking = trackOutsideScroll({
+      isInside: (node) => popoverEl?.contains(node) ?? false,
+      onUserScroll: close,
+      onLayoutScroll: computePosition,
+    });
     window.addEventListener("resize", handleResize);
     return () => {
       window.removeEventListener("mousedown", handleClickOutside, true);
-      window.removeEventListener("scroll", handleScroll, true);
+      stopScrollTracking();
       window.removeEventListener("resize", handleResize);
       chromeObserver.disconnect();
     };
@@ -502,8 +500,8 @@
       class={cn(
         "flex shrink-0 items-center justify-center text-secondary-foreground transition-colors",
         mobileShell
-          ? "size-8 rounded-md border border-border bg-secondary active:bg-accent"
-          : "h-7 w-7 rounded-md border border-border bg-secondary",
+          ? "size-(--control-height) rounded-md border border-border bg-secondary active:bg-accent"
+          : "size-(--control-height) rounded-md border border-border bg-secondary",
         canReset
           ? "hover:bg-accent hover:text-accent-foreground"
           : "cursor-not-allowed opacity-40 hover:bg-transparent",
@@ -653,7 +651,7 @@
               }
             }}
             aria-label={t("common.color.hexValue")}
-            class="field h-7 min-w-0 flex-1 py-0 text-[0.8rem] leading-6.5 text-foreground"
+            class="field min-w-0 flex-1 py-0 text-[0.8rem] leading-6.5 text-foreground"
           />
         {:else if activeFormat === "rgb"}
           <div class="grid min-w-0 flex-1 grid-cols-3 gap-1.5">
@@ -669,7 +667,7 @@
                   rgb.b,
                 )}
               aria-label={t("common.color.redChannel")}
-              class="field h-7 min-w-0 py-0 text-foreground"
+              class="field min-w-0 py-0 text-foreground"
             />
             <input
               type="number"
@@ -683,7 +681,7 @@
                   rgb.b,
                 )}
               aria-label={t("common.color.greenChannel")}
-              class="field h-7 min-w-0 py-0 text-foreground"
+              class="field min-w-0 py-0 text-foreground"
             />
             <input
               type="number"
@@ -697,7 +695,7 @@
                   Number((e.currentTarget as HTMLInputElement).value),
                 )}
               aria-label={t("common.color.blueChannel")}
-              class="field h-7 min-w-0 py-0 text-foreground"
+              class="field min-w-0 py-0 text-foreground"
             />
           </div>
         {:else}
@@ -710,7 +708,7 @@
               onchange={(e) =>
                 setHsv("h", Number((e.currentTarget as HTMLInputElement).value))}
               aria-label={t("common.color.hueChannel")}
-              class="field h-7 min-w-0 py-0 text-foreground"
+              class="field min-w-0 py-0 text-foreground"
             />
             <input
               type="number"
@@ -720,7 +718,7 @@
               onchange={(e) =>
                 setHsv("s", Number((e.currentTarget as HTMLInputElement).value))}
               aria-label={t("common.color.saturationChannel")}
-              class="field h-7 min-w-0 py-0 text-foreground"
+              class="field min-w-0 py-0 text-foreground"
             />
             <input
               type="number"
@@ -730,7 +728,7 @@
               onchange={(e) =>
                 setHsv("v", Number((e.currentTarget as HTMLInputElement).value))}
               aria-label={t("common.color.valueChannel")}
-              class="field h-7 min-w-0 py-0 text-foreground"
+              class="field min-w-0 py-0 text-foreground"
             />
           </div>
         {/if}

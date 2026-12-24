@@ -17,12 +17,15 @@ import {
   canInstallSyncRecoveryKey,
   canRotateSyncRecoveryKit,
   SYNC_HANDOVER_SUGGESTION_MS,
+  syncAuthorityDeviceName,
   type SyncAuthorityContext,
   syncDeviceActions,
   syncDeviceBadges,
+  syncDeviceRemovalMessage,
   syncKitCodeLines,
   syncKitFileName,
   syncKitFileText,
+  syncKitPlaceholderCode,
   syncLateChangeKey,
   syncLateChangeOrigin,
   syncOutboxChangeLabel,
@@ -31,6 +34,7 @@ import {
   syncQuarantinableAnchor,
   syncRecoveryKitUse,
   syncRejectionLabel,
+  syncSortedDevices,
   syncUnconfirmedNotice,
 } from "./authority";
 
@@ -87,7 +91,7 @@ describe("sync device badges", () => {
 });
 
 describe("sync device actions", () => {
-  it("offers removal on a linked admin desktop but never for itself, the anchor, or a removed device", () => {
+  it("offers removal on an enrolled admin desktop but never for itself, the anchor, or a removed device", () => {
     expect(syncDeviceActions(context(), memberDesktop).remove).toBe(true);
     expect(syncDeviceActions(context(), phone).remove).toBe(true);
     expect(syncDeviceActions(context(), own).remove).toBe(false);
@@ -128,7 +132,7 @@ describe("sync device actions", () => {
 });
 
 describe("sync authority controls", () => {
-  it("offers a planned handover only to a linked admin desktop that is not the anchor", () => {
+  it("offers a planned handover only to an enrolled admin desktop that is not the anchor", () => {
     expect(canTakeSyncAnchor(context())).toBe(true);
     expect(canTakeSyncAnchor(context({ statusRole: "hub" }))).toBe(false);
     expect(canTakeSyncAnchor(context({ mobileLayout: true }))).toBe(false);
@@ -156,7 +160,7 @@ describe("sync authority controls", () => {
     expect(syncDeviceActions({ ...hub, authority: { ...hub.authority, frozen: true } }, server).remove).toBe(false);
   });
 
-  it("offers a forced handover only to a linked admin desktop whose anchor stopped answering", () => {
+  it("offers a forced handover only to an enrolled admin desktop whose anchor stopped answering", () => {
     const lost = { anchorUnreachableSinceMs: NOW - 60_000 };
     expect(canForceSyncAnchor(context(lost))).toBe(true);
     expect(canForceSyncAnchor(context(lost, { frozen: true }))).toBe(true);
@@ -214,7 +218,7 @@ describe("sync authority controls", () => {
     expect(syncRecoveryKitUse({ ...lost, authority: { ...lost.authority, devices: [anchor] } }, "offline")).toBeNull();
   });
 
-  it("forces the handover with the kit on any linked desktop a contest offers it to", () => {
+  it("forces the handover with the kit on any enrolled desktop a contest offers it to", () => {
     const frozen = { frozen: true };
     expect(syncRecoveryKitUse(context({}, frozen), "idle", true)).toBe("force");
     expect(syncRecoveryKitUse(context({}, { ...frozen, ownIsAdmin: false }), "offline", true)).toBe("force");
@@ -253,6 +257,17 @@ describe("sync recovery kit format", () => {
     expect(() => syncKitCodeLines(CODE, 0)).toThrow();
   });
 
+  it("hides a kit code behind a shorter placeholder that does not depend on it", () => {
+    const placeholder = syncKitPlaceholderCode(CODE);
+    const groups = placeholder.split("-");
+    expect(groups).toHaveLength(CODE.split("-").length - 4);
+    expect(groups.every((group) => group.length === 4)).toBe(true);
+    expect(syncKitCodeLines(placeholder).map((line) => line.split("-").length)).toEqual([4, 4, 2]);
+    expect(syncKitPlaceholderCode(CODE.replace(/[0-9]/g, "Z"))).toBe(placeholder);
+    expect(placeholder).toMatch(/^[0-9A-HJKMNP-TV-Z-]+$/);
+    expect(syncKitPlaceholderCode("ABCD-EFGH")).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+  });
+
   it("composes a text file with the warning and every code line", () => {
     const text = syncKitFileText(t, "en", CODE, NOW);
     expect(text.startsWith("Ganbaru recovery kit\n")).toBe(true);
@@ -276,7 +291,9 @@ describe("sync outbox presentation", () => {
     expect(syncOutboxChangeLabel(t, { change: "makeAdmin", target: null, createdAtMs: 1, state: "pending", rejection: null }))
       .toBe("Make Unnamed device an admin");
     expect(syncOutboxChangeLabel(t, { change: "handover", target: null, createdAtMs: 1, state: "held", rejection: null }))
-      .toBe("Hand over the anchor");
+      .toBe("Change the main device");
+    expect(syncOutboxChangeLabel(t, { change: "serverConfig", target: null, createdAtMs: 1, state: "pending", rejection: null }))
+      .toBe("Change the server");
   });
 
   it("explains each refusal and plain waiting states", () => {
@@ -287,6 +304,8 @@ describe("sync outbox presentation", () => {
       .toBe("Refused. It would leave the vault without an admin.");
     expect(syncOutboxStateLine(t, { change: "remove", target: null, createdAtMs: 1, state: "held", rejection: null }))
       .toBe("Waiting for this device to catch up");
+    expect(syncOutboxStateLine(t, { change: "remove", target: null, createdAtMs: 1, state: "lapsed", rejection: null }))
+      .toBe("Waited too long for the main device, so make this change again");
   });
 });
 
@@ -332,9 +351,9 @@ describe("sync unconfirmed changes", () => {
     );
     expect(recent?.suggestHandover).toBe(false);
     expect(recent?.lines).toEqual([
-      "The anchor has not confirmed storing 2 changes from this device yet.",
+      "The main device has not confirmed storing 2 changes from this device yet.",
       "The oldest one was made 10 min ago.",
-      "3 older versions are kept until the anchor confirms the changes that replaced them.",
+      "3 older versions are kept until the main device confirms the changes that replaced them.",
     ]);
     const old = syncUnconfirmedNotice(
       t,
@@ -345,7 +364,7 @@ describe("sync unconfirmed changes", () => {
     );
     expect(old?.suggestHandover).toBe(true);
     expect(old?.lines.at(-1)).toBe(
-      "Changes from this device have waited more than 30 days for the anchor. If the anchor is lost for good, take over the anchor from Devices.",
+      "Changes from this device have waited more than 30 days for the main device. If the main device is lost for good, make this one the main device from Devices.",
     );
     expect(syncUnconfirmedNotice(t, "en", status({ unconfirmed: 1, oldestUnconfirmedAtMs: NOW - 2_000 }), NOW, true, 1_000)?.suggestHandover)
       .toBe(true);
@@ -354,7 +373,7 @@ describe("sync unconfirmed changes", () => {
   it("reports kept versions alone without suggesting a handover", () => {
     const kept = syncUnconfirmedNotice(t, "en", status({ displacedVersions: 1 }), NOW, true);
     expect(kept).toEqual({
-      lines: ["1 older version is kept until the anchor confirms the changes that replaced them."],
+      lines: ["1 older version is kept until the main device confirms the changes that replaced them."],
       suggestHandover: false,
     });
   });
@@ -373,10 +392,40 @@ describe("sync unconfirmed changes", () => {
     expect(syncUnconfirmedNotice(t, "en", old, NOW, false)?.lines).toHaveLength(2);
   });
 
-  it("says since when the anchor stopped answering only on a linked device", () => {
+  it("says since when the anchor stopped answering only on an enrolled device", () => {
     const since = NOW - 10 * 60_000;
     expect(syncAnchorUnreachableLine(t, "en", status({ role: "client", anchorUnreachableSinceMs: since }), NOW))
-      .toBe("The anchor stopped answering 10 min ago.");
+      .toBe("The main device stopped answering 10 min ago.");
     expect(syncAnchorUnreachableLine(t, "en", status({ role: "client" }), NOW)).toBeNull();
+  });
+});
+
+describe("sync device list", () => {
+  it("names this device by its given name, marked as this device", () => {
+    expect(syncAuthorityDeviceName(t, own)).toBe("Desk (this device)");
+  });
+
+  it("names this device plainly while it has no name", () => {
+    const unnamed = device("own", { device: { deviceId: "own", deviceLabel: null, ownDevice: true } });
+    expect(syncAuthorityDeviceName(t, unnamed)).toBe("This device");
+  });
+
+  it("names other devices by their enrolled label without a mark", () => {
+    expect(syncAuthorityDeviceName(t, memberDesktop)).toBe("laptop");
+  });
+
+  it("orders computers, then phones, then servers, with this device first among its kind", () => {
+    const server = device("box", { kind: "server" });
+    const tablet = device("Aphone", { kind: "mobile" });
+    const sorted = syncSortedDevices([server, phone, memberDesktop, tablet, anchor, own], (entry) => syncAuthorityDeviceName(t, entry), "en");
+    expect(sorted.map((entry) => entry.device.deviceId)).toEqual(["own", "anchor", "laptop", "Aphone", "phone", "box"]);
+  });
+
+  it("says to remove a device from the VPN only when this device syncs through one", () => {
+    const message = (network: "lan" | "overlay" | null) =>
+      syncDeviceRemovalMessage(t, phone, { connection: network === null ? null : { network, address: "100.64.0.7:43821" } });
+    expect(message("overlay")).toMatch(/^Remove phone from this vault\?.* If it's in your VPN, remove it there too\.$/);
+    expect(message("lan")).not.toContain("VPN");
+    expect(message(null)).not.toContain("VPN");
   });
 });

@@ -6,7 +6,6 @@
 
 #[cfg(desktop)]
 pub mod artwork;
-mod defaults;
 #[cfg(desktop)]
 pub mod fixtures;
 pub mod identity;
@@ -28,12 +27,13 @@ pub mod queries;
 pub mod recovery;
 #[cfg(desktop)]
 pub mod relink;
+pub mod root_links;
 mod rows;
 pub mod search;
 pub mod session;
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub mod soundscape_presets;
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub mod soundscapes;
 pub mod source_lifecycle;
 pub mod sync_apply;

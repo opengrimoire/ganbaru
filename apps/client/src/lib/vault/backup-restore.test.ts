@@ -15,6 +15,7 @@ const vault: VaultInfo = {
   databasePath: "/vaults/Restored/ganbaru.sqlite",
   vaultId: "vault-restored",
   displayName: "Restored",
+  created: false,
 };
 
 const restored: BackupRestoreOutcome = { kind: "restored", vault, placement: "independentCopy" };
@@ -81,9 +82,9 @@ describe("runBackupRestore", () => {
 
   it("returns refusals a kit cannot fix without asking", async () => {
     const flow = steps({
-      restore: async () => ({ kind: "refused", reason: "linkedAndroid" }),
+      restore: async () => ({ kind: "refused", reason: "enrolledAndroid" }),
     });
-    await expect(runBackupRestore(flow)).resolves.toEqual({ kind: "refused", reason: "linkedAndroid" });
+    await expect(runBackupRestore(flow)).resolves.toEqual({ kind: "refused", reason: "enrolledAndroid" });
     expect(flow.askKit).not.toHaveBeenCalled();
   });
 
@@ -117,7 +118,7 @@ describe("backup messages", () => {
       "kitRequired",
       "wrongKit",
       "invalidKit",
-      "linkedAndroid",
+      "enrolledAndroid",
       "expired",
     ];
     const messages = reasons.map((reason) => backupRefusalMessage(reason, translate));
@@ -149,9 +150,9 @@ describe("backup messages", () => {
     });
   });
 
-  it("asks a linked phone to unlink before restoring a replaced vault", () => {
-    expect(replacedVaultRestoreError({ kind: "refused", reason: "linkedAndroid" }, translate)).toBe(
-      "This phone is linked to other devices. Unlink this phone first, then restore.",
+  it("asks a synced phone to leave sync before restoring a replaced vault", () => {
+    expect(replacedVaultRestoreError({ kind: "refused", reason: "enrolledAndroid" }, translate)).toBe(
+      "This phone syncs with other devices. Remove it from sync first, then restore.",
     );
     expect(replacedVaultRestoreError({ kind: "refused", reason: "damaged" }, translate)).toBe(
       backupRefusalMessage("damaged", translate),

@@ -6,7 +6,6 @@ use crate::assets::{
 use crate::backup::ArchiveGate;
 use crate::carry_forward::carry_assets;
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::protocol::SYNC_ASSET_CHUNK_BYTES;
 use ganbaru_sync::Engine;
 use ganbaru_sync::assets::{AssetClass, AssetRef, MAX_ASSET_BYTES};
 use ganbaru_sync::domains::quick_notes::{NoteImage, encode_images};
@@ -15,6 +14,7 @@ use ganbaru_sync::manifest::vault::notes::FILES_CLASS;
 use ganbaru_sync::manifest::vault::preferences::PROFILE_CLASS;
 use ganbaru_sync::manifest::vault::quick_notes::{IMAGES_CLASS, NOTES_TABLE, note_group};
 use ganbaru_sync_contracts::{Field, Value};
+use ganbaru_sync_network::protocol::SYNC_ASSET_CHUNK_BYTES;
 use sha2::{Digest as _, Sha256};
 use sqlx::SqlitePool;
 use std::path::Path;
@@ -491,7 +491,15 @@ impl SweepVault {
     async fn retain_note_image(&self, contents: &[u8]) {
         let value = note_image_value(contents);
         sqlx::query(
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (?, 'gone', 'tombstoned')",
+            "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+             VALUES (zeroblob(16), 'vault', 0)",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, 'gone', (SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 'tombstoned')",
         )
         .bind(i64::from(NOTES_TABLE.0))
         .execute(&self.pool)

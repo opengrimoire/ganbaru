@@ -2,27 +2,42 @@
 
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ProjectHostedViewType, ProjectView, ProjectViewType } from "$lib/projects/types";
+import type { ProjectContentViewType, ProjectView, ProjectViewType } from "$lib/projects/types";
 import { projectViewsFor } from "$lib/projects/views";
 import ProjectMobileViewSwitcher from "./ProjectMobileViewSwitcher.svelte";
 
 const store = vi.hoisted(() => ({
   views: [] as ProjectView[],
-  hostableViewTypes: [] as ProjectHostedViewType[],
+  contentViewTypes: [] as ProjectContentViewType[],
   activeViewId: null as string | null,
   addView: vi.fn(),
+  renameView: vi.fn(),
+  reorderViews: vi.fn(),
+  removeView: vi.fn(),
+  starredViewIds: [] as string[],
 }));
 
 vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({
     get views() { return store.views; },
-    get hostableViewTypes() { return store.hostableViewTypes; },
+    get contentViewTypes() { return store.contentViewTypes; },
     get activeViewId() { return store.activeViewId; },
-    viewsForProject: (projectId: string) => projectViewsFor(store.views, projectId, store.hostableViewTypes),
+    viewsForProject: (projectId: string) => projectViewsFor(store.views, projectId, store.contentViewTypes),
     addView: store.addView,
+    renameView: store.renameView,
+    reorderViews: store.reorderViews,
+    removeView: store.removeView,
+    isViewStarred: (viewId: string) => store.starredViewIds.includes(viewId),
+    setViewStarred: (viewId: string, starred: boolean) => {
+      store.starredViewIds = starred ? [...store.starredViewIds, viewId] : store.starredViewIds.filter((id) => id !== viewId);
+    },
   });
   return { getProjects, useProjects: getProjects };
 });
+
+vi.mock("$lib/stores/project-people.svelte", () => ({
+  getProjectPeople: () => ({ read: () => ({ phase: "idle" }), ensure: () => undefined }),
+}));
 
 const PROJECT_ID = "project-a";
 
@@ -58,9 +73,13 @@ beforeEach(() => {
   target = document.createElement("div");
   document.body.append(target);
   store.views = [view("overview", "dashboard", "1000"), view("list", "list", "2000", "Backlog"), view("notes", "notes", "3000")];
-  store.hostableViewTypes = ["notes", "chat"];
+  store.contentViewTypes = ["notes", "chat"];
   store.activeViewId = "list";
   store.addView.mockReset();
+  store.renameView.mockReset().mockResolvedValue(undefined);
+  store.reorderViews.mockReset().mockResolvedValue(undefined);
+  store.removeView.mockReset().mockResolvedValue(undefined);
+  store.starredViewIds = [];
 });
 
 afterEach(async () => {
@@ -70,9 +89,10 @@ afterEach(async () => {
 });
 
 describe("ProjectMobileViewSwitcher", () => {
-  it("names the open view and lists every view with the open one checked", () => {
+  it("names the open view to assistive technology and lists every view with the open one checked", () => {
     render();
-    expect(switcher().textContent?.trim()).toBe("Backlog");
+    expect(switcher().textContent?.trim()).toBe("");
+    expect(switcher().getAttribute("aria-label")).toBe("Backlog");
 
     switcher().click();
     flushSync();
@@ -111,26 +131,26 @@ describe("ProjectMobileViewSwitcher", () => {
     expect(switcher().getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("expands the view types from the Add view row at the end of the same menu", () => {
+  it("turns the menu into the view types from its last row and goes back to the list", () => {
     render();
     switcher().click();
     flushSync();
-    const menu = openMenu();
-    expect(menu?.lastElementChild?.lastElementChild).toBe(addViewRow());
-    expect(menu?.querySelector("[data-project-add-view]")).toBeNull();
+    expect(openMenu()?.querySelector(".contents")?.lastElementChild).toBe(addViewRow());
+    expect(openMenu()?.querySelector("[data-project-add-view]")).toBeNull();
 
     addViewRow().click();
     flushSync();
-    expect(addViewRow().getAttribute("aria-expanded")).toBe("true");
-    expect(menu?.querySelector('[data-project-add-view="list"]')).not.toBeNull();
+    expect(openMenu()?.getAttribute("aria-label")).toBe("Add view");
+    expect(openMenu()?.querySelector('[data-project-add-view="list"]')).not.toBeNull();
+    expect(openMenu()?.querySelector('[role="menuitemradio"]')).toBeNull();
 
-    addViewRow().click();
+    document.body.querySelector<HTMLButtonElement>("[data-action-sheet-back]")?.click();
     flushSync();
-    expect(menu?.querySelector("[data-project-add-view]")).toBeNull();
-    expect(openMenu()).toBe(menu);
+    expect(openMenu()?.querySelector("[data-project-add-view]")).toBeNull();
+    expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
   });
 
-  it("collapses the view types again when the menu reopens", () => {
+  it("starts from the view list again when the menu reopens", () => {
     render();
     switcher().click();
     flushSync();
@@ -140,10 +160,11 @@ describe("ProjectMobileViewSwitcher", () => {
     flushSync();
     switcher().click();
     flushSync();
-    expect(addViewRow().getAttribute("aria-expanded")).toBe("false");
+    expect(openMenu()?.querySelector("[data-project-add-view]")).toBeNull();
+    expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
   });
 
-  it("leaves out hosted views the project already has and opens a newly added view", async () => {
+  it("leaves out content views the project already has and opens a newly added view", async () => {
     const onSelectView = vi.fn();
     render(onSelectView);
     switcher().click();
@@ -163,5 +184,93 @@ describe("ProjectMobileViewSwitcher", () => {
     expect(store.addView).toHaveBeenCalledWith(PROJECT_ID, "kanban");
     expect(onSelectView.mock.calls[0][0]).toMatchObject({ id: "added", viewType: "kanban" });
     expect(openMenu()).toBeNull();
+  });
+  it("turns the menu into a view's actions and goes back to the list", () => {
+    render();
+    switcher().click();
+    flushSync();
+    document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="list"]')?.click();
+    flushSync();
+    const menu = document.body.querySelector<HTMLElement>('[data-project-mobile-view-menu="list"]');
+    expect(openMenu()?.getAttribute("aria-label")).toBe("Backlog");
+    expect(menu?.querySelector('[role="menuitemradio"]')).toBeNull();
+
+    document.body.querySelector<HTMLButtonElement>("[data-action-sheet-back]")?.click();
+    flushSync();
+    expect(document.body.querySelector("[data-project-mobile-view-menu]")).toBeNull();
+    expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
+  });
+
+  it("renames a view in place and moves it only within the list", () => {
+    render();
+    switcher().click();
+    flushSync();
+    document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="overview"]')?.click();
+    flushSync();
+    const buttons = () => [...(document.body.querySelector("[data-project-mobile-view-menu]")?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    const byText = (text: string) => buttons().find((button) => button.textContent?.trim() === text);
+    expect(byText("Move up")?.getAttribute("aria-disabled")).toBe("true");
+    byText("Move up")?.click();
+    expect(store.reorderViews).not.toHaveBeenCalled();
+    byText("Move down")?.click();
+    expect(store.reorderViews).toHaveBeenCalledWith(PROJECT_ID, ["list", "overview", "notes"]);
+
+    byText("Rename view")?.click();
+    flushSync();
+    const input = document.body.querySelector<HTMLInputElement>("[data-project-mobile-view-menu] input");
+    expect(input?.value).toBe("Overview");
+    if (!input) throw new Error("No rename input");
+    input.value = "Summary";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    flushSync();
+    expect(store.renameView).toHaveBeenCalledWith("overview", "Summary");
+    expect(document.body.querySelector("[data-project-mobile-view-menu] input")).toBeNull();
+  });
+
+  it("goes back from a view's actions on Escape, after first cancelling a rename", () => {
+    render();
+    switcher().click();
+    flushSync();
+    document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="overview"]')?.click();
+    flushSync();
+    [...document.body.querySelectorAll<HTMLButtonElement>("[data-project-mobile-view-menu] button")]
+      .find((button) => button.textContent?.trim() === "Rename view")
+      ?.click();
+    flushSync();
+    const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    escape();
+    flushSync();
+    expect(document.body.querySelector("[data-project-mobile-view-menu] input")).toBeNull();
+    expect(document.body.querySelector("[data-project-mobile-view-menu]")).not.toBeNull();
+
+    escape();
+    flushSync();
+    expect(document.body.querySelector("[data-project-mobile-view-menu]")).toBeNull();
+    expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
+
+    escape();
+    flushSync();
+    expect(openMenu()).toBeNull();
+  });
+
+  it("removes a view only after the confirmation", () => {
+    render();
+    switcher().click();
+    flushSync();
+    document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="notes"]')?.click();
+    flushSync();
+    const remove = [...(document.body.querySelector("[data-project-mobile-view-menu]")?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+      .find((button) => button.textContent?.trim() === "Remove view");
+    remove?.click();
+    flushSync();
+    expect(openMenu()).toBeNull();
+    expect(store.removeView).not.toHaveBeenCalled();
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((button) => button.textContent?.trim().startsWith("Remove view"));
+    confirm?.click();
+    flushSync();
+    expect(store.removeView).toHaveBeenCalledWith("notes");
   });
 });

@@ -47,6 +47,7 @@
     onBulkScheduleStartTimeChange,
     onBulkScheduleDurationMinutesChange,
     onBulkScheduleSubmit,
+    editable = true,
   }: {
     selectedTaskCount: number;
     selectableTaskCount: number;
@@ -76,6 +77,8 @@
     onBulkScheduleStartTimeChange: (value: string) => void;
     onBulkScheduleDurationMinutesChange: (value: number) => void;
     onBulkScheduleSubmit: () => void;
+    /** Whether the viewer may change the selected tasks; without it only selection controls show. */
+    editable?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -88,6 +91,7 @@
 {#snippet scheduleIcon()}<CalendarDays class="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />{/snippet}
 
 <CollectionSelectionBar count={selectedTaskCount} {onClear}>
+  {#if editable}
   {#if statuses.length > 0}
     <CollectionMenu label={t("projects.list.status")} kind="property" leading={statusIcon} triggerClass={segmentClass}
       disabled={bulkTaskActionPending} dismissOnAction>
@@ -153,6 +157,7 @@
   {/if}
   {#if selectedArchivedTaskCount > 0}
     <CollectionSelectionAction icon={ArchiveRestore} iconOnly label={t("projects.bulk.restore")} disabled={bulkTaskActionPending} onclick={onRestore} />
+  {/if}
   {/if}
   <CollectionMenu iconOnly kind="actions" label={t("collections.selection.more")} triggerClass={segmentClass} disabled={bulkTaskActionPending} dismissOnAction>
     <div class="grid gap-0">

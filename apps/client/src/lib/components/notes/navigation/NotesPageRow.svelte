@@ -1,7 +1,7 @@
 <script lang="ts">
   import AppWindow from "@lucide/svelte/icons/app-window";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     COMPACT_IDENTITY_EMOJI_SCALE,
@@ -47,10 +47,14 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
+  import ShareMenuItem from "$lib/components/sharing/ShareMenuItem.svelte";
+  import SharedBadge from "$lib/components/sharing/SharedBadge.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
+  import { TOUCH_MENUS } from "$lib/components/ui/picker-presentation";
   import {
     loadNotesOptionalComponent,
     retryNotesOptionalComponent,
@@ -72,6 +76,7 @@
     onToggleFavorite,
     onCreateChild,
     onDuplicate,
+    onShare = undefined,
     moveTargets,
     onRequestMoveTargets = undefined,
     onMove,
@@ -90,6 +95,7 @@
     showDisclosure = true,
     highlightRequestId = 0,
     navigationDragging = false,
+    actionsRequest = 0,
     navigationDropState = "none",
     onNavigationDragStart = undefined,
     onNavigationDragEnd = undefined,
@@ -113,6 +119,8 @@
     onToggleFavorite: (favorited: boolean) => void;
     onCreateChild: () => void;
     onDuplicate: () => void;
+    /** Opens the Share dialog beside `anchor`; leaving it out hides the Share item. */
+    onShare?: (anchor: HTMLElement | null) => void;
     moveTargets: NotesPageMoveTarget[];
     onRequestMoveTargets?: () => void | Promise<void>;
     onMove: (parent: NotesParent) => void;
@@ -128,10 +136,13 @@
     onBlockDragOver?: (pageId: string, event: DragEvent) => void;
     onBlockDragLeave?: (pageId: string, event: DragEvent) => void;
     onBlockDrop?: (pageId: string, event: DragEvent) => void;
+    /** Read-only rows keep a menu with only Open in new tab and Share, when either is given. */
     readOnly?: boolean;
     showDisclosure?: boolean;
     highlightRequestId?: number;
     navigationDragging?: boolean;
+    /** Opens the row actions each time this changes to a new number, as a still touch hold does on release; 0 asks for nothing. */
+    actionsRequest?: number;
     navigationDropState?: "none" | "valid" | "invalid";
     onNavigationDragStart?: (event: DragEvent) => void;
     onNavigationDragEnd?: (event: DragEvent) => void;
@@ -149,12 +160,16 @@
   const maximumScrollObservationFrames = 90;
   let editing = $state(false);
   let menuOpen = $state(false);
+  const hasMenu = $derived(!readOnly || Boolean(onOpenInNewTab || onShare));
   let menuStyle = $state("");
-  let moveMenuOpen = $state(false);
-  let folderMoveMenuOpen = $state(false);
+  type MoveStep = "page" | "folder";
+  /** Which destination list shows: inside the desktop menu, or in place of the rows of the phone sheet. */
+  let moveStep = $state<MoveStep | null>(null);
   let titleDraft = $state("");
   let renameHistory = $state(createInlineRenameHistory(""));
   let pendingTitle = $state<string | null>(null);
+  /** Names the latest rename; an earlier rename that settles later leaves the newer pending title and draft alone. */
+  let renameRequest: symbol | null = null;
   let highlightPulseActive = $state(false);
   let highlightRequestInitialized = false;
   let handledHighlightRequestId = 0;
@@ -210,8 +225,7 @@
 
   $effect(() => {
     if (!menuOpen) {
-      moveMenuOpen = false;
-      folderMoveMenuOpen = false;
+      moveStep = null;
     }
   });
 
@@ -243,7 +257,7 @@
   });
 
   $effect(() => {
-    if (moveMenuOpen || folderMoveMenuOpen) {
+    if (moveStep) {
       void requestDestinationPicker();
       void onRequestMoveTargets?.();
     }
@@ -339,7 +353,7 @@
     const target = moveTargets.find((candidate) => candidate.key === targetKey);
     if (!target) return;
     menuOpen = false;
-    moveMenuOpen = false;
+    moveStep = null;
     onMove(target.parent);
   }
 
@@ -347,15 +361,47 @@
     const target = folderMoveTargets?.find((candidate) => candidate.key === targetKey);
     if (!target || !onMoveToFolder) return;
     menuOpen = false;
-    moveMenuOpen = false;
-    folderMoveMenuOpen = false;
+    moveStep = null;
     onMoveToFolder(target.folderId);
+  }
+
+  // A request made before the row mounted belongs to an earlier copy of it.
+  let appliedActionsRequest = untrack(() => actionsRequest);
+  $effect(() => {
+    const request = actionsRequest;
+    if (request === appliedActionsRequest) return;
+    appliedActionsRequest = request;
+    if (request !== 0) untrack(openMenuAtRow);
+  });
+
+  /** Open the row actions below the row, as a touch hold does. */
+  function openMenuAtRow(): void {
+    if (!hasMenu || editing || !rowElement) return;
+    const rect = rowElement.getBoundingClientRect();
+    menuStyle = notesRowContextMenuStyle(notesRowContextMenuGeometry({
+      clientX: rect.left,
+      clientY: rect.bottom,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    }));
+    menuOpen = true;
   }
 
   function closeMenu(): void {
     menuOpen = false;
-    moveMenuOpen = false;
-    folderMoveMenuOpen = false;
+    moveStep = null;
+  }
+
+  function moveStepTitle(step: MoveStep): string {
+    return step === "page" ? t("notes.movePageTo") : t("notes.movePageToFolder");
+  }
+
+  function toggleMoveStep(step: MoveStep): void {
+    moveStep = moveStep === step ? null : step;
+  }
+
+  function closeMoveStep(): void {
+    moveStep = null;
   }
 
   /** Open the existing row menu from a keyboard or pointer action button. */
@@ -380,7 +426,7 @@
   }
 
   function openContextMenu(event: MouseEvent): void {
-    if (readOnly || editing) return;
+    if (!hasMenu || editing) return;
     if (event.target instanceof Element && event.target.closest("[data-app-floating-surface]")) {
       return;
     }
@@ -403,15 +449,17 @@
     menuOpen = false;
     titleDraft = title;
     if (title === editableTitle) return;
+    const request = Symbol("page rename");
+    renameRequest = request;
     pendingTitle = title;
-    void Promise.resolve(onRename(title)).then((renamed) => {
-      if (renamed !== false) return;
+    const settle = (renamed: boolean): void => {
+      if (renameRequest !== request) return;
+      renameRequest = null;
+      if (renamed) return;
       pendingTitle = null;
-      titleDraft = previousTitle;
-    }).catch(() => {
-      pendingTitle = null;
-      titleDraft = previousTitle;
-    });
+      if (!editing) titleDraft = previousTitle;
+    };
+    void Promise.resolve(onRename(title)).then((renamed) => settle(renamed !== false), () => settle(false));
   }
 
   function beginRename(): void {
@@ -495,7 +543,7 @@
   onanimationend={() => {
     highlightPulseActive = false;
   }}
-  use:dismissOnOutside={{ enabled: menuOpen, onDismiss: closeMenu }}
+  use:dismissOnOutside={{ enabled: menuOpen && !TOUCH_MENUS, onDismiss: closeMenu }}
 >
   {#if editing}
     <div class={`notes-page-row-content explorer-row flex min-w-0 items-center rounded-md bg-accent/50 py-1.5 pr-1 text-foreground ${showDisclosure ? "" : "pl-2"}`}>
@@ -535,7 +583,7 @@
     </div>
   {:else}
     <div
-      class={`notes-page-row-content explorer-row flex min-w-0 items-center rounded-md text-foreground ${readOnly ? "pr-1" : ""} ${showDisclosure ? "" : "pl-2"}`}
+      class={`notes-page-row-content explorer-row flex min-w-0 items-center rounded-md text-foreground ${hasMenu ? "" : "pr-1"} ${showDisclosure ? "" : "pl-2"}`}
       class:explorer-selected={selected}
     >
       {#if showDisclosure}
@@ -582,20 +630,21 @@
           />
         {/if}
         <span class="min-w-0 flex-1 truncate" use:overflowTooltip={title}>{title}</span>
+        <SharedBadge scope={{ kind: "notes_page", rootKey: page.id }} />
         {#if parentStatus}
           <TriangleAlert
-            class="size-3.5 shrink-0 text-destructive"
+            class="size-3.5 shrink-0 text-muted-foreground"
             aria-label={parentStatusLabel(parentStatus)}
             data-app-tooltip={parentStatusLabel(parentStatus)}
           />
         {/if}
       </button>
-      {#if favorited || !readOnly}
+      {#if favorited || hasMenu}
         <span class="explorer-row-trailing">
           {#if favorited}
             <ExplorerRowStar />
           {/if}
-          {#if !readOnly}
+          {#if hasMenu}
             <button type="button" class="explorer-icon explorer-row-action" aria-label={`${t("notes.pageActions")}: ${title}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={menuOpen} onclick={openActionMenu}><EllipsisVertical size={14} /></button>
           {/if}
         </span>
@@ -603,21 +652,7 @@
     </div>
   {/if}
 
-  {#if menuOpen}
-    <div
-      class="notes-page-action-menu surface-floating fixed z-50 flex min-w-36 flex-col overflow-hidden"
-      style={menuStyle}
-      role="menu"
-      tabindex="-1"
-      onkeydown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        closeMenu();
-        rowElement?.querySelector<HTMLButtonElement>(".explorer-row-action")?.focus();
-      }}
-      data-app-floating-surface
-    >
-      <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
+  {#snippet menuRows()}
         {#if onOpenInNewTab}
           <button
             class="menu-item"
@@ -631,6 +666,7 @@
             <span>{t("titleBar.tab.openInNewTab")}</span>
           </button>
         {/if}
+        {#if !readOnly}
         <button
           class="menu-item"
           type="button"
@@ -675,87 +711,40 @@
           <Copy />
           <span>{t("notes.duplicatePage")}</span>
         </button>
+        {/if}
+        {#if onShare}
+          <ShareMenuItem
+            scope={{ kind: "notes_page", rootKey: page.id }}
+            onShare={() => {
+              closeMenu();
+              onShare?.(rowElement?.querySelector<HTMLElement>(".explorer-row-action") ?? rowElement);
+            }}
+          />
+        {/if}
+        {#if !readOnly}
         <button
           class="menu-item"
           type="button"
-          aria-expanded={moveMenuOpen}
-          onclick={() => {
-            moveMenuOpen = !moveMenuOpen;
-            folderMoveMenuOpen = false;
-          }}
+          aria-expanded={TOUCH_MENUS ? undefined : moveStep === "page"}
+          onclick={() => toggleMoveStep("page")}
         >
           <FolderInput />
-          <span>{t("notes.movePageTo")}</span>
+          <span class="min-w-0 flex-1 truncate">{t("notes.movePageTo")}</span>
+          {#if TOUCH_MENUS}<ChevronRight aria-hidden="true" />{/if}
         </button>
-        {#if moveMenuOpen}
-          <div
-            class="notes-page-move-menu border-y border-border bg-muted/25 py-1"
-            use:scrollEdgeFadeAction
-            aria-label={t("notes.movePageTo")}
-          >
-            {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
-              {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
-              <NotesDestinationPickerList
-                targets={moveTargets}
-                searchLabel={t("notes.moveDestinationSearch")}
-                searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
-                recentLabel={t("notes.recentDestinations")}
-                pagesLabel={t("notes.allPages")}
-                emptyLabel={t("notes.noPageMoveTargets")}
-                optionLabel={(target) => t("notes.movePageToTarget", target.title)}
-                onSelect={moveToTarget}
-                onClose={() => {
-                  moveMenuOpen = false;
-                }}
-              />
-            {:else if destinationPickerLoadState?.status === "failed"}
-              <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.movePageTo"))} copy={false} onRetry={() => requestDestinationPicker(true)} />
-            {:else}
-              <Loading layout="rows" rows={3} label={t("notes.movePageTo")} />
-            {/if}
-          </div>
-        {/if}
+        {#if moveStep === "page" && !TOUCH_MENUS}{@render inlineMoveStep("page")}{/if}
         {#if folderMoveTargets && folderMoveTargets.length > 0 && onMoveToFolder}
           <button
             class="menu-item"
             type="button"
-            aria-expanded={folderMoveMenuOpen}
-            onclick={() => {
-              folderMoveMenuOpen = !folderMoveMenuOpen;
-              moveMenuOpen = false;
-            }}
+            aria-expanded={TOUCH_MENUS ? undefined : moveStep === "folder"}
+            onclick={() => toggleMoveStep("folder")}
           >
             <FolderTree />
-            <span>{t("notes.movePageToFolder")}</span>
+            <span class="min-w-0 flex-1 truncate">{t("notes.movePageToFolder")}</span>
+            {#if TOUCH_MENUS}<ChevronRight aria-hidden="true" />{/if}
           </button>
-          {#if folderMoveMenuOpen}
-            <div
-              class="notes-page-move-menu border-y border-border bg-muted/25 py-1"
-              use:scrollEdgeFadeAction
-              aria-label={t("notes.movePageToFolder")}
-            >
-              {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
-                {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
-                <NotesDestinationPickerList
-                  targets={folderMoveTargets}
-                  searchLabel={t("notes.moveDestinationSearch")}
-                  searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
-                  recentLabel={t("notes.recentDestinations")}
-                  pagesLabel={t("notes.folders")}
-                  emptyLabel={t("notes.noFolderMoveTargets")}
-                  optionLabel={(target) => t("notes.movePageToFolderTarget", target.title)}
-                  onSelect={moveToFolderTarget}
-                  onClose={() => {
-                    folderMoveMenuOpen = false;
-                  }}
-                />
-              {:else if destinationPickerLoadState?.status === "failed"}
-                <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.movePageToFolder"))} copy={false} onRetry={() => requestDestinationPicker(true)} />
-              {:else}
-                <Loading layout="rows" rows={3} label={t("notes.movePageToFolder")} />
-              {/if}
-            </div>
-          {/if}
+          {#if moveStep === "folder" && !TOUCH_MENUS}{@render inlineMoveStep("folder")}{/if}
         {/if}
         {#if onReorder}
           <MoveStepMenuItems {canMoveUp} {canMoveDown} onMove={(step) => onReorder?.(step)} onClose={() => (menuOpen = false)} />
@@ -782,6 +771,61 @@
           <Trash2 />
           <span>{t("notes.moveToTrash")}</span>
         </button>
+        {/if}
+  {/snippet}
+
+  {#snippet inlineMoveStep(step: MoveStep)}
+    <div
+      class="notes-page-move-menu border-y border-border bg-muted/25 py-1"
+      use:scrollEdgeFadeAction
+      aria-label={moveStepTitle(step)}
+    >
+      {@render moveDestinations(step)}
+    </div>
+  {/snippet}
+
+  {#snippet moveDestinations(step: MoveStep)}
+    {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
+      {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
+      <NotesDestinationPickerList
+        fill={TOUCH_MENUS}
+        targets={step === "page" ? moveTargets : folderMoveTargets ?? []}
+        searchLabel={t("notes.moveDestinationSearch")}
+        searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
+        recentLabel={t("notes.recentDestinations")}
+        pagesLabel={step === "page" ? t("notes.allPages") : t("notes.folders")}
+        emptyLabel={step === "page" ? t("notes.noPageMoveTargets") : t("notes.noFolderMoveTargets")}
+        optionLabel={(target) => step === "page" ? t("notes.movePageToTarget", target.title) : t("notes.movePageToFolderTarget", target.title)}
+        onSelect={step === "page" ? moveToTarget : moveToFolderTarget}
+        onClose={closeMoveStep}
+      />
+    {:else if destinationPickerLoadState?.status === "failed"}
+      <Notice class="p-2" message={t("common.viewLoadFailed", moveStepTitle(step))} copy={false} onRetry={() => requestDestinationPicker(true)} />
+    {:else}
+      <Loading layout="rows" rows={3} label={moveStepTitle(step)} />
+    {/if}
+  {/snippet}
+
+  {#if menuOpen && TOUCH_MENUS}
+    <ActionSheet title={moveStep ? moveStepTitle(moveStep) : title} onClose={closeMenu} onBack={moveStep ? closeMoveStep : undefined} class="notes-page-action-menu">
+      {#if moveStep}{@render moveDestinations(moveStep)}{:else}{@render menuRows()}{/if}
+    </ActionSheet>
+  {:else if menuOpen}
+    <div
+      class="notes-page-action-menu surface-floating fixed z-50 flex min-w-36 flex-col overflow-hidden"
+      style={menuStyle}
+      role="menu"
+      tabindex="-1"
+      onkeydown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        closeMenu();
+        rowElement?.querySelector<HTMLButtonElement>(".explorer-row-action")?.focus();
+      }}
+      data-app-floating-surface
+    >
+      <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
+        {@render menuRows()}
       </div>
     </div>
   {/if}

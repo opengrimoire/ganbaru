@@ -152,8 +152,9 @@ fn upcoming_reminders_skip_completed_archived_and_archived_project_tasks() {
         for id in ["task-a", "task-b", "task-c"] {
             set_reminders(&pool, id, None, Some(("2026-10-20", None, 0))).await;
         }
+        complete_fixture_task(&pool, "task-a", "2026-10-11T00:00:00Z").await;
         sqlx::query(
-            "UPDATE project_tasks SET completed_at = '2026-10-11T00:00:00Z' WHERE id = 'task-a'",
+            "UPDATE project_tasks SET completed_at = '2026-10-11T00:00:00Z' WHERE id = 'task-c'",
         )
         .execute(&pool)
         .await
@@ -183,5 +184,34 @@ fn upcoming_reminders_skip_completed_archived_and_archived_project_tasks() {
                 .await
                 .is_err()
         );
+    });
+}
+
+#[test]
+fn upcoming_reminders_seek_the_partial_reminder_indexes() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        let plan = ganbaru_db::test_support::plan_guard::explain(
+            &pool,
+            crate::task_reminders::UPCOMING_REMINDERS_SQL,
+        )
+        .await
+        .unwrap();
+        let details: Vec<&str> = plan.iter().map(|row| row.detail.as_str()).collect();
+        assert!(
+            details
+                .iter()
+                .all(|detail| !detail.starts_with("SCAN t") && !detail.starts_with("SCAN p")),
+            "{details:?}"
+        );
+        for index in [
+            "idx_project_tasks_start_reminders",
+            "idx_project_tasks_due_reminders",
+        ] {
+            assert!(
+                details.iter().any(|detail| detail.contains(index)),
+                "{index}: {details:?}"
+            );
+        }
     });
 }

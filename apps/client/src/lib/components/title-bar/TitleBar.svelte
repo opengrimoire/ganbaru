@@ -1,34 +1,34 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { clearAssetUrlCache } from "$lib/api/asset-url-cache";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
-  import type { TitleBarControlId } from "$lib/stores/preference-options";
+  import type { TitleBarControlId, TitleBarIconId } from "$lib/stores/preference-options";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getWorkspaceTabs, type WorkspaceTabDetachBlock } from "$lib/stores/workspace-tabs.svelte";
-  import { workspaceTabLockLevel } from "$lib/workspace-tabs/model";
+  import { workspaceTabGroupLabel } from "$lib/workspace-tabs/presentation";
   import { SPLIT_DIVIDER_SIZE, oppositeSplitOrientation, workspaceSplitArrangement, type WorkspaceSplitArea } from "$lib/workspace-tabs/split-layout";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getThemeEditor } from "$lib/stores/theme-editor.svelte";
+  import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getBenchmarkStatus } from "$lib/stores/benchmark-status.svelte";
   import type { StartupMemorySnapshot } from "$lib/diagnostics/memory-report";
   import type { SectionId } from "$lib/settings/types";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
+  import { resetLocalData } from "$lib/vault/state";
   import TitleBarOverlayHost from "./TitleBarOverlayHost.svelte";
   import TitleBarTabs from "./TitleBarTabs.svelte";
-  import TitleBarMediaControls from "./TitleBarMediaControls.svelte";
-  import TitleBarUtilityControls from "./TitleBarUtilityControls.svelte";
+  import TitleBarIcons from "./TitleBarIcons.svelte";
   import { createTitleBarWindowController } from "./window-controller.svelte";
   import { createTitleBarTabWindowController } from "./tab-window-controller";
-  import TitleBarMenus, { type TabSplitMenu } from "./TitleBarMenus.svelte";
+  import TitleBarMenus, { type TabMenuTarget, type TabSplitMenu } from "./TitleBarMenus.svelte";
   import {
     createTitleBarShortcutController,
     getAppCloseCoordinator,
@@ -37,9 +37,13 @@
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
   import { flushBeforeWindowClose } from "$lib/windows/close-flush";
   import { MAIN_WINDOW_LABEL } from "$lib/windows/tab-windows";
+  import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
   import { reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
   import { MUSIC_HOST_OPEN_EVENT } from "$lib/music/host-window";
   import { preloadQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
+  import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
+  import { getNotificationsLauncher } from "$lib/stores/notifications-launcher.svelte";
+  import { quickNotesOpenApplies, startQuickNotesOpen, type QuickNotesOpenRequest, type TitleBarSurfaces } from "./quick-notes-open";
 
   let {
     shellStartupMs = null,
@@ -77,21 +81,28 @@
   let showTitleBarMenu = $state(false);
   let showTabContextMenu = $state(false);
   let showUtilityOverflowMenu = $state(false);
+  let showNotifications = $state(false);
   let titleBarMenuStyle = $state("");
   let tabContextMenuStyle = $state("");
   let tabContextId = $state<string | null>(null);
-  let titleBarTabs: { handleWheel: (event: WheelEvent) => void } | undefined;
-  let mediaControls: { handleVolumeWheel: (event: WheelEvent) => void } | undefined;
+  let titleBarTabs: { handleWheel: (event: WheelEvent) => void; editGroup: (groupId: string) => void } | undefined;
+  let titleBarIcons: { handleVolumeWheel: (event: WheelEvent) => void } | undefined;
   /** Empty title bar space after the tabs, whose end is as far right as a dragged tab may slide. */
   let tabTrackEnd: HTMLDivElement | undefined = $state();
   const settingsLauncher = getSettingsLauncher();
+  const onboardingReplay = getOnboardingReplay();
+  const quickNotesLauncher = getQuickNotesLauncher();
+  const notificationsLauncher = getNotificationsLauncher();
   const themeEditor = getThemeEditor();
   let perfPinned = $state(false);
+  /** The Quick notes open waiting for its first snapshot. */
+  let pendingQuickNotesOpen: QuickNotesOpenRequest | null = null;
   const lockedByBenchmark = $derived(benchmarkStatus.status !== "idle");
 
 
   function togglePerfMenu() {
     showPerfMenu = !showPerfMenu;
+    showNotifications = false;
     showPomodoroMenu = false;
     showUtilityOverflowMenu = false;
     showQuickNotes = false;
@@ -100,6 +111,7 @@
 
   function toggleTheme() {
     if (lockedByThemeEditor) return;
+    showNotifications = false;
     showPomodoroMenu = false;
     showUtilityOverflowMenu = false;
     showQuickNotes = false;
@@ -112,17 +124,48 @@
     theme.toggle();
   }
 
+  /** The surfaces that replace the Quick notes panel, as they stand now. */
+  function openSurfaces(): TitleBarSurfaces {
+    return {
+      music: showMusicPanel,
+      pomodoro: showPomodoroMenu,
+      performance: showPerfMenu,
+      titleBarMenu: showTitleBarMenu,
+      tabContextMenu: showTabContextMenu,
+      utilityOverflow: showUtilityOverflowMenu,
+      themeQuickSwitcher: showThemeQuickSwitcher,
+      notifications: showNotifications,
+      settings: settingsLauncher.isOpen,
+    };
+  }
+
+  /**
+   * Opens Quick notes once its first snapshot is loaded, or closes it. A toggle while the snapshot loads cancels the
+   * open, and so does opening another surface meanwhile.
+   */
   async function toggleQuickNotes(): Promise<void> {
-    if (showQuickNotes) {
+    if (showQuickNotes || pendingQuickNotesOpen) {
+      pendingQuickNotesOpen = null;
       showQuickNotes = false;
       return;
     }
+    await openQuickNotes();
+  }
+
+  /** Opens Quick notes once its first snapshot is loaded, unless a toggle or another surface cancels it meanwhile. */
+  async function openQuickNotes(): Promise<void> {
+    const request = startQuickNotesOpen(openSurfaces());
+    pendingQuickNotesOpen = request;
     try {
       await preloadQuickNotesInitialSnapshot();
     } catch (error: unknown) {
       console.warn("Quick notes preload failed", error);
     }
+    const applies = quickNotesOpenApplies(pendingQuickNotesOpen, request, openSurfaces());
+    if (pendingQuickNotesOpen === request) pendingQuickNotesOpen = null;
+    if (!applies) return;
     showQuickNotes = true;
+    showNotifications = false;
     showMusicPanel = false;
     showPomodoroMenu = false;
     showPerfMenu = false;
@@ -132,8 +175,32 @@
     settingsLauncher.close();
   }
 
+  // A summary system notification asks for the notifications list; the list opens like its button would.
+  $effect(() => {
+    const request = notificationsLauncher.request;
+    if (!request) return;
+    untrack(() => {
+      notificationsLauncher.consume(request);
+      if (isHostWindow && !lockedByThemeEditor) openNotifications();
+    });
+  });
+
+  // A note opened from outside the title bar, such as by a reminder notification, needs the panel showing first. An
+  // open that another surface cancels drops the request, so a later manual open does not jump to that note.
+  $effect(() => {
+    const request = quickNotesLauncher.request;
+    if (!request) return;
+    untrack(() => {
+      if (showQuickNotes || pendingQuickNotesOpen) return;
+      void openQuickNotes().then(() => {
+        if (!showQuickNotes) quickNotesLauncher.consume(request);
+      });
+    });
+  });
+
   function openMusicPanel(): void {
     showMusicPanel = true;
+    showNotifications = false;
     showQuickNotes = false;
     showPomodoroMenu = false;
     showPerfMenu = false;
@@ -149,6 +216,27 @@
       return;
     }
     openMusicPanel();
+  }
+
+  function openNotifications(): void {
+    showNotifications = true;
+    showQuickNotes = false;
+    showMusicPanel = false;
+    showPomodoroMenu = false;
+    showPerfMenu = false;
+    showTitleBarMenu = false;
+    showTabContextMenu = false;
+    tabContextId = null;
+    showUtilityOverflowMenu = false;
+    showThemeQuickSwitcher = false;
+    settingsLauncher.close();
+  }
+
+  /** Opens or closes the notifications list from its shortcut, where its button would work. */
+  function toggleNotifications(): void {
+    if (!isHostWindow || lockedByThemeEditor) return;
+    if (showNotifications) showNotifications = false;
+    else openNotifications();
   }
 
   async function raiseWithMusicPanel(): Promise<void> {
@@ -190,6 +278,7 @@
   function openThemeQuickSwitcher() {
     if (lockedByThemeEditor) return;
     if (!perfPinned) showPerfMenu = false;
+    showNotifications = false;
     settingsLauncher.close();
     showPomodoroMenu = false;
     showTitleBarMenu = false;
@@ -200,6 +289,7 @@
   }
 
   function openSettings(section?: SectionId) {
+    showNotifications = false;
     showPomodoroMenu = false;
     showUtilityOverflowMenu = false;
     showQuickNotes = false;
@@ -211,11 +301,12 @@
     showResetConfirm = false;
     pomodoro.stopSession();
     clearAssetUrlCache();
-    await invoke("reset_database");
+    await resetLocalData();
   }
 
   function activateOverflowControl(id: TitleBarControlId) {
     if (overflowControlDisabled(id)) return;
+    showNotifications = false;
     showPomodoroMenu = false;
     showUtilityOverflowMenu = false;
     if (id === "theme") {
@@ -290,6 +381,7 @@
     resetZoom: () => zoom.reset(),
     toggleMusic: toggleMusicPanel,
     toggleQuickNotes: () => { void toggleQuickNotes(); },
+    toggleNotifications,
     toggleDiagnostics: togglePerfMenu,
     openShortcutHelp: () => { if (!lockedByThemeEditor) openSettings("shortcuts"); },
   });
@@ -306,19 +398,25 @@
     },
   });
 
-  const titleBarControls: { id: TitleBarControlId; label: () => string }[] = [
+  const titleBarControlOptions: { id: Extract<TitleBarControlId, TitleBarIconId>; label: () => string; shortcut?: string }[] = [
     { id: "pomodoro", label: () => t("titleBar.control.pomodoro") },
-    { id: "music", label: () => t("titleBar.control.music") },
-    { id: "theme", label: () => t("titleBar.control.theme") },
-    { id: "performance", label: () => t("titleBar.control.performance") },
-    { id: "settings", label: () => t("titleBar.control.settings") },
+    { id: "music", label: () => t("titleBar.control.music"), shortcut: TITLE_BAR_SHORTCUTS.music },
+    { id: "theme", label: () => t("titleBar.control.theme"), shortcut: TITLE_BAR_SHORTCUTS.themeToggle },
+    { id: "performance", label: () => t("titleBar.control.performance"), shortcut: TITLE_BAR_SHORTCUTS.diagnostics },
+    { id: "notifications", label: () => t("titleBar.control.notifications"), shortcut: TITLE_BAR_SHORTCUTS.notifications },
+    { id: "settings", label: () => t("titleBar.control.settings"), shortcut: TITLE_BAR_SHORTCUTS.settings },
   ];
+  /** The icons that can be hidden, in the order the title bar shows them. */
+  const titleBarControls = $derived(
+    preferences.titleBarOrder.flatMap((id) => titleBarControlOptions.filter((control) => control.id === id)),
+  );
 
-  const TITLE_BAR_MENU_WIDTH = FLOATING_WIDTH.sm;
+  const TITLE_BAR_MENU_MAX_WIDTH = FLOATING_WIDTH.lg;
   const TAB_CONTEXT_MENU_MAX_WIDTH = 260;
   const MENU_EDGE_GAP = 8;
   const themeEditorLockedControlIds = new Set<TitleBarControlId>([
     "theme",
+    "notifications",
     "settings",
   ]);
   const TITLE_BAR_ICON_COLOR_CLASS = "text-foreground/68 dark:text-white/76";
@@ -335,11 +433,7 @@
     return ids;
   });
   const overflowActionControls = $derived(
-    titleBarControls.filter((control) =>
-      control.id !== "compactTabs"
-      && preferences.titleBarVisibility[control.id]
-      && compactOverflowIds.has(control.id),
-    ),
+    titleBarControls.filter((control) => preferences.titleBarVisibility[control.id] && compactOverflowIds.has(control.id)),
   );
   function titleBarControlVisible(id: TitleBarControlId): boolean {
     return preferences.titleBarVisibility[id] && !compactOverflowIds.has(id);
@@ -359,6 +453,11 @@
 
     if (showUtilityOverflowMenu && e.key === "Escape") {
       showUtilityOverflowMenu = false;
+      return;
+    }
+
+    if (showNotifications && e.key === "Escape") {
+      showNotifications = false;
       return;
     }
 
@@ -385,6 +484,7 @@
   function openTitleBarMenu(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
+    showNotifications = false;
     showPomodoroMenu = false;
     showQuickNotes = false;
     showMusicPanel = false;
@@ -393,13 +493,15 @@
 
     const left = Math.min(
       Math.max(MENU_EDGE_GAP, e.clientX),
-      Math.max(MENU_EDGE_GAP, window.innerWidth - TITLE_BAR_MENU_WIDTH - MENU_EDGE_GAP),
+      Math.max(MENU_EDGE_GAP, window.innerWidth - FLOATING_WIDTH.sm - MENU_EDGE_GAP),
     );
     const top = Math.max(MENU_EDGE_GAP, e.clientY);
     titleBarMenuStyle = [
       `left: ${left}px`,
       `top: ${top}px`,
-      `width: ${TITLE_BAR_MENU_WIDTH}px`,
+      "width: max-content",
+      `min-width: ${FLOATING_WIDTH.sm}px`,
+      `max-width: min(${TITLE_BAR_MENU_MAX_WIDTH}px, calc(100vw - ${MENU_EDGE_GAP * 2}px))`,
       `max-height: calc(100vh - ${top + MENU_EDGE_GAP}px)`,
     ].join("; ");
     showTitleBarMenu = true;
@@ -408,6 +510,7 @@
   function openTabContextMenu(e: MouseEvent, tabId: string) {
     e.preventDefault();
     e.stopPropagation();
+    showNotifications = false;
     showPomodoroMenu = false;
     showQuickNotes = false;
     showMusicPanel = false;
@@ -427,7 +530,7 @@
       "width: max-content",
       "min-width: 196px",
       `max-width: min(${TAB_CONTEXT_MENU_MAX_WIDTH}px, calc(100vw - ${MENU_EDGE_GAP * 2}px))`,
-      `max-height: calc(100vh - ${top + MENU_EDGE_GAP}px)`,
+      `max-height: calc(100vh - ${MENU_EDGE_GAP * 2}px)`,
     ].join("; ");
   }
 
@@ -439,19 +542,7 @@
     if (tabId) action(tabId);
   }
 
-  function detachBlockReason(block: WorkspaceTabDetachBlock | null): string | null {
-    if (block === null) return null;
-    return block === "last-tab" ? t("titleBar.onlyTabInWindow") : t("titleBar.moveToNewWindowUnavailable");
-  }
-
-  const contextDetachBlockReason = $derived(tabContextId ? detachBlockReason(tabs.detachBlock(tabContextId)) : null);
-
-  const contextLockAction = $derived.by((): "lock" | "unlock" | null => {
-    const tab = tabs.tabs.find((candidate) => candidate.id === tabContextId);
-    if (!tab) return null;
-    if (tab.locked) return "unlock";
-    return workspaceTabLockLevel(tab) ? "lock" : null;
-  });
+  const contextDetachBlock = $derived<WorkspaceTabDetachBlock | null>(tabContextId ? tabs.detachBlock(tabContextId) : null);
 
   /**
    * A tab in a split arranges that split. The active tab opens a new tab beside it, and any other tab can show
@@ -470,12 +561,47 @@
       };
     }
     if (id === tabs.activeTabId) {
-      const kinds = tabs.splitKinds();
-      const blockReason = kinds.length > 0 ? null : t("titleBar.split.tabLimitBlocked");
-      return { kind: "open-new", kinds, blockReason };
+      return { kind: "open-new", blockReason: tabs.canAddTab ? null : t("titleBar.split.tabLimitBlocked") };
     }
     return tabs.canOpenInSplit(id) ? { kind: "open" } : null;
   });
+
+  /** The tabs Close other tabs closes: every other tab but the pinned ones, as in a browser. */
+  function otherTabIds(id: string): string[] {
+    return tabs.tabs.filter((tab) => tab.id !== id && !tab.pinned).map((tab) => tab.id);
+  }
+
+  /** The tabs Close tabs to the right closes, which leaves pinned tabs open. */
+  function unpinnedTabIdsAfter(id: string): string[] {
+    const after = new Set(tabs.tabIdsAfter(id));
+    return tabs.tabs.filter((tab) => after.has(tab.id) && !tab.pinned).map((tab) => tab.id);
+  }
+
+  /** What the tab context menu needs to know about the tab it opened on. */
+  const contextTabTarget = $derived.by((): TabMenuTarget | null => {
+    const id = tabContextId;
+    const tab = id ? tabs.tabs.find((candidate) => candidate.id === id) : undefined;
+    if (!tab) return null;
+    return {
+      pinned: tab.pinned,
+      grouped: tab.groupId !== null,
+      canReload: tab.location !== null,
+      canAddTab: tabs.canAddTab,
+      canCloseOthers: otherTabIds(tab.id).length > 0,
+      canCloseToRight: unpinnedTabIdsAfter(tab.id).length > 0,
+      otherGroups: tabs.groups
+        .filter((group) => group.id !== tab.groupId)
+        .map((group) => ({ id: group.id, label: workspaceTabGroupLabel(group, t), color: group.color })),
+    };
+  });
+
+  /** Put the tab in a new group and name it right away, as a browser does. */
+  async function addTabToNewGroup(id: string): Promise<void> {
+    const groupId = tabs.createGroup(id);
+    if (!groupId) return;
+    await tick();
+    titleBarTabs?.editGroup(groupId);
+  }
 
   function toggleTitleBarControl(id: TitleBarControlId) {
     preferences.toggleTitleBarControl(id);
@@ -498,7 +624,7 @@
   <TitleBarTabs
     bind:this={titleBarTabs}
     pomodoroMenuOpen={showPomodoroMenu}
-    onVolumeWheel={(event) => mediaControls?.handleVolumeWheel(event)}
+    onVolumeWheel={(event) => titleBarIcons?.handleVolumeWheel(event)}
     onOpenContextMenu={openTabContextMenu}
     trackEnd={tabTrackEnd}
   />
@@ -507,50 +633,48 @@
   <div bind:this={tabTrackEnd} data-tauri-drag-region class="min-w-8 flex-1 self-stretch"></div>
 
   <!-- Utility buttons -->
-  <div class="flex shrink-0 items-center gap-0.5">
-    <TitleBarMediaControls
-      bind:this={mediaControls}
-      showPomodoro={titleBarControlVisible("pomodoro")}
-      showMusic={titleBarControlVisible("music")}
-      quickNotesOpen={showQuickNotes}
-      musicPanelOpen={showMusicPanel}
-      bind:showMenu={showPomodoroMenu}
-      onMenuOpened={() => {
-        showPerfMenu = false;
-        showTitleBarMenu = false;
-        showUtilityOverflowMenu = false;
-        showQuickNotes = false;
-        showMusicPanel = false;
-      }}
-      onToggleQuickNotes={() => { void toggleQuickNotes(); }}
-      onToggleMusic={toggleMusicPanel}
-    />
-
-    <TitleBarUtilityControls
-      showTheme={titleBarControlVisible("theme")}
-      showPerformance={titleBarControlVisible("performance")}
-      showSettings={titleBarControlVisible("settings")}
-      themeIsDark={theme.isDark}
-      {lockedByThemeEditor}
-      bind:showOverflow={showUtilityOverflowMenu}
-      overflowControls={overflowActionControls.map((control) => ({
-        id: control.id,
-        label: control.label(),
-        disabled: overflowControlDisabled(control.id),
-      }))}
-      onToggleTheme={toggleTheme}
-      onTogglePerformance={togglePerfMenu}
-      onOpenSettings={() => openSettings()}
-      onActivateOverflow={activateOverflowControl}
-      onOverflowOpened={() => {
-        showPomodoroMenu = false;
-        showPerfMenu = false;
-        showQuickNotes = false;
-        showMusicPanel = false;
-      }}
-    />
-
-  </div>
+  <TitleBarIcons
+    bind:this={titleBarIcons}
+    order={preferences.titleBarOrder}
+    controlVisible={titleBarControlVisible}
+    notificationsAvailable={isHostWindow}
+    quickNotesOpen={showQuickNotes}
+    musicPanelOpen={showMusicPanel}
+    themeIsDark={theme.isDark}
+    {lockedByThemeEditor}
+    bind:showPomodoroMenu
+    bind:showNotifications
+    bind:showOverflow={showUtilityOverflowMenu}
+    overflowControls={overflowActionControls.map((control) => ({
+      id: control.id,
+      label: control.label(),
+      disabled: overflowControlDisabled(control.id),
+    }))}
+    onReorder={preferences.setTitleBarOrder}
+    onMenuOpened={() => {
+      showNotifications = false;
+      showPerfMenu = false;
+      showTitleBarMenu = false;
+      showUtilityOverflowMenu = false;
+      showQuickNotes = false;
+      showMusicPanel = false;
+    }}
+    onToggleQuickNotes={() => { void toggleQuickNotes(); }}
+    onToggleMusic={toggleMusicPanel}
+    onToggleTheme={toggleTheme}
+    onTogglePerformance={togglePerfMenu}
+    onOpenSettings={() => openSettings()}
+    onOpenHelp={() => onboardingReplay.open()}
+    onNotificationsOpened={openNotifications}
+    onActivateOverflow={activateOverflowControl}
+    onOverflowOpened={() => {
+      showNotifications = false;
+      showPomodoroMenu = false;
+      showPerfMenu = false;
+      showQuickNotes = false;
+      showMusicPanel = false;
+    }}
+  />
 
   <TitleBarWindowControls
     isMaximized={windowController.isMaximized}
@@ -576,25 +700,31 @@
   bind:showTabContextMenu
   bind:tabContextId
   {tabContextMenuStyle}
-  moveToNewWindowBlockReason={contextDetachBlockReason}
+  moveToNewWindowBlock={contextDetachBlock}
+  tabTarget={contextTabTarget}
   canReopenTab={tabs.closed.length > 0}
-  lockAction={contextLockAction}
   splitMenu={contextSplitMenu}
   bind:showTitleBarMenu
   {titleBarMenuStyle}
-  controls={titleBarControls.map((control) => ({
+  controls={titleBarControls.filter((control) => isHostWindow || control.id !== "notifications").map((control) => ({
     id: control.id,
     label: control.label(),
+    shortcut: control.shortcut,
   }))}
+  onNewTabToRight={() => runTabContextAction((id) => tabs.newTab({ afterId: id }))}
+  onAddToNewGroup={() => runTabContextAction((id) => void addTabToNewGroup(id))}
+  onAddToGroup={(groupId) => runTabContextAction((id) => tabs.setGroup(id, groupId))}
+  onRemoveFromGroup={() => runTabContextAction((id) => tabs.setGroup(id, null))}
   onMoveToNewWindow={tabWindowController.moveToNewWindow}
+  onReload={() => runTabContextAction((id) => tabs.reload(id))}
+  onDuplicate={() => runTabContextAction((id) => tabs.duplicate(id))}
+  onTogglePin={() => runTabContextAction((id) => tabs.setPinned(id, !tabs.tabs.find((tab) => tab.id === id)?.pinned))}
   onCloseTab={() => runTabContextAction((id) => tabs.close(id))}
+  onCloseOtherTabs={() => runTabContextAction((id) => tabs.closeMany(otherTabIds(id)))}
+  onCloseTabsToRight={() => runTabContextAction((id) => tabs.closeMany(unpinnedTabIdsAfter(id)))}
   onReopenTab={() => runTabContextAction(() => tabs.reopen())}
-  onToggleLock={() => {
-    const lock = contextLockAction === "lock";
-    runTabContextAction((id) => tabs.setLocked(id, lock));
-  }}
   onOpenInSplit={() => runTabContextAction((id) => tabs.openInSplit(id))}
-  onOpenKindInSplit={(kind) => runTabContextAction(() => tabs.openKindInSplit(kind))}
+  onOpenNewInSplit={() => runTabContextAction(() => tabs.openNewInSplit())}
   onUnsplit={() => runTabContextAction((id) => tabs.unsplit(id))}
   onCloseSplitSide={(side) => runTabContextAction((id) => tabs.closeSplitSide(id, side))}
   onTurnSplit={() => {

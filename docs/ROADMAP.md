@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap records delivery horizons, not implementation history or feature design. Ganbaru develops across several domains in parallel, so it groups work by outcome rather than numbered phases. Detailed behavior and current status belong in the [feature index](features/README.md) and feature specifications.
+This roadmap records delivery horizons, not implementation history or feature design. Ganbaru develops several domains in parallel, so the roadmap groups work by outcome instead of numbered phases. The [feature index](features/README.md) and feature specifications own detailed behavior and current status.
 
 ## Implemented foundation
 
@@ -13,11 +13,18 @@ The repository has a substantial local desktop and Android foundation:
 - Projects with planning views, tasks, dependencies, custom fields, templates, scheduling links, and history.
 - Notes with pages, blocks, databases, templates, links, comments, assets, history, and transfer workflows.
 - Quick notes, English and Spanish localization, profiles, and customizable themes.
-- Project channels over durable native coding-agent sessions, with workspace tools, terminals, checkpoints, review, and explicit access profiles.
+- Project channels over durable native coding-agent sessions, with workspace tools, terminals, checkpoints, review, and per-channel agent access.
 - Local Music libraries and playlists with desktop and Android playback, plus YouTube integration.
 - Chromium website blocking, desktop application blocking, and consented Android application enforcement.
 - An adaptive Android shell covering the main features, portable backup and restore, and notifications.
-- Private-LAN device linking with snapshot bootstrap between one person's desktop and Android devices, plus concurrent sync, editable on every linked device, of Quick notes, portable preferences, user themes, contacts, the Music library, Projects, Calendar, distraction rules, daily distraction usage totals, distraction block history, Focus history with device activity, Chat organization, and Notes, with no vault owner, through the coordinator desktop and directly between members on the LAN, with anchored device authority (removal, quarantine, late changes, anchor handover, and a recovery kit), acknowledgements, operation body compaction, managed asset collection, and a cross-process vault lock, including Android background passes, coordinator address refresh, DNS-SD discovery, and overlay networks such as Tailscale (physical multi-device acceptance pending).
+- Device sync between one person's desktop and Android devices, with physical multi-device acceptance pending:
+  - Adding devices over a private LAN with a snapshot copy.
+  - Concurrent sync, editable on every device, with no vault owner. It covers Quick notes, portable preferences, user themes, contacts, the Music library, Projects with working folder bindings, Calendar, distraction rules, daily distraction usage totals, distraction block history, Focus history with device activity, Chat organizational content, and Notes in full.
+  - Exchange through the coordinator desktop and directly between members on the LAN.
+  - Anchored device authority: removal, quarantine, late changes, anchor handover, and a recovery kit.
+  - Acknowledgements, operation body compaction, managed asset collection, and a cross-process vault lock.
+  - Android background passes, coordinator address refresh, DNS-SD discovery, and overlay networks such as Tailscale.
+- Contacts with trust scopes. In source, contacts can share Notes pages, projects, Chat channels, and Chat conversations through shared spaces. Physical two-person acceptance is pending.
 
 Implemented does not mean release-complete on every platform. The [feature index](features/README.md) and [Android platform document](platforms/android/README.md) identify partial areas and platform limits.
 
@@ -33,7 +40,31 @@ See [Calendar](features/calendar/README.md) and [Pomodoro](features/pomodoro/REA
 
 ### Concurrent device synchronization
 
-The sync engine, signed operation log, installation writers, anchored authorization log, and LAN hub and member exchange exist, with Quick notes, portable preferences with the profile picture, user themes, contacts, the Music library, Projects, Calendar, distraction rules, daily distraction usage totals, distraction block history, Focus history with device activity, Chat organization, and Notes synced concurrently and editable on every linked device. Remaining work: physical multi-device acceptance, anchoring Chat history granted from a point to a converged position before release (see [Chat security](data/security/chat.md#revocation)), collaborative text, and physical acceptance of the optional user-hosted relay and always-on anchor. See [Device linking and synchronization](data/sync.md).
+The sync engine, signed operation log, installation writers, anchored authorization log, and LAN hub and member exchange exist. All domains listed under device sync above sync concurrently and are editable on every device. Portable preferences include the profile picture.
+
+Remaining work:
+
+- Physical multi-device acceptance.
+- Anchoring Chat history granted from a point to a converged position before release. See [Chat security](data/security/chat.md#revocation).
+- Physical acceptance of the optional user-hosted relay and always-on anchor.
+
+Merging text saved concurrently in one block is planned, and character-level merging is deferred. Such edits stay a conflict card. See [Sync](data/sync.md).
+
+### Human collaboration
+
+These parts exist in source: contacts, shared spaces for Notes pages, projects, Chat channels, and Chat conversations, invitations and invitation codes, access levels, removal, stopping sharing, and ownership transfer. Collaboration is separate from syncing one person's devices. Delivery goes through the sharer's relay.
+
+Remaining work:
+
+- Groups.
+- Calendar invitations.
+- Notes folder sharing.
+- Direct conversations outside a shared project.
+- Telling the sender of a decline.
+- The history boundary at acceptance.
+- Physical two-person acceptance.
+
+See [Contacts and invitations](features/collaboration/README.md), its [user guide](features/collaboration/guide.md), and [Collaboration security](data/security/collaboration.md#known-limits).
 
 ### Android release readiness
 
@@ -48,7 +79,7 @@ See [Android](platforms/android/README.md).
 
 - Finish incomplete planning, database, editor, transfer, and history workflows without weakening the source-of-truth model.
 - Keep large collections bounded as they grow.
-- Refine project-to-Calendar and project-to-Notes transitions around accepted commitments rather than duplicated state.
+- Refine project-to-Calendar and project-to-Notes transitions around accepted commitments instead of duplicated state.
 
 See [Projects](features/projects/README.md) and [Notes](features/notes/README.md).
 
@@ -77,39 +108,35 @@ Morning and evening diary flows with mood and energy baselines, and an Android s
 
 ### Human work environments
 
-Saved desktop environments that prepare applications, browser resources, Music, distraction rules, and project context when a Calendar block begins. They never grant AI execution authority. See [Work environments](features/work-environments.md) and [Edge panel](features/edge-panel.md).
+Saved desktop environments prepare applications, browser resources, Music, distraction rules, and project context when a Calendar occurrence begins. They never grant AI execution authority. See [Work environments](features/work-environments.md) and [Edge panel](features/edge-panel.md).
 
 ### Structured project delegation
 
-Reviewable planning proposals, task-linked agent runs, assignment and review workflows, budgets, and sustainable work-in-progress limits on top of Projects and Chat. A person approves commitments before Projects or Calendar change. See [Guided planning and review](features/projects/guided-planning.md) and [Agents and coordination](features/chat/agents-and-coordination.md).
+Reviewable planning proposals, task-linked agent runs, assignment and review workflows, and sustainable work-in-progress limits, on top of Projects and Chat. A person approves commitments before Projects or Calendar change. See [Guided planning and review](features/projects/guided-planning.md) and [Agents and coordination](features/chat/agents-and-coordination.md).
 
 ## Later outcomes
 
-### Human collaboration
-
-Multi-person collaboration with resource-scoped authorization, invitations, revocation, and permission-safe derived data. This is separate from linking one person's devices. The experience is specified in [Contacts and invitations](features/collaboration/README.md); delivery belongs to [Device linking and synchronization](data/sync.md).
-
 ### General BYOK assistants and external access
 
-Hosted and local BYOK assistants through the same agent, permission, and provenance model, plus a separately authorized external MCP service. Native coding-provider trust is never reused as general Ganbaru authority. See [AI integration](features/ai/README.md).
+Hosted and local BYOK assistants use the same agent, permission, and provenance model. A separately authorized external MCP service follows the same model. Native coding-provider trust is never reused as general Ganbaru authority. See [AI integration](features/ai/README.md).
 
 ### Additional platforms and interoperability
 
 - macOS and iOS after Apple hardware and release infrastructure are available.
 - Firefox after shared browser-rule semantics and native-host packaging are stable.
 - Broader iCalendar conformance backed by fixtures and evidence.
+- A command line for everyday use of a vault, as subcommands of the desktop `ganbaru` binary. `ganbaru-server` stays the separate self-hosted server program.
 
 See [Platforms](platforms/README.md) and [iCalendar compatibility](interop/icalendar/README.md).
 
 ## Deferred
 
-Gamification remains deliberately deferred. It must reflect genuine progress, protect recovery, avoid paid chance mechanics, and never become a prerequisite for the core app. See [Gamification](features/gamification.md).
+Gamification stays deliberately deferred. It must reflect genuine progress, protect recovery, avoid paid chance mechanics, and never become a prerequisite for the core app. See [Gamification](features/gamification.md).
 
 ## Dependency rules
 
 - Diary and sleep build on the existing vault, notification, Calendar, Pomodoro, and Android foundations.
 - Work environments depend on stable Calendar activation, Music, and anti-distraction adapters.
 - Structured delegation depends on Projects, Notes, Chat, and access control.
-- Human collaboration depends on domain-specific sync operations and permission-safe derived data.
 - BYOK assistants and external MCP depend on the same identity, authorization, and provenance rules as local coordination.
 - Apple platform releases depend on build and signing capability, not on unrelated feature completion.

@@ -3,19 +3,17 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Blocked during focus</title>
-    <link rel="stylesheet" href="styles.css">
+    <title>Ganbaru</title>
+    <link rel="stylesheet" href="theme.css">
+    <link rel="stylesheet" href="blocked.css">
   </head>
-  <body class="blocked-page">
-    <main class="blocked-shell" aria-labelledby="blocked-title">
-      <img id="favicon" class="site-favicon" alt="" hidden>
-      <h1 id="blocked-title"></h1>
-      <p class="blocked-copy">Stay strong and keep moving forward.</p>
-      <p id="remaining" class="blocked-time"></p>
-      <div class="blocked-actions">
-        <button id="recheck" class="primary-action" type="button">Recheck</button>
-        <button id="close" class="primary-action" type="button">Close tab</button>
-      </div>
+  <body>
+    <main id="page">
+      <img id="icon" class="site-icon missing" alt="">
+      <h1 id="title"></h1>
+      <p id="copy" class="copy"></p>
+      <p id="detail" class="detail"></p>
+      <button id="close" type="button"></button>
     </main>
     <script src="blocked.js" type="module"></script>
   </body>

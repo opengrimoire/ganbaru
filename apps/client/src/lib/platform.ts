@@ -11,6 +11,7 @@ export const PLATFORM_CAPABILITIES = [
   "view.chat",
   "view.music",
   "chat.local-execution",
+  "distractions.browser-extension",
   "content.managed-image-downloads",
   "notes.external-image-references",
   "music.context-assignments",
@@ -54,6 +55,7 @@ const DESKTOP_CAPABILITIES = Object.freeze([
   "view.chat",
   "view.music",
   "chat.local-execution",
+  "distractions.browser-extension",
   "content.managed-image-downloads",
   "music.context-assignments",
   "music.local-file-reveal",
@@ -80,6 +82,7 @@ const ANDROID_CAPABILITIES = Object.freeze([
   "view.music",
   "music.context-assignments",
   "music.local-root-reselection",
+  "music.soundscapes",
   "notifications.native-scheduling",
   "system.android-back",
 ] satisfies PlatformCapability[]);

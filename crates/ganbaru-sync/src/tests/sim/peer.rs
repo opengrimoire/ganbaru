@@ -23,6 +23,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
 
 use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceRole, Entry, Envelope, LateResolution, LateRow, ProposalRejection, Remove,
@@ -219,7 +220,7 @@ async fn store_pages(rng: &mut Rng, to: &mut Replica, ops: &[Vec<u8>]) -> (bool,
 /// writers of `skipped` devices, the way one direction of a peer exchange does: the pages of
 /// writers that carry authorization entries first and applied, then the rest. Returns whether
 /// `to` stored anything new.
-async fn forward(
+pub(super) async fn forward(
     rng: &mut Rng,
     from: &mut Replica,
     to: &mut Replica,
@@ -265,7 +266,7 @@ async fn forward(
 /// ahead of the operation lanes: past a held lane, past a fork, and whatever the operation
 /// vectors cover. Draws nothing from the simulation's random source. Returns whether `to` stored
 /// anything new.
-async fn pull_record_pages(from: &mut Replica, to: &mut Replica) -> bool {
+pub(super) async fn pull_record_pages(from: &mut Replica, to: &mut Replica) -> bool {
     let mut cursor = RecordCursor::default();
     let mut stored = false;
     for _ in 0..RECORD_ROUNDS {
@@ -298,7 +299,7 @@ async fn pull_record_pages(from: &mut Replica, to: &mut Replica) -> bool {
 /// `from`, until nothing more arrives. A forked writer's records past its fork reach other
 /// replicas only this way, since operation vectors stop at the fork. Draws nothing from the
 /// simulation's random source. Returns whether `to` stored anything new.
-async fn fetch_wanted_records(from: &mut Replica, to: &mut Replica) -> bool {
+pub(super) async fn fetch_wanted_records(from: &mut Replica, to: &mut Replica) -> bool {
     let mut stored = false;
     for _ in 0..RECORD_ROUNDS {
         let wants = to
@@ -363,7 +364,7 @@ async fn hash_at(replica: &mut Replica, writer: WriterId, seq: u64) -> Option<[u
 /// two branches of one writer apart when they have the same length, and a peer topology lets a
 /// member store one branch from a copy while the anchor stores the other. Returns whether
 /// either side stored new evidence.
-async fn probe_forks(x: &mut Replica, y: &mut Replica) -> bool {
+pub(super) async fn probe_forks(x: &mut Replica, y: &mut Replica) -> bool {
     let (vx, vy) = (x.stored_vector().await, y.stored_vector().await);
     let mut found = false;
     for (writer, seq) in vx.iter() {
@@ -1565,6 +1566,31 @@ impl PeerSim {
             .recovery_entries(&mut replica.conn, &replica.ctx)
             .await
             .unwrap();
+        let mut offers: BTreeMap<&str, usize> = BTreeMap::new();
+        for entry in &recovery {
+            let table = replica.engine.manifest().table(entry.table).unwrap();
+            *offers.entry(table.name).or_default() += 1;
+        }
+        let status = replica
+            .engine
+            .status(&mut replica.conn, &replica.ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            status.recovery.iter().copied().collect::<BTreeMap<_, _>>(),
+            offers,
+            "node {node} counts other recovery offers than it lists"
+        );
+        let mut open: BTreeMap<&str, usize> = BTreeMap::new();
+        for conflict in &conflicts {
+            let table = replica.engine.manifest().table(conflict.table).unwrap();
+            *open.entry(table.name).or_default() += 1;
+        }
+        assert_eq!(
+            status.conflicts.iter().copied().collect::<BTreeMap<_, _>>(),
+            open,
+            "node {node} counts other conflicts than it lists"
+        );
         let late = replica
             .engine
             .late_changes(&mut replica.conn, &replica.ctx)
@@ -1612,7 +1638,7 @@ async fn run(seed: u64) -> BTreeMap<&'static str, u64> {
     peers.tally
 }
 
-/// Scenarios every shard of the default seed count must run at least once.
+/// Scenarios the shards of the default seed count must run at least once between them.
 const EXPECTED: &[&str] = &[
     "exchange between members",
     "partition",
@@ -1632,6 +1658,10 @@ const EXPECTED: &[&str] = &[
     "late change discarded",
 ];
 
+/// Shards of the default seed count that finished, and the scenarios they ran together.
+static FINISHED: Mutex<(BTreeSet<u64>, BTreeMap<&'static str, u64>)> =
+    Mutex::new((BTreeSet::new(), BTreeMap::new()));
+
 fn run_shard(shard: u64) {
     block_on(async {
         let mut tally: BTreeMap<&'static str, u64> = BTreeMap::new();
@@ -1642,11 +1672,22 @@ fn run_shard(shard: u64) {
             }
             runs += 1;
         }
-        if number(SEED_VARIABLE).is_none() && runs >= DEFAULT_SEEDS / SHARDS {
+        if number(SEED_VARIABLE).is_some() || runs < DEFAULT_SEEDS / SHARDS {
+            return;
+        }
+        // The shard that finishes last checks the scenarios of every shard, so a run of only
+        // some shards checks nothing.
+        let mut finished = FINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+        let (shards, combined) = &mut *finished;
+        shards.insert(shard);
+        for (scenario, count) in tally {
+            *combined.entry(scenario).or_default() += count;
+        }
+        if shards.len() == SHARDS as usize {
             for scenario in EXPECTED {
                 assert!(
-                    tally.contains_key(scenario),
-                    "shard {shard} never ran scenario {scenario}: {tally:?}"
+                    combined.contains_key(scenario),
+                    "the shards never ran scenario {scenario}: {combined:?}"
                 );
             }
         }

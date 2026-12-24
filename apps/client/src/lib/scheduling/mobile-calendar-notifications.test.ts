@@ -40,6 +40,7 @@ describe("mobile Calendar notification delivery", () => {
       {
         nowMs: new Date(2026, 7, 28, 8, 0).getTime(),
         locale: "en-US",
+        timeFormat: "24h",
         t,
         titleFallback: "Calendar event",
       },
@@ -68,6 +69,7 @@ describe("mobile Calendar notification delivery", () => {
       {
         nowMs: new Date(2026, 7, 28, 8, 0).getTime(),
         locale: "en-US",
+        timeFormat: "24h",
         t,
         titleFallback: "Calendar event",
       },
@@ -81,7 +83,7 @@ describe("mobile Calendar notification delivery", () => {
     const deliveries = buildNativeCalendarNotifications([event({
       start: "2024-11-03 01:30", end: "2024-11-03 01:45", timezone: "America/New_York",
       startInstant, endInstant: "2024-11-03T06:45:00.000Z", notifications: [10],
-    })], { nowMs: Date.parse("2024-11-03T05:00:00Z"), locale: "en-US", t, titleFallback: "Event" });
+    })], { nowMs: Date.parse("2024-11-03T05:00:00Z"), locale: "en-US", timeFormat: "24h", t, titleFallback: "Event" });
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0].scheduledAtEpochMs).toBe(Date.parse(startInstant) - 10 * 60_000);
   });
@@ -92,6 +94,7 @@ describe("mobile Calendar notification delivery", () => {
       {
         nowMs: new Date(2026, 7, 28, 8, 0).getTime(),
         locale: "en-US",
+        timeFormat: "24h",
         t,
         titleFallback: "Calendar event",
       },
@@ -109,6 +112,7 @@ describe("mobile Calendar notification delivery", () => {
       {
         nowMs: new Date(2026, 7, 28, 8, 0).getTime(),
         locale: "en-US",
+        timeFormat: "24h",
         t,
         titleFallback: "Calendar event",
       },

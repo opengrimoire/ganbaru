@@ -24,67 +24,6 @@ pub(super) async fn commit(
         .map_err(|error| MusicLibraryError::database(context, error))
 }
 
-/// Makes a playlist's intended uses equal `uses`, inserting and deleting only the differences.
-/// Returns whether any row changed.
-pub(super) async fn replace_intended_uses(
-    transaction: &mut Transaction<'_, Sqlite>,
-    playlist_id: &str,
-    uses: &[MusicIntendedUse],
-) -> MusicLibraryResult<bool> {
-    let stored: Vec<String> = sqlx::query_scalar(
-        "SELECT intended_use FROM music_playlist_intended_uses WHERE playlist_id = ?",
-    )
-    .bind(playlist_id)
-    .fetch_all(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("load playlist intended uses", error))?;
-    let desired = uses.iter().map(AsRef::as_ref).collect::<Vec<&str>>();
-    let mut changed = false;
-    for value in stored
-        .iter()
-        .filter(|value| !desired.contains(&value.as_str()))
-    {
-        sqlx::query(
-            "DELETE FROM music_playlist_intended_uses WHERE playlist_id = ? AND intended_use = ?",
-        )
-        .bind(playlist_id)
-        .bind(value)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("remove playlist intended use", error))?;
-        changed = true;
-    }
-    for value in desired {
-        if stored.iter().any(|stored| stored == value) {
-            continue;
-        }
-        changed |= insert_intended_use(transaction, playlist_id, value).await?;
-    }
-    Ok(changed)
-}
-
-/// Adds one intended use to a playlist unless it is already there. Returns whether a row was
-/// inserted.
-pub(super) async fn insert_intended_use(
-    transaction: &mut Transaction<'_, Sqlite>,
-    playlist_id: &str,
-    intended_use: &str,
-) -> MusicLibraryResult<bool> {
-    let sync_key = sync_keys::intended_use_key(playlist_id, intended_use)?;
-    let inserted = sqlx::query(
-        "INSERT INTO music_playlist_intended_uses (playlist_id, intended_use, sync_key)
-         VALUES (?, ?, ?)
-         ON CONFLICT DO NOTHING",
-    )
-    .bind(playlist_id)
-    .bind(intended_use)
-    .bind(sync_key)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| map_database_error("save music playlist intended use", error))?;
-    Ok(inserted.rows_affected() > 0)
-}
-
 /// Makes an item's signals equal `signals`, inserting and deleting only the differences.
 /// Returns whether any row changed.
 pub(super) async fn replace_item_signals(
@@ -173,9 +112,6 @@ pub async fn create_playlist(
     .execute(&mut *transaction)
     .await
     .map_err(|error| map_database_error("create music playlist", error))?;
-    for intended_use in request.intended_uses {
-        insert_intended_use(&mut transaction, &request.id, intended_use.as_ref()).await?;
-    }
     commit(transaction, "commit create music playlist").await?;
     Ok(MusicWriteReceipt {
         id: request.id,
@@ -188,13 +124,6 @@ pub async fn update_playlist(
     request: MusicPlaylistUpdate,
 ) -> MusicLibraryResult<MusicWriteReceipt> {
     validate_playlist_update(&request)?;
-    let protected_identity = super::defaults::built_in_music_playlist(&request.id);
-    let protected_name = protected_identity
-        .map(|playlist| playlist.name)
-        .unwrap_or(request.name.trim());
-    let protected_icon = protected_identity
-        .map(|playlist| playlist.icon)
-        .unwrap_or(request.icon.trim());
     let mut transaction = pool
         .begin()
         .await
@@ -212,22 +141,22 @@ pub async fn update_playlist(
         }
         Some(_) => {}
     }
-    let row_changed = sqlx::query(
+    let changed = sqlx::query(
         "UPDATE music_playlists
          SET name = ?, icon = ?, shuffle_enabled = ?, mix_enabled = ?, repeat_mode = ?,
              updated_at_ms = ?, version = version + 1
          WHERE id = ?
            AND (name, icon, shuffle_enabled, mix_enabled, repeat_mode) IS NOT (?, ?, ?, ?, ?)",
     )
-    .bind(protected_name)
-    .bind(protected_icon)
+    .bind(request.name.trim())
+    .bind(request.icon.trim())
     .bind(request.shuffle_enabled)
     .bind(request.mix_enabled)
     .bind(request.repeat_mode.as_ref())
     .bind(request.updated_at_ms)
     .bind(&request.id)
-    .bind(protected_name)
-    .bind(protected_icon)
+    .bind(request.name.trim())
+    .bind(request.icon.trim())
     .bind(request.shuffle_enabled)
     .bind(request.mix_enabled)
     .bind(request.repeat_mode.as_ref())
@@ -236,19 +165,6 @@ pub async fn update_playlist(
     .map_err(|error| map_database_error("update music playlist", error))?
     .rows_affected()
         > 0;
-    let uses_changed =
-        replace_intended_uses(&mut transaction, &request.id, &request.intended_uses).await?;
-    if uses_changed && !row_changed {
-        sqlx::query(
-            "UPDATE music_playlists SET updated_at_ms = ?, version = version + 1 WHERE id = ?",
-        )
-        .bind(request.updated_at_ms)
-        .bind(&request.id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("version music playlist", error))?;
-    }
-    let changed = row_changed || uses_changed;
     if changed {
         super::search::refresh_playlist(&mut transaction, &request.id).await?;
     }
@@ -300,16 +216,6 @@ pub async fn duplicate_playlist(
     .execute(&mut *transaction)
     .await
     .map_err(|error| map_database_error("duplicate music playlist", error))?;
-    let source_uses: Vec<String> = sqlx::query_scalar(
-        "SELECT intended_use FROM music_playlist_intended_uses WHERE playlist_id = ?",
-    )
-    .bind(&request.source_playlist_id)
-    .fetch_all(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("duplicate playlist intended uses", error))?;
-    for intended_use in source_uses {
-        insert_intended_use(&mut transaction, &request.new_playlist_id, &intended_use).await?;
-    }
     duplicate_memberships(
         &mut transaction,
         &request.source_playlist_id,
@@ -382,7 +288,6 @@ async fn delete_impact_in_transaction(
     transaction: &mut Transaction<'_, Sqlite>,
     playlist_id: &str,
 ) -> MusicLibraryResult<MusicPlaylistDeleteImpact> {
-    super::defaults::reject_built_in_playlist_delete(playlist_id)?;
     if !playlist_exists(transaction, playlist_id).await? {
         return Err(MusicLibraryError::not_found("music playlist", playlist_id));
     }
@@ -931,72 +836,6 @@ pub async fn remove_snooze(
         ));
     }
     Ok(())
-}
-
-pub async fn upsert_source_collection(
-    pool: &SqlitePool,
-    request: MusicCollectionWrite,
-) -> MusicLibraryResult<MusicWriteReceipt> {
-    let identity_key = validate_collection_write(&request)?;
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|error| MusicLibraryError::database("begin source collection save", error))?;
-    let existing: Option<(String, i64)> =
-        sqlx::query_as("SELECT id, version FROM music_source_collections WHERE identity_key = ?")
-            .bind(&identity_key)
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(|error| MusicLibraryError::database("load source collection", error))?;
-    let receipt = match existing {
-        Some((id, version)) => {
-            let changed = sqlx::query(
-                "UPDATE music_source_collections
-                 SET name = ?, updated_at_ms = ?, version = version + 1
-                 WHERE id = ? AND name IS NOT ?",
-            )
-            .bind(request.name.trim())
-            .bind(request.updated_at_ms)
-            .bind(&id)
-            .bind(request.name.trim())
-            .execute(&mut *transaction)
-            .await
-            .map_err(|error| map_database_error("rename music source collection", error))?
-            .rows_affected();
-            MusicWriteReceipt {
-                id,
-                version: version + i64::from(changed > 0),
-            }
-        }
-        None => {
-            let id = super::identity::creatable_key(
-                &mut transaction,
-                super::identity::RetirableTable::Collections,
-                super::identity::collection_id(&identity_key),
-            )
-            .await?;
-            sqlx::query(
-                "INSERT INTO music_source_collections
-                    (id, kind, identity_key, name, local_root_id, youtube_playlist_id,
-                     created_at_ms, updated_at_ms, version)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
-            )
-            .bind(&id)
-            .bind(request.kind.as_ref())
-            .bind(&identity_key)
-            .bind(request.name.trim())
-            .bind(&request.local_root_id)
-            .bind(&request.youtube_playlist_id)
-            .bind(request.updated_at_ms)
-            .bind(request.updated_at_ms)
-            .execute(&mut *transaction)
-            .await
-            .map_err(|error| map_database_error("save music source collection", error))?;
-            MusicWriteReceipt { id, version: 1 }
-        }
-    };
-    commit(transaction, "commit source collection save").await?;
-    Ok(receipt)
 }
 
 pub async fn create_local_root(

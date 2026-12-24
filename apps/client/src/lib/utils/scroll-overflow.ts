@@ -6,6 +6,11 @@ export function hasVerticalOverflow(metrics: { scrollHeight: number; clientHeigh
   return metrics.scrollHeight - metrics.clientHeight > SCROLL_OVERFLOW_TOLERANCE;
 }
 
+/** Whether a container's content is wider than its visible area. */
+export function hasHorizontalOverflow(metrics: { scrollWidth: number; clientWidth: number }): boolean {
+  return metrics.scrollWidth - metrics.clientWidth > SCROLL_OVERFLOW_TOLERANCE;
+}
+
 /**
  * Calls `refresh` now and whenever the scroll metrics of `node` may have changed: on size changes of the node or its
  * children, and when children are added or removed. Returns a function that stops observing.
@@ -40,6 +45,22 @@ export function scrollOverflowAction(node: HTMLElement) {
     destroy() {
       stop();
       node.removeAttribute("data-scroll-overflow");
+    },
+  };
+}
+
+/**
+ * Svelte action that sets `data-text-overflow` on a one-line text container while its text is wider than it, so the
+ * stylesheet can fade the end only of text that is cut. The text sits in a child as wide as itself.
+ */
+export function textOverflowAction(node: HTMLElement) {
+  const stop = observeScrollContent(node, () => {
+    node.toggleAttribute("data-text-overflow", hasHorizontalOverflow(node));
+  });
+  return {
+    destroy() {
+      stop();
+      node.removeAttribute("data-text-overflow");
     },
   };
 }

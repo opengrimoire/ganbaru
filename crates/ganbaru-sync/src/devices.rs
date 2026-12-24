@@ -15,7 +15,7 @@ pub struct DeviceRef {
     pub own_device: bool,
 }
 
-/// Labels of the devices this device is linked with, and its own id.
+/// Labels of the devices this device is enrolled with, and its own id.
 #[derive(Clone, Debug)]
 pub struct DeviceNames {
     own: String,

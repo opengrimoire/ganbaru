@@ -58,9 +58,9 @@ pub(super) fn route_turn(
     object: Option<&Map<String, Value>>,
 ) -> Option<ChatTurnId> {
     let provider_turn = object.and_then(|value| text(value, "turnId"));
-    match (provider_turn, state.active_provider_turn_id.as_deref()) {
+    match (provider_turn, state.turn().provider_turn()) {
         (Some(actual), Some(expected)) if actual != expected => None,
-        _ => state.active_chat_turn_id.clone(),
+        _ => state.turn().chat_turn().cloned(),
     }
 }
 
@@ -129,7 +129,7 @@ pub(super) fn item_title(item: &Map<String, Value>, kind: &str) -> Option<String
         "userMessage" => Some("User message"),
         "enteredReviewMode" => Some("Entered review"),
         "exitedReviewMode" => Some("Exited review"),
-        _ => Some("Codex activity"),
+        _ => Some("OpenAI activity"),
     }?;
     Some(bounded_text(title, 512))
 }
@@ -240,7 +240,7 @@ pub(super) fn now_utc() -> ChatResult<UtcTimestamp> {
 pub(super) fn protocol_error(field: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::Protocol,
-        format!("Codex protocol field '{field}' is invalid"),
+        format!("OpenAI protocol field '{field}' is invalid"),
         true,
     )
 }
@@ -248,7 +248,7 @@ pub(super) fn protocol_error(field: &str) -> ChatError {
 pub(super) fn identifier_error(_error: String) -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Codex canonical event identity is invalid",
+        "OpenAI canonical event identity is invalid",
         false,
     )
 }

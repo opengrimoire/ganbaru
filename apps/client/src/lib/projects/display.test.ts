@@ -14,7 +14,12 @@ import {
   projectStatusBadgeClass,
   projectStatusBadgeStyle,
   projectTaskArchivedBadgeClass,
+  projectTaskHistoryEventLabel,
+  projectTaskHistoryFieldLabel,
+  projectTaskHistoryMeta,
+  type PersonLabelLookup,
 } from "./display";
+import type { ProjectTaskChangeEvent } from "./types";
 
 const t = ((key, ...args) => translateFromPartialCatalog({}, key, ...args)) as Translate;
 
@@ -123,4 +128,66 @@ describe("project display helpers", () => {
     expect(projectTagColorDotStyle(2, lightTheme)).toMatch(/^background-color: #[0-9a-f]{6};$/i);
   });
 
+});
+
+describe("task history people", () => {
+  const people: PersonLabelLookup = (personId) => {
+    if (personId === "person:own") return { name: null, isSelf: true };
+    if (personId === "person:ana") return { name: "Ana", isSelf: false };
+    return null;
+  };
+
+  function change(partial: Partial<ProjectTaskChangeEvent>): ProjectTaskChangeEvent {
+    return { id: "e1", taskId: "t1", eventType: "updated", fieldName: "assignees", occurredAt: "2026-11-27T10:00:00.000Z", ...partial };
+  }
+
+  it("names who was assigned or taken off, reading the viewer as you and an unknown id as someone", () => {
+    expect(projectTaskHistoryEventLabel(change({ newValue: "person:ana" }), t, people)).toBe("Assigned to Ana");
+    expect(projectTaskHistoryEventLabel(change({ newValue: "person:own" }), t, people)).toBe("Assigned to you");
+    expect(projectTaskHistoryEventLabel(change({ oldValue: "person:ana" }), t, people)).toBe("Took Ana off");
+    expect(projectTaskHistoryEventLabel(change({ oldValue: "person:own" }), t, people)).toBe("Took you off");
+    expect(projectTaskHistoryEventLabel(change({ newValue: "person:stranger" }), t, people)).toBe("Assigned to someone");
+    expect(projectTaskHistoryEventLabel(change({ newValue: "person:ana" }), t)).toBe("Assigned to someone");
+  });
+
+  it("names who was asked to review or taken off reviewers, apart from assignments", () => {
+    const review = (partial: Partial<ProjectTaskChangeEvent>) => change({ fieldName: "reviewers", ...partial });
+    expect(projectTaskHistoryEventLabel(review({ newValue: "person:ana" }), t, people)).toBe("Asked Ana to review");
+    expect(projectTaskHistoryEventLabel(review({ newValue: "person:own" }), t, people)).toBe("Asked you to review");
+    expect(projectTaskHistoryEventLabel(review({ oldValue: "person:ana" }), t, people)).toBe("Took Ana off reviewers");
+    expect(projectTaskHistoryEventLabel(review({ oldValue: "person:own" }), t, people)).toBe("Took you off reviewers");
+    expect(projectTaskHistoryEventLabel(review({ newValue: "person:stranger" }), t, people)).toBe("Asked someone to review");
+    expect(projectTaskHistoryFieldLabel("reviewers", t)).toBe("Reviewers");
+  });
+
+  it("names the members a person field lists and keeps its outside names and other fields as written", () => {
+    const ana = `person:${"a".repeat(32)}`;
+    const own = `person:${"o".repeat(32)}`;
+    const named: PersonLabelLookup = (personId) => {
+      if (personId === own) return { name: null, isSelf: true };
+      if (personId === ana) return { name: "Ana", isSelf: false };
+      return null;
+    };
+    const field = (partial: Partial<ProjectTaskChangeEvent>) => change({ fieldName: "custom_field:Owner", ...partial });
+    expect(projectTaskHistoryEventLabel(field({ newValue: `${ana}, Dana, ${own}` }), t, named)).toBe("Owner: empty to Ana, Dana, You");
+    expect(projectTaskHistoryEventLabel(field({ oldValue: `person:${"z".repeat(32)}`, newValue: "Dana" }), t, named)).toBe("Owner: someone to Dana");
+    expect(projectTaskHistoryEventLabel(change({ fieldName: "unmapped_field", oldValue: ana, newValue: "x" }), t, named)).toBe(`unmapped_field: ${ana} to x`);
+  });
+
+  it("names agents a task or a person field names, and a removed agent when nothing names it", () => {
+    const builder = `agent:${"0b".repeat(16)}`;
+    const removed = `agent:${"0c".repeat(16)}`;
+    const named: PersonLabelLookup = (participantId) => (participantId === builder ? { name: "Builder", isSelf: false } : null);
+    expect(projectTaskHistoryEventLabel(change({ newValue: builder }), t, named)).toBe("Assigned to Builder");
+    expect(projectTaskHistoryEventLabel(change({ fieldName: "reviewers", oldValue: removed }), t, named)).toBe("Took a removed agent off reviewers");
+    const field = change({ fieldName: "custom_field:Owner", newValue: `${builder}, Dana, ${removed}` });
+    expect(projectTaskHistoryEventLabel(field, t, named)).toBe("Owner: empty to Builder, Dana, a removed agent");
+  });
+
+  it("adds the person who made a change after its time, and leaves an event without an actor as the time only", () => {
+    expect(projectTaskHistoryMeta(change({ actorPersonId: "person:ana" }), "Today", t, people)).toBe("Today, by Ana");
+    expect(projectTaskHistoryMeta(change({ actorPersonId: "person:own" }), "Today", t, people)).toBe("Today, by you");
+    expect(projectTaskHistoryMeta(change({ actorPersonId: "person:stranger" }), "Today", t, people)).toBe("Today, by someone");
+    expect(projectTaskHistoryMeta(change({}), "Today", t, people)).toBe("Today");
+  });
 });

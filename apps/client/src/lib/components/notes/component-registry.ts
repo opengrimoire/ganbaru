@@ -13,8 +13,7 @@ export type LoadedNotesSurface =
 export type NotesOptionalComponentKind =
   | "project-history"
   | "confirm-dialog"
-  | "destination-picker"
-  | "mobile-project-picker";
+  | "destination-picker";
 
 export type LoadedNotesOptionalComponent =
   | {
@@ -28,11 +27,6 @@ export type LoadedNotesOptionalComponent =
   | {
       kind: "destination-picker";
       component: typeof import("$lib/components/notes/navigation/NotesDestinationPickerList.svelte").default;
-    }
-  | {
-      kind: "mobile-project-picker";
-      dialog: typeof import("$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte").default;
-      panels: typeof import("$lib/components/projects/pickers/ProjectPickerPanels.svelte").default;
     };
 
 const SURFACE_IMPORTERS = {
@@ -55,16 +49,6 @@ const OPTIONAL_IMPORTERS = {
     .then((module) => ({
       default: { kind: "destination-picker" as const, component: module.default },
     })),
-  "mobile-project-picker": () => Promise.all([
-    import("$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte"),
-    import("$lib/components/projects/pickers/ProjectPickerPanels.svelte"),
-  ]).then(([dialogModule, panelsModule]) => ({
-    default: {
-      kind: "mobile-project-picker" as const,
-      dialog: dialogModule.default,
-      panels: panelsModule.default,
-    },
-  })),
 } satisfies Readonly<Record<
   NotesOptionalComponentKind,
   LazyComponentImporter<LoadedNotesOptionalComponent>

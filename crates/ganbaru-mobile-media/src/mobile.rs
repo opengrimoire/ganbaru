@@ -94,6 +94,41 @@ struct ArtworkRequest<'a> {
     max_bytes: u64,
 }
 
+/// An audio document the user picked, with the read access the app persisted for it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileAudioDocument {
+    pub uri: String,
+    pub display_name: String,
+    pub mime_type: Option<String>,
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct PickAudioDocumentResponse {
+    document: Option<MobileAudioDocument>,
+}
+
+/// What the soundscape playback service shows and keeps running.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MobileSoundscapeStatus {
+    Playing,
+    Paused,
+    Idle,
+}
+
+/// A part of the app's page in page units, with the page width that maps those units to pixels.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileViewRegion {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub page_width: f64,
+}
+
 #[derive(Deserialize)]
 struct OptionalTreeResponse {
     tree: Option<MobileMediaTree>,
@@ -184,6 +219,104 @@ impl<R: Runtime> MobileMedia<R> {
                 path,
                 embedded,
                 max_bytes,
+            },
+        )
+        .await
+        .map(|response| response.data_url)
+    }
+
+    /// Lets the user pick one audio document, persists read access to it, and describes it, or
+    /// returns `None` when the picker is canceled.
+    pub async fn pick_audio_document(&self) -> Result<Option<MobileAudioDocument>, String> {
+        self.command::<PickAudioDocumentResponse>("pickAudioDocument", ())
+            .await
+            .map(|response| response.document)
+    }
+
+    /// Copies a picked audio document to `path` inside the app's private storage, reading at most
+    /// `max_bytes`. The copy replaces an earlier file at `path` only once it is complete.
+    pub async fn copy_audio_document(
+        &self,
+        uri: &str,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<(), String> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CopyRequest<'a> {
+            uri: &'a str,
+            path: &'a str,
+            max_bytes: u64,
+        }
+        self.command(
+            "copyAudioDocument",
+            CopyRequest {
+                uri,
+                path,
+                max_bytes,
+            },
+        )
+        .await
+    }
+
+    /// Releases the persisted read access taken by [`Self::pick_audio_document`].
+    pub async fn release_audio_document(&self, uri: &str) -> Result<(), String> {
+        #[derive(Serialize)]
+        struct ReleaseRequest<'a> {
+            uri: &'a str,
+        }
+        self.command("releaseAudioDocument", ReleaseRequest { uri })
+            .await
+    }
+
+    /// Attaches the channel that receives soundscape notification controls and audio focus
+    /// changes.
+    pub async fn attach_soundscape(&self, channel: tauri::ipc::Channel) -> Result<(), String> {
+        #[derive(Serialize)]
+        struct AttachRequest {
+            channel: tauri::ipc::Channel,
+        }
+        self.command("attachSoundscape", AttachRequest { channel })
+            .await
+    }
+
+    /// Moves the soundscape playback service to `status`: playing keeps it in the foreground,
+    /// paused keeps its notification, and idle stops it.
+    pub fn update_soundscape(&self, status: MobileSoundscapeStatus) -> Result<(), String> {
+        #[derive(Serialize)]
+        struct UpdateRequest {
+            status: MobileSoundscapeStatus,
+        }
+        self.0
+            .run_mobile_plugin::<()>("updateSoundscape", UpdateRequest { status })
+            .map_err(|error| format!("Android media updateSoundscape: {error}"))
+    }
+
+    /// Copies a region of what the app shows on screen into an image at most `image_width` pixels
+    /// wide, as a data URL, or returns `None` while the window is kept out of screenshots or the
+    /// region is off screen.
+    pub async fn view_snapshot(
+        &self,
+        region: MobileViewRegion,
+        image_width: u32,
+    ) -> Result<Option<String>, String> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SnapshotRequest {
+            #[serde(flatten)]
+            region: MobileViewRegion,
+            image_width: u32,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SnapshotResponse {
+            data_url: Option<String>,
+        }
+        self.command::<SnapshotResponse>(
+            "viewSnapshot",
+            SnapshotRequest {
+                region,
+                image_width,
             },
         )
         .await

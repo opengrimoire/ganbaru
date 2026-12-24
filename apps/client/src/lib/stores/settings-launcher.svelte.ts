@@ -13,15 +13,10 @@
  * `onClosed` to restore its own surface once the modal is gone.
  */
 
-import type { ChatSettingsSubsection, DistractionsSettingsTab, ContactsSettingsTab, SectionId } from "$lib/settings/types";
+import type { DistractionsSettingsTab, SectionId } from "$lib/settings/types";
 
 interface SettingsLaunchOptions {
   distractionsTab?: DistractionsSettingsTab;
-  contactsTab?: ContactsSettingsTab;
-  chatSubsection?: ChatSettingsSubsection;
-  chatTeammateId?: string;
-  chatChannelId?: string;
-  chatCreateTeammate?: boolean;
   /** Runs once after the modal closes, however it closes, so the opener can bring back what it had to hide. */
   onClosed?: () => void;
 }
@@ -30,11 +25,6 @@ class SettingsLauncherStore {
   isOpen = $state(false);
   targetSection = $state<SectionId | undefined>(undefined);
   targetDistractionsTab = $state<DistractionsSettingsTab | undefined>(undefined);
-  targetContactsTab = $state<ContactsSettingsTab | undefined>(undefined);
-  targetChatSubsection = $state<ChatSettingsSubsection | undefined>(undefined);
-  targetChatTeammateId = $state<string | undefined>(undefined);
-  targetChatChannelId = $state<string | undefined>(undefined);
-  targetChatCreateTeammate = $state(false);
   private onClosed: (() => void) | null = null;
 
   /**
@@ -47,11 +37,6 @@ class SettingsLauncherStore {
     this.targetDistractionsTab = section === "distractions"
       ? options.distractionsTab
       : undefined;
-    this.targetContactsTab = section === "contacts" ? options.contactsTab : undefined;
-    this.targetChatSubsection = section === "chat" ? options.chatSubsection : undefined;
-    this.targetChatTeammateId = section === "chat" ? options.chatTeammateId : undefined;
-    this.targetChatChannelId = section === "chat" ? options.chatChannelId : undefined;
-    this.targetChatCreateTeammate = section === "chat" ? options.chatCreateTeammate ?? false : false;
     this.onClosed = options.onClosed ?? null;
     this.isOpen = true;
   }
@@ -62,11 +47,6 @@ class SettingsLauncherStore {
     this.isOpen = false;
     this.targetSection = undefined;
     this.targetDistractionsTab = undefined;
-    this.targetContactsTab = undefined;
-    this.targetChatSubsection = undefined;
-    this.targetChatTeammateId = undefined;
-    this.targetChatChannelId = undefined;
-    this.targetChatCreateTeammate = false;
     onClosed?.();
   }
 }

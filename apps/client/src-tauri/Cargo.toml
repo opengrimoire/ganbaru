@@ -1,6 +1,6 @@
 [package]
 name = "ganbaru"
-version = "0.1.13"
+version = "0.1.14"
 description = "Ganbaru Tauri application"
 authors.workspace = true
 license.workspace = true
@@ -11,6 +11,10 @@ default-run = "ganbaru"
 [lib]
 name = "ganbaru_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+# The entry crate only wires the runtime together; its behavior is tested in ganbaru-tauri-app.
+# A test harness here would compile that crate a second time without cfg(test) and link the
+# whole desktop stack, the largest compile and memory cost of the workspace test build.
+test = false
 doctest = false
 
 [[bin]]
@@ -25,8 +29,14 @@ tauri-build = { workspace = true }
 [lints]
 workspace = true
 
+[features]
+default = ["direct-apk-updates"]
+# The direct GitHub APK updates itself; store builds disable default features, which leaves
+# out the installer permission and plugin.
+direct-apk-updates = ["dep:ganbaru-mobile-updates", "ganbaru-tauri-app/direct-apk-updates"]
+
 [dependencies]
-ganbaru-tauri-app = { path = "app" }
+ganbaru-tauri-app = { path = "app", default-features = false }
 serde_json = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-opener = { workspace = true }
@@ -42,6 +52,7 @@ ganbaru-mobile-distractions = { workspace = true }
 ganbaru-mobile-media = { workspace = true }
 ganbaru-mobile-notifications = { workspace = true }
 ganbaru-mobile-sync = { workspace = true }
+ganbaru-mobile-updates = { workspace = true, optional = true }
 tauri-plugin-notification = { workspace = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]

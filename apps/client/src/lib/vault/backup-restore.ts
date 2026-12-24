@@ -78,15 +78,15 @@ export function backupRefusalMessage(reason: BackupRefusal, t: Translate): strin
       return t("settings.data.backupRefusal.wrongKit");
     case "invalidKit":
       return t("settings.data.backupRefusal.invalidKit");
-    case "linkedAndroid":
-      return t("settings.data.backupRefusal.linkedAndroid");
+    case "enrolledAndroid":
+      return t("settings.data.backupRefusal.enrolledAndroid");
     case "expired":
       return t("settings.data.backupRefusal.expired");
   }
 }
 
 /**
- * The error a refused restore of a replaced vault shows. A linked phone is asked to unlink,
+ * The error a refused restore of a replaced vault shows. An enrolled phone is asked to leave sync first,
  * since restoring on a computer does not apply to a copy kept on the phone.
  *
  * @param outcome - Restore outcome.
@@ -98,7 +98,7 @@ export function replacedVaultRestoreError(
   t: Translate,
 ): string | null {
   if (outcome.kind !== "refused") return null;
-  if (outcome.reason === "linkedAndroid") return t("dataFolderError.linkedAndroid");
+  if (outcome.reason === "enrolledAndroid") return t("dataFolderError.enrolledAndroid");
   return backupRefusalMessage(outcome.reason, t);
 }
 

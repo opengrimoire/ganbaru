@@ -20,6 +20,8 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
+  ProjectTaskPerson,
+  ProjectTaskPersonRole,
   ProjectTaskTagLink,
 } from "$lib/projects/types";
 
@@ -144,13 +146,15 @@ export function subtasksForTaskIncludingArchived(
   return parentTaskId ? copy(projectLoadedDataIndex(source).tasksByParent.get(parentTaskId)) : [];
 }
 
-export function projectsForGroup(source: ProjectLoadedDataIndexSource, groupId: string): Project[] {
+/** Active projects of a group, or of no group when `groupId` is `null`, in sidebar order. */
+export function projectsForGroup(source: ProjectLoadedDataIndexSource, groupId: string | null): Project[] {
   return copy(projectLoadedDataIndex(source).activeProjectsByGroup.get(groupId));
 }
 
+/** Every project of a group, or of no group when `groupId` is `null`, including hidden and archived ones. */
 export function projectsForGroupIncludingInactive(
   source: ProjectLoadedDataIndexSource,
-  groupId: string,
+  groupId: string | null,
 ): Project[] {
   return copy(projectLoadedDataIndex(source).projectsByGroup.get(groupId));
 }
@@ -222,15 +226,6 @@ export function taskChangeEventsForTask(
   return taskId ? copy(projectLoadedDataIndex(source).taskChangeEventsByTask.get(taskId)) : [];
 }
 
-export function recentTaskChangeEventsForProject(
-  source: ProjectLoadedDataIndexSource,
-  projectId: string | null | undefined,
-  limit = 8,
-): ProjectTaskChangeEvent[] {
-  if (!projectId) return [];
-  return (projectLoadedDataIndex(source).taskChangeEventsByProject.get(projectId) ?? []).slice(0, limit);
-}
-
 export function checklistItemsForTask(
   source: ProjectLoadedDataIndexSource,
   taskId: string | null | undefined,
@@ -259,6 +254,14 @@ export function taskTagLinksForTask(
   return taskId ? copy(projectLoadedDataIndex(source).taskTagLinksByTask.get(taskId)) : [];
 }
 
+/** The people in `role` on `taskId`, in the order they were added. */
+export function taskPeopleForTask(
+  source: ProjectLoadedDataIndexSource,
+  taskId: string | null | undefined,
+  role: ProjectTaskPersonRole,
+): ProjectTaskPerson[] {
+  return taskId ? copy(projectLoadedDataIndex(source).taskPeopleByTaskRole.get(projectPairKey(taskId, role))) : [];
+}
 export function tagsForTask(
   source: ProjectLoadedDataIndexSource,
   taskId: string | null | undefined,
@@ -377,6 +380,7 @@ function snapshotWithoutProjectData(source: ProjectsSnapshot, projectId: string)
     checklistItems: source.checklistItems.filter((item) => !taskIds.has(item.taskId)),
     tags: source.tags.filter((tag) => tag.projectId !== projectId),
     taskTagLinks: source.taskTagLinks.filter((link) => !taskIds.has(link.taskId) && !tagIds.has(link.tagId)),
+    taskPeople: source.taskPeople.filter((person) => !taskIds.has(person.taskId)),
     customFields: source.customFields.filter((field) => field.projectId !== projectId),
     customFieldOptions: source.customFieldOptions.filter((option) => !fieldIds.has(option.fieldId)),
     customFieldValues: source.customFieldValues.filter((value) =>
@@ -413,6 +417,7 @@ export function mergeProjectSnapshot(
     checklistItems: [...base.checklistItems, ...incoming.checklistItems],
     tags: [...base.tags, ...incoming.tags],
     taskTagLinks: [...base.taskTagLinks, ...incoming.taskTagLinks],
+    taskPeople: [...base.taskPeople, ...incoming.taskPeople],
     customFields: [...base.customFields, ...incoming.customFields],
     customFieldOptions: [...base.customFieldOptions, ...incoming.customFieldOptions],
     customFieldValues: [...base.customFieldValues, ...incoming.customFieldValues],

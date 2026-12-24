@@ -1,9 +1,12 @@
 use crate::models::{NoteLocalUserDto, NoteLocalUserRow};
-use crate::validation::require_uuid;
+use ganbaru_contacts::PersonPublicKey;
 use serde_json::json;
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 const DEFAULT_LOCAL_USER_DISPLAY_NAME: &str = "You";
+
+/// Message of the error returned while the vault has no person identity.
+pub const PERSON_IDENTITY_MISSING: &str = "the person identity is not ready";
 
 /// Portable preference that names the person using this vault.
 ///
@@ -11,23 +14,45 @@ const DEFAULT_LOCAL_USER_DISPLAY_NAME: &str = "You";
 /// reaction authors store no copy of the name and a rename writes one preference.
 pub const PROFILE_DISPLAY_NAME_PREFERENCE_KEY: &str = "profile.displayName";
 
+/// Loads the person using this vault as a Notes user. Its id is the absolute person id of the
+/// vault's person identity, the same id every other space names this person by.
 pub async fn load_local_user(pool: &SqlitePool) -> Result<NoteLocalUserDto, String> {
-    let mut tx = pool
-        .begin()
+    let mut connection = pool
+        .acquire()
         .await
-        .map_err(|e| format!("begin notes local user load: {e}"))?;
-    let row = ensure_local_user_tx(&mut tx).await?;
-    let display_name = local_author_name(&mut tx).await?;
-    tx.commit()
-        .await
-        .map_err(|e| format!("commit notes local user load: {e}"))?;
+        .map_err(|e| format!("acquire notes local user connection: {e}"))?;
+    let row = local_person(&mut connection).await?;
+    let display_name = local_author_name(&mut connection).await?;
     Ok(NoteLocalUserDto::new(row, display_name))
 }
 
+/// The person identity of this vault as a Notes author. It fails with
+/// [`PERSON_IDENTITY_MISSING`] until the app has created the identity.
 pub async fn current_local_user_tx(
     tx: &mut Transaction<'_, Sqlite>,
 ) -> Result<NoteLocalUserRow, String> {
-    ensure_local_user_tx(tx).await
+    local_person(tx).await
+}
+
+/// The absolute person id of this vault's person identity.
+pub async fn current_person_id(connection: &mut SqliteConnection) -> Result<String, String> {
+    Ok(local_person(connection).await?.id)
+}
+
+async fn local_person(connection: &mut SqliteConnection) -> Result<NoteLocalUserRow, String> {
+    let identity: Option<(String, String)> = sqlx::query_as(
+        "SELECT public_key, created_at FROM contacts_local_identity WHERE singleton = 1",
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|e| format!("load person identity: {e}"))?;
+    let (public_key, created_time) = identity.ok_or_else(|| PERSON_IDENTITY_MISSING.to_string())?;
+    let key = PersonPublicKey::from_text(&public_key)
+        .map_err(|_| "stored person public key is invalid".to_string())?;
+    Ok(NoteLocalUserRow {
+        id: key.contact_id(),
+        created_time,
+    })
 }
 
 /// Reads the local author's name from the profile preference, falling back to the default name
@@ -92,73 +117,65 @@ pub fn comment_display_name_text(display_name_json: &str) -> String {
         .unwrap_or_else(|| DEFAULT_LOCAL_USER_DISPLAY_NAME.to_string())
 }
 
-async fn ensure_local_user_tx(
-    tx: &mut Transaction<'_, Sqlite>,
-) -> Result<NoteLocalUserRow, String> {
-    if let Some(row) = load_first_local_user_tx(tx).await? {
-        return Ok(row);
-    }
-    let id = generate_local_user_id_tx(tx).await?;
-    sqlx::query("INSERT INTO notes_local_users (id) VALUES (?)")
-        .bind(&id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|e| format!("create notes local user: {e}"))?;
-    load_local_user_tx(tx, &id).await
-}
-
-async fn load_first_local_user_tx(
-    tx: &mut Transaction<'_, Sqlite>,
-) -> Result<Option<NoteLocalUserRow>, String> {
-    sqlx::query_as::<_, NoteLocalUserRow>(
-        "SELECT id, created_time
-         FROM notes_local_users
-         ORDER BY created_time ASC, id ASC
-         LIMIT 1",
+/// Creates the vault person identity that the app creates before Notes writes.
+#[cfg(test)]
+pub(crate) async fn seed_person_identity(pool: &SqlitePool) {
+    let (_, key) = ganbaru_contacts::PersonKeyPair::generate().unwrap();
+    sqlx::query(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
     )
-    .fetch_optional(&mut **tx)
+    .bind(key.public_key().to_text())
+    .execute(pool)
     .await
-    .map_err(|e| format!("load notes local user: {e}"))
+    .unwrap();
 }
 
-async fn load_local_user_tx(
-    tx: &mut Transaction<'_, Sqlite>,
-    id: &str,
-) -> Result<NoteLocalUserRow, String> {
-    sqlx::query_as::<_, NoteLocalUserRow>(
-        "SELECT id, created_time
-         FROM notes_local_users
-         WHERE id = ?",
-    )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| format!("load notes local user: {e}"))?
-    .ok_or_else(|| "notes local user not found".to_string())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-async fn generate_local_user_id_tx(tx: &mut Transaction<'_, Sqlite>) -> Result<String, String> {
-    for _ in 0..32 {
-        let id: String = sqlx::query_scalar(
-            "SELECT lower(hex(randomblob(4))) || '-' ||
-                    lower(hex(randomblob(2))) || '-' ||
-                    lower(hex(randomblob(2))) || '-' ||
-                    lower(hex(randomblob(2))) || '-' ||
-                    lower(hex(randomblob(6)))",
-        )
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|e| format!("generate notes local user id: {e}"))?;
-        require_uuid(&id, "generated_local_user_id")?;
-        let exists: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM notes_local_users WHERE id = ?")
-                .bind(&id)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(|e| format!("check notes local user id: {e}"))?;
-        if exists.is_none() {
-            return Ok(id);
-        }
+    async fn bare_pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        ganbaru_db::test_support::apply_migrated_template(&pool)
+            .await
+            .unwrap();
+        pool
     }
-    Err("could not generate a unique notes local user id".to_string())
+
+    #[test]
+    fn the_local_author_is_the_person_id_of_the_vault_identity() {
+        crate::test_block_on(async {
+            let pool = bare_pool().await;
+            seed_person_identity(&pool).await;
+            let public_key: String =
+                sqlx::query_scalar("SELECT public_key FROM contacts_local_identity")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            let expected = PersonPublicKey::from_text(&public_key)
+                .unwrap()
+                .contact_id();
+            let mut connection = pool.acquire().await.unwrap();
+            let id = current_person_id(&mut connection).await.unwrap();
+            assert_eq!(id, expected);
+            assert!(id.starts_with("person:"));
+        });
+    }
+
+    #[test]
+    fn writes_refuse_while_the_vault_has_no_person_identity() {
+        crate::test_block_on(async {
+            let pool = bare_pool().await;
+            let mut connection = pool.acquire().await.unwrap();
+            assert_eq!(
+                current_person_id(&mut connection).await,
+                Err(PERSON_IDENTITY_MISSING.to_string())
+            );
+        });
+    }
 }

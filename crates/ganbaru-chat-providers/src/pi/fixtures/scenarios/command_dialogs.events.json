@@ -1,0 +1,109 @@
+{
+  "calls": [
+    {
+      "call": "start_session",
+      "result": "ok"
+    },
+    {
+      "call": "send_turn",
+      "result": "ok"
+    },
+    {
+      "call": "resolve_user_input",
+      "result": "ok"
+    },
+    {
+      "call": "resolve_user_input",
+      "result": "ok"
+    },
+    {
+      "call": "resolve_user_input",
+      "result": "ok"
+    },
+    {
+      "call": "resolve_user_input",
+      "result": "ok"
+    }
+  ],
+  "events": [
+    {
+      "type": "session_started",
+      "state": "ready"
+    },
+    {
+      "type": "session_configured"
+    },
+    {
+      "type": "turn_started",
+      "turn": "turn-1",
+      "state": "active"
+    },
+    {
+      "type": "user_input_requested",
+      "turn": "turn-1",
+      "requestId": "request-1"
+    },
+    {
+      "type": "user_input_resolved",
+      "turn": "turn-1",
+      "state": "resolved",
+      "requestId": "request-1"
+    },
+    {
+      "type": "user_input_requested",
+      "turn": "turn-1",
+      "requestId": "request-2"
+    },
+    {
+      "type": "user_input_resolved",
+      "turn": "turn-1",
+      "state": "resolved",
+      "requestId": "request-2"
+    },
+    {
+      "type": "user_input_requested",
+      "turn": "turn-1",
+      "requestId": "request-3"
+    },
+    {
+      "type": "user_input_resolved",
+      "turn": "turn-1",
+      "state": "resolved",
+      "requestId": "request-3"
+    },
+    {
+      "type": "user_input_requested",
+      "turn": "turn-1",
+      "requestId": "request-4"
+    },
+    {
+      "type": "user_input_resolved",
+      "turn": "turn-1",
+      "state": "resolved",
+      "requestId": "request-4"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "Staging/First/true/Second"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "turn_completed",
+      "turn": "turn-1",
+      "state": "completed"
+    }
+  ]
+}

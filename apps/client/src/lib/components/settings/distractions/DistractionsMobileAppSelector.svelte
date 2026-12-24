@@ -12,13 +12,12 @@
   import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import {
-    listMobileDistractionsApps,
-    type MobileDistractionsAppCandidate,
-  } from "$lib/scheduling/mobile-distractions";
+  import type { MobileDistractionsAppCandidate } from "$lib/scheduling/mobile-distractions";
+  import { createPhoneApps } from "$lib/stores/phone-apps.svelte";
 
   let {
     title,
@@ -39,34 +38,19 @@
   } = $props();
 
   const { t } = getLocalization();
+  const phoneApps = createPhoneApps();
   let dialogEl: HTMLDivElement | undefined = $state();
   let query = $state("");
-  let apps = $state<MobileDistractionsAppCandidate[]>([]);
-  let loading = $state(true);
-  let error = $state(false);
   let pending = $state<DistractionsMobileAppSelection | null>(null);
   const existingKeys = $derived(new Set(existingPackages.map((value) => value.toLowerCase())));
   const filteredApps = $derived.by(() => {
     const normalized = query.trim().toLowerCase();
-    return apps.filter((app) => (
+    return phoneApps.apps.filter((app) => (
       !normalized
       || app.name.toLowerCase().includes(normalized)
       || app.packageName.toLowerCase().includes(normalized)
     )).slice(0, 100);
   });
-
-  async function loadApps(): Promise<void> {
-    loading = true;
-    error = false;
-    try {
-      apps = await listMobileDistractionsApps();
-    } catch (loadError) {
-      console.warn("Failed to list Android apps", loadError);
-      error = true;
-    } finally {
-      loading = false;
-    }
-  }
 
   function choose(app: MobileDistractionsAppCandidate): void {
     if (existingKeys.has(app.packageName.toLowerCase())) {
@@ -94,11 +78,15 @@
   }
 
   onMount(() => {
-    void loadApps();
+    const stopFollowing = phoneApps.follow();
+    if (__GANBARU_BUILD_PLATFORM__ === "android") void phoneApps.load();
     // The dialog takes focus rather than its search field, so picking apps does not open the keyboard.
     void tick().then(() => dialogEl?.focus());
     window.addEventListener("keydown", handleKeydown, true);
-    return () => window.removeEventListener("keydown", handleKeydown, true);
+    return () => {
+      stopFollowing();
+      window.removeEventListener("keydown", handleKeydown, true);
+    };
   });
 </script>
 
@@ -132,17 +120,17 @@
       <div class="field flex min-w-0 items-center gap-2 px-2.5 py-1.5">
         <Search size={14} class="shrink-0 text-muted-foreground" />
         <input bind:value={query} placeholder={t("settings.distractions.appSelector.search")} class="field-bare h-7 text-[0.866667rem] text-foreground" />
-        <button type="button" onclick={loadApps} disabled={loading} aria-label={t("settings.distractions.appSelector.refresh")} class="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40">
-          {#if loading}<LoaderCircle size={14} class="animate-spin" />{:else}<RefreshCw size={14} />{/if}
+        <button type="button" onclick={() => void phoneApps.load()} disabled={phoneApps.loading} aria-label={t("settings.distractions.appSelector.refresh")} class="flex size-(--control-height) items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40">
+          {#if phoneApps.loading}<LoaderCircle size={14} class="animate-spin" />{:else}<RefreshCw size={14} />{/if}
         </button>
       </div>
 
       <div class="min-h-0 flex-1 overflow-hidden rounded-floating-item border border-border">
         <div use:scrollEdgeFadeAction class="h-full overflow-y-auto">
-        {#if loading}
+        {#if phoneApps.pending}
           <Loading layout="rows" rows={3} label={t("settings.distractions.appSelector.loading")} />
-        {:else if error}
-          <div class="flex min-h-36 items-center justify-center px-4 text-center text-[0.866667rem] text-muted-foreground">{t("settings.distractions.appSelector.loadError")}</div>
+        {:else if phoneApps.failed}
+          <div class="min-h-36 text-[0.866667rem]"><Notice layout="fill" message={t("settings.distractions.appSelector.loadError")} onRetry={phoneApps.retry} copy={false} /></div>
         {:else if filteredApps.length === 0}
           <div class="flex min-h-36 items-center justify-center px-4 text-center text-[0.866667rem] text-muted-foreground">{t("settings.distractions.appSelector.empty")}</div>
         {:else}

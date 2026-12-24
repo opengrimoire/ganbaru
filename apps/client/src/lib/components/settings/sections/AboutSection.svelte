@@ -1,22 +1,21 @@
 <script lang="ts">
-  import ExternalLink from "@lucide/svelte/icons/external-link";
+  import type { Snippet } from "svelte";
+  import Eye from "@lucide/svelte/icons/eye";
+  import { SETTINGS_SECONDARY_BUTTON_CLASS } from "../action-buttons";
+  import SettingsActionRow from "../SettingsActionRow.svelte";
   import AboutAcknowledgments from "./AboutAcknowledgments.svelte";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import AboutInformation from "$lib/components/vault/AboutInformation.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
-  const LICENSE_URL = "https://github.com/opengrimoire/ganbaru/blob/main/LICENSE";
-  const actionButtonClass =
-    "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent focus:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:bg-transparent";
+  /** Settings > About: license, build and updates, and acknowledgments. */
+  let { build }: {
+    /** The platform's Build section, shown after License. */
+    build?: Snippet;
+  } = $props();
+
   const { t } = getLocalization();
 
-  async function openExternalUrl(url: string): Promise<void> {
-    try {
-      await openUrl(url);
-    } catch (error: unknown) {
-      console.warn("Failed to open external URL:", error);
-    }
-  }
-
+  let licenseOpen = $state(false);
 </script>
 
 <div class="flex flex-col gap-6">
@@ -24,24 +23,14 @@
     <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.licenseHeading")}</h2>
 
     <div class="flex flex-col gap-3">
-      <div class="flex items-start justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-        <div class="min-w-0 flex-1">
-          <div class="text-[0.866667rem] text-foreground">{t("settings.about.licenseName")}</div>
-          <div class="mt-0.5 text-[0.8rem] leading-5 text-muted-foreground">
-            {t("settings.about.licenseDescription")}
-          </div>
-        </div>
-        <button
-          type="button"
-          class={actionButtonClass}
-          onclick={() => {
-            void openExternalUrl(LICENSE_URL);
-          }}
-        >
-          <span>{t("settings.about.viewLicense")}</span>
-          <ExternalLink size={13} strokeWidth={2.25} aria-hidden="true" />
-        </button>
-      </div>
+      <SettingsActionRow label={t("settings.about.licenseName")} description={t("settings.about.licenseDescription")}>
+        {#snippet actions()}
+          <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} onclick={() => { licenseOpen = true; }}>
+            <Eye size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+            <span>{t("settings.about.readFullLicense")}</span>
+          </button>
+        {/snippet}
+      </SettingsActionRow>
 
       <div class="px-1 py-1">
         <div class="text-[0.866667rem] text-foreground">{t("settings.about.summaryHeading")}</div>
@@ -52,7 +41,17 @@
     </div>
   </section>
 
-  <div class="h-px shrink-0 scale-y-50 bg-border" aria-hidden="true"></div>
+  {#if build}
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+
+    {@render build()}
+  {/if}
+
+  <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
   <AboutAcknowledgments />
 </div>
+
+{#if licenseOpen}
+  <AboutInformation kind="license" onClose={() => { licenseOpen = false; }} />
+{/if}

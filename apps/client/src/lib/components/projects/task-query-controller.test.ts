@@ -49,11 +49,12 @@ function createController(activeView: "list" | "kanban" = "list") {
     get viewPreferences() { return selection.viewPreferences; },
     taskViewLoading: false,
     taskViewPage: activeView === "list"
-      ? { projectId: "project-1", view: "list", nextCursor: "list-cursor", columnCounts: [], columnCalculations: [{ column: "estimate", total: 1000, filled: 900, sum: 5000 }] }
+      ? { projectId: "project-1", view: "list", tasks: [], nextCursor: "list-cursor", columnCounts: [], columnCalculations: [{ column: "estimate", total: 1000, filled: 900, sum: 5000 }] }
       : { columnCounts: [{ statusId: "status-1", nextCursor: "column-cursor" }] },
     sectionsForProject: () => [{ id: "section-1" }],
     sectionsForProjectIncludingInactive: () => [{ id: "section-1" }],
     loadTaskView,
+    restoreTaskView: () => false,
   } as unknown as ControllerInput["projects"];
   const controller = new ProjectTaskQueryController({
     projects,
@@ -163,7 +164,7 @@ describe("Project task query controller policy", () => {
     await expect(saving).resolves.toBeUndefined();
     expect(controller.listColumns).toEqual(["status", "due"]);
     expect(controller.listColumnsSaving).toBe(false);
-    expect(controller.listColumnsError).toBe("projects.columns.saveFailed: Disk is full");
+    expect(controller.listColumnsError).toBe("projects.columns.saveFailed");
 
     await controller.toggleColumn("status");
     expect(saveTaskListColumns).toHaveBeenLastCalledWith("view-project-1", ["due"]);
@@ -206,7 +207,7 @@ describe("Project task query controller policy", () => {
     rejectWrite(new Error("Read-only vault"));
     await saving;
     expect(controller.listPresentation).toEqual(defaultProjectListPresentation());
-    expect(controller.presentationError).toBe("projects.columns.presentationFailed: Read-only vault");
+    expect(controller.presentationError).toBe("projects.columns.presentationFailed");
     expect(controller.presentationSaving).toBe(false);
     await controller.savePresentation(next);
     expect(controller.listPresentation).toEqual(next);
@@ -221,7 +222,7 @@ describe("Project task query controller policy", () => {
     expect(addCustomField).toHaveBeenCalledWith("project-1", "Points", "number", null);
     expect(saveTaskListColumns).toHaveBeenCalledWith("view-project-1", ["status", "custom:created", "due"]);
     expect(controller.listColumns).toEqual(["status", "due"]);
-    expect(controller.listColumnsError).toBe("projects.columns.saveFailed: Preference write failed");
+    expect(controller.listColumnsError).toBe("projects.columns.saveFailed");
     expect(controller.propertySaving).toBe(false);
     await controller.toggleColumn("custom:created");
     expect(controller.listColumns).toEqual(["status", "due", "custom:created"]);

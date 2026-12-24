@@ -30,7 +30,7 @@ function renderNumber() {
     status: undefined, statuses: [], priorities: [], statusMenuOpen: false, priorityMenuOpen: false, startDateMenuOpen: false, dueDateMenuOpen: false,
     projectCustomFields: [field], scheduled: null, blockedByCount: 0, blocksCount: 0,
     estimateLabel: String, customFieldDisplayValue: () => "1234.5", customFieldOptions: () => [], customFieldOptionValues: () => [],
-    customFieldValue: () => ({taskId: "task", fieldId: "points", numberValue: "1234.5", updatedAt: ""}),
+    customFieldValue: () => ({taskId: "task", fieldId: "points", numberValue: "1234.5", personEntries: [], updatedAt: ""}),
     onSaveCustomFieldValue: save, onToggleStatusMenu: noop, onSetStatus: noop, onTogglePriorityMenu: noop, onSetPriority: noop,
     onToggleStartDateMenu: noop, onCloseStartDateMenu: noop, onSetStartDate: noop, onClearStartDate: noop, onSetStartTime: noop, onClearStartTime: noop,
     onToggleDueDateMenu: noop, onCloseDueDateMenu: noop, onSetDueDate: noop, onClearDueDate: noop, onSetDueTime: noop, onClearDueTime: noop,
@@ -55,7 +55,7 @@ describe("Projects numeric cell drafts", () => {
     await tick();
     await enter(input, "27.5");
     input.blur();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain("Disk full"));
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain("Could not save custom field value."));
     expect(input.value).toBe("27.5");
     input.focus();
     await tick();

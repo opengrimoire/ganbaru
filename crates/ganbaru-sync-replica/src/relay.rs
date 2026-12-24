@@ -8,54 +8,59 @@
 //! and opened operations reach the store only through the verified operation path. Epoch
 //! entries the relay serves are offered to the record store, which keeps only what verifies.
 
-use crate::assets::{AssetStore, AssetStoreError, blocking, partition_held, write_staged};
-use ganbaru_handoff::dial::{LoopbackPolicy, authorize_server_dial_target};
-use ganbaru_handoff::pairing::certificate_fingerprint;
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_ASSET_QUERY, MAX_RELAY_EPOCH_ENTRY_BYTES,
-    MAX_RELAY_PAGE_RECORDS, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN,
-    RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL, RELAY_PAGE_BYTES, RELAY_PROTOCOL_VERSION,
-    RELAY_WAIT_TIMEOUT, RelayAdminAction, RelayAdminCommand, RelayAssetOutcome, RelayBinding,
-    RelayPushOutcome, RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken,
-    RelayWriterRange, decode_relay_admin_key, decode_relay_asset, decode_relay_bytes,
-    encode_relay_asset, encode_relay_bytes,
+mod assets;
+pub(crate) mod authorization;
+mod checkpoint;
+mod connection;
+pub(crate) mod epoch;
+pub mod head;
+mod hold;
+pub mod mailbox;
+pub(crate) mod proposal;
+mod route;
+mod settle;
+mod sharing;
+
+pub use proposal::{MAX_RELAYED_PROPOSAL_AGE_MS, ProposalRole, RelayedProposal, relay_timely};
+
+pub use checkpoint::{RelayCheckpoint, fetch_relay_checkpoint};
+pub use connection::{
+    Claimant, Connection, claim_space, claim_space_authorized, probe, remove_space,
 };
-use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, SyncSeq, read_frame, write_frame};
+pub use hold::{INCOMPATIBLE_HOLD_MS, RelayHold};
+pub(crate) use route::InnerRoute;
+pub use sharing::relay_for_sharing;
+
+use self::epoch::{CatchUpRead, CaughtUp, Registrable, RelayAdmins};
+use self::settle::{Settled, Unexplained};
+use crate::assets::AssetStore;
+use crate::records::RecordExchange;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
-    AuthorizationView, Engine, KeyEpochStanding, RelayKeys, SpaceContext, SpaceKeyHolder,
-    StoreOutcome, StoreRefusal, SyncError,
+    AuthorizationView, Engine, RelayKeys, SpaceContext, SpaceKeyHolder, StoreOutcome, StoreRefusal,
+    SyncError,
 };
-use ganbaru_sync_contracts::bounds::{MAX_RELAY_ASSET_BYTES, RELAY_ASSET_CHUNK_BYTES};
+use ganbaru_sync_contracts::bounds::MAX_RELAY_ASSET_BYTES;
 use ganbaru_sync_contracts::ids::parse_hex;
-use ganbaru_sync_contracts::relay::{MAX_RELAY_ASSET_CHUNK_BYTES, MAX_RELAY_RECORD_BYTES};
+use ganbaru_sync_contracts::relay::MAX_RELAY_RECORD_BYTES;
 use ganbaru_sync_contracts::{
-    AdminKeyPair, AdminPublicKey, DeviceRole, Envelope, RelayAccessKeyPair, RelayAssetId,
-    ServerMode, SignedCertificate, SpaceId, VersionVector, WriterId, relay_asset_chunk_count,
+    AdminKeyPair, AdminPublicKey, DeviceRole, Envelope, OlderSide, RelayAccessKeyPair,
+    RelayAssetId, ServerMode, SignedCertificate, SpaceId, VersionVector, WriterId,
 };
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::SyncSeq;
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_AUTH_DOMAIN,
+    RELAY_EPOCH_DOMAIN, RELAY_PAGE_BYTES, RelayAdminCommand, RelayPushOutcome, RelayRefusalCode,
+    RelayRequest, RelayResponse, RelayVersions, RelayWriterRange, check_relay_version,
+    decode_relay_bytes, encode_relay_bytes, relay_refusal_side,
+};
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{Connection as _, SqliteConnection, SqlitePool};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
-use tokio_rustls::client::TlsStream;
-use zeroize::Zeroizing;
 
-/// Bound on connecting to one relay address, the TLS handshake included.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// Bound on one request and its answer; a wait answers within [`RELAY_WAIT_TIMEOUT`].
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
-/// Name presented in the TLS handshake. The pinned fingerprint, not the name, identifies the
-/// relay.
-const RELAY_SERVER_NAME: &str = "ganbaru-relay.local";
 /// Epoch steps one pass takes before it stops, so a relay that keeps moving cannot hold a pass.
 const MAX_EPOCH_STEPS: usize = 16;
 /// Operation bytes requested from the log for one push page. Sealing adds the certificate and
@@ -124,6 +129,15 @@ pub struct RelayPass {
     pub pushed: usize,
     /// Operations this replica stored from the relay.
     pub pulled: usize,
+    /// Authorization records this replica stored from the relay's authorization lane.
+    pub records: usize,
+    /// Proposals the relay stored from this pass.
+    pub deposited: usize,
+    /// Log heads the relay stored from this pass, each an answer to a joining device.
+    pub heads: usize,
+    /// Proposals the relay served the anchor, in arrival order, which the pass of the space
+    /// sequences.
+    pub proposals: Vec<RelayedProposal>,
     /// Operations this replica holds that the relay refused to take, which wait for a direct
     /// connection or a later pass. `None` when the pass stopped before the relay reported what
     /// it holds, so nothing is known about delivery.
@@ -151,6 +165,8 @@ pub struct RelayPass {
     pub problem: Option<RelayProblem>,
     /// The log text behind [`Self::problem`].
     pub detail: Option<String>,
+    /// The release version the relay reported when it accepted this pass, when it reported one.
+    pub server_version: Option<String>,
 }
 
 impl RelayPass {
@@ -170,11 +186,16 @@ pub enum RelayProblem {
     /// No relay address answered, the pinned certificate did not match, or the relay did not
     /// answer in time.
     Unreachable,
-    /// The relay speaks another protocol version; one side needs an update.
-    Incompatible,
-    /// The relay holds no space with this id: it was never claimed or an admin removed it.
+    /// The relay speaks an older protocol version than this build reads, so the relay needs an
+    /// update.
+    RelayNeedsUpdate,
+    /// The relay speaks a newer protocol version than this build reads, so this device needs an
+    /// update.
+    DeviceNeedsUpdate,
+    /// The relay holds no space or mailbox with this id: it was never claimed or created, or it
+    /// was removed.
     NotClaimed,
-    /// The relay already holds this space, so a setup code cannot claim it again.
+    /// The relay already holds this space or mailbox, so a setup code cannot claim it again.
     AlreadyClaimed,
     /// The setup code is unknown, expired, or already used.
     SetupCodeRefused,
@@ -182,10 +203,16 @@ pub enum RelayProblem {
     AccessRefused,
     /// The relay refused an admin command of this device.
     AdminRefused,
-    /// The relay is at its connection budget.
+    /// The relay is at its connection budget or rate limit.
     Busy,
     /// The space holds the most writers the relay allows.
     WriterLimit,
+    /// The space that answers for a claim already claimed the most spaces the relay allows.
+    /// Only a claim reports it, so it never reaches a delivery status.
+    ClaimLimit,
+    /// The mailbox, or this network address's share of it, is at its quota. Only a mailbox
+    /// deposit reports it, so it never reaches a delivery status.
+    MailboxFull,
     /// The relay refused a request for another reason.
     Refused,
     /// This device holds no key epoch of the space yet.
@@ -194,6 +221,8 @@ pub enum RelayProblem {
     EpochUnsettled,
     /// The relay is at a key epoch this device cannot open yet.
     EpochAhead,
+    /// The relay's key epoch or the record of one is not the chain's, which the anchor repairs.
+    EpochDisputed,
     /// The relay lacks the records before a key epoch, so members behind it wait for a direct
     /// connection.
     RelayBehind,
@@ -216,26 +245,61 @@ pub enum RelayProblem {
 }
 
 impl RelayProblem {
-    /// The problem a relay refusal reports.
+    /// The problem a relay refusal reports. A version refusal carries the relay's window and
+    /// maps through [`Self::of_version_refusal`]; its bare code says nothing about which side
+    /// needs an update.
     fn of_refusal(code: RelayRefusalCode) -> Self {
         match code {
-            RelayRefusalCode::Version => Self::Incompatible,
-            RelayRefusalCode::UnknownSpace => Self::NotClaimed,
-            RelayRefusalCode::SpaceExists => Self::AlreadyClaimed,
+            RelayRefusalCode::Version => Self::Refused,
+            RelayRefusalCode::UnknownSpace | RelayRefusalCode::UnknownMailbox => Self::NotClaimed,
+            RelayRefusalCode::SpaceExists | RelayRefusalCode::MailboxExists => Self::AlreadyClaimed,
             RelayRefusalCode::Token => Self::SetupCodeRefused,
+            RelayRefusalCode::StaleEpoch => Self::EpochUnsettled,
             RelayRefusalCode::Unauthenticated
-            | RelayRefusalCode::StaleEpoch
             | RelayRefusalCode::UnknownEpoch
             | RelayRefusalCode::Authentication => Self::AccessRefused,
             RelayRefusalCode::AdminSignature
             | RelayRefusalCode::AdminCounter
             | RelayRefusalCode::AdminSet => Self::AdminRefused,
-            RelayRefusalCode::Busy => Self::Busy,
+            RelayRefusalCode::Busy | RelayRefusalCode::RateLimited => Self::Busy,
             RelayRefusalCode::WriterLimit => Self::WriterLimit,
+            RelayRefusalCode::ClaimLimit => Self::ClaimLimit,
             RelayRefusalCode::BadRequest
             | RelayRefusalCode::BadRecord
             | RelayRefusalCode::NotFound
-            | RelayRefusalCode::AssetMismatch => Self::Refused,
+            | RelayRefusalCode::AssetMismatch
+            | RelayRefusalCode::MailboxFull
+            | RelayRefusalCode::AuthorizationFull
+            | RelayRefusalCode::ProposalsFull
+            | RelayRefusalCode::UnknownCheckpoint
+            | RelayRefusalCode::CheckpointFull => Self::Refused,
+        }
+    }
+
+    /// The problem of a version refusal from a relay that reads `supported`.
+    pub fn of_version_refusal(supported: RelayVersions) -> Self {
+        match relay_refusal_side(supported) {
+            OlderSide::Local => Self::DeviceNeedsUpdate,
+            OlderSide::Remote => Self::RelayNeedsUpdate,
+        }
+    }
+
+    /// The problem of a relay that answered with `version`, `None` when this build reads it.
+    pub fn of_answered_version(version: u16) -> Option<Self> {
+        check_relay_version(version)
+            .err()
+            .map(|gap| match gap.older() {
+                OlderSide::Local => Self::DeviceNeedsUpdate,
+                OlderSide::Remote => Self::RelayNeedsUpdate,
+            })
+    }
+
+    /// Which side a version problem asks to update, `None` for any other problem.
+    pub fn older_side(self) -> Option<OlderSide> {
+        match self {
+            Self::DeviceNeedsUpdate => Some(OlderSide::Local),
+            Self::RelayNeedsUpdate => Some(OlderSide::Remote),
+            _ => None,
         }
     }
 
@@ -244,14 +308,18 @@ impl RelayProblem {
     pub fn relay_answered(self) -> bool {
         matches!(
             self,
-            Self::Incompatible
+            Self::RelayNeedsUpdate
+                | Self::DeviceNeedsUpdate
                 | Self::NotClaimed
                 | Self::AlreadyClaimed
                 | Self::SetupCodeRefused
                 | Self::AccessRefused
+                | Self::EpochUnsettled
                 | Self::AdminRefused
                 | Self::Busy
                 | Self::WriterLimit
+                | Self::ClaimLimit
+                | Self::MailboxFull
                 | Self::Refused
         )
     }
@@ -294,6 +362,11 @@ pub struct RelaySession<'a> {
     pub engine: &'a Engine,
     pub pool: &'a SqlitePool,
     pub ctx: &'a SpaceContext,
+    /// The device this installation is in the space.
+    pub own_device_id: &'a str,
+    /// The record exchange of the vault, whose budgets and storage backstop bound the records
+    /// the relay serves and which remembers what this device read of the relay's lane.
+    pub records: &'a RecordExchange,
     /// The installation's keys, which open its envelopes of each key epoch.
     pub holder: &'a dyn SpaceKeyHolder,
     /// The installation's admin key, which keeps the relay's admin set and repairs a wrong
@@ -305,27 +378,34 @@ pub struct RelaySession<'a> {
     pub quarantined: &'a BTreeSet<String>,
     /// The vault's managed asset files; without it only records move.
     pub assets: Option<&'a Arc<dyn AssetStore>>,
+    /// What the pass does with the proposal lane.
+    pub proposals: ProposalRole,
     pub limits: RelayLimits,
 }
 
 /// How an authentication attempt ended.
 enum Authenticated {
-    /// The relay accepted the credential; `current` is its current epoch.
+    /// The relay accepted the credential. `current` is its current epoch, or for a credential
+    /// that only catches up the epoch after its own, whose entry is all it reads.
     Session {
         connection: Box<Connection>,
         current: u32,
     },
     /// The relay is at an older epoch than the one offered.
     UnknownEpoch,
+    /// The relay moved past the epoch offered and its catch-up window ended or was revoked.
+    Closed,
     /// The relay holds another access key for the epoch.
     KeyMismatch,
 }
 
 impl RelaySession<'_> {
     /// Runs one pass against `target`. Errors are transport or local faults; refusals of
-    /// particular records or assets are reported in [`RelayPass::problem`].
-    pub async fn pass(&self, target: &RelayTarget) -> Result<RelayPass, RelayError> {
-        let mut pass = RelayPass::default();
+    /// particular records or assets are reported in [`RelayPass::problem`]. What the pass did is
+    /// in `pass` even when it ends in an error: the proposals it read spent the lane's window, so
+    /// a caller that dropped them would wait for the next one.
+    pub async fn pass(&self, target: &RelayTarget, pass: &mut RelayPass) -> Result<(), RelayError> {
+        let relay = self.relay_peer(target);
         let mut keys = self.open_keys().await?;
         let Some(mut epoch) = keys.newest_epoch() else {
             return Err(RelayError::new(
@@ -334,6 +414,7 @@ impl RelaySession<'_> {
             ));
         };
         let mut steps = 0usize;
+        let mut healed = false;
         let (mut connection, current) = loop {
             steps += 1;
             if steps > MAX_EPOCH_STEPS {
@@ -342,88 +423,89 @@ impl RelaySession<'_> {
                     "the relay's epoch did not settle within one pass",
                 ));
             }
-            match self.authenticate(target, &keys, epoch).await? {
-                Authenticated::Session {
-                    connection,
-                    current,
-                } if current == epoch => break (connection, current),
+            let met = match self.authenticate(target, &keys, epoch).await? {
                 Authenticated::Session {
                     mut connection,
                     current,
-                } => {
-                    // The relay is at a newer epoch than any key this replica holds.
-                    self.admit_epochs(&mut connection, epoch, &mut pass).await?;
-                    let drained = self.pull(&mut connection, &keys, &mut pass).await?;
-                    keys = self.open_keys().await?;
-                    let newest = keys.newest_epoch().unwrap_or(epoch);
-                    if newest > epoch {
-                        epoch = newest;
-                        continue;
-                    }
-                    if drained && self.repairs_squat(&mut connection, epoch).await? {
-                        drop(connection);
-                        self.repair(target, &keys, epoch, &mut pass).await?;
-                        continue;
-                    }
-                    pass.epoch = epoch;
-                    pass.note(
-                        RelayProblem::EpochAhead,
-                        format!(
-                            "the relay is at epoch {current}, which this device cannot open yet"
-                        ),
-                    );
-                    return Ok(pass);
-                }
-                Authenticated::UnknownEpoch => {
-                    if let Some(stalled) =
-                        self.catch_up_relay(target, &keys, epoch, &mut pass).await?
+                } if current == epoch => {
+                    if !healed
+                        && self
+                            .heal_epoch_entry(&mut connection, (&keys, epoch), pass)
+                            .await?
                     {
-                        pass.epoch = stalled;
-                        return Ok(pass);
+                        // Once per pass, so a relay that keeps losing the record holds no pass.
+                        healed = true;
+                        continue;
+                    }
+                    break (connection, current);
+                }
+                Authenticated::Session { connection, .. } => {
+                    // The relay is at a newer epoch than any key this replica holds.
+                    let at = (connection, epoch);
+                    match self
+                        .catch_up(target, &relay, at, CatchUpRead::Records, pass)
+                        .await?
+                    {
+                        CaughtUp::Advanced => {
+                            keys = self.open_keys().await?;
+                            epoch = keys.newest_epoch().unwrap_or(epoch);
+                            continue;
+                        }
+                        CaughtUp::Disputed => Unexplained::Disputed,
+                        CaughtUp::Stopped => Unexplained::Ahead,
                     }
                 }
-                Authenticated::KeyMismatch => {
-                    if !self.is_live_admin().await? {
-                        return Err(RelayError::new(
-                            RelayProblem::AccessRefused,
-                            format!(
-                                "the relay holds another access key for epoch {epoch}; an admin \
-                             device repairs it on its next pass"
-                            ),
-                        ));
+                Authenticated::Closed => Unexplained::Ahead,
+                Authenticated::UnknownEpoch => {
+                    match self.catch_up_relay(target, &keys, epoch, pass).await? {
+                        Settled::Retry => continue,
+                        Settled::Stop => return Ok(()),
                     }
-                    self.repair(target, &keys, epoch, &mut pass).await?;
                 }
+                Authenticated::KeyMismatch => Unexplained::KeyMismatch,
+            };
+            match self.settle(target, (&keys, epoch), met, pass).await? {
+                Settled::Retry => {}
+                Settled::Stop => return Ok(()),
             }
         };
         pass.epoch = current;
-        if let Some(store) = self.assets {
-            self.upload_assets(&mut connection, &keys, store, current, &mut pass)
-                .await?;
-        }
-        let compacted = self
-            .push(&mut connection, &keys, current, &mut pass)
+        pass.server_version = connection.server_version().map(str::to_string);
+        self.pull_authorization(&mut connection, &keys, &relay, pass)
             .await?;
-        let drained = self.pull(&mut connection, &keys, &mut pass).await?;
+        // A removed device still holds the current credential until the rotation, so nothing new
+        // reaches the relay before it.
+        let compacted = if self.view().await?.pending_removal.is_some() {
+            VersionVector::new()
+        } else {
+            if let Some(store) = self.assets {
+                self.upload_assets(&mut connection, &keys, store, current, pass)
+                    .await?;
+            }
+            self.push(&mut connection, &keys, current, pass).await?
+        };
+        let drained = self.pull(&mut connection, &keys, pass).await?;
         if pass.pulled > 0 && self.assets.is_some() {
             pass.more = true;
         }
+        // Before the admin set, so an admin whose key the relay does not hold yet still proposes.
+        self.move_proposals(&mut connection, &keys, current, &relay, pass)
+            .await?;
         // Taking a key away only narrows the set, so every live admin pass retires the keys
         // its chain removed or demoted, drained or not. Adding keys waits until this replica
         // holds everything the relay holds for it, so an admin that lags behind a demotion
         // never restores the demoted key.
+        self.keep_authority(&mut connection, pass).await?;
         if let Some(admin) = self.admin
+            && drained
             && self.is_live_admin().await?
         {
-            self.retire_admin_keys(&mut connection, admin, &mut pass)
-                .await?;
-            if drained {
-                self.keep_admin_set(&mut connection, admin, &mut pass)
-                    .await?;
-            }
+            self.keep_admin_set(&mut connection, admin, pass).await?;
         }
+        self.push_authorization(&mut connection, &keys, current, &relay, pass)
+            .await?;
         if let Some(store) = self.assets {
-            self.download_assets(&mut connection, &keys, store, &mut pass)
+            self.download_assets(&mut connection, &keys, store, pass)
                 .await?;
         }
         match connection.request(&RelayRequest::State).await? {
@@ -446,7 +528,7 @@ impl RelaySession<'_> {
             } => pass.more = true,
             other => return Err(unexpected("State", &other)),
         }
-        Ok(pass)
+        Ok(())
     }
 
     /// Long poll after a pass: whether the relay holds records past this replica's log before
@@ -462,20 +544,32 @@ impl RelaySession<'_> {
             return Ok(true);
         };
         let have = vector_to_relay(&self.stored().await?);
-        match connection.request(&RelayRequest::Wait { have }).await? {
+        let relay = self.relay_peer(target);
+        let request = RelayRequest::Wait {
+            have,
+            authorization_after: self.records.lane_cursor(&relay),
+            proposals_after: match self.proposals {
+                ProposalRole::Sequence => self.records.proposal_wait(&relay),
+                ProposalRole::Idle | ProposalRole::Deposit(_) => None,
+            },
+        };
+        match connection.request(&request).await? {
             RelayResponse::Waited { ready } => Ok(ready),
+            // The relay is past this session's epoch, which the next pass catches up with.
+            RelayResponse::Refused {
+                code: RelayRefusalCode::StaleEpoch,
+                ..
+            } => Ok(true),
             other => Err(unexpected("Waited", &other)),
         }
     }
 
     async fn open_keys(&self) -> Result<RelayKeys, RelayError> {
         let mut conn = acquire(self.pool).await?;
-        let stored = self
-            .engine
-            .space_keys(&mut conn, self.ctx)
+        self.engine
+            .relay_keys(&mut conn, self.ctx, self.holder)
             .await
-            .map_err(|error| format!("read sync space keys: {error}"))?;
-        Ok(RelayKeys::open(self.ctx.space, &stored, self.holder))
+            .map_err(|error| format!("read sync space keys: {error}").into())
     }
 
     async fn view(&self) -> Result<AuthorizationView, RelayError> {
@@ -496,62 +590,6 @@ impl RelaySession<'_> {
         let view = self.view().await?;
         let key = admin.public_key();
         Ok(live_admin_keys(&view).contains(&key))
-    }
-
-    /// Whether the relay's registration of `held + 1` is a squat this admin device repairs, on
-    /// a connection authenticated at `held` whose pull just drained the relay. Fails closed:
-    /// the caller asks only after a drained pull, this device must be a live admin, the chain
-    /// it selected after that pull still names no key epoch past `held`, and the record the
-    /// relay serves for `held + 1` must be provably forged against the check-valid chains this
-    /// device stores. A record those chains admit, or one whose chain this device has not
-    /// stored, may be a real rotation this device lags behind, and repairing would roll the
-    /// relay back below it, so neither is repaired.
-    async fn repairs_squat(
-        &self,
-        connection: &mut Connection,
-        held: u32,
-    ) -> Result<bool, RelayError> {
-        if !self.is_live_admin().await? || self.view().await?.key_epoch > held {
-            return Ok(false);
-        }
-        let next = held
-            .checked_add(1)
-            .ok_or_else(|| "the key epoch is at its limit".to_string())?;
-        let Some(entry) = self.relay_epoch_entry(connection, next).await? else {
-            return Ok(true);
-        };
-        let mut conn = acquire(self.pool).await?;
-        let standing = self
-            .engine
-            .key_epoch_standing(&mut conn, self.ctx, &entry, next)
-            .await
-            .map_err(|error| format!("check the relay's key epoch record: {error}"))?;
-        Ok(standing == KeyEpochStanding::Forged)
-    }
-
-    /// The record the relay serves for `epoch`, bounded before it is decoded.
-    async fn relay_epoch_entry(
-        &self,
-        connection: &mut Connection,
-        epoch: u32,
-    ) -> Result<Option<Vec<u8>>, RelayError> {
-        let after = epoch.saturating_sub(1);
-        let entries = match connection.request(&RelayRequest::Epochs { after }).await? {
-            RelayResponse::Epochs { entries, .. } => entries,
-            other => return Err(unexpected("Epochs", &other)),
-        };
-        entries
-            .iter()
-            .find(|entry| entry.epoch == epoch)
-            .map(|entry| {
-                decode_relay_bytes(
-                    "relay epoch entry",
-                    &entry.entry,
-                    MAX_RELAY_EPOCH_ENTRY_BYTES,
-                )
-            })
-            .transpose()
-            .map_err(RelayError::from)
     }
 
     async fn stored(&self) -> Result<VersionVector, RelayError> {
@@ -585,51 +623,20 @@ impl RelaySession<'_> {
         keys: &RelayKeys,
         epoch: u32,
     ) -> Result<Authenticated, RelayError> {
-        let access = access_key(keys, epoch)?;
-        let mut connection = Connection::open(target, self.ctx.space, self.limits.loopback).await?;
-        connection.hello().await?;
-        let signature = access.sign(RELAY_AUTH_DOMAIN, &connection.binding().auth_payload(epoch));
-        let response = connection
-            .request(&RelayRequest::Auth {
-                epoch,
-                signature: encode_relay_bytes(&signature),
-            })
-            .await?;
-        match response {
-            RelayResponse::Authenticated {
-                epoch: accepted,
-                current_epoch,
-                ..
-            } if accepted == epoch => Ok(Authenticated::Session {
-                connection: Box::new(connection),
-                current: current_epoch,
-            }),
-            RelayResponse::Refused {
-                code: RelayRefusalCode::UnknownEpoch,
-                ..
-            } => Ok(Authenticated::UnknownEpoch),
-            RelayResponse::Refused {
-                code: RelayRefusalCode::Authentication,
-                ..
-            } => Ok(Authenticated::KeyMismatch),
-            other => Err(unexpected("Authenticated", &other)),
-        }
+        authenticate(target, keys, epoch, self.limits.loopback).await
     }
 
     /// Brings a relay that lags behind `newest` up to it: finds the relay's current epoch, then
-    /// for each following epoch delivers the record that introduced it under the epoch before
-    /// and registers it.
-    ///
-    /// Returns the epoch the relay stays at when the relay does not hold the chain through the
-    /// record that opens the next epoch, so this pass ends there instead of retrying; `None`
-    /// when the caller authenticates again.
+    /// registers each following epoch with the record that opened it. Nothing is pushed under
+    /// the epochs in between, whose credentials a rotation may have left with a removed device.
+    /// The caller authenticates again afterwards.
     async fn catch_up_relay(
         &self,
         target: &RelayTarget,
         keys: &RelayKeys,
         newest: u32,
         pass: &mut RelayPass,
-    ) -> Result<Option<u32>, RelayError> {
+    ) -> Result<Settled, RelayError> {
         let mut probe = newest;
         let (mut connection, current) = loop {
             probe = probe
@@ -642,138 +649,63 @@ impl RelaySession<'_> {
                 Authenticated::Session {
                     connection,
                     current,
-                } => break (connection, current),
+                } if current == probe => break (connection, current),
+                // Another device moved the relay meanwhile; the next attempt starts over.
+                Authenticated::Session { .. } | Authenticated::Closed => return Ok(Settled::Retry),
                 Authenticated::UnknownEpoch => continue,
                 Authenticated::KeyMismatch => {
-                    return Err(RelayError::new(
-                        RelayProblem::AccessRefused,
-                        format!("the relay holds another access key for epoch {probe}"),
-                    ));
+                    return self
+                        .settle(target, (keys, probe), Unexplained::KeyMismatch, pass)
+                        .await;
                 }
             }
         };
-        if current != probe {
-            if current >= newest || keys.key(current).is_none() {
-                // Another device moved the relay meanwhile; the next attempt starts over.
-                return Ok(None);
-            }
-            connection = match self.authenticate(target, keys, current).await? {
-                Authenticated::Session { connection, .. } => connection,
-                _ => return Ok(None),
-            };
-        }
         let mut at = current;
         while at < newest {
-            let next = at + 1;
-            // Registering before the relay holds the chain through the record that opens
-            // `next` would leave members at `at` unable to reach it through the relay.
-            if !self
-                .flush_before(&mut connection, keys, at, next, pass)
-                .await?
-            {
-                return Ok(Some(at));
+            match self.registrable(&mut connection, (keys, at), pass).await? {
+                Registrable::Yes => {}
+                Registrable::Healed | Registrable::Stale => return Ok(Settled::Retry),
+                Registrable::Disputed => {
+                    pass.epoch = newest;
+                    pass.note(
+                        RelayProblem::EpochDisputed,
+                        format!("the relay holds another record of key epoch {at}"),
+                    );
+                    return Ok(Settled::Stop);
+                }
+                Registrable::Superseded => {
+                    pass.epoch = newest;
+                    pass.note(
+                        RelayProblem::EpochUnsettled,
+                        "the relay waits for the anchor to take its epochs".to_string(),
+                    );
+                    return Ok(Settled::Stop);
+                }
             }
+            let next = at + 1;
             self.register(&mut connection, keys, next).await?;
             pass.registered.push(next);
             connection = match self.authenticate(target, keys, next).await? {
                 Authenticated::Session { connection, .. } => connection,
-                _ => return Ok(None),
+                _ => return Ok(Settled::Retry),
             };
             at = next;
         }
-        Ok(None)
+        Ok(Settled::Retry)
     }
 
-    /// Delivers, under the key of `epoch`, the operations of the writer whose record introduced
-    /// `next`, through that record. Members still at `epoch` store the record and its parent
-    /// from these and open their envelope of `next` before they can open anything sealed under
-    /// it. The writer sealed these operations no later than the rotation itself, so a device the
-    /// rotation removed learns only its removal and the rotation from them.
-    ///
-    /// Returns whether the relay holds the writer's operations through that record afterwards,
-    /// read back from the relay's ranges; a stall, a gap, or a missing operation means it does
-    /// not.
-    async fn flush_before(
-        &self,
-        connection: &mut Connection,
-        keys: &RelayKeys,
-        epoch: u32,
-        next: u32,
-        pass: &mut RelayPass,
-    ) -> Result<bool, RelayError> {
-        let entry = self.epoch_entry(next).await?;
-        let envelope = Envelope::decode(&entry)
-            .map_err(|_| "this device holds a malformed key epoch record".to_string())?;
-        let ranges = connection.ranges().await?;
-        let mut cursor = self.stored().await?;
-        cursor.set(envelope.writer, ranges.get(&envelope.writer));
-        if cursor.get(&envelope.writer) >= envelope.seq {
-            return Ok(true);
-        }
-        let mut certificates = BTreeMap::new();
-        loop {
-            let page = {
-                let mut conn = acquire(self.pool).await?;
-                match self
-                    .engine
-                    .ops_after(&mut conn, self.ctx, &cursor, PUSH_READ_BYTES)
-                    .await
-                {
-                    Ok(page) => page,
-                    Err(SyncError::Compacted { writer, seq }) => {
-                        cursor.set(writer, seq);
-                        continue;
-                    }
-                    Err(error) => return Err(format!("read sync operations: {error}").into()),
-                }
-            };
-            let ops: Vec<Vec<u8>> = page
-                .ops
-                .into_iter()
-                .filter(|op| {
-                    Envelope::decode(op).is_ok_and(|decoded| {
-                        decoded.writer == envelope.writer && decoded.seq <= envelope.seq
-                    })
-                })
-                .collect();
-            let stalled = if ops.is_empty() {
-                true
-            } else {
-                let sealed = self.seal(keys, epoch, &ops, &mut certificates).await?;
-                let outcome = self.send_records(connection, sealed, pass).await?;
-                for op in &ops {
-                    if let Ok(decoded) = Envelope::decode(op) {
-                        cursor.advance(decoded.writer, decoded.seq);
-                    }
-                }
-                outcome.stalled.contains(&envelope.writer)
-            };
-            if stalled || cursor.get(&envelope.writer) >= envelope.seq || !page.more {
-                let delivered = connection.ranges().await?.get(&envelope.writer) >= envelope.seq;
-                if !delivered {
-                    pass.note(
-                        RelayProblem::RelayBehind,
-                        format!(
-                            "the relay does not hold the records before epoch {next}, so this \
-                         device does not register it; members still at epoch {epoch} wait for \
-                         a direct connection"
-                        ),
-                    );
-                }
-                return Ok(delivered);
-            }
-        }
-    }
-
-    async fn epoch_entry(&self, epoch: u32) -> Result<Vec<u8>, RelayError> {
+    async fn own_epoch_entry(&self, epoch: u32) -> Result<Option<Vec<u8>>, RelayError> {
         let mut conn = acquire(self.pool).await?;
         self.engine
             .key_epoch_entry(&mut conn, self.ctx, epoch)
             .await
-            .map_err(|error| format!("read key epoch record: {error}"))?
-            .ok_or_else(|| {
-                RelayError::from(format!("this device holds no record of key epoch {epoch}"))
-            })
+            .map_err(|error| format!("read key epoch record: {error}").into())
+    }
+
+    async fn epoch_entry(&self, epoch: u32) -> Result<Vec<u8>, RelayError> {
+        self.own_epoch_entry(epoch).await?.ok_or_else(|| {
+            RelayError::from(format!("this device holds no record of key epoch {epoch}"))
+        })
     }
 
     /// Registers `next` with its access key and the record that introduced it, on a connection
@@ -805,145 +737,6 @@ impl RelaySession<'_> {
         }
     }
 
-    /// Restores `epoch` with this device's access key as the relay's current epoch, which drops
-    /// whatever the relay holds above it, then registers its record again from the epoch
-    /// before so members that lag behind still find it.
-    async fn repair(
-        &self,
-        target: &RelayTarget,
-        keys: &RelayKeys,
-        epoch: u32,
-        pass: &mut RelayPass,
-    ) -> Result<(), RelayError> {
-        let Some(admin) = self.admin else {
-            return Err("this device holds no admin key".to_string().into());
-        };
-        if pass.repaired.is_some() {
-            return Err(RelayError::new(
-                RelayProblem::EpochUnsettled,
-                format!("the relay refused epoch {epoch} again after a repair in this pass"),
-            ));
-        }
-        let access_key = access_key(keys, epoch)?.public_key();
-        let mut connection = Connection::open(target, self.ctx.space, self.limits.loopback).await?;
-        connection.hello().await?;
-        connection
-            .admin(
-                admin,
-                1,
-                &RelayAdminCommand::RelayEpochRepair {
-                    epoch,
-                    access_key: &access_key,
-                },
-            )
-            .await?;
-        pass.repaired = Some(epoch);
-        drop(connection);
-        if epoch > 1
-            && let Authenticated::Session { mut connection, .. } =
-                self.authenticate(target, keys, epoch - 1).await?
-        {
-            self.register(&mut connection, keys, epoch).await?;
-        }
-        Ok(())
-    }
-
-    /// Offers the key epoch records the relay holds past `epoch` to the record store, which
-    /// stores what admission accepts; the authority walk then decides which of them a
-    /// check-valid chain admits.
-    async fn admit_epochs(
-        &self,
-        connection: &mut Connection,
-        epoch: u32,
-        pass: &mut RelayPass,
-    ) -> Result<(), RelayError> {
-        let mut after = epoch;
-        loop {
-            let (entries, more) = match connection.request(&RelayRequest::Epochs { after }).await? {
-                RelayResponse::Epochs { entries, more, .. } => (entries, more),
-                other => return Err(unexpected("Epochs", &other)),
-            };
-            let Some(last) = entries.iter().map(|entry| entry.epoch).max() else {
-                return Ok(());
-            };
-            if last <= after {
-                return Err(RelayError::new(
-                    RelayProblem::RecordRefused,
-                    "the relay sent key epochs out of order",
-                ));
-            }
-            let mut envelopes = Vec::with_capacity(entries.len());
-            for entry in &entries {
-                envelopes.push(decode_relay_bytes(
-                    "relay epoch entry",
-                    &entry.entry,
-                    MAX_RELAY_EPOCH_ENTRY_BYTES,
-                )?);
-            }
-            let admitted = {
-                let mut conn = acquire(self.pool).await?;
-                self.engine
-                    .admit_records(&mut conn, self.ctx, &envelopes, crate::now_ms()?)
-                    .await
-            };
-            if let Err(error) = admitted {
-                pass.note(
-                    RelayProblem::RecordRefused,
-                    format!("this device refused a relay key epoch record: {error}"),
-                );
-            }
-            if !more {
-                return Ok(());
-            }
-            after = last;
-        }
-    }
-
-    /// Removes from the relay's admin set every key the selected chain took away: the keys of
-    /// removed admin devices and the retired keys, less any key the chain names live again.
-    /// A refusal of the relay is noted and the pass goes on, since a lagging chain may hold a
-    /// counter or set the relay already moved past.
-    async fn retire_admin_keys(
-        &self,
-        connection: &mut Connection,
-        admin: &AdminKeyPair,
-        pass: &mut RelayPass,
-    ) -> Result<(), RelayError> {
-        let view = self.view().await?;
-        let Some((held, mut counter)) = relay_admins(connection, pass).await? else {
-            return Ok(());
-        };
-        let wanted = relay_admin_set(&view);
-        let taken = view
-            .devices
-            .iter()
-            .filter(|device| device.removed_revision.is_some())
-            .filter_map(|device| match device.role {
-                DeviceRole::Admin(key) => Some(key),
-                DeviceRole::Member => None,
-            })
-            .chain(view.retired_admin_keys.iter().copied())
-            .filter(|key| held.contains(key) && !wanted.contains(key))
-            .collect::<BTreeSet<_>>();
-        for key in &taken {
-            match connection
-                .admin(admin, counter + 1, &RelayAdminCommand::RemoveKey(key))
-                .await
-            {
-                Ok(next) => counter = next,
-                Err(error) if error.problem == RelayProblem::AdminRefused => {
-                    pass.note(
-                        RelayProblem::AdminRefused,
-                        format!("the relay refused to retire an admin key: {}", error.detail),
-                    );
-                    return Ok(());
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(())
-    }
-
     /// Adds the keys of live admin devices and the recovery key to the relay's admin set and
     /// removes every other key, so a removed or demoted admin loses relay authority too.
     async fn keep_admin_set(
@@ -954,7 +747,10 @@ impl RelaySession<'_> {
     ) -> Result<(), RelayError> {
         let view = self.view().await?;
         let wanted = relay_admin_set(&view);
-        let Some((held, mut counter)) = relay_admins(connection, pass).await? else {
+        let Some(RelayAdmins {
+            held, mut counter, ..
+        }) = relay_admins(connection, pass).await?
+        else {
             return Ok(());
         };
         for key in wanted.difference(&held) {
@@ -1071,6 +867,33 @@ impl RelaySession<'_> {
         Ok(())
     }
 
+    /// [`Self::seals_in`] outside a transaction of the caller.
+    async fn seals(&self, keys: &RelayKeys, epoch: u32) -> Result<bool, RelayError> {
+        let mut conn = acquire(self.pool).await?;
+        self.seals_in(&mut conn, keys, epoch).await
+    }
+
+    /// Whether content is sealed for the relay under `epoch`: the selected chain names it as the
+    /// newest key epoch, `keys` hold nothing newer, and no removal waits for the next one. A pass
+    /// asks again for everything it seals, because a rotation may commit while it runs and the
+    /// device the rotation leaves out still reads the relay at `epoch` until it registers.
+    async fn seals_in(
+        &self,
+        conn: &mut SqliteConnection,
+        keys: &RelayKeys,
+        epoch: u32,
+    ) -> Result<bool, RelayError> {
+        let view = self
+            .engine
+            .authorization(conn, self.ctx)
+            .await
+            .map_err(|error| format!("read authorization state: {error}"))?
+            .ok_or_else(|| RelayError::from("the space has no authorization state".to_string()))?;
+        Ok(view.pending_removal.is_none()
+            && view.key_epoch == epoch
+            && keys.newest_epoch() == Some(epoch))
+    }
+
     /// Pushes every operation the relay lacks under the current epoch, from the writer ranges
     /// the relay reports. Returns the floors the log compacted past the relay's ranges, whose
     /// operations no relay can take any more.
@@ -1082,7 +905,7 @@ impl RelaySession<'_> {
         pass: &mut RelayPass,
     ) -> Result<VersionVector, RelayError> {
         let mut compacted = VersionVector::new();
-        if keys.newest_epoch() != Some(epoch) {
+        if !self.seals(keys, epoch).await? {
             return Ok(compacted);
         }
         let ranges = connection.ranges().await?;
@@ -1093,10 +916,18 @@ impl RelaySession<'_> {
         let mut moved = 0usize;
         loop {
             let page = {
+                // One snapshot for the fence and the page: a removal committed meanwhile either
+                // precedes both, and the page is not read, or follows them, and the page holds
+                // nothing written after it.
                 let mut conn = acquire(self.pool).await?;
+                let mut tx = begin(&mut conn).await?;
+                if !self.seals_in(&mut tx, keys, epoch).await? {
+                    pass.more = true;
+                    break;
+                }
                 match self
                     .engine
-                    .ops_after(&mut conn, self.ctx, &cursor, PUSH_READ_BYTES)
+                    .ops_after(&mut tx, self.ctx, &cursor, PUSH_READ_BYTES)
                     .await
                 {
                     Ok(page) => page,
@@ -1270,264 +1101,6 @@ impl RelaySession<'_> {
             }
         }
     }
-
-    async fn referenced(&self) -> Result<Vec<AssetRef>, RelayError> {
-        let mut conn = acquire(self.pool).await?;
-        self.engine
-            .referenced_assets(&mut conn)
-            .await
-            .map_err(|error| format!("load asset references: {error}").into())
-    }
-
-    /// The relay ids of `assets` the relay holds completely.
-    async fn present(
-        connection: &mut Connection,
-        keys: &RelayKeys,
-        assets: &[AssetRef],
-    ) -> Result<BTreeSet<RelayAssetId>, RelayError> {
-        let mut present = BTreeSet::new();
-        for batch in assets.chunks(MAX_RELAY_ASSET_QUERY) {
-            let ids = batch
-                .iter()
-                .map(|asset| relay_asset_id(keys, asset))
-                .collect::<Result<Vec<_>, _>>()?;
-            let request = RelayRequest::AssetQuery {
-                assets: ids
-                    .iter()
-                    .map(|id| encode_relay_asset(id.as_bytes()))
-                    .collect(),
-            };
-            match connection.request(&request).await? {
-                RelayResponse::AssetPresence { assets } => {
-                    for text in assets {
-                        let bytes = decode_relay_asset(&text)?;
-                        present.insert(RelayAssetId::from_bytes(bytes));
-                    }
-                }
-                other => return Err(unexpected("AssetPresence", &other)),
-            }
-        }
-        Ok(present)
-    }
-
-    /// Uploads the referenced files this replica holds and the relay lacks, before the
-    /// operations that reference them.
-    async fn upload_assets(
-        &self,
-        connection: &mut Connection,
-        keys: &RelayKeys,
-        store: &Arc<dyn AssetStore>,
-        epoch: u32,
-        pass: &mut RelayPass,
-    ) -> Result<(), RelayError> {
-        if keys.newest_epoch() != Some(epoch) {
-            return Ok(());
-        }
-        let (held, _) = partition_held(store, self.referenced().await?)
-            .await
-            .map_err(|error| error.describe())?;
-        let (held, deferred): (Vec<_>, Vec<_>) = held
-            .into_iter()
-            .partition(|asset| asset.byte_size() <= self.limits.max_asset_bytes);
-        pass.deferred_assets += deferred.len();
-        let present = Self::present(connection, keys, &held).await?;
-        let mut moved = 0usize;
-        for asset in &held {
-            let id = relay_asset_id(keys, asset)?;
-            if present.contains(&id) {
-                continue;
-            }
-            if moved >= self.limits.max_bytes {
-                pass.more = true;
-                break;
-            }
-            match self
-                .upload_asset(connection, keys, store, asset, id, &mut moved)
-                .await?
-            {
-                Ok(true) => pass.uploaded += 1,
-                Ok(false) => {}
-                Err(message) => pass.note(
-                    RelayProblem::AssetRefused,
-                    format!(
-                        "the relay refused {} asset {}: {message}",
-                        asset.class().name,
-                        asset.sha256()
-                    ),
-                ),
-            }
-        }
-        Ok(())
-    }
-
-    /// Seals and puts every chunk of one file. `Ok(false)` when the local file changed or
-    /// vanished; the inner error is the relay's refusal.
-    async fn upload_asset(
-        &self,
-        connection: &mut Connection,
-        keys: &RelayKeys,
-        store: &Arc<dyn AssetStore>,
-        asset: &AssetRef,
-        id: RelayAssetId,
-        moved: &mut usize,
-    ) -> Result<Result<bool, String>, RelayError> {
-        let size = asset.byte_size() as usize;
-        let Some(count) = relay_asset_chunk_count(size) else {
-            return Ok(Err(
-                "the file is empty or too large for the relay".to_string()
-            ));
-        };
-        for index in 0..count {
-            let offset = index as usize * RELAY_ASSET_CHUNK_BYTES;
-            let Ok(offset) = u32::try_from(offset) else {
-                return Ok(Err("the file is too large for the relay".to_string()));
-            };
-            let plaintext = {
-                let asset = asset.clone();
-                blocking(store, move |store| {
-                    store.read_chunk(&asset, offset, RELAY_ASSET_CHUNK_BYTES)
-                })
-                .await
-            };
-            let plaintext = match plaintext {
-                Ok(bytes) if !bytes.is_empty() => Zeroizing::new(bytes),
-                Ok(_) | Err(AssetStoreError::Unavailable) => return Ok(Ok(false)),
-                Err(error) => return Err(error.describe().into()),
-            };
-            let chunk = keys
-                .seal_asset_chunk(id, index, count, &plaintext)
-                .map_err(|error| format!("seal relay asset chunk: {error}"))?;
-            *moved += plaintext.len();
-            let request = RelayRequest::AssetPut {
-                chunk: encode_relay_bytes(&chunk.encode()),
-            };
-            match connection.request(&request).await? {
-                RelayResponse::AssetStored {
-                    outcome:
-                        RelayAssetOutcome::Stored
-                        | RelayAssetOutcome::Duplicate
-                        | RelayAssetOutcome::SlotTaken,
-                } => {}
-                RelayResponse::Refused { code, message, .. } => {
-                    return Ok(Err(format!("{code:?}: {message}")));
-                }
-                other => return Err(unexpected("AssetStored", &other)),
-            }
-        }
-        Ok(Ok(true))
-    }
-
-    /// Downloads the referenced files this replica lacks and the relay holds.
-    async fn download_assets(
-        &self,
-        connection: &mut Connection,
-        keys: &RelayKeys,
-        store: &Arc<dyn AssetStore>,
-        pass: &mut RelayPass,
-    ) -> Result<(), RelayError> {
-        let (_, missing) = partition_held(store, self.referenced().await?)
-            .await
-            .map_err(|error| error.describe())?;
-        let present = Self::present(connection, keys, &missing).await?;
-        let mut moved = 0usize;
-        for asset in &missing {
-            let id = relay_asset_id(keys, asset)?;
-            if !present.contains(&id) {
-                continue;
-            }
-            if asset.byte_size() > self.limits.max_asset_bytes {
-                pass.deferred_assets += 1;
-                continue;
-            }
-            if moved >= self.limits.max_bytes {
-                pass.more = true;
-                break;
-            }
-            match self
-                .download_asset(connection, keys, store, asset, id, &mut moved)
-                .await?
-            {
-                Ok(true) => pass.downloaded += 1,
-                Ok(false) => {}
-                Err(message) => pass.note(
-                    RelayProblem::AssetRefused,
-                    format!(
-                        "this device refused {} asset {} from the relay: {message}",
-                        asset.class().name,
-                        asset.sha256()
-                    ),
-                ),
-            }
-        }
-        Ok(())
-    }
-
-    /// Fetches, opens, and stages every chunk of one file, then commits it once the opener
-    /// confirms the whole digest. `Ok(false)` when the relay no longer holds it; the inner error
-    /// refuses the file, whose staged bytes are dropped.
-    async fn download_asset(
-        &self,
-        connection: &mut Connection,
-        keys: &RelayKeys,
-        store: &Arc<dyn AssetStore>,
-        asset: &AssetRef,
-        id: RelayAssetId,
-        moved: &mut usize,
-    ) -> Result<Result<bool, String>, RelayError> {
-        let Some(expected) = relay_asset_chunk_count(asset.byte_size() as usize) else {
-            return Ok(Err(
-                "the file is empty or too large for the relay".to_string()
-            ));
-        };
-        let sha256 = sha256_of(asset)?;
-        let mut opener = keys
-            .asset_opener(sha256)
-            .map_err(|error| format!("open relay asset: {error}"))?;
-        let mut staged = {
-            let asset = asset.clone();
-            blocking(store, move |store| store.stage(&asset))
-                .await
-                .map_err(|error| error.describe())?
-        };
-        for index in 0..expected {
-            let request = RelayRequest::AssetGet {
-                asset: encode_relay_asset(id.as_bytes()),
-                index,
-            };
-            let text = match connection.request(&request).await? {
-                RelayResponse::AssetChunk { chunk } => chunk,
-                RelayResponse::Refused {
-                    code: RelayRefusalCode::NotFound,
-                    ..
-                } => return Ok(Ok(false)),
-                other => return Err(unexpected("AssetChunk", &other)),
-            };
-            let bytes =
-                decode_relay_bytes("relay asset chunk", &text, MAX_RELAY_ASSET_CHUNK_BYTES)?;
-            *moved += bytes.len();
-            let (plaintext, count) = match keys.open_asset_chunk(&mut opener, &bytes) {
-                Ok(opened) => opened,
-                Err(error) => return Ok(Err(error.to_string())),
-            };
-            if count != expected {
-                return Ok(Err(
-                    "the chunk count disagrees with the file size".to_string()
-                ));
-            }
-            staged = match write_staged(staged, plaintext).await {
-                Ok(staged) => staged,
-                Err(error) => return Ok(Err(error.describe())),
-            };
-        }
-        if let Err(error) = opener.finish() {
-            return Ok(Err(error.to_string()));
-        }
-        match blocking(store, move |store| store.commit(staged)).await {
-            Ok(()) => Ok(Ok(true)),
-            Err(AssetStoreError::Mismatch(message)) => Ok(Err(message)),
-            Err(error) => Err(error.describe().into()),
-        }
-    }
 }
 
 /// Writers whose records the relay refused as a gap in one push.
@@ -1536,24 +1109,105 @@ struct Sent {
     stalled: BTreeSet<WriterId>,
 }
 
-/// The relay's admin set and admin counter, or `None` when a rotation registered during this
-/// pass left the session stale, in which case the next pass keeps the set.
+/// Connects to `target` for the space of `keys` and authenticates at `epoch`.
+async fn authenticate(
+    target: &RelayTarget,
+    keys: &RelayKeys,
+    epoch: u32,
+    loopback: LoopbackPolicy,
+) -> Result<Authenticated, RelayError> {
+    let access = access_key(keys, epoch)?;
+    let mut connection = Connection::open(target, keys.space(), loopback).await?;
+    connection.hello().await?;
+    let signature = access.sign(RELAY_AUTH_DOMAIN, &connection.binding().auth_payload(epoch));
+    let response = connection
+        .request(&RelayRequest::Auth {
+            epoch,
+            signature: encode_relay_bytes(&signature),
+        })
+        .await?;
+    match response {
+        RelayResponse::Authenticated {
+            epoch: accepted,
+            current_epoch,
+            server_version,
+            ..
+        } if accepted == epoch => {
+            connection.server_version = server_version;
+            Ok(Authenticated::Session {
+                connection: Box::new(connection),
+                current: current_epoch,
+            })
+        }
+        RelayResponse::Refused {
+            code: RelayRefusalCode::UnknownEpoch,
+            ..
+        } => Ok(Authenticated::UnknownEpoch),
+        RelayResponse::Refused {
+            code: RelayRefusalCode::StaleEpoch,
+            ..
+        } => Ok(Authenticated::Closed),
+        RelayResponse::Refused {
+            code: RelayRefusalCode::Authentication,
+            ..
+        } => Ok(Authenticated::KeyMismatch),
+        other => Err(unexpected("Authenticated", &other)),
+    }
+}
+
+/// Whether the relay holds the space of `keys` under a claim of this device's: it accepts the
+/// access key of an epoch `keys` holds, and its admin set names `admin`.
+pub async fn holds_claim(
+    target: &RelayTarget,
+    keys: &RelayKeys,
+    loopback: LoopbackPolicy,
+    admin: &AdminPublicKey,
+) -> Result<bool, RelayError> {
+    let newest = keys.newest_epoch().unwrap_or(0);
+    // A relay claimed before a rotation is still at the epoch of the claim.
+    let held = (1..=newest)
+        .rev()
+        .filter(|epoch| keys.key(*epoch).is_some())
+        .take(MAX_EPOCH_STEPS);
+    for epoch in held {
+        match authenticate(target, keys, epoch, loopback).await? {
+            Authenticated::Session { mut connection, .. } => {
+                let admins = relay_admins(&mut connection, &mut RelayPass::default()).await?;
+                return match admins {
+                    Some(admins) => Ok(admins.held.contains(admin)),
+                    None => Err(past_claim()),
+                };
+            }
+            Authenticated::UnknownEpoch => {}
+            Authenticated::Closed => return Err(past_claim()),
+            Authenticated::KeyMismatch => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
+/// Another device rotated the space on the relay, so nothing is known about who claimed it until
+/// this device holds the newer epoch.
+fn past_claim() -> RelayError {
+    RelayError::new(
+        RelayProblem::EpochUnsettled,
+        "the relay is past this device's newest key epoch",
+    )
+}
+
+/// The relay's admins, or `None` when a rotation registered during this pass left the session
+/// stale, in which case the next pass keeps the set.
 async fn relay_admins(
     connection: &mut Connection,
     pass: &mut RelayPass,
-) -> Result<Option<(BTreeSet<AdminPublicKey>, u64)>, RelayError> {
+) -> Result<Option<RelayAdmins>, RelayError> {
     match connection.request(&RelayRequest::State).await? {
         RelayResponse::State {
             admins,
             admin_counter,
+            epoch_holder,
             ..
-        } => {
-            let held = admins
-                .iter()
-                .map(|key| decode_relay_admin_key(key))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            Ok(Some((held, admin_counter)))
-        }
+        } => RelayAdmins::of(&admins, admin_counter, epoch_holder.as_deref()).map(Some),
         RelayResponse::Refused {
             code: RelayRefusalCode::StaleEpoch,
             ..
@@ -1565,11 +1219,12 @@ async fn relay_admins(
     }
 }
 
-/// The admin set the relay keeps for the space: every live admin device's key and the recovery
-/// kit's admin key.
+/// The admin set the relay keeps for the space: every live admin device's key, the recovery
+/// kit's admin key, and the keys Chat channel desktops offered for a take.
 pub fn relay_admin_set(view: &AuthorizationView) -> BTreeSet<AdminPublicKey> {
     let mut keys = live_admin_keys(view);
     keys.insert(view.recovery_admin_key);
+    keys.extend(view.offered_admin_keys.iter().copied());
     keys
 }
 
@@ -1618,6 +1273,15 @@ fn vector_to_relay(vector: &VersionVector) -> Vec<SyncSeq> {
 
 fn unexpected(expected: &str, response: &RelayResponse) -> RelayError {
     match response {
+        RelayResponse::Refused {
+            code: RelayRefusalCode::Version,
+            message,
+            supported: Some(supported),
+            ..
+        } => RelayError::new(
+            RelayProblem::of_version_refusal(*supported),
+            format!("the relay refused this build's protocol version: {message}"),
+        ),
         RelayResponse::Refused { code, message, .. } => RelayError::new(
             RelayProblem::of_refusal(*code),
             format!("the relay refused the request ({code:?}): {message}"),
@@ -1667,368 +1331,18 @@ async fn acquire(
         .map_err(|error| format!("acquire sync connection: {error}").into())
 }
 
-/// One TLS connection to the relay, pinned to the configured certificate.
-pub struct Connection {
-    stream: TlsStream<TcpStream>,
-    exporter: Zeroizing<[u8; RELAY_EXPORTER_BYTES]>,
-    space: SpaceId,
-}
-
-impl std::fmt::Debug for Connection {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Connection")
-            .field("space", &self.space)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Connection {
-    /// Dials the target's endpoints in order. Each resolved address passes the configured
-    /// server dial rule first, see [`authorize_server_dial_target`].
-    pub async fn open(
-        target: &RelayTarget,
-        space: SpaceId,
-        loopback: LoopbackPolicy,
-    ) -> Result<Self, RelayError> {
-        let config = client_config(&target.certificate_fingerprint)?;
-        let mut last = "the relay has no reachable address".to_string();
-        for endpoint in &target.endpoints {
-            let addresses: Vec<SocketAddr> = match tokio::time::timeout(
-                CONNECT_TIMEOUT,
-                tokio::net::lookup_host(endpoint),
-            )
-            .await
-            {
-                Ok(Ok(addresses)) => addresses.collect(),
-                Ok(Err(error)) => {
-                    last = format!("resolve relay address {endpoint}: {error}");
-                    continue;
-                }
-                Err(_) => {
-                    last = format!("resolving relay address {endpoint} timed out");
-                    continue;
-                }
-            };
-            for address in addresses {
-                if let Err(error) = authorize_server_dial_target(address, loopback) {
-                    last = format!("relay address {address} is not allowed: {error:?}");
-                    continue;
-                }
-                match tokio::time::timeout(CONNECT_TIMEOUT, connect(&config, address)).await {
-                    Ok(Ok((stream, exporter))) => {
-                        return Ok(Self {
-                            stream,
-                            exporter,
-                            space,
-                        });
-                    }
-                    Ok(Err(error)) => last = error,
-                    Err(_) => last = format!("connecting to relay address {address} timed out"),
-                }
-            }
-        }
-        Err(RelayError::new(RelayProblem::Unreachable, last))
-    }
-
-    /// The signature context of this connection.
-    pub fn binding(&self) -> RelayBinding {
-        RelayBinding {
-            exporter: *self.exporter,
-            space: self.space,
-        }
-    }
-
-    /// Sends one request and reads its answer.
-    pub async fn request(&mut self, request: &RelayRequest) -> Result<RelayResponse, RelayError> {
-        let exchange = async {
-            write_frame(&mut self.stream, request).await?;
-            read_frame(&mut self.stream, MAX_CONTROL_BYTES).await
-        };
-        let timeout = REQUEST_TIMEOUT.max(RELAY_WAIT_TIMEOUT * 2);
-        tokio::time::timeout(timeout, exchange)
-            .await
-            .map_err(|_| {
-                RelayError::new(
-                    RelayProblem::Unreachable,
-                    "the relay did not answer in time",
-                )
-            })?
-            .map_err(|error| RelayError::new(RelayProblem::Unreachable, error))
-    }
-
-    /// Opens the exchange for the connection's space.
-    pub async fn hello(&mut self) -> Result<(), RelayError> {
-        let request = RelayRequest::Hello {
-            protocol_version: RELAY_PROTOCOL_VERSION,
-            space: self.space.to_hex(),
-        };
-        match self.request(&request).await? {
-            RelayResponse::Welcome { protocol_version }
-                if protocol_version == RELAY_PROTOCOL_VERSION =>
-            {
-                Ok(())
-            }
-            other => Err(unexpected("Welcome", &other)),
-        }
-    }
-
-    /// Runs an admin command with `counter`. A stale counter is retried once with the counter
-    /// the relay names. Returns the counter the relay applied.
-    pub async fn admin(
-        &mut self,
-        admin: &AdminKeyPair,
-        counter: u64,
-        command: &RelayAdminCommand<'_>,
-    ) -> Result<u64, RelayError> {
-        let mut counter = counter.max(1);
-        for _ in 0..2 {
-            let request = self.admin_request(admin, counter, command)?;
-            match self.request(&request).await? {
-                RelayResponse::AdminApplied { counter: applied } => return Ok(applied),
-                RelayResponse::Refused {
-                    code: RelayRefusalCode::AdminCounter,
-                    next_counter: Some(next),
-                    ..
-                } if next > counter => counter = next,
-                other => return Err(unexpected("AdminApplied", &other)),
-            }
-        }
-        Err(RelayError::new(
-            RelayProblem::AdminRefused,
-            "the relay kept refusing the admin counter",
-        ))
-    }
-
-    fn admin_request(
-        &self,
-        admin: &AdminKeyPair,
-        counter: u64,
-        command: &RelayAdminCommand<'_>,
-    ) -> Result<RelayRequest, RelayError> {
-        let action = match command {
-            RelayAdminCommand::AddKey(key) => RelayAdminAction::AddKey {
-                key: encode_relay_bytes(key.as_bytes()),
-            },
-            RelayAdminCommand::RemoveKey(key) => RelayAdminAction::RemoveKey {
-                key: encode_relay_bytes(key.as_bytes()),
-            },
-            RelayAdminCommand::Wipe => RelayAdminAction::Wipe,
-            RelayAdminCommand::RemoveSpace => RelayAdminAction::RemoveSpace,
-            RelayAdminCommand::RelayEpochRepair { epoch, access_key } => {
-                RelayAdminAction::RelayEpochRepair {
-                    epoch: *epoch,
-                    access_key: encode_relay_bytes(access_key.as_bytes()),
-                }
-            }
-            RelayAdminCommand::Claim { .. } => {
-                return Err("a claim is not an admin request".to_string().into());
-            }
-        };
-        let payload = self.binding().admin_payload(counter, command);
-        Ok(RelayRequest::Admin {
-            action,
-            counter,
-            signer: encode_relay_bytes(admin.public_key().as_bytes()),
-            signature: encode_relay_bytes(&admin.sign(RELAY_ADMIN_DOMAIN, &payload)),
-        })
-    }
-
-    /// Claims the space with a one-time setup token: its first epoch takes the access key of
-    /// `epoch` and the relay's admin set is `admins`, `admin` among them.
-    pub async fn claim(
-        &mut self,
-        token: &RelaySetupToken,
-        epoch: u32,
-        access: &RelayAccessKeyPair,
-        admin: &AdminKeyPair,
-        admins: &[AdminPublicKey],
-    ) -> Result<(), RelayError> {
-        let access_key = access.public_key();
-        let payload = self.binding().admin_payload(
-            1,
-            &RelayAdminCommand::Claim {
-                epoch,
-                access_key: &access_key,
-                admins,
-            },
-        );
-        let request = RelayRequest::Claim {
-            token: token.clone(),
-            epoch,
-            access_key: encode_relay_bytes(access_key.as_bytes()),
-            admins: admins
-                .iter()
-                .map(|key| encode_relay_bytes(key.as_bytes()))
-                .collect(),
-            counter: 1,
-            signer: encode_relay_bytes(admin.public_key().as_bytes()),
-            signature: encode_relay_bytes(&admin.sign(RELAY_ADMIN_DOMAIN, &payload)),
-        };
-        match self.request(&request).await? {
-            RelayResponse::Claimed { epoch: claimed } if claimed == epoch => Ok(()),
-            other => Err(unexpected("Claimed", &other)),
-        }
-    }
-
-    /// The last sequence of each writer the relay holds.
-    async fn ranges(&mut self) -> Result<VersionVector, RelayError> {
-        match self.request(&RelayRequest::State).await? {
-            RelayResponse::State { writers, .. } => relay_ranges(&writers),
-            other => Err(unexpected("State", &other)),
-        }
-    }
-}
-
-/// Claims `space` on the relay `target` names, see [`Connection::claim`].
-pub async fn claim_space(
-    target: &RelayTarget,
-    space: SpaceId,
-    loopback: LoopbackPolicy,
-    token: &RelaySetupToken,
-    first: &ganbaru_sync_contracts::SpaceKey,
-    admin: &AdminKeyPair,
-    admins: &[AdminPublicKey],
-) -> Result<(), RelayError> {
-    let access = first
-        .relay_access_key(&space)
-        .map_err(|error| format!("derive relay access key: {error}"))?;
-    let mut connection = Connection::open(target, space, loopback).await?;
-    connection.hello().await?;
-    connection
-        .claim(token, first.epoch(), &access, admin, admins)
+async fn begin(
+    conn: &mut SqliteConnection,
+) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, RelayError> {
+    conn.begin()
         .await
-}
-
-/// Opens the exchange with the relay `target` names and returns the protocol version it
-/// answers with. Needs no key, so it tells whether the relay answers at all.
-pub async fn probe(
-    target: &RelayTarget,
-    space: SpaceId,
-    loopback: LoopbackPolicy,
-) -> Result<u16, RelayError> {
-    let mut connection = Connection::open(target, space, loopback).await?;
-    let request = RelayRequest::Hello {
-        protocol_version: RELAY_PROTOCOL_VERSION,
-        space: space.to_hex(),
-    };
-    match connection.request(&request).await? {
-        RelayResponse::Welcome { protocol_version } => Ok(protocol_version),
-        other => Err(unexpected("Welcome", &other)),
-    }
-}
-
-/// Asks the relay `target` names to drop `space` and everything it stores for it, signed by
-/// `admin`, which must be in the relay's admin set.
-pub async fn remove_space(
-    target: &RelayTarget,
-    space: SpaceId,
-    loopback: LoopbackPolicy,
-    admin: &AdminKeyPair,
-) -> Result<(), RelayError> {
-    let mut connection = Connection::open(target, space, loopback).await?;
-    connection.hello().await?;
-    connection
-        .admin(admin, 1, &RelayAdminCommand::RemoveSpace)
-        .await?;
-    Ok(())
-}
-
-async fn connect(
-    config: &Arc<rustls::ClientConfig>,
-    address: SocketAddr,
-) -> Result<(TlsStream<TcpStream>, Zeroizing<[u8; RELAY_EXPORTER_BYTES]>), String> {
-    let socket = TcpStream::connect(address)
-        .await
-        .map_err(|error| format!("connect to relay address {address}: {error}"))?;
-    let name = ServerName::try_from(RELAY_SERVER_NAME)
-        .map_err(|_| "relay server name is invalid".to_string())?;
-    let stream = TlsConnector::from(Arc::clone(config))
-        .connect(name, socket)
-        .await
-        .map_err(|error| format!("relay TLS handshake with {address}: {error}"))?;
-    let exporter = stream
-        .get_ref()
-        .1
-        .export_keying_material(
-            Zeroizing::new([0u8; RELAY_EXPORTER_BYTES]),
-            RELAY_EXPORTER_LABEL,
-            None,
-        )
-        .map_err(|error| format!("relay TLS exporter: {error}"))?;
-    Ok((stream, exporter))
-}
-
-fn client_config(fingerprint: &[u8; 32]) -> Result<Arc<rustls::ClientConfig>, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let verifier = Arc::new(PinnedVerifier {
-        fingerprint: fingerprint
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-        algorithms: provider.signature_verification_algorithms,
-    });
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|error| format!("relay TLS configuration: {error}"))?
-        .dangerous()
-        .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
-    Ok(Arc::new(config))
-}
-
-/// Accepts exactly the certificate whose SHA-256 the server configuration pins, with no chain.
-#[derive(Debug)]
-struct PinnedVerifier {
-    fingerprint: String,
-    algorithms: WebPkiSupportedAlgorithms,
-}
-
-impl ServerCertVerifier for PinnedVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        if !intermediates.is_empty()
-            || certificate_fingerprint(end_entity.as_ref()) != self.fingerprint
-        {
-            return Err(rustls::Error::General(
-                "relay certificate is not the pinned one".to_string(),
-            ));
-        }
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        certificate: &CertificateDer<'_>,
-        signature: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(message, certificate, signature, &self.algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        certificate: &CertificateDer<'_>,
-        signature: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(message, certificate, signature, &self.algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algorithms.supported_schemes()
-    }
+        .map_err(|error| format!("begin sync read: {error}").into())
 }
 
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+    use ganbaru_sync_network::protocol::relay::RELAY_PROTOCOL_VERSION;
 
     fn writer(byte: u8) -> WriterId {
         WriterId::from_bytes([byte; ganbaru_sync_contracts::ids::ID_BYTES])
@@ -2066,9 +1380,29 @@ mod unit_tests {
 
     #[test]
     fn relay_refusals_map_to_problems_and_count_as_contact() {
+        let newer_relay = RelayVersions {
+            minimum: RELAY_PROTOCOL_VERSION + 1,
+            current: RELAY_PROTOCOL_VERSION + 1,
+        };
         assert_eq!(
-            RelayProblem::of_refusal(RelayRefusalCode::Version),
-            RelayProblem::Incompatible
+            RelayProblem::of_version_refusal(newer_relay),
+            RelayProblem::DeviceNeedsUpdate
+        );
+        let older_relay = RelayVersions {
+            minimum: RELAY_PROTOCOL_VERSION - 1,
+            current: RELAY_PROTOCOL_VERSION - 1,
+        };
+        assert_eq!(
+            RelayProblem::of_version_refusal(older_relay),
+            RelayProblem::RelayNeedsUpdate
+        );
+        assert_eq!(
+            RelayProblem::of_answered_version(RELAY_PROTOCOL_VERSION + 1),
+            Some(RelayProblem::DeviceNeedsUpdate)
+        );
+        assert_eq!(
+            RelayProblem::of_answered_version(RELAY_PROTOCOL_VERSION),
+            None
         );
         assert_eq!(
             RelayProblem::of_refusal(RelayRefusalCode::Token),
@@ -2076,12 +1410,17 @@ mod unit_tests {
         );
         assert_eq!(
             RelayProblem::of_refusal(RelayRefusalCode::StaleEpoch),
-            RelayProblem::AccessRefused
+            RelayProblem::EpochUnsettled
         );
         assert_eq!(
             RelayProblem::of_refusal(RelayRefusalCode::AdminCounter),
             RelayProblem::AdminRefused
         );
+        assert_eq!(
+            RelayProblem::of_refusal(RelayRefusalCode::ClaimLimit),
+            RelayProblem::ClaimLimit
+        );
+        assert!(RelayProblem::ClaimLimit.relay_answered());
         assert!(RelayProblem::of_refusal(RelayRefusalCode::Busy).relay_answered());
         assert!(!RelayProblem::Unreachable.relay_answered());
         assert!(!RelayProblem::Failed.relay_answered());

@@ -16,6 +16,9 @@ pub(crate) struct GeometryDraft<'a> {
     pub recurrence: &'a mut RecurrenceIntent,
     pub source_zone: &'a str,
     pub metadata_changed: bool,
+    /// `End now`: end the selected occurrence at the current minute instead of
+    /// an authored end.
+    pub ends_now: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -134,19 +137,12 @@ impl Template {
         requested: EditScope,
         evidence: ScopeEvidence,
         clock: ScopeClock,
-        draft: GeometryDraft<'_>,
+        mut draft: GeometryDraft<'_>,
     ) -> Result<(ScopePlan, ResolvedTiming, EditGeometryPlan), String> {
         let mut budget = ExpansionBudget::default();
         let scope =
             self.plan_scope_with_budget(selected, requested, evidence, clock, &mut budget)?;
-        let resolved = self.prepare_timing(
-            &scope,
-            draft.timing,
-            draft.recurrence,
-            draft.source_zone,
-            clock,
-            draft.metadata_changed,
-        )?;
+        let resolved = self.prepare_timing(&scope, &mut draft, clock)?;
         let changed = draft.metadata_changed
             || resolved.start_ms != scope.selected.start_ms
             || resolved.end_ms != scope.selected.end_ms

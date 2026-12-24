@@ -14,7 +14,32 @@ use std::{
 use tokio::sync::Mutex;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// The migration chain a registry applies to the databases it opens.
+#[derive(Clone, Copy)]
+struct MigrationChain(&'static sqlx::migrate::Migrator);
+
+impl Default for MigrationChain {
+    fn default() -> Self {
+        Self(&MIGRATOR)
+    }
+}
 const WRITE_CONTENTION_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether `error` means the database was busy for the whole wait: the pool's only connection
+/// stayed taken past its acquire timeout, or another connection held a lock past the busy
+/// timeout. The vault itself is fine, so the same read can succeed later.
+pub fn is_busy(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::PoolTimedOut => true,
+        sqlx::Error::Database(database) => database
+            .code()
+            .and_then(|code| code.parse::<i32>().ok())
+            // The low byte is the primary result code: SQLITE_BUSY or SQLITE_LOCKED.
+            .is_some_and(|code| matches!(code & 0xff, 5 | 6)),
+        _ => false,
+    }
+}
 
 /// Native access mode applied when opening a vault database pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,13 +71,26 @@ where
 /// Future returned by a [`MigratedHook`].
 pub type MigratedHookFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 
-/// Data conversion that runs on every read-write pool after its migrations, before the pool
-/// is returned to any writer.
+/// Settling work that runs on every read-write pool after its migrations, before the pool is
+/// returned to any writer.
 ///
-/// Conversions that SQL migrations cannot express, such as keys computed in Rust, belong here.
-/// The hook runs on every read-write open, so it must be idempotent and cheap when there is
-/// nothing to convert.
+/// Work that SQL migrations cannot express, such as settling state a previous process left
+/// behind, belongs here. The hook runs on every read-write open, so it must be idempotent and
+/// cheap when there is nothing to settle. An error refuses the open.
 pub type MigratedHook = Arc<dyn Fn(SqlitePool) -> MigratedHookFuture + Send + Sync>;
+
+/// Setup that runs on a read-write open of an existing database whose migration history is a
+/// strict prefix of the embedded chain, after its catalog validated and before any pending
+/// migration runs. It receives the pool and the database path.
+///
+/// Keeping a copy of the database before it moves to a schema older builds cannot read belongs
+/// here. An error refuses the open, so no migration runs without the setup.
+pub type PendingMigrationsHook =
+    Arc<dyn Fn(SqlitePool, PathBuf) -> MigratedHookFuture + Send + Sync>;
+
+/// Error of a database whose migration history holds migrations this build does not embed
+/// after every one it does, so a newer build wrote it.
+pub const NEWER_DATABASE_ERROR: &str = "the database was written by a newer version of Ganbaru";
 
 struct RegisteredPool {
     access: DatabaseAccessMode,
@@ -68,9 +106,38 @@ pub struct DatabasePoolRegistry {
     pools: Arc<Mutex<HashMap<PathBuf, RegisteredPool>>>,
     hook: Arc<std::sync::RwLock<Option<ConnectionHook>>>,
     migrated_hook: Arc<std::sync::RwLock<Option<MigratedHook>>>,
+    pending_hook: Arc<std::sync::RwLock<Option<PendingMigrationsHook>>>,
+    chain: MigrationChain,
 }
 
 impl DatabasePoolRegistry {
+    /// A registry that applies `chain` in place of the embedded migrations, so a test can open a
+    /// database of the embedded chain as an outdated one.
+    #[cfg(test)]
+    fn with_chain(chain: &'static sqlx::migrate::Migrator) -> Self {
+        Self {
+            chain: MigrationChain(chain),
+            ..Self::default()
+        }
+    }
+
+    /// Sets the hook that later read-write opens of a database with pending migrations run
+    /// before those migrations.
+    pub fn set_pending_migrations_hook(&self, hook: Option<PendingMigrationsHook>) {
+        let mut slot = self
+            .pending_hook
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = hook;
+    }
+
+    fn pending_migrations_hook(&self) -> Option<PendingMigrationsHook> {
+        self.pending_hook
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// Sets the hook that later read-write opens run after their migrations.
     pub fn set_migrated_hook(&self, hook: Option<MigratedHook>) {
         let mut slot = self
@@ -130,6 +197,18 @@ impl DatabasePoolRegistry {
             .map(|registered| registered.access)
     }
 
+    /// The pool open with write access on a path, without opening one.
+    pub async fn open_pool(&self, path: impl AsRef<Path>) -> Option<SqlitePool> {
+        self.pools
+            .lock()
+            .await
+            .get(path.as_ref())
+            .filter(|registered| {
+                registered.access == DatabaseAccessMode::ReadWrite && !registered.pool.is_closed()
+            })
+            .map(|registered| registered.pool.clone())
+    }
+
     async fn connect_path_with_access(
         &self,
         path: impl AsRef<Path>,
@@ -157,6 +236,7 @@ impl DatabasePoolRegistry {
 
     async fn open(&self, path: &Path, access: DatabaseAccessMode) -> Result<SqlitePool, String> {
         if access == DatabaseAccessMode::ReadWrite {
+            refuse_orphaned_journal(path)?;
             restrict_database_files(path);
         }
         let mut options = hardened_options(
@@ -172,7 +252,14 @@ impl DatabasePoolRegistry {
                 .journal_mode(SqliteJournalMode::Wal)
                 .synchronous(SqliteSynchronous::Full),
         };
-        let mut pool_options = SqlitePoolOptions::new().max_connections(1);
+        // The one connection is a file handle, not a network peer: it does not go stale, and
+        // replacing it drops the page cache and reparses the schema. Releasing it still tests it,
+        // so a connection that broke closes and the next acquire opens another.
+        let mut pool_options = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .test_before_acquire(false);
         if access == DatabaseAccessMode::ReadWrite
             && let Some(hook) = self.connection_hook()
         {
@@ -196,8 +283,15 @@ impl DatabasePoolRegistry {
                 DatabaseAccessMode::ReadWrite => {
                     // An opened or imported vault folder can come from another device, so its
                     // catalog is checked before migration writes can reach its triggers.
-                    validate_schema_catalog(&pool).await?;
-                    run_migrations(&pool).await?;
+                    let chain = self.chain.0;
+                    let applied = validate_chain_catalog(chain, &pool).await?;
+                    if applied > 0
+                        && applied < up_migrations_of(chain).count()
+                        && let Some(hook) = self.pending_migrations_hook()
+                    {
+                        hook(pool.clone(), path.to_path_buf()).await?;
+                    }
+                    run_chain(chain, &pool).await?;
                     if let Some(hook) = self.migrated_hook() {
                         hook(pool.clone()).await?;
                     }
@@ -280,11 +374,27 @@ pub async fn close_pool(pool: &SqlitePool) -> Result<(), String> {
 }
 
 /// Applies the embedded Ganbaru migration chain to a SQLite pool.
+///
+/// A migration that rebuilds a referenced table turns foreign keys off for its own connection
+/// and back on when it completes. The chain fails unless they are on afterwards, so a pool never
+/// continues without enforcement.
 pub async fn run_migrations(pool: &SqlitePool) -> Result<(), String> {
-    MIGRATOR
+    run_chain(&MIGRATOR, pool).await
+}
+
+async fn run_chain(chain: &sqlx::migrate::Migrator, pool: &SqlitePool) -> Result<(), String> {
+    chain
         .run(pool)
         .await
-        .map_err(|error| format!("run database migrations: {error}"))
+        .map_err(|error| format!("run database migrations: {error}"))?;
+    let enforced: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+        .fetch_one(pool)
+        .await
+        .map_err(|error| format!("read foreign key enforcement: {error}"))?;
+    if enforced != 1 {
+        return Err("database migrations left foreign keys disabled".to_string());
+    }
+    Ok(())
 }
 
 /// Returns deterministic bytes identifying the complete embedded up-migration set.
@@ -322,12 +432,25 @@ const SQLITE_STATISTICS_TABLES: [&str; 2] = ["sqlite_stat1", "sqlite_stat4"];
 type SchemaObject = (String, String, String, Option<String>);
 type SchemaCatalog = BTreeSet<SchemaObject>;
 
-/// Reference catalogs keyed by the version of the last applied migration.
-static REFERENCE_CATALOGS: LazyLock<Mutex<HashMap<i64, Arc<SchemaCatalog>>>> =
+/// A migration chain, by its address, and the version of the last applied migration.
+type ReferenceKey = (usize, i64);
+
+fn reference_key(chain: &'static sqlx::migrate::Migrator, version: i64) -> ReferenceKey {
+    (std::ptr::from_ref(chain).addr(), version)
+}
+
+/// Reference catalogs of the chains this process validated against.
+static REFERENCE_CATALOGS: LazyLock<Mutex<HashMap<ReferenceKey, Arc<SchemaCatalog>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn up_migrations() -> impl Iterator<Item = &'static sqlx::migrate::Migration> {
-    MIGRATOR
+    up_migrations_of(&MIGRATOR)
+}
+
+fn up_migrations_of(
+    chain: &'static sqlx::migrate::Migrator,
+) -> impl Iterator<Item = &'static sqlx::migrate::Migration> {
+    chain
         .iter()
         .filter(|migration| !migration.migration_type.is_down_migration())
 }
@@ -342,6 +465,14 @@ fn up_migrations() -> impl Iterator<Item = &'static sqlx::migrate::Migration> {
 ///
 /// Returns the number of applied migrations.
 pub async fn validate_schema_catalog(pool: &SqlitePool) -> Result<usize, String> {
+    validate_chain_catalog(&MIGRATOR, pool).await
+}
+
+/// Validates a catalog as [`validate_schema_catalog`] does, against `chain`.
+async fn validate_chain_catalog(
+    chain: &'static sqlx::migrate::Migrator,
+    pool: &SqlitePool,
+) -> Result<usize, String> {
     let catalog = read_schema_catalog(pool).await?;
     if catalog.is_empty() {
         return Ok(0);
@@ -353,11 +484,11 @@ pub async fn validate_schema_catalog(pool: &SqlitePool) -> Result<usize, String>
     if history.len() != 1 || history[0].0 != "table" {
         return Err("database migration history is not a table".to_string());
     }
-    let applied = validate_migration_prefix(pool).await?;
+    let applied = validate_migration_prefix(chain, pool).await?;
     let Some(last) = applied.last() else {
         return Err("database has a schema without migration history".to_string());
     };
-    if catalog != *reference_catalog(*last).await? {
+    if catalog != *reference_catalog(chain, *last).await? {
         return Err("database schema differs from its migration history".to_string());
     }
     Ok(applied.len())
@@ -394,18 +525,22 @@ async fn read_schema_catalog<'e>(
 
 /// Returns the applied migration versions after checking that they are a successful prefix of
 /// the embedded migration set with matching checksums.
-async fn validate_migration_prefix(pool: &SqlitePool) -> Result<Vec<i64>, String> {
+async fn validate_migration_prefix(
+    chain: &'static sqlx::migrate::Migrator,
+    pool: &SqlitePool,
+) -> Result<Vec<i64>, String> {
     let rows =
         sqlx::query("SELECT version, checksum, success FROM _sqlx_migrations ORDER BY version ASC")
             .fetch_all(pool)
             .await
             .map_err(|error| format!("read database migration history: {error}"))?;
-    let expected = up_migrations().collect::<Vec<_>>();
-    if rows.len() > expected.len() {
-        return Err("database schema does not match the current migration set".to_string());
-    }
+    let expected = up_migrations_of(chain).collect::<Vec<_>>();
     let mut versions = Vec::with_capacity(rows.len());
-    for (row, migration) in rows.iter().zip(expected) {
+    for (index, row) in rows.iter().enumerate() {
+        let Some(migration) = expected.get(index) else {
+            // Every embedded migration matched, so the rest came from a newer build.
+            return Err(NEWER_DATABASE_ERROR.to_string());
+        };
         let version: i64 = row
             .try_get("version")
             .map_err(|error| format!("read migration version: {error}"))?;
@@ -428,29 +563,37 @@ fn latest_migration_version() -> Option<i64> {
     up_migrations().last().map(|migration| migration.version)
 }
 
-/// Returns the cached catalog of an empty database migrated through `version`, or computes it.
+/// Returns the cached catalog of an empty database that `chain` migrated through `version`, or
+/// computes it.
 ///
 /// The catalog for the complete embedded chain comes from the committed snapshot when it was
 /// built from exactly that chain; any other version runs the migrations on an empty database.
-async fn reference_catalog(version: i64) -> Result<Arc<SchemaCatalog>, String> {
+async fn reference_catalog(
+    chain: &'static sqlx::migrate::Migrator,
+    version: i64,
+) -> Result<Arc<SchemaCatalog>, String> {
+    let key = reference_key(chain, version);
     let mut catalogs = REFERENCE_CATALOGS.lock().await;
-    if let Some(catalog) = catalogs.get(&version) {
+    if let Some(catalog) = catalogs.get(&key) {
         return Ok(catalog.clone());
     }
-    let committed = (latest_migration_version() == Some(version))
+    let committed = (std::ptr::eq(chain, &MIGRATOR) && latest_migration_version() == Some(version))
         .then(schema_snapshot::committed_catalog)
         .flatten();
     let catalog = Arc::new(match committed {
         Some(catalog) => catalog,
-        None => build_reference_catalog(version).await?,
+        None => build_reference_catalog(chain, version).await?,
     });
-    catalogs.insert(version, catalog.clone());
+    catalogs.insert(key, catalog.clone());
     Ok(catalog)
 }
 
-/// Runs the embedded migrations through `version` on an empty in-memory database and reads its
+/// Runs the migrations of `chain` through `version` on an empty in-memory database and reads its
 /// catalog.
-async fn build_reference_catalog(version: i64) -> Result<SchemaCatalog, String> {
+async fn build_reference_catalog(
+    chain: &sqlx::migrate::Migrator,
+    version: i64,
+) -> Result<SchemaCatalog, String> {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(hardened_options(
@@ -459,7 +602,7 @@ async fn build_reference_catalog(version: i64) -> Result<SchemaCatalog, String> 
         .await
         .map_err(|error| format!("open reference schema: {error}"))?;
     let built = async {
-        MIGRATOR
+        chain
             .run_to(version, &pool)
             .await
             .map_err(|error| format!("build reference schema: {error}"))?;
@@ -479,7 +622,7 @@ async fn remember_reference_catalog(conn: &mut SqliteConnection) -> Result<(), S
     REFERENCE_CATALOGS
         .lock()
         .await
-        .entry(version)
+        .entry(reference_key(&MIGRATOR, version))
         .or_insert(catalog);
     Ok(())
 }
@@ -487,6 +630,36 @@ async fn remember_reference_catalog(conn: &mut SqliteConnection) -> Result<(), S
 /// Suffixes of the files SQLite keeps beside a database, which it creates with the
 /// database file's permissions.
 const DATABASE_FILE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
+
+/// Suffixes of the journal files that can hold committed pages the database file lacks.
+const COMMITTED_JOURNAL_SUFFIXES: [&str; 2] = ["-wal", "-journal"];
+
+/// Refuses a writable open that would create a database beside a journal it does not own.
+///
+/// A database moved away without its write-ahead log or rollback journal leaves committed pages
+/// behind, and creating an empty database there would hide them behind a blank vault. Only the
+/// shared-memory file, which SQLite rebuilds from the log, may remain beside a missing database.
+fn refuse_orphaned_journal(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("inspect database file: {error}")),
+    }
+    for suffix in COMMITTED_JOURNAL_SUFFIXES {
+        let mut journal = path.as_os_str().to_owned();
+        journal.push(suffix);
+        match std::fs::symlink_metadata(PathBuf::from(journal)) {
+            Ok(_) => {
+                return Err(format!(
+                    "database file is missing beside its {suffix} journal; it was not recreated so its committed pages stay recoverable"
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("inspect database {suffix} journal: {error}")),
+        }
+    }
+    Ok(())
+}
 
 /// Keeps a writable vault database and its journal files private to the current user.
 ///
@@ -525,6 +698,7 @@ fn hardened_options(options: SqliteConnectOptions) -> SqliteConnectOptions {
         .pragma("cell_size_check", "ON")
 }
 
+pub mod retention;
 mod schema_snapshot;
 
 #[cfg(any(test, feature = "test-support"))]

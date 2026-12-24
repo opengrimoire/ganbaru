@@ -1,3 +1,4 @@
+import { notesErrorDetail } from "$lib/notes/failure";
 import {
   archiveNotesPage,
   createNotesChildPageFromBlock,
@@ -14,6 +15,7 @@ import { invalidateNotesPageCoverAssetUrl } from "$lib/api/notes/page-covers";
 import { invalidateNotesPageIconAssetUrl } from "$lib/api/notes/page-icons";
 import { blockPlainText, createBlockUpdate } from "$lib/notes/blocks/factory";
 import { planNotesInsertedBlockFocus, planNotesPageLoadFocus } from "$lib/notes/editor/focus";
+import { notesMergedSinceCaptureError } from "./compound-edits";
 import { NotesHeldEditError } from "./held-edit-notice.svelte";
 import { nextSelectedNotesPageIdInProject } from "$lib/notes/pages/selection";
 import { notesPageCoverAssetPath } from "$lib/notes/pages/cover";
@@ -33,10 +35,12 @@ import type {
   NotesLoadedPage,
   NotesPage,
   NotesPageCover,
+  NotesMovePageRequest,
   NotesPageIcon,
   NotesParent,
 } from "$lib/notes/types";
 import type { NotesTextSelection } from "$lib/notes/editor/selection";
+import { notesRefusalCode } from "$lib/notes/refusals";
 
 const START_OF_NOTES_BLOCK_SELECTION: NotesTextSelection = { start: 0, end: 0 };
 
@@ -44,7 +48,18 @@ export interface NotesMovePageOptions {
   preserveSelection?: boolean;
 }
 
+/** A page move either landed, or the guard refused it across spaces and the copy flow took it over. */
+export type NotesPageMoveOutcome = "moved" | "offeredCopy";
+
 interface NotesPageActionsContext {
+  /**
+   * Offers a copy for a move the guard refused across spaces. Resolves "stays" when the move turns out not to cross,
+   * "handled" when the copy flow took it over.
+   */
+  offerSpaceCopy?: (pageId: string, destination: NotesMovePageRequest) => Promise<"stays" | "handled">;
+  captureToken?: () => number;
+  /** Whether a merge changed the block's text after `token` was taken, or its edit is held. */
+  textChangedSince?: (blockId: string, token: number) => boolean;
   readSelectedPageId: () => string | null;
   readPages: () => NotesPage[];
   readAllPages: () => NotesPage[];
@@ -60,8 +75,11 @@ interface NotesPageActionsContext {
   activateProvisionalPage: (loaded: NotesLoadedPage, openMode: NotesPageOpenMode) => void | Promise<void>;
   beginPageCreation: (request: Parameters<typeof createNotesPage>[0], provisional: NotesLoadedPage) => void;
   awaitPageReady: (pageId: string | null) => Promise<void>;
-  awaitPageCreationAttempt: (pageId: string) => Promise<"ready" | "failed">;
+  /** `unshown` is a page the backend created whose editors could not show it, so its edits wait on a reconcile retry. */
+  awaitPageCreationAttempt: (pageId: string) => Promise<"ready" | "failed" | "unshown">;
   discardFailedPageCreation: (pageId: string) => void;
+  /** Release a removed page whose creation never became usable, so its waiting edits stop blocking. */
+  releaseRemovedPageCreation: (pageId: string) => void;
   activateRestoredPage: (page: NotesPage) => Promise<void>;
   applyPostMutation: (result: NotesPostMutationResult) => void;
   selectPage: (pageId: string | null) => Promise<void>;
@@ -117,6 +135,22 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
       : "full";
   }
 
+  function creationRequest(
+    title: string,
+    parent: NotesParent,
+    options: NotesCreatePageOptions,
+  ): Parameters<typeof createNotesPage>[0] {
+    return {
+      id: crypto.randomUUID(),
+      title,
+      parent,
+      folder_id: parent.type === "workspace" ? options.folderId?.trim() || null : null,
+      first_block_id: crypto.randomUUID(),
+      after_block_id: null,
+      project_id: projectIdForParent(parent, options),
+    };
+  }
+
   async function createPageWithParent(
     title: string,
     parent: NotesParent,
@@ -128,19 +162,8 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
       // The editor retains its draft and displays the save error.
       return;
     }
-    const pageId = crypto.randomUUID();
-    const firstBlockId = crypto.randomUUID();
-    const projectId = projectIdForParent(parent, options);
-    const folderId = parent.type === "workspace" ? options.folderId?.trim() || null : null;
-    const request = {
-      id: pageId,
-      title,
-      parent,
-      folder_id: folderId,
-      first_block_id: firstBlockId,
-      after_block_id: null,
-      project_id: projectId,
-    };
+    const request = creationRequest(title, parent, options);
+    const projectId = request.project_id ?? null;
     const provisional = createProvisionalNotesPage(request);
     if (provisional.page.folder_id) context.setFolderCollapsed(provisional.page.folder_id, false);
     await context.activateProvisionalPage(
@@ -164,6 +187,28 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     await createPageWithParent(title, { type: "page_id", page_id: parentPageId }, options);
   }
 
+  /**
+   * Create a note without opening it in this editor, for callers that open it somewhere else, such as a new tab.
+   * The note goes under `parentPageId`, or at the top of the options' project and folder when it is `null`.
+   * Resolves with the note's id once it is saved, and rejects when saving it fails.
+   */
+  async function createPageInBackground(
+    title: string,
+    parentPageId: string | null,
+    options: NotesCreatePageOptions = {},
+  ): Promise<string> {
+    const parent: NotesParent = parentPageId
+      ? { type: "page_id", page_id: parentPageId }
+      : { type: "workspace", workspace: true };
+    const request = creationRequest(title, parent, options);
+    context.beginPageCreation(request, createProvisionalNotesPage(request));
+    if (await context.awaitPageCreationAttempt(request.id) === "failed") {
+      context.discardFailedPageCreation(request.id);
+      throw new Error("notes page creation failed");
+    }
+    return request.id;
+  }
+
   /** Reserve the note row immediately and serialize its lifecycle after earlier editor writes. */
   function createChildPageFromBlock(blockId: string, clearText = false): Promise<void> {
     const sourcePageId = context.readSelectedPageId();
@@ -174,12 +219,15 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
       first_block_id: firstBlockId,
       title: clearText ? "" : blockPlainText(block).trim(),
     };
+    const token = context.captureToken?.() ?? null;
     context.localApplyBlockUpdate(blockId, createBlockUpdate("child_page", request.title));
     context.resetUndoHistory(sourcePageId);
     context.requestBlockFocus(blockId);
     let loaded: NotesLoadedPage | null = null;
     return context.enqueueEditorMutation(async () => {
       await context.awaitPageReady(sourcePageId);
+      // The title was read from the block's text and the native write expects no revision of it.
+      if (!loaded && token !== null && context.textChangedSince?.(blockId, token)) throw notesMergedSinceCaptureError();
       loaded ??= await createNotesChildPageFromBlock(blockId, request);
       await context.activateReturnedPage(loaded, "hierarchy");
       context.requestBlockFocus(
@@ -236,24 +284,52 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     context.requestBlockFocus(planNotesPageLoadFocus(loaded.blocks.results.map((block) => block.id)));
   }
 
+  /**
+   * Copies a page with its subpages to `destination` and keeps the selection, for a move into another space. The copy
+   * carries the person's own comments only and starts without history. Returns the copy's id.
+   */
+  async function copyPageTo(pageId: string, destination: NotesMovePageRequest): Promise<string> {
+    await context.flushPendingBlockSaves();
+    const loaded = await duplicateNotesPage(pageId, { destination });
+    if (loaded.page.folder_id) context.setFolderCollapsed(loaded.page.folder_id, false);
+    context.applyPostMutation({ pages: [loaded.page], sidebarImpact: "hierarchy" });
+    context.queueDescendantHydration();
+    return loaded.page.id;
+  }
+
   async function movePageWithPlacement(
     pageId: string,
     parent: NotesParent,
     folderId: string | null,
     options: NotesMovePageOptions = {},
-  ): Promise<void> {
+  ): Promise<NotesPageMoveOutcome> {
     await context.flushPendingBlockSaves();
-    const loaded = await moveNotesPage(pageId, { parent, folder_id: folderId });
+    const request = { parent, folder_id: folderId };
+    let loaded: NotesLoadedPage;
+    try {
+      loaded = await moveNotesPage(pageId, request);
+    } catch (error: unknown) {
+      // The guard refuses a move across spaces; asking first would cost every move within a space a second read.
+      if (notesRefusalCode(error) !== "across_spaces" || !context.offerSpaceCopy) throw error;
+      if (await context.offerSpaceCopy(pageId, request) === "stays") throw error;
+      return "offeredCopy";
+    }
     if (loaded.page.folder_id) context.setFolderCollapsed(loaded.page.folder_id, false);
     if (options.preserveSelection) {
       context.applyPostMutation({ pages: [loaded.page], sidebarImpact: "hierarchy" });
       const selectedPageId = context.readSelectedPageId();
-      if (selectedPageId) await context.reloadPageBreadcrumb(selectedPageId);
+      // The moved row is already in place; the open page's path catches up without holding the move.
+      if (selectedPageId) {
+        void context.reloadPageBreadcrumb(selectedPageId).catch((error: unknown) => {
+          console.error("load Notes page breadcrumb failed", error);
+        });
+      }
     } else {
       await context.activateReturnedPage(loaded, "hierarchy");
       context.requestPageLoadFocus();
     }
     context.queueDescendantHydration();
+    return "moved";
   }
 
   async function updatePageIcon(pageId: string, icon: NotesPageIcon | null): Promise<void> {
@@ -298,7 +374,8 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     try {
       const failedCreationIds = new Set<string>();
       for (const id of removedIds) {
-        if (await context.awaitPageCreationAttempt(id) === "failed") failedCreationIds.add(id);
+        // Neither a failed draft nor an unshown page can flush its waiting edits, so both skip the flush and are released.
+        if (await context.awaitPageCreationAttempt(id) !== "ready") failedCreationIds.add(id);
       }
       const rootIsAlreadyInactive = failedCreationIds.has(pageId)
         && !await isNotesPageActive(pageId);
@@ -331,7 +408,7 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
         && (pendingWriteFailed || failedCreationIds.has(selectedPageId))) {
         context.discardRemovedPageWrites();
       }
-      for (const id of failedCreationIds) context.discardFailedPageCreation(id);
+      for (const id of failedCreationIds) context.releaseRemovedPageCreation(id);
       const preferred = nextSelectedNotesPageIdInProject(visiblePages, pageId, projectId);
       if (trashed) {
         context.prependTrashedPage(trashed);
@@ -350,7 +427,7 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     } catch (error) {
       // A held edit refuses the trash; the page's conflict strip already asks the user to choose first.
       if (!removalConfirmed && !(error instanceof NotesHeldEditError)) {
-        context.setTrashActionError(error instanceof Error ? error.message : String(error));
+        context.setTrashActionError(notesErrorDetail(error));
       }
       throw error;
     } finally {
@@ -396,10 +473,12 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
   return {
     createPage,
     createSubpage,
+    createPageInBackground,
     createChildPageFromBlock,
     createChildPageAfterBlock,
     renamePage,
     duplicatePage,
+    copyPageTo,
     movePage: (pageId: string, parent: NotesParent, options?: NotesMovePageOptions) => (
       movePageWithPlacement(pageId, parent, null, options)
     ),

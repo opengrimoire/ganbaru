@@ -2,9 +2,10 @@
   import { pickNotesFileAsset } from "$lib/api/notes/file-assets";
   import { notesMentionData } from "$lib/components/notes/blocks/mention-data-controller.svelte";
   import { buildNotesMentionTargets } from "$lib/components/notes/blocks/mention-targets";
-  import { getNotesEditor } from "$lib/components/notes/editor-context";
+  import { getNotesEditor, getNotesPageAccess } from "$lib/components/notes/editor-context";
   import NotesRichTextInline from "$lib/components/notes/rich-text/NotesRichTextInline.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { notesCommentAttachmentFromAsset } from "$lib/notes/collaboration/comment-attachments";
@@ -60,7 +61,7 @@
     mode = "create",
     showAvatar = true,
     menuPlacement = "below",
-    disabled = false,
+    disabled: disabledByOwner = false,
     onSubmit,
     onCancel,
     onLeaveEmpty,
@@ -83,6 +84,9 @@
   } = $props();
 
   const notes = getNotesEditor();
+  const pageAccess = getNotesPageAccess();
+  /** The owner can disable the composer, and a page the person may not comment on always does. */
+  const disabled = $derived(disabledByOwner || !pageAccess().comment);
   const localization = getLocalization();
   const preferences = getPreferences();
   const { t } = localization;
@@ -99,7 +103,7 @@
   let mentionActiveIndex = $state(0);
   let submitting = $state(false);
   let attaching = $state(false);
-  let errorMessage = $state<string | null>(null);
+  let errorMessage = $state<NotesFailure | null>(null);
   let lastSelection: NotesTextSelection | null = null;
   /** The at sign whose menu was dismissed; typing after it does not reopen the menu. */
   let dismissedMentionStart: number | null = null;
@@ -334,7 +338,7 @@
       const asset = await pickNotesFileAsset("file");
       if (asset) attachments = [...attachments, notesCommentAttachmentFromAsset(asset)];
     } catch (error) {
-      errorMessage = t("notes.commentAttachFailed", error instanceof Error ? error.message : String(error));
+      errorMessage = notesFailure(error, t("notes.commentAttachFailed"));
     } finally {
       attaching = false;
       const end = plainText.length;
@@ -347,24 +351,33 @@
     focus();
   }
 
+  /**
+   * Clears what was posted while keeping what the user added during the post: text typed meanwhile stays as the
+   * draft, and files attached meanwhile stay attached.
+   */
+  function clearPostedDraft(sentRichText: NotesRichText[], sentAttachments: CommentAttachment[]): void {
+    attachments = attachments.filter((attachment) => !sentAttachments.includes(attachment));
+    if (richText !== sentRichText) return;
+    richText = [];
+    lastSelection = null;
+    void placeCaret({ start: 0, end: 0 }, false);
+  }
+
   async function submit(): Promise<void> {
     if (submitting || disabled || empty) return;
     submitting = true;
     errorMessage = null;
     mentionQuery = null;
+    const sentRichText = richText;
+    const sentAttachments = attachments;
     try {
-      const posted = await onSubmit(richText, attachments);
-      if (posted && mode === "create") {
-        richText = [];
-        attachments = [];
-        lastSelection = null;
-        void placeCaret({ start: 0, end: 0 }, false);
-      }
+      const posted = await onSubmit(sentRichText, sentAttachments);
+      if (posted && mode === "create") clearPostedDraft(sentRichText, sentAttachments);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      errorMessage = isNotesCommentTooLargeMessage(message)
-        ? t("notes.commentTooLarge")
-        : t("notes.commentSendFailed", message);
+      const failure = notesFailure(error, t("notes.commentSendFailed"));
+      errorMessage = isNotesCommentTooLargeMessage(failure.detail ?? "")
+        ? { message: t("notes.commentTooLarge"), detail: failure.detail }
+        : failure;
     } finally {
       submitting = false;
     }
@@ -463,7 +476,7 @@
       </div>
     {/if}
     {#if errorMessage}
-      <Notice class="mt-1 text-panel-detail" message={errorMessage} />
+      <Notice class="mt-1 text-panel-detail" message={errorMessage.message} copy={errorMessage.detail} />
     {/if}
     {#if mentionOpen}
       <NotesCommentMentionMenu

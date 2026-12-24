@@ -2,8 +2,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getAllWebviewWindows, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { View } from "$lib/navigation";
-import { readNativeBackground } from "$lib/themes/native-background";
-import { parseWorkspaceTab, type WorkspaceTab } from "$lib/workspace-tabs/model";
+import { DESKTOP_SHELL_BACKGROUND_TOKEN, readNativeBackground } from "$lib/themes/native-background";
+import {
+  MAX_WORKSPACE_TABS,
+  parseWorkspaceTab,
+  parseWorkspaceTabGroup,
+  parseWorkspaceTabGroupWindow,
+  type WorkspaceTab,
+  type WorkspaceTabGroup,
+  type WorkspaceTabsState,
+} from "$lib/workspace-tabs/model";
 
 /** Label of the window the app starts with. It hosts app-wide work and hides instead of closing while other windows stay open. */
 export const MAIN_WINDOW_LABEL = "main";
@@ -18,14 +26,18 @@ const TAB_WINDOW_CLAIM_EVENT = "tab-window-claim";
 const TAB_WINDOW_DRAG_STARTED_EVENT = "tab-window-drag-started";
 /** Sent to every window when that drag ends. */
 const TAB_WINDOW_DRAG_ENDED_EVENT = "tab-window-drag-ended";
+/** The same steps for a group dragged by its label, which moves whole and only once it is dropped. */
+const TAB_GROUP_TRANSFER_EVENT = "tab-group-transfer";
+const TAB_GROUP_RELEASE_EVENT = "tab-group-release";
+const TAB_GROUP_CLAIM_EVENT = "tab-group-claim";
+const TAB_GROUP_DRAG_STARTED_EVENT = "tab-group-drag-started";
+const TAB_GROUP_DRAG_ENDED_EVENT = "tab-group-drag-ended";
 /** Sent by the native side with the label of a window it brought on screen. */
 const WINDOW_RAISED_EVENT = "app-window-raised";
 /** Drag data naming a tab another window can ask for. Only ids travel, so the tab leaves with its live location. */
 export const TAB_WINDOW_DRAG_MIME = "application/x-ganbaru-window-tab";
 /** Where the pointer sits on a torn-off window, so it lands over that window's tab strip. */
 const TEAR_OFF_GRAB_OFFSET = { x: 96, y: 16 } as const;
-/** Surface the desktop shell paints first, used as the native background of a new window. */
-const TAB_WINDOW_BACKGROUND_TOKEN = "--sidebar";
 
 interface TabWindowMessage {
   /** The only window that acts on the message. */
@@ -90,6 +102,38 @@ export interface TabDragOutcome {
 /** A tab drag has ended, as `sourceLabel`, the window that saw it end, tells the others. */
 export interface TabWindowDragEnded extends TabWindowDrag, TabDragOutcome {}
 
+/** A group another window is dragging, as every window hears of it when the drag starts, to draw its label. */
+export interface TabGroupDragStarted extends TabDragGrab {
+  sourceLabel: string;
+  vaultId: string;
+  group: WorkspaceTabGroup;
+  /** How many tabs the group holds, so a window without room for all of them refuses it. */
+  tabCount: number;
+}
+
+/** A group drag has ended in `sourceLabel`, the window it started in. */
+export interface TabGroupDragEnded {
+  sourceLabel: string;
+  vaultId: string;
+  groupId: string;
+}
+
+/** Asks the window a dragged group was dropped from to offer it to `sourceLabel`. */
+export interface TabGroupClaim extends TabWindowMessage {
+  groupId: string;
+}
+
+/** A whole group offered to another window, as a window state that holds nothing else. */
+export interface TabGroupTransfer extends TabWindowMessage {
+  moved: WorkspaceTabsState;
+}
+
+/** Tells the source window that all of a group's tabs now live elsewhere. */
+export interface TabGroupRelease extends TabWindowMessage {
+  groupId: string;
+  tabIds: readonly string[];
+}
+
 /** Create a unique label for a new tab window. */
 export function createTabWindowLabel(createId: () => string = () => crypto.randomUUID()): string {
   return `${TAB_WINDOW_LABEL_PREFIX}${createId()}`;
@@ -107,7 +151,8 @@ function isWindowLabel(label: unknown): label is string {
 /** Address of a new tab window, carrying the tab it opens with and that tab's kind for the first paint. */
 export function tabWindowUrl(tab: WorkspaceTab | null): string {
   if (!tab) return "/";
-  const params = new URLSearchParams({ view: tab.location.kind, tab: JSON.stringify(tab) });
+  const params = new URLSearchParams({ tab: JSON.stringify(tab) });
+  if (tab.location) params.set("view", tab.location.kind);
   return `/?${params.toString()}`;
 }
 
@@ -207,6 +252,51 @@ export function parseTabWindowDragEnded(value: unknown, ownLabel: string): TabWi
   if (!drag || !isRecord(value) || typeof value.accepted !== "boolean") return null;
   const screen = parseScreenPoint(value.screen);
   return screen === undefined ? null : { ...drag, accepted: value.accepted, screen };
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+/** Validate a group drag another window announced. Announcements from `ownLabel` itself are dropped. */
+export function parseTabGroupDragStarted(value: unknown, ownLabel: string): TabGroupDragStarted | null {
+  if (!isRecord(value)) return null;
+  const { sourceLabel, vaultId, tabCount, grabX, grabY, width } = value;
+  if (!isWindowLabel(sourceLabel) || sourceLabel === ownLabel || !isNonEmptyString(vaultId)) return null;
+  if (!isPixelLength(grabX) || !isPixelLength(grabY) || !isPixelLength(width)) return null;
+  if (typeof tabCount !== "number" || !Number.isInteger(tabCount) || tabCount < 1 || tabCount > MAX_WORKSPACE_TABS) return null;
+  const group = parseWorkspaceTabGroup(value.group);
+  return group ? { sourceLabel, vaultId, group, tabCount, grabX, grabY, width } : null;
+}
+
+/** Validate the end of a group drag another window announced. Announcements from `ownLabel` itself are dropped. */
+export function parseTabGroupDragEnded(value: unknown, ownLabel: string): TabGroupDragEnded | null {
+  if (!isRecord(value)) return null;
+  const { sourceLabel, vaultId, groupId } = value;
+  if (!isWindowLabel(sourceLabel) || sourceLabel === ownLabel) return null;
+  return isNonEmptyString(vaultId) && isNonEmptyString(groupId) ? { sourceLabel, vaultId, groupId } : null;
+}
+
+/** Validate a claim for a dropped group. */
+export function parseTabGroupClaim(value: unknown): TabGroupClaim | null {
+  const message = parseMessage(value);
+  return message && isRecord(value) && isNonEmptyString(value.groupId) ? { ...message, groupId: value.groupId } : null;
+}
+
+/** Validate a group transfer, which must hold exactly one group with all its tabs. */
+export function parseTabGroupTransfer(value: unknown, availableKinds: readonly View[]): TabGroupTransfer | null {
+  const message = parseMessage(value);
+  const moved = message && isRecord(value) ? parseWorkspaceTabGroupWindow(value.moved, availableKinds) : null;
+  return message && moved ? { ...message, moved } : null;
+}
+
+/** Validate the release of a moved group. */
+export function parseTabGroupRelease(value: unknown): TabGroupRelease | null {
+  const message = parseMessage(value);
+  if (!message || !isRecord(value) || !isNonEmptyString(value.groupId) || !Array.isArray(value.tabIds)) return null;
+  const tabIds: unknown[] = value.tabIds;
+  if (tabIds.length === 0 || tabIds.length > MAX_WORKSPACE_TABS || !tabIds.every(isNonEmptyString)) return null;
+  return { ...message, groupId: value.groupId, tabIds };
 }
 
 /** Where a drag ended, as its `dragend` event reports it. */
@@ -312,7 +402,7 @@ async function openTabWindow(
   tab: WorkspaceTab | null,
   { focus = true, position = null }: { focus?: boolean; position?: ScreenPoint | null } = {},
 ): Promise<void> {
-  const background = readNativeBackground(document.documentElement, TAB_WINDOW_BACKGROUND_TOKEN);
+  const background = readNativeBackground(document.documentElement, DESKTOP_SHELL_BACKGROUND_TOKEN);
   await invoke<void>("app_window_open_tab", {
     request: {
       label,
@@ -334,6 +424,14 @@ export interface TabWindowHandlers {
   dragStarted(message: TabWindowDragStarted): void;
   /** Another window saw a tab drag end. */
   dragEnded(message: TabWindowDragEnded): void;
+  /** Another window started dragging a group. */
+  groupDragStarted(message: TabGroupDragStarted): void;
+  /** Another window's group drag ended. */
+  groupDragEnded(message: TabGroupDragEnded): void;
+  /** Another window took the drop of a group dragged from this one. */
+  groupClaim(message: TabGroupClaim): void;
+  groupTransfer(message: TabGroupTransfer): void;
+  groupRelease(message: TabGroupRelease): void;
   /** The app brought this window on screen, for example on a second launch or to open a notification. */
   raised(): void;
 }
@@ -348,8 +446,13 @@ export interface WorkspaceTabWindows {
   readonly isHost: boolean;
   /** Open a new window that starts with `tab`, at `position` when given and centered otherwise. */
   open(tab: WorkspaceTab, position?: ScreenPoint | null): Promise<void>;
-  /** Reopen a window with the tabs it saved, behind the current one. Labels that name no tab window are ignored. */
-  reopen(label: string): Promise<void>;
+  /** Return the label of a window that does not exist yet, under which its tabs can be saved before it opens. */
+  createLabel(): string;
+  /**
+   * Open a window with the tabs saved under its label, behind the current one unless it takes the focus, at `position`
+   * when given and centered otherwise. Labels that name no tab window are ignored.
+   */
+  reopen(label: string, options?: { focus?: boolean; position?: ScreenPoint | null }): Promise<void>;
   /** Offer a tab to another window, which adopts it and then releases it from this one. */
   offer(targetLabel: string, vaultId: string, tab: WorkspaceTab): Promise<void>;
   /** Confirm to the window that offered a tab that it now lives here. */
@@ -360,6 +463,16 @@ export interface WorkspaceTabWindows {
   announceDrag(vaultId: string, tab: WorkspaceTab, grab: TabDragGrab): Promise<void>;
   /** Tell every other window that a tab drag ended, and how. */
   announceDragEnd(vaultId: string, tabId: string, outcome: TabDragOutcome): Promise<void>;
+  /** Tell every other window that this one started dragging a group of `tabCount` tabs, its label held at `grab`. */
+  announceGroupDrag(vaultId: string, group: WorkspaceTabGroup, tabCount: number, grab: TabDragGrab): Promise<void>;
+  /** Tell every other window that the group drag started here ended. */
+  announceGroupDragEnd(vaultId: string, groupId: string): Promise<void>;
+  /** Ask the window a group was dropped from to offer it to this one. */
+  claimGroup(targetLabel: string, vaultId: string, groupId: string): Promise<void>;
+  /** Offer a whole group to another window, which adopts all of it and then releases it from this one. */
+  offerGroup(targetLabel: string, vaultId: string, moved: WorkspaceTabsState): Promise<void>;
+  /** Confirm to the window that offered a group that all its tabs now live here. */
+  releaseGroup(targetLabel: string, vaultId: string, groupId: string, tabIds: readonly string[]): Promise<void>;
   /** Count the other app windows on screen, so closing this one can tell whether it is the last. */
   otherOpenWindows(): Promise<number>;
   /** Take this window off the screen without closing it, so a drag it started keeps running. */
@@ -374,8 +487,9 @@ export function createWorkspaceTabWindows(label: string, availableKinds: readonl
     label,
     isHost: label === MAIN_WINDOW_LABEL,
     open: (tab, position = null) => openTabWindow(createTabWindowLabel(), tab, { position }),
-    reopen: async (savedLabel) => {
-      if (isTabWindowLabel(savedLabel)) await openTabWindow(savedLabel, null, { focus: false });
+    createLabel: createTabWindowLabel,
+    reopen: async (savedLabel, { focus = false, position = null } = {}) => {
+      if (isTabWindowLabel(savedLabel)) await openTabWindow(savedLabel, null, { focus, position });
     },
     offer: (targetLabel, vaultId, tab) =>
       sendTabWindowMessage(TAB_WINDOW_TRANSFER_EVENT, { targetLabel, sourceLabel: label, vaultId, tab }),
@@ -386,6 +500,16 @@ export function createWorkspaceTabWindows(label: string, availableKinds: readonl
       announceTabDrag(TAB_WINDOW_DRAG_STARTED_EVENT, { sourceLabel: label, vaultId, tab, ...grab }),
     announceDragEnd: (vaultId, tabId, outcome) =>
       announceTabDrag(TAB_WINDOW_DRAG_ENDED_EVENT, { sourceLabel: label, vaultId, tabId, ...outcome }),
+    announceGroupDrag: (vaultId, group, tabCount, grab) =>
+      emit(TAB_GROUP_DRAG_STARTED_EVENT, { sourceLabel: label, vaultId, group, tabCount, ...grab } satisfies TabGroupDragStarted),
+    announceGroupDragEnd: (vaultId, groupId) =>
+      emit(TAB_GROUP_DRAG_ENDED_EVENT, { sourceLabel: label, vaultId, groupId } satisfies TabGroupDragEnded),
+    claimGroup: (targetLabel, vaultId, groupId) =>
+      emit(TAB_GROUP_CLAIM_EVENT, { targetLabel, sourceLabel: label, vaultId, groupId } satisfies TabGroupClaim),
+    offerGroup: (targetLabel, vaultId, moved) =>
+      emit(TAB_GROUP_TRANSFER_EVENT, { targetLabel, sourceLabel: label, vaultId, moved } satisfies TabGroupTransfer),
+    releaseGroup: (targetLabel, vaultId, groupId, tabIds) =>
+      emit(TAB_GROUP_RELEASE_EVENT, { targetLabel, sourceLabel: label, vaultId, groupId, tabIds } satisfies TabGroupRelease),
     otherOpenWindows: () => countOtherOpenWindows(label),
     minimize: () => getCurrentWebviewWindow().minimize(),
     listen(handlers) {
@@ -409,6 +533,22 @@ export function createWorkspaceTabWindows(label: string, availableKinds: readonl
           const message = parseTabWindowDragEnded(payload, label);
           if (message) handlers.dragEnded(message);
         }),
+        listenEvent(TAB_GROUP_DRAG_STARTED_EVENT, (payload) => {
+          const message = parseTabGroupDragStarted(payload, label);
+          if (message) handlers.groupDragStarted(message);
+        }),
+        listenEvent(TAB_GROUP_DRAG_ENDED_EVENT, (payload) => {
+          const message = parseTabGroupDragEnded(payload, label);
+          if (message) handlers.groupDragEnded(message);
+        }),
+        listenTabWindowMessages(TAB_GROUP_CLAIM_EVENT, label, parseTabGroupClaim, handlers.groupClaim),
+        listenTabWindowMessages(
+          TAB_GROUP_TRANSFER_EVENT,
+          label,
+          (value) => parseTabGroupTransfer(value, availableKinds),
+          handlers.groupTransfer,
+        ),
+        listenTabWindowMessages(TAB_GROUP_RELEASE_EVENT, label, parseTabGroupRelease, handlers.groupRelease),
         listenEvent(WINDOW_RAISED_EVENT, (raisedLabel) => {
           if (raisedLabel === label) handlers.raised();
         }),

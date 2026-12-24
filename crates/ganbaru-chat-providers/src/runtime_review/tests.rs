@@ -27,8 +27,6 @@ fn configuration_with(
         "launchArguments": arguments,
         "environment": environment.iter().copied().collect::<std::collections::BTreeMap<_, _>>(),
         "credentialReferences": {},
-        "visibleModelIds": [],
-        "favoriteModelIds": [],
         "providerConfig": { "schemaVersion": 1, "value": provider_config }
     }))
     .expect("test provider configuration")
@@ -36,7 +34,7 @@ fn configuration_with(
 
 #[test]
 fn default_configurations_need_no_review() {
-    for family in ["claude", "codex", "cursor", "grok"] {
+    for family in ["claude", "codex", "google", "grok", "github", "kiro"] {
         assert!(portable_runtime_review_items(&configuration(family, &[], &[])).is_empty());
     }
     let opencode = configuration_with("opencode", &[], &[], json!({ "mode": "local" }));
@@ -105,9 +103,9 @@ fn codex_overrides_outside_the_allowlist_need_review() {
 }
 
 #[test]
-fn cursor_unknown_flags_and_positional_arguments_need_review() {
+fn unknown_flags_and_positional_arguments_need_review() {
     assert_eq!(
-        portable_runtime_review_items(&configuration("cursor", &["--unknown"], &[])).len(),
+        portable_runtime_review_items(&configuration("grok", &["--unknown"], &[])).len(),
         1
     );
     assert_eq!(
@@ -146,22 +144,19 @@ fn plaintext_api_keys_and_mismatched_inheritance_need_review() {
 
 #[test]
 fn endpoint_and_path_settings_need_review_and_cosmetic_settings_do_not() {
-    let cursor = configuration_with(
-        "cursor",
+    let grok = configuration_with(
+        "grok",
         &[],
         &[],
         json!({ "apiEndpoint": "https://example.test" }),
     );
-    assert_eq!(portable_runtime_review_items(&cursor).len(), 1);
+    assert_eq!(portable_runtime_review_items(&grok).len(), 1);
     let codex = configuration_with(
         "codex",
         &[],
         &[],
         json!({
             "shadowHomePath": "/tmp/home",
-            "allowCustomModels": true,
-            "customModelIds": ["m"],
-            "customModelLabels": { "m": "M" },
             "refreshMcpBeforeTurn": true
         }),
     );
@@ -219,12 +214,12 @@ fn labels_are_bounded_and_free_of_control_characters() {
 #[test]
 fn plaintext_secret_values_are_hidden_from_labels_but_bound_in_digests() {
     let first = portable_runtime_review_items(&configuration(
-        "cursor",
+        "grok",
         &[],
         &[("CUSTOM_API_KEY", "sk-sentinel-1")],
     ));
     let changed = portable_runtime_review_items(&configuration(
-        "cursor",
+        "grok",
         &[],
         &[("CUSTOM_API_KEY", "sk-sentinel-2")],
     ));
@@ -247,9 +242,32 @@ fn device_paths_have_stable_kind_specific_digests() {
 
 #[test]
 fn only_bare_family_defaults_count_as_default_executables() {
-    assert!(is_default_executable("cursor", "cursor-agent"));
+    assert!(is_default_executable("grok", "grok"));
     assert!(is_default_executable("claude", "claude"));
     assert!(!is_default_executable("claude", "codex"));
     assert!(!is_default_executable("claude", "/tmp/claude"));
     assert!(!is_default_executable("unknown", "claude"));
+}
+
+#[test]
+fn an_agent_picked_from_the_registry_is_confirmed_like_one_typed_by_hand() {
+    let picked = json!({ "registryAgentId": "some-agent" });
+    let items = portable_runtime_review_items(&configuration_with(
+        "acp",
+        &["acp", "--profile"],
+        &[("SOME_AGENT_MODE", "fast")],
+        picked,
+    ));
+    let typed = portable_runtime_review_items(&configuration(
+        "acp",
+        &["acp", "--profile"],
+        &[("SOME_AGENT_MODE", "fast")],
+    ));
+    assert!(!items.is_empty());
+    assert_eq!(items, typed);
+    assert!(
+        items
+            .iter()
+            .any(|item| item.label.contains("SOME_AGENT_MODE"))
+    );
 }

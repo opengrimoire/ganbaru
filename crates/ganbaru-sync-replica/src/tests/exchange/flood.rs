@@ -9,10 +9,11 @@
 //! self-takes of an admin the stolen anchor enrolled spend one kit slot per kit proposal, and a
 //! former anchor's rewrap at an older parent does not take the slot from the head's record.
 
-use super::handover::{LAPTOP_DEVICE, enroll_mobile, laptop_ids, sequence_here};
+use super::handover::{enroll_mobile, laptop_ids, sequence_here};
 use super::{
-    DirectTransport, HUB_DEVICE, PHONE_DEVICE, Replica, block_on, contact_source, device_key, done,
-    hub, hub_keys, hub_recovery_seed, open_hub, phone_ids, test_contact,
+    DirectTransport, HUB_DEVICE, LAPTOP_DEVICE, PHONE_DEVICE, Replica, block_on, contact_source,
+    device_key, done, hub, hub_keys, hub_recovery_seed, open_hub, phone_ids, seeded_device,
+    space_hex, test_contact,
 };
 use crate::authority::{self, Enrollment, ForcedHandover};
 use crate::client::{ClientSession, Exchanged, MAX_EXCHANGE_BYTES, PeerIds, SyncTransport};
@@ -22,17 +23,17 @@ use crate::records::{
     self, BackstopState, RecordBudget, RecordClock, RecordExchange, RecordLimits, RecordSession,
     RecordsExchanged,
 };
-use crate::tests::{NOW_MS, VAULT_ID, acquire};
+use crate::tests::{NOW_MS, acquire};
 use crate::wire::ops_to_wire;
-use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES,
-};
 use ganbaru_sync::{Engine, RecordClass, SyncError};
 use ganbaru_sync_contracts::bounds::{MAX_BLOB_FIELD_BYTES, MAX_OPERATION_BYTES};
 use ganbaru_sync_contracts::{
     AdminKeyPair, AuthorizationRecord, Change, ChangeAction, Content, DeviceKeyPair, DeviceKind,
     Digest32, Entry, Envelope, Field, GroupId, GroupValue, Operation, RowKey, Sequencing, SetRole,
     TableId, Value, WriterId, WriterKeyPair, Yield, sign_certificate,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES,
 };
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -46,19 +47,19 @@ const MAX_SESSIONS: usize = 256;
 
 /// A clock the admission windows read, moved by hand.
 #[derive(Clone)]
-struct ManualClock(Arc<Mutex<Instant>>);
+pub(super) struct ManualClock(Arc<Mutex<Instant>>);
 
 impl ManualClock {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self(Arc::new(Mutex::new(Instant::now())))
     }
 
-    fn clock(&self) -> RecordClock {
+    pub(super) fn clock(&self) -> RecordClock {
         let now = Arc::clone(&self.0);
         Arc::new(move || *now.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn advance(&self, by: Duration) {
+    pub(super) fn advance(&self, by: Duration) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
     }
 }
@@ -126,6 +127,7 @@ impl Replica {
                 pull_skips: None,
                 max_bytes: MAX_EXCHANGE_BYTES,
                 listening: &[],
+                build: None,
                 records: Some(records::RecordLink { state, peer }),
             }
             .exchange()
@@ -187,20 +189,15 @@ async fn forced_away(label: &str) -> (Replica, Replica) {
     forced_away_removing(label, &[]).await
 }
 
-/// [`forced_away`], with the hub enrolling the devices `others` before the laptop and the kit
+/// [`forced_away`], with the hub enrolling the devices of the seeds `others` before the laptop and the kit
 /// removing them with the hub.
-async fn forced_away_removing(label: &str, others: &[&str]) -> (Replica, Replica) {
+async fn forced_away_removing(label: &str, others: &[u8]) -> (Replica, Replica) {
     let mut hub_replica = Replica::new(&format!("hub-{label}"), HUB_DEVICE).await;
     let mut laptop = Replica::new(&format!("laptop-{label}"), LAPTOP_DEVICE).await;
     let charter = hub_replica.charter().await;
     let space = hub_replica.ctx.space;
-    for (index, device_id) in others.iter().enumerate() {
-        let seed = 90 + u8::try_from(index).expect("few devices");
-        sequence_here(
-            &mut hub_replica,
-            &enroll_mobile(space, charter, device_id, seed),
-        )
-        .await;
+    for seed in others {
+        sequence_here(&mut hub_replica, &enroll_mobile(space, charter, *seed)).await;
     }
     let enroll = authority::propose(
         space,
@@ -209,7 +206,7 @@ async fn forced_away_removing(label: &str, others: &[&str]) -> (Replica, Replica
         authority::enroll_entry(Enrollment {
             device_id: LAPTOP_DEVICE.to_string(),
             device_key: device_key(LAPTOP_DEVICE).public_key(),
-            tls_fingerprint: [33; 32],
+            tls_fingerprint: [27; 32],
             label: "Laptop".to_string(),
             device_kind: DeviceKind::Desktop,
         }),
@@ -237,9 +234,8 @@ async fn forced_away_removing(label: &str, others: &[&str]) -> (Replica, Replica
         signer: &recovery,
         promote: Some(laptop_admin.public_key()),
         point: None,
-        removals: std::iter::once(HUB_DEVICE)
-            .chain(others.iter().copied())
-            .map(str::to_string)
+        removals: std::iter::once(HUB_DEVICE.to_string())
+            .chain(others.iter().copied().map(seeded_device))
             .collect(),
         recovery: None,
     };
@@ -263,12 +259,7 @@ async fn forced_away_removing(label: &str, others: &[&str]) -> (Replica, Replica
 
     for index in 0..FLOOD {
         let seed = 60 + u8::try_from(index).expect("small flood");
-        let device_id = format!("device-flood-{index}");
-        sequence_here(
-            &mut hub_replica,
-            &enroll_mobile(space, charter, &device_id, seed),
-        )
-        .await;
+        sequence_here(&mut hub_replica, &enroll_mobile(space, charter, seed)).await;
     }
     (hub_replica, laptop)
 }
@@ -525,7 +516,7 @@ impl Replica {
     }
 
     /// Whether the record store holds a verified envelope with `hash`.
-    async fn holds_verified(&self, hash: &[u8]) -> bool {
+    pub(super) async fn holds_verified(&self, hash: &[u8]) -> bool {
         let verified: Option<i64> = sqlx::query_scalar(
             "SELECT verified FROM sync_auth_envelopes WHERE envelope_hash = ? LIMIT 1",
         )
@@ -548,7 +539,7 @@ impl Replica {
     }
 
     /// The envelope hashes held for refetch.
-    async fn refetching(&self) -> Vec<Vec<u8>> {
+    pub(super) async fn refetching(&self) -> Vec<Vec<u8>> {
         sqlx::query_scalar("SELECT envelope_hash FROM sync_auth_refetch ORDER BY envelope_hash")
             .fetch_all(&self.pool)
             .await
@@ -656,7 +647,7 @@ fn a_purged_record_is_fetched_by_hash_from_an_honest_peer_after_a_bad_copy() {
 
         // The relay with the bad copy is asked first and answers with it again: refused at
         // admission now that the certificate is stored, and the hash stays requested.
-        state.connected("relay-bad");
+        state.connected(phone.ctx.space, "relay-bad");
         phone
             .records_with(&bad_transport, &phone_ids(), "relay-bad", &state)
             .await;
@@ -667,8 +658,16 @@ fn a_purged_record_is_fetched_by_hash_from_an_honest_peer_after_a_bad_copy() {
         // The honest relay's cursor is past its copy, so only the request by hash brings it. The
         // refused answer backed the hash off with the relay that refused it only, so the next
         // session with the honest relay asks for it.
-        assert!(state.backed_off("relay-bad").contains(&hash));
-        assert!(!state.backed_off("relay-honest").contains(&hash));
+        assert!(
+            state
+                .backed_off(&records::peer_key(phone.ctx.space, "relay-bad"))
+                .contains(&hash)
+        );
+        assert!(
+            !state
+                .backed_off(&records::peer_key(phone.ctx.space, "relay-honest"))
+                .contains(&hash)
+        );
         phone
             .records_with(&honest_transport, &phone_ids(), "relay-honest", &state)
             .await;
@@ -862,7 +861,7 @@ fn rewraps_of_kit_records_by_a_removed_peer_never_take_kit_class() {
         let state = RecordExchange::default().with_limits(kit_reserve_only(1024 * 1024));
         // The hub serves the rewraps from its first page, and pushes them chain by chain.
         let pushed = || async {
-            state.connected(HUB_DEVICE);
+            state.connected(phone.ctx.space, HUB_DEVICE);
             for _ in 0..3 {
                 phone
                     .sync_with(&rogue, &phone_ids(), HUB_DEVICE, &state)
@@ -873,7 +872,7 @@ fn rewraps_of_kit_records_by_a_removed_peer_never_take_kit_class() {
                 let mut conn = acquire(&phone.pool).await;
                 let push = ControlMessage::SyncRecordPush {
                     protocol_version: PROTOCOL_VERSION,
-                    vault_id: VAULT_ID.to_string(),
+                    space_id: space_hex(),
                     device_id: HUB_DEVICE.to_string(),
                     records: ops_to_wire(chain),
                 };
@@ -1122,11 +1121,7 @@ fn planted_wants_do_not_starve_an_honest_want_or_a_refetch_hash() {
         let space = hub_replica.ctx.space;
         for index in 0..FLOOD {
             let seed = 60 + u8::try_from(index).expect("small flood");
-            sequence_here(
-                &mut hub_replica,
-                &enroll_mobile(space, charter, &format!("device-planted-{index}"), seed),
-            )
-            .await;
+            sequence_here(&mut hub_replica, &enroll_mobile(space, charter, seed)).await;
         }
         let hub_writer = hub_replica.writer.id();
         let (genesis, records) = hub_replica.own_records(hub_writer).await;
@@ -1244,7 +1239,7 @@ fn a_held_peer_pushing_full_pages_stays_within_its_budget_over_windows() {
                 let mut conn = acquire(&laptop.pool).await;
                 let push = ControlMessage::SyncRecordPush {
                     protocol_version: PROTOCOL_VERSION,
-                    vault_id: VAULT_ID.to_string(),
+                    space_id: space_hex(),
                     device_id: HUB_DEVICE.to_string(),
                     records: ops_to_wire(page),
                 };
@@ -1272,7 +1267,9 @@ fn a_held_peer_pushing_full_pages_stays_within_its_budget_over_windows() {
 }
 
 /// A device the hub enrolls before the laptop, which the kit removes with the hub.
-const THIRD_DEVICE: &str = "device-third";
+const THIRD_DEVICE: &str = "d-r8h14kfps6329mfaz71va9my3ect2hbw";
+/// The seed [`THIRD_DEVICE`] derives from.
+const THIRD_SEED: u8 = 90;
 /// Throwaway writers the hub's device key certifies for rewraps of one kit removal.
 const REWRAP_WRITERS: u8 = 24;
 
@@ -1288,7 +1285,7 @@ const REWRAP_WRITERS: u8 = 24;
 #[test]
 fn rewraps_of_a_kit_removal_at_the_old_anchors_parents_never_take_kit_class() {
     block_on(async {
-        let (hub_replica, laptop) = forced_away_removing("rewrap-third", &[THIRD_DEVICE]).await;
+        let (hub_replica, laptop) = forced_away_removing("rewrap-third", &[THIRD_SEED]).await;
         let laptop_writer = laptop.writer.id();
         let log = laptop.records_besides(laptop_writer).await;
         let (genesis, kit) = laptop.own_records(laptop_writer).await;
@@ -1368,7 +1365,7 @@ fn rewraps_of_a_kit_removal_at_the_old_anchors_parents_never_take_kit_class() {
                 let mut conn = acquire(&phone.pool).await;
                 let push = ControlMessage::SyncRecordPush {
                     protocol_version: PROTOCOL_VERSION,
-                    vault_id: VAULT_ID.to_string(),
+                    space_id: space_hex(),
                     device_id: HUB_DEVICE.to_string(),
                     records: ops_to_wire(page),
                 };
@@ -1397,7 +1394,9 @@ fn rewraps_of_a_kit_removal_at_the_old_anchors_parents_never_take_kit_class() {
 }
 
 /// A device a record enrolls after its writer forked its data chain.
-const FORK_ENROLLED: &str = "device-fork-enrolled";
+const FORK_ENROLLED: &str = "d-8wvdafdj59y7f410nwc8safw5r2ecb9m";
+/// The seed [`FORK_ENROLLED`] derives from.
+const FORK_ENROLLED_SEED: u8 = 96;
 
 /// The D-M2 amendment to R7.7: a writer the hub's device key certifies seals two data operations
 /// at one sequence, then a record after one of them that enrolls a device at the selected head.
@@ -1411,16 +1410,7 @@ fn a_held_peer_takes_a_data_fork_pair_from_one_page_and_walks_as_a_member_does()
         let charter = hub_replica.charter().await;
         let space = hub_replica.ctx.space;
         for index in 0..2u8 {
-            sequence_here(
-                &mut hub_replica,
-                &enroll_mobile(
-                    space,
-                    charter,
-                    &format!("device-data-fork-{index}"),
-                    60 + index,
-                ),
-            )
-            .await;
+            sequence_here(&mut hub_replica, &enroll_mobile(space, charter, 60 + index)).await;
         }
         let hub_writer = hub_replica.writer.id();
         let (genesis, records) = hub_replica.own_records(hub_writer).await;
@@ -1442,7 +1432,7 @@ fn a_held_peer_takes_a_data_fork_pair_from_one_page_and_walks_as_a_member_does()
         };
         record.revision = head.revision + 1;
         record.previous_entry_hash = head.hash();
-        record.proposal = enroll_mobile(space, charter, FORK_ENROLLED, 96);
+        record.proposal = enroll_mobile(space, charter, FORK_ENROLLED_SEED);
         record.sequencing = Sequencing::Empty;
         let enrolled = seal_next(&changes, &key, operation);
         let fork_writer = Envelope::decode(&fork_genesis).expect("decode").writer;
@@ -1517,7 +1507,8 @@ fn a_held_peer_takes_a_data_fork_pair_from_one_page_and_walks_as_a_member_does()
 }
 
 /// An admin desktop the stolen anchor enrolls, which then takes the anchor from itself.
-const PUPPET_DEVICE: &str = "device-puppet";
+/// Derived from TLS fingerprint `[44; 32]`.
+const PUPPET_DEVICE: &str = "d-42pvvvmt7ryk623edfafqwyk3kbke9tz";
 /// Self-takes the puppet seals, each the selected head of the replica that stores it.
 const SELF_TAKES: u8 = 6;
 
@@ -1624,7 +1615,7 @@ fn self_takes_of_a_puppet_admin_spend_one_kit_slot_per_kit_proposal() {
             let mut conn = acquire(&phone.pool).await;
             let push = ControlMessage::SyncRecordPush {
                 protocol_version: PROTOCOL_VERSION,
-                vault_id: VAULT_ID.to_string(),
+                space_id: space_hex(),
                 device_id: PUPPET_DEVICE.to_string(),
                 records: ops_to_wire(&rewrap),
             };
@@ -1657,7 +1648,7 @@ fn self_takes_of_a_puppet_admin_spend_one_kit_slot_per_kit_proposal() {
 
 /// A data operation of `writer`'s chain after `previous`, at the selected head's revision,
 /// whose one change carries `bytes` bytes filled with `fill`, in blob fields within their bound.
-fn large_changes(
+pub(super) fn large_changes(
     previous: &[u8],
     key: &WriterKeyPair,
     revision: u64,
@@ -1695,11 +1686,7 @@ fn halves_of_a_data_fork_pair_on_two_pages_reach_a_held_peer_and_a_relay() {
         let mut hub_replica = Replica::new("hub-split-fork", HUB_DEVICE).await;
         let charter = hub_replica.charter().await;
         let space = hub_replica.ctx.space;
-        sequence_here(
-            &mut hub_replica,
-            &enroll_mobile(space, charter, "device-split-fork", 64),
-        )
-        .await;
+        sequence_here(&mut hub_replica, &enroll_mobile(space, charter, 64)).await;
         let hub_writer = hub_replica.writer.id();
         let (genesis, records) = hub_replica.own_records(hub_writer).await;
         let head_envelope = records.last().expect("a record");
@@ -1716,7 +1703,7 @@ fn halves_of_a_data_fork_pair_on_two_pages_reach_a_held_peer_and_a_relay() {
         };
         record.revision = head.revision + 1;
         record.previous_entry_hash = head.hash();
-        record.proposal = enroll_mobile(space, charter, FORK_ENROLLED, 97);
+        record.proposal = enroll_mobile(space, charter, FORK_ENROLLED_SEED);
         record.sequencing = Sequencing::Empty;
         let enrolled = seal_next(&first, &key, operation);
         let fork_writer = Envelope::decode(&fork_genesis).expect("decode").writer;
@@ -1828,7 +1815,7 @@ impl Replica {
         let mut conn = acquire(&self.pool).await;
         let push = ControlMessage::SyncRecordPush {
             protocol_version: PROTOCOL_VERSION,
-            vault_id: VAULT_ID.to_string(),
+            space_id: space_hex(),
             device_id: peer.to_string(),
             records: ops_to_wire(envelopes),
         };
@@ -1857,11 +1844,7 @@ fn a_run_of_first_halves_longer_than_a_hold_still_pairs_on_a_held_peer_and_a_rel
         let mut hub_replica = Replica::new("hub-crossing", HUB_DEVICE).await;
         let charter = hub_replica.charter().await;
         let space = hub_replica.ctx.space;
-        sequence_here(
-            &mut hub_replica,
-            &enroll_mobile(space, charter, "device-crossing", 65),
-        )
-        .await;
+        sequence_here(&mut hub_replica, &enroll_mobile(space, charter, 65)).await;
         let hub_writer = hub_replica.writer.id();
         let (genesis, records) = hub_replica.own_records(hub_writer).await;
         let head = authorization_record(records.last().expect("a record"))
@@ -2009,11 +1992,7 @@ fn a_push_from_a_peer_does_not_evict_the_half_its_pulled_pages_left() {
         let mut hub_replica = Replica::new("hub-streams", HUB_DEVICE).await;
         let charter = hub_replica.charter().await;
         let space = hub_replica.ctx.space;
-        sequence_here(
-            &mut hub_replica,
-            &enroll_mobile(space, charter, "device-streams-enrolled", 66),
-        )
-        .await;
+        sequence_here(&mut hub_replica, &enroll_mobile(space, charter, 66)).await;
         let hub_writer = hub_replica.writer.id();
         let (genesis, records) = hub_replica.own_records(hub_writer).await;
         let head = authorization_record(records.last().expect("a record"))
@@ -2097,7 +2076,7 @@ fn a_former_anchors_rewrap_at_an_older_parent_does_not_take_the_heads_kit_slot()
             authority::enroll_entry(Enrollment {
                 device_id: PUPPET_DEVICE.to_string(),
                 device_key: device_key(PUPPET_DEVICE).public_key(),
-                tls_fingerprint: [45; 32],
+                tls_fingerprint: [44; 32],
                 label: "Puppet".to_string(),
                 device_kind: DeviceKind::Desktop,
             }),

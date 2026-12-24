@@ -2,15 +2,16 @@ use super::access::vault_connection_hook;
 use super::authority::{AnchorKeys, Founding, ensure_charter};
 use super::carry_forward;
 use super::writer::{
-    FileKeyStore, RESERVATION_BLOCK, SuccessorPlan, SyncFiles, SyncKey, SyncKeyStore, WriterCheck,
-    WriterRecord, check_writer, create_writer, read_record, read_stored_writer, record_matches,
+    FileKeyStore, RESERVATION_BLOCK, SpaceFiles, SuccessorPlan, SyncFiles, SyncKey, SyncKeyStore,
+    WriterCheck, WriterRecord, check_writer, create_writer, ensure_device_key, read_record,
+    read_stored_writer, record_matches,
 };
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::{DatabaseAccessMode, DatabasePoolRegistry};
-use ganbaru_handoff::key_wrap::{KeyWrapper, TestKeyWrapper, is_key_protection_lost};
 use ganbaru_sync::local::{self, LocalWriterHead};
 use ganbaru_sync::{Engine, SpaceContext, WriterState};
-use ganbaru_sync_contracts::{AdminKeyPair, DeviceKeyPair, RecoverySeed};
+use ganbaru_sync_contracts::{AdminKeyPair, DeviceKeyPair, RecoverySeed, SpaceId};
+use ganbaru_sync_network::key_wrap::{KeyWrapper, TestKeyWrapper, is_key_protection_lost};
 use sqlx::SqliteConnection;
 use sqlx::pool::PoolConnection;
 use std::path::{Path, PathBuf};
@@ -22,9 +23,11 @@ use tokio::sync::Notify;
 mod assets;
 mod backup;
 mod exchange;
+mod founding;
 mod keys;
 mod outbox;
 mod peers;
+mod people;
 mod quarantine;
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -36,7 +39,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 }
 
 const VAULT_ID: &str = "vault-sync-test";
-const DEVICE_ID: &str = "device-test";
+const DEVICE_ID: &str = "d-1bcynrfymaytymkqjmefn530nhp4typh";
 const NOW_MS: u64 = 1_800_000_000_000;
 
 /// The platform key stand-in every test key store of this process shares, so a store opened
@@ -66,12 +69,22 @@ impl TestDirectory {
         &self.0
     }
 
-    fn files(&self) -> SyncFiles {
+    /// The files of the vault's personal space.
+    fn files(&self) -> SpaceFiles {
+        self.vault_files().space(&SpaceId::personal(VAULT_ID))
+    }
+
+    fn vault_files(&self) -> SyncFiles {
         SyncFiles::new(self.0.join("sync"), VAULT_ID).expect("valid vault id")
     }
 
     fn keys(&self) -> FileKeyStore {
-        FileKeyStore::new(self.0.join("keys"), test_wrapper())
+        self.keys_of(DEVICE_ID)
+    }
+
+    /// The keys this installation holds as `device_id`.
+    fn keys_of(&self, device_id: &str) -> FileKeyStore {
+        FileKeyStore::new(self.0.join("keys"), device_id.to_string(), test_wrapper())
     }
 }
 
@@ -124,12 +137,12 @@ async fn create_vault(registry: &DatabasePoolRegistry, path: &Path) -> sqlx::Sql
 
 /// Initializes the test space, founded by [`DEVICE_ID`] as its anchor.
 async fn context(conn: &mut SqliteConnection) -> SpaceContext {
-    context_founded(conn, [11; 32]).await
+    context_founded(conn, [12; 32]).await
 }
 
-/// Initializes the test space, founded by [`DEVICE_ID`] as its anchor listening with
-/// `tls_fingerprint`. Another fingerprint founds another charter for the same space.
-async fn context_founded(conn: &mut SqliteConnection, tls_fingerprint: [u8; 32]) -> SpaceContext {
+/// Initializes the test space, founded by [`DEVICE_ID`] as its anchor under `discovery_key`.
+/// Another discovery key founds another charter for the same space.
+async fn context_founded(conn: &mut SqliteConnection, discovery_key: [u8; 32]) -> SpaceContext {
     Engine::vault()
         .init_space(conn, VAULT_ID, NOW_MS)
         .await
@@ -140,8 +153,8 @@ async fn context_founded(conn: &mut SqliteConnection, tls_fingerprint: [u8; 32])
         .expect("space context");
     let founding = Founding {
         device_id: DEVICE_ID,
-        tls_fingerprint,
-        discovery_key: [12; 32],
+        tls_fingerprint: [11; 32],
+        discovery_key,
         person: &person(),
         now_ms: NOW_MS,
     };
@@ -171,7 +184,8 @@ async fn check(
 ) -> WriterCheck {
     let files = directory.files();
     let stored = read_stored_writer(&files, &directory.keys()).expect("read stored writer");
-    check_writer(engine, conn, ctx, &files, &device().public_key(), stored)
+    let device_key = device().public_key();
+    check_writer(engine, conn, ctx, &files, (DEVICE_ID, &device_key), stored)
         .await
         .expect("check writer")
 }
@@ -184,7 +198,7 @@ fn record(last_committed_seq: u64, reserved_through: u64) -> WriterRecord {
         reserved_through,
         last_committed_seq,
         paused: false,
-        retired_keys: Vec::new(),
+        key_index: 0,
         sequenced: None,
     }
 }
@@ -208,7 +222,7 @@ fn record_matches_only_the_recorded_chain() {
             record(3, 256),
             LocalWriterHead::Genuine {
                 stored: 3,
-                state: WriterState::Retired,
+                state: WriterState::Revoked { cutoff: 3 },
             },
             false,
         ),
@@ -256,20 +270,13 @@ fn records_naming_a_non_canonical_writer_id_are_refused() {
     let directory = TestDirectory::new("record-ids");
     let files = directory.files();
     let keys = directory.keys();
-    std::fs::create_dir_all(&files.directory).expect("create sync directory");
+    files.create_directory().expect("create sync directory");
     let outside = directory.path().join("outside.key");
     std::fs::write(&outside, b"not a writer key").expect("write outside file");
     let canonical = "ab".repeat(16);
-    let cases = [
-        ("../outside".to_string(), Vec::new()),
-        ("AB".repeat(16), Vec::new()),
-        (canonical.clone(), vec!["../../outside".to_string()]),
-        (canonical.clone(), vec!["ab".repeat(15)]),
-    ];
-    for (writer_id, retired_keys) in cases {
+    for writer_id in ["../outside".to_string(), "AB".repeat(16), "ab".repeat(15)] {
         let mut stored = record(0, 0);
         stored.writer_id = writer_id.clone();
-        stored.retired_keys = retired_keys.clone();
         std::fs::write(
             files.record_path(),
             serde_json::to_vec(&stored).expect("encode record"),
@@ -277,7 +284,7 @@ fn records_naming_a_non_canonical_writer_id_are_refused() {
         .expect("write record");
         let error = read_stored_writer(&files, &keys)
             .err()
-            .unwrap_or_else(|| panic!("{writer_id} with {retired_keys:?} was accepted"));
+            .unwrap_or_else(|| panic!("{writer_id} was accepted"));
         assert_eq!(error, "sync writer record names an invalid writer id");
     }
     let mut stored = record(0, 0);
@@ -295,16 +302,20 @@ fn records_naming_a_non_canonical_writer_id_are_refused() {
 fn file_key_store_keeps_only_sealed_keys_and_reports_unopenable_ones_as_lost() {
     let directory = TestDirectory::new("sealed-keys");
     let wrapper = Arc::new(TestKeyWrapper::default());
-    let keys = FileKeyStore::new(directory.path().join("keys"), wrapper.clone());
+    let keys = FileKeyStore::new(
+        directory.path().join("keys"),
+        DEVICE_ID.to_string(),
+        wrapper.clone(),
+    );
     let (pkcs8, _) = DeviceKeyPair::generate().expect("device key");
     keys.write(VAULT_ID, SyncKey::Device, pkcs8.as_slice())
         .expect("store device key");
     let path = directory
         .path()
         .join("keys")
-        .join(format!("device-key-{VAULT_ID}.key"));
+        .join(format!("device-key-{VAULT_ID}-{DEVICE_ID}.key"));
     let stored = std::fs::read(&path).expect("stored file");
-    assert!(ganbaru_handoff::key_wrap::is_envelope(&stored));
+    assert!(ganbaru_sync_network::key_wrap::is_envelope(&stored));
     assert!(
         !stored
             .windows(pkcs8.as_slice().len())
@@ -327,7 +338,7 @@ fn file_key_store_keeps_only_sealed_keys_and_reports_unopenable_ones_as_lost() {
     keys.write(VAULT_ID, SyncKey::Device, pkcs8.as_slice())
         .expect("store again");
     wrapper
-        .forget(&ganbaru_handoff::key_wrap::vault_keys_alias(VAULT_ID))
+        .forget(&ganbaru_sync_network::key_wrap::vault_keys_alias(VAULT_ID))
         .expect("forget platform key");
     let forgotten = keys.read(VAULT_ID, SyncKey::Device).expect_err("forgotten");
     assert!(is_key_protection_lost(&forgotten), "{forgotten}");
@@ -354,6 +365,7 @@ fn writer_survives_restarts_and_rotates_after_a_restore() {
         let mut writer =
             create_writer(&files, &keys, plan, &device(), DEVICE_ID, NOW_MS).expect("create");
         let original = writer.id();
+        let original_index = writer.record().key_index;
 
         add_note(&mut conn, "note-1").await;
         let report = engine
@@ -382,21 +394,93 @@ fn writer_survives_restarts_and_rotates_after_a_restore() {
         let successor =
             create_writer(&files, &keys, plan, &device(), DEVICE_ID, NOW_MS).expect("successor");
         assert_ne!(successor.id(), original);
-        assert!(successor.record().retired_keys.is_empty());
         let stored = read_record(&files.record_path())
             .expect("read record")
             .expect("record");
         assert_eq!(stored.writer_id, successor.id().to_hex());
-        assert!(
-            keys.read(VAULT_ID, SyncKey::Writer(&original.to_hex()))
-                .expect("read retired key")
-                .is_none()
+        assert_ne!(
+            stored.key_index, original_index,
+            "a successor derives its key at a new index"
         );
-        assert!(
-            keys.read(VAULT_ID, SyncKey::Writer(&successor.id().to_hex()))
-                .expect("read successor key")
-                .is_some()
+        drop(conn);
+        registry.close_all().await.expect("close pools");
+    });
+}
+
+#[test]
+fn another_device_never_seals_with_the_writer_of_a_replaced_identity() {
+    block_on(async {
+        let directory = TestDirectory::new("replaced-identity");
+        let registry = DatabasePoolRegistry::default();
+        let engine = Engine::vault();
+        let files = directory.files();
+        let keys = directory.keys();
+        let pool = create_vault(&registry, &directory.path().join("vault.sqlite")).await;
+        let mut conn = acquire(&pool).await;
+        let ctx = context(&mut conn).await;
+        let mut writer = create_writer(
+            &files,
+            &keys,
+            SuccessorPlan::default(),
+            &device(),
+            DEVICE_ID,
+            NOW_MS,
+        )
+        .expect("create writer");
+        let original = writer.id();
+        writer.set_paused(true).expect("pause");
+        add_note(&mut conn, "note-1").await;
+        let report = engine
+            .seal(&mut conn, &ctx, &mut writer.local(), NOW_MS)
+            .await
+            .expect("seal");
+        writer
+            .committed(report.last_seq.expect("sealed operations"))
+            .expect("record commit");
+        drop(writer);
+        assert!(matches!(
+            check(&engine, &mut conn, &ctx, &directory).await,
+            WriterCheck::Ready(_)
+        ));
+
+        // The device key is the recorded one, so only the id tells the devices apart.
+        let device_key = device().public_key();
+        let stored = read_stored_writer(&files, &keys).expect("read stored writer");
+        let replaced = check_writer(
+            &engine,
+            &mut conn,
+            &ctx,
+            &files,
+            ("device-replacement", &device_key),
+            stored,
+        )
+        .await
+        .expect("check writer");
+        let WriterCheck::Successor(plan) = replaced else {
+            panic!("the writer belongs to the replaced identity");
+        };
+        let fresh = directory.keys_of("device-replacement");
+        let replacement =
+            ensure_device_key(&fresh, VAULT_ID).expect("device key of the replacement");
+        assert_ne!(
+            replacement.public_key(),
+            ensure_device_key(&keys, VAULT_ID)
+                .expect("device key of the replaced identity")
+                .public_key(),
+            "a replaced identity shares no device key"
         );
+        let successor = create_writer(
+            &files,
+            &fresh,
+            plan,
+            &replacement,
+            "device-replacement",
+            NOW_MS,
+        )
+        .expect("create successor");
+        assert_ne!(successor.id(), original);
+        assert_eq!(successor.record().sequenced, None);
+        assert!(successor.record().paused, "the person's pause is kept");
         drop(conn);
         registry.close_all().await.expect("close pools");
     });
@@ -430,10 +514,15 @@ fn carried_operations_reach_the_replacement_once() {
         add_note(&mut conn, "note-unsealed").await;
         drop(conn);
         registry.close_all().await.expect("close pools");
-        let refused =
-            carry_forward::export(&engine, &current_path, &replacement_path, &files, DEVICE_ID)
-                .await
-                .expect_err("pending captures refuse the export");
+        let refused = carry_forward::export(
+            &engine,
+            &current_path,
+            &replacement_path,
+            files.vault(),
+            DEVICE_ID,
+        )
+        .await
+        .expect_err("pending captures refuse the export");
         assert!(refused.contains("not sealed"));
 
         let current = registry.connect_path(&current_path).await.expect("reopen");
@@ -447,10 +536,15 @@ fn carried_operations_reach_the_replacement_once() {
         drop(conn);
         registry.close_all().await.expect("close pools");
 
-        let exported =
-            carry_forward::export(&engine, &current_path, &replacement_path, &files, DEVICE_ID)
-                .await
-                .expect("export");
+        let exported = carry_forward::export(
+            &engine,
+            &current_path,
+            &replacement_path,
+            files.vault(),
+            DEVICE_ID,
+        )
+        .await
+        .expect("export");
         assert_eq!(u64::try_from(exported).expect("count"), last);
         assert!(files.carry_path().exists());
 
@@ -461,7 +555,7 @@ fn carried_operations_reach_the_replacement_once() {
         let mut conn = acquire(&replacement).await;
         context(&mut conn).await;
         let report =
-            carry_forward::import_pending(&engine, &mut conn, &ctx, &files, DEVICE_ID, NOW_MS)
+            carry_forward::import_pending(&engine, &mut conn, files.vault(), DEVICE_ID, NOW_MS)
                 .await
                 .expect("import")
                 .expect("a pending bundle");
@@ -486,7 +580,7 @@ fn carried_operations_reach_the_replacement_once() {
             }
         );
         assert!(
-            carry_forward::import_pending(&engine, &mut conn, &ctx, &files, DEVICE_ID, NOW_MS)
+            carry_forward::import_pending(&engine, &mut conn, files.vault(), DEVICE_ID, NOW_MS)
                 .await
                 .expect("second import")
                 .is_none()
@@ -549,17 +643,27 @@ fn carry_forward_aborts_when_the_replacement_lacks_compacted_operations() {
         drop(conn);
         registry.close_all().await.expect("close pools");
 
-        let refused =
-            carry_forward::export(&engine, &current_path, &behind_path, &files, DEVICE_ID)
-                .await
-                .expect_err("compacted operations cannot be carried");
+        let refused = carry_forward::export(
+            &engine,
+            &current_path,
+            &behind_path,
+            files.vault(),
+            DEVICE_ID,
+        )
+        .await
+        .expect_err("compacted operations cannot be carried");
         assert!(refused.contains("compacted"), "{refused}");
         assert!(!files.carry_path().exists());
 
-        let exported =
-            carry_forward::export(&engine, &current_path, &caught_up_path, &files, DEVICE_ID)
-                .await
-                .expect("a replacement holding the compacted operations takes the rest");
+        let exported = carry_forward::export(
+            &engine,
+            &current_path,
+            &caught_up_path,
+            files.vault(),
+            DEVICE_ID,
+        )
+        .await
+        .expect("a replacement holding the compacted operations takes the rest");
         assert_eq!(exported, 1);
         registry.close_all().await.expect("close pools");
     });
@@ -574,8 +678,8 @@ fn oversized_carry_bundles_are_refused_before_reading() {
         let files = directory.files();
         let pool = create_vault(&registry, &directory.path().join("vault.sqlite")).await;
         let mut conn = acquire(&pool).await;
-        let ctx = context(&mut conn).await;
-        std::fs::create_dir_all(&files.directory).expect("create sync directory");
+        context(&mut conn).await;
+        files.create_directory().expect("create sync directory");
         let bundle = std::fs::File::create(files.carry_path()).expect("create bundle");
         bundle
             .set_len(ganbaru_sync::local::MAX_BUNDLE_BYTES as u64 + 1)
@@ -583,7 +687,7 @@ fn oversized_carry_bundles_are_refused_before_reading() {
         drop(bundle);
 
         let error =
-            carry_forward::import_pending(&engine, &mut conn, &ctx, &files, DEVICE_ID, NOW_MS)
+            carry_forward::import_pending(&engine, &mut conn, files.vault(), DEVICE_ID, NOW_MS)
                 .await
                 .expect_err("an oversized bundle is refused");
         assert_eq!(
@@ -636,11 +740,17 @@ fn own_refusal_keeps_the_carry_bundle_and_fails() {
         let files = directory.files();
         let current_path = directory.path().join("current.sqlite");
         let replacement_path = directory.path().join("replacement.sqlite");
-        let ctx = sealed_vault(&registry, &directory, &current_path).await;
+        sealed_vault(&registry, &directory, &current_path).await;
         create_vault(&registry, &replacement_path).await;
-        carry_forward::export(&engine, &current_path, &replacement_path, &files, DEVICE_ID)
-            .await
-            .expect("export");
+        carry_forward::export(
+            &engine,
+            &current_path,
+            &replacement_path,
+            files.vault(),
+            DEVICE_ID,
+        )
+        .await
+        .expect("export");
         let bundle = std::fs::read(files.carry_path()).expect("read bundle");
 
         // The replacement holds another key for this device, so it refuses its writer.
@@ -656,7 +766,7 @@ fn own_refusal_keeps_the_carry_bundle_and_fails() {
             .await
             .expect("replace the device key");
         let error =
-            carry_forward::import_pending(&engine, &mut conn, &ctx, &files, DEVICE_ID, NOW_MS)
+            carry_forward::import_pending(&engine, &mut conn, files.vault(), DEVICE_ID, NOW_MS)
                 .await
                 .expect_err("a refused own operation fails the import");
         assert!(error.contains("refused this device's operation"), "{error}");
@@ -724,9 +834,15 @@ fn relabeled_own_writer_fails_the_carry_and_keeps_the_bundle() {
         drop(conn);
         drop(current);
         registry.close_all().await.expect("close pools");
-        carry_forward::export(&engine, &current_path, &replacement_path, &files, DEVICE_ID)
-            .await
-            .expect("export");
+        carry_forward::export(
+            &engine,
+            &current_path,
+            &replacement_path,
+            files.vault(),
+            DEVICE_ID,
+        )
+        .await
+        .expect("export");
         let bundle = std::fs::read(files.carry_path()).expect("read bundle");
 
         // The copy keeps the genuine head of this device's writer but names another device and
@@ -749,7 +865,7 @@ fn relabeled_own_writer_fails_the_carry_and_keeps_the_bundle() {
             &engine,
             &current_path,
             &replacement_path,
-            &files,
+            files.vault(),
             DEVICE_ID,
             NOW_MS,
         )
@@ -782,7 +898,7 @@ fn carry_across_a_charter_change_exports_nothing_and_drops_the_bundle() {
         registry.close_all().await.expect("close pools");
 
         // A bundle of the old log cannot apply under another charter, whatever it holds.
-        std::fs::create_dir_all(&files.directory).expect("create sync directory");
+        files.create_directory().expect("create sync directory");
         let bundle = std::fs::File::create(files.carry_path()).expect("create bundle");
         bundle
             .set_len(ganbaru_sync::local::MAX_BUNDLE_BYTES as u64 + 1)
@@ -793,7 +909,7 @@ fn carry_across_a_charter_change_exports_nothing_and_drops_the_bundle() {
             &engine,
             &current_path,
             &replacement_path,
-            &files,
+            files.vault(),
             DEVICE_ID,
             NOW_MS,
         )
@@ -836,7 +952,7 @@ fn writable_connections_accept_every_domain_and_signal_commits() {
             Some(DatabaseAccessMode::ReadWrite)
         );
 
-        sqlx::query("INSERT INTO notes_local_users (id) VALUES ('user-1')")
+        sqlx::query("INSERT INTO notes_pages (id, parent_type, title) VALUES ('page-1', 'workspace', 'Page')")
             .execute(&pool)
             .await
             .expect("every device writes Notes tables");
@@ -850,4 +966,110 @@ fn writable_connections_accept_every_domain_and_signal_commits() {
         drop(pool);
         registry.close_all().await.expect("close pools");
     });
+}
+
+#[test]
+fn reading_the_pass_inputs_signals_no_commit_and_a_local_edit_moves_them() {
+    use super::service::commit_wake::PassInputs;
+    block_on(async {
+        let directory = TestDirectory::new("pass-inputs");
+        let path = directory.path().join("vault.sqlite");
+        let setup = DatabasePoolRegistry::default();
+        create_vault(&setup, &path).await;
+        setup.close_all().await.expect("close setup pools");
+
+        let commits = Arc::new(Notify::new());
+        let registry = DatabasePoolRegistry::default();
+        registry.set_connection_hook(Some(vault_connection_hook(commits.clone())));
+        let pool = registry.connect_path(&path).await.expect("open vault");
+        // Opening the vault may commit, and the stored wake of that commit is not the read's.
+        let _ = tokio::time::timeout(Duration::from_millis(50), commits.notified()).await;
+        let before = PassInputs::read(&pool).await.expect("read inputs");
+        let again = PassInputs::read(&pool).await.expect("read inputs again");
+        assert!(again.quiet_since(&before, Some(0)));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), commits.notified())
+                .await
+                .is_err(),
+            "reading the inputs commits nothing"
+        );
+
+        let mut conn = acquire(&pool).await;
+        add_note(&mut conn, "note-captured").await;
+        drop(conn);
+        let after = PassInputs::read(&pool)
+            .await
+            .expect("read inputs after an edit");
+        assert!(!after.quiet_since(&before, Some(0)));
+        drop(pool);
+        registry.close_all().await.expect("close pools");
+    });
+}
+
+#[test]
+fn a_kept_founding_that_is_cut_short_padded_or_damaged_is_unusable() {
+    use super::writer::KeptFounding;
+    let directory = TestDirectory::new("founding-malformed");
+    let files = directory.files();
+    let charter = ganbaru_sync_contracts::sign_charter(
+        &ganbaru_sync_contracts::Charter {
+            space: SpaceId::personal(VAULT_ID),
+            founder: person().public_key(),
+            kind: ganbaru_sync_contracts::SpaceKind::Personal,
+            anchor_device_id: DEVICE_ID.to_string(),
+            anchor_device_key: device().public_key(),
+            anchor_tls_fingerprint: [11; 32],
+            anchor_admin_key: anchor_keys().admin.public_key(),
+            recovery_admin_key: anchor_keys().recovery.admin,
+            discovery_key: [12; 32],
+            created_at_ms: NOW_MS as i64,
+        },
+        &person(),
+    )
+    .expect("sign charter");
+    assert_eq!(files.read_founding(), Ok(KeptFounding::None));
+    files.write_founding(&charter).expect("keep the charter");
+    assert_eq!(
+        files.read_founding(),
+        Ok(KeptFounding::Charter(Box::new(charter.clone())))
+    );
+    let bytes = charter.encode();
+    let mut damaged: Vec<Vec<u8>> = (0..bytes.len())
+        .map(|length| bytes[..length].to_vec())
+        .collect();
+    damaged.push([&bytes[..], &[0]].concat());
+    // The reader decodes without verifying, as the founding pass verifies the founder's
+    // signature before it resumes, so a damaged byte inside a field must fail that check.
+    let mut flipped = bytes.clone();
+    flipped[bytes.len() / 2] ^= 1;
+    std::fs::write(files.founding_path(), &flipped).expect("keep damaged bytes");
+    match files.read_founding() {
+        Ok(KeptFounding::Charter(kept)) => {
+            assert!(kept.verify(&person().public_key()).is_err());
+        }
+        other => assert!(matches!(other, Ok(KeptFounding::Unusable(_))), "{other:?}"),
+    }
+    damaged.push(vec![
+        0xff;
+        ganbaru_sync_contracts::bounds::MAX_CHARTER_BYTES
+    ]);
+    damaged.push(vec![
+        0;
+        ganbaru_sync_contracts::bounds::MAX_CHARTER_BYTES + 1
+    ]);
+    for (index, kept) in damaged.iter().enumerate() {
+        std::fs::write(files.founding_path(), kept).expect("keep damaged bytes");
+        assert!(
+            matches!(files.read_founding(), Ok(KeptFounding::Unusable(_))),
+            "damaged founding {index} of {} bytes: {:?}",
+            kept.len(),
+            files.read_founding()
+        );
+    }
+    files.remove_founding().expect("remove the founding");
+    std::fs::create_dir(files.founding_path()).expect("a directory at the founding path");
+    assert!(!matches!(
+        files.read_founding(),
+        Ok(KeptFounding::Charter(_)) | Ok(KeptFounding::None)
+    ));
 }

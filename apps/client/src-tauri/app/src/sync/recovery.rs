@@ -21,7 +21,6 @@ static RESTORERS: LazyLock<RecoveryRestorers> = LazyLock::new(|| {
         .with(&themes::THEMES, restore_theme)
         .with(&music::PLAYLISTS, restore_music_playlist)
         .with(&music::ITEMS, refuse_music_item)
-        .with(&projects::GROUPS, restore_projects_row)
         .with(&projects::PROJECTS, restore_projects_row)
         .with(&projects::SECTIONS, restore_projects_row)
         .with(&projects::STATUSES, restore_projects_row)
@@ -37,9 +36,11 @@ static RESTORERS: LazyLock<RecoveryRestorers> = LazyLock::new(|| {
         )
         .with(&distractions::USAGE_LIMITS, restore_usage_limit)
         .with(&chat::PARTICIPANTS, refuse_chat_row)
-        .with(&chat::TEAMMATES, refuse_chat_row)
+        .with(&chat::APP_SETTINGS, refuse_chat_row)
+        .with(&chat::PROJECT_SETTINGS, refuse_chat_row)
         .with(&chat::CONVERSATIONS, refuse_chat_row)
         .with(&chat::CHANNELS, refuse_chat_row)
+        .with(&chat::CHANNEL_NOTES, refuse_chat_row)
         .with(&chat::ITEMS, refuse_chat_row)
         .with(&chat::MESSAGES, refuse_chat_row)
         .with(&notes::PAGES, restore_notes_row)
@@ -80,8 +81,7 @@ fn restore_theme(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFutur
     })
 }
 
-/// Restores a deleted playlist as a new playlist with copies of its deleted intended uses and
-/// memberships.
+/// Restores a deleted playlist as a new playlist with copies of its deleted memberships.
 fn restore_music_playlist(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFuture<'_> {
     Box::pin(async move {
         let now_ms = crate::vault::now_utc().timestamp_millis();
@@ -105,18 +105,28 @@ fn refuse_music_item(_: &mut SqliteConnection, _: RecoveredRow) -> RestoreFuture
     })
 }
 
-/// Restores a deleted group, project, section, status, or task as a new row with copies of its
-/// deleted descendants. A refused restore keeps its offer discardable.
+/// Restores a deleted project, section, status, or task as a new row with copies of its deleted
+/// descendants. A project brings back its notes too. A refused restore keeps its offer discardable.
 fn restore_projects_row(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFuture<'_> {
     Box::pin(async move {
-        ganbaru_projects::recovery::restore_recovered_row(
+        let restored = ganbaru_projects::recovery::restore_recovered_row(
             conn,
             row.table,
             &row.row_key,
             &row.values,
             &row.descendants,
         )
-        .await
+        .await?;
+        if row.table == projects::PROJECTS.id {
+            ganbaru_notes::recovery::restore_recovered_project_notes(
+                conn,
+                &row.row_key,
+                &restored,
+                &row.descendants,
+            )
+            .await?;
+        }
+        Ok(restored)
     })
 }
 
@@ -155,8 +165,9 @@ fn refuse_distraction_settings(_: &mut SqliteConnection, _: RecoveredRow) -> Res
     Box::pin(async { Err("distraction settings are never deleted".to_string()) })
 }
 
-/// Refuses to restore a deleted Chat row. Chat archives participants, teammates, channels, and
-/// messages, with the timeline items that hold them, instead of deleting them, so a row is deleted only with its project. Restoring the
+/// Refuses to restore a deleted Chat row. Chat archives participants, agents, channels, and
+/// messages, with the timeline items that hold them, instead of deleting them, so a row is deleted only with its project.
+/// A deleted channel note stays deleted, because a deletion wins over a concurrent edit. Restoring the
 /// project restores none of its Chat rows: the restored project has a new id and starts with a
 /// new, empty default channel. The offer of a Chat row can only be discarded, and the project's
 /// offer shows the text of posts written unseen by the deletion so it can be copied first.
@@ -224,8 +235,8 @@ pub(crate) struct RecoveryEntryView {
     pub preview: String,
     /// Deleted descendants that restoring the row brings back with it.
     pub descendants: usize,
-    /// Title and preview of deleted descendants of another domain written or edited unseen by
-    /// the deletion, such as Chat posts, which restoring the row does not bring back.
+    /// Title and preview of deleted descendants written or edited unseen by the deletion that
+    /// restoring the row does not bring back, such as Chat posts.
     pub unseen: Vec<RecoveryTextView>,
     /// Unseen rows past the ones listed in `unseen`.
     pub unseen_omitted: usize,
@@ -251,7 +262,7 @@ pub(crate) async fn list<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<RecoveryE
         .acquire()
         .await
         .map_err(|error| format!("acquire sync connection: {error}"))?;
-    let Some(ctx) = local::space_context(&mut conn, &vault_id)
+    let Some(ctx) = local::initialized_space_context(&mut conn, &vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {

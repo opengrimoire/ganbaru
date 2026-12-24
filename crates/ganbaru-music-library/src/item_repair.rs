@@ -1,6 +1,6 @@
 use super::identity::{RetirableTable, creatable_key, location_id, normalize_relative_path};
-use super::local_refresh::RelinkArtworkCache;
 use super::*;
+use crate::artwork::ArtworkFolderCache;
 use sqlx::{Row, SqlitePool};
 use std::path::{Path, PathBuf};
 
@@ -33,7 +33,7 @@ pub async fn preview(
             .await
             .map_err(|error| MusicLibraryError::database("load item for location repair", error))?
             .ok_or_else(|| MusicLibraryError::not_found("music library item", item_id))?;
-    let mut artwork_cache = RelinkArtworkCache::new();
+    let mut artwork_cache = ArtworkFolderCache::default();
     let evidence = local_refresh::inspect_for_relink(folder, relative_path, &mut artwork_cache)
         .map_err(|message| MusicLibraryError::runtime("inspect replacement media", message))?;
     let strong_fingerprint = local_refresh::strong_fingerprint_for_repair(&path)

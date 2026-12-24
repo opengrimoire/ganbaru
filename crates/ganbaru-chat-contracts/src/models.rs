@@ -1,5 +1,6 @@
 //! Shared Chat wire models.
 
+mod acp_registry;
 mod channels;
 mod commands;
 mod common;
@@ -9,6 +10,7 @@ mod organizational;
 mod provider;
 mod reads;
 
+pub use acp_registry::*;
 pub use channels::*;
 pub use commands::*;
 pub use common::*;

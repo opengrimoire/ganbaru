@@ -20,10 +20,13 @@ use crate::Engine;
 use crate::adapter::{AdapterError, Adapters, DomainAdapter, Presentation};
 use crate::assets::{AssetClass, LocalAssetColumn, LocalDigest};
 use crate::domains::{vault_adapters, vault_hooks};
-use crate::hooks::{ChangeSink, ConcurrentVersion, HookFuture, MaterializeHook, SettleFuture};
+use crate::hooks::{
+    ChangeSink, ConcurrentVersion, HookFuture, MaterializeHook, MergeBase, SettleFuture,
+};
+use crate::manifest::scopes::{TableScope, VAULT_SCOPES, personal};
 use crate::manifest::vault::{
-    VAULT_MANIFEST_VERSION, calendar, chat, contacts, distractions, focus, music, notes,
-    preferences, projects, quick_notes, themes,
+    VAULT_MANIFEST_VERSION, calendar, chat, collaboration, contacts, distractions, enrollment,
+    focus, music, notes, preferences, projects, quick_notes, themes,
 };
 use crate::manifest::{
     AcyclicSpec, Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable,
@@ -114,6 +117,7 @@ pub(super) const ITEMS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `fixture_items`.
@@ -188,6 +192,7 @@ pub(super) const CYCLE_A: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// The other table of the reference cycle with [`CYCLE_A`].
@@ -332,6 +337,7 @@ pub(super) const LINKS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// Prefix of [`MEMBERSHIPS`] keys.
@@ -457,6 +463,7 @@ pub(super) const MEMBERSHIPS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// Group ids of [`NODES`].
@@ -549,6 +556,7 @@ pub(super) const NODES: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `fixture_nodes`.
@@ -692,6 +700,7 @@ pub(super) const EDGES: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `fixture_edges`.
@@ -762,6 +771,7 @@ pub(super) const DRAFTS: TableSpec = TableSpec {
     key_rule: RowKeyRule::Any,
     deletion: Deletion::Ordinary,
     retained: None,
+    creator_bound: false,
 };
 
 /// `fixture_drafts`.
@@ -1553,6 +1563,7 @@ impl MaterializeHook for OverrideHook {
         key: &'a str,
         _group: GroupId,
         versions: &'a [ConcurrentVersion],
+        _base: Option<&'a MergeBase>,
     ) -> SettleFuture<'a> {
         Box::pin(async move {
             let fallback: String =
@@ -1581,12 +1592,46 @@ impl MaterializeHook for OverrideHook {
     }
 }
 
+/// Group ids of [`TEXTS`].
+pub(super) mod text_group {
+    use ganbaru_sync_contracts::GroupId;
+
+    use crate::manifest::group_id;
+
+    /// The encoded block text.
+    pub(in crate::tests) const TEXT: GroupId = group_id(0);
+}
+
+/// Encoded block texts, whose concurrent versions a manifest with merge bases can merge.
+pub(super) const TEXTS: TableSpec = TableSpec {
+    id: TEXTS_TABLE,
+    name: "fixture_texts",
+    groups: &[GroupSpec {
+        id: text_group::TEXT,
+        name: "text",
+        kind: MergeKind::Register,
+        storage: GroupStorage::Columns(&[ColumnSpec {
+            name: "text",
+            ty: ColumnType::Text { max_chars: 8_192 },
+        }]),
+        references: &[],
+        surfaced: true,
+        recoverable: false,
+        bumps_revision: false,
+    }],
+    holds_deletes: false,
+    ..MEMOS
+};
+
+/// `fixture_texts`.
+pub(super) const TEXTS_TABLE: TableId = TableId(FIXTURE_TABLE_IDS + 21);
+
 /// The fixture domain.
 pub(super) const FIXTURE_DOMAIN: DomainManifest = DomainManifest {
     name: "fixture",
     table_ids: TableIdRange {
         first: FIXTURE_TABLE_IDS,
-        last: FIXTURE_TABLE_IDS + 20,
+        last: FIXTURE_TABLE_IDS + 21,
     },
     tables: &[
         ITEMS,
@@ -1610,6 +1655,7 @@ pub(super) const FIXTURE_DOMAIN: DomainManifest = DomainManifest {
         BOARDS,
         SCROLLS,
         OVERRIDES,
+        TEXTS,
     ],
     derived: &["fixture_items_index", "fixture_list_counts"],
     local: &[
@@ -1652,7 +1698,6 @@ pub(super) const FIXTURE_DOMAIN: DomainManifest = DomainManifest {
         },
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[FIXTURE_CLASS],
 };
 
@@ -1675,12 +1720,50 @@ pub(super) const TEST_DOMAINS: &[&DomainManifest] = &[
     &distractions::DOMAIN,
     &notes::DOMAIN,
     &chat::DOMAIN,
+    &enrollment::DOMAIN,
+    &collaboration::DOMAIN,
     &FIXTURE_DOMAIN,
 ];
 
+/// The fixture tables, all personal.
+pub(super) const FIXTURE_SCOPES: &[TableScope] = &[
+    personal(ITEMS_TABLE),
+    personal(CYCLE_A_TABLE),
+    personal(CYCLE_B_TABLE),
+    personal(LINKS_TABLE),
+    personal(MEMBERSHIPS_TABLE),
+    personal(NODES_TABLE),
+    personal(EDGES_TABLE),
+    personal(DRAFTS_TABLE),
+    personal(DRAFT_PARTS_TABLE),
+    personal(MEMOS_TABLE),
+    personal(MEMO_LINES_TABLE),
+    personal(MEMO_TAGS_TABLE),
+    personal(LISTS_TABLE),
+    personal(BOARDS_TABLE),
+    personal(HANDLES_TABLE),
+    personal(SCROLLS_TABLE),
+    personal(DRAFT_NOTES_TABLE),
+    personal(OVERRIDES_TABLE),
+    personal(NODE_NOTES_TABLE),
+    personal(EDGE_NOTES_TABLE),
+    personal(NOTE_POINTERS_TABLE),
+    personal(TEXTS_TABLE),
+];
+
+/// The vault scope rules followed by [`FIXTURE_SCOPES`].
+pub(super) fn test_scopes() -> Vec<&'static [TableScope]> {
+    VAULT_SCOPES
+        .iter()
+        .copied()
+        .chain([FIXTURE_SCOPES])
+        .collect()
+}
+
 /// The manifest of [`TEST_DOMAINS`].
-pub(super) static TEST_MANIFEST: LazyLock<Manifest> =
-    LazyLock::new(|| Manifest::from_domains(VAULT_MANIFEST_VERSION, TEST_DOMAINS));
+pub(super) static TEST_MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
+    Manifest::from_domains(VAULT_MANIFEST_VERSION, TEST_DOMAINS).with_scopes(&test_scopes())
+});
 
 /// The vault adapters and [`FixtureAdapter`].
 pub(super) fn test_adapters() -> Adapters {
@@ -1709,18 +1792,6 @@ pub(super) fn test_engine_hooking(table: TableId, hook: Box<dyn MaterializeHook>
             .with(LISTS_TABLE, Box::new(FixtureHook))
             .with(OVERRIDES_TABLE, Box::new(OverrideHook::default()))
             .with(table, hook),
-    )
-    .expect("the test manifest, adapters, and hooks should agree")
-}
-
-/// The engine of [`test_engine`] with `adapter` in place of the one of the same name.
-pub(super) fn test_engine_adapting(adapter: Box<dyn DomainAdapter>) -> Engine {
-    Engine::with(
-        &TEST_MANIFEST,
-        test_adapters().with(adapter),
-        super::notes::with_notes_hooks(vault_hooks())
-            .with(LISTS_TABLE, Box::new(FixtureHook))
-            .with(OVERRIDES_TABLE, Box::new(OverrideHook::default())),
     )
     .expect("the test manifest, adapters, and hooks should agree")
 }
@@ -1797,6 +1868,7 @@ fn with_handle_rules(rules: &'static [Resolution]) -> Manifest {
         VAULT_MANIFEST_VERSION,
         Box::leak(domains.into_boxed_slice()),
     )
+    .with_scopes(&test_scopes())
 }
 
 /// The engine of [`test_engine`] for another manifest of the same tables.
@@ -1907,6 +1979,10 @@ fn fixture_schema() -> String {
              id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
              draft_id TEXT REFERENCES fixture_drafts(id) ON DELETE CASCADE,
              body TEXT NOT NULL CHECK (length(body) <= 40)
+         );
+         CREATE TABLE fixture_texts (
+             id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
+             text TEXT NOT NULL CHECK (length(text) <= 8192)
          );
          CREATE TABLE fixture_memos (
              id TEXT PRIMARY KEY CHECK (trim(id) <> ''),

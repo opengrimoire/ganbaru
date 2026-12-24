@@ -4,6 +4,8 @@
 //! depends on user files run here instead. Each call takes one permit for one operation, never
 //! for a whole import, so a long Notion import interleaves with attaching a file or reading
 //! working Markdown rather than holding them back. The semaphore is first in, first out.
+//!
+//! Merging a block's text also runs here, since a large enough input keeps a worker busy.
 
 use std::sync::{Arc, LazyLock};
 

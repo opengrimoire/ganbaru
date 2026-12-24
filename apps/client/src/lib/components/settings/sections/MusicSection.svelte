@@ -22,6 +22,8 @@
     </div>
   </section>
   {#if supportsSoundscapes}
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.music.soundscapeHeading")}</h2>
       <div class="flex flex-col gap-3">

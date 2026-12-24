@@ -28,7 +28,7 @@ const emptyLibraryApi: MusicLibraryControllerApi = {
 
 const playlist = (): MusicPlaylistSummary => ({
   id: "playlist", orderKey: "a0", name: "Focus", icon: "lucide:laptop", shuffleEnabled: true, mixEnabled: false, repeatMode: "all",
-  intendedUses: ["focus"], totalCount: 0, eligibleCount: 0, unavailableCount: 0,
+  totalCount: 0, eligibleCount: 0, unavailableCount: 0,
   snoozedCount: 0, localCount: 0, onlineCount: 0, version: 1,
 });
 
@@ -97,6 +97,24 @@ describe("MusicReviewController", () => {
     expect(summary.totalCount).toBe(0);
     expect(api.upsertMusicMemberships).toHaveBeenCalledOnce();
     expect(api.removeMusicMemberships).toHaveBeenCalledExactlyOnceWith({ membershipIds: ["native-membership"] });
+  });
+
+  it("shows a membership save failure only on the item whose save failed", async () => {
+    const library = new MusicLibraryController(emptyLibraryApi, () => 2);
+    const inspector = new MusicBuilderInspectorController();
+    inspector.detail = detail();
+    const summary = playlist();
+    library.playlistSummaries = [summary];
+    const review = new MusicReviewController(library, inspector, () => 2, () => "membership");
+    api.upsertMusicMemberships.mockRejectedValueOnce(new Error("save failed"));
+
+    await review.toggleMembership(summary);
+    expect(review.membershipErrors.playlist).toBeTruthy();
+
+    const other = detail();
+    other.item.id = "other";
+    inspector.detail = other;
+    expect(review.membershipErrors).toEqual({});
   });
 
   it("keeps the requested next tree item selected while refreshing review state", async () => {

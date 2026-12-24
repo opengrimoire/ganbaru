@@ -380,7 +380,8 @@ fn canonical_property_payload(property_type: &str, value: &Value) -> Result<Valu
                 ))
             }
         }
-        "multi_select" | "files" | "people" => {
+        "people" => data_sources::people::people_payload(value),
+        "multi_select" | "files" => {
             if value.is_array() {
                 Ok(value.clone())
             } else {

@@ -19,19 +19,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ganbaru_sync_contracts::{Field, GroupId, TableId, Value, WriterId};
+use ganbaru_sync_contracts::{Field, GroupId, SpaceId, TableId, Value, WriterId};
 use sqlx::error::ErrorKind;
 use sqlx::{AssertSqlSafe, SqliteConnection};
 
 use crate::Engine;
 use crate::codec::{self, OwnedRow};
+use crate::enforce;
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::hooks::{ChangeNotice, ConcurrentVersion, Notices};
 use crate::hydrate::{self, Elision};
+use crate::log;
+use crate::manifest::scopes::{Parent, ScopeRule};
 use crate::manifest::{
     ColumnSpec, ColumnType, Deletion, GroupSpec, MergeKind, OwnedTable, Resolution, TableSpec,
 };
 use crate::merge::{self, MergedRows, RowState};
+use crate::merge_base;
 use crate::publication;
 use crate::refused::{Refusal, RefusalKind};
 use crate::seal::{self, InvalidRow};
@@ -145,6 +149,70 @@ async fn resolve_reference(
         return Ok(Field::Null);
     }
     Ok(Field::Text(target))
+}
+
+/// Whether the parent reference `column` of the row `key`, resolved to the row `target` of
+/// `target_table`, may show `target` when the row lives in a shared space S and its table can
+/// root a share. Containment never follows a root's parents, so the value is whatever the
+/// creator sealed and may name a row this replica holds in another space. It shows only when
+/// `target` lives in S, or in S's recorded parent while that parent's log binds S, or in a
+/// space whose owner also owns S by the selected logs, which covers a space parent entry, as
+/// its anchor admits only a parent of the same owner. Otherwise the reference materializes as
+/// unavailable, so a shared row never files itself under another space's row that space never
+/// authorized, and a share's root and the rows it holds decide alike. Every input is recorded
+/// sync state, so every replica decides alike. A row of the personal space, and a reference
+/// that is not one of the table's declared parents, show as resolved.
+async fn outward_reaches(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    table: &TableSpec,
+    key: &str,
+    column: &'static str,
+    target_table: TableId,
+    target: &str,
+) -> SyncResult<bool> {
+    let Some(ScopeRule::Root { parents, .. }) =
+        engine.manifest().scope(table.id).map(|scope| scope.rule)
+    else {
+        return Ok(true);
+    };
+    if !parents.contains(&Parent::Column(column)) {
+        return Ok(true);
+    }
+    let Some(space) = merge::row_home(conn, table.id, key).await? else {
+        return Ok(true);
+    };
+    let shared: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_spaces WHERE space_id = ? AND kind = 'shared')",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_one(&mut *conn)
+    .await?;
+    if !shared {
+        return Ok(true);
+    }
+    let Some(home) = merge::row_home(conn, target_table, target).await? else {
+        return Ok(true);
+    };
+    if home == space {
+        return Ok(true);
+    }
+    let bound: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_spaces space
+             JOIN sync_binds bind
+               ON bind.space_id = space.parent_space_id AND bind.child_space_id = space.space_id
+             WHERE space.space_id = ? AND space.parent_space_id = ?
+               AND bind.charter_digest IS NOT NULL AND bind.outcome <> 'void')",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(home.as_bytes().as_slice())
+    .fetch_one(&mut *conn)
+    .await?;
+    if bound {
+        return Ok(true);
+    }
+    let owner = enforce::owner_at(conn, space, u64::MAX).await?;
+    Ok(owner.is_some() && owner == enforce::owner_at(conn, home, u64::MAX).await?)
 }
 
 /// Resolves the references of one owned row in place. Returns false when one reaches no shown
@@ -307,7 +375,24 @@ async fn desired(
                 let resolved =
                     resolve_reference(engine, conn, visibility, reference.table, referenced)
                         .await?;
-                fields[field] = resolved;
+                fields[field] = match resolved {
+                    Field::Text(target)
+                        if group.columns()[field].ty != ColumnType::RowKey
+                            && !outward_reaches(
+                                engine,
+                                conn,
+                                table,
+                                key,
+                                reference.column,
+                                reference.table,
+                                &target,
+                            )
+                            .await? =>
+                    {
+                        Field::Null
+                    }
+                    resolved => resolved,
+                };
             }
             // Visibility hides a row whose required reference reaches no shown row, and a row
             // the domain cannot hold must never stop apply.
@@ -350,7 +435,7 @@ async fn desired(
 }
 
 /// The concurrent versions of each group of `table` its hook settles, for groups that keep
-/// more than one.
+/// more than one, without the contexts [`settle`] reads.
 fn concurrent_versions(
     engine: &Engine,
     table: &'static TableSpec,
@@ -376,6 +461,8 @@ fn concurrent_versions(
                 .into_iter()
                 .map(|version| ConcurrentVersion {
                     writer: version.writer,
+                    seq: version.seq,
+                    context: None,
                     clock: version.clock,
                     value: version.value.clone(),
                     won: won == Some(version.writer),
@@ -526,7 +613,7 @@ fn swap_rules(
         .iter()
         .filter_map(|resolution| match resolution {
             Resolution::DuplicateRepair { columns, .. } => Some(*columns),
-            Resolution::WithinGroup { .. } => None,
+            Resolution::WithinGroup { .. } | Resolution::SpaceUnique { .. } => None,
         })
         .map(|columns| {
             table
@@ -821,9 +908,11 @@ async fn has_capture(conn: &mut SqliteConnection, table: TableId, key: &str) -> 
 /// domain row, with the derived columns the adapter computes from it, and captured as a local
 /// edit of its group; its row joins `changed`. A reference column of the value must name a row
 /// one of the versions names, and is written resolved as a winner's would be.
+#[allow(clippy::too_many_arguments)]
 async fn settle(
     engine: &Engine,
     conn: &mut SqliteConnection,
+    space: SpaceId,
     visibility: &mut Visibility,
     plans: &[BTreeMap<String, Desired>],
     changed: &mut [BTreeSet<String>],
@@ -851,8 +940,20 @@ async fn settle(
                 continue;
             }
             for (group, versions) in concurrent {
+                let mut versions = versions.clone();
+                for version in &mut versions {
+                    version.context = log::load_context(conn, space, version.writer, version.seq)
+                        .await?
+                        .flatten();
+                }
+                let versions = versions.as_slice();
+                let base = if engine.manifest().retains_bases(table.id, group.id) {
+                    merge_base::derive(conn, space, table.id, key, group.id, versions).await?
+                } else {
+                    None
+                };
                 let decided = hook
-                    .settle(&mut *conn, table, key, group.id, versions)
+                    .settle(&mut *conn, table, key, group.id, versions, base.as_ref())
                     .await
                     .map_err(|error| SyncError::Hook {
                         table: table.name,
@@ -1236,7 +1337,7 @@ pub(crate) async fn execute(
     visibility: &mut Visibility,
     plan: Plan,
     kept: &BTreeSet<RowRef>,
-    settles: bool,
+    settles: Option<SpaceId>,
     now_ms: u64,
 ) -> SyncResult<Execution> {
     let tables = engine.manifest().tables;
@@ -1269,10 +1370,11 @@ pub(crate) async fn execute(
         refusals,
         ..Materialized::default()
     };
-    if settles {
+    if let Some(space) = settles {
         settle(
             engine,
             conn,
+            space,
             visibility,
             &plans,
             &mut changed,

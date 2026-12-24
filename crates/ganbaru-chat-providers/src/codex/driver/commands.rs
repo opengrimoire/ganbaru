@@ -115,13 +115,14 @@ pub(super) async fn dispatch_codex_command(
                 clear_codex_command_route(live);
                 return Err(ChatError::new(
                     ChatErrorCode::Protocol,
-                    "Codex did not accept the review as in progress",
+                    "OpenAI did not accept the review as in progress",
                     true,
                 ));
             }
             let mut state = live.route.lock().map_err(|_| driver_state_error())?;
-            state.active_provider_turn_id = Some(provider_turn_id.as_str().to_string());
-            state.session_state = ProviderSessionState::Active;
+            state.transition_turn(TurnRouteEvent::ProviderTurn(
+                provider_turn_id.as_str().to_string(),
+            ))?;
             drop(state);
             Ok(TurnDispatchReceipt {
                 turn_id: request.turn_id,
@@ -168,25 +169,17 @@ fn prepare_codex_command_route(
     request: &SendTurnRequest,
 ) -> ChatResult<()> {
     let mut state = live.route.lock().map_err(|_| driver_state_error())?;
-    if state.active_chat_turn_id.is_some() {
-        return Err(ChatError::new(
-            ChatErrorCode::Busy,
-            "Codex already has an active turn",
-            true,
-        ));
-    }
-    state.active_chat_turn_id = Some(request.turn_id.clone());
-    state.active_provider_turn_id = None;
+    state.transition_turn(TurnRouteEvent::Begin {
+        chat_turn: request.turn_id.clone(),
+        retry: None,
+    })?;
     state.modes = request.modes;
-    state.session_state = ProviderSessionState::Active;
     Ok(())
 }
 
 pub(super) fn clear_codex_command_route(live: &CodexLiveSession) {
     if let Ok(mut state) = live.route.lock() {
-        state.active_chat_turn_id = None;
-        state.active_provider_turn_id = None;
-        state.session_state = ProviderSessionState::Ready;
+        let _ = state.transition_turn(TurnRouteEvent::Settle);
     }
 }
 
@@ -223,7 +216,7 @@ pub(crate) fn goal_request(
     if objective.is_empty() || objective.len() > 4_000 || objective.contains('\0') {
         return Err(ChatError::validation(
             "prompt",
-            "Codex goal objectives must contain 1 to 4,000 characters",
+            "OpenAI goal objectives must contain 1 to 4,000 characters",
         ));
     }
     Ok((
@@ -263,7 +256,7 @@ fn format_goal_response(response: &Value) -> String {
 
 fn format_mcp_response(response: &Value) -> String {
     let Some(servers) = response.get("data").and_then(Value::as_array) else {
-        return "Codex returned no MCP server status entries.".to_string();
+        return "OpenAI returned no MCP server status entries.".to_string();
     };
     if servers.is_empty() {
         return "No MCP servers are configured.".to_string();
@@ -353,7 +346,7 @@ pub(crate) fn parse_mcp_status_page(response: &Value) -> ChatResult<McpStatusPag
 fn mcp_status_protocol_error(detail: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::Protocol,
-        format!("Codex returned an invalid MCP server status {detail}"),
+        format!("OpenAI returned an invalid MCP server status {detail}"),
         false,
     )
 }
@@ -373,7 +366,9 @@ async fn emit_codex_command_result(
         .map_err(|_| protocol_identifier_error("command item"))?;
     let events = {
         let mut state = live.route.lock().map_err(|_| driver_state_error())?;
-        state.active_provider_turn_id = Some(provider_turn_id.as_str().to_string());
+        state.transition_turn(TurnRouteEvent::ProviderTurn(
+            provider_turn_id.as_str().to_string(),
+        ))?;
         let turn_id = Some(request.turn_id.clone());
         let provider_turn = Some(provider_turn_id.clone());
         let provider_item = Some(provider_item_id.clone());
@@ -434,9 +429,7 @@ async fn emit_codex_command_result(
                 safe_metadata: None,
             }),
         )?);
-        state.active_chat_turn_id = None;
-        state.active_provider_turn_id = None;
-        state.session_state = ProviderSessionState::Ready;
+        state.transition_turn(TurnRouteEvent::Settle)?;
         events.push(live.normalizer.event(
             &state,
             "command/completed",

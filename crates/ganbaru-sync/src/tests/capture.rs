@@ -68,8 +68,8 @@ fn inserts_capture_created_rows_with_every_group() {
         assert_eq!(
             captures(&pool).await,
             [
-                (1, "tag-1".to_string(), 31, 1, 0),
-                (2, "note-1".to_string(), 511, 1, 0),
+                (1, "tag-1".to_string(), 63, 1, 0),
+                (2, "note-1".to_string(), 2047, 1, 0),
             ]
         );
     });
@@ -165,7 +165,7 @@ fn updates_merge_into_pending_captures() {
         .await;
         assert_eq!(
             captures(&pool).await,
-            [(2, "note-1".to_string(), 511, 1, 0)]
+            [(2, "note-1".to_string(), 2047, 1, 0)]
         );
         clear(&pool).await;
         execute(
@@ -226,7 +226,7 @@ fn deleting_then_recreating_an_unpublished_row_keeps_one_capture() {
         .await;
         assert_eq!(
             captures(&pool).await,
-            [(2, "note-2".to_string(), 511, 1, 0)]
+            [(2, "note-2".to_string(), 2047, 1, 0)]
         );
     });
 }
@@ -347,7 +347,9 @@ fn published_keys_that_are_gone_cannot_be_created_again() {
         let pool = migrated_pool().await;
         execute(
             &pool,
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (2, 'gone', 'tombstoned'), (1, 'moved', 'live')",
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (2, 'gone', zeroblob(16), 'tombstoned'), (1, 'moved', zeroblob(16), 'live')",
         )
         .await;
         assert!(

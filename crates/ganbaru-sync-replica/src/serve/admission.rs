@@ -1,6 +1,6 @@
 //! Network admission for the coordinator listener.
 //!
-//! On Linux the firewall rules for linking match an interface and network prefixes, so another
+//! On Linux the firewall rules for pairing match an interface and network prefixes, so another
 //! network that hands out the same ones would reach the coordinator through rules the user
 //! allowed elsewhere. The listener therefore asks whether the network behind the address a
 //! connection arrived on was confirmed before serving a LAN peer, and closes the connection
@@ -83,7 +83,7 @@ impl LanAdmission {
     }
 
     /// Whether a LAN peer that reached the listener on `local` may be served now. A decision
-    /// that cannot be read admits the peer, because refusing would break linking with no action
+    /// that cannot be read admits the peer, because refusing would break pairing with no action
     /// that lifts it.
     pub async fn admits(&self, local: SocketAddr) -> bool {
         let Some(gate) = &self.0 else {
@@ -97,7 +97,7 @@ impl LanAdmission {
         let admits = tokio::task::spawn_blocking(move || decide(local))
             .await
             .unwrap_or_else(|error| {
-                eprintln!("vault handoff network admission failed: {error}");
+                eprintln!("sync coordinator network admission failed: {error}");
                 true
             });
         let previous = cached.record(
@@ -109,11 +109,9 @@ impl LanAdmission {
         );
         if previous.is_none_or(|previous| previous.admits != admits) {
             if admits {
-                eprintln!("vault handoff coordinator serves peers on this network");
+                eprintln!("sync coordinator serves peers on this network");
             } else {
-                eprintln!(
-                    "vault handoff coordinator refuses peers until this network is confirmed"
-                );
+                eprintln!("sync coordinator refuses peers until this network is confirmed");
             }
         }
         admits

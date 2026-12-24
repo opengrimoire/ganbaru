@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   TOUCH_LONG_PRESS_MS,
   TouchHoldArbiter,
+  touchHoldScrollGuard,
   touchMovedBeyondSlop,
+  touchSwipeDirection,
 } from "./touch-hold";
 
 function pointerEvent(
@@ -40,6 +42,18 @@ describe("touch hold arbitration", () => {
   it("keeps small pointer drift below touch slop", () => {
     expect(touchMovedBeyondSlop(6, 6)).toBe(false);
     expect(touchMovedBeyondSlop(11, 0)).toBe(true);
+  });
+
+  it("reads a swipe along its dominant axis", () => {
+    expect(touchSwipeDirection(-60, 10)).toBe("left");
+    expect(touchSwipeDirection(60, -10)).toBe("right");
+    expect(touchSwipeDirection(5, -50)).toBe("up");
+    expect(touchSwipeDirection(-5, 50)).toBe("down");
+  });
+
+  it("ignores short and diagonal strokes", () => {
+    expect(touchSwipeDirection(-30, 0)).toBeNull();
+    expect(touchSwipeDirection(50, 45)).toBeNull();
   });
 
   it("activates a stationary hold and owns later touch movement", () => {
@@ -116,5 +130,59 @@ describe("touch hold arbitration", () => {
     expect(activate).not.toHaveBeenCalled();
     expect(onTap).not.toHaveBeenCalled();
     expect(arbiter.editingActive).toBe(false);
+  });
+
+  it("lets a guarded surface stop scrolling only while a hold is active", () => {
+    vi.useFakeTimers();
+    installWindowEventTarget();
+    const surface = new EventTarget() as HTMLElement;
+    const detach = touchHoldScrollGuard(surface);
+    const arbiter = new TouchHoldArbiter();
+
+    const idleMove = new Event("touchmove", { cancelable: true });
+    surface.dispatchEvent(idleMove);
+    expect(idleMove.defaultPrevented).toBe(false);
+
+    arbiter.begin(pointerEvent("pointerdown", 7, 20, 30), vi.fn());
+    const pendingMove = new Event("touchmove", { cancelable: true });
+    surface.dispatchEvent(pendingMove);
+    expect(pendingMove.defaultPrevented).toBe(false);
+
+    vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS);
+    const activeMove = new Event("touchmove", { cancelable: true });
+    surface.dispatchEvent(activeMove);
+    expect(activeMove.defaultPrevented).toBe(true);
+
+    arbiter.finish();
+    arbiter.finish();
+    const laterMove = new Event("touchmove", { cancelable: true });
+    surface.dispatchEvent(laterMove);
+    expect(laterMove.defaultPrevented).toBe(false);
+    if (typeof detach === "function") detach();
+  });
+
+  it("stops scrolling from a touch whose pressed element the hold removed from the page", () => {
+    vi.useFakeTimers();
+    installWindowEventTarget();
+    // Touch events keep targeting the pressed element after it leaves the page, so they never reach `window`.
+    const pressed = new EventTarget();
+    const down = pointerEvent("pointerdown", 7, 20, 30);
+    pressed.dispatchEvent(down);
+    const arbiter = new TouchHoldArbiter();
+    arbiter.begin(down, vi.fn());
+
+    const pendingMove = new Event("touchmove", { cancelable: true });
+    pressed.dispatchEvent(pendingMove);
+    expect(pendingMove.defaultPrevented).toBe(false);
+
+    vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS);
+    const activeMove = new Event("touchmove", { cancelable: true });
+    pressed.dispatchEvent(activeMove);
+    expect(activeMove.defaultPrevented).toBe(true);
+
+    arbiter.finish();
+    const laterMove = new Event("touchmove", { cancelable: true });
+    pressed.dispatchEvent(laterMove);
+    expect(laterMove.defaultPrevented).toBe(false);
   });
 });

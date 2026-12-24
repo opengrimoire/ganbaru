@@ -4,10 +4,10 @@ use crate::events::{CanonicalEvent, CanonicalRuntimeEvent, NotificationEvent};
 use crate::models::{
     ChatCommandContext, ChatCommandId, ChatError, ChatErrorCode, ChatResult, ChatThreadId,
     ChatTurnId, CompactContextRequest, DriverOperationReceipt, InterruptTurnRequest, McpStatusRead,
-    McpStatusRequest, ProviderSessionId, ProviderSessionSnapshot, ProviderSessionState,
-    ResolveApprovalRequest, ResolveUserInputRequest, ResumeSessionRequest, RollbackRequest,
-    SendTurnRequest, StartSessionRequest, SteerTurnRequest, StopSessionRequest,
-    TurnDispatchReceipt,
+    McpStatusRequest, ProviderFamilyId, ProviderRequestId, ProviderSessionId,
+    ProviderSessionSnapshot, ProviderSessionState, ResolveApprovalRequest, ResolveUserInputRequest,
+    ResumeSessionRequest, RollbackRequest, SendTurnRequest, StartSessionRequest, SteerTurnRequest,
+    StopSessionRequest, TurnDispatchReceipt,
 };
 use crate::providers::{
     DriverCancellation, DriverFuture, DriverOperationContext, ProviderDriver, ProviderEventSink,
@@ -26,24 +26,55 @@ use tokio::task::JoinHandle;
 
 mod event_sink;
 mod helpers;
+pub mod phase;
+mod snapshot_cell;
 mod worker;
 
 #[cfg(test)]
 use event_sink::event_matches_active_turn;
 use helpers::*;
+pub use phase::{
+    OpenRequestKind, RuntimeInput, RuntimePhase, RuntimeRejection, RuntimeTurn, TurnProgress,
+};
+use snapshot_cell::SnapshotCell;
 use worker::run_thread_runtime;
 
 const DEFAULT_COMMAND_CAPACITY: usize = 32;
-const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const DEFAULT_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_FLUSH_INTERVAL: Duration = Duration::from_millis(32);
+/// How long an accepted interrupt may wait for the provider to settle the turn before the
+/// runtime settles it as interrupted and stops the provider. Reason: a provider that ignored an
+/// interrupt is not trusted with the next turn.
+pub const INTERRUPT_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a session must stay idle with no provider events before an updated CLI replaces it.
+/// Reason: a short quiet period lets anything still finishing right after a turn settle first.
+pub const UPDATE_RESTART_QUIET: Duration = Duration::from_secs(60);
+/// How long a due stop waits before checking again whether the session is still busy.
+const STOP_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
+/// How long CPU use below the provider is measured before a stop; a first sample waits this
+/// long for the second.
+const CPU_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
+/// Oldest CPU sample a stop check compares against; an older one is measured again.
+const CPU_SAMPLE_MAX_AGE: Duration = Duration::from_secs(120);
+/// Share of one core, in percent, above which the work below a provider counts as running.
+/// Reason: an idle shell or watcher stays well below it, while a build or test run is far above.
+const BUSY_CPU_PERCENT: u128 = 2;
 
 pub enum ThreadRuntimeCommand {
-    SessionState(ProviderSessionState),
-    TurnActive(bool),
-    PendingRequest(bool),
+    /// Applies a phase input directly, for tests that need a runtime state without a provider.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    ApplyPhaseInput(RuntimeInput),
     TerminalLinkedOperation(bool),
     Touch,
+    /// Stops the session once it is idle and quiet when it runs a CLI of this family, so the next
+    /// turn resumes on the updated program. Never interrupts a turn, a pending request, or a
+    /// terminal operation.
+    RestartAfterProviderUpdate {
+        family_id: ProviderFamilyId,
+        quiet: Duration,
+    },
     PromptCatalog {
         response: oneshot::Sender<ChatResult<Vec<crate::models::ChatPromptCatalogEntry>>>,
     },
@@ -118,13 +149,12 @@ pub enum ThreadRuntimeCommand {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ThreadRuntimeSnapshot {
     pub session_id: Option<ProviderSessionId>,
-    pub session_state: ProviderSessionState,
     pub capabilities: crate::models::ProviderCapabilities,
-    pub active_turn_id: Option<ChatTurnId>,
-    pub turn_active: bool,
-    pub pending_request: bool,
+    /// Changed only through [`RuntimePhase::apply`] by the worker and the generation event sink.
+    pub(crate) phase: RuntimePhase,
     pub terminal_linked_operation: bool,
     pub accepting_commands: bool,
+    /// Counts provider sessions; events from an earlier session are ignored as late.
     pub generation: u64,
     pub last_activity: Instant,
 }
@@ -134,11 +164,8 @@ impl ThreadRuntimeSnapshot {
     pub fn stopped() -> Self {
         Self {
             session_id: None,
-            session_state: ProviderSessionState::Stopped,
             capabilities: crate::models::ProviderCapabilities::default(),
-            active_turn_id: None,
-            turn_active: false,
-            pending_request: false,
+            phase: RuntimePhase::Stopped,
             terminal_linked_operation: false,
             accepting_commands: true,
             generation: 0,
@@ -146,24 +173,65 @@ impl ThreadRuntimeSnapshot {
         }
     }
 
+    pub fn phase(&self) -> &RuntimePhase {
+        &self.phase
+    }
+
+    /// The provider session state derived from the phase.
+    pub fn session_state(&self) -> ProviderSessionState {
+        self.phase.session_state()
+    }
+
+    /// Whether a turn runs on a usable session, including one being interrupted.
+    pub fn turn_active(&self) -> bool {
+        self.phase.turn_active()
+    }
+
+    /// The turn whose provider events the runtime still accepts.
+    pub fn active_turn_id(&self) -> Option<&ChatTurnId> {
+        self.phase.active_turn_id()
+    }
+
+    pub fn has_open_requests(&self) -> bool {
+        self.phase.has_open_requests()
+    }
+
+    /// The kind of an open request of the running turn.
+    pub fn open_request(&self, request_id: &ProviderRequestId) -> Option<OpenRequestKind> {
+        self.phase.open_request(request_id)
+    }
+
+    /// Applies `input` to the phase, or leaves it unchanged when the move is not allowed.
+    pub(crate) fn apply(&mut self, input: RuntimeInput) -> Result<(), RuntimeRejection> {
+        self.phase.apply(input)
+    }
+
     /// Reports whether an owner in this state holds nothing a fresh owner would not recreate.
     fn can_evict(&self, now: Instant, idle_timeout: Duration) -> bool {
         self.accepting_commands
             && self.session_id.is_none()
-            && self.session_state == ProviderSessionState::Stopped
-            && !self.turn_active
-            && !self.pending_request
+            && self.phase == RuntimePhase::Stopped
             && !self.terminal_linked_operation
             && now.saturating_duration_since(self.last_activity) >= idle_timeout
     }
 
     pub fn can_idle_stop(&self, now: Instant, idle_timeout: Duration) -> bool {
         self.accepting_commands
-            && self.session_state == ProviderSessionState::Ready
-            && !self.turn_active
-            && !self.pending_request
+            && self.phase.is_ready()
             && !self.terminal_linked_operation
             && now.saturating_duration_since(self.last_activity) >= idle_timeout
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl ThreadRuntimeSnapshot {
+    /// Returns a snapshot in `phase`, for tests that read a runtime state directly.
+    #[doc(hidden)]
+    pub fn in_phase_for_test(phase: RuntimePhase) -> Self {
+        Self {
+            phase,
+            ..Self::stopped()
+        }
     }
 }
 
@@ -171,7 +239,7 @@ pub struct ThreadRuntimeOwner {
     thread_id: ChatThreadId,
     command_sender: mpsc::Sender<ThreadRuntimeCommand>,
     operation_lock: Arc<AsyncMutex<()>>,
-    snapshot: Arc<Mutex<ThreadRuntimeSnapshot>>,
+    snapshot: Arc<SnapshotCell>,
     worker_task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -182,9 +250,18 @@ impl ThreadRuntimeOwner {
 
     pub fn snapshot(&self) -> ChatResult<ThreadRuntimeSnapshot> {
         self.snapshot
-            .lock()
-            .map(|snapshot| snapshot.clone())
-            .map_err(|_| runtime_state_error())
+            .read(ThreadRuntimeSnapshot::clone)
+            .ok_or_else(runtime_state_error)
+    }
+
+    /// Waits until `predicate` holds for the thread's runtime state, for at most `timeout`.
+    /// Returns false when it does not hold in time.
+    pub async fn wait_until(
+        &self,
+        predicate: impl Fn(&ThreadRuntimeSnapshot) -> bool,
+        timeout: Duration,
+    ) -> bool {
+        self.snapshot.wait_until(predicate, timeout).await
     }
 
     pub fn try_command(&self, command: ThreadRuntimeCommand) -> ChatResult<()> {
@@ -426,10 +503,8 @@ impl ThreadRuntimeOwner {
 
     fn stop_accepting(&self) -> ChatResult<()> {
         self.snapshot
-            .lock()
-            .map_err(|_| runtime_state_error())?
-            .accepting_commands = false;
-        Ok(())
+            .update(|snapshot| snapshot.accepting_commands = false)
+            .ok_or_else(runtime_state_error)
     }
 
     /// Reports whether the registry holds the only reference, no command is queued, and the
@@ -439,8 +514,8 @@ impl ThreadRuntimeOwner {
             && self.command_sender.capacity() == self.command_sender.max_capacity()
             && self
                 .snapshot
-                .lock()
-                .is_ok_and(|snapshot| snapshot.can_evict(now, idle_timeout))
+                .read(|snapshot| snapshot.can_evict(now, idle_timeout))
+                .unwrap_or(false)
     }
 
     fn abort_worker(&self) -> ChatResult<()> {
@@ -458,19 +533,49 @@ impl ThreadRuntimeOwner {
 
 pub struct ChatRuntimeRegistry {
     owners: Mutex<HashMap<ChatThreadId, Arc<ThreadRuntimeOwner>>>,
-    idle_timeout: Duration,
+    idle_timeout: IdleTimeout,
+    interrupt_confirmation_timeout: Duration,
 }
 
 impl Default for ChatRuntimeRegistry {
     fn default() -> Self {
         Self {
             owners: Mutex::new(HashMap::new()),
-            idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            idle_timeout: IdleTimeout::new(DEFAULT_IDLE_TIMEOUT),
+            interrupt_confirmation_timeout: INTERRUPT_CONFIRMATION_TIMEOUT,
         }
     }
 }
 
+/// How long a session stays idle before its provider stops, shared by the registry and every
+/// worker so a changed setting reaches running sessions.
+#[derive(Clone, Debug)]
+pub(crate) struct IdleTimeout(Arc<AtomicU64>);
+
+impl IdleTimeout {
+    fn new(timeout: Duration) -> Self {
+        Self(Arc::new(AtomicU64::new(millis(timeout))))
+    }
+
+    pub(crate) fn get(&self) -> Duration {
+        Duration::from_millis(self.0.load(Ordering::Relaxed))
+    }
+
+    fn set(&self, timeout: Duration) {
+        self.0.store(millis(timeout), Ordering::Relaxed);
+    }
+}
+
+fn millis(timeout: Duration) -> u64 {
+    u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)
+}
+
 impl ChatRuntimeRegistry {
+    /// Sets how long sessions stay idle before their provider stops, for running sessions too.
+    pub fn set_idle_timeout(&self, timeout: Duration) {
+        self.idle_timeout.set(timeout);
+    }
+
     /// Returns the thread's owner, creating it and its worker when none exists.
     ///
     /// Callers create owners only for threads that exist or that the same command is creating;
@@ -498,6 +603,20 @@ impl ChatRuntimeRegistry {
         }
     }
 
+    /// Waits until `predicate` holds for the runtime state of `thread_id`, for at most `timeout`.
+    /// Returns false when it does not hold in time or the thread has no runtime owner.
+    pub async fn wait_until(
+        &self,
+        thread_id: &ChatThreadId,
+        predicate: impl Fn(&ThreadRuntimeSnapshot) -> bool,
+        timeout: Duration,
+    ) -> bool {
+        match self.existing_owner(thread_id) {
+            Ok(Some(owner)) => owner.wait_until(predicate, timeout).await,
+            Ok(None) | Err(_) => false,
+        }
+    }
+
     fn owner_with_capacity(
         &self,
         thread_id: ChatThreadId,
@@ -517,13 +636,14 @@ impl ChatRuntimeRegistry {
             return Ok(Arc::clone(owner));
         }
         let now = Instant::now();
-        owners.retain(|_, owner| !owner.can_evict(now, self.idle_timeout));
+        let idle_timeout = self.idle_timeout.get();
+        owners.retain(|_, owner| !owner.can_evict(now, idle_timeout));
         let (sender, receiver) = mpsc::channel(capacity.max(1));
-        let snapshot = Arc::new(Mutex::new(ThreadRuntimeSnapshot::stopped()));
-        let generation = Arc::new(AtomicU64::new(0));
+        let snapshot = Arc::new(SnapshotCell::new(ThreadRuntimeSnapshot::stopped()));
         let worker_thread_id = thread_id.clone();
         let worker_snapshot = Arc::clone(&snapshot);
-        let idle_timeout = self.idle_timeout;
+        let idle_timeout = self.idle_timeout.clone();
+        let interrupt_confirmation_timeout = self.interrupt_confirmation_timeout;
         let worker = tokio::spawn(async move {
             if let Some(start_gate) = start_gate {
                 let _ = start_gate.await;
@@ -532,8 +652,8 @@ impl ChatRuntimeRegistry {
                 worker_thread_id,
                 receiver,
                 worker_snapshot,
-                generation,
                 idle_timeout,
+                interrupt_confirmation_timeout,
             )
             .await;
         });
@@ -546,6 +666,38 @@ impl ChatRuntimeRegistry {
         });
         owners.insert(thread_id, Arc::clone(&owner));
         Ok(owner)
+    }
+
+    /// Asks every session that runs a CLI of `family_id` to restart once it is idle and quiet, so
+    /// conversations pick up an updated program without interrupting work in progress.
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the owner registry is unavailable; a thread that cannot take the request
+    /// keeps its current session until its normal idle stop.
+    pub fn restart_family_sessions_after_update(
+        &self,
+        family_id: &ProviderFamilyId,
+    ) -> ChatResult<()> {
+        for owner in self.owners()? {
+            if !owner
+                .snapshot()
+                .is_ok_and(|snapshot| snapshot.accepting_commands)
+            {
+                continue;
+            }
+            let command = ThreadRuntimeCommand::RestartAfterProviderUpdate {
+                family_id: family_id.clone(),
+                quiet: UPDATE_RESTART_QUIET,
+            };
+            if let Err(error) = owner.try_command(command) {
+                eprintln!(
+                    "Chat could not schedule a restart after a provider update, code {:?}",
+                    error.code
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn owners(&self) -> ChatResult<Vec<Arc<ThreadRuntimeOwner>>> {
@@ -562,12 +714,12 @@ impl ChatRuntimeRegistry {
         for owner in &owners {
             let snapshot = owner.snapshot()?;
             if !matches!(
-                snapshot.session_state,
+                snapshot.session_state(),
                 ProviderSessionState::Stopped | ProviderSessionState::Failed
             ) {
                 live_processes += 1;
             }
-            if snapshot.turn_active {
+            if snapshot.turn_active() {
                 active_turns += 1;
             }
         }
@@ -628,7 +780,7 @@ impl ChatRuntimeRegistry {
         let mut count = 0u64;
         for owner in &owners {
             if !matches!(
-                owner.snapshot()?.session_state,
+                owner.snapshot()?.session_state(),
                 ProviderSessionState::Stopped | ProviderSessionState::Failed
             ) {
                 count = count.saturating_add(1);
@@ -748,7 +900,17 @@ impl ChatRuntimeRegistry {
     pub fn with_idle_timeout_for_test(idle_timeout: Duration) -> Self {
         Self {
             owners: Mutex::new(HashMap::new()),
-            idle_timeout,
+            idle_timeout: IdleTimeout::new(idle_timeout),
+            interrupt_confirmation_timeout: INTERRUPT_CONFIRMATION_TIMEOUT,
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn with_interrupt_confirmation_timeout_for_test(timeout: Duration) -> Self {
+        Self {
+            owners: Mutex::new(HashMap::new()),
+            idle_timeout: IdleTimeout::new(DEFAULT_IDLE_TIMEOUT),
+            interrupt_confirmation_timeout: timeout,
         }
     }
 }
@@ -765,18 +927,15 @@ mod event_scope_tests {
     #[test]
     fn thread_level_compaction_bypasses_active_turn_correlation() {
         let active_turn_id = ChatTurnId::new("turn-1".to_string()).unwrap();
-        let snapshot = Arc::new(Mutex::new(ThreadRuntimeSnapshot {
-            session_id: None,
-            session_state: ProviderSessionState::Active,
-            capabilities: crate::models::ProviderCapabilities::default(),
-            active_turn_id: Some(active_turn_id),
-            turn_active: true,
-            pending_request: false,
-            terminal_linked_operation: false,
-            accepting_commands: true,
-            generation: 1,
-            last_activity: Instant::now(),
-        }));
+        let mut state = ThreadRuntimeSnapshot::stopped();
+        for input in [
+            RuntimeInput::SessionStarting,
+            RuntimeInput::SessionOpened,
+            RuntimeInput::TurnAccepted(active_turn_id),
+        ] {
+            state.apply(input).unwrap();
+        }
+        let snapshot = Arc::new(SnapshotCell::new(state));
         let event = CanonicalRuntimeEvent {
             schema_version: CANONICAL_EVENT_SCHEMA_VERSION,
             event_id: ChatEventId::new("event-compaction".to_string()).unwrap(),

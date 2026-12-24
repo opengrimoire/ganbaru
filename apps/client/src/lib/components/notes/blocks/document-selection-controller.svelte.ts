@@ -7,6 +7,7 @@ import { getLocalization } from "$lib/i18n/translator.svelte";
 import { notesPastedTextLinkUrl } from "$lib/notes/links/navigation";
 import { blockPlainText, isTextEditableBlock } from "$lib/notes/blocks/factory";
 import { isNotesTabKey } from "$lib/notes/blocks/keyboard";
+import { isTextEntryElement } from "$lib/mobile/keyboard";
 import { createNotesDocumentSelectionPainter, findEditableDomPoint, notesEditableOffsetFromDomPoint } from "$lib/notes/editor/selection";
 import { notesDocumentRange, type NotesDocumentPoint, type NotesDocumentSelection } from "$lib/notes/editor/selection";
 import type { NotesBlock } from "$lib/notes/types";
@@ -30,6 +31,8 @@ interface DocumentSelectionOptions {
   clearBlockSelection: () => void;
   undo: () => Promise<boolean>;
   redo: () => Promise<boolean>;
+  /** Whether the page may be edited; a read-only page leaves the context menu to block menus that offer comments. */
+  canEdit?: () => boolean;
 }
 
 /** Own text ranges across block editing hosts before individual editors handle input. */
@@ -126,6 +129,14 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
     painter?.clear();
   }
 
+  /** Set the browser selection unless a text field outside the note, such as a quick note over it, holds the caret. */
+  function selectNatively(anchor: { node: Node; offset: number }, focus: { node: Node; offset: number }): void {
+    const doc = list?.ownerDocument;
+    if (!list || !doc) return;
+    if (!list.contains(doc.activeElement) && isTextEntryElement(doc.activeElement)) return;
+    doc.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+  }
+
   function paint(): void {
     cancelScheduledPaint();
     if (!selection || !list || composing) { painter?.clear(); return; }
@@ -134,7 +145,7 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
       if (root) {
         const anchor = findEditableDomPoint(root, selection.anchor.offset);
         const focus = findEditableDomPoint(root, selection.focus.offset);
-        list.ownerDocument.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+        selectNatively(anchor, focus);
         list.removeAttribute("data-notes-document-selection");
         if (list.hasAttribute("data-notes-painted-selection")) painter?.clear();
         return;
@@ -180,13 +191,15 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
     const forward = selected.start === selection.anchor;
     const anchor = forward ? start : end;
     const focus = forward ? end : start;
-    list.ownerDocument.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+    selectNatively(anchor, focus);
   }
 
   async function select(next: NotesDocumentSelection, keepKeyboardAnchor = false): Promise<void> {
     const ids = options.readIds();
     if (!ids.includes(next.anchor.blockId) || !ids.includes(next.focus.blockId)) return;
     selectionRequestId += 1;
+    // Text typed for an earlier selection belongs to the replacement this new selection cancels.
+    replacementText = null;
     if (!keepKeyboardAnchor) resetVerticalNavigation();
     options.clearBlockSelection();
     if (next.anchor.blockId === next.focus.blockId && next.anchor.offset === next.focus.offset) {
@@ -726,7 +739,7 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
   }
 
   function contextMenu(event: MouseEvent): void {
-    if (!selection) return;
+    if (!selection || options.canEdit?.() === false) return;
     event.preventDefault(); event.stopPropagation();
     menu = { x: event.clientX, y: event.clientY };
   }

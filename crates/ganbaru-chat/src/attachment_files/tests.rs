@@ -1,8 +1,7 @@
 use super::*;
+use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const NOW: &str = "2026-10-27T08:00:00.000Z";
-const FOLDER_ID: &str = "folder:attachments";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nattachment";
 
 struct TestVault(PathBuf);
@@ -49,72 +48,6 @@ impl Drop for TestVault {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-async fn migrated_pool() -> SqlitePool {
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .unwrap();
-    sqlx::raw_sql("PRAGMA foreign_keys=ON")
-        .execute(&pool)
-        .await
-        .unwrap();
-    ganbaru_db::test_support::apply_migrated_template(&pool)
-        .await
-        .unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO project_groups (id, name, order_key) VALUES ('group-files', 'F', 'a0');
-         INSERT INTO projects (id, group_id, name, order_key)
-         VALUES ('project-files', 'group-files', 'Files', 'a0');
-         INSERT INTO project_working_folders (id, project_id, display_name, kind)
-         VALUES ('{FOLDER_ID}', 'project-files', 'Code', 'external');"
-    )))
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool
-}
-
-/// Inserts an attachment row naming `path`, as an older vault wrote it.
-async fn insert_attachment(pool: &SqlitePool, id: &str, bytes: &[u8], mime: &str, path: &str) {
-    let kind = if mime == "text/plain" {
-        "text_snippet"
-    } else {
-        "image"
-    };
-    sqlx::query(
-        "INSERT INTO chat_attachments
-            (id, working_folder_id, kind, original_display_name, mime_type, byte_size, sha256,
-             managed_relative_path, signature_kind, created_at)
-         VALUES (?, ?, ?, 'file', ?, ?, ?, ?, 'test', ?)",
-    )
-    .bind(id)
-    .bind(FOLDER_ID)
-    .bind(kind)
-    .bind(mime)
-    .bind(i64::try_from(bytes.len()).unwrap())
-    .bind(digest(bytes))
-    .bind(path)
-    .bind(NOW)
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
-/// Every attachment and resource path, as (table, id, path).
-async fn stored_paths(pool: &SqlitePool) -> Vec<(String, String, String)> {
-    sqlx::query_as(
-        "SELECT 'attachment', id, managed_relative_path FROM chat_attachments
-         UNION ALL
-         SELECT 'resource', attachment_id, managed_relative_path FROM chat_resources
-         WHERE attachment_id IS NOT NULL
-         ORDER BY 1, 2",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap()
 }
 
 #[test]
@@ -172,189 +105,12 @@ fn store_replaces_a_damaged_file_and_refuses_a_wrong_digest() {
 }
 
 #[test]
-fn a_rename_that_lost_a_race_succeeds_only_when_the_target_holds_the_digest() {
-    let vault = TestVault::new();
-    let sha = digest(PNG);
-    let attachment = Unconverted {
-        id: "attachment-raced".into(),
-        sha256: sha.clone(),
-        mime_type: "image/png".into(),
-        byte_size: PNG.len() as u64,
-        managed_relative_path: "assets/chat/attachments/old/attachment-raced.png".into(),
-    };
-    let old = vault.0.join(&attachment.managed_relative_path);
-    let target = vault.0.join(relative_path(&sha, "image/png"));
-
-    let error = rename_to_digest(&old, &target, &attachment).unwrap_err();
-    assert_eq!(
-        error.kind(),
-        io::ErrorKind::NotFound,
-        "nothing moved the file"
-    );
-
-    store(&vault.0, &sha, "image/png", PNG).unwrap();
-    rename_to_digest(&old, &target, &attachment).unwrap();
-    assert_eq!(fs::read(&target).unwrap(), PNG);
-}
-
-#[test]
 fn store_writes_nothing_for_empty_bytes() {
     let vault = TestVault::new();
     let sha = digest(b"");
     let relative = store(&vault.0, &sha, "text/plain", b"").unwrap();
     assert_eq!(relative, relative_path(&sha, "text/plain"));
     assert!(!vault.exists(&relative));
-}
-
-#[tokio::test]
-async fn convert_collapses_equal_files_and_rewrites_every_path() {
-    let vault = TestVault::new();
-    let pool = migrated_pool().await;
-    let sha = digest(PNG);
-    let text = b"notes";
-    let text_sha = digest(text);
-    vault.write("assets/chat/attachments/one.png", PNG);
-    vault.write("assets/chat/attachments/two.png", PNG);
-    vault.write("assets/chat/attachments/three.txt", text);
-    insert_attachment(
-        &pool,
-        "a1",
-        PNG,
-        "image/png",
-        "assets/chat/attachments/one.png",
-    )
-    .await;
-    insert_attachment(
-        &pool,
-        "a2",
-        PNG,
-        "image/png",
-        "assets/chat/attachments/two.png",
-    )
-    .await;
-    insert_attachment(
-        &pool,
-        "a3",
-        text,
-        "text/plain",
-        "assets/chat/attachments/three.txt",
-    )
-    .await;
-    assert!(assert_converted(&pool).await.is_err());
-
-    assert_eq!(convert(&pool, &vault.0).await.unwrap(), 3);
-
-    let image = relative_path(&sha, "image/png");
-    let snippet = relative_path(&text_sha, "text/plain");
-    assert_eq!(
-        stored_paths(&pool).await,
-        vec![
-            ("attachment".into(), "a1".into(), image.clone()),
-            ("attachment".into(), "a2".into(), image.clone()),
-            ("attachment".into(), "a3".into(), snippet.clone()),
-            ("resource".into(), "a1".into(), image.clone()),
-            ("resource".into(), "a2".into(), image.clone()),
-            ("resource".into(), "a3".into(), snippet.clone()),
-        ]
-    );
-    let mut expected = vec![format!("{sha}.png"), format!("{text_sha}.txt")];
-    expected.sort();
-    assert_eq!(vault.files(), expected);
-    assert_eq!(fs::read(vault.0.join(&image)).unwrap(), PNG);
-    assert_converted(&pool).await.unwrap();
-
-    assert_eq!(convert(&pool, &vault.0).await.unwrap(), 0);
-    let mut expected = vec![format!("{sha}.png"), format!("{text_sha}.txt")];
-    expected.sort();
-    assert_eq!(vault.files(), expected);
-}
-
-#[tokio::test]
-async fn convert_finishes_after_a_crash_between_the_file_move_and_the_row_update() {
-    let vault = TestVault::new();
-    let pool = migrated_pool().await;
-    let sha = digest(PNG);
-    let image = relative_path(&sha, "image/png");
-    insert_attachment(
-        &pool,
-        "a1",
-        PNG,
-        "image/png",
-        "assets/chat/attachments/one.png",
-    )
-    .await;
-    insert_attachment(
-        &pool,
-        "a2",
-        PNG,
-        "image/png",
-        "assets/chat/attachments/two.png",
-    )
-    .await;
-    // The first run moved one.png to the digest name and crashed before any row changed;
-    // two.png still holds its copy.
-    vault.write(&image, PNG);
-    vault.write("assets/chat/attachments/two.png", PNG);
-
-    assert_eq!(convert(&pool, &vault.0).await.unwrap(), 2);
-
-    assert_eq!(vault.files(), vec![format!("{sha}.png")]);
-    assert!(
-        stored_paths(&pool)
-            .await
-            .iter()
-            .all(|(_, _, path)| *path == image)
-    );
-}
-
-#[tokio::test]
-async fn convert_moves_rows_whose_file_is_missing_or_damaged_and_keeps_damaged_files() {
-    let vault = TestVault::new();
-    let pool = migrated_pool().await;
-    let empty = b"";
-    insert_attachment(
-        &pool,
-        "missing",
-        PNG,
-        "image/png",
-        "assets/chat/attachments/gone.png",
-    )
-    .await;
-    insert_attachment(
-        &pool,
-        "damaged",
-        b"\x89PNG\r\n\x1a\nother",
-        "image/png",
-        "assets/chat/attachments/damaged.png",
-    )
-    .await;
-    insert_attachment(
-        &pool,
-        "empty",
-        empty,
-        "text/plain",
-        "assets/chat/attachments/empty.txt",
-    )
-    .await;
-    vault.write("assets/chat/attachments/damaged.png", b"changed on disk");
-
-    assert_eq!(convert(&pool, &vault.0).await.unwrap(), 3);
-
-    assert_converted(&pool).await.unwrap();
-    assert_eq!(vault.files(), vec!["damaged.png".to_string()]);
-}
-
-#[tokio::test]
-async fn convert_leaves_a_converted_vault_unchanged() {
-    let vault = TestVault::new();
-    let pool = migrated_pool().await;
-    let sha = digest(PNG);
-    let image = store(&vault.0, &sha, "image/png", PNG).unwrap();
-    insert_attachment(&pool, "a1", PNG, "image/png", &image).await;
-
-    assert_eq!(convert(&pool, &vault.0).await.unwrap(), 0);
-    assert_converted(&pool).await.unwrap();
-    assert_eq!(vault.files(), vec![format!("{sha}.png")]);
 }
 
 #[test]

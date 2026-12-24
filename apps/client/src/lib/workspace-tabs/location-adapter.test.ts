@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceLocationAdapter, type WorkspaceLocationStores } from "./location-adapter";
+import type { WorkspaceTabLocation } from "./model";
 
 interface FakeView {
   id: string;
   projectId: string;
-  hosted?: "notes" | "chat";
+  shows?: "notes" | "chat";
 }
 
 function fakeStores(options: {
@@ -13,12 +14,14 @@ function fakeStores(options: {
   views?: FakeView[];
   pageId?: string | null;
   channelId?: string | null;
+  replyThreadTabId?: string | null;
 } = {}) {
   const state = {
     projectId: options.projectId ?? null,
     viewIds: {} as Record<string, string>,
     pageId: options.pageId ?? null,
     channelId: options.channelId ?? null,
+    replyThreadTabId: options.replyThreadTabId ?? null,
   };
   const knownProjects = new Set(options.projects ?? []);
   const views = options.views ?? [];
@@ -33,8 +36,8 @@ function fakeStores(options: {
         views.some((view) => view.projectId === projectId && view.id === viewId) ? `View ${viewId}` : null
       ),
       viewsForProject: (id: string) => views.filter((view) => view.projectId === id),
-      hostedView: (projectId: string, viewId: string) => (
-        views.find((view) => view.projectId === projectId && view.id === viewId)?.hosted ?? null
+      contentView: (projectId: string, viewId: string) => (
+        views.find((view) => view.projectId === projectId && view.id === viewId)?.shows ?? null
       ),
       selectProject: vi.fn(async (id: string) => { state.projectId = id; }),
       selectView: vi.fn((view: FakeView) => { state.viewIds[view.projectId] = view.id; }),
@@ -46,8 +49,19 @@ function fakeStores(options: {
     },
     chat: {
       get selectedChannelId() { return state.channelId; },
-      selectChannel: vi.fn(async (id: string) => { state.channelId = id; }),
+      get replyThreadTabId() { return state.replyThreadTabId; },
+      selectChannel: vi.fn(async (id: string) => {
+        state.channelId = id;
+        state.replyThreadTabId = null;
+      }),
+      showReplyThreadTab: vi.fn(async (channelId: string, replyThreadId: string) => {
+        state.channelId = channelId;
+        state.replyThreadTabId = replyThreadId;
+      }),
       channelName: (projectId: string, id: string) => (projectId === "p1" && id === "channel" ? "general" : null),
+      replyThreadTitle: (projectId: string, channelId: string) => (
+        projectId === "p1" && channelId === "channel" ? "Thread in #general" : null
+      ),
     },
   } satisfies WorkspaceLocationStores<FakeView>;
   return { state, stores };
@@ -84,8 +98,6 @@ describe("workspace location adapter", () => {
     expect(adapter.itemTitle({ kind: "chat", projectId: "p1", item: { type: "chat-channel", id: "channel" } }))
       .toBe("general");
     expect(adapter.itemTitle({ kind: "projects", projectId: "p2", item: { type: "project-view", id: "v1" } }))
-      .toBeNull();
-    expect(adapter.itemTitle({ kind: "notes", projectId: "p1", item: { type: "notes-folder", id: "f" } }))
       .toBeNull();
     expect(adapter.itemTitle({ kind: "chat", projectId: "p1", item: null })).toBeNull();
   });
@@ -154,6 +166,27 @@ describe("workspace location adapter", () => {
     expect(stores.chat.selectChannel).not.toHaveBeenCalled();
   });
 
+  it("reads, titles, and restores a reply thread shown on its own", async () => {
+    const thread = { type: "chat-reply-thread" as const, id: "reply", channelId: "channel" };
+    const { state, stores } = fakeStores({ projectId: "p1", projects: ["p1"], channelId: "channel" });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    expect(adapter.itemTitle({ kind: "chat", projectId: "p1", item: thread })).toBe("Thread in #general");
+    expect(adapter.itemTitle({ kind: "chat", projectId: "p1", item: { ...thread, channelId: "other" } })).toBeNull();
+
+    await adapter.apply({ kind: "chat", projectId: "p1", item: thread }, () => true);
+    expect(stores.chat.showReplyThreadTab).toHaveBeenCalledWith("channel", "reply");
+    expect(adapter.read("chat")).toEqual({ kind: "chat", projectId: "p1", item: thread });
+
+    await adapter.apply({ kind: "chat", projectId: "p1", item: thread }, () => true);
+    expect(stores.chat.showReplyThreadTab).toHaveBeenCalledTimes(1);
+
+    await adapter.apply({ kind: "chat", projectId: "p1", item: { type: "chat-channel", id: "channel" } }, () => true);
+    expect(stores.chat.selectChannel).toHaveBeenCalledWith("channel");
+    expect(state.replyThreadTabId).toBeNull();
+    expect(adapter.read("chat")).toEqual({ kind: "chat", projectId: "p1", item: { type: "chat-channel", id: "channel" } });
+  });
+
   it("restores a page without a project", async () => {
     const { state, stores } = fakeStores();
     const adapter = createWorkspaceLocationAdapter(stores);
@@ -162,12 +195,100 @@ describe("workspace location adapter", () => {
 
     expect(state.pageId).toBe("page");
   });
+
+  it("reads the page or channel a project's Notes or Chat view shows with the view, and titles the tab after it", () => {
+    const views: FakeView[] = [
+      { id: "notes-view", projectId: "p1", shows: "notes" },
+      { id: "chat-view", projectId: "p1", shows: "chat" },
+      { id: "tasks", projectId: "p1" },
+    ];
+    const { state, stores } = fakeStores({ projectId: "p1", projects: ["p1"], views, pageId: "page", channelId: "channel" });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    state.viewIds.p1 = "notes-view";
+    const notes = adapter.read("projects")!;
+    expect(notes.item).toEqual({ type: "project-view", id: "notes-view", place: { type: "notes-page", id: "page" } });
+    expect(adapter.itemTitle(notes)).toBe("Page title");
+
+    state.viewIds.p1 = "chat-view";
+    state.replyThreadTabId = "thread";
+    expect(adapter.read("projects")?.item).toEqual({
+      type: "project-view",
+      id: "chat-view",
+      place: { type: "chat-reply-thread", id: "thread", channelId: "channel" },
+    });
+
+    state.viewIds.p1 = "tasks";
+    const tasks = adapter.read("projects")!;
+    expect(tasks.item).toEqual({ type: "project-view", id: "tasks" });
+    expect(adapter.itemTitle(tasks)).toBe("View tasks");
+  });
+
+  it("leaves a project's Notes or Chat view untitled until the place it shows is loaded, and names the view apart", () => {
+    const views: FakeView[] = [{ id: "notes-view", projectId: "p1", shows: "notes" }];
+    const { stores } = fakeStores({ projects: ["p1"], views });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    const unloaded: WorkspaceTabLocation = {
+      kind: "projects",
+      projectId: "p1",
+      item: { type: "project-view", id: "notes-view", place: { type: "notes-page", id: "unloaded" } },
+    };
+
+    expect(adapter.itemTitle(unloaded)).toBeNull();
+    expect(adapter.viewTitle(unloaded)).toBe("View notes-view");
+    expect(adapter.viewTitle({ kind: "notes", projectId: "p1", item: { type: "notes-page", id: "page" } })).toBeNull();
+  });
+
+  it("restores the project, then the place its Notes or Chat view shows, then the view", async () => {
+    const views: FakeView[] = [{ id: "notes-view", projectId: "p1", shows: "notes" }];
+    const { state, stores } = fakeStores({ projects: ["p1"], views });
+    const order: string[] = [];
+    stores.projects.selectProject.mockImplementation(async (id: string) => {
+      order.push("project");
+      state.projectId = id;
+    });
+    stores.notes.selectPage.mockImplementation(async (id: string) => {
+      order.push("page");
+      state.pageId = id;
+    });
+    stores.projects.selectView.mockImplementation((view: FakeView) => {
+      order.push("view");
+      state.viewIds[view.projectId] = view.id;
+    });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    await adapter.apply({
+      kind: "projects",
+      projectId: "p1",
+      item: { type: "project-view", id: "notes-view", place: { type: "notes-page", id: "page" } },
+    }, () => true);
+
+    expect(order).toEqual(["project", "page", "view"]);
+  });
+
+  it("stops before selecting the view once a place restore is superseded", async () => {
+    const views: FakeView[] = [{ id: "chat-view", projectId: "p1", shows: "chat" }];
+    const { stores } = fakeStores({ projectId: "p1", projects: ["p1"], views });
+    let current = true;
+    stores.chat.selectChannel.mockImplementation(async () => { current = false; });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    await adapter.apply({
+      kind: "projects",
+      projectId: "p1",
+      item: { type: "project-view", id: "chat-view", place: { type: "chat-channel", id: "channel" } },
+    }, () => current);
+
+    expect(stores.chat.selectChannel).toHaveBeenCalledWith("channel");
+    expect(stores.projects.selectView).not.toHaveBeenCalled();
+  });
 });
 
 describe("workspace pane views", () => {
-  it("renders project views that host another kind as that kind", () => {
+  it("renders a project's Notes or Chat view as that kind", () => {
     const { stores } = fakeStores({
-      views: [{ id: "board", projectId: "p1" }, { id: "docs", projectId: "p1", hosted: "notes" }],
+      views: [{ id: "board", projectId: "p1" }, { id: "docs", projectId: "p1", shows: "notes" }],
     });
     const adapter = createWorkspaceLocationAdapter(stores);
     const projectView = (id: string) => ({ kind: "projects" as const, projectId: "p1", item: { type: "project-view" as const, id } });

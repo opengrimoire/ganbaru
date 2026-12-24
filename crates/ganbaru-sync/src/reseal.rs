@@ -18,7 +18,9 @@ use crate::error::{SyncResult, corrupt, failpoint};
 use crate::log::{self, seq_i64, stored_u64};
 use crate::merge::{self, Batch, table_param};
 use crate::seal::{Advance, Replay, SealReport, SealSlot};
-use crate::{Engine, LocalWriter, SpaceContext, SyncError, authorization, exclusion, fork, sql};
+use crate::{
+    Engine, LocalWriter, SpaceContext, SyncError, authorization, bind, exclusion, fork, sql,
+};
 
 /// Result of a re-seal.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -115,11 +117,13 @@ fn remap(
     Ok(remapped)
 }
 
-/// Removes the versions, held Creates, tombstones, and row creations of a writer's operations
-/// past `keep_through`, revives rows left without tombstones, and marks every touched row dirty;
-/// the caller settles the groups those held Creates kept with [`merge::settle_kept`]. A
-/// re-seal replaces what it removes; a removal cutoff leaves rows its excluded operations
-/// created without merge state, which late changes keep hidden.
+/// Removes the versions, retained merge bases, held Creates, tombstones, row creations, and
+/// recorded key collisions of a writer's operations past `keep_through`, revives rows left without
+/// tombstones, and marks every touched row dirty; the caller settles the groups those held Creates
+/// kept with [`merge::settle_kept`]. A re-seal replaces what it removes; a removal cutoff leaves
+/// rows its excluded operations created without merge state, which late changes keep hidden. The
+/// evicted frontier of the writer stays, since lowering it would let an older version pass for the
+/// base of versions that saw the evicted one.
 pub(crate) async fn remove_effects(
     conn: &mut SqliteConnection,
     batch: &mut Batch,
@@ -141,6 +145,8 @@ pub(crate) async fn remove_effects(
         "sync_register_versions",
         "sync_tombstones",
         "sync_row_creations",
+        "sync_key_collisions",
+        "sync_merge_bases",
     ] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE writer_id = ? AND seq > ?"
@@ -189,6 +195,11 @@ async fn reseal_bounds(
     old: WriterId,
     keep_through: Seq,
 ) -> SyncResult<ResealBounds> {
+    // A closed space seals nothing, and a re-seal seals the replayed operations, the repairs
+    // they cause, and pending captures, so it waits until an admin resolves the dropped bind.
+    if bind::suspended(conn, ctx.space).await? {
+        return Err(SyncError::InvalidReseal(bind::SUSPENDED));
+    }
     let Some(row) = log::writer(conn, ctx.space, old).await? else {
         return Err(SyncError::InvalidReseal("the old writer is unknown"));
     };
@@ -229,7 +240,8 @@ impl Engine {
 
     /// Replaces the old local writer's operations past `keep_through`, the last sequence another
     /// copy of the chain shares with this one, with operations of a new writer that merge the same
-    /// way, then seals pending captures with it. The new writer must not have sealed anything but
+    /// way, then seals pending captures with it. A closed space refuses it, see
+    /// [`Engine::space_suspended`]. The new writer must not have sealed anything but
     /// its genesis.
     ///
     /// `keep_through` comes from stored fork evidence, see [`Engine::own_forks`], or from a
@@ -306,7 +318,15 @@ impl Engine {
         let excluding = exclusion::excluding(&mut tx, ctx.space).await?;
         let mut renamed = BTreeMap::new();
         let last = replaced.len();
-        for (index, op) in replaced.into_iter().enumerate() {
+        for (index, mut op) in replaced.into_iter().enumerate() {
+            // A replay keeps the original version, so what it carries for retired tables and
+            // groups, which no replica applies, is left out rather than sealed again.
+            if let Content::Changes(changes) = &mut op.operation.content {
+                let version = u16::try_from(op.operation.header.manifest_version)
+                    .map_err(|_| corrupt("an applied operation has an unknown manifest version"))?;
+                self.retire(version, changes)
+                    .map_err(|_| corrupt("an applied operation carries a retired change"))?;
+            }
             // The replacement chain closes every group by its last replayed operation, so later
             // operations of the new writer never join it.
             let replay = Replay {

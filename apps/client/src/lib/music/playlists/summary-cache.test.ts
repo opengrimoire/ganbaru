@@ -10,7 +10,6 @@ const playlist = (id: string): MusicPlaylistSummary => ({
   shuffleEnabled: false,
   mixEnabled: false,
   repeatMode: "all",
-  intendedUses: [],
   totalCount: 1,
   eligibleCount: 1,
   unavailableCount: 0,

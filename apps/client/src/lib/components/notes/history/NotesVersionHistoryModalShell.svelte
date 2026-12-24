@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { onMount, tick, type Snippet } from "svelte";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import X from "@lucide/svelte/icons/x";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import type { NotesFailure } from "$lib/notes/failure";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
   let {
@@ -37,7 +39,7 @@
     versionsBusy?: boolean;
     canRestore: boolean;
     restoring: boolean;
-    error?: string | null;
+    error?: NotesFailure | null;
     dismissBlocked?: boolean;
     onClose: () => void;
     onBack: () => void;
@@ -54,7 +56,10 @@
     onClose();
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   function handleKeydown(event: KeyboardEvent): void {
+    if (!paneShown()) return;
     if (event.key === "Tab" && !dismissBlocked && dialogElement) {
       const focusable = [...dialogElement.querySelectorAll<HTMLElement>(
         "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])",
@@ -156,7 +161,7 @@
               </button>
             </div>
             {#if error}
-              <Notice class="mt-2 text-panel-detail" message={error} />
+              <Notice class="mt-2 text-panel-detail" message={error.message} copy={error.detail} />
             {/if}
           </div>
 

@@ -9,8 +9,10 @@ import {
   getSyncAuthority,
   getSyncContests,
   getSyncRecoveryKitState,
+  getSyncCompanionHost,
   getSyncServerStatus,
   listenSyncApplied,
+  listenSyncCollaboration,
   listenSyncStatus,
   listSyncLateChanges,
   listSyncOutbox,
@@ -24,11 +26,13 @@ import {
   mapSyncOutboxEntry,
   mapSyncPendingRecoveryKit,
   mapSyncRecoveryKitState,
+  mapSyncCompanionError,
   mapSyncServerError,
   mapSyncServerRemoval,
   mapSyncServerView,
   mapSyncStatus,
   objectSyncContest,
+  NO_SYNC_PEER_BUILDS,
   OFF_SYNC_STATUS,
   regenerateSyncRecoveryKit,
   removeSyncDevice,
@@ -39,6 +43,8 @@ import {
   resumeSyncRecords,
   saveSyncRecoveryKitFile,
   takeSyncAnchor,
+  turnOffSyncCompanion,
+  turnOnSyncCompanion,
   yieldSyncContest,
 } from "./sync";
 
@@ -77,6 +83,25 @@ function validStatus(): Record<string, unknown> {
     displacedVersions: 4,
     anchorUnreachableSinceMs: 700,
     relay: validRelay(),
+    versions: validVersions(),
+    builds: validBuilds(),
+  };
+}
+
+function validVersions(): Record<string, unknown> {
+  return {
+    thisDevice: ["enrolledDevice", "heldOperations"],
+    olderDevices: [{ deviceId: "device-d", deviceLabel: "Desk", ownDevice: false }],
+    serverNeedsUpdate: true,
+    relayNeedsUpdate: false,
+  };
+}
+
+function validBuilds(): Record<string, unknown> {
+  return {
+    thisDevice: { appVersion: "1.3.0", platform: "desktop" },
+    devices: [{ device: { deviceId: "device-e", deviceLabel: "Phone", ownDevice: false }, appVersion: "1.2.0", platform: "android", observedAtMs: 800, reachable: false }],
+    relay: { version: "1.2.5", observedAtMs: 850 },
   };
 }
 
@@ -120,6 +145,8 @@ describe("sync API boundary", () => {
       displacedVersions: 4,
       anchorUnreachableSinceMs: 700,
       relay: validRelay(),
+      versions: validVersions(),
+      builds: validBuilds(),
     });
   });
 
@@ -152,6 +179,7 @@ describe("sync API boundary", () => {
       certificateFingerprint: "ab".repeat(32),
       canManage: true,
       probe: { protocolVersion: 1, compatible: true, problem: null },
+      companion: null,
     };
     vi.mocked(invoke).mockResolvedValueOnce(server);
     await expect(getSyncServerStatus()).resolves.toEqual(server);
@@ -168,23 +196,22 @@ describe("sync API boundary", () => {
     expect(() => mapSyncServerRemoval({ relayCleared: "yes", problem: null })).toThrow();
 
     vi.mocked(invoke).mockResolvedValueOnce("proposed");
-    await expect(addSyncServer("ganbaru-relay:CODE", true, false)).resolves.toBe("proposed");
+    await expect(addSyncServer("ganbaru-relay:CODE", false)).resolves.toBe("proposed");
     expect(invoke).toHaveBeenLastCalledWith("sync_add_server", {
       code: "ganbaru-relay:CODE",
-      acknowledgedUnreviewed: true,
       takeAnchor: false,
     });
     vi.mocked(invoke).mockRejectedValueOnce({ code: "relay", problem: "alreadyClaimed" });
-    await expect(addSyncServer("ganbaru-relay:CODE", true, false)).rejects.toMatchObject({
+    await expect(addSyncServer("ganbaru-relay:CODE", false)).rejects.toMatchObject({
       code: "relay",
       problem: "alreadyClaimed",
     });
     vi.mocked(invoke).mockResolvedValueOnce("waitingForAnchor");
-    await expect(addSyncServer("ganbaru-anchor:CODE", true, true)).resolves.toBe("waitingForAnchor");
+    await expect(addSyncServer("ganbaru-anchor:CODE", true)).resolves.toBe("waitingForAnchor");
     vi.mocked(invoke).mockResolvedValueOnce("teleported");
-    await expect(addSyncServer("ganbaru-anchor:CODE", true, true)).rejects.toThrow();
+    await expect(addSyncServer("ganbaru-anchor:CODE", true)).rejects.toThrow();
     vi.mocked(invoke).mockRejectedValueOnce({ code: "serverNeedsUpdate" });
-    await expect(addSyncServer("ganbaru-anchor:CODE", true, true)).rejects.toMatchObject({
+    await expect(addSyncServer("ganbaru-anchor:CODE", true)).rejects.toMatchObject({
       code: "serverNeedsUpdate",
       problem: null,
     });
@@ -193,8 +220,53 @@ describe("sync API boundary", () => {
     expect(mapSyncServerError({ code: "teapot" }).code).toBe("failed");
   });
 
-  it("maps the off status of an unlinked vault", () => {
+  it("maps the delivery of a full copy to other people", async () => {
+    const probe = { protocolVersion: null, compatible: false, problem: "unreachable" };
+    const companion = { endpoints: ["home.example.net:43824"], probe, reason: "portTaken" };
+    const server = {
+      mode: "anchor",
+      endpoints: ["home.example.net:43823"],
+      certificateFingerprint: "ab".repeat(32),
+      canManage: true,
+      probe: null,
+      companion,
+    };
+    expect(mapSyncServerView(server)).toEqual(server);
+    expect(() => mapSyncServerView({ ...server, companion: { ...companion, reason: "bored" } })).toThrow();
+    expect(() => mapSyncServerView({ ...server, companion: { ...companion, probe: null } })).toThrow();
+
+    vi.mocked(invoke).mockResolvedValueOnce("home.example.net");
+    await expect(getSyncCompanionHost()).resolves.toBe("home.example.net");
+    vi.mocked(invoke).mockResolvedValueOnce({ step: "done", addressAnswered: false });
+    await expect(turnOnSyncCompanion("home.example.net")).resolves.toEqual({ step: "done", addressAnswered: false });
+    expect(invoke).toHaveBeenLastCalledWith("sync_turn_on_companion", { address: "home.example.net" });
+    vi.mocked(invoke).mockResolvedValueOnce("waitingForAnchor");
+    await expect(turnOffSyncCompanion()).resolves.toBe("waitingForAnchor");
+
+    vi.mocked(invoke).mockRejectedValueOnce({ code: "refused", reason: "noSpace" });
+    await expect(turnOnSyncCompanion("home.example.net")).rejects.toMatchObject({ problem: "noSpace" });
+    expect(mapSyncCompanionError({ code: "addressClosed" }).problem).toBe("addressClosed");
+    expect(mapSyncCompanionError({ code: "refused", reason: "bored" }).problem).toBe("failed");
+    expect(mapSyncCompanionError("socket closed").problem).toBe("failed");
+  });
+
+  it("maps the off status of a vault that does not sync", () => {
     expect(mapSyncStatus({ ...OFF_SYNC_STATUS, held: { ...OFF_SYNC_STATUS.held } })).toEqual(OFF_SYNC_STATUS);
+  });
+
+  it("refuses version problems that are missing or name an unknown source", () => {
+    expect(() => mapSyncStatus({ ...validStatus(), versions: undefined })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), thisDevice: ["calendar"] } })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), olderDevices: [{}] } })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), serverNeedsUpdate: "yes" } })).toThrow();
+  });
+
+  it("maps devices with no reported build and refuses malformed builds", () => {
+    expect(mapSyncStatus({ ...validStatus(), builds: { thisDevice: null, devices: [], relay: null } }).builds).toEqual(NO_SYNC_PEER_BUILDS);
+    expect(() => mapSyncStatus({ ...validStatus(), builds: undefined })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), builds: { ...validBuilds(), thisDevice: { appVersion: "1.3.0", platform: "watch" } } })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), builds: { ...validBuilds(), devices: [{ appVersion: "1.0.0", platform: "desktop", observedAtMs: 1 }] } })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), builds: { ...validBuilds(), relay: { version: "1.0.0", observedAtMs: -1 } } })).toThrow();
   });
 
   it("maps a known error code", () => {
@@ -202,6 +274,11 @@ describe("sync API boundary", () => {
     expect(mapSyncStatus({ ...validStatus(), lastErrorCode: "bootstrapRequired" }).lastErrorCode).toBe("bootstrapRequired");
     expect(mapSyncStatus({ ...validStatus(), state: "offline", lastErrorCode: "coordinatorRemoved" }).lastErrorCode)
       .toBe("coordinatorRemoved");
+  });
+
+  it("accepts the device needs update error code", () => {
+    expect(mapSyncStatus({ ...validStatus(), state: "error", lastErrorCode: "deviceNeedsUpdate" }).lastErrorCode)
+      .toBe("deviceNeedsUpdate");
   });
 
   it("accepts the fork claim unproven error code", () => {
@@ -264,7 +341,7 @@ describe("sync API boundary", () => {
   });
 
   it("rejects unknown states, roles, and negative counts", () => {
-    expect(() => mapSyncStatus({ ...validStatus(), state: "linked" })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), state: "enrolled" })).toThrow();
     expect(() => mapSyncStatus({ ...validStatus(), role: "relay" })).toThrow();
     expect(() => mapSyncStatus({ ...validStatus(), waiting: -1 })).toThrow();
     expect(() => mapSyncStatus({ ...validStatus(), lastErrorCode: "diskFull" })).toThrow();
@@ -281,7 +358,8 @@ describe("sync API boundary", () => {
     });
     expect(mapSyncNotice({ kind: "status", status: validStatus() })).toEqual({ kind: "status", status: mapSyncStatus(validStatus()) });
     expect(() => mapSyncNotice({ kind: "applied", tables: [1] })).toThrow();
-    expect(() => mapSyncNotice({ kind: "status", status: { ...validStatus(), state: "linked" } })).toThrow();
+    expect(() => mapSyncNotice({ kind: "status", status: { ...validStatus(), state: "enrolled" } })).toThrow();
+    expect(mapSyncNotice({ kind: "collaboration" })).toEqual({ kind: "collaboration" });
     expect(() => mapSyncNotice({ kind: "moved", tables: [] })).toThrow();
     expect(() => mapSyncNotice(["quick_notes"])).toThrow();
   });
@@ -315,6 +393,24 @@ describe("sync API boundary", () => {
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "sync_unsubscribe")).toEqual([
       ["sync_unsubscribe", { subscriptionId }],
     ]);
+  });
+
+  it("hears collaboration notices and replicated collaboration or contact tables only", async () => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    channels.length = 0;
+    const onChange = vi.fn();
+    const stop = await listenSyncCollaboration(onChange);
+
+    channels[0]?.onmessage({ kind: "applied", tables: ["quick_notes", "chat_channels"] });
+    channels[0]?.onmessage({ kind: "status", status: validStatus() });
+    expect(onChange).not.toHaveBeenCalled();
+    channels[0]?.onmessage({ kind: "collaboration" });
+    channels[0]?.onmessage({ kind: "applied", tables: ["notes", "collaboration_records"] });
+    channels[0]?.onmessage({ kind: "applied", tables: ["contacts"] });
+    expect(onChange).toHaveBeenCalledTimes(3);
+
+    stop();
   });
 
   it("drops a listener whose subscription fails so the next one retries", async () => {
@@ -513,14 +609,19 @@ describe("sync authority API boundary", () => {
       { change: "remove", target, createdAtMs: 9, state: "rejected", rejection: "last_admin" },
       { change: "replaceRecoveryKit", target: null, createdAtMs: 8, state: "pending", rejection: null },
       { change: "handover", target: null, createdAtMs: 7, state: "held", rejection: null },
+      { change: "serverConfig", target: null, createdAtMs: 6, state: "pending", rejection: null },
     ]);
     const entries = await listSyncOutbox();
     expect(entries.map((entry) => [entry.change, entry.state, entry.rejection])).toEqual([
       ["remove", "rejected", "last_admin"],
       ["replaceRecoveryKit", "pending", null],
       ["handover", "held", null],
+      ["serverConfig", "pending", null],
     ]);
     expect(entries[0]?.target).toEqual(target);
+    expect(mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "lapsed", rejection: null }, "entry").state).toBe("lapsed");
+    expect(mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "awaitingUpdate", rejection: null }, "entry").state).toBe("awaitingUpdate");
+    expect(() => mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "lapsed", rejection: "not_admin" }, "entry")).toThrow();
     expect(() => mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "rejected", rejection: null }, "entry")).toThrow();
     expect(() => mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "pending", rejection: "not_admin" }, "entry")).toThrow();
     expect(() => mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "rejected", rejection: "bad_luck" }, "entry")).toThrow();

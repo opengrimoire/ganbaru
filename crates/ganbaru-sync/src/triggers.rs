@@ -13,12 +13,10 @@
 //! - Value guards enforce the manifest value rules on every write, so every locally valid row
 //!   seals into a valid operation. Generic codec owned tables have guards of their own; a custom
 //!   codec's adapter refuses rows it cannot encode when the group seals.
-//! - Row keys never change, and immutable groups change only while the engine applies. A
-//!   `sync_key` that starts with the `pending:` placeholder prefix may change once to a valid
-//!   key, which captures the row as inserted under its final key.
+//! - Row keys never change, and immutable groups change only while the engine applies.
 //! - A published key that is no longer present cannot be inserted again locally, except on
-//!   derived-key tables, where the insert adds the row again, under a `pending:` key, and as
-//!   the Undo of a held delete, which turns the held capture into an ordinary write.
+//!   derived-key tables, where the insert adds the row again, and as the Undo of a held delete,
+//!   which turns the held capture into an ordinary write.
 //! - On a table that publishes conditionally, inserts and updates are captured only while the
 //!   row is published. The update that publishes a row captures it as created with every group,
 //!   together with every child row published with it, and a publication guard refuses an
@@ -30,7 +28,6 @@
 
 use std::fmt::Write as _;
 
-use ganbaru_sync_contracts::PENDING_KEY_PREFIX;
 use ganbaru_sync_contracts::bounds::{
     MAX_ORDER_KEY_BYTES, MAX_ROW_KEY_BYTES, MAX_TEXT_FIELD_BYTES,
 };
@@ -334,14 +331,6 @@ fn immutable_guard(table: &TableSpec) -> TriggerSql {
         .collect::<Vec<_>>()
         .join(", ");
     let mut condition = column_changed(&key);
-    if table.has_composite_key() {
-        condition = format!(
-            "({condition}\n        AND (OLD.{name} NOT GLOB {pending} OR ({rule}) IS NOT 1 OR NEW.{name} GLOB {pending}))",
-            name = table.key_column,
-            pending = pending_glob(),
-            rule = row_key_rule(&format!("NEW.{}", table.key_column)),
-        );
-    }
     if !immutable.is_empty() {
         let changed = immutable
             .iter()
@@ -360,22 +349,8 @@ fn immutable_guard(table: &TableSpec) -> TriggerSql {
     TriggerSql { name, sql }
 }
 
-/// GLOB pattern of keys holding the `pending:` placeholder prefix.
-fn pending_glob() -> String {
-    format!("'{PENDING_KEY_PREFIX}*'")
-}
-
 fn recreate_guard(manifest: &Manifest, table: &TableSpec) -> TriggerSql {
     let name = format!("sync_recreate_{}", table.name);
-    let pending = if table.has_composite_key() {
-        format!(
-            "\n    AND NEW.{} NOT GLOB {}",
-            table.key_column,
-            pending_glob()
-        )
-    } else {
-        String::new()
-    };
     // Undo of a held delete inserts the row again.
     let held = if manifest.may_hold_deletes(table.id) {
         format!(
@@ -389,7 +364,7 @@ fn recreate_guard(manifest: &Manifest, table: &TableSpec) -> TriggerSql {
     let mut sql = header(&name, "BEFORE", "INSERT", table.name);
     let _ = write!(
         sql,
-        "WHEN {NOT_APPLYING}{pending}{held}\n    AND EXISTS (SELECT 1 FROM sync_rows WHERE table_id = {id} AND row_key = NEW.{key})\n    AND NOT EXISTS (SELECT 1 FROM {table} WHERE {key} = NEW.{key})\n{}",
+        "WHEN {NOT_APPLYING}{held}\n    AND EXISTS (SELECT 1 FROM sync_rows WHERE table_id = {id} AND row_key = NEW.{key})\n    AND NOT EXISTS (SELECT 1 FROM {table} WHERE {key} = NEW.{key})\n{}",
         abort_body("A published row key cannot be created again"),
         id = table.id.0,
         key = table.key_column,
@@ -510,21 +485,10 @@ fn update_capture(manifest: &Manifest, table: &TableSpec) -> TriggerSql {
     } else {
         terms
     };
-    // A `pending:` key replaced by its final key captures the row as inserted under that key.
-    let rekey = if table.has_composite_key() {
-        format!(
-            "\n    {CAPTURE_INSERT}\n    SELECT {id}, NEW.{key}, {mask}, 1, 0, {NOW_MS}\n    WHERE OLD.{key} IS NOT NEW.{key} COLLATE BINARY\n    ON CONFLICT (table_id, row_key) DO UPDATE SET\n        mask = mask | excluded.mask, created = 1, deleted = 0;",
-            id = table.id.0,
-            key = table.key_column,
-            mask = mask_literal(table.full_mask().0),
-        )
-    } else {
-        String::new()
-    };
     let mut sql = header(&name, "AFTER", "UPDATE", table.name);
     let _ = write!(
         sql,
-        "WHEN {NOT_APPLYING}{published}\nBEGIN\n    {CAPTURE_INSERT}\n    SELECT {id}, NEW.{key}, changed.mask, 0, 0, {NOW_MS}\n    FROM (\n        SELECT\n            {terms}\n            AS mask\n    ) AS changed\n    WHERE changed.mask <> 0\n    {MERGE_MASK};{publish}{rekey}\nEND",
+        "WHEN {NOT_APPLYING}{published}\nBEGIN\n    {CAPTURE_INSERT}\n    SELECT {id}, NEW.{key}, changed.mask, 0, 0, {NOW_MS}\n    FROM (\n        SELECT\n            {terms}\n            AS mask\n    ) AS changed\n    WHERE changed.mask <> 0\n    {MERGE_MASK};{publish}\nEND",
         published = published_when(manifest, table, "NEW"),
         publish = publish_statements(manifest, table),
         id = table.id.0,

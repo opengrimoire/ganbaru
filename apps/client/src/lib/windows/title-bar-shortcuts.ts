@@ -1,4 +1,10 @@
-import { hasOnlyShortcutModifier, type KeyboardModifierState } from "$lib/keyboard-shortcuts";
+import {
+  TITLE_BAR_SHORTCUTS,
+  hasOnlyShortcutModifier,
+  type KeyboardModifierState,
+} from "$lib/keyboard-shortcuts";
+
+export { TITLE_BAR_SHORTCUTS, isCloseWindowShortcut, type CloseWindowShortcutEvent } from "$lib/keyboard-shortcuts";
 
 export interface ResetShortcutSequenceState {
   pressCount: number;
@@ -15,8 +21,6 @@ export interface ResetShortcutSequenceResult {
   resetTriggered: boolean;
 }
 
-export type CloseWindowShortcutEvent = Pick<KeyboardEvent, "key"> & KeyboardModifierState;
-
 export type TitleBarShortcutAction =
   | "close"
   | "theme-toggle"
@@ -25,11 +29,27 @@ export type TitleBarShortcutAction =
   | "zoom-out"
   | "zoom-reset"
   | "music-toggle"
+  | "notifications-toggle"
   | "quick-notes-toggle"
   | "diagnostics-toggle"
   | "shortcut-help";
 
 export type TitleBarShortcutEvent = Pick<KeyboardEvent, "key"> & KeyboardModifierState;
+
+/** The key each shifted shortcut ends with, and what it does. */
+const SHIFTED_ACTIONS: ReadonlyMap<string, TitleBarShortcutAction> = new Map<string, TitleBarShortcutAction>([
+  [shortcutKey(TITLE_BAR_SHORTCUTS.diagnostics), "diagnostics-toggle"],
+  [shortcutKey(TITLE_BAR_SHORTCUTS.music), "music-toggle"],
+  [shortcutKey(TITLE_BAR_SHORTCUTS.notifications), "notifications-toggle"],
+  [shortcutKey(TITLE_BAR_SHORTCUTS.quickNotes), "quick-notes-toggle"],
+  [shortcutKey(TITLE_BAR_SHORTCUTS.themePicker), "theme-switcher"],
+  [shortcutKey(TITLE_BAR_SHORTCUTS.themeToggle), "theme-toggle"],
+]);
+
+/** The lowercase key a written shortcut ends with, such as `m` for Mod + Shift + M. */
+function shortcutKey(shortcut: string): string {
+  return shortcut.slice(shortcut.lastIndexOf(" ") + 1).toLowerCase();
+}
 
 /**
  * Record one hidden reset shortcut press.
@@ -61,12 +81,6 @@ export function recordResetShortcutPress(
   };
 }
 
-export function isCloseWindowShortcut(event: CloseWindowShortcutEvent): boolean {
-  const key = event.key.toLowerCase();
-  if (key !== "w") return false;
-  return hasOnlyShortcutModifier(event) || hasOnlyShortcutModifier(event, { shift: true });
-}
-
 /**
  * Resolve shell-wide shortcuts before view-level handlers run. The workspace tabs own Mod+W, so only Mod+Shift+W
  * closes the app here.
@@ -78,11 +92,8 @@ export function titleBarShortcutAction(
   if (key === "w" && hasOnlyShortcutModifier(event, { shift: true })) return "close";
   if (key === "f1" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) return "shortcut-help";
   if (hasOnlyShortcutModifier(event, { shift: true })) {
-    if (key === "l") return "theme-toggle";
-    if (key === "o") return "theme-switcher";
-    if (key === "d") return "diagnostics-toggle";
-    if (key === "m") return "music-toggle";
-    if (key === "n") return "quick-notes-toggle";
+    const action = SHIFTED_ACTIONS.get(key);
+    if (action) return action;
   }
   if (!hasOnlyShortcutModifier(event)) return null;
   if (key === "=" || key === "+") return "zoom-in";

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getNotesPageAccess } from "$lib/components/notes/editor-context";
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
@@ -33,6 +34,8 @@
   import { notesPropertyHasSchemaOptions, notesPropertyKind, notesPropertyTypeOptions } from "$lib/components/notes/database/property-kinds";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { LocalizedError } from "$lib/i18n/user-errors";
+  import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { notesDatabaseCellCaret, notesDatabaseCellKeepsKey } from "$lib/notes/database/cell-keyboard";
@@ -119,8 +122,8 @@
   let root: HTMLElement | undefined = $state();
   let addButton: HTMLButtonElement | undefined = $state();
   let context = $state<NotesDataSourceRowPageContext | null>(null);
-  let loadError = $state<string | null>(null);
-  let error = $state<string | null>(null);
+  let loadError = $state<NotesFailure | null>(null);
+  let error = $state<NotesFailure | null>(null);
   let expanded = $state(false);
   let adding = $state(false);
   let availableDataSources = $state<NotesDataSource[]>([]);
@@ -128,8 +131,8 @@
   let pendingSaves = $state(0);
   /** Parent and sub-item saves in flight, which hold reloads like value saves do. */
   let relationSaves = $state(0);
-  /** A row page order being saved, shown until the saved schema arrives. */
-  let optimisticOrder = $state<string[] | null>(null);
+  /** The newest row page order being saved, shown until its saved schema arrives; compared by identity. */
+  let optimisticOrder = $state.raw<string[] | null>(null);
   /** A property just added, whose value editor takes focus once it renders. */
   let focusPropertyId = $state<string | null>(null);
   let dragged = $state<string | null>(null);
@@ -148,7 +151,10 @@
   /** Set when a reload waits for open editors and saves to finish. */
   let stale = false;
 
-  const locked = $derived(context?.editing_locked ?? false);
+  const pageAccess = getNotesPageAccess();
+  /** Values, relations, and structure stay as they are on a row page this person may only read. */
+  const readOnly = $derived(!pageAccess().edit);
+  const locked = $derived(readOnly || (context?.editing_locked ?? false));
   const drafts = $derived(context ? notesDataSourceSchemaDraftFromDto(context.schema.data_source, context.schema.view) : []);
   const columns = $derived(new Map((context ? notesDatabaseTableColumns(context.schema.data_source, context.schema.view) : [])
     .map((column) => [column.id, pageColumn(column)])));
@@ -199,10 +205,6 @@
     return { ...column, displayFormat: { ...column.displayFormat, wrap: true } };
   }
 
-  function messageOf(caught: unknown): string {
-    return caught instanceof Error ? caught.message : String(caught);
-  }
-
   function busy(): boolean {
     return editingIds.size > 0 || savingIds.size > 0 || pendingSaves > 0 || relationSaves > 0;
   }
@@ -224,14 +226,14 @@
     }).catch((caught: unknown) => {
       if (request !== loadRequest) return;
       if (context) console.warn("Reload database row properties failed", caught);
-      else loadError = messageOf(caught);
+      else loadError = notesFailure(caught, t("notes.databaseRowPageLoadFailed"));
     });
   }
 
   /** Reads the row again after its first load failed, rejecting while it is still unavailable. */
   async function retryLoad(): Promise<void> {
     await refresh();
-    if (loadError) throw new Error(loadError);
+    if (loadError) throw new LocalizedError(loadError.message);
   }
 
   /** Run a reload that waited for editors and saves, once none remain. */
@@ -255,7 +257,7 @@
    */
   async function writeValue(column: NotesDatabaseTableColumn, value: NotesDatabaseTableEditValue): Promise<void> {
     const row = context?.row;
-    if (!row) return;
+    if (readOnly || !row) return;
     if (notesDatabaseTableEditValuesEqual(notesDatabaseTableCellEditValue(row, column), value)) return;
     keptIds.add(column.id);
     savingIds.add(column.id);
@@ -264,7 +266,7 @@
       const updated = await updateNotesDataSourceRowProperty(dataSourceId, row.id, { property_id: column.id, value });
       if (context?.row.id === updated.id) context = { ...context, row: updated };
     } catch (caught) {
-      throw new Error(t("notes.databaseRowPageValueSaveFailed", column.name, messageOf(caught)), { cause: caught });
+      throw new LocalizedError(t("notes.databaseRowPageValueSaveFailed", column.name), { cause: caught });
     } finally {
       writeEpoch += 1;
       savingIds.delete(column.id);
@@ -279,7 +281,7 @@
       await writeValue(column, value);
       return true;
     } catch (caught) {
-      error = messageOf(caught);
+      error = notesFailure(caught, t("notes.databaseChangeFailed"));
       return false;
     }
   }
@@ -287,12 +289,12 @@
   /** Create a page in a relation's target source and return its id, so the relation can link it. */
   async function createRelationTarget(column: NotesDatabaseTableColumn, title: string): Promise<string> {
     const targetId = column.relationDataSourceId;
-    if (!targetId) throw new Error(t("notes.databaseRelationConfigureTarget"));
+    if (!targetId) throw new LocalizedError(t("notes.databaseRelationConfigureTarget"));
     try {
       const created = await createNotesDataSourceRowPage(targetId, { id: crypto.randomUUID(), title, first_block_id: crypto.randomUUID() });
       return created.page.id;
     } catch (caught) {
-      throw new Error(t("notes.databaseRowPageRelationFailed", messageOf(caught)), { cause: caught });
+      throw new LocalizedError(t("notes.databaseRowPageRelationFailed"), { cause: caught });
     }
   }
 
@@ -307,13 +309,14 @@
    * @throws An error with a message ready to show.
    */
   async function writeRelations<T>(task: () => Promise<T>, apply: (current: NotesDataSourceRowPageContext, result: T) => NotesDataSourceRowPageContext): Promise<void> {
+    if (readOnly) return;
     relationSaves += 1;
     writeEpoch += 1;
     try {
       const result = await task();
       if (context) context = apply(context, result);
     } catch (caught) {
-      throw new Error(t("notes.databaseRowPageRelationFailed", messageOf(caught)), { cause: caught });
+      throw new LocalizedError(t("notes.databaseRowPageRelationFailed"), { cause: caught });
     } finally {
       relationSaves -= 1;
       writeEpoch += 1;
@@ -363,7 +366,7 @@
 
   async function runButton(column: NotesDatabaseTableColumn): Promise<void> {
     const row = context?.row;
-    if (!row || savingIds.has(column.id)) return;
+    if (readOnly || !row || savingIds.has(column.id)) return;
     const confirmed = column.buttonRequiresConfirmation && await confirm({
       title: t("notes.databaseRowPageButtonTitle"),
       message: t("notes.databaseButtonConfirm", column.name, notesDatabaseRowTitle(row, t("notes.untitled"))),
@@ -377,7 +380,7 @@
     try {
       await clickNotesDataSourceButton(dataSourceId, row.id, { property_id: column.id, confirmed });
     } catch (caught) {
-      error = t("notes.databaseRowPageValueSaveFailed", column.name, messageOf(caught));
+      error = notesFailure(caught, t("notes.databaseRowPageValueSaveFailed", column.name));
     } finally {
       writeEpoch += 1;
       savingIds.delete(column.id);
@@ -410,7 +413,7 @@
   /** The source, database, and default view a structure change saves in. */
   function editingScope(): NotesDatabaseSourceEditingScope {
     const schema = context?.schema;
-    if (!schema) throw new Error(t("notes.databaseSchemaLoadFailed", ""));
+    if (!schema) throw new LocalizedError(t("notes.databaseSchemaLoadFailed"));
     return { dataSourceId: schema.data_source.id, databaseId: schema.data_source.parent.database_id, viewId: schema.view.id };
   }
 
@@ -421,7 +424,7 @@
 
   /** Run structure changes one at a time, each starting from the newest saved schema. */
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    if (locked) return Promise.reject(new Error(t("notes.databaseEditingLockDescription")));
+    if (locked) return Promise.reject(new LocalizedError(t("notes.databaseEditingLockDescription")));
     pendingSaves += 1;
     writeEpoch += 1;
     const result = saveQueue.then(task);
@@ -441,7 +444,7 @@
   /** Run a menu action, showing a failure below the properties and in the open menu. */
   function runAction(task: () => Promise<void>): void {
     error = null;
-    void task().catch((caught: unknown) => { error = t("collections.property.saveFailed", messageOf(caught)); });
+    void task().catch((caught: unknown) => { error = notesFailure(caught, t("notes.databaseSchemaSaveFailed")); });
   }
 
   /** Load the sources a relation or rollup can point to, once, when a property menu first opens. */
@@ -486,7 +489,7 @@
       });
       return status;
     } catch (caught: unknown) {
-      error = t("collections.property.saveFailed", messageOf(caught));
+      error = notesFailure(caught, t("notes.databaseSchemaSaveFailed"));
       return "unchanged";
     }
   }
@@ -520,7 +523,8 @@
 
   /**
    * Save a new row page order. The order shows at once, and the saved one is rebuilt from the newest schema so a
-   * property added meanwhile keeps its place.
+   * property added meanwhile keeps its place. An earlier reorder that finishes while a later one still saves leaves
+   * the later order on screen.
    *
    * @param shown The order to show while saving.
    * @param arrange Builds the order to save from the newest saved order, or returns null to save nothing.
@@ -530,7 +534,7 @@
     return enqueue(async () => adoptResult(await updateNotesDataSourceSchemaDrafts(actionContext(), (current) => {
       const next = arrange(orderNotesDatabaseRowPageProperties(current).map((property) => property.id));
       return next ? withNotesDatabaseRowPagePositions(current, next) : null;
-    }))).finally(() => { optimisticOrder = null; });
+    }))).finally(() => { if (optimisticOrder === shown) optimisticOrder = null; });
   }
 
   /** Move a property one step among the properties on screen. */
@@ -549,7 +553,7 @@
     try {
       await stepProperty(propertyId, event.key === "ArrowUp" ? -1 : 1);
     } catch (caught) {
-      error = t("collections.property.saveFailed", messageOf(caught));
+      error = notesFailure(caught, t("notes.databaseSchemaSaveFailed"));
     }
     await tick();
     root?.querySelector<HTMLElement>(`[data-row-page-grip="${CSS.escape(propertyId)}"]`)?.focus({ preventScroll: true });
@@ -610,8 +614,8 @@
 </script>
 
 {#snippet messages()}
-  {#if locked}<p class="px-2 py-1 text-panel-detail text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
-  {#if error}<Notice class="px-2 py-1 text-panel-detail" message={error} />{/if}
+  {#if locked && !readOnly}<p class="px-2 py-1 text-panel-detail text-muted-foreground">{t("notes.databaseEditingLockDescription")}</p>{/if}
+  {#if error}<Notice class="px-2 py-1 text-panel-detail" message={error.message} copy={error.detail} />{/if}
 {/snippet}
 
 {#snippet propertyMenu(property: NotesDataSourceSchemaPropertyDraft, index: number)}
@@ -681,21 +685,21 @@
           <div class="min-w-0">
             {#if cell.kind === "mismatch"}
               <NotesDatabaseMismatchCell pageId={row.id} propertyId={column.id} storedType={cell.storedType}
-                disabled={savingIds.has(column.id)} onSettled={refresh} />
+                disabled={readOnly || savingIds.has(column.id)} onSettled={refresh} />
             {:else if column.type === "relation"}
-              <NotesDatabaseRowPageRelationValue {row} {column} rowIndex={index} columnIndex={0} disabled={savingIds.has(column.id)}
+              <NotesDatabaseRowPageRelationValue {row} {column} rowIndex={index} columnIndex={0} disabled={readOnly || savingIds.has(column.id)}
                 sourceName={sourceTitle(relationDataSources.find((source) => source.id === column.relationDataSourceId))}
                 onSave={(relationIds) => { error = null; return writeValue(column, relationIds); }}
                 onCreate={(title) => createRelationTarget(column, title)}
                 onNavigate={(event, rowIndex) => navigate(event, rowIndex)} {onOpenPage} />
             {:else if column.type === "select" || column.type === "status" || column.type === "multi_select"}
-              <NotesDatabaseRowPageOptionValue {row} {column} rowIndex={index} columnIndex={0} options={notesDataSourceVisibleOptions(property)}
+              <NotesDatabaseRowPageOptionValue {row} {column} rowIndex={index} columnIndex={0} options={notesDataSourceVisibleOptions(property)} disabled={readOnly}
                 onSave={(value) => saveValue(column, value)}
                 onCreate={locked || column.type === "status" ? undefined : (name) => editOptions(property.id, (target) => notesDataSourceAddOption(target, name))}
                 onNavigate={(event, rowIndex) => navigate(event, rowIndex)} onEditingChange={(editing) => trackEditing(column.id, editing)} />
             {:else}
               <NotesDatabasePropertyEditor {row} {column} rowIndex={index} columnIndex={0} variant="page"
-                value={notesDatabaseTableCellEditValue(row, column)} disabled={savingIds.has(column.id)}
+                value={notesDatabaseTableCellEditValue(row, column)} disabled={readOnly || savingIds.has(column.id)}
                 onSave={(value) => saveValue(column, value)} onNavigate={(event, rowIndex) => navigate(event, rowIndex)}
                 onEditingChange={(editing) => trackEditing(column.id, editing)} onRunButton={() => { void runButton(column); }} />
             {/if}
@@ -724,9 +728,9 @@
         {/if}
       {/if}
     </div>
-    {#if error}<Notice class="px-1.5 py-1 text-panel-detail" message={error} />{/if}
+    {#if error}<Notice class="px-1.5 py-1 text-panel-detail" message={error.message} copy={error.detail} />{/if}
     <NotesDatabaseRowPageRelations {dataSourceId} sourceName={sourceTitle(context.schema.data_source)} {row}
-      hierarchy={context.hierarchy} parent={context.parent} subitems={context.children} {onOpenPage}
+      hierarchy={context.hierarchy} parent={context.parent} subitems={context.children} {readOnly} {onOpenPage}
       onSetParent={setParent} onCreateParent={createParent} onLinkSubitem={linkSubitem} onUnlinkSubitem={unlinkSubitem}
       onCreateSubitem={createSubitem} />
   </section>
@@ -735,7 +739,7 @@
       maxLength={NOTES_DATA_SOURCE_PROPERTY_NAME_MAX_CHARACTERS} onCreate={createProperty} onClose={() => { adding = false; }} />
   {/if}
 {:else if loadError}
-  <Notice class="text-panel-detail" message={t("notes.databaseRowPageLoadFailed", loadError)} copy={loadError} onRetry={retryLoad} />
+  <Notice class="text-panel-detail" message={loadError.message} copy={loadError.detail} onRetry={retryLoad} />
 {/if}
 
 {#if pendingConfirm}

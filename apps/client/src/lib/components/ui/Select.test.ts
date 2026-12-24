@@ -56,6 +56,41 @@ describe("Select floating interaction", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("stays open while the form settles under a hiding keyboard and closes when the person scrolls it", async () => {
+    const form = createHost();
+    component = mount(Select, {
+      target: form,
+      props: { inline: true, ariaLabel: "Status", value: "todo", onChange: vi.fn(), options: [{ value: "todo", label: "To do" }] },
+    });
+    form.querySelector<HTMLButtonElement>("button")?.click();
+    await tick();
+    form.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(root.querySelector('[role="listbox"]')).not.toBeNull();
+
+    form.dispatchEvent(new Event("touchmove", { bubbles: true }));
+    form.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(root.querySelector('[role="listbox"]')).toBeNull();
+  });
+
+  it("explains an option through a help icon's tooltip while its name stays the option's text", async () => {
+    const form = createHost();
+    component = mount(Select, {
+      target: form,
+      props: {
+        inline: true, ariaLabel: "Access", value: "edit", onChange: vi.fn(),
+        options: [{ value: "edit", label: "Can edit", help: "Edits tasks and pages" }, { value: "view", label: "Can view" }],
+      },
+    });
+    form.querySelector<HTMLButtonElement>("button")?.click();
+    await tick();
+    const options = [...root.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options.map((option) => option.textContent?.trim())).toEqual(["Can edit", "Can view"]);
+    expect(options[0]?.querySelector("[data-app-tooltip]")?.getAttribute("data-app-tooltip")).toBe("Edits tasks and pages");
+    expect(options[1]?.querySelector("[data-app-tooltip]")).toBeNull();
+  });
+
   it("filters in the menu and selects the matching option with Enter", async () => {
     const form = createHost();
     const onChange = vi.fn();

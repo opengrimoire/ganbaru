@@ -182,7 +182,7 @@ pub async fn rebuild_index(pool: &SqlitePool) -> Result<i64, String> {
             updated_at = excluded.updated_at",
     )
     .bind(FINGERPRINT_KEY)
-    .bind(&fingerprint.value)
+    .bind(&fingerprint)
     .execute(&mut *tx)
     .await
     .map_err(|e| format!("record notes backlink index fingerprint: {e}"))?;
@@ -193,6 +193,9 @@ pub async fn rebuild_index(pool: &SqlitePool) -> Result<i64, String> {
     Ok(entry_count)
 }
 
+/// Rebuilds the backlink index when its sources changed since the last rebuild. An index with no
+/// rows is current when its sources hold no links; whatever invalidates the index deletes its state
+/// row.
 pub(crate) async fn ensure_index_current(pool: &SqlitePool) -> Result<(), String> {
     let fingerprint = backlink_source_fingerprint(pool).await?;
     let stored: Option<String> =
@@ -201,14 +204,7 @@ pub(crate) async fn ensure_index_current(pool: &SqlitePool) -> Result<(), String
             .fetch_optional(pool)
             .await
             .map_err(|e| format!("load notes backlink index fingerprint: {e}"))?;
-    let index_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_backlink_index")
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("count notes backlink index rows: {e}"))?;
-
-    if stored.as_deref() != Some(fingerprint.value.as_str())
-        || (fingerprint.source_rows > 0 && index_rows == 0)
-    {
+    if stored.as_deref() != Some(fingerprint.as_str()) {
         rebuild_index(pool).await?;
     }
     Ok(())
@@ -258,7 +254,11 @@ async fn append_block_entries(
 
         let payload: Value = serde_json::from_str(&row.payload)
             .map_err(|e| format!("parse notes backlink block payload: {e}"))?;
-        let references = extract_references(&payload, ReferenceSourceKind::Block, link_resolver);
+        let references = extract_references(
+            &payload,
+            ReferenceSourceKind::Block,
+            link_resolver.on_page(&row.page_id),
+        );
         push_source_references(
             entries,
             SourceBacklinkEntry {
@@ -302,8 +302,11 @@ async fn append_comment_entries(
     for row in rows {
         let rich_text: Value = serde_json::from_str(&row.rich_text)
             .map_err(|e| format!("parse notes backlink comment rich_text: {e}"))?;
-        let references =
-            extract_references(&rich_text, ReferenceSourceKind::Comment, link_resolver);
+        let references = extract_references(
+            &rich_text,
+            ReferenceSourceKind::Comment,
+            link_resolver.on_page(&row.page_id),
+        );
         push_source_references(
             entries,
             SourceBacklinkEntry {
@@ -395,7 +398,7 @@ fn push_source_references(
 fn extract_references(
     value: &Value,
     source: ReferenceSourceKind,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: crate::links::PageLinks<'_>,
 ) -> Vec<ExtractedReference> {
     let mut references = Vec::new();
     collect_references(value, source, link_resolver, &mut references);
@@ -405,7 +408,7 @@ fn extract_references(
 fn collect_references(
     value: &Value,
     source: ReferenceSourceKind,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: crate::links::PageLinks<'_>,
     references: &mut Vec<ExtractedReference>,
 ) {
     match value {
@@ -495,7 +498,7 @@ fn push_notes_link_references(
     references: &mut Vec<ExtractedReference>,
     url: &str,
     source: ReferenceSourceKind,
-    link_resolver: &LocalLinkResolver,
+    link_resolver: crate::links::PageLinks<'_>,
 ) {
     for page_id in crate::links::page_ids_from_local_notes_url(url, link_resolver) {
         references.push(ExtractedReference::page(
@@ -536,9 +539,7 @@ fn relation_snippet(property_name: &str) -> String {
     }
 }
 
-async fn backlink_source_fingerprint(
-    pool: &SqlitePool,
-) -> Result<BacklinkSourceFingerprint, String> {
+async fn backlink_source_fingerprint(pool: &SqlitePool) -> Result<String, String> {
     let rows = sqlx::query(
         "SELECT 'pages' AS source, COUNT(*) AS source_count,
             COALESCE(MAX(last_edited_time), '') AS source_marker
@@ -569,13 +570,11 @@ async fn backlink_source_fingerprint(
     .await
     .map_err(|e| format!("compute notes backlink source fingerprint: {e}"))?;
 
-    let mut source_rows = 0;
     let mut value = String::new();
     for row in rows {
         let source: String = row.get("source");
         let source_count: i64 = row.get("source_count");
         let source_marker: String = row.get("source_marker");
-        source_rows += source_count;
         value.push_str(&source);
         value.push(':');
         value.push_str(&source_count.to_string());
@@ -583,7 +582,7 @@ async fn backlink_source_fingerprint(
         value.push_str(&source_marker);
         value.push(';');
     }
-    Ok(BacklinkSourceFingerprint { value, source_rows })
+    Ok(value)
 }
 
 #[derive(Clone)]
@@ -677,11 +676,6 @@ impl BacklinkIndexEntry {
             last_edited_time: source.last_edited_time.to_string(),
         }
     }
-}
-
-struct BacklinkSourceFingerprint {
-    value: String,
-    source_rows: i64,
 }
 
 #[derive(FromRow)]

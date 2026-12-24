@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, oneshot};
 
-const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_ACTION_AGE: Duration = Duration::from_secs(5);
 const FREEZE_TIMEOUT: Duration = Duration::from_secs(5);
 const LIMIT_CLOSE_INTERVAL: Duration = Duration::from_secs(60);
@@ -19,29 +19,73 @@ const MAX_PENDING_INTERVALS: usize = 4_000;
 const MAX_CLOSE_KEYS: usize = 4_096;
 const MAX_NOTIFICATION_TIMES: usize = 5;
 
-#[derive(Default)]
+/// Observation lifecycle of the owner. `Active` and `Frozen` alternate across vault replacements;
+/// `Stopped` precedes process exit and is terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameState {
+    Active,
+    Frozen,
+    Stopped,
+}
+
+impl FrameState {
+    /// The state after a requested move; nothing leaves `Stopped`.
+    fn after(self, requested: FrameState) -> FrameState {
+        match self {
+            Self::Stopped => Self::Stopped,
+            Self::Active | Self::Frozen => requested,
+        }
+    }
+}
+
 struct Frame {
     generation: u64,
-    active: bool,
-    stopped: bool,
+    state: FrameState,
+}
+
+impl Frame {
+    fn new(generation: u64) -> Self {
+        Self {
+            generation,
+            state: FrameState::Active,
+        }
+    }
 }
 
 struct Control {
     frame: Mutex<Frame>,
+    /// Lock-free mirror of the frame generation, written only by [`Control::advance`].
     generation: AtomicU64,
     wake: Notify,
 }
 
 impl Control {
+    fn new(generation: u64) -> Self {
+        Self {
+            frame: Mutex::new(Frame::new(generation)),
+            generation: AtomicU64::new(generation),
+            wake: Notify::new(),
+        }
+    }
+
     fn current(&self, generation: u64) -> Result<std::sync::MutexGuard<'_, Frame>, String> {
         let frame = self
             .frame
             .lock()
             .map_err(|_| "Distractions runtime control is unavailable")?;
-        if !frame.active || frame.generation != generation {
+        if frame.state != FrameState::Active || frame.generation != generation {
             return Err("Distractions observation was invalidated".into());
         }
         Ok(frame)
+    }
+
+    /// Moves the locked frame toward `requested`, revokes every earlier generation, and
+    /// publishes the new generation to the mirror. Returns the new generation.
+    fn advance(&self, frame: &mut Frame, requested: FrameState) -> u64 {
+        frame.state = frame.state.after(requested);
+        frame.generation = frame.generation.wrapping_add(1);
+        self.generation.store(frame.generation, Ordering::Release);
+        frame.generation
     }
 }
 
@@ -105,15 +149,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
     if app.try_state::<RuntimeState>().is_some() {
         return;
     }
-    let control = Arc::new(Control {
-        frame: Mutex::new(Frame {
-            generation: 1,
-            active: true,
-            stopped: false,
-        }),
-        generation: AtomicU64::new(1),
-        wake: Notify::new(),
-    });
+    let control = Arc::new(Control::new(1));
     let foreground = Arc::new(Mutex::new((
         Instant::now(),
         unavailable_foreground_desktop_app_status("native observation has not run"),
@@ -139,6 +175,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             notifications: Vec::new(),
             last_error: None,
             published_rules: None,
+            rules: None,
             usage_cache: None,
             usage_diagnostics: limits::UsageReadDiagnostics::default(),
             limit_state_diagnostics: limits::UsageReadDiagnostics::default(),
@@ -230,13 +267,12 @@ fn invalidate<R: Runtime>(app: &tauri::AppHandle<R>, stop: bool) -> Result<u64, 
         .frame
         .lock()
         .map_err(|_| "Distractions runtime control is unavailable")?;
-    frame.active = false;
-    frame.stopped |= stop;
-    frame.generation = frame.generation.wrapping_add(1);
-    runtime
-        .control
-        .generation
-        .store(frame.generation, Ordering::Release);
+    let requested = if stop {
+        FrameState::Stopped
+    } else {
+        FrameState::Frozen
+    };
+    let generation = runtime.control.advance(&mut frame, requested);
     state_files::clear_enforcement_state_files(&state_path(app)?, &limit_state_path(app)?)?;
     if let Ok(mut foreground) = runtime.foreground.lock() {
         *foreground = (
@@ -245,7 +281,7 @@ fn invalidate<R: Runtime>(app: &tauri::AppHandle<R>, stop: bool) -> Result<u64, 
         );
     }
     runtime.control.wake.notify_one();
-    Ok(frame.generation)
+    Ok(generation)
 }
 
 /// Cancel destructive work and file publication before an irreversible process exit.
@@ -253,8 +289,8 @@ pub(crate) fn stop_and_clear<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<()
     invalidate(app, true).map(|_| ())
 }
 
-/// Preserve already captured interval batches before a handoff closes the vault database.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
+/// Preserve already captured interval batches before a vault replacement closes the vault database.
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(runtime) = app.try_state::<RuntimeState>() else {
@@ -274,12 +310,12 @@ pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
     })
     .await
     .map_err(|_| {
-        "Distractions observation has not drained; vault handoff was cancelled".to_string()
+        "Distractions observation has not drained; vault replacement was cancelled".to_string()
     })?
 }
 
-/// Reactivate only after vault activation or handoff rollback has finished.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(
+/// Reactivate only after vault activation or snapshot rollback has finished.
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(runtime) = app.try_state::<RuntimeState>() else {
@@ -290,15 +326,10 @@ pub(crate) fn resume_after_vault_handoff<R: Runtime>(
         .frame
         .lock()
         .map_err(|_| "Distractions runtime control is unavailable")?;
-    if frame.stopped {
+    if frame.state == FrameState::Stopped {
         return Ok(());
     }
-    frame.generation = frame.generation.wrapping_add(1);
-    frame.active = true;
-    runtime
-        .control
-        .generation
-        .store(frame.generation, Ordering::Release);
+    runtime.control.advance(&mut frame, FrameState::Active);
     state_files::clear_enforcement_state_files(&state_path(app)?, &limit_state_path(app)?)?;
     runtime.control.wake.notify_one();
     Ok(())
@@ -318,11 +349,8 @@ pub(crate) fn commit_configuration<R: Runtime>(
         .lock()
         .map_err(|_| "Distractions runtime control is unavailable")?;
     let result = write();
-    frame.generation = frame.generation.wrapping_add(1);
-    runtime
-        .control
-        .generation
-        .store(frame.generation, Ordering::Release);
+    let state = frame.state;
+    runtime.control.advance(&mut frame, state);
     runtime.control.wake.notify_one();
     result
 }
@@ -406,12 +434,7 @@ fn settle_usage_read(
 
 /// The observation's calendar date, the same form a usage projection carries.
 fn observation_local_date(observation: &accounting::Observation) -> Result<String, String> {
-    Ok(
-        ganbaru_civil_time::instant_to_local(observation.wall_ms, &observation.zone)?
-            .date()
-            .format("%Y-%m-%d")
-            .to_string(),
-    )
+    ganbaru_civil_time::local_date_key(observation.wall_ms, &observation.zone)
 }
 
 struct Pending {
@@ -419,6 +442,52 @@ struct Pending {
     device_id: String,
     rows: Vec<DistractionsUsageSampleRow>,
 }
+
+/// Whether rules read in frame `read_generation` still hold. A local or synced rule change bumps
+/// the rule revision and advances the frame; a vault replacement advances the frame; a vault
+/// switch changes the vault id.
+fn rules_reusable(
+    read_generation: u64,
+    rules: &rule_store::RulesSnapshot,
+    generation: u64,
+    vault_id: &str,
+    is_current: impl Fn(u64) -> bool,
+) -> bool {
+    read_generation == generation && rules.vault_id == vault_id && is_current(rules.revision)
+}
+
+/// The outcome of retrying the unflushed interval batch before an observation.
+#[derive(Debug)]
+enum SpoolRetry {
+    /// The spool holds every earlier interval, so accounting may produce the next batch.
+    Accepted,
+    /// The batch stays unflushed. Accounting produces no further batch, because the receipt
+    /// names only the last one, while enforcement and the usage read that drains the spool run.
+    Held(String),
+}
+
+impl SpoolRetry {
+    fn of(result: Result<(), String>) -> Self {
+        match result {
+            Ok(()) => Self::Accepted,
+            Err(error) => Self::Held(error),
+        }
+    }
+
+    fn accounts(&self) -> bool {
+        matches!(self, Self::Accepted)
+    }
+
+    /// Reports an enforcement failure first, then a held batch.
+    fn into_result(self, enforced: Result<(), String>) -> Result<(), String> {
+        enforced?;
+        match self {
+            Self::Accepted => Ok(()),
+            Self::Held(error) => Err(error),
+        }
+    }
+}
+
 struct Owner {
     app: tauri::AppHandle,
     control: Arc<Control>,
@@ -431,6 +500,8 @@ struct Owner {
     notifications: Vec<Instant>,
     last_error: Option<String>,
     published_rules: Option<(PathBuf, Value)>,
+    /// The rules the last observation read, with the frame generation it read them in.
+    rules: Option<(u64, rule_store::RulesSnapshot)>,
     usage_cache: Option<UsageProjectionCache>,
     usage_diagnostics: limits::UsageReadDiagnostics,
     limit_state_diagnostics: limits::UsageReadDiagnostics,
@@ -464,8 +535,14 @@ impl Owner {
         }
     }
 
+    /// A batch the spool refuses never holds back enforcement; its error still reaches `tick`.
     async fn observe(&mut self) -> Result<(), String> {
-        self.flush_pending().await?;
+        let retry = SpoolRetry::of(self.flush_pending().await);
+        let enforced = self.observe_after_retry(retry.accounts()).await;
+        retry.into_result(enforced)
+    }
+
+    async fn observe_after_retry(&mut self, accounts: bool) -> Result<(), String> {
         let generation = self.control.generation.load(Ordering::Acquire);
         if self.control.current(generation).is_err() {
             self.accounting.clear();
@@ -482,7 +559,8 @@ impl Owner {
             self.binding = None;
             return Ok(());
         }
-        let rules = rule_store::snapshot(&self.app).await?;
+        let rules = self.rules(generation).await?;
+        let usage_rules = rules.clone();
         let app = self.app.clone();
         let control = self.control.clone();
         let context = tauri::async_runtime::spawn_blocking(move || {
@@ -579,24 +657,31 @@ impl Owner {
                 .as_deref()
                 .ok_or("desktop interval session is unavailable")?
         );
-        let rows = self
-            .accounting
-            .observe(context.observation.clone(), &identity)?;
-        if rows.len() > MAX_PENDING_INTERVALS {
-            return Err("desktop intervals exceed the pending limit".into());
-        }
-        if !rows.is_empty() {
-            self.pending = Some(Pending {
-                vault_id: context.vault_id.clone(),
-                device_id: context.device_id.clone(),
-                rows,
-            });
-            self.flush_pending().await?;
-        }
+        let late = if accounts {
+            let rows = self
+                .accounting
+                .observe(context.observation.clone(), &identity)?;
+            if rows.len() > MAX_PENDING_INTERVALS {
+                return Err("desktop intervals exceed the pending limit".into());
+            }
+            if rows.is_empty() {
+                SpoolRetry::Accepted
+            } else {
+                self.pending = Some(Pending {
+                    vault_id: context.vault_id.clone(),
+                    device_id: context.device_id.clone(),
+                    rows,
+                });
+                SpoolRetry::of(self.flush_pending().await)
+            }
+        } else {
+            self.accounting.clear();
+            SpoolRetry::Accepted
+        };
         if let Ok(mut foreground) = self.foreground.lock() {
             *foreground = (context.observation.monotonic, context.foreground.clone());
         }
-        let read = limits_read::derive_usage_projection(self.app.clone()).await;
+        let read = limits_read::derive_usage_projection(self.app.clone(), usage_rules).await;
         let read_at = Instant::now();
         self.log_usage_read(&read);
         let read_failed = read.is_err();
@@ -620,7 +705,7 @@ impl Owner {
             projection,
         }) = settled
         else {
-            return self.enforce(context, Vec::new()).await;
+            return late.into_result(self.enforce(context, Vec::new()).await);
         };
         publish(&self.app, Some(generation), || {
             let runtime = self.app.state::<RuntimeState>();
@@ -635,7 +720,27 @@ impl Owner {
             self.republish_limit_state(generation, projection.limit_state.clone())
                 .await;
         }
-        self.enforce(context, projection.totals).await
+        late.into_result(self.enforce(context, projection.totals).await)
+    }
+
+    /// The rules of the active vault. They are read again only after a published rule change,
+    /// a vault replacement, or a vault switch; every rule writer publishes through one of them.
+    async fn rules(&mut self, generation: u64) -> Result<rule_store::RulesSnapshot, String> {
+        let vault_id = vault::active_vault_id(&self.app)?;
+        if let Some((read_generation, rules)) = &self.rules
+            && rules_reusable(
+                *read_generation,
+                rules,
+                generation,
+                &vault_id,
+                rule_store::is_current,
+            )
+        {
+            return Ok(rules.clone());
+        }
+        let rules = rule_store::snapshot(&self.app).await?;
+        self.rules = Some((generation, rules.clone()));
+        Ok(rules)
     }
 
     /// Keeps closes authorized on the last good totals after a failed read. A failed write is
@@ -898,6 +1003,23 @@ impl Owner {
 mod tests {
     use super::*;
 
+    #[test]
+    fn observations_reread_rules_after_each_kind_of_rule_writer() {
+        let rules = rule_store::RulesSnapshot {
+            revision: 7,
+            vault_id: "vault".into(),
+            root: serde_json::json!({}),
+        };
+        let current = |revision| revision == 7;
+        assert!(rules_reusable(3, &rules, 3, "vault", current));
+        // A local edit or a synced rule change publishes a new revision.
+        assert!(!rules_reusable(3, &rules, 3, "vault", |revision| revision == 8));
+        // Publishing a rule change and replacing the vault both advance the frame.
+        assert!(!rules_reusable(3, &rules, 4, "vault", current));
+        // Switching vaults changes the vault the rules belong to.
+        assert!(!rules_reusable(3, &rules, 3, "other", current));
+    }
+
     fn budget_total(limit_id: &str) -> limits::BudgetTotal {
         limits::BudgetTotal {
             limit_id: limit_id.into(),
@@ -926,6 +1048,24 @@ mod tests {
         let config = crate::distractions::limits_or_phase_only(&limits("video.example.com"));
         assert!(config.enabled);
         assert_eq!(config.items.len(), 1);
+    }
+
+    #[test]
+    fn a_refused_spool_batch_holds_accounting_but_not_enforcement() {
+        let held = SpoolRetry::of(Err("the Distractions usage spool is full".into()));
+        assert!(!held.accounts());
+        assert_eq!(
+            held.into_result(Ok(())),
+            Err("the Distractions usage spool is full".to_string())
+        );
+        let held = SpoolRetry::of(Err("spool".into()));
+        assert_eq!(
+            held.into_result(Err("enforce".into())),
+            Err("enforce".to_string())
+        );
+        let accepted = SpoolRetry::of(Ok(()));
+        assert!(accepted.accounts());
+        assert_eq!(accepted.into_result(Ok(())), Ok(()));
     }
 
     #[test]
@@ -1005,29 +1145,53 @@ mod tests {
 
     #[test]
     fn revoked_generations_cannot_publish_or_close_after_resume() {
-        let control = Control {
-            frame: Mutex::new(Frame {
-                generation: 1,
-                active: true,
-                stopped: false,
-            }),
-            generation: AtomicU64::new(1),
-            wake: Notify::new(),
-        };
+        let control = Control::new(1);
         assert!(control.current(1).is_ok());
         {
             let mut frame = control.frame.lock().unwrap();
-            frame.active = false;
-            frame.generation = 2;
+            assert_eq!(control.advance(&mut frame, FrameState::Frozen), 2);
         }
+        assert_eq!(control.generation.load(Ordering::Acquire), 2);
         assert!(control.current(1).is_err());
         assert!(control.current(2).is_err());
         {
             let mut frame = control.frame.lock().unwrap();
-            frame.active = true;
-            frame.generation = 3;
+            assert_eq!(control.advance(&mut frame, FrameState::Active), 3);
         }
         assert!(control.current(1).is_err());
         assert!(control.current(3).is_ok());
+    }
+
+    #[test]
+    fn stopped_frames_never_reactivate() {
+        let control = Control::new(1);
+        let mut frame = control.frame.lock().unwrap();
+        assert_eq!(control.advance(&mut frame, FrameState::Stopped), 2);
+        assert_eq!(frame.state, FrameState::Stopped);
+        for requested in [FrameState::Active, FrameState::Frozen, FrameState::Stopped] {
+            let generation = control.advance(&mut frame, requested);
+            assert_eq!(frame.state, FrameState::Stopped);
+            assert_eq!(control.generation.load(Ordering::Acquire), generation);
+        }
+        drop(frame);
+        assert!(control.current(5).is_err());
+    }
+
+    #[test]
+    fn frame_moves_follow_the_lifecycle_table() {
+        use FrameState::{Active, Frozen, Stopped};
+        for (from, requested, expected) in [
+            (Active, Active, Active),
+            (Active, Frozen, Frozen),
+            (Active, Stopped, Stopped),
+            (Frozen, Active, Active),
+            (Frozen, Frozen, Frozen),
+            (Frozen, Stopped, Stopped),
+            (Stopped, Active, Stopped),
+            (Stopped, Frozen, Stopped),
+            (Stopped, Stopped, Stopped),
+        ] {
+            assert_eq!(from.after(requested), expected, "{from:?} -> {requested:?}");
+        }
     }
 }

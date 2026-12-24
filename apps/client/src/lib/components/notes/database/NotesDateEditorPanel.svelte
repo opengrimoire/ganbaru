@@ -1,13 +1,9 @@
 <script lang="ts">
-  import Clock from "@lucide/svelte/icons/clock";
-  import Eraser from "@lucide/svelte/icons/eraser";
-  import Trash2 from "@lucide/svelte/icons/trash";
   import { tick, untrack, type Snippet } from "svelte";
-  import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
-  import Notice from "$lib/components/ui/Notice.svelte";
+  import DateTimeEditor from "$lib/components/ui/DateTimeEditor.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
-  import TimePicker from "$lib/components/ui/TimePicker.svelte";
-  import { formatTimeLabel } from "$lib/calendar/utils";
+  import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
+  import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     notesDatabaseDateBoundaryParts,
@@ -21,7 +17,6 @@
     type NotesDatabaseDateBoundaryKey,
     type NotesDatabaseDateValue,
   } from "$lib/notes/database/date";
-  import { getPreferences } from "$lib/stores/preferences.svelte";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
@@ -61,15 +56,9 @@
     onClose: (refocus: boolean) => void;
   } = $props();
 
-  /** The slot a time picker centers on before a boundary has a time. */
-  const DEFAULT_TIME_ANCHOR = "12:00";
-
   const { t } = getLocalization();
-  const preferences = getPreferences();
   let panel: HTMLDivElement | undefined = $state();
-  let timeTrigger: HTMLButtonElement | undefined = $state();
   let timePanel: HTMLDivElement | undefined = $state();
-  let timeOpen = $state(false);
   let active = $state<NotesDatabaseDateBoundaryKey>("start");
   let zone = $state("");
   let zoneInvalid = $state(false);
@@ -110,21 +99,14 @@
     if (range && activeKey === "start") active = "end";
   }
 
-  function closeTime(): void {
-    timeOpen = false;
-    timeTrigger?.focus({ preventScroll: true });
-  }
-
   function pickTime(time: string): void {
     if (!value) return;
     onCommit(notesDatabaseDateWithTime(value, activeKey, time));
-    closeTime();
   }
 
   function removeTime(): void {
     if (!value) return;
     onCommit(notesDatabaseDateWithoutTime(value));
-    timeOpen = false;
   }
 
   function toggleEnd(enabled: boolean): void {
@@ -148,16 +130,7 @@
   }
 </script>
 
-<div bind:this={panel} use:portal={floatingRoot}
-  use:anchoredPopover={{ anchor, inside: [timePanel], onOutside: () => onClose(false) }}
-  {id} role="dialog" aria-label={label} tabindex="-1" data-app-floating-surface data-app-shortcuts="ignore"
-  class="surface-floating fixed z-90 w-floating-sm overflow-auto p-2"
-  onkeydowncapture={(event) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    onClose(true);
-  }}>
+{#snippet rangeBoundaries()}
   {#if value && range}
     <div class="mb-2 grid grid-cols-2 gap-1" role="group" aria-label={label}>
       {#each boundaries as { key, label: boundaryLabel } (key)}
@@ -170,60 +143,62 @@
       {/each}
     </div>
   {/if}
-  <MiniDatePicker selectedDate={activeParts?.date ?? ""} rangeStartDate={range ? notesDatabaseDateBoundaryParts(value?.start ?? "")?.date : undefined}
-    rangeEndDate={range ? notesDatabaseDateBoundaryParts(value?.end ?? "")?.date : undefined}
-    small highlightToday={false} activeHighlight="primary" onSelect={pickDay} onCancel={() => onClose(true)} />
-  {#if value}
-    <div class="mt-2 grid gap-0.5 border-t border-border/70 pt-2">
-      <div class="flex items-center gap-1">
-        <button bind:this={timeTrigger} type="button" class="menu-item min-w-0 flex-1 text-muted-foreground hover:text-foreground"
-          aria-haspopup="dialog" aria-expanded={timeOpen} onclick={() => { timeOpen = !timeOpen; }}>
-          <Clock size={13} strokeWidth={1.75} class="shrink-0" />
-          <span class="truncate">{activeParts?.time ? formatTimeLabel(activeParts.time, preferences.calendarTimeFormat) : t("notes.databaseDateAddTime")}</span>
-        </button>
-        {#if timed}
-          <button type="button" class="flex size-(--panel-row-height) shrink-0 items-center justify-center rounded-floating-item text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label={t("notes.databaseDateRemoveTime")} data-app-tooltip-disabled="true" onclick={removeTime}>
-            <Eraser size={13} strokeWidth={1.75} />
-          </button>
-        {/if}
-        <button type="button" class="flex size-(--panel-row-height) shrink-0 items-center justify-center rounded-floating-item text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label={clearLabel ?? t("notes.databaseDateClear")} data-app-tooltip-disabled="true" onclick={clear}>
-          <Trash2 size={13} strokeWidth={1.75} />
-        </button>
-      </div>
-      <label class="menu-item cursor-pointer justify-between">
-        <span class="min-w-0 truncate">{t("notes.databaseDateEndDate")}</span>
-        <Switch size="compact" checked={range} ariaLabel={t("notes.databaseDateEndDate")} onChange={toggleEnd} />
-      </label>
-      {@render extras?.()}
-      {#if timed && showTimeZone}
-        <label class="grid gap-1 px-2 pt-1">
-          <span class="text-panel-detail text-muted-foreground">{t("notes.databaseDateTimeZone")}</span>
-          <input class="field min-w-0" bind:value={zone} placeholder={t("notes.databaseDateZoneHint")} aria-invalid={zoneInvalid}
-            maxlength={100} spellcheck="false" autocomplete="off" onchange={saveZone}
-            onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveZone(); } }} />
-        </label>
-        {#if zoneInvalid}<p class="px-2 text-panel-detail text-destructive" role="alert">{t("notes.databaseDateInvalidZone")}</p>{/if}
-      {/if}
-    </div>
-  {/if}
-  {#if error}<Notice class="px-2 pt-2 text-panel-detail" message={error} />{/if}
-</div>
+{/snippet}
 
-{#if timeOpen && value}
-  <div bind:this={timePanel} use:portal={floatingRoot}
-    role="dialog" aria-label={t("notes.databaseDateAddTime")} data-app-floating-surface data-app-shortcuts="ignore"
-    use:anchoredPopover={{ anchor: timeTrigger, onOutside: () => { timeOpen = false; } }}
-    class="surface-floating fixed z-90 w-40 overflow-hidden"
+{#snippet valueRows()}
+  <label class="menu-item cursor-pointer justify-between">
+    <span class="min-w-0 truncate">{t("notes.databaseDateEndDate")}</span>
+    <Switch size="compact" checked={range} ariaLabel={t("notes.databaseDateEndDate")} onChange={toggleEnd} />
+  </label>
+  {@render extras?.()}
+  {#if timed && showTimeZone}
+    <label class="grid gap-1 px-2 pt-1">
+      <span class="text-panel-detail text-muted-foreground">{t("notes.databaseDateTimeZone")}</span>
+      <input class="field min-w-0" bind:value={zone} placeholder={t("notes.databaseDateZoneHint")} aria-invalid={zoneInvalid}
+        maxlength={100} spellcheck="false" autocomplete="off" onchange={saveZone}
+        onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveZone(); } }} />
+    </label>
+    {#if zoneInvalid}<p class="px-2 text-panel-detail text-destructive" role="alert">{t("notes.databaseDateInvalidZone")}</p>{/if}
+  {/if}
+{/snippet}
+
+{#snippet editorContent()}
+  <DateTimeEditor
+    selectedDate={activeParts?.date ?? ""}
+    time={value ? activeParts?.time ?? null : null}
+    timeLabel={t("notes.databaseDateAddTime")}
+    rangeStartDate={range ? notesDatabaseDateBoundaryParts(value?.start ?? "")?.date : undefined}
+    rangeEndDate={range ? notesDatabaseDateBoundaryParts(value?.end ?? "")?.date : undefined}
+    timeSubject={range ? activeKey : undefined}
+    clearLabel={clearLabel ?? t("notes.databaseDateClear")}
+    removeTimeLabel={t("notes.databaseDateRemoveTime")}
+    {error}
+    bind:timePanel
+    before={rangeBoundaries}
+    extras={value ? valueRows : undefined}
+    onPickDay={pickDay}
+    onPickTime={pickTime}
+    onRemoveTime={timed ? removeTime : undefined}
+    onClear={value ? clear : undefined}
+    onCancel={() => onClose(true)}
+  />
+{/snippet}
+
+{#if TOUCH_PICKERS}
+  <PickerDialog {label} onClose={() => onClose(true)}>
+    <div {id} data-app-shortcuts="ignore">{@render editorContent()}</div>
+  </PickerDialog>
+{:else}
+  <div bind:this={panel} use:portal={floatingRoot}
+    use:anchoredPopover={{ anchor, inside: [timePanel], onOutside: () => onClose(false) }}
+    {id} role="dialog" aria-label={label} tabindex="-1" data-app-floating-surface data-app-shortcuts="ignore"
+    class="surface-floating fixed z-90 w-floating-sm overflow-auto p-2"
     onkeydowncapture={(event) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      closeTime();
+      onClose(true);
     }}>
-    <TimePicker currentTime={activeParts?.time ?? ""} activeTime={activeParts?.time ?? DEFAULT_TIME_ANCHOR}
-      scrollTime={activeParts?.time ?? DEFAULT_TIME_ANCHOR} emphasizedTime={activeParts?.time ? undefined : null} focusOnOpen
-      onSelect={pickTime} onCancel={closeTime} />
+    {@render editorContent()}
   </div>
 {/if}

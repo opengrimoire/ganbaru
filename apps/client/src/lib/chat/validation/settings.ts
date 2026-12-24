@@ -8,9 +8,11 @@ import {
   type ProviderRefreshResult,
   type ProviderRuntimeReviewItem,
   type ProviderSetupTestRead,
+  type ProviderUsageLimitsObservation,
   type RemoveProviderResult,
 } from "../contracts";
 import { parseChatConfiguration } from "./config";
+import { parseRateLimitStatus } from "./events";
 import {
   parseProviderFamilyMetadata,
   parseProviderInstanceConfig,
@@ -27,6 +29,7 @@ import {
   readRecord,
   readUtcTimestamp,
   readString,
+  readStringArray,
 } from "./readers";
 
 export function parseProviderInstanceRead(value: unknown, label = "provider instance"): ProviderInstanceRead {
@@ -41,6 +44,27 @@ export function parseProviderInstanceRead(value: unknown, label = "provider inst
     lastProbe: readNullable(record.lastProbe, `${label}.lastProbe`, parseProviderProbeResult),
     lastSuccessfulProbeAt: readNullable(record.lastSuccessfulProbeAt, `${label}.lastSuccessfulProbeAt`, readUtcTimestamp),
     modelCatalog,
+    usageLimits: record.usageLimits === undefined
+      ? null
+      : readNullable(record.usageLimits, `${label}.usageLimits`, parseProviderUsageLimitsObservation),
+    lastUsedAt: record.lastUsedAt === undefined
+      ? null
+      : readNullable(record.lastUsedAt, `${label}.lastUsedAt`, readUtcTimestamp),
+    duplicateOf: record.duplicateOf === undefined
+      ? null
+      : readNullable(record.duplicateOf, `${label}.duplicateOf`, readIdentifier),
+  };
+}
+
+/** Reads plan limits a provider reported, with when they were observed. */
+export function parseProviderUsageLimitsObservation(value: unknown, label: string): ProviderUsageLimitsObservation {
+  const record = readRecord(value, label);
+  return {
+    observedAt: readUtcTimestamp(record.observedAt, `${label}.observedAt`),
+    usageReadAt: record.usageReadAt === undefined
+      ? null
+      : readNullable(record.usageReadAt, `${label}.usageReadAt`, readUtcTimestamp),
+    status: parseRateLimitStatus(record.status, `${label}.status`),
   };
 }
 
@@ -52,12 +76,26 @@ function parseProviderRuntimeReviewItem(value: unknown, label: string): Provider
   };
 }
 
+/** Reads the CLI programs found for each family, keyed by family id. */
+function parseInstalledExecutables(value: unknown, label: string): Record<string, string[]> {
+  const record = readRecord(value, label);
+  const executables: Record<string, string[]> = {};
+  for (const [familyId, paths] of Object.entries(record)) {
+    executables[readIdentifier(familyId, `${label} key`)] = readStringArray(paths, `${label}.${familyId}`);
+  }
+  return executables;
+}
+
 export function parseChatSettingsRead(value: unknown): ChatSettingsRead {
   const record = readRecord(value, "Chat settings");
   return {
     configuration: parseChatConfiguration(record.configuration, "Chat settings.configuration"),
     providerFamilies: readArray(record.providerFamilies, "Chat settings.providerFamilies", parseProviderFamilyMetadata),
     providerInstances: readArray(record.providerInstances, "Chat settings.providerInstances", parseProviderInstanceRead),
+    installedExecutables: parseInstalledExecutables(record.installedExecutables, "Chat settings.installedExecutables"),
+    ownerOnlyFamilies: record.ownerOnlyFamilies === undefined
+      ? []
+      : readStringArray(record.ownerOnlyFamilies, "Chat settings.ownerOnlyFamilies"),
     credentialStoreAvailability: readEnum(
       record.credentialStoreAvailability,
       CREDENTIAL_STORE_AVAILABILITIES,

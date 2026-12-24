@@ -35,6 +35,8 @@ Before signing, the seal checks the finished change list once more, and any chan
 
 ## Containment
 
+Deleting a Chat channel deletes its conversation only when both rows live in the same space.
+
 A replica applies an operation of a space only when every change stays in that space:
 
 - A write or tombstone needs the row's recorded home to be the operation's space.

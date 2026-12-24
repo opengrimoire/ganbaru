@@ -1811,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "ganbaru"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "ganbaru-mobile-distractions",
  "ganbaru-mobile-documents",

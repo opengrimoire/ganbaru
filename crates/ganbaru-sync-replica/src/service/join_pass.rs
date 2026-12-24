@@ -228,7 +228,8 @@ async fn purge_ended<H: SyncHost>(
     stored: &CollaborationRecords,
     device_id: &str,
 ) -> Result<Vec<(SpaceId, Result<Option<PurgeRefusal>, String>)>, String> {
-    let ended = super::join::load_ended_spaces(
+    let ended = super::join::ended_spaces(
+        stored,
         &session.pool,
         &session.engine,
         &session.files.vault_id,

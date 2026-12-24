@@ -997,8 +997,20 @@ pub async fn load_ended_spaces(
     device_id: &str,
 ) -> Result<EndedSpaces, String> {
     let stored = load_records(pool).await?;
-    let lost = lost_spaces(&stored);
-    let failed = failed_spaces(&stored, device_id);
+    ended_spaces(&stored, pool, engine, vault_id, device_id).await
+}
+
+/// The spaces whose join ended on `device_id` by the records `stored`, which the caller read
+/// already. Reads the logs this device holds only for refused and lapsed joins.
+pub(super) async fn ended_spaces(
+    stored: &CollaborationRecords,
+    pool: &SqlitePool,
+    engine: &Engine,
+    vault_id: &str,
+    device_id: &str,
+) -> Result<EndedSpaces, String> {
+    let lost = lost_spaces(stored);
+    let failed = failed_spaces(stored, device_id);
     if failed.is_empty() {
         return Ok(EndedSpaces { lost, failed });
     }

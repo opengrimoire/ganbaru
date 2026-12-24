@@ -138,11 +138,11 @@
     await showFromTop(next && !fromKeyboard);
   }
 
-  /** Records how tall the phone panel gets, as its steps and code load. */
+  /** Records how tall the phone panel gets, as its steps and code load, rounded up so a fraction of a pixel never scrolls. */
   const measureInvite: Attachment<HTMLElement> = (panel) => {
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (source === "phone") phonePanelHeight = Math.max(phonePanelHeight, panel.offsetHeight);
+      if (source === "phone") phonePanelHeight = Math.max(phonePanelHeight, Math.ceil(panel.getBoundingClientRect().height));
     });
     observer.observe(panel);
     return () => observer.disconnect();
@@ -215,12 +215,12 @@
       />
     </h2>
 
-    <!-- The smallest height fits the phone tab with its QR code. In a very short window the whole dialog scrolls instead. -->
+    <!-- The smallest height fits the phone tab with its QR code, and the bottom padding (pb-2, also in the height) keeps the last field off the edge that clips. In a very short window the whole dialog scrolls instead. -->
     <div
       bind:this={body}
       use:scrollEdgeFadeAction
-      class="-mx-5 min-h-32 overflow-y-auto overscroll-contain px-5 outline-none sm:-mx-8 sm:px-8"
-      style:height={`max(27rem, ${phonePanelHeight}px)`}
+      class="-mx-5 min-h-32 overflow-y-auto overscroll-contain px-5 pb-2 outline-none sm:-mx-8 sm:px-8"
+      style:height={`max(28rem, calc(${phonePanelHeight}px + 0.5rem))`}
       tabindex="-1"
       data-connect-body
     >
@@ -276,7 +276,7 @@
         {/if}
       </ConnectSteps>
     </div>
-    <div class="mt-5 flex shrink-0 justify-end gap-2">
+    <div class="mt-3 flex shrink-0 justify-end gap-2">
       {#if source === "server" && ownPanel && joining}
         <button type="button" class={CLOSE_CLASS} disabled={anyBusy} onclick={() => void setJoining(false)}>{t("common.back")}</button>
       {:else}

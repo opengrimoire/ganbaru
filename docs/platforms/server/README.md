@@ -201,7 +201,7 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
 - [Headscale](https://headscale.net) uses the Tailscale apps with your own server. That server needs a public address and a domain. Its devices stay signed in by default.
 - Plain [WireGuard](https://www.wireguard.com) needs no account. You add each device by hand, and usually forward the WireGuard port on your router.
 - Another VPN works only if it connects your devices to each other, such as ZeroTier or NordVPN's Meshnet. A VPN that only hides where you browse from, such as Proton VPN, does not work for this.
-- Phones need the VPN app on.
+- Phones need the VPN app on. They allow only one VPN at a time, so turn off any other VPN on the phone to sync away from home.
 - To open the port only on the VPN and not on the home network, run this instead of the command above: `sudo ufw allow in on wt0 to any port 43823 proto tcp`. `wt0` is the NetBird interface. With Tailscale, use `tailscale0`.
 
 **A forwarded port.**

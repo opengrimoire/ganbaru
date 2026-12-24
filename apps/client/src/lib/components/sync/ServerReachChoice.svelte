@@ -18,7 +18,7 @@
     {
       id: "anywhere",
       label: t("sync.serverSetup.reach.anywhere.label"),
-      points: [t("sync.serverSetup.reach.anywhere.needs"), t("sync.serverSetup.reach.anywhere.when")],
+      points: [t("sync.serverSetup.reach.anywhere.needs"), t("sync.serverSetup.reach.anywhere.when"), t("sync.serverSetup.reach.anywhere.phones")],
     },
   ]);
 </script>

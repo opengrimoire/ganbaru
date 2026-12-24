@@ -131,6 +131,7 @@ export const sync = {
         label: "En cualquier lugar",
         needs: "Necesita una VPN, una aplicación que conecta el servidor y tus dispositivos de forma privada",
         when: "Tus dispositivos se sincronizan donde tengan Internet y la VPN activada",
+        phones: "Los teléfonos solo permiten una VPN a la vez, así que esta reemplaza a cualquier otra mientras esté activada",
       },
     },
     vpn: {

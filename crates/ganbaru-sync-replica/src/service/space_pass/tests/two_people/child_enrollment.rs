@@ -8,6 +8,7 @@
 use super::*;
 use crate::service::space_pass::child_enrollment::cut;
 use crate::wire::proposed_from_wire;
+use ganbaru_collaboration::{InvitationId, JoinRecord};
 use ganbaru_sync_contracts::ids::ID_BYTES;
 use ganbaru_sync_contracts::signing::DEVICE_PROPOSAL_DOMAIN;
 use ganbaru_sync_contracts::{
@@ -336,6 +337,88 @@ fn a_parent_member_enrolls_in_an_inherit_child_and_resumes_each_cut() {
             refused,
             Err("member_removed".to_string()),
             "a removed person's device is refused over the parent"
+        );
+    });
+}
+
+/// Stores a lapsed invitation of Bob's device to `child`.
+async fn lapse_invitation(bob: &Person, (child, charter): (SpaceId, Digest32)) {
+    let record = JoinRecord {
+        invitation: InvitationId::generate().expect("invitation id"),
+        device: bob.id().to_string(),
+        space: child,
+        charter,
+        scope: None,
+        enroll_by_ms: 0,
+        status: JoinStatus::Ended(JoinEnd::Lapsed),
+    };
+    let mut records = bob.records().await;
+    records.joins.insert(record.invitation, record);
+    bob.save(&records).await;
+}
+
+/// Whether Bob's device treats its join of `child` as ended.
+async fn join_ended(bob: &Person, child: SpaceId) -> bool {
+    crate::service::join::load_ended_spaces(
+        &bob.device.pool,
+        &Engine::vault(),
+        bob.vault_id,
+        bob.id(),
+    )
+    .await
+    .expect("ended spaces")
+    .contains(&child)
+}
+
+/// A lapsed direct invitation to a child says nothing about the access the parent gives: Bob's
+/// device still enrolls through the project, keeps the child, and receives its pages.
+#[test]
+fn a_lapsed_invitation_does_not_stop_an_enrollment_through_the_project() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob, _) = joined_with_folder(&network, &relay).await;
+        let alice = &inviter.alice;
+        let target = found_child(&inviter, SpaceMembership::Inherit).await;
+        let child = target.0;
+        lapse_invitation(&bob, target).await;
+        assert!(join_ended(&bob, child).await, "the child is not held yet");
+
+        cut::AFTER_IMPORT.lock().expect("cut lock").insert(child);
+        settle_until(alice, &bob, "Bob importing the child", || async {
+            holds(&bob, child).await
+        })
+        .await;
+        cut::AFTER_IMPORT.lock().expect("cut lock").remove(&child);
+        assert!(joining(&bob, child).await);
+        assert!(!join_ended(&bob, child).await);
+
+        add_page(alice, "page-through-project").await;
+        settle_until(alice, &bob, "the child's page reaching Bob", || async {
+            !joining(&bob, child).await
+                && bob
+                    .device
+                    .count("notes_pages", "page-through-project")
+                    .await
+                    == 1
+        })
+        .await;
+        // The invitation that lapses while the child is held changes nothing either.
+        lapse_invitation(&bob, target).await;
+        add_page(alice, "page-after-the-lapse").await;
+        settle_until(alice, &bob, "a later page reaching Bob", || async {
+            bob.device
+                .count("notes_pages", "page-after-the-lapse")
+                .await
+                == 1
+        })
+        .await;
+        assert!(holds(&bob, child).await);
+        assert_eq!(
+            bob.device
+                .count("notes_pages", "page-through-project")
+                .await,
+            1
         );
     });
 }

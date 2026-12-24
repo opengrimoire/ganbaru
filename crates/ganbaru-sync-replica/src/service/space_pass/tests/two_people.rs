@@ -1350,10 +1350,15 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
         };
         assert!(proposed(from).is_empty());
         assert!(
-            crate::service::join::load_ended_spaces(&bob.device.pool, bob.id())
-                .await
-                .expect("ended spaces")
-                .contains(&space)
+            crate::service::join::load_ended_spaces(
+                &bob.device.pool,
+                &Engine::vault(),
+                bob.vault_id,
+                bob.id()
+            )
+            .await
+            .expect("ended spaces")
+            .contains(&space)
         );
         assert!(!path.exists());
         assert!(outbox().entries().is_empty());

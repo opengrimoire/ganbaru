@@ -1127,6 +1127,17 @@ impl Engine {
             .is_some_and(|selection| selection.state.may_point_child(child, signer, target)))
     }
 
+    /// The space the space `ctx` follows: the parent its space parent entry names, else the
+    /// parent this replica recorded for it; `None` for the personal space.
+    pub async fn parent_of(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Option<SpaceId>> {
+        log::ensure_space(conn, ctx.space).await?;
+        effective_parent(conn, ctx.space).await
+    }
+
     /// The kit point at `entry` for a handover the kit key `signer` signs for the desktop
     /// `target`, when `entry` is one of the kit points, see [`ContestAction::UseKit`]. `None`
     /// without a charter or when `entry` is not a kit point.

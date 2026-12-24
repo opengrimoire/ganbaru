@@ -18,10 +18,10 @@ use ganbaru_collaboration::{
     AcceptingDevice, CollaborationRecords, INVITATION_ID_BYTES, InvitationId, JoinEnd, JoinStatus,
     Receipt, ReceivedInvitation, ReceivedState, read_acceptance,
 };
-use ganbaru_contacts::TrustKind;
+use ganbaru_contacts::{PersonPublicKey, TrustKind};
 use ganbaru_sync_contracts::{
     Capabilities, DeviceCertificate, DeviceKeyPair, DeviceKind, EncryptionPublicKey, ScopeKind,
-    SignedDeviceCertificate, sign_device_certificate, tls_fingerprint,
+    SignedDeviceCertificate, SpaceId, sign_device_certificate, tls_fingerprint,
 };
 use ganbaru_sync_replica::service::resends;
 use serde::{Deserialize, Serialize};
@@ -370,6 +370,36 @@ pub(super) fn desktop_certificate(
     .map_err(|error| CollaborationError::Failed(format!("sign the device certificate: {error}")))
 }
 
+/// Refuses an invitation to `space` when this device holds it and its log names `person` as the
+/// owner: a join has nothing to give there. Any other held space may still be joined, for
+/// example to add a direct grant to the access a project gives.
+pub(super) async fn refuse_owned_space(
+    pool: &SqlitePool,
+    space: SpaceId,
+    person: &PersonPublicKey,
+) -> Result<(), CollaborationError> {
+    let owned = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+             SELECT 1 FROM sync_spaces AS space
+             WHERE space.space_id = ?1
+               AND (space.kind = 'personal'
+                    OR EXISTS (SELECT 1 FROM sync_people AS person
+                               WHERE person.space_id = space.space_id
+                                 AND person.person_key = ?2 AND person.is_owner = 1)))",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(person.as_bytes().as_slice())
+    .fetch_one(pool)
+    .await
+    .map_err(|error| CollaborationError::Failed(format!("read the space owner: {error}")))?;
+    if owned {
+        return Err(CollaborationError::AlreadyOwned(
+            "this person owns the space".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Accepts a pending invitation as this device: signs the acceptance with a certificate for
 /// this device, records the join, and keeps the acceptance so the mailbox pass sends it to
 /// the inviter and resends it until a grant answers or the join ends.
@@ -408,11 +438,15 @@ pub async fn collaboration_accept<R: Runtime>(
     )?;
 
     let mut records = records_store::load(&pool).await?;
-    let inviter = records
+    let (inviter, space) = records
         .inbox
         .get(&id)
-        .map(|entry| entry.invitation.invitation.inviter())
+        .map(|entry| {
+            let invitation = &entry.invitation.invitation;
+            (invitation.inviter(), invitation.space())
+        })
         .ok_or_else(|| CollaborationError::Refused("unknown invitation".to_string()))?;
+    refuse_owned_space(&pool, space, &person.public_key()).await?;
     let message = records
         .accept_received(
             &id,

@@ -84,7 +84,7 @@ After the import, the space stays in the joining state: the device seals nothing
 
 When the anchor is unreachable, a signed head can come over the relay. The current anchor signs it over the space, the epochs, the joining device, and a fresh nonce from the joiner, valid for 24 hours. So a relay or member can withhold an answer, but cannot replay one from another request, space, or superseded anchor.
 
-A removal that the records bring ends the join. An ended, left, or refused join purges the space, and until the purge succeeds the device seals, exchanges, and serves nothing for it.
+A removal that the records bring ends the join. An ended, left, or refused join purges the space, and until the purge succeeds the device seals, exchanges, and serves nothing for it. A refused or lapsed join leaves the space in place while the device holds its parent space and the space's own log names the device. An invitation to a space that the person owns cannot be accepted.
 
 After the join, the device dials the invitation's anchor endpoints only while the log's anchor still has the device id and fingerprint that the invitation names.
 

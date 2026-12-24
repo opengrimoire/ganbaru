@@ -11,10 +11,11 @@
   import { untrack } from "svelte";
   import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { defaultServerSetupChoice } from "$lib/sync/server-setup";
+  import { defaultServerSetupChoice, serverSetupCodeStep } from "$lib/sync/server-setup";
   import ServerKindChoice from "./ServerKindChoice.svelte";
   import ServerPlaceChoice from "./ServerPlaceChoice.svelte";
   import ServerSetupButton from "./ServerSetupButton.svelte";
+  import ServerSetupCode from "./ServerSetupCode.svelte";
 
   /**
    * The steps toward a server before its setup code is entered: say where it runs and with what, install it, and print
@@ -31,7 +32,9 @@
 
   const { t } = getLocalization();
   let choice = $state(defaultServerSetupChoice(untrack(() => roles[0]) ?? "anchor"));
+  let address = $state("");
   const count = $derived(serverInstallStepCount(roles));
+  const setupCode = $derived(serverSetupCodeStep(choice.kind, { role: choice.role, address }));
 </script>
 
 {#if roles.length > 1}
@@ -49,8 +52,5 @@
   </p>
 </NumberedStep>
 <NumberedStep number={count} total={count + 1}>
-  <p class="min-w-0 flex-1 pt-0.5 pb-4 text-sm leading-5 text-foreground">
-    <ServerSetupButton inline label={t("sync.server.steps.printCode")} mode="code" {disabled} bind:choice />
-    {t("sync.server.steps.printCodeWhere")}
-  </p>
+  <div class="min-w-0 flex-1 pt-0.5 pb-4"><ServerSetupCode command={setupCode.command} {disabled} bind:address /></div>
 </NumberedStep>

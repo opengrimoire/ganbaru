@@ -139,22 +139,27 @@ describe("ConnectDialog", () => {
     expect(target.textContent).not.toContain("Where should the server run?");
   });
 
-  it("opens the server's setup steps above the join steps and copies a command from them", async () => {
+  it("shows the command that prints a setup code in its step, for the entered address", async () => {
     writeTextToClipboard.mockResolvedValue(undefined);
     await chooseServer();
-    buttonNamed(target, "Print a setup code").click();
-    const copy = await vi.waitFor(() => {
-      const button = document.querySelector<HTMLButtonElement>("[data-copy-command]");
-      if (!button) throw new Error("missing copy button");
-      return button;
-    });
-    expect(target.contains(copy)).toBe(false);
+    const copy = target.querySelector<HTMLButtonElement>("[data-copy-command]");
+    if (!copy) throw new Error("missing copy button");
+    expect(target.textContent).toMatch(/ anchor setup --endpoint <address>:43823/);
+    const address = target.querySelector<HTMLInputElement>("input[aria-label^='Server address']");
+    if (!address) throw new Error("missing address field");
+    enter(address, "192.168.1.20");
     const idleLabel = copy.getAttribute("aria-label");
     copy.click();
     await vi.waitFor(() => expect(copy.getAttribute("aria-label")).not.toBe(idleLabel));
-    expect(writeTextToClipboard).toHaveBeenCalledWith(expect.stringMatching(/ anchor setup --endpoint <address>:43823$/));
+    expect(writeTextToClipboard).toHaveBeenCalledWith(expect.stringMatching(/ anchor setup --endpoint 192\.168\.1\.20:43823$/));
+  });
+
+  it("opens the install steps above the join steps and closes only them with Escape", async () => {
+    await chooseServer();
+    buttonNamed(target, "Install Ganbaru server").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Install Ganbaru server with Podman"));
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await vi.waitFor(() => expect(document.querySelector("[data-copy-command]")).toBeNull());
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Install Ganbaru server with Podman"));
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -409,13 +414,14 @@ describe("ConnectDialog adding a device", () => {
     radioNamed(target, "A rented server").click();
     radioNamed(target, "Docker").click();
     flushSync();
+    expect(target.textContent).toContain("sudo docker exec ganbaru-server /usr/local/bin/ganbaru-server relay setup --endpoint ");
     buttonNamed(target, "Install Ganbaru server").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Install Ganbaru server with Docker"));
-    expect(document.body.textContent).not.toContain(" setup --endpoint ");
+    const install = Array.from(document.querySelectorAll("[role=dialog]")).at(-1);
+    expect(install?.textContent).toContain("sudo docker run");
+    expect(install?.textContent).not.toContain(" setup --endpoint ");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await vi.waitFor(() => expect(document.body.textContent).not.toContain("Install Ganbaru server with Docker"));
-    buttonNamed(target, "Print a setup code").click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain("sudo docker exec ganbaru-server /usr/local/bin/ganbaru-server relay setup --endpoint "));
   });
 
   it("explains the places a server can run in and takes the one picked there", async () => {
@@ -434,9 +440,13 @@ describe("ConnectDialog adding a device", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("does not add the server when Enter is pressed on a choice", () => {
+  it("does not add the server when Enter is pressed on a choice or in the address", () => {
     enterServerCode(CODE);
-    radioNamed(target, "Docker").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const address = target.querySelector<HTMLInputElement>("input[aria-label^='Server address']");
+    if (!address) throw new Error("missing address field");
+    for (const input of [radioNamed(target, "Docker"), address]) {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    }
     expect(addSyncServer).not.toHaveBeenCalled();
   });
 

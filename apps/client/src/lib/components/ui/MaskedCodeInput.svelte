@@ -80,6 +80,7 @@
     type="text"
     value={masked ? maskCode(value) : value}
     class={cn(className, masked && "pe-9 pointer-coarse:pe-11")}
+    data-code-field
     data-masked={masked ? "" : undefined}
     onpaste={paste}
     onbeforeinput={beforeInput}

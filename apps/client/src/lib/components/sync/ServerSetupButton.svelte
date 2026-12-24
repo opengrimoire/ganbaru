@@ -5,8 +5,8 @@
   import type { ServerSetupMode } from "./ServerSetupDialog.svelte";
 
   /**
-   * Opens the screen that installs a server or prints its setup code, above the current dialog. `inline` writes the
-   * action into the sentence around it.
+   * Opens the screen that installs a server, above the current dialog. `inline` writes the action into the sentence
+   * around it.
    */
   let {
     label,

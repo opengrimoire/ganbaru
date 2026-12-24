@@ -19,6 +19,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { syncServerErrorLabel } from "$lib/sync/server";
   import { cn } from "$lib/utils";
+  import { isCodeField } from "$lib/utils/masked-code";
   import { isServerWithoutVault, serverConnectError } from "$lib/vault/server-connect";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
   import NumberedStep, { stepCenteredBlockClass, stepTextIndentClass } from "$lib/components/ui/NumberedStep.svelte";
@@ -132,7 +133,7 @@
   }
 
   function submitOnEnter(event: KeyboardEvent): void {
-    if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement) || event.target.type === "radio") return;
+    if (event.key !== "Enter" || !isCodeField(event.target)) return;
     event.preventDefault();
     submit();
   }

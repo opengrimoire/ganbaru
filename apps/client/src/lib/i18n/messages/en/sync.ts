@@ -73,7 +73,6 @@ export const sync = {
   },
   serverSetup: {
     title: "Install Ganbaru server",
-    codeTitle: "Get a setup code from the Ganbaru server",
     compare: "What's the difference?",
     place: {
       question: "Where should the server run?",
@@ -223,8 +222,6 @@ export const sync = {
       install: "Install Ganbaru server",
       installWhere: "on a machine that is always on",
       installThere: "on that machine",
-      printCode: "Print a setup code",
-      printCodeWhere: "on that machine",
     },
     takeAnchor: "Make this server the main device, so devices keep syncing while every computer is off",
     anchorReadable: "This server can read the whole vault, so run it only on hardware you own.",

@@ -36,7 +36,7 @@ export interface ServerSetupStep {
   command: string;
 }
 
-/** What the user said about the server, shared by the screens that install it and print its setup code. */
+/** What the user said about the server, which fills in the commands that install it and print its setup code. */
 export interface ServerSetupChoice {
   role: ServerRole;
   kind: ServerInstallKind;

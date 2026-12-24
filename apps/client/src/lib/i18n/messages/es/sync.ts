@@ -78,7 +78,6 @@ export const sync = {
   },
   serverSetup: {
     title: "Instala el servidor de Ganbaru",
-    codeTitle: "Obtén un código de configuración del servidor de Ganbaru",
     compare: "¿En qué se diferencian?",
     place: {
       question: "¿Dónde debe funcionar el servidor?",
@@ -228,8 +227,6 @@ export const sync = {
       install: "Instala el servidor de Ganbaru",
       installWhere: "en un equipo que siempre esté encendido",
       installThere: "en ese equipo",
-      printCode: "Imprime un código de configuración",
-      printCodeWhere: "en ese equipo",
     },
     takeAnchor: "Hacer de este servidor el dispositivo principal, para que los dispositivos sigan sincronizándose con todas las computadoras apagadas",
     anchorReadable: "Este servidor puede leer toda la bóveda, así que ejecútalo solo en hardware propio.",

@@ -22,6 +22,7 @@
     activateModalKeyboardLayer,
     trapModalTabKey,
   } from "$lib/modal-focus";
+  import { isCodeField } from "$lib/utils/masked-code";
   import AddServerSteps from "./AddServerSteps.svelte";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
   import ConnectSteps from "./ConnectSteps.svelte";
@@ -139,7 +140,7 @@
       close();
       return;
     }
-    if (event.key === "Enter" && event.target instanceof HTMLInputElement && !["checkbox", "radio"].includes(event.target.type)) {
+    if (event.key === "Enter" && isCodeField(event.target)) {
       event.preventDefault();
       if (stepsSource === null) void serverSteps?.submit();
       else steps?.submit();

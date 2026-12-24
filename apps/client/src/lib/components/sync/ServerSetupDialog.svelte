@@ -1,6 +1,6 @@
 <script lang="ts" module>
-  /** What the dialog explains: installing the server, printing the setup code of one that runs, or both. */
-  export type ServerSetupMode = "install" | "code" | "setup";
+  /** What the dialog explains: only installing the server, or also printing its setup code. */
+  export type ServerSetupMode = "install" | "setup";
 </script>
 
 <script lang="ts">
@@ -11,7 +11,6 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     serverInstallSteps,
-    serverSetupCodeStep,
     serverSetupSteps,
     type ServerSetupChoice,
     type ServerSetupStep,
@@ -19,10 +18,11 @@
   import { SERVER_ARCHITECTURES } from "$lib/sync/server-update";
   import { smoothHeight, smoothSwapTiming, swapIn, swapOut } from "$lib/utils/smooth-swap";
   import ServerKindChoice from "./ServerKindChoice.svelte";
+  import ServerSetupCode from "./ServerSetupCode.svelte";
 
   /**
-   * How to install a self-hosted server, print its setup code, or both, step by step with the commands. The opener
-   * already asked what the server runs with, except in "setup" mode, which has no steps before it and asks here.
+   * How to install a self-hosted server, step by step with the commands. The opener already asked what the server
+   * runs with and prints its setup code, except in "setup" mode, which has no steps around it and does both here.
    */
   let {
     mode,
@@ -48,7 +48,6 @@
   const title = $derived.by((): string => {
     switch (mode) {
       case "install": return t(`sync.serverSetup.kind.${kind}.installTitle`);
-      case "code": return t("sync.serverSetup.codeTitle");
       case "setup": return t("sync.serverSetup.title");
     }
   });
@@ -59,7 +58,6 @@
     const target = { role, version, architecture, address };
     switch (mode) {
       case "install": return serverInstallSteps(kind, target);
-      case "code": return [serverSetupCodeStep(kind, target)];
       case "setup": return serverSetupSteps(kind, target);
     }
   });
@@ -67,37 +65,28 @@
 
 {#snippet stepBody(step: ServerSetupStep)}
   <div class="min-w-0 flex-1 pt-0.5 pb-4">
-    <p class="text-sm leading-5 text-foreground">
-      {#if step.id === "binaryDownload"}
-        {t("sync.serverSetup.steps.binaryDownload")}
-        <ConnectSourceTabs
-          bind:this={architectureTabs}
-          sources={architectures}
-          active={architecture}
-          idPrefix={`${ID_PREFIX}-architecture`}
-          panelId={DOWNLOAD_ID}
-          onChoose={(next) => { choice = { ...choice, architecture: next }; }}
-        />
-      {:else}
-        {t(`sync.serverSetup.steps.${step.id}`)}
-      {/if}
-    </p>
     {#if step.id === "setupCode"}
-      <input
-        class="field mt-2 w-full px-3 text-sm"
-        type="text"
-        dir="ltr"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        placeholder={t("sync.serverSetup.address")}
-        aria-label={t("sync.serverSetup.address")}
-        bind:value={address}
-      />
+      <ServerSetupCode command={step.command} bind:address />
+    {:else}
+      <p class="text-sm leading-5 text-foreground">
+        {#if step.id === "binaryDownload"}
+          {t("sync.serverSetup.steps.binaryDownload")}
+          <ConnectSourceTabs
+            bind:this={architectureTabs}
+            sources={architectures}
+            active={architecture}
+            idPrefix={`${ID_PREFIX}-architecture`}
+            panelId={DOWNLOAD_ID}
+            onChoose={(next) => { choice = { ...choice, architecture: next }; }}
+          />
+        {:else}
+          {t(`sync.serverSetup.steps.${step.id}`)}
+        {/if}
+      </p>
+      <div id={step.id === "binaryDownload" ? DOWNLOAD_ID : undefined} class="mt-2">
+        <CommandBox command={step.command} />
+      </div>
     {/if}
-    <div id={step.id === "binaryDownload" ? DOWNLOAD_ID : undefined} class="mt-2">
-      <CommandBox command={step.command} />
-    </div>
   </div>
 {/snippet}
 
@@ -113,19 +102,15 @@
   routeKey={(event) => architectureTabs?.handleKeydown(event) ?? false}
   {onClose}
 >
-  {#if mode === "code"}
-    {#each steps as step (step.id)}{@render stepBody(step)}{/each}
-  {:else}
-    <div {@attach smoothHeight(swap)}>
-      <div class="relative">
-        {#key kind}
-          <ol in:swapIn={swap} out:swapOut={swap} class="flex flex-col">
-            {#each steps as step, index (step.id)}
-              <NumberedStep number={index + 1} total={steps.length}>{@render stepBody(step)}</NumberedStep>
-            {/each}
-          </ol>
-        {/key}
-      </div>
+  <div {@attach smoothHeight(swap)}>
+    <div class="relative">
+      {#key kind}
+        <ol in:swapIn={swap} out:swapOut={swap} class="flex flex-col">
+          {#each steps as step, index (step.id)}
+            <NumberedStep number={index + 1} total={steps.length}>{@render stepBody(step)}</NumberedStep>
+          {/each}
+        </ol>
+      {/key}
     </div>
-  {/if}
+  </div>
 </StepsDialog>

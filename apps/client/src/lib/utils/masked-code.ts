@@ -21,3 +21,8 @@ export function maskCode(code: string): string {
   if (body.length < MASKED_CODE_EDGE * 3) return code;
   return `${scheme}${body.slice(0, MASKED_CODE_EDGE).join("")}${MASK_MARK}${body.slice(-MASKED_CODE_EDGE).join("")}`;
 }
+
+/** Whether `target` is a code field (`MaskedCodeInput`), where Enter submits the code. */
+export function isCodeField(target: EventTarget | null): target is HTMLInputElement {
+  return target instanceof HTMLInputElement && target.dataset.codeField !== undefined;
+}

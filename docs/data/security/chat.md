@@ -210,6 +210,7 @@ Abstract Unix sockets and other connectable local sockets are unreachable in eve
 - Signals stay unscoped on kernels without Landlock ABI 6.
 - UDP stays open in TCP mode for name resolution.
 - The execute right on the dynamic loader lets any readable ELF file run through it.
+- Landlock does not cover file metadata. A confined command can change the mode, times, and extended attributes of files that the person owns outside the folder. It cannot read or write their content this way.
 
 ### Conversation-only agents
 
@@ -292,7 +293,7 @@ Claude and OpenCode keep their own shell tools. So the provider process runs unc
 
 The policy of a confined command:
 
-- It writes only the working folder, `/dev/null`, and a private temporary directory that is also its home. It has no network.
+- It writes file content only in the working folder, `/dev/null`, and a private temporary directory that is also its home. It has no network.
 - It executes system programs, the working folder, and toolchains on `PATH`, and reads `/etc` and `/proc`.
 - Toolchain homes such as Cargo and pnpm stay read-only, because a later unconfined build would run what a command wrote there. So offline builds work and installs fail. Cargo registry credentials stay unreadable.
 - A toolchain home that is, holds, or lies inside the home directory, the folder, `~/.ssh`, or `~/.gnupg` is left out. A `PATH` entry that contains the home directory or the folder is dropped. One inside the folder gets no grant of its own.
@@ -464,7 +465,7 @@ Preview URLs and Chat links opened externally must be HTTP or HTTPS with a host 
 Loopback targets (`localhost`, `127.0.0.0/8`, and `::1`) are local development servers and open directly. The confirmation before other preview destinations guards against mistakes and is not a security control. An external page gains model access only through the Rust-held origin grant below.
 
 - Navigation stays within the opened origin, and preview pages cannot open new windows.
-- Each thread keeps a loopback origin allowlist by scheme and port, because another local port is another service, such as a database console. A page or the model that reaches an unlisted loopback origin is blocked until the user approves it in the Browser panel.
+- Each thread keeps a loopback origin allowlist by scheme and port, because another local port is another service, such as a database console. A page or the model that reaches an unlisted loopback origin is blocked until the user approves it in the Browser panel. On Windows this covers the page itself and not a frame inside it.
 - `.localhost` subdomains on the default port, which Tauri uses for its own protocols on Windows (such as `tauri.localhost`), are always rejected.
 - App documents refuse framing, so a previewed page cannot frame the app.
 - App commands are granted only to the app's own webviews, never to preview webviews.
@@ -484,7 +485,7 @@ The Browser panel, not engine defaults, answers page permission requests (camera
 - Dialogs that a page opens during a model click, typing, key press, or scroll are dismissed and listed in the tool result. A page therefore cannot stall the model or trick it into accepting. The user sees every other dialog.
 - WebView2 answers are never saved in the shared browser profile.
 
-Known limits: a dialog during the first page load can race the handlers. macOS has no bridge yet.
+Known limits: a dialog during the first page load can race the handlers. macOS has no bridge yet. On Windows a frame inside a page can reach an unlisted local port.
 
 Webview identity, port, generation, navigation events, screenshots, recordings, and cleanup are tied to the owning thread and target, so a stale preview cannot emit current events.
 

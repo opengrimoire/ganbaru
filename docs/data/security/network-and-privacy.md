@@ -287,7 +287,6 @@ Open follow-ups, rated medium or low and deferred:
 
 - A listener stays linkable across hourly discovery tags through its constant TLS certificate ([LAN discovery](#lan-discovery)).
 - Memory and storage held for fork evidence and for writers of unselected chains have per-peer and per-writer bounds, but no total cap. A removed device can still mint a bounded number of such writers.
-- A long-running coordinator stream, such as a bundle download, is not checked again after a removal.
 - Restoring a late change from an admin that is not the anchor may count the anchor's restated value as a newer edit.
 - Free disk space for the storage backstop is read only on Linux and Android.
 - An unauthenticated flood from many addresses can delay joins, kit recovery, new setups, and enrolled devices on addresses the anchor server has not seen recently. Addresses that recently authenticated keep a reserved share.

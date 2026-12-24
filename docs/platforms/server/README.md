@@ -52,7 +52,7 @@ On hardware you own, this command prints the server's address on your network. I
 ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'
 ```
 
-That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). With Tailscale, `tailscale ip -4` prints the address. With NetBird, use `netbird status --ipv4`. For a rented server, use the public address that the VPS provider shows.
+That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). With NetBird, `netbird status --ipv4` prints the address. With Tailscale, use `tailscale ip -4`. For a rented server, use the public address that the VPS provider shows.
 
 ## Run it with Podman
 
@@ -196,9 +196,11 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
 **A VPN (safest, recommended).**
 
 - Put the server and every device on the same VPN. Use the server's VPN address as `<address>`. No port is open to the Internet.
-- [Tailscale](https://tailscale.com) is the easiest. [Headscale](https://headscale.net) and [NetBird](https://netbird.io) are fully open and self-hostable. Plain [WireGuard](https://www.wireguard.com) works too.
+- Use [NetBird](https://netbird.io) (recommended) or [Tailscale](https://tailscale.com). They take about the same work to set up. NetBird is recommended because it is fully open source and you can host all of it.
+- Turn off the sign-in expiration, or your devices disconnect until you sign in again. In NetBird, turn off Peer Session Expiration in Settings > Authentication (24 hours by default). In Tailscale, turn off key expiry for each device in the Machines page (180 days by default). After that, remove a lost device from the VPN account yourself.
+- [Headscale](https://headscale.net) and plain [WireGuard](https://www.wireguard.com) work too.
 - Phones need the VPN app on.
-- To open the port only on the VPN and not on the home network, run this instead of the command above: `sudo ufw allow in on tailscale0 to any port 43823 proto tcp`.
+- To open the port only on the VPN and not on the home network, run this instead of the command above: `sudo ufw allow in on wt0 to any port 43823 proto tcp`. `wt0` is the NetBird interface. With Tailscale, use `tailscale0`.
 
 **A forwarded port.**
 

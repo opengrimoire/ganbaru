@@ -2,7 +2,7 @@
   import type { Snippet } from "svelte";
   import CommandBox from "$lib/components/ui/CommandBox.svelte";
   import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
-  import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getLocalization, type TranslationKey } from "$lib/i18n/translator.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
   import {
     DEFAULT_SERVER_VPN,
@@ -71,13 +71,19 @@
   /** Only a server at home has an address its owner may have to look up; a VPS provider shows a rented one. */
   const findsAddress = $derived(choice.role === "anchor");
   const usesVpn = $derived(findsAddress && reach === "anywhere");
+  /** What to do in the chosen VPN before the server has an address there. */
+  const vpnSteps = $derived.by((): TranslationKey[] => {
+    if (!usesVpn) return [];
+    const connect: TranslationKey = `sync.serverSetup.steps.connectVpn.${vpn}`;
+    return vpn === "other" ? [connect] : [connect, `sync.serverSetup.steps.keepVpnSignedIn.${vpn}`];
+  });
   /** The questions about the server, which come before every command. */
   const questions = $derived(kindStep + (findsAddress ? 1 : 0) + (usesVpn ? 1 : 0));
   /** Prints the address, unless the server is in a VPN whose commands are not known here. */
   const addressCommand = $derived(
     !findsAddress ? null : reach === "home" ? SERVER_ADDRESS_COMMANDS.home : vpn === "other" ? null : SERVER_ADDRESS_COMMANDS[vpn],
   );
-  const addressStep = $derived(questions + installSteps.length + (usesVpn ? 1 : 0) + (addressCommand ? 1 : 0) + 1);
+  const addressStep = $derived(questions + installSteps.length + vpnSteps.length + (addressCommand ? 1 : 0) + 1);
   const total = $derived(addressStep + (enterCode ? 2 : 1));
 
   /** Moves between the architectures for a modal that captures keys, and answers whether it claimed the key. */
@@ -128,11 +134,11 @@
       </div>
     </NumberedStep>
   {/each}
-  {#if usesVpn}
-    <NumberedStep number={questions + installSteps.length + 1} {total}>
-      <p class="min-w-0 flex-1 pt-0.5 pb-5 text-sm leading-5 text-foreground">{t(`sync.serverSetup.steps.connectVpn.${vpn}`)}</p>
+  {#each vpnSteps as step, index (step)}
+    <NumberedStep number={questions + installSteps.length + index + 1} {total}>
+      <p class="min-w-0 flex-1 pt-0.5 pb-5 text-sm leading-5 text-foreground">{t(step)}</p>
     </NumberedStep>
-  {/if}
+  {/each}
   {#if addressCommand}
     <NumberedStep number={addressStep - 1} {total}>
       <div class="min-w-0 flex-1 pt-0.5 pb-5">

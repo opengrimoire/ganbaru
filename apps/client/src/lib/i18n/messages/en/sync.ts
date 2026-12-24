@@ -163,6 +163,10 @@ export const sync = {
         netbird: "Install NetBird from netbird.io on the server and on each device, and sign in to the same account",
         other: "Connect the server and each device to your VPN",
       },
+      keepVpnSignedIn: {
+        netbird: "In NetBird's settings, under Authentication, turn off Peer Session Expiration, so your devices don't disconnect every day",
+        tailscale: "In Tailscale's Machines page, turn off key expiry for the server and each device, so they don't disconnect after 180 days",
+      },
       findAddress: {
         firstCommand: "On the server, print its address",
         afterInstall: "Print the server's address",

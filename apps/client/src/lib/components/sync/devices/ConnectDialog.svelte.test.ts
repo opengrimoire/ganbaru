@@ -34,8 +34,8 @@ function buttonNamed(root: ParentNode, name: string): HTMLButtonElement {
   return button;
 }
 
-/** Opens the comparison of the ways to install a server, asked as `question`, and reads what it calls each one. */
-function comparedInstallKinds(root: ParentNode, question: string): (string | undefined)[] {
+/** Opens the comparison of the answers to `question`, and reads what it calls each one. */
+function comparedOptions(root: ParentNode, question: string): (string | undefined)[] {
   const asked = Array.from(root.querySelectorAll("p")).find((element) => element.textContent === question);
   if (!asked?.parentElement) throw new Error(`missing question ${question}`);
   buttonNamed(asked.parentElement, "What's the difference?").click();
@@ -147,7 +147,7 @@ describe("ConnectDialog", () => {
 
   it("recommends no way to install a server that already runs", async () => {
     await chooseServer();
-    expect(comparedInstallKinds(target, "How did you install the server?")).toEqual(["Podman", "Docker", "Binary"]);
+    expect(comparedOptions(target, "How did you install the server?")).toEqual(["Podman", "Docker", "Binary"]);
   });
 
   it("joins a server that already runs, so it asks what it runs with and skips where to run it and how to install it", async () => {
@@ -504,20 +504,22 @@ describe("ConnectDialog adding a device", () => {
     radioNamed(target, "Anywhere").click();
     flushSync();
     expect(target.textContent).toContain(question);
-    expect(target.textContent).toContain("Install Tailscale");
-    expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.tailscale);
-    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.home);
-    expect(stepNumbers()).toEqual(Array.from({ length: 12 }, (_, index) => String(index + 1)));
-    radioNamed(target, "NetBird").click();
-    flushSync();
     expect(target.textContent).toContain("Install NetBird");
+    expect(target.textContent).toContain("turn off Peer Session Expiration");
     expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.netbird);
-    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.tailscale);
-    expect(stepNumbers()).toEqual(Array.from({ length: 12 }, (_, index) => String(index + 1)));
+    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.home);
+    expect(stepNumbers()).toEqual(Array.from({ length: 13 }, (_, index) => String(index + 1)));
+    radioNamed(target, "Tailscale").click();
+    flushSync();
+    expect(target.textContent).toContain("Install Tailscale");
+    expect(target.textContent).toContain("turn off key expiry");
+    expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.tailscale);
+    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.netbird);
+    expect(stepNumbers()).toEqual(Array.from({ length: 13 }, (_, index) => String(index + 1)));
     radioNamed(target, "A VPS provider").click();
     flushSync();
     expect(target.textContent).not.toContain(question);
-    expect(target.textContent).not.toContain("Install NetBird");
+    expect(target.textContent).not.toContain("Install Tailscale");
     expect(target.textContent).not.toContain("Where do you need your devices to sync?");
   });
 
@@ -554,10 +556,18 @@ describe("ConnectDialog adding a device", () => {
     expect(document.activeElement).toBe(server);
   });
 
+  it("recommends NetBird where the VPNs are compared", async () => {
+    await openServerTab();
+    radioNamed(target, "Anywhere").click();
+    flushSync();
+    expect(comparedOptions(target, "Which VPN do you want to use?"))
+      .toEqual(["NetBird (recommended)", "Tailscale", "Another one"]);
+  });
+
   it("recommends Podman where the ways to install a server are compared, and not in the step", async () => {
     await openServerTab();
     expect(target.textContent).not.toContain("(recommended)");
-    expect(comparedInstallKinds(target, "How do you want to install it?"))
+    expect(comparedOptions(target, "How do you want to install it?"))
       .toEqual(["Podman (recommended)", "Docker", "Binary"]);
   });
 

@@ -52,7 +52,7 @@ export function defaultServerSetupChoice(role: ServerRole): ServerSetupChoice {
 export type ServerReach = "home" | "anywhere";
 
 /** The VPNs that can connect the devices to a server at home, the recommended one first. */
-export const SERVER_VPNS = ["tailscale", "netbird", "other"] as const;
+export const SERVER_VPNS = ["netbird", "tailscale", "other"] as const;
 export type ServerVpn = (typeof SERVER_VPNS)[number];
 export const DEFAULT_SERVER_VPN: ServerVpn = SERVER_VPNS[0];
 

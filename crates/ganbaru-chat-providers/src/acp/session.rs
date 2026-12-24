@@ -75,6 +75,7 @@ const ACP_TERMINAL_ENVIRONMENT_DENYLIST_PREFIXES: &[&str] = &["DYLD_"];
 const TERMINAL_NONINTERACTIVE_ENVIRONMENT: &[(&str, &str)] =
     &[("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never")];
 /// The shell POSIX guarantees, which runs terminal command lines on Unix.
+#[cfg(unix)]
 const POSIX_SHELL: &str = "/bin/sh";
 static NEXT_ACP_FILE_WRITE: AtomicU64 = AtomicU64::new(1);
 static NEXT_ACP_TERMINAL: AtomicU64 = AtomicU64::new(1);

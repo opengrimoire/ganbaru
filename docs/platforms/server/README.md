@@ -52,7 +52,7 @@ On hardware you own, this command prints the server's address on your network. I
 ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'
 ```
 
-That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). With Tailscale, `tailscale ip -4` prints the address. For a rented server, use the public address that the VPS provider shows.
+That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). With Tailscale, `tailscale ip -4` prints the address. With NetBird, use `netbird status --ipv4`. For a rented server, use the public address that the VPS provider shows.
 
 ## Run it with Podman
 

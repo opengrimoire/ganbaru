@@ -495,21 +495,44 @@ describe("ConnectDialog adding a device", () => {
     expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
   });
 
-  it("asks for the Tailscale address when the devices sync anywhere, and asks nothing about it for a rented server", () => {
+  it("asks which VPN to use when the devices sync anywhere, and asks nothing about it for a rented server", () => {
+    const question = "Which VPN do you want to use?";
     open(false);
     target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
     flushSync();
-    expect(target.textContent).not.toContain("Install Tailscale");
+    expect(target.textContent).not.toContain(question);
     radioNamed(target, "Anywhere").click();
     flushSync();
+    expect(target.textContent).toContain(question);
     expect(target.textContent).toContain("Install Tailscale");
-    expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.anywhere);
+    expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.tailscale);
     expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.home);
-    expect(stepNumbers()).toEqual(Array.from({ length: 11 }, (_, index) => String(index + 1)));
+    expect(stepNumbers()).toEqual(Array.from({ length: 12 }, (_, index) => String(index + 1)));
+    radioNamed(target, "NetBird").click();
+    flushSync();
+    expect(target.textContent).toContain("Install NetBird");
+    expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.netbird);
+    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.tailscale);
+    expect(stepNumbers()).toEqual(Array.from({ length: 12 }, (_, index) => String(index + 1)));
     radioNamed(target, "A VPS provider").click();
     flushSync();
-    expect(target.textContent).not.toContain("Install Tailscale");
+    expect(target.textContent).not.toContain(question);
+    expect(target.textContent).not.toContain("Install NetBird");
     expect(target.textContent).not.toContain("Where do you need your devices to sync?");
+  });
+
+  it("asks for the address in the VPN, without a command to find it, when the VPN is another one", () => {
+    open(false);
+    target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
+    flushSync();
+    radioNamed(target, "Anywhere").click();
+    flushSync();
+    radioNamed(target, "Another one").click();
+    flushSync();
+    expect(target.textContent).toContain("Connect the server and each device to your VPN");
+    expect(target.textContent).toContain("Enter the address the server has in your VPN");
+    for (const command of Object.values(SERVER_ADDRESS_COMMANDS)) expect(target.textContent).not.toContain(command);
+    expect(stepNumbers()).toEqual(Array.from({ length: 11 }, (_, index) => String(index + 1)));
   });
 
   it("moves between the binary's architectures with the arrow keys", async () => {

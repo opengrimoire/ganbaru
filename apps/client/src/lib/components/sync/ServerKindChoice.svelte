@@ -41,7 +41,7 @@
     SERVER_INSTALL_KINDS.map((id) => ({
       id,
       label: t(`sync.serverSetup.kind.${id}.label`),
-      remark: !installed && id === DEFAULT_SERVER_INSTALL_KIND ? t("sync.serverSetup.kind.recommended") : undefined,
+      remark: !installed && id === DEFAULT_SERVER_INSTALL_KIND ? t("sync.serverSetup.recommended") : undefined,
       points: POINTS[id].map((key) => t(key)),
     })),
   );

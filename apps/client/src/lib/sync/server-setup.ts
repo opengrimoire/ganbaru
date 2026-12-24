@@ -48,8 +48,13 @@ export function defaultServerSetupChoice(role: ServerRole): ServerSetupChoice {
   return { role, kind: DEFAULT_SERVER_INSTALL_KIND, architecture: SERVER_ARCHITECTURES[0] };
 }
 
-/** Where the devices reach a server at home from: its own network, or anywhere through Tailscale. */
+/** Where the devices reach a server at home from: its own network, or anywhere through a VPN. */
 export type ServerReach = "home" | "anywhere";
+
+/** The VPNs that can connect the devices to a server at home, the recommended one first. */
+export const SERVER_VPNS = ["tailscale", "netbird", "other"] as const;
+export type ServerVpn = (typeof SERVER_VPNS)[number];
+export const DEFAULT_SERVER_VPN: ServerVpn = SERVER_VPNS[0];
 
 /**
  * The command that prints the address a server has on its own network, and nothing else. It reads the route toward a
@@ -57,8 +62,12 @@ export type ServerReach = "home" | "anywhere";
  */
 const HOME_ADDRESS_COMMAND = String.raw`ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'`;
 
-/** The command that prints the address devices reach a server at home with, by where they reach it from. */
-export const SERVER_ADDRESS_COMMANDS: Record<ServerReach, string> = { home: HOME_ADDRESS_COMMAND, anywhere: "tailscale ip -4" };
+/** The command that prints the address devices reach a server at home with, on its own network or in a known VPN. */
+export const SERVER_ADDRESS_COMMANDS = {
+  home: HOME_ADDRESS_COMMAND,
+  tailscale: "tailscale ip -4",
+  netbird: "netbird status --ipv4",
+} as const satisfies Partial<Record<"home" | ServerVpn, string>>;
 
 /** The placeholder the server guide writes in place of the server's address. */
 export const SERVER_ADDRESS_PLACEHOLDER = "<address>";

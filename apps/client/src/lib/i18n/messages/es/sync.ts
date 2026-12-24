@@ -79,6 +79,7 @@ export const sync = {
   serverSetup: {
     title: "Instala el servidor de Ganbaru",
     compare: "¿En qué se diferencian?",
+    recommended: "(recomendado)",
     place: {
       question: "¿De quién es el servidor?",
       anchor: {
@@ -86,7 +87,7 @@ export const sync = {
         machine: "Cualquier equipo con Linux que siempre esté encendido, como una PC vieja, un servidor en casa o un NAS",
         holds: "Guarda una copia completa de tu bóveda, que puede leer quien controle ese equipo",
         joining: "Otros dispositivos pueden unirse solo con un código, incluso con tus computadoras apagadas",
-        reach: "Tus dispositivos también pueden llegar a él fuera de casa, con una aplicación como Tailscale",
+        reach: "Tus dispositivos también pueden llegar a él fuera de casa, con una aplicación de VPN",
       },
       relay: {
         label: "De un proveedor de VPS",
@@ -99,7 +100,6 @@ export const sync = {
     kind: {
       question: "¿Cómo quieres instalarlo?",
       installedQuestion: "¿Cómo instalaste el servidor?",
-      recommended: "(recomendado)",
       podman: {
         label: "Podman",
         updates: "El servidor de Ganbaru se actualiza solo cada día",
@@ -129,8 +129,29 @@ export const sync = {
       },
       anywhere: {
         label: "En cualquier lugar",
-        needs: "Necesita Tailscale, una aplicación que conecta el servidor y tus dispositivos de forma privada",
-        when: "Tus dispositivos se sincronizan donde tengan Internet y Tailscale activado",
+        needs: "Necesita una VPN, una aplicación que conecta el servidor y tus dispositivos de forma privada",
+        when: "Tus dispositivos se sincronizan donde tengan Internet y la VPN activada",
+      },
+    },
+    vpn: {
+      question: "¿Qué VPN quieres usar?",
+      tailscale: {
+        label: "Tailscale",
+        price: "Gratis para uso personal, sin límite de dispositivos",
+        privacy: "Cifra todo entre tus dispositivos, así que su empresa no puede leerlo",
+        source: "Una parte funciona en los servidores de su empresa y no es de código abierto",
+        nas: "Disponible en la tienda de aplicaciones de muchos NAS",
+      },
+      netbird: {
+        label: "NetBird",
+        price: "Gratis para uso personal, con hasta 100 dispositivos",
+        privacy: "Cifra todo entre tus dispositivos, así que su empresa no puede leerlo",
+        source: "Es totalmente de código abierto y puedes alojarlo todo por tu cuenta",
+      },
+      other: {
+        label: "Otra",
+        familiar: "Mejor si ya usas una, como WireGuard o Headscale",
+        setup: "La configuras por tu cuenta, en el servidor y en cada dispositivo",
       },
     },
     steps: {
@@ -143,13 +164,18 @@ export const sync = {
       binaryService: "Crea el servicio",
       binaryStart: "Inícialo, ahora y después de cada reinicio",
       openPort: "Permite que tus dispositivos se conecten a él",
-      installTailscale: "Instala Tailscale desde tailscale.com en el servidor y en cada dispositivo, e inicia sesión con la misma cuenta",
+      connectVpn: {
+        tailscale: "Instala Tailscale desde tailscale.com en el servidor y en cada dispositivo, e inicia sesión con la misma cuenta",
+        netbird: "Instala NetBird desde netbird.io en el servidor y en cada dispositivo, e inicia sesión con la misma cuenta",
+        other: "Conecta el servidor y cada dispositivo a tu VPN",
+      },
       findAddress: {
         firstCommand: "En el servidor, imprime su dirección",
         afterInstall: "Imprime la dirección del servidor",
       },
       address: {
         anchor: "Escribe la dirección que imprimió",
+        vpn: "Escribe la dirección que el servidor tiene en tu VPN",
         relay: "Escribe la dirección pública del servidor, que muestra tu proveedor de VPS",
       },
       setupCode: "Imprime un código de configuración, que funciona durante 10 minutos",

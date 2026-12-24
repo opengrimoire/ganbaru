@@ -4,12 +4,21 @@
   import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
-  import { SERVER_ADDRESS_COMMANDS, serverInstallSteps, serverSetupCodeCommand, type ServerReach, type ServerSetupChoice } from "$lib/sync/server-setup";
+  import {
+    DEFAULT_SERVER_VPN,
+    SERVER_ADDRESS_COMMANDS,
+    serverInstallSteps,
+    serverSetupCodeCommand,
+    type ServerReach,
+    type ServerSetupChoice,
+    type ServerVpn,
+  } from "$lib/sync/server-setup";
   import { SERVER_ARCHITECTURES, type ServerRole } from "$lib/sync/server-update";
   import ConnectSourceTabs from "./devices/ConnectSourceTabs.svelte";
   import ServerKindChoice from "./ServerKindChoice.svelte";
   import ServerPlaceChoice from "./ServerPlaceChoice.svelte";
   import ServerReachChoice from "./ServerReachChoice.svelte";
+  import ServerVpnChoice from "./ServerVpnChoice.svelte";
 
   /**
    * The numbered steps toward a server's setup code: say where the server runs and with what, run the commands that
@@ -42,6 +51,7 @@
   const { t } = getLocalization();
   const sync = getSync();
   let reach = $state<ServerReach>("home");
+  let vpn = $state<ServerVpn>(DEFAULT_SERVER_VPN);
   let address = $state("");
   let architectureTabs = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
 
@@ -60,10 +70,14 @@
   const kindStep = $derived(roles.length > 1 ? 2 : 1);
   /** Only a server at home has an address its owner may have to look up; a VPS provider shows a rented one. */
   const findsAddress = $derived(choice.role === "anchor");
+  const usesVpn = $derived(findsAddress && reach === "anywhere");
   /** The questions about the server, which come before every command. */
-  const questions = $derived(kindStep + (findsAddress ? 1 : 0));
-  const installsTailscale = $derived(findsAddress && reach === "anywhere");
-  const addressStep = $derived(questions + installSteps.length + (installsTailscale ? 1 : 0) + (findsAddress ? 2 : 1));
+  const questions = $derived(kindStep + (findsAddress ? 1 : 0) + (usesVpn ? 1 : 0));
+  /** Prints the address, unless the server is in a VPN whose commands are not known here. */
+  const addressCommand = $derived(
+    !findsAddress ? null : reach === "home" ? SERVER_ADDRESS_COMMANDS.home : vpn === "other" ? null : SERVER_ADDRESS_COMMANDS[vpn],
+  );
+  const addressStep = $derived(questions + installSteps.length + (usesVpn ? 1 : 0) + (addressCommand ? 1 : 0) + 1);
   const total = $derived(addressStep + (enterCode ? 2 : 1));
 
   /** Moves between the architectures for a modal that captures keys, and answers whether it claimed the key. */
@@ -82,8 +96,13 @@
     <div class="min-w-0 flex-1 pt-0.5 pb-5"><ServerKindChoice {installed} {disabled} bind:value={choice.kind} /></div>
   </NumberedStep>
   {#if findsAddress}
-    <NumberedStep number={questions} {total}>
+    <NumberedStep number={kindStep + 1} {total}>
       <div class="min-w-0 flex-1 pt-0.5 pb-5"><ServerReachChoice {disabled} bind:value={reach} /></div>
+    </NumberedStep>
+  {/if}
+  {#if usesVpn}
+    <NumberedStep number={questions} {total}>
+      <div class="min-w-0 flex-1 pt-0.5 pb-5"><ServerVpnChoice {disabled} bind:value={vpn} /></div>
     </NumberedStep>
   {/if}
   {#each installSteps as step, index (step.id)}
@@ -109,25 +128,25 @@
       </div>
     </NumberedStep>
   {/each}
-  {#if findsAddress}
-    {#if installsTailscale}
-      <NumberedStep number={addressStep - 2} {total}>
-        <p class="min-w-0 flex-1 pt-0.5 pb-5 text-sm leading-5 text-foreground">{t("sync.serverSetup.steps.installTailscale")}</p>
-      </NumberedStep>
-    {/if}
+  {#if usesVpn}
+    <NumberedStep number={questions + installSteps.length + 1} {total}>
+      <p class="min-w-0 flex-1 pt-0.5 pb-5 text-sm leading-5 text-foreground">{t(`sync.serverSetup.steps.connectVpn.${vpn}`)}</p>
+    </NumberedStep>
+  {/if}
+  {#if addressCommand}
     <NumberedStep number={addressStep - 1} {total}>
       <div class="min-w-0 flex-1 pt-0.5 pb-5">
         <!-- Only the first command says where the commands run. -->
         <p class="text-sm leading-5 text-foreground">
           {installSteps.length > 0 ? t("sync.serverSetup.steps.findAddress.afterInstall") : t("sync.serverSetup.steps.findAddress.firstCommand")}
         </p>
-        <CommandBox class="mt-2" command={SERVER_ADDRESS_COMMANDS[reach]} />
+        <CommandBox class="mt-2" command={addressCommand} />
       </div>
     </NumberedStep>
   {/if}
   <NumberedStep number={addressStep} {total}>
     <div class="min-w-0 flex-1 pt-0.5 pb-5">
-      <label class="block text-sm leading-5 text-foreground" for={`${id}-address`}>{t(`sync.serverSetup.steps.address.${choice.role}`)}</label>
+      <label class="block text-sm leading-5 text-foreground" for={`${id}-address`}>{t(`sync.serverSetup.steps.address.${usesVpn && !addressCommand ? "vpn" : choice.role}`)}</label>
       <input
         id={`${id}-address`}
         class={["field mt-2 w-full px-3 font-mono text-sm", mobile ? "h-11" : "h-8"]}

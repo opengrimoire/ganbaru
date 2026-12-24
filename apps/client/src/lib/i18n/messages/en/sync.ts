@@ -74,6 +74,7 @@ export const sync = {
   serverSetup: {
     title: "Install Ganbaru server",
     compare: "What's the difference?",
+    recommended: "(recommended)",
     place: {
       question: "Who owns the server?",
       anchor: {
@@ -81,7 +82,7 @@ export const sync = {
         machine: "Any Linux machine that stays on, such as an old PC, a home server, or a NAS",
         holds: "Keeps a full copy of your vault, which anyone who controls that machine can read",
         joining: "New devices can join with only a code, even while your computers are off",
-        reach: "Your devices can also reach it away from home, with an app such as Tailscale",
+        reach: "Your devices can also reach it away from home, with a VPN app",
       },
       relay: {
         label: "A VPS provider",
@@ -94,7 +95,6 @@ export const sync = {
     kind: {
       question: "How do you want to install it?",
       installedQuestion: "How did you install the server?",
-      recommended: "(recommended)",
       podman: {
         label: "Podman",
         updates: "Ganbaru server updates itself every day",
@@ -124,8 +124,29 @@ export const sync = {
       },
       anywhere: {
         label: "Anywhere",
-        needs: "Needs Tailscale, an app that connects the server and your devices privately",
-        when: "Your devices sync wherever they have Internet and Tailscale is on",
+        needs: "Needs a VPN, an app that connects the server and your devices privately",
+        when: "Your devices sync wherever they have Internet and the VPN is on",
+      },
+    },
+    vpn: {
+      question: "Which VPN do you want to use?",
+      tailscale: {
+        label: "Tailscale",
+        price: "Free for personal use, with no limit on your devices",
+        privacy: "Encrypts everything between your devices, so its company can't read it",
+        source: "Part of it runs on its company's servers and isn't open source",
+        nas: "Available in the app store of many NAS",
+      },
+      netbird: {
+        label: "NetBird",
+        price: "Free for personal use, with up to 100 devices",
+        privacy: "Encrypts everything between your devices, so its company can't read it",
+        source: "Fully open source, and you can host all of it yourself",
+      },
+      other: {
+        label: "Another one",
+        familiar: "Better if you already use one, such as WireGuard or Headscale",
+        setup: "You set it up on your own, on the server and on each device",
       },
     },
     steps: {
@@ -138,13 +159,18 @@ export const sync = {
       binaryService: "Create the service",
       binaryStart: "Start it, now and after every reboot",
       openPort: "Let your devices connect to it",
-      installTailscale: "Install Tailscale from tailscale.com on the server and on each device, and sign in to the same account",
+      connectVpn: {
+        tailscale: "Install Tailscale from tailscale.com on the server and on each device, and sign in to the same account",
+        netbird: "Install NetBird from netbird.io on the server and on each device, and sign in to the same account",
+        other: "Connect the server and each device to your VPN",
+      },
       findAddress: {
         firstCommand: "On the server, print its address",
         afterInstall: "Print the server's address",
       },
       address: {
         anchor: "Enter the address it printed",
+        vpn: "Enter the address the server has in your VPN",
         relay: "Enter the server's public address, which your VPS provider shows",
       },
       setupCode: "Print a setup code, which works for 10 minutes",

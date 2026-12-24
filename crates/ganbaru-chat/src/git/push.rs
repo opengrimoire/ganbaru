@@ -7,15 +7,17 @@
 //! moved after the person looked cannot change what reaches the remote, and it never forces.
 
 mod commit;
+mod local_remote;
 
 pub use commit::{
     GitWorktreeCommit, GitWorktreeCommitError, MAX_COMMIT_MESSAGE_CHARS, advance_branch,
     commit_tree, normalize_commit_message, worktree_commit,
 };
 
-use super::hardened::{empty_hooks_directory, requested_configuration, shell_quote};
+use super::hardened::requested_configuration;
 use super::{GitCall, GitFolder, require_configured_remote, run, status, validate_branch_name};
 use crate::models::{ChatError, ChatErrorCode, ChatResult};
+use local_remote::LocalRemote;
 use serde::{Deserialize, Serialize};
 
 /// Prefix of the branch refs a push may update on the remote.
@@ -47,7 +49,8 @@ pub enum GitPushTargetError {
     /// configured.
     NoRemote,
     /// The remote has several push URLs, the push URL carries a password or names a transport
-    /// other than HTTPS, HTTP, SSH, Git, or a local path, or a destination is not a plain branch.
+    /// other than HTTPS, HTTP, SSH, Git, or a local path, a local remote configures a hook whose
+    /// name Git options cannot carry, or a destination is not a plain branch.
     Unsupported,
     /// Repository configuration chooses how Git connects or authenticates (a credential helper,
     /// an SSH or proxy command, a proxy, or TLS trust), which an agent could have written.
@@ -100,6 +103,7 @@ pub async fn push_target(
     validate_branch_name(&destination_branch).map_err(|_| GitPushTargetError::Unsupported)?;
     require_no_repository_connection(folder).await?;
     let push_url = single_push_url(folder, &remote).await?;
+    LocalRemote::read(folder, &push_url).await?;
     let object_id = head_commit(folder).await?;
     Ok(GitPushTarget {
         local_branch,
@@ -129,7 +133,9 @@ pub async fn push_object(folder: GitFolder<'_>, target: &GitPushTarget) -> ChatR
         "{}:{BRANCH_REF_PREFIX}{}",
         target.object_id, target.destination_branch
     );
-    let receive_pack = is_local_push_url(&push_url).then(local_receive_pack);
+    let receive_pack = local_remote(folder, &push_url)
+        .await?
+        .map(|remote| remote.receive_pack());
     let mut arguments = vec!["push", "--no-follow-tags", "--recurse-submodules=no"];
     if let Some(receive_pack) = &receive_pack {
         arguments.push(receive_pack);
@@ -154,7 +160,9 @@ pub async fn remote_branch_names_object(
 ) -> ChatResult<bool> {
     let push_url = checked_push_url(folder, target).await?;
     let destination = format!("{BRANCH_REF_PREFIX}{}", target.destination_branch);
-    let upload_pack = is_local_push_url(&push_url).then(local_upload_pack);
+    let upload_pack = local_remote(folder, &push_url)
+        .await?
+        .map(|remote| remote.upload_pack());
     let mut arguments = vec!["ls-remote"];
     if let Some(upload_pack) = &upload_pack {
         arguments.push(upload_pack);
@@ -209,27 +217,14 @@ async fn checked_push_url(folder: GitFolder<'_>, target: &GitPushTarget) -> Chat
     Ok(push_url)
 }
 
-/// The `--receive-pack` option for a remote on this device: its repository's hooks, fsmonitor,
-/// alternate refs command, automatic maintenance, and checked out worktree updates never run.
-/// Git clears `-c` values before starting the local `receive-pack`, so they are part of the
-/// command. The command is run by the shell.
-fn local_receive_pack() -> String {
-    let hooks = shell_quote(empty_hooks_directory().as_os_str());
-    format!(
-        "--receive-pack=git -c core.hooksPath={} -c core.fsmonitor= -c core.alternateRefsCommand= -c receive.autogc=false -c receive.denyCurrentBranch=refuse receive-pack",
-        hooks.to_string_lossy()
-    )
-}
-
-/// The `--upload-pack` option for a remote on this device, which reads its refs without the
-/// remote repository's hooks, fsmonitor, or alternate refs command, as [`local_receive_pack`]
-/// does for a push.
-fn local_upload_pack() -> String {
-    let hooks = shell_quote(empty_hooks_directory().as_os_str());
-    format!(
-        "--upload-pack=git -c core.hooksPath={} -c core.fsmonitor= -c core.alternateRefsCommand= upload-pack",
-        hooks.to_string_lossy()
-    )
+/// The options for the remote repository at `push_url` when it is on this device.
+async fn local_remote(folder: GitFolder<'_>, push_url: &str) -> ChatResult<Option<LocalRemote>> {
+    LocalRemote::read(folder, push_url)
+        .await
+        .map_err(|error| match error {
+            GitPushTargetError::Failed(error) => error,
+            _ => push_conflict("Git push target is unsupported"),
+        })
 }
 
 /// Refuses a folder whose repository configuration chooses how Git connects or authenticates.

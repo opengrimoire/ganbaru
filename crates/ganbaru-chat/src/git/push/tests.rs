@@ -1,9 +1,12 @@
 use super::super::{GitCall, GitFolder, commit, initialize, run, stage};
+use super::local_remote::{LocalRemote, local_path};
 use super::{
     BranchTracking, GitPushTarget, GitPushTargetError, is_local_push_url, is_object_id,
     is_supported_push_url, listing_names_object, push_object, push_target,
     remote_branch_names_object,
 };
+use crate::models::ChatErrorCode;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -938,4 +941,89 @@ async fn a_worktree_commit_signs_and_never_falls_back_to_unsigned() {
         .is_err(),
         "a commit that cannot be signed is not made"
     );
+}
+
+#[test]
+fn local_remote_commands_carry_hook_and_maintenance_values() {
+    let names = BTreeSet::from(["it's".to_string(), "Build all".to_string()]);
+    let remote = LocalRemote::silencing(&names).expect("names should fit in options");
+    for command in [remote.receive_pack(), remote.upload_pack()] {
+        for option in [
+            "-c maintenance.auto=false",
+            "-c gc.auto=0",
+            "-c 'hook.Build all.enabled=false'",
+            r"-c 'hook.it'\''s.enabled=false'",
+        ] {
+            assert!(command.contains(option), "{command}");
+        }
+    }
+    assert!(LocalRemote::silencing(&BTreeSet::from(["a=b".to_string()])).is_none());
+}
+
+#[test]
+fn local_push_urls_name_the_path_git_opens() {
+    for (url, path) in [
+        ("/srv/git/repo.git", "/srv/git/repo.git"),
+        ("../repo%20a", "../repo%20a"),
+        ("file:///srv/my%20repo%zz", "/srv/my repo%zz"),
+        ("file://host/repo", "//host/repo"),
+    ] {
+        assert_eq!(local_path(url).unwrap(), Path::new(path), "{url}");
+    }
+}
+
+/// Configured hooks of a local remote are found through each way to name its repository.
+#[tokio::test]
+async fn a_local_remote_with_a_hook_name_no_option_carries_is_unsupported() {
+    let fixture = PushFixture::new().await;
+    let remote = fixture.remote.path();
+    let configure = async |name: &str| {
+        run(
+            GitFolder::untrusted(remote),
+            &["config", &format!("hook.{name}.event"), "post-receive"],
+            GitCall::User,
+        )
+        .await
+        .expect("remote should configure");
+    };
+    configure("Build all").await;
+    let target = push_target(fixture.folder(), Some("origin"))
+        .await
+        .expect("target should read");
+    push_object(fixture.folder(), &target)
+        .await
+        .expect("the push should succeed");
+    assert!(
+        remote_branch_names_object(fixture.folder(), &target)
+            .await
+            .expect("the remote should list")
+    );
+
+    configure("a=b").await;
+    let error = push_object(fixture.folder(), &target)
+        .await
+        .expect_err("the push should be refused");
+    assert_eq!(error.code, ChatErrorCode::Conflict);
+    let name = remote
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("remote name should be UTF-8");
+    let nested = fixture.work.path().join("nested");
+    fs::create_dir(&nested).expect("nested folder should be created");
+    for url in [
+        fixture.remote.text().to_string(),
+        format!("file://{}", fixture.remote.text()),
+        format!("../{name}"),
+    ] {
+        fixture.git(&["remote", "set-url", "origin", &url]).await;
+        for root in [fixture.work.path(), nested.as_path()] {
+            assert!(
+                matches!(
+                    push_target(GitFolder::untrusted(root), Some("origin")).await,
+                    Err(GitPushTargetError::Unsupported)
+                ),
+                "{url}"
+            );
+        }
+    }
 }

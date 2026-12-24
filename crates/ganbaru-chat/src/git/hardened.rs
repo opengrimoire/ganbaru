@@ -6,10 +6,12 @@
 //! from local or worktree configuration (including files those include) are
 //! replaced by the user's own value from another scope, or by a neutral value.
 //! Populated submodules get the same treatment, since the Git processes that
-//! inspect them read their own repository configuration.
+//! inspect them read their own repository configuration. Internal and
+//! requested runs also start no hook and no program of Git maintenance.
 
 use crate::models::{ChatError, ChatErrorCode};
 use ganbaru_chat_providers::process::{ProcessTree, configure_std_process_tree};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -23,6 +25,8 @@ use std::time::{Duration, Instant};
 
 mod digest;
 mod submodules;
+
+pub(super) use submodules::path_from_bytes;
 
 pub use digest::{
     FolderConfigDigest, FolderConfiguration, MAX_TRUST_DIGEST_FILE_BYTES,
@@ -180,8 +184,9 @@ impl GitPolicy {
 
 /// Reads the effective configuration and settles a trusted policy against
 /// the folder's current digest. Returns the policy to run with and the
-/// listing its hardening needs, which for an untrusted run also carries the
-/// repository entries of populated submodules.
+/// listing its hardening needs. For an untrusted run it also carries the
+/// repository entries of populated submodules, and for a run that silences
+/// hooks every hook that those submodules read.
 fn resolve_policy(
     root: &Path,
     policy: GitPolicy,
@@ -214,7 +219,7 @@ fn resolve_policy(
                 deadline.saturating_sub(started.elapsed()),
                 cancel,
             ) {
-                Ok(current) if current.digest == expected => return Ok((policy, entries)),
+                Ok(current) if current.digest == expected => policy,
                 Ok(_) | Err(GitRunError::Configuration | GitRunError::OutputTooLarge) => {
                     policy.untrusted()
                 }
@@ -226,7 +231,11 @@ fn resolve_policy(
         submodules
             .into_iter()
             .flat_map(|submodule| submodule.entries)
-            .filter(|entry| entry.scope.is_repository()),
+            .filter(|entry| {
+                (policy.neutralizes_repository() && entry.scope.is_repository())
+                    || (policy.silences_hooks()
+                        && classify_key(&entry.key) == Some(CommandKey::ConfiguredHook))
+            }),
     );
     Ok((policy, entries))
 }
@@ -392,7 +401,9 @@ fn config_environment(pairs: &[(&str, &str)], offset: usize) -> Vec<(String, OsS
     environment
 }
 
-/// Parses `git config --list --show-scope -z` output.
+/// Parses `git config --list --show-scope -z` output. Returns `None` for a
+/// malformed listing, and for a command-bearing key that is not valid UTF-8,
+/// because no override could name it.
 pub fn parse_config_listing(bytes: &[u8]) -> Option<Vec<GitConfigEntry>> {
     let mut entries = Vec::new();
     let mut fields = bytes.split(|byte| *byte == 0);
@@ -408,12 +419,19 @@ pub fn parse_config_listing(bytes: &[u8]) -> Option<Vec<GitConfigEntry>> {
             return None;
         }
         let scope = GitConfigScope::parse(std::str::from_utf8(scope).ok()?);
-        let item = String::from_utf8_lossy(item);
-        let (key, value) = match item.split_once('\n') {
-            Some((key, value)) => (key.to_string(), Some(value.to_string())),
-            None => (item.into_owned(), None),
+        let (key, value) = match item.iter().position(|byte| *byte == b'\n') {
+            Some(end) => (&item[..end], Some(&item[end + 1..])),
+            None => (item, None),
         };
-        entries.push(GitConfigEntry { scope, key, value });
+        let key = String::from_utf8_lossy(key);
+        if matches!(key, Cow::Owned(_)) && classify_key(&key).is_some() {
+            return None;
+        }
+        entries.push(GitConfigEntry {
+            scope,
+            key: key.into_owned(),
+            value: value.map(|value| String::from_utf8_lossy(value).into_owned()),
+        });
     }
     Some(entries)
 }
@@ -430,6 +448,12 @@ enum CommandKey {
     AskPass,
     GitProxy,
     HooksPath,
+    /// The command or an event of a hook that configuration defines. The
+    /// overrides are per hook name, not per key.
+    ConfiguredHook,
+    /// A program Git maintenance starts. No value clears the key, so automatic
+    /// maintenance is turned off instead.
+    MaintenanceProgram,
 }
 
 fn classify_key(key: &str) -> Option<CommandKey> {
@@ -442,6 +466,8 @@ fn classify_key(key: &str) -> Option<CommandKey> {
     let kind = match (section, subsection, name) {
         ("core", None, "fsmonitor") => CommandKey::Single(""),
         ("core", None, "hookspath") => CommandKey::HooksPath,
+        ("hook", Some(_), "command" | "event") => CommandKey::ConfiguredHook,
+        ("gc", None, "recentobjectshook") => CommandKey::MaintenanceProgram,
         ("core", None, "sshcommand") => CommandKey::SshCommand,
         ("core", None, "askpass") => CommandKey::AskPass,
         ("core", None, "gitproxy") => CommandKey::GitProxy,
@@ -516,7 +542,7 @@ fn create_private_empty_directory() -> PathBuf {
 /// Computes the overrides for `policy` from the effective configuration.
 ///
 /// `entries` must come from a listing taken with the same environment the run
-/// will use. It is ignored for trusted folders.
+/// will use. For trusted folders only the names of configured hooks matter.
 pub fn hardening_for(
     policy: GitPolicy,
     entries: &[GitConfigEntry],
@@ -548,12 +574,18 @@ pub fn hardening_for(
             ("core.fsmonitor".to_string(), String::new()),
             ("core.hooksPath".to_string(), hooks_path.clone()),
         ]);
+        hardening.config.extend(
+            configured_hook_names(entries)
+                .into_iter()
+                .map(disabled_hook),
+        );
     }
     if policy.is_internal() {
         hardening.config.extend([
             ("commit.gpgSign".to_string(), "false".to_string()),
             ("tag.gpgSign".to_string(), "false".to_string()),
         ]);
+        hardening.config.extend(automatic_maintenance_off());
     }
     if policy.is_requested() {
         // A per-protocol key outranks `protocol.allow`, so repository keys
@@ -618,6 +650,11 @@ pub fn hardening_for(
             .filter(|path| Path::new(path).is_absolute() || path.starts_with("~/"))
             .map_or(hooks_path.clone(), str::to_string);
         hardening.config.push(("core.hooksPath".to_string(), path));
+        for name in
+            configured_hook_names(entries.iter().filter(|entry| entry.scope.is_repository()))
+        {
+            hardening.config.extend(users_hook(name, entries));
+        }
     }
 
     let mut relaxed_filters = BTreeSet::new();
@@ -647,8 +684,14 @@ pub fn hardening_for(
                     }
                 }
             },
-            CommandKey::HooksPath => {
-                // Internal and untrusted runs already set the hooks path.
+            CommandKey::HooksPath | CommandKey::ConfiguredHook => {
+                // Internal and untrusted runs already set the hooks path and
+                // the values of each configured hook.
+            }
+            CommandKey::MaintenanceProgram => {
+                if !policy.is_internal() {
+                    hardening.config.extend(automatic_maintenance_off());
+                }
             }
             CommandKey::SshCommand => {
                 if inherited.git_ssh_command.is_some() {
@@ -706,6 +749,155 @@ pub fn hardening_for(
         }
     }
     hardening
+}
+
+/// Splits `hook.<name>.<variable>` into the hook name, which keeps its case,
+/// and the lowercase variable.
+fn hook_key(key: &str) -> Option<(&str, String)> {
+    let (section, rest) = key.split_once('.')?;
+    let (name, variable) = rest.rsplit_once('.')?;
+    section
+        .eq_ignore_ascii_case("hook")
+        .then(|| (name, variable.to_ascii_lowercase()))
+}
+
+/// Names of the hooks for which `entries` define a command or an event.
+fn configured_hook_names<'a>(
+    entries: impl IntoIterator<Item = &'a GitConfigEntry>,
+) -> BTreeSet<&'a str> {
+    entries
+        .into_iter()
+        .filter(|entry| classify_key(&entry.key) == Some(CommandKey::ConfiguredHook))
+        .filter_map(|entry| hook_key(&entry.key).map(|(name, _)| name))
+        .collect()
+}
+
+fn disabled_hook(name: &str) -> (String, String) {
+    (format!("hook.{name}.enabled"), "false".to_string())
+}
+
+/// Overrides that leave only the user's own definition of the hook `name`, or
+/// turn the hook off when the user defines no command for it.
+fn users_hook(name: &str, entries: &[GitConfigEntry]) -> Vec<(String, String)> {
+    let values = |variable: &str| {
+        entries
+            .iter()
+            .filter(|entry| !entry.scope.is_repository())
+            .filter(|entry| {
+                hook_key(&entry.key).is_some_and(|(entry_name, entry_variable)| {
+                    entry_name == name && entry_variable == variable
+                })
+            })
+            .map(|entry| entry.value.as_deref())
+            .collect::<Vec<_>>()
+    };
+    let Some(command) = values("command").last().copied().flatten() else {
+        return vec![disabled_hook(name)];
+    };
+    // Events add up, and an empty value clears those read before it. The last
+    // recognized value of `enabled` wins, and it is true by default.
+    let events_key = format!("hook.{name}.event");
+    let enabled_key = format!("hook.{name}.enabled");
+    let mut overrides = vec![
+        (format!("hook.{name}.command"), command.to_string()),
+        (events_key.clone(), String::new()),
+    ];
+    overrides.extend(
+        values("event")
+            .into_iter()
+            .flatten()
+            .map(|event| (events_key.clone(), event.to_string())),
+    );
+    overrides.push((enabled_key.clone(), "true".to_string()));
+    overrides.extend(
+        values("enabled")
+            .into_iter()
+            .map(|value| (enabled_key.clone(), value.unwrap_or("true").to_string())),
+    );
+    overrides
+}
+
+/// Settings that keep Git from starting maintenance on its own.
+pub(super) const AUTOMATIC_MAINTENANCE_OFF: [(&str, &str); 2] =
+    [("maintenance.auto", "false"), ("gc.auto", "0")];
+
+fn automatic_maintenance_off() -> impl Iterator<Item = (String, String)> {
+    AUTOMATIC_MAINTENANCE_OFF
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+}
+
+/// Names of the hooks that configuration defines for the repository Git would
+/// open at any of `git_directories`, as a run in `directory` reads it.
+/// Relative Git directories start at `directory`, and those that hold no
+/// repository add only the user's own hooks.
+pub(super) fn repository_hook_names_blocking(
+    directory: &Path,
+    git_directories: &[OsString],
+) -> Result<BTreeSet<String>, GitRunError> {
+    let mut names = BTreeSet::new();
+    for git_directory in git_directories {
+        let entries = read_effective_config(
+            directory,
+            GitPolicy::requested(),
+            &[("GIT_DIR", git_directory)],
+            GIT_CONFIG_READ_DEADLINE,
+            None,
+        )?;
+        names.extend(
+            configured_hook_names(&entries)
+                .into_iter()
+                .map(str::to_string),
+        );
+    }
+    Ok(names)
+}
+
+/// Expands a leading `~` or `~user` in `path` as Git does; other paths are
+/// returned as they are.
+pub(super) fn expand_home_path_blocking(
+    directory: &Path,
+    path: PathBuf,
+) -> Result<PathBuf, GitRunError> {
+    if !path.to_string_lossy().starts_with('~') {
+        return Ok(path);
+    }
+    let policy = GitPolicy::requested();
+    let mut command = base_command(directory);
+    hardening_for(
+        policy,
+        &[],
+        &GitInheritedEnvironment::current(policy),
+        empty_hooks_directory(),
+    )
+    .apply(&mut command);
+    // Git expands the default value of a key that an empty file does not set.
+    command
+        .args(["config", "--file", "-", "--type=path", "--default"])
+        .arg(&path)
+        .args(["--get", "expanded.path"]);
+    let output = execute(
+        command,
+        Some(b""),
+        StdoutSink::Target(GitStdout::Memory(MAX_CONFIG_LISTING_BYTES)),
+        GIT_CONFIG_READ_DEADLINE,
+        None,
+    )?;
+    if !output.status.success() {
+        return Err(GitRunError::Configuration);
+    }
+    path_from_bytes(output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout))
+}
+
+/// The top level of the working tree that contains `directory`, or `None`
+/// outside a working tree.
+pub(super) fn working_tree_top_level_blocking(
+    directory: &Path,
+) -> Result<Option<PathBuf>, GitRunError> {
+    Ok(
+        digest::repository_locations(directory, GIT_CONFIG_READ_DEADLINE, None)?
+            .map(|locations| locations.top_level),
+    )
 }
 
 /// Whether `key` is `protocol.<name>.allow` for any transport name.

@@ -93,6 +93,223 @@ fn internal_policy_disables_hooks_fsmonitor_signing_and_ext_transport() {
     );
 }
 
+fn config_values<'a>(hardening: &'a GitHardening, key: &str) -> Vec<&'a str> {
+    hardening
+        .config
+        .iter()
+        .filter(|(candidate, _)| candidate == key)
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
+#[test]
+fn runs_that_silence_hooks_disable_every_configured_hook() {
+    let entries = [
+        entry(GitConfigScope::Global, "hook.Mine.command", Some("notify")),
+        entry(
+            GitConfigScope::Local,
+            "hook.a.b=c.event",
+            Some("post-commit"),
+        ),
+        entry(GitConfigScope::Worktree, "HOOK.tree.COMMAND", Some("./run")),
+        entry(GitConfigScope::Local, "hook.idle.enabled", Some("true")),
+    ];
+    for policy in [
+        INTERNAL_TRUSTED,
+        INTERNAL_UNTRUSTED,
+        GitPolicy::requested().untrusted(),
+    ] {
+        let hardening = hardening_for(
+            policy,
+            &entries,
+            &GitInheritedEnvironment::default(),
+            hooks(),
+        );
+        for name in ["Mine", "a.b=c", "tree"] {
+            assert_eq!(
+                config_values(&hardening, &format!("hook.{name}.enabled")),
+                ["false"],
+                "{name}"
+            );
+        }
+        assert!(config_values(&hardening, "hook.idle.enabled").is_empty());
+    }
+}
+
+#[test]
+fn internal_runs_never_start_automatic_maintenance() {
+    for policy in [INTERNAL_TRUSTED, INTERNAL_UNTRUSTED] {
+        let hardening = hardening_for(policy, &[], &GitInheritedEnvironment::default(), hooks());
+        assert_eq!(config_values(&hardening, "maintenance.auto"), ["false"]);
+        assert_eq!(config_values(&hardening, "gc.auto"), ["0"]);
+    }
+}
+
+#[test]
+fn untrusted_user_runs_skip_maintenance_only_when_the_repository_names_a_program_for_it() {
+    let maintenance = |scope| {
+        let hardening = hardening_for(
+            USER_UNTRUSTED,
+            &[entry(scope, "gc.recentObjectsHook", Some("./recent"))],
+            &GitInheritedEnvironment::default(),
+            hooks(),
+        );
+        (
+            config_value(&hardening, "maintenance.auto").map(str::to_string),
+            config_value(&hardening, "gc.auto").map(str::to_string),
+        )
+    };
+    assert_eq!(
+        maintenance(GitConfigScope::Local),
+        (Some("false".to_string()), Some("0".to_string()))
+    );
+    assert_eq!(maintenance(GitConfigScope::Global), (None, None));
+}
+
+#[test]
+fn untrusted_user_runs_keep_only_the_users_own_configured_hooks() {
+    let entries = [
+        entry(GitConfigScope::Global, "hook.lint.command", Some("my-lint")),
+        entry(
+            GitConfigScope::Global,
+            "hook.lint.event",
+            Some("pre-commit"),
+        ),
+        entry(GitConfigScope::Global, "hook.lint.event", Some("pre-push")),
+        entry(GitConfigScope::Global, "hook.own.command", Some("notify")),
+        entry(
+            GitConfigScope::Global,
+            "hook.own.event",
+            Some("post-commit"),
+        ),
+        entry(GitConfigScope::Global, "hook.off.command", Some("notify")),
+        entry(GitConfigScope::Global, "hook.off.enabled", Some("false")),
+        entry(GitConfigScope::Local, "hook.lint.command", Some("./run")),
+        entry(GitConfigScope::Local, "hook.lint.event", Some("post-merge")),
+        entry(GitConfigScope::Local, "hook.lint.enabled", Some("false")),
+        entry(GitConfigScope::Local, "hook.off.event", Some("post-merge")),
+        entry(GitConfigScope::Local, "hook.repo.command", Some("./run")),
+        entry(GitConfigScope::Local, "hook.repo.event", Some("post-merge")),
+    ];
+    let hardening = hardening_for(
+        USER_UNTRUSTED,
+        &entries,
+        &GitInheritedEnvironment::default(),
+        hooks(),
+    );
+    assert_eq!(config_values(&hardening, "hook.lint.command"), ["my-lint"]);
+    assert_eq!(
+        config_values(&hardening, "hook.lint.event"),
+        ["", "pre-commit", "pre-push"]
+    );
+    assert_eq!(config_values(&hardening, "hook.lint.enabled"), ["true"]);
+    assert_eq!(
+        config_value(&hardening, "hook.off.enabled"),
+        Some("false"),
+        "a hook the user turned off stays off"
+    );
+    assert_eq!(config_values(&hardening, "hook.repo.enabled"), ["false"]);
+    assert!(
+        !hardening
+            .config
+            .iter()
+            .any(|(key, _)| key.starts_with("hook.own.")),
+        "a hook the repository does not touch needs no override"
+    );
+
+    let trusted = hardening_for(
+        USER_TRUSTED,
+        &entries,
+        &GitInheritedEnvironment::default(),
+        hooks(),
+    );
+    assert!(
+        !trusted
+            .config
+            .iter()
+            .any(|(key, _)| key.starts_with("hook."))
+    );
+}
+
+#[test]
+fn listings_reject_only_command_keys_that_are_not_utf8() {
+    assert_eq!(
+        parse_config_listing(b"local\0hook.\xff.command\n./run\0"),
+        None
+    );
+    assert!(parse_config_listing(b"local\0branch.\xff.remote\norigin\0").is_some());
+    assert!(parse_config_listing(b"local\0hook.a.command\n./\xff\0").is_some());
+}
+
+#[test]
+fn digest_covers_configured_hooks_and_maintenance_programs() {
+    for key in [
+        "hook.build.command",
+        "hook.build.event",
+        "gc.recentObjectsHook",
+    ] {
+        let repository = TestRepository::new();
+        repository.git(&["config", key, "first"]);
+        let first = repository.configuration();
+        assert!(!first.git_is_empty, "{key}");
+        repository.git(&["config", key, "second"]);
+        assert_ne!(repository.configuration().git, first.git, "{key}");
+    }
+}
+
+#[test]
+fn runs_that_silence_hooks_read_those_of_populated_submodules() {
+    let repository = TestRepository::new();
+    let inner = repository.root.join("sub");
+    fs::create_dir(&inner).expect("submodule directory should be created");
+    repository.git(&["-C", "sub", "init", "--quiet"]);
+    repository.git(&[
+        "-C",
+        "sub",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "test: x",
+    ]);
+    repository.git(&["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
+    repository.git(&["-C", "sub", "config", "hook.nested.command", "./run"]);
+    repository.git(&["-C", "sub", "config", "core.editor", "./edit"]);
+    let trust = GitFolderTrust::Trusted(repository.configuration().git);
+    let resolve = |policy| {
+        super::resolve_policy(
+            &repository.root,
+            policy,
+            &repository.environment(),
+            TEST_DEADLINE,
+            None,
+        )
+        .expect("configuration should resolve")
+    };
+
+    let (policy, entries) = resolve(GitPolicy::internal(trust));
+    assert_eq!(policy.trust, trust);
+    let hardening = hardening_for(
+        policy,
+        &entries,
+        &GitInheritedEnvironment::default(),
+        hooks(),
+    );
+    assert_eq!(config_values(&hardening, "hook.nested.enabled"), ["false"]);
+    assert!(!entries.iter().any(|entry| entry.key == "core.editor"));
+
+    let (_, entries) = resolve(INTERNAL_UNTRUSTED);
+    assert!(entries.iter().any(|entry| entry.key == "core.editor"));
+
+    let (policy, entries) = resolve(GitPolicy::user(trust));
+    assert_eq!(policy.trust, trust);
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.key.starts_with("hook.nested."))
+    );
+}
+
 #[test]
 fn repository_programs_fall_back_to_the_users_value_or_a_neutral_value() {
     let entries = [
@@ -1024,6 +1241,16 @@ fn digest_ignores_ordinary_keys_and_command_scope_entries() {
         "origin",
         "https://example.invalid/repo.git",
     ]);
+    for (key, value) in [
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.partialCloneFilter", "blob:none"),
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+        ("maintenance.strategy", "incremental"),
+        ("hook.idle.enabled", "false"),
+    ] {
+        repository.git(&["config", key, value]);
+    }
     assert_eq!(repository.configuration().git, initial.git);
     assert!(repository.configuration().git_is_empty);
 

@@ -496,7 +496,7 @@ Preview webviews never share web data with the app's own webviews or with anothe
 
 Every Git and hosted CLI spawn goes through one hardened runner with a deadline, bounded output, and process-tree termination. Each run has an origin and the folder's trust:
 
-- Internal runs (status, listings, diffs, checkpoints, restores, probes) never execute hooks, fsmonitor, or signing, and never use the `ext` transport.
+- Internal runs (status, listings, diffs, checkpoints, restores, probes) never execute hooks, fsmonitor, or signing, and never use the `ext` transport. This includes hooks that configuration defines. They also start no automatic maintenance.
 - User-initiated commands in trusted folders apply repository configuration and hooks exactly as the user's terminal does.
 - In untrusted folders, the user's global value or a neutral value replaces every program that local, worktree, or submodule configuration defines, such as pagers, editors, diff tools, filters other than standard LFS, credential helpers, SSH commands, and proxies. System and global configuration stays, so results match the terminal.
 
@@ -506,7 +506,7 @@ Push, pull, and fetch accept only configured remotes and plain branch names. A r
 
 Trust is a device-local record per folder that holds two digests:
 
-- The Git digest covers command-bearing keys of local and worktree configuration and the hooks directory, for the folder and each populated submodule. It leaves out ordinary keys such as remotes, branches, and identity, so everyday work never asks again.
+- The Git digest covers command-bearing keys of local and worktree configuration, configured hooks, and the hooks directory, for the folder and each populated submodule. It leaves out ordinary keys such as remotes, branches, and identity, so everyday work never asks again.
 - The provider digest covers project provider configuration that can run commands, as listed in [Project provider configuration](#project-provider-configuration).
 
 Trust decisions follow these rules:

@@ -424,3 +424,42 @@ fn temporary_indexes_live_in_private_random_directories_removed_on_drop() {
     drop(first);
     assert!(!directory.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn checkpoint_capture_runs_no_configured_hook() {
+    let repository = TestRepository::new();
+    repository.write("tracked.txt", b"base\n");
+    repository.commit_all();
+    let marker = repository.0.join(".git/marker");
+    let command = format!("echo ran >> '{}'", marker.display());
+    run_git(&repository.0, &["config", "hook.probe.command", &command]);
+    for event in ["reference-transaction", "post-index-change"] {
+        run_git(
+            &repository.0,
+            &["config", "--add", "hook.probe.event", event],
+        );
+    }
+    repository.write("tracked.txt", b"changed\n");
+    capture(&repository, "configured-hook", None);
+    if !git_runs_configured_hooks() {
+        return;
+    }
+    assert!(!marker.exists(), "a configured hook ran");
+    run_git(&repository.0, &["branch", "probe"]);
+    assert!(
+        marker.exists(),
+        "the fixture should run its hook outside Ganbaru"
+    );
+}
+
+/// Git runs hooks that configuration defines from version 2.54.
+#[cfg(unix)]
+fn git_runs_configured_hooks() -> bool {
+    let version = run_git(Path::new("."), &["version"]);
+    let mut numbers = version
+        .trim_start_matches("git version ")
+        .split('.')
+        .map_while(|number| number.parse::<u32>().ok());
+    (numbers.next(), numbers.next()) >= (Some(2), Some(54))
+}

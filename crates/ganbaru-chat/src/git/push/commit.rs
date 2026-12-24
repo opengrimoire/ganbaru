@@ -7,7 +7,8 @@
 //! person's configuration signs, and the changed paths, and at confirmation snapshots again and
 //! commits that exact tree on the recorded parent with the person's identity and signing. Every
 //! run is a confirmed agent request (see [`crate::git::hardened::GitOrigin::Requested`]), so no hook,
-//! filter, or signing program from the repository's own configuration runs.
+//! filter, or signing program from the repository's own configuration runs. The folder's
+//! trust only decides whether it may keep its files outside the directory that holds `.git`.
 
 use super::super::{
     GitCall, GitFolder, GitOutput, GitStorage, MAX_GIT_OUTPUT_BYTES, run, run_bounded,
@@ -186,9 +187,13 @@ pub async fn advance_branch(
         GitCall::Requested,
     )
     .await?;
-    run(folder, &["reset", "-q", "--mixed"], GitCall::Requested)
-        .await
-        .map(|_| ())
+    run(
+        folder,
+        &["reset", "-q", "--mixed"],
+        GitCall::RequestedChange,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// The tree a private index holds after loading `parent` and adding every change under the
@@ -209,7 +214,7 @@ async fn run_indexed(
     run_bounded_with_storage(
         folder,
         arguments,
-        GitCall::Requested,
+        GitCall::RequestedChange,
         None,
         MAX_GIT_OUTPUT_BYTES,
         None,

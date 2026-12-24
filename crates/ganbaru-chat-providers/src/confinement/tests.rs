@@ -76,6 +76,50 @@ fn toolchain_folders_never_open_the_home_or_folder_ancestors() {
 }
 
 #[test]
+fn toolchain_folders_inside_the_working_folder_get_no_grant_of_their_own() {
+    let workspace = Path::new("/data/vault/projects/site");
+    let directories = toolchain_directories(
+        [
+            "/data/vault/projects/site/node_modules/.bin",
+            "/data/vault/projects/site/tools",
+            "/home/person/site-link/tools",
+            "/data/vault/projects/site-tools/bin",
+            "/home/person/.cargo/bin",
+        ]
+        .map(PathBuf::from),
+        Some(Path::new("/home/person")),
+        workspace,
+        |path| match path.to_str() {
+            Some("/data/vault/projects/site/tools" | "/home/person/site-link/tools") => {
+                Some(PathBuf::from("/srv/shared/tools"))
+            }
+            Some("/home/person/site-link") => Some(workspace.to_path_buf()),
+            _ => Some(path.to_path_buf()),
+        },
+    );
+    assert_eq!(
+        directories,
+        vec![
+            PathBuf::from("/data/vault/projects/site-tools/bin"),
+            PathBuf::from("/home/person/.cargo/bin"),
+        ]
+    );
+}
+
+#[test]
+fn confined_commands_keep_the_search_path_of_the_app() {
+    let workspace = crate::probe_directory::ProbeDirectory::create().unwrap();
+    let temporary = crate::probe_directory::ProbeDirectory::create().unwrap();
+    let commands =
+        super::terminal::ConfinedCommands::prepare(&workspace, &temporary, &[], PROVIDER).unwrap();
+    let path = commands
+        .environment
+        .iter()
+        .find_map(|(name, value)| (name == "PATH").then_some(value));
+    assert_eq!(path.cloned(), std::env::var_os("PATH"));
+}
+
+#[test]
 fn terminal_commands_write_the_folder_and_have_no_network() {
     let workspace = Path::new("/data/vault/projects/site");
     let temporary = Path::new("/tmp/ganbaru-confined-b");

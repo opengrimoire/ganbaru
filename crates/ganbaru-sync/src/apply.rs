@@ -905,7 +905,8 @@ async fn admitted_rows<'a>(
                     && merge::row_state(conn, change.table, change.row.as_str())
                         .await?
                         .is_none()
-                    && !exclusion::created_late(conn, change.table, change.row.as_str()).await?
+                    && !exclusion::created_late(conn, op.space, change.table, change.row.as_str())
+                        .await?
                 {
                     if containment::covers_collision(conn, op, &unknown, key.0, key.1).await? {
                         unknown.collide(key);

@@ -629,6 +629,70 @@ async fn accepting_creates_an_active_contact_with_the_chosen_trust() {
 }
 
 #[tokio::test]
+async fn an_accepted_request_answers_accepted_only_while_its_requester_is_an_active_contact() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    let requester_key = requester.key.public_key().to_text();
+    let now = store::now();
+    let status = async || {
+        requests::request_state(
+            &pool,
+            "contact-one",
+            &requester_key,
+            9,
+            &requester.status_signature("contact-one", 9),
+        )
+        .await
+        .unwrap()
+    };
+    deliver(&pool, &recipient, &requester, "contact-one").await;
+    let row = store::received_request_by_peer(&pool, &requester_key, "contact-one")
+        .await
+        .unwrap()
+        .unwrap();
+    requests::accept_request(
+        &pool,
+        &row.id,
+        row.revision,
+        TrustKind::NotAllowed,
+        TrustKind::NotAllowed,
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status().await, StatusOutcome::Accepted);
+
+    let contact = store::list_contacts(&pool).await.unwrap().remove(0);
+    assert!(
+        store::remove_contact(
+            &pool,
+            &contact.id,
+            contact.revision,
+            ContactState::Active,
+            now
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(status().await, StatusOutcome::Pending);
+
+    // Adding the person again answers as before.
+    sqlx::query("UPDATE contacts SET state = 'active' WHERE id = ?")
+        .bind(&contact.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status().await, StatusOutcome::Accepted);
+
+    sqlx::query("DELETE FROM contacts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status().await, StatusOutcome::Pending);
+}
+
+#[tokio::test]
 async fn accepting_with_a_stale_revision_is_a_conflict() {
     let pool = migrated_memory_pool().await;
     let recipient = Person::new("Recipient");

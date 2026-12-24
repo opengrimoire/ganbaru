@@ -13,7 +13,7 @@ Related log entries:
 
 - A child space entry is a bind that also introduces the child space by its charter digest.
 - A member child entry does the same for a private Chat channel or conversation that a member founds. The member's device signs it. The parent's anchor sequences it only for a live device of an active member of a shared space, and with `manage_channels` for a channel.
-- A child anchor entry repoints a member child at the device that took its anchor. The anchor needs proof from the child's log of a handover to that device at a higher epoch.
+- A child anchor entry repoints a member child at the device that took its anchor. The anchor needs proof from the child's log of a handover to that device at a higher epoch. While the person of the device that the bind names is still a member, only that person's devices move the bind. After that person leaves, only the device that took the anchor moves it to itself.
 - A scope bind entry names a space the replica already records.
 
 ## Home resolution
@@ -34,6 +34,8 @@ A captured change seals into a space only when its row lives there. The seal res
 Before signing, the seal checks the finished change list once more, and any change outside the sealed space aborts the seal.
 
 ## Containment
+
+Deleting a Chat channel deletes its conversation only when both rows live in the same space.
 
 A replica applies an operation of a space only when every change stays in that space:
 

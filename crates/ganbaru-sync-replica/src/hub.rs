@@ -731,9 +731,14 @@ impl SyncHub {
         };
         // A space whose join on this device ended waits for its purge, and is served like one
         // the hub does not hold.
-        let ended = crate::service::join::load_ended_spaces(&vault.pool, &vault.device_id)
-            .await
-            .map_err(HubError::failed)?;
+        let ended = crate::service::join::load_ended_spaces(
+            &vault.pool,
+            &Engine::vault(),
+            &vault.vault_id,
+            &vault.device_id,
+        )
+        .await
+        .map_err(HubError::failed)?;
         contexts.retain(|ctx| !ended.contains(&ctx.space));
         if contexts.is_empty() {
             return Err(HubError::unavailable(

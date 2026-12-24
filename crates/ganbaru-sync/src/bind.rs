@@ -850,7 +850,7 @@ pub(crate) async fn classify<'a>(
             created.insert(key);
         } else if recorded.is_none() && !created.contains(&key) && !reach_dropped {
             unknown |= merge::row_state(conn, change.table, key.1).await?.is_none()
-                && !exclusion::created_late(conn, change.table, key.1).await?;
+                && !exclusion::created_late(conn, op.space, change.table, key.1).await?;
         }
         match bound {
             Some(bound) if op.seq <= bound.cutoff(op.writer) => {

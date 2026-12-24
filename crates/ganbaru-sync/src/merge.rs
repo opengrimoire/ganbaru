@@ -905,7 +905,7 @@ pub(crate) async fn apply_change(
             == 1
     } else if row_state(conn, change.table, key).await?.is_some() {
         false
-    } else if exclusion::created_late(conn, change.table, key).await? {
+    } else if exclusion::created_late(conn, batch.space, change.table, key).await? {
         // An honest operation that saw a late create of a removed device writes the row, which
         // stays hidden as a late change until an admin restores it.
         sqlx::query(

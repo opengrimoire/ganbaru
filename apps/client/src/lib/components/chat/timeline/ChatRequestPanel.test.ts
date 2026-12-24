@@ -155,6 +155,24 @@ describe("ChatRequestPanel", () => {
     expect(body.querySelector("[data-testid='session-grants']")).toBeNull();
   });
 
+  it("shows a mark for hidden characters and returns the decision unchanged", async () => {
+    const resolve = vi.spyOn(getChat(), "resolveApproval").mockResolvedValue();
+    const pending = approval({
+      title: "Approve\u{200B} Bash",
+      subject: { kind: "command", text: "echo \u{202E}txt", location: "/srv/a\u{AD}b", truncated: false },
+      sessionGrants: [],
+    });
+    const body = setup(pending);
+    await tick();
+    expect(body.querySelector("header")?.textContent).toContain("Approve[U+200B] Bash");
+    const subject = body.querySelector("[data-testid='approval-subject']");
+    expect(subject?.querySelector("pre")?.textContent).toBe("echo [U+202E]txt");
+    expect(subject?.textContent).toContain("/srv/a[U+00AD]b");
+    body.querySelector<HTMLButtonElement>(".request-actions button")?.click();
+    await tick();
+    expect(resolve).toHaveBeenCalledWith(pending, { kind: "allow_once", providerOptionId: "allow", updatedToolInput: null }, false);
+  });
+
   it("withholds allow for session when its grants cannot be read", async () => {
     const body = setup(approval({
       title: "Approve Bash",

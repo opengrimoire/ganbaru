@@ -1,5 +1,33 @@
+use super::reads::requested_call;
 use super::value::*;
 use super::*;
+
+/// The ID of a permission request record.
+pub(super) fn permission_request_id(
+    properties: &Map<String, Value>,
+) -> ChatResult<ProviderRequestId> {
+    let id = identifier(properties, "id", "permission ID")?;
+    ProviderRequestId::new(id.to_string()).map_err(|_| protocol_error("permission ID"))
+}
+
+/// The whole command of a shell request, or none when the request does not carry it. The patterns
+/// that OpenCode derives from a command can leave out part of it.
+fn command_subject(
+    permission: &str,
+    metadata: Option<&Map<String, Value>>,
+) -> Option<ApprovalSubject> {
+    let command = metadata
+        .filter(|_| permission == "bash")
+        .and_then(|metadata| text(metadata, "command"))
+        .filter(|command| !command.trim().is_empty())?;
+    let (text, truncated) = bounded_subject(command);
+    Some(ApprovalSubject {
+        kind: ApprovalSubjectKind::Command,
+        text,
+        location: None,
+        truncated,
+    })
+}
 
 impl OpenCodeEventNormalizer {
     pub(super) fn permission_asked(
@@ -7,7 +35,8 @@ impl OpenCodeEventNormalizer {
         state: &mut OpenCodeRouteState,
         properties: &Map<String, Value>,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
-        let id = identifier(properties, "id", "permission ID")?;
+        let request_id = permission_request_id(properties)?;
+        let id = request_id.as_str();
         let permission =
             text(properties, "permission").ok_or_else(|| protocol_error("permission kind"))?;
         let patterns = properties
@@ -25,16 +54,34 @@ impl OpenCodeEventNormalizer {
             .map(str::to_string)
             .collect::<Vec<_>>();
         let organizational = state.organizational.is_some();
-        if state
-            .organizational
-            .as_ref()
-            .is_some_and(|policy| !policy.admits(permission, &requested_patterns, state.modes))
-        {
-            let request_id = ProviderRequestId::new(id.to_string())
-                .map_err(|_| protocol_error("permission ID"))?;
-            state.auto_answered_permissions.insert(id.to_string());
-            state.auto_reject_queue.push(request_id);
-            return Ok(Vec::new());
+        let metadata = properties.get("metadata").and_then(Value::as_object);
+        if let Some(policy) = state.organizational.as_ref() {
+            let call = (permission == "read")
+                .then(|| requested_call(properties))
+                .flatten();
+            let read_path = call.as_ref().and_then(|call| state.read_paths.get(call));
+            if let (Some(call), None) = (&call, read_path) {
+                let call = call.clone();
+                state.await_read_path(request_id, call);
+                return Ok(Vec::new());
+            }
+            let route = policy.route(
+                OpenCodePermissionRequest {
+                    permission,
+                    patterns: &requested_patterns,
+                    metadata,
+                    read_path: read_path.map(String::as_str),
+                },
+                state.modes,
+            );
+            match route {
+                OpenCodePermissionRoute::Ask => {}
+                OpenCodePermissionRoute::Allow | OpenCodePermissionRoute::Reject => {
+                    let allowed = route == OpenCodePermissionRoute::Allow;
+                    state.answer_without_asking(request_id, allowed);
+                    return Ok(Vec::new());
+                }
+            }
         }
         let mut decisions = vec![
             ApprovalDecisionOption {
@@ -72,8 +119,6 @@ impl OpenCodeEventNormalizer {
             .map(|value| bounded_text(value, 4096))
             .collect::<Vec<_>>()
             .join("\n");
-        let request_id =
-            ProviderRequestId::new(id.to_string()).map_err(|_| protocol_error("permission ID"))?;
         let covered =
             !organizational && state.session_rules.covers(permission, &requested_patterns);
         state.pending_permissions.insert(
@@ -105,7 +150,7 @@ impl OpenCodeEventNormalizer {
                 detail: (!detail.is_empty()).then_some(detail),
                 allowed_decisions: decisions,
                 safe_payload: safe_shape(&Value::Object(properties.clone())),
-                subject: None,
+                subject: command_subject(permission, metadata),
                 session_grants,
             }),
         )?];
@@ -138,8 +183,11 @@ impl OpenCodeEventNormalizer {
         properties: &Map<String, Value>,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let id = identifier(properties, "requestID", "permission reply ID")?;
+        let request_id = ProviderRequestId::new(id.to_string())
+            .map_err(|_| protocol_error("permission reply ID"))?;
         state.pending_permissions.remove(id);
-        if state.auto_answered_permissions.remove(id) {
+        let unresolved = state.forget_unresolved_read(&request_id);
+        if state.auto_answered_permissions.remove(id) || unresolved {
             return Ok(Vec::new());
         }
         let reply = text(properties, "reply").ok_or_else(|| protocol_error("permission reply"))?;
@@ -151,8 +199,6 @@ impl OpenCodeEventNormalizer {
             "reject" => ApprovalDecisionKind::Deny,
             _ => return Err(protocol_error("permission reply")),
         };
-        let request_id = ProviderRequestId::new(id.to_string())
-            .map_err(|_| protocol_error("permission reply ID"))?;
         Ok(vec![self.event_with_request(
             state,
             "permission.replied",

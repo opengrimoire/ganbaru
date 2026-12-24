@@ -237,7 +237,7 @@ describe("Project working folder settings", () => {
     action(menu, "Revoke trust").click();
     await vi.waitFor(() => expect(trustApi.revokeProjectWorkingFolderTrust).toHaveBeenCalledExactlyOnceWith("external"));
     menu = await openFolderOptions("external");
-    await vi.waitFor(() => expect(menu.textContent).toContain("Hooks and repository programs are off on this device"));
+    await vi.waitFor(() => expect(menu.textContent).toContain("Hooks, programs, and connection settings of the repository are off on this device"));
     expect(chat.workingFolders.find((entry) => entry.workingFolder.id === "external")?.trust).toBe("untrusted");
     expect(dirty).not.toHaveBeenCalledWith(true);
   });

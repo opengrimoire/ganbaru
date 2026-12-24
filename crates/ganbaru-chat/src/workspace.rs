@@ -415,7 +415,8 @@ pub fn worktree_project_configuration_refused_error(
 /// Error returned when a provider would load covered paths whose content
 /// passed the digest bounds, so no decision can vouch for it. Trusting the
 /// folder cannot settle this, so the details name no folder to ask about.
-/// `paths` are fixed covered paths, not folder-controlled names.
+/// `paths` are fixed covered paths, after `../` for a parent folder, and not
+/// folder-controlled names.
 pub fn exceeded_project_configuration_error(paths: &[&str]) -> ChatError {
     ChatError::new(
         ChatErrorCode::ConfigurationInvalid,

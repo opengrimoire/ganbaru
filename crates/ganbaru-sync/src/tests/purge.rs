@@ -310,3 +310,43 @@ fn a_purge_deletes_personal_rows_that_cascade_from_the_space_as_captured_edits()
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
+
+#[test]
+fn a_purge_removes_the_late_changes_of_its_space_and_no_others() {
+    block_on(async {
+        let mut replica = Replica::new(0, 654).await;
+        let mut shared = Shared::found(&mut replica, PROJECT, 83).await;
+        shared.root(&mut replica, PROJECT, "active").await;
+        replica.exec(&format!("{NOTE_SQL}{}", project_sql())).await;
+        replica.seal().await.unwrap();
+        shared.seal(&mut replica).await;
+        // The shared space keeps one entry of a row it homes and one of a row that never landed.
+        let entries = [
+            (shared.ctx.space, projects::PROJECTS_TABLE, PROJECT),
+            (shared.ctx.space, projects::TASKS_TABLE, "task-never"),
+            (replica.ctx.space, quick_notes::NOTES_TABLE, "note-1"),
+        ];
+        for (space, table, key) in entries {
+            replica
+                .exec(&format!(
+                    "INSERT INTO sync_late_changes
+                         (space_id, removal_revision, table_id, row_key, change)
+                     VALUES (x'{}', 2, {}, '{key}', 'values')",
+                    hex(space.as_bytes()),
+                    table.0
+                ))
+                .await;
+        }
+        let device = replica.device_id.clone();
+
+        purge(&mut replica, &shared.ctx, &device).await.unwrap();
+
+        assert_eq!(
+            replica
+                .scalar_text("SELECT group_concat(row_key) FROM sync_late_changes")
+                .await
+                .as_deref(),
+            Some("note-1")
+        );
+    });
+}

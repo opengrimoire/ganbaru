@@ -19,7 +19,9 @@
 //!   imported one; the gate is cleared in the transaction that records the join as joined. When
 //!   the anchor is unreachable and the log names a relay, the records and a head the anchor
 //!   signed for this device come through the relay instead, see [`crate::relay::head`].
-//! - A join that ended after its import began purges the space and drops its keys.
+//! - A join that ended after its import began purges the space and drops its keys. A refused or
+//!   lapsed join leaves a space alone that this device holds through its parent, see
+//!   [`EndedSpaces`].
 
 use crate::client::{PeerIds, SyncTransport};
 use crate::keys::SpaceKeys;
@@ -41,7 +43,7 @@ use ganbaru_sync_network::dial::validate_dial_endpoint;
 use ganbaru_sync_network::pairing::PairingManager;
 use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -105,6 +107,11 @@ pub trait JoinSteps {
     /// Saves the record of the join, ranked against the stored one.
     async fn save(&self, record: &JoinRecord) -> Result<(), String>;
 
+    /// Whether this device holds `space` through its parent, so that a refused or lapsed join
+    /// of it purges nothing. A copy that still waits for its confirmation counts only when the
+    /// parent's own log binds the space.
+    async fn held_through_parent(&self, space: SpaceId) -> Result<bool, String>;
+
     /// Removes everything of `space` from this device: rows, log, and writer files. A space
     /// this device no longer holds purges as a no-op, so a purge a crash interrupted runs again.
     async fn purge(&self, space: SpaceId) -> Result<(), String>;
@@ -119,7 +126,8 @@ pub enum JoinProgress {
     Confirming,
     /// The space is usable.
     Joined,
-    /// The join ended; the space, if any, is purged.
+    /// The join ended; the space, if any, is purged unless this device holds it through its
+    /// parent.
     Ended,
 }
 
@@ -147,9 +155,10 @@ pub async fn advance<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<JoinPro
         JoinPhase::AwaitingEnrollment | JoinPhase::Importing { .. } => JoinProgress::Waiting,
         JoinPhase::Confirming { .. } => JoinProgress::Confirming,
         JoinPhase::Joined => JoinProgress::Joined,
-        JoinPhase::Ended(_) => {
+        JoinPhase::Ended(end) => {
+            let failed = matches!(end, JoinEnd::Refused | JoinEnd::Lapsed);
             steps.save(&join.record()).await?;
-            if join.needs_purge() {
+            if join.needs_purge() && !(failed && steps.held_through_parent(join.space()).await?) {
                 steps.purge(join.space()).await?;
             }
             JoinProgress::Ended
@@ -607,6 +616,21 @@ impl JoinSteps for AnchorJoinSteps<'_> {
         upsert(&mut conn, &join_row(record)).await.map(|_| ())
     }
 
+    async fn held_through_parent(&self, space: SpaceId) -> Result<bool, String> {
+        let stored = load_records(self.pool).await?;
+        let lost = lost_spaces(&stored);
+        let mut conn = self.conn().await?;
+        let held = held_spaces(
+            &mut conn,
+            self.engine,
+            self.vault_id,
+            self.device_id,
+            &BTreeSet::from([space]),
+        )
+        .await?;
+        Ok(through_parent(space, &held, &lost))
+    }
+
     async fn purge(&self, space: SpaceId) -> Result<(), String> {
         let mut changes = DomainChanges::default();
         let outcome = purge_held_space(
@@ -775,36 +799,230 @@ fn ends_person_join(stored: Option<&JoinRecord>) -> bool {
     !stored.is_some_and(|record| matches!(record.status, JoinStatus::Joined { .. }))
 }
 
-/// The spaces whose join ended for `device_id` and that no open join names again. A join
-/// record belongs to the person and names whichever device last drove it, so an end counts
-/// here when the record names this device (refused, lapsed, removed, or left), or when it ends
-/// the person's access whatever device it names (removed or left): a sibling's removal or
-/// leave reaches every device of the person, while a sibling's refusal or lapse concerns that
-/// sibling alone. Such a space seals, exchanges, and serves nothing on the device, and every
-/// pass purges it until the purge succeeds.
-pub fn ended_spaces(stored: &CollaborationRecords, device_id: &str) -> BTreeSet<SpaceId> {
-    let records = || stored.joins.values();
-    let open: BTreeSet<SpaceId> = records()
+/// The spaces whose join ended on this device. Such a space seals, exchanges, and serves
+/// nothing on the device, and every pass purges it until the purge succeeds. No space an open
+/// join names is among them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EndedSpaces {
+    /// Spaces the person was removed from or left, on whichever device.
+    pub lost: BTreeSet<SpaceId>,
+    /// Spaces a join of this device was refused or lapsed for and that this device does not
+    /// hold through their parent. The invitation alone named such a space, so its end says
+    /// nothing about access the space's parent gives.
+    pub failed: BTreeSet<SpaceId>,
+}
+
+impl EndedSpaces {
+    /// Whether the join of `space` ended.
+    pub fn contains(&self, space: &SpaceId) -> bool {
+        self.lost.contains(space) || self.failed.contains(space)
+    }
+
+    /// Every space whose join ended, ascending.
+    pub fn all(&self) -> BTreeSet<SpaceId> {
+        self.lost.union(&self.failed).copied().collect()
+    }
+}
+
+/// The spaces an open join names.
+fn open_spaces(stored: &CollaborationRecords) -> BTreeSet<SpaceId> {
+    stored
+        .joins
+        .values()
         .filter(|record| !matches!(record.status, JoinStatus::Ended(_)))
         .map(|record| record.space)
-        .collect();
-    records()
-        .filter(|record| match record.status {
-            JoinStatus::Ended(JoinEnd::Removed | JoinEnd::Left) => true,
-            JoinStatus::Ended(JoinEnd::Refused | JoinEnd::Lapsed) => record.device == device_id,
-            JoinStatus::Waiting | JoinStatus::Joined { .. } => false,
+        .collect()
+}
+
+/// The spaces the person was removed from or left and that no open join names again. A join
+/// record belongs to the person and names whichever device last drove it, so a sibling's
+/// removal or leave counts on every device of the person.
+fn lost_spaces(stored: &CollaborationRecords) -> BTreeSet<SpaceId> {
+    let open = open_spaces(stored);
+    stored
+        .joins
+        .values()
+        .filter(|record| {
+            matches!(
+                record.status,
+                JoinStatus::Ended(JoinEnd::Removed | JoinEnd::Left)
+            )
         })
         .map(|record| record.space)
         .filter(|space| !open.contains(space))
         .collect()
 }
 
-/// The ended spaces of `device_id`, see [`ended_spaces`], read from the stored records.
+/// The spaces a join of `device_id` was refused or lapsed for and that no open join names. A
+/// sibling's refusal or lapse concerns that sibling alone.
+fn failed_spaces(stored: &CollaborationRecords, device_id: &str) -> BTreeSet<SpaceId> {
+    let open = open_spaces(stored);
+    stored
+        .joins
+        .values()
+        .filter(|record| {
+            matches!(
+                record.status,
+                JoinStatus::Ended(JoinEnd::Refused | JoinEnd::Lapsed)
+            ) && record.device == device_id
+        })
+        .map(|record| record.space)
+        .filter(|space| !open.contains(space))
+        .collect()
+}
+
+/// What this device holds of a space, as far as its access through a parent needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeldSpace {
+    /// Whether the space's own selected log names this device live.
+    live: bool,
+    /// Whether the copy is confirmed or the parent's own log binds the space. A copy that still
+    /// waits for its confirmation proves nothing by itself.
+    vouched: bool,
+    /// The space it follows; the personal space for a space this person founded, whatever
+    /// project it was adopted into. `None` for the personal space itself.
+    parent: Option<SpaceId>,
+}
+
+/// The spaces of `spaces` this device holds, with every held space above them.
+async fn held_spaces(
+    conn: &mut SqliteConnection,
+    engine: &Engine,
+    vault_id: &str,
+    device_id: &str,
+    spaces: &BTreeSet<SpaceId>,
+) -> Result<BTreeMap<SpaceId, HeldSpace>, String> {
+    let contexts = ganbaru_sync::local::space_contexts(conn, vault_id)
+        .await
+        .map_err(|error| format!("read sync spaces: {error}"))?;
+    let mut held = BTreeMap::new();
+    let Some(personal) = contexts.first() else {
+        return Ok(held);
+    };
+    let mut pending: Vec<SpaceId> = spaces.iter().copied().collect();
+    while let Some(space) = pending.pop() {
+        let Some(ctx) = contexts.iter().find(|ctx| ctx.space == space) else {
+            continue;
+        };
+        if held.contains_key(&space) {
+            continue;
+        }
+        let live = engine
+            .device_person(conn, ctx, device_id)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+            .is_some();
+        let parent = if ctx.space == personal.space {
+            None
+        } else if ctx.person_key == personal.person_key {
+            Some(personal.space)
+        } else {
+            engine
+                .parent_of(conn, ctx)
+                .await
+                .map_err(|error| format!("read the parent of a space: {error}"))?
+        };
+        let joining = engine
+            .joining_head(conn, space)
+            .await
+            .map_err(|error| format!("read the join of a space: {error}"))?
+            .is_some();
+        let vouched = match parent {
+            Some(parent) if joining => {
+                !ganbaru_sync::local::bound_charter_digests(conn, parent, space)
+                    .await
+                    .map_err(|error| format!("read the bind of a space: {error}"))?
+                    .is_empty()
+            }
+            _ => !joining,
+        };
+        pending.extend(parent);
+        held.insert(
+            space,
+            HeldSpace {
+                live,
+                vouched,
+                parent,
+            },
+        );
+    }
+    Ok(held)
+}
+
+/// Whether this device holds `space` through its parent: the space's own log names the device
+/// live, the copy is confirmed or bound by the parent, and the device holds the parent, which the
+/// person neither left nor was removed from.
+fn through_parent(
+    space: SpaceId,
+    held: &BTreeMap<SpaceId, HeldSpace>,
+    lost: &BTreeSet<SpaceId>,
+) -> bool {
+    held.get(&space).is_some_and(|space| {
+        space.live
+            && space.vouched
+            && space
+                .parent
+                .is_some_and(|parent| held.contains_key(&parent) && !lost.contains(&parent))
+    })
+}
+
+/// The spaces of `failed` whose failed join ends them here: each one this device does not hold
+/// through its parent, a parent such an end takes away included.
+fn ended_by_failure(
+    mut failed: BTreeSet<SpaceId>,
+    held: &BTreeMap<SpaceId, HeldSpace>,
+    lost: &BTreeSet<SpaceId>,
+) -> BTreeSet<SpaceId> {
+    let mut gone = lost.clone();
+    loop {
+        let ending: BTreeSet<SpaceId> = failed
+            .iter()
+            .filter(|space| !through_parent(**space, held, &gone))
+            .copied()
+            .collect();
+        if ending.is_empty() {
+            return gone.difference(lost).copied().collect();
+        }
+        failed.retain(|space| !ending.contains(space));
+        gone.extend(ending);
+    }
+}
+
+/// The spaces whose join ended on `device_id`, read from the stored records and, for refused
+/// and lapsed joins, from the logs this device holds.
 pub async fn load_ended_spaces(
     pool: &SqlitePool,
+    engine: &Engine,
+    vault_id: &str,
     device_id: &str,
-) -> Result<BTreeSet<SpaceId>, String> {
-    Ok(ended_spaces(&load_records(pool).await?, device_id))
+) -> Result<EndedSpaces, String> {
+    let stored = load_records(pool).await?;
+    ended_spaces(&stored, pool, engine, vault_id, device_id).await
+}
+
+/// The spaces whose join ended on `device_id` by the records `stored`, which the caller read
+/// already. Reads the logs this device holds only for refused and lapsed joins.
+pub(super) async fn ended_spaces(
+    stored: &CollaborationRecords,
+    pool: &SqlitePool,
+    engine: &Engine,
+    vault_id: &str,
+    device_id: &str,
+) -> Result<EndedSpaces, String> {
+    let lost = lost_spaces(stored);
+    let failed = failed_spaces(stored, device_id);
+    if failed.is_empty() {
+        return Ok(EndedSpaces { lost, failed });
+    }
+    let held = {
+        let mut conn = pool
+            .acquire()
+            .await
+            .map_err(|error| format!("acquire sync connection: {error}"))?;
+        held_spaces(&mut conn, engine, vault_id, device_id, &failed).await?
+    };
+    let failed = ended_by_failure(failed, &held, &lost);
+    Ok(EndedSpaces { lost, failed })
 }
 
 /// The head a [`ControlMessage::SyncLogHeadIs`] answer reports, after its bounds hold.

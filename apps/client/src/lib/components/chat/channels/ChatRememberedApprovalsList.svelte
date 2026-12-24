@@ -2,6 +2,7 @@
   import * as chatApi from "$lib/api/chat";
   import type { ChatChannelRememberedApprovalRead, ChatParticipantId } from "$lib/chat/contracts";
   import { rememberedApprovalSubject } from "$lib/chat/agents/remembered-approvals";
+  import { revealHiddenCharacters } from "$lib/chat/composer/hidden-characters";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -43,7 +44,7 @@
 <div class="remembered-approvals">
   <ul>
     {#each approvals as approval (approval.approvalId)}
-      {@const subject = rememberedApprovalSubject(approval)}
+      {@const subject = revealHiddenCharacters(rememberedApprovalSubject(approval))}
       <li>
         <div class="remembered-approval-text">
           <strong>{agentName(approval.agentId)}</strong>

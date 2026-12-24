@@ -7,7 +7,7 @@
 //! replicated rows.
 
 use crate::attachment_files;
-use crate::coordination::access::{access_ceiling, effective_access_level_sql};
+use crate::coordination::access::{access_ceiling, access_rank_sql, effective_access_level_sql};
 use crate::coordination::revocation::{revoke_assignment_authorizations, revoke_authorization};
 use crate::models::{ChatError, ChatErrorCode, ChatResult};
 use crate::repository::state_writes::sources_sql;
@@ -730,18 +730,6 @@ pub async fn revoke_lapsed_push_approvals(
     .await
     .map_err(persistence_error)?;
     Ok(conversations.into_iter().collect())
-}
-
-/// SQL expression for the rank of the access level `level`, an SQL expression, in the order
-/// talk, read, ask, own, or `unknown` when it names no level.
-fn access_rank_sql(level: &str, unknown: i64) -> String {
-    let arms = ChatAgentAccess::ALL
-        .into_iter()
-        .enumerate()
-        .map(|(rank, access)| format!("WHEN '{}' THEN {rank}", access.as_str()))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("(CASE {level} {arms} ELSE {unknown} END)")
 }
 
 /// SQL condition that holds when the remembered approval row `approval`, a table name or alias

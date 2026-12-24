@@ -75,7 +75,7 @@ The app WebView grants a permission request only for camera capture alone or mic
 
 Services, receivers, providers, and activities are non-exported unless an operating-system integration requires exposure. Internal broadcasts use an app-signature permission.
 
-- The Music playback service stays exported for system media controllers. Only the app and trusted controllers reach the media session. The app holds a binding to the running service, so another app cannot stop playback with `stopService`.
+- The Music playback service stays exported for system media controllers. Android lets every app send media button commands such as play and pause. Only the app and trusted controllers get the full media session. The app holds a binding to the running service, so another app cannot stop playback with `stopService`.
 - Notification actions and taps reach the app through immutable pending intents and non-exported components. The exported launcher ignores routing extras, so other apps cannot steer navigation.
 - The app opens only `content` URIs that another app serves from a document picker result, never file paths or the app's own providers.
 

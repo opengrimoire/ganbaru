@@ -131,8 +131,8 @@ struct RuntimeBrowserTab {
     read: BrowserTabRead,
     webview_label: String,
     allowed_url: Arc<Mutex<reqwest::Url>>,
-    /// URL of the last document that finished loading, which is what the page still shows
-    /// while a navigation is in flight.
+    /// URL of the document that last replaced another one in the tab, which is what the page still
+    /// shows while a navigation is in flight.
     committed_url: Arc<Mutex<reqwest::Url>>,
     /// Coalescing persister for page-driven URL, title, and loading changes.
     persister: Arc<tokio::sync::watch::Sender<BrowserTabRead>>,

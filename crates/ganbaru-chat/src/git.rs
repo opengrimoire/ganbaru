@@ -165,7 +165,9 @@ pub async fn stage(folder: GitFolder<'_>, paths: &[String]) -> ChatResult<()> {
     let paths = folder_pathspecs(folder, paths).await?;
     let mut arguments = vec!["add", "--"];
     arguments.extend(paths.iter().map(String::as_str));
-    run(folder, &arguments, GitCall::User).await.map(|_| ())
+    run(folder, &arguments, GitCall::UserChange)
+        .await
+        .map(|_| ())
 }
 
 pub async fn unstage(folder: GitFolder<'_>, paths: &[String]) -> ChatResult<()> {
@@ -199,7 +201,9 @@ pub async fn unstage(folder: GitFolder<'_>, paths: &[String]) -> ChatResult<()> 
     let source_argument = format!("--source={source}");
     let mut arguments = vec!["restore", "--staged", source_argument.as_str(), "--"];
     arguments.extend(paths.iter().map(String::as_str));
-    run(folder, &arguments, GitCall::User).await.map(|_| ())
+    run(folder, &arguments, GitCall::UserChange)
+        .await
+        .map(|_| ())
 }
 
 /// Commits the staged changes of `folder` with `message`, which may span several lines.
@@ -210,7 +214,7 @@ pub async fn commit(folder: GitFolder<'_>, message: &str) -> ChatResult<()> {
     run_bounded(
         folder,
         &["commit", "-F", "-"],
-        GitCall::User,
+        GitCall::UserChange,
         Some(message.as_bytes()),
         MAX_GIT_OUTPUT_BYTES,
     )
@@ -249,7 +253,7 @@ pub async fn pull(
         validate_branch_name(branch)?;
         arguments.push(branch);
     }
-    run(folder, &arguments, GitCall::UserNetwork)
+    run(folder, &arguments, GitCall::UserNetworkChange)
         .await
         .map(|_| ())
 }
@@ -488,12 +492,12 @@ pub async fn discard_paths(
     if !tracked_paths.is_empty() {
         let mut arguments = vec!["restore", "--worktree", "--"];
         arguments.extend(tracked_paths.iter().map(String::as_str));
-        run(folder, &arguments, GitCall::User).await?;
+        run(folder, &arguments, GitCall::UserChange).await?;
     }
     if !untracked_paths.is_empty() {
         let mut arguments = vec!["clean", "-f", "--"];
         arguments.extend(untracked_paths.iter().map(String::as_str));
-        run(folder, &arguments, GitCall::User).await?;
+        run(folder, &arguments, GitCall::UserChange).await?;
     }
     Ok(())
 }
@@ -538,7 +542,7 @@ pub async fn checkout_bitbucket_pull_request(
     run(
         folder,
         &["checkout", "-b", &local_branch, &remote_tracking_ref],
-        GitCall::User,
+        GitCall::UserChange,
     )
     .await
     .map(|_| ())
@@ -614,10 +618,16 @@ enum GitCall {
     Internal,
     /// Requested by the user and local to the repository.
     User,
+    /// A user request that changes files or the index.
+    UserChange,
     /// Requested by the user and reaching a remote.
     UserNetwork,
+    /// A user request that reaches a remote and changes files.
+    UserNetworkChange,
     /// Requested by an agent, confirmed by a person, and possibly reaching a remote.
     Requested,
+    /// A confirmed agent request that records files in an index.
+    RequestedChange,
 }
 
 impl GitCall {
@@ -625,14 +635,21 @@ impl GitCall {
         match self {
             Self::Internal => GitPolicy::internal(trust),
             Self::User | Self::UserNetwork => GitPolicy::user(trust),
+            Self::UserChange | Self::UserNetworkChange => {
+                GitPolicy::user(trust).changing_work_tree()
+            }
             Self::Requested => GitPolicy::requested(),
+            Self::RequestedChange => GitPolicy::requested_change(trust),
         }
     }
 
     fn deadline(self) -> Duration {
         match self {
-            Self::Internal | Self::User => GIT_READ_DEADLINE,
-            Self::UserNetwork | Self::Requested => GIT_NETWORK_DEADLINE,
+            Self::Internal | Self::User | Self::UserChange => GIT_READ_DEADLINE,
+            Self::UserNetwork
+            | Self::UserNetworkChange
+            | Self::Requested
+            | Self::RequestedChange => GIT_NETWORK_DEADLINE,
         }
     }
 }
@@ -679,7 +696,7 @@ pub async fn review_action_output(
     run_bounded(
         folder,
         arguments,
-        GitCall::User,
+        GitCall::UserChange,
         input,
         MAX_REVIEW_OUTPUT_BYTES,
     )
@@ -1182,6 +1199,113 @@ mod tests {
                 .trim_end(),
             message
         );
+    }
+
+    #[tokio::test]
+    async fn changes_to_a_work_tree_kept_elsewhere_wait_for_trust() {
+        let directory = TestDirectory::new();
+        let base = fs::canonicalize(directory.path()).expect("base should resolve");
+        let (root, files, upstream) = (
+            base.join("bound"),
+            base.join("files"),
+            base.join("upstream"),
+        );
+        for path in [&root, &files, &upstream] {
+            fs::create_dir_all(path).expect("fixture folder should create");
+        }
+        let identity = |folder| async move {
+            for (key, value) in [
+                ("user.name", "Ganbaru test"),
+                ("user.email", "test@example.invalid"),
+                ("commit.gpgsign", "false"),
+            ] {
+                run(folder, &["config", key, value], GitCall::User)
+                    .await
+                    .expect("test identity should configure");
+            }
+        };
+        let source = GitFolder::untrusted(&upstream);
+        initialize(source, Some("main"))
+            .await
+            .expect("upstream should initialize");
+        identity(source).await;
+        fs::write(upstream.join("tracked.txt"), "base\n").expect("file should write");
+        stage(source, &["tracked.txt".to_string()])
+            .await
+            .expect("file should stage");
+        commit(source, "test: base")
+            .await
+            .expect("base should commit");
+
+        let folder = GitFolder::untrusted(&root);
+        initialize(folder, Some("main"))
+            .await
+            .expect("repository should initialize");
+        identity(folder).await;
+        for arguments in [
+            vec!["remote", "add", "origin", upstream.to_str().unwrap()],
+            vec!["fetch", "-q", "origin"],
+            vec!["reset", "-q", "--hard", "origin/main"],
+            vec!["branch", "-q", "--set-upstream-to=origin/main"],
+            vec!["config", "core.worktree", files.to_str().unwrap()],
+        ] {
+            run(folder, &arguments, GitCall::User)
+                .await
+                .expect("fixture should configure");
+        }
+        fs::write(upstream.join("added.txt"), "added\n").expect("file should write");
+        stage(source, &["added.txt".to_string()])
+            .await
+            .expect("file should stage");
+        commit(source, "test: add")
+            .await
+            .expect("addition should commit");
+        let kept = files.join("tracked.txt");
+        fs::write(&kept, "edited\n").expect("file should write");
+        fs::write(files.join("extra.txt"), "extra\n").expect("file should write");
+
+        let tracked = ["tracked.txt".to_string()];
+        let extra = ["extra.txt".to_string()];
+        let refused = [
+            pull(folder, None, None).await,
+            stage(folder, &tracked).await,
+            unstage(folder, &tracked).await,
+            commit(folder, "test: refused").await,
+            discard_paths(folder, &tracked, &extra).await,
+        ];
+        for result in refused {
+            let error = result.expect_err("the change should wait for trust");
+            assert_eq!(error.code, crate::models::ChatErrorCode::Permission);
+            assert!(error.message.contains(files.to_str().unwrap()));
+        }
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "edited\n");
+        assert!(files.join("extra.txt").exists());
+        assert!(!files.join("added.txt").exists());
+        fetch(folder, Some("origin"))
+            .await
+            .expect("fetching changes no files");
+        status(folder).await.expect("reading should keep working");
+
+        let configuration = super::hardened::folder_configuration(root.clone())
+            .await
+            .expect("configuration should digest");
+        assert!(!configuration.git_is_empty);
+        let trusted = GitFolder::new(&root, super::GitFolderTrust::Trusted(configuration.git));
+        stage(trusted, &tracked)
+            .await
+            .expect("a trusted folder should stage");
+        unstage(trusted, &tracked)
+            .await
+            .expect("a trusted folder should unstage");
+        discard_paths(trusted, &tracked, &extra)
+            .await
+            .expect("a trusted folder should discard");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "base\n");
+        assert!(!files.join("extra.txt").exists());
+        pull(trusted, None, None)
+            .await
+            .expect("a trusted folder should pull");
+        assert!(files.join("added.txt").exists());
     }
 
     #[test]

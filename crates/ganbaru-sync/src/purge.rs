@@ -33,14 +33,13 @@ use crate::sql::ident;
 use crate::{Engine, SpaceContext, log, materialize, sql};
 
 /// Local bookkeeping keyed by row, without a space column or a cascade from `sync_rows`.
-const ROW_BOOKKEEPING: [&str; 11] = [
+const ROW_BOOKKEEPING: [&str; 10] = [
     "sync_version_refs",
     "sync_version_assets",
     "sync_register_versions",
     "sync_tombstones",
     "sync_displaced_versions",
     "sync_capture",
-    "sync_late_changes",
     "sync_refused_rows",
     "sync_stale_rows",
     "sync_restated_groups",

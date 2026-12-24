@@ -481,7 +481,9 @@ fn git_output_with_input_codes(
         cancel: None,
     })
     .map_err(|error| match error {
-        GitRunError::TimedOut | GitRunError::Cancelled => ChatError::from(error),
+        GitRunError::TimedOut | GitRunError::Cancelled | GitRunError::WorkTreeOutside(_) => {
+            ChatError::from(error)
+        }
         GitRunError::Missing
         | GitRunError::Unavailable
         | GitRunError::Configuration

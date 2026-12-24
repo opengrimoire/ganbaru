@@ -13,9 +13,10 @@ use super::protocol::{
 use super::transport::{ClaudeJsonlClient, ClaudeTransportFailure};
 use crate::DriverOperationContext;
 use crate::models::{ChatResult, ProviderOrganizationalScope, TurnModeSnapshot};
+use crate::workspace_paths::{inside_root, ordinary_path_under, pattern_stays_inside};
 use ganbaru_chat_contracts::web_fetch::fetchable_url;
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -445,86 +446,5 @@ impl ClaudeOrganizationalPermissions {
                 .and_then(Value::as_str)
                 .is_some_and(|pattern| pattern_stays_inside(&self.root, pattern));
         (!path_inside || !pattern_inside).then_some(OUTSIDE_SCOPE_DENIAL)
-    }
-}
-
-/// Whether `raw` names a path under `root` whose components below the root are all plain,
-/// visible names. An absolute path outside the root as written, a climbing component, or a
-/// name that starts with a dot does not count, and neither does a path through an existing
-/// symbolic link, which could lead the edit outside the root.
-fn ordinary_path_under(root: &Path, raw: &str) -> bool {
-    let path = Path::new(raw);
-    let relative = if path.is_absolute() {
-        match path.strip_prefix(root) {
-            Ok(relative) => relative,
-            Err(_) => return false,
-        }
-    } else {
-        path
-    };
-    let mut names = 0usize;
-    for component in relative.components() {
-        match component {
-            std::path::Component::Normal(name) if !name.to_string_lossy().starts_with('.') => {
-                names += 1;
-            }
-            std::path::Component::CurDir => {}
-            _ => return false,
-        }
-    }
-    names > 0 && !passes_a_symlink(root, relative)
-}
-
-/// Whether any existing component of `relative` below `root` is a symbolic link. A component
-/// that cannot be inspected counts as one, and the walk stops at the first missing component.
-fn passes_a_symlink(root: &Path, relative: &Path) -> bool {
-    let mut current = root.to_path_buf();
-    for component in relative.components() {
-        let std::path::Component::Normal(name) = component else {
-            continue;
-        };
-        current.push(name);
-        match std::fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => return true,
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
-            Err(_) => return true,
-        }
-    }
-    false
-}
-
-/// Whether a Glob pattern stays under `root`: it never climbs with `..` or starts from the
-/// home directory, and an absolute pattern starts with the root.
-fn pattern_stays_inside(root: &Path, pattern: &str) -> bool {
-    let pattern = Path::new(pattern);
-    !pattern.as_os_str().is_empty()
-        && !pattern.to_string_lossy().starts_with('~')
-        && !pattern
-            .components()
-            .any(|component| matches!(component, std::path::Component::ParentDir))
-        && (pattern.is_relative() || pattern.starts_with(root))
-}
-
-/// Whether `raw` resolves inside `root`. A relative path resolves against the root, and the
-/// nearest existing ancestor is canonicalized so symbolic links and parent components cannot
-/// lead out. A missing component that climbs, or a path the CLI would expand from the home
-/// directory, counts as outside.
-fn inside_root(root: &Path, raw: &str) -> bool {
-    if raw.is_empty() || raw.starts_with('~') || raw.contains('\0') {
-        return false;
-    }
-    let candidate = root.join(raw);
-    let mut existing = candidate.as_path();
-    loop {
-        if let Ok(canonical) = std::fs::canonicalize(existing) {
-            return canonical.starts_with(root);
-        }
-        // A missing final component that is not a plain name, such as `..`, has no file
-        // name, so the walk stops there and the path counts as outside.
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(_)) => existing = parent,
-            _ => return false,
-        }
     }
 }

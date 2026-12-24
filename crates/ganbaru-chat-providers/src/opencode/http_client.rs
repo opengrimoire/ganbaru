@@ -460,6 +460,30 @@ impl OpenCodeHttpClient {
         })
     }
 
+    /// One message of a session with its parts.
+    pub async fn message(&self, session_id: &str, message_id: &str) -> ChatResult<Value> {
+        validate_identifier(session_id, "session ID")?;
+        validate_identifier(message_id, "message ID")?;
+        self.json(
+            Method::GET,
+            &["session", session_id, "message", message_id],
+            &[],
+            Option::<&Value>::None,
+        )
+        .await
+    }
+
+    /// The permission requests that wait for an answer in any session of the workspace.
+    pub async fn open_permissions(&self) -> ChatResult<Vec<Value>> {
+        match self
+            .json(Method::GET, &["permission"], &[], Option::<&Value>::None)
+            .await?
+        {
+            Value::Array(requests) => Ok(requests),
+            _ => Err(protocol_error("open permission requests")),
+        }
+    }
+
     pub async fn reply_permission(&self, request_id: &str, reply: &str) -> ChatResult<()> {
         validate_identifier(request_id, "permission request ID")?;
         let value = self

@@ -176,6 +176,7 @@ export const collaboration = {
       code_expired: "That invitation code has expired; ask for a new one",
       code_already_used: "You already used this code; it waits for their approval",
       own_code: "That code is yours; send it to the person you want to invite",
+      already_owned: "This is already yours, so there is nothing to join",
       invalid_request: "That change isn't valid",
       key_unavailable: "This device isn't ready to share yet; try again in a minute",
       mailbox_exists: "Invitations are already on for this device",

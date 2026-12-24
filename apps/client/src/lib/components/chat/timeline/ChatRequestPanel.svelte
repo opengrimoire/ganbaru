@@ -8,6 +8,7 @@
   import ShieldAlert from "@lucide/svelte/icons/shield-alert";
   import * as chatApi from "$lib/api/chat";
   import ChatApprovalSubject from "./ChatApprovalSubject.svelte";
+  import { revealHiddenCharacters } from "$lib/chat/composer/hidden-characters";
   import { rememberedApprovalDescription } from "$lib/chat/agents/remembered-approvals";
   import type { ChatAttachmentRead, ChatPendingRequestRead, SessionPermissionGrant, UserInputAnswer } from "$lib/chat/contracts";
   import { CHAT_IMAGE_LIMIT, clipboardImageFiles, parseApprovalChoices, parseApprovalDisplay, parseUserInputQuestions, validateImageFiles, validateUserInputAnswers } from "$lib/chat/composer/model";
@@ -302,13 +303,13 @@
 
 <section bind:this={panel} class="chat-request-panel" tabindex="-1">
   {#if pending.requestKind === "approval"}
-    <header><ShieldAlert size={16} /><div><strong>{approvalDisplay.title ?? t("chat.composer.approval")}</strong>{#if approvalDisplay.detail}<p>{approvalDisplay.detail}</p>{/if}</div></header>
+    <header><ShieldAlert size={16} /><div><strong>{approvalDisplay.title === null ? t("chat.composer.approval") : revealHiddenCharacters(approvalDisplay.title)}</strong>{#if approvalDisplay.detail}<p>{revealHiddenCharacters(approvalDisplay.detail)}</p>{/if}</div></header>
     {#if approvalDisplay.subject}<ChatApprovalSubject subject={approvalDisplay.subject} />{/if}
     {#if sessionGrants.length > 0}
-      <div class="session-grants" data-testid="session-grants"><small>{t("chat.composer.sessionGrantsTitle")}</small><ul>{#each sessionGrants as grant}<li>{grantLabel(grant)}</li>{/each}</ul></div>
+      <div class="session-grants" data-testid="session-grants"><small>{t("chat.composer.sessionGrantsTitle")}</small><ul>{#each sessionGrants as grant}<li>{revealHiddenCharacters(grantLabel(grant))}</li>{/each}</ul></div>
     {/if}
-    {#if approvalDisplay.payload}<details><summary>{t("chat.composer.details")}<ChevronDown size={13} /></summary><pre>{approvalDisplay.payload}</pre></details>{/if}
-    {#if rememberDescription}<p id={`remember-hint-${pending.id}`} class="remember-hint" data-testid="approval-remember-hint">{rememberDescription}</p>{/if}
+    {#if approvalDisplay.payload}<details><summary>{t("chat.composer.details")}<ChevronDown size={13} /></summary><pre>{revealHiddenCharacters(approvalDisplay.payload)}</pre></details>{/if}
+    {#if rememberDescription}<p id={`remember-hint-${pending.id}`} class="remember-hint" data-testid="approval-remember-hint">{revealHiddenCharacters(rememberDescription)}</p>{/if}
     <div class="request-actions">{#each approvalChoices as choice, index}<button type="button" disabled={resolving} class:danger={choice.decisionKind === "allow_session"} title={choice.description ?? undefined} onclick={() => void resolveApproval(index)}>{choice.label}</button>{#if choice.decisionKind === "allow_once" && rememberDescription}<button type="button" disabled={resolving} aria-describedby={`remember-hint-${pending.id}`} data-testid="approval-remember" onclick={() => void resolveApproval(index, true)}>{t("chat.composer.allowAlways")}</button>{/if}{/each}</div>
   {:else if question}
     <header><div><strong>{t("chat.composer.question")}</strong><p>{t("chat.composer.questionProgress", formatNumber(localization.locale, step + 1), formatNumber(localization.locale, questions.length))}</p></div></header>

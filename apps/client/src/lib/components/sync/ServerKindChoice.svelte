@@ -1,7 +1,28 @@
 <script lang="ts">
-  import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getLocalization, type TranslationKey } from "$lib/i18n/translator.svelte";
   import { DEFAULT_SERVER_INSTALL_KIND, SERVER_INSTALL_KINDS, type ServerInstallKind } from "$lib/sync/server-update";
   import ServerChoice from "./ServerChoice.svelte";
+
+  /** What each way to install the server means, in the order the points are compared. */
+  const POINTS = {
+    podman: [
+      "sync.serverSetup.kind.podman.updates",
+      "sync.serverSetup.kind.podman.access",
+      "sync.serverSetup.kind.podman.memory",
+      "sync.serverSetup.kind.podman.version",
+    ],
+    docker: [
+      "sync.serverSetup.kind.docker.updates",
+      "sync.serverSetup.kind.docker.access",
+      "sync.serverSetup.kind.docker.familiar",
+      "sync.serverSetup.kind.docker.nas",
+    ],
+    binary: [
+      "sync.serverSetup.kind.binary.updates",
+      "sync.serverSetup.kind.binary.access",
+      "sync.serverSetup.kind.binary.file",
+    ],
+  } as const satisfies Record<ServerInstallKind, readonly TranslationKey[]>;
 
   /** Asks how the server is installed, which decides the commands that install it and print its setup code. */
   let {
@@ -21,12 +42,7 @@
       id,
       label: t(`sync.serverSetup.kind.${id}.label`),
       remark: !installed && id === DEFAULT_SERVER_INSTALL_KIND ? t("sync.serverSetup.kind.recommended") : undefined,
-      points: [
-        t(`sync.serverSetup.kind.${id}.updates`),
-        ...(id === "podman" ? [t("sync.serverSetup.kind.podman.access")] : []),
-        t(`sync.serverSetup.kind.${id}.advantage`),
-        t(`sync.serverSetup.kind.${id}.needs`),
-      ],
+      points: POINTS[id].map((key) => t(key)),
     })),
   );
 </script>

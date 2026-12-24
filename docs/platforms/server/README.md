@@ -56,7 +56,9 @@ That address works only at home. To sync from other places too, use a VPN or pub
 
 ## Run it with Podman
 
-Podman 5 or later is recommended. It runs the server without root and updates it automatically.
+Use Podman 4.9 or later. It runs the server without root and updates it automatically.
+
+Podman 5 is better for a server that the Internet can reach. Podman 4.9 hides the address of each device, so all connections share the limits meant for one address.
 
 1. Create the data folder and the service file:
 

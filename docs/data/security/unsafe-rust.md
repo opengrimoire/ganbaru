@@ -288,7 +288,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 **Owned module:** `crates/ganbaru-server/tests/companion/syscall.rs`, compiled only for the `companion` test.
 
-**Contract:** The escape checks must try what the confinement of the companion process refuses: debugger attachment, reading the memory of another process, executable memory, a plain fork, and [system calls](https://man7.org/linux/man-pages/man2/syscalls.2.html) with arguments that are not valid. `rustix` and the standard library offer no safe function for them. The shipped server has no first-party unsafe code.
+**Contract:** The escape checks must try what the confinement of the companion process refuses: debugger attachment, reading the memory of another process, executable memory, a plain fork, and [system calls](https://man7.org/linux/man-pages/man2/syscalls.2.html) with arguments that are not valid. They must also keep the descriptors they inherit out of the processes they start. `rustix` and the standard library offer no safe function for them. The shipped server has no first-party unsafe code.
 
 **Safety invariants:**
 
@@ -296,6 +296,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 - Memory of another process is read only into a buffer that stays mutably borrowed, with its own length.
 - The forked copy of a process with one thread calls only `_exit`.
 - Mapped memory is private, is never read, written, or run, and is unmapped with the length it was mapped with.
+- The call that keeps inherited descriptors out of started programs only sets their close-on-exec flag. It closes nothing in the process that makes it.
 
 **Replacement trigger:** Safe `rustix` functions for these calls.
 

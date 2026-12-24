@@ -13,6 +13,8 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 
 /// The size of the memory the executable memory attempts map.
 const MAPPED_BYTES: usize = 4096;
+/// The first descriptor after the standard streams.
+const FIRST_INHERITED: libc::c_uint = 3;
 /// `ioprio_set`: the target is one process, and its class is best effort at the default level.
 const IOPRIO_WHO_PROCESS: libc::c_long = 1;
 const IOPRIO_BEST_EFFORT: libc::c_long = (2 << 13) | 4;
@@ -166,6 +168,21 @@ pub fn fork() -> io::Result<()> {
         unsafe { libc::_exit(0) }
     }
     done(pid)
+}
+
+/// Closes every descriptor above the standard streams when this process starts another program.
+pub fn close_inherited_on_exec() -> io::Result<()> {
+    // SAFETY: Every argument is a number. With this flag the call closes nothing now, so each
+    // descriptor stays valid for its owner in this process.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            FIRST_INHERITED,
+            libc::c_uint::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    };
+    done(result)
 }
 
 /// The descriptors this process has open, counted by asking for each number below the limit.

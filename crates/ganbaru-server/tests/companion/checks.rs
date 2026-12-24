@@ -83,14 +83,21 @@ pub fn main() -> ExitCode {
         .collect();
     let result = match arguments.as_slice() {
         [role, rest @ ..] if role.starts_with("role:") => run_role(role, rest),
-        [EXPECT_REFUSAL, ..] => refuses_here(),
+        [EXPECT_REFUSAL, ..] => without_inherited(refuses_here),
         // The test runner passes options for its own harness, which mean nothing here.
-        _ => run_checks(),
+        _ => without_inherited(run_checks),
     };
     result.unwrap_or_else(|error| {
         eprintln!("{error}");
         ExitCode::from(EXIT_BROKEN)
     })
+}
+
+/// Runs `checks` without passing on the descriptors this program was started with, such as a
+/// pipe of a CI runner. A companion refuses to start with one.
+fn without_inherited(checks: fn() -> Result<ExitCode, Failure>) -> Result<ExitCode, Failure> {
+    syscall::close_inherited_on_exec()?;
+    checks()
 }
 
 fn run_role(role: &str, arguments: &[&str]) -> Result<ExitCode, Failure> {

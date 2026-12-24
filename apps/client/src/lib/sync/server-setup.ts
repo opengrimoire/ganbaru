@@ -52,7 +52,7 @@ export function defaultServerSetupChoice(role: ServerRole): ServerSetupChoice {
 export type ServerReach = "home" | "anywhere";
 
 /** The VPNs that can connect the devices to a server at home, the recommended one first. */
-export const SERVER_VPNS = ["netbird", "tailscale", "other"] as const;
+export const SERVER_VPNS = ["netbird", "tailscale", "headscale", "wireguard", "other"] as const;
 export type ServerVpn = (typeof SERVER_VPNS)[number];
 export const DEFAULT_SERVER_VPN: ServerVpn = SERVER_VPNS[0];
 
@@ -62,12 +62,21 @@ export const DEFAULT_SERVER_VPN: ServerVpn = SERVER_VPNS[0];
  */
 const HOME_ADDRESS_COMMAND = String.raw`ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'`;
 
-/** The command that prints the address devices reach a server at home with, on its own network or in a known VPN. */
+const TAILSCALE_ADDRESS_COMMAND = "tailscale ip -4";
+
+/**
+ * The command that prints the address devices reach a server at home with, on its own network or in each VPN.
+ * WireGuard has none because its owner picks the address, and the commands of another VPN are not known here.
+ */
 export const SERVER_ADDRESS_COMMANDS = {
   home: HOME_ADDRESS_COMMAND,
-  tailscale: "tailscale ip -4",
   netbird: "netbird status --ipv4",
-} as const satisfies Partial<Record<"home" | ServerVpn, string>>;
+  tailscale: TAILSCALE_ADDRESS_COMMAND,
+  // Headscale replaces the company's server and keeps the Tailscale apps.
+  headscale: TAILSCALE_ADDRESS_COMMAND,
+  wireguard: null,
+  other: null,
+} as const satisfies Record<"home" | ServerVpn, string | null>;
 
 /** The placeholder the server guide writes in place of the server's address. */
 export const SERVER_ADDRESS_PLACEHOLDER = "<address>";

@@ -142,10 +142,22 @@ export const sync = {
         privacy: "Encrypts everything between your devices, so its company can't read it",
         source: "Fully open source, and you can host all of it yourself",
       },
+      headscale: {
+        label: "Headscale",
+        price: "Free, with no limit on your devices",
+        apps: "Uses the Tailscale apps with your own server instead of its company's",
+        needs: "Needs a server that the Internet can reach, with a domain",
+      },
+      wireguard: {
+        label: "WireGuard",
+        price: "Free, with no account and no company in between",
+        source: "Fully open source",
+        setup: "You add each device by hand and usually open a port on your router",
+      },
       other: {
         label: "Another one",
-        familiar: "Better if you already use one, such as WireGuard or Headscale",
-        setup: "You set it up on your own, on the server and on each device",
+        works: "Works if it connects your devices to each other, such as ZeroTier or NordVPN's Meshnet",
+        fails: "VPNs that only hide where you browse from, such as Proton VPN, don't work for this",
       },
     },
     steps: {
@@ -161,7 +173,9 @@ export const sync = {
       connectVpn: {
         tailscale: "Install Tailscale from tailscale.com on the server and on each device, and sign in to the same account",
         netbird: "Install NetBird from netbird.io on the server and on each device, and sign in to the same account",
-        other: "Connect the server and each device to your VPN",
+        headscale: "Set up Headscale from headscale.net, install Tailscale on the server and on each device, and connect them to it",
+        wireguard: "Install WireGuard from wireguard.com on the server and on each device, and add each device to the server",
+        other: "Connect the server and each device to your VPN, which has to let them reach each other",
       },
       keepVpnSignedIn: {
         netbird: "In NetBird's settings, under Authentication, turn off Peer Session Expiration, so your devices don't disconnect every day",
@@ -173,7 +187,8 @@ export const sync = {
       },
       address: {
         anchor: "Enter the address it printed",
-        vpn: "Enter the address the server has in your VPN",
+        wireguard: "Enter the address you gave the server in WireGuard",
+        other: "Enter the address the server has in your VPN",
         relay: "Enter the server's public address, which your VPS provider shows",
       },
       setupCode: "Print a setup code, which works for 10 minutes",

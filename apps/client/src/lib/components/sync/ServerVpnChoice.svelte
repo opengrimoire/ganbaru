@@ -5,17 +5,27 @@
 
   /** What each VPN means, in the order the points are compared. */
   const POINTS = {
-    tailscale: [
-      "sync.serverSetup.vpn.tailscale.price",
-      "sync.serverSetup.vpn.tailscale.privacy",
-      "sync.serverSetup.vpn.tailscale.source",
-    ],
     netbird: [
       "sync.serverSetup.vpn.netbird.price",
       "sync.serverSetup.vpn.netbird.privacy",
       "sync.serverSetup.vpn.netbird.source",
     ],
-    other: ["sync.serverSetup.vpn.other.familiar", "sync.serverSetup.vpn.other.setup"],
+    tailscale: [
+      "sync.serverSetup.vpn.tailscale.price",
+      "sync.serverSetup.vpn.tailscale.privacy",
+      "sync.serverSetup.vpn.tailscale.source",
+    ],
+    headscale: [
+      "sync.serverSetup.vpn.headscale.price",
+      "sync.serverSetup.vpn.headscale.apps",
+      "sync.serverSetup.vpn.headscale.needs",
+    ],
+    wireguard: [
+      "sync.serverSetup.vpn.wireguard.price",
+      "sync.serverSetup.vpn.wireguard.source",
+      "sync.serverSetup.vpn.wireguard.setup",
+    ],
+    other: ["sync.serverSetup.vpn.other.works", "sync.serverSetup.vpn.other.fails"],
   } as const satisfies Record<ServerVpn, readonly TranslationKey[]>;
 
   /** Asks which VPN connects the devices to a server at home, which decides how to find the address it has there. */

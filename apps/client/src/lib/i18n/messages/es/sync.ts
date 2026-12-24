@@ -147,10 +147,22 @@ export const sync = {
         privacy: "Cifra todo entre tus dispositivos, así que su empresa no puede leerlo",
         source: "Es totalmente de código abierto y puedes alojarlo todo por tu cuenta",
       },
+      headscale: {
+        label: "Headscale",
+        price: "Gratis, sin límite de dispositivos",
+        apps: "Usa las aplicaciones de Tailscale con tu propio servidor en lugar del de su empresa",
+        needs: "Necesita un servidor accesible desde Internet, con un dominio",
+      },
+      wireguard: {
+        label: "WireGuard",
+        price: "Gratis, sin cuenta ni empresas de por medio",
+        source: "Es totalmente de código abierto",
+        setup: "Agregas cada dispositivo a mano y normalmente abres un puerto en tu router",
+      },
       other: {
         label: "Otra",
-        familiar: "Mejor si ya usas una, como WireGuard o Headscale",
-        setup: "La configuras por tu cuenta, en el servidor y en cada dispositivo",
+        works: "Sirve si conecta tus dispositivos entre sí, como ZeroTier o Meshnet de NordVPN",
+        fails: "Las VPN que solo ocultan desde dónde navegas, como Proton VPN, no sirven para esto",
       },
     },
     steps: {
@@ -166,7 +178,9 @@ export const sync = {
       connectVpn: {
         tailscale: "Instala Tailscale desde tailscale.com en el servidor y en cada dispositivo, e inicia sesión con la misma cuenta",
         netbird: "Instala NetBird desde netbird.io en el servidor y en cada dispositivo, e inicia sesión con la misma cuenta",
-        other: "Conecta el servidor y cada dispositivo a tu VPN",
+        headscale: "Configura Headscale desde headscale.net, instala Tailscale en el servidor y en cada dispositivo, y conéctalos a él",
+        wireguard: "Instala WireGuard desde wireguard.com en el servidor y en cada dispositivo, y agrega cada dispositivo al servidor",
+        other: "Conecta el servidor y cada dispositivo a tu VPN, que debe permitir que se comuniquen entre sí",
       },
       keepVpnSignedIn: {
         netbird: "En los ajustes de NetBird, en Authentication, desactiva Peer Session Expiration, para que tus dispositivos no se desconecten cada día",
@@ -178,7 +192,8 @@ export const sync = {
       },
       address: {
         anchor: "Escribe la dirección que imprimió",
-        vpn: "Escribe la dirección que el servidor tiene en tu VPN",
+        wireguard: "Escribe la dirección que le diste al servidor en WireGuard",
+        other: "Escribe la dirección que el servidor tiene en tu VPN",
         relay: "Escribe la dirección pública del servidor, que muestra tu proveedor de VPS",
       },
       setupCode: "Imprime un código de configuración, que funciona durante 10 minutos",

@@ -523,18 +523,24 @@ describe("ConnectDialog adding a device", () => {
     expect(target.textContent).not.toContain("Where do you need your devices to sync?");
   });
 
-  it("asks for the address in the VPN, without a command to find it, when the VPN is another one", () => {
+  it.each([
+    ["Headscale", "connect them to it", "Enter the address it printed", SERVER_ADDRESS_COMMANDS.headscale],
+    ["WireGuard", "add each device to the server", "Enter the address you gave the server in WireGuard", null],
+    ["Another one", "which has to let them reach each other", "Enter the address the server has in your VPN", null],
+  ])("connects the devices with %s, with a command for the address only where one can print it", (vpn, connect, address, command) => {
     open(false);
     target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
     flushSync();
     radioNamed(target, "Anywhere").click();
     flushSync();
-    radioNamed(target, "Another one").click();
+    radioNamed(target, vpn).click();
     flushSync();
-    expect(target.textContent).toContain("Connect the server and each device to your VPN");
-    expect(target.textContent).toContain("Enter the address the server has in your VPN");
-    for (const command of Object.values(SERVER_ADDRESS_COMMANDS)) expect(target.textContent).not.toContain(command);
-    expect(stepNumbers()).toEqual(Array.from({ length: 11 }, (_, index) => String(index + 1)));
+    expect(target.textContent).toContain(connect);
+    expect(target.textContent).toContain(address);
+    for (const known of new Set(Object.values(SERVER_ADDRESS_COMMANDS))) {
+      if (known !== null) expect(target.textContent?.includes(known)).toBe(known === command);
+    }
+    expect(stepNumbers()).toEqual(Array.from({ length: command ? 12 : 11 }, (_, index) => String(index + 1)));
   });
 
   it("moves between the binary's architectures with the arrow keys", async () => {
@@ -561,7 +567,7 @@ describe("ConnectDialog adding a device", () => {
     radioNamed(target, "Anywhere").click();
     flushSync();
     expect(comparedOptions(target, "Which VPN do you want to use?"))
-      .toEqual(["NetBird (recommended)", "Tailscale", "Another one"]);
+      .toEqual(["NetBird (recommended)", "Tailscale", "Headscale", "WireGuard", "Another one"]);
   });
 
   it("recommends Podman where the ways to install a server are compared, and not in the step", async () => {

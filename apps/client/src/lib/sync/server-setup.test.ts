@@ -26,7 +26,7 @@ const documented: ServerInstallTarget = { role: "anchor", version: null, archite
 function setupCommands(kind: ServerInstallKind, target: ServerInstallTarget): string[] {
   return [
     ...serverInstallSteps(kind, target).map((step) => step.command),
-    ...Object.values(SERVER_ADDRESS_COMMANDS),
+    ...Object.values(SERVER_ADDRESS_COMMANDS).filter((command) => command !== null),
     serverSetupCodeCommand(kind, target.role, ""),
   ];
 }

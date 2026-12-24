@@ -195,10 +195,12 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
 
 **A VPN (safest, recommended).**
 
-- Put the server and every device on the same VPN. Use the server's VPN address as `<address>`. No port is open to the Internet.
+- Put the server and every device on the same VPN. Use the server's VPN address as `<address>`. The Ganbaru port is not open to the Internet.
 - Use [NetBird](https://netbird.io) (recommended) or [Tailscale](https://tailscale.com). They take about the same work to set up. NetBird is recommended because it is fully open source and you can host all of it.
 - Turn off the sign-in expiration, or your devices disconnect until you sign in again. In NetBird, turn off Peer Session Expiration in Settings > Authentication (24 hours by default). In Tailscale, turn off key expiry for each device in the Machines page (180 days by default). After that, remove a lost device from the VPN account yourself.
-- [Headscale](https://headscale.net) and plain [WireGuard](https://www.wireguard.com) work too.
+- [Headscale](https://headscale.net) uses the Tailscale apps with your own server. That server needs a public address and a domain. Its devices stay signed in by default.
+- Plain [WireGuard](https://www.wireguard.com) needs no account. You add each device by hand, and usually forward the WireGuard port on your router.
+- Another VPN works only if it connects your devices to each other, such as ZeroTier or NordVPN's Meshnet. A VPN that only hides where you browse from, such as Proton VPN, does not work for this.
 - Phones need the VPN app on.
 - To open the port only on the VPN and not on the home network, run this instead of the command above: `sudo ufw allow in on wt0 to any port 43823 proto tcp`. `wt0` is the NetBird interface. With Tailscale, use `tailscale0`.
 

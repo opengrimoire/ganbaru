@@ -47,6 +47,14 @@
 
   /** The kind of address each server usually has, which reads the same in every language. */
   const EXAMPLE_ADDRESSES: Record<ServerReach | "relay", string> = { home: "192.168.1.20", anywhere: "100.101.102.103", relay: "203.0.113.20" };
+  /** What to do in each VPN before the server has an address there. */
+  const VPN_STEPS = {
+    netbird: ["sync.serverSetup.steps.connectVpn.netbird", "sync.serverSetup.steps.keepVpnSignedIn.netbird"],
+    tailscale: ["sync.serverSetup.steps.connectVpn.tailscale", "sync.serverSetup.steps.keepVpnSignedIn.tailscale"],
+    headscale: ["sync.serverSetup.steps.connectVpn.headscale"],
+    wireguard: ["sync.serverSetup.steps.connectVpn.wireguard"],
+    other: ["sync.serverSetup.steps.connectVpn.other"],
+  } as const satisfies Record<ServerVpn, readonly TranslationKey[]>;
   const id = $props.id();
   const { t } = getLocalization();
   const sync = getSync();
@@ -71,17 +79,13 @@
   /** Only a server at home has an address its owner may have to look up; a VPS provider shows a rented one. */
   const findsAddress = $derived(choice.role === "anchor");
   const usesVpn = $derived(findsAddress && reach === "anywhere");
-  /** What to do in the chosen VPN before the server has an address there. */
-  const vpnSteps = $derived.by((): TranslationKey[] => {
-    if (!usesVpn) return [];
-    const connect: TranslationKey = `sync.serverSetup.steps.connectVpn.${vpn}`;
-    return vpn === "other" ? [connect] : [connect, `sync.serverSetup.steps.keepVpnSignedIn.${vpn}`];
-  });
+  const vpnSteps = $derived(usesVpn ? VPN_STEPS[vpn] : []);
   /** The questions about the server, which come before every command. */
   const questions = $derived(kindStep + (findsAddress ? 1 : 0) + (usesVpn ? 1 : 0));
-  /** Prints the address, unless the server is in a VPN whose commands are not known here. */
-  const addressCommand = $derived(
-    !findsAddress ? null : reach === "home" ? SERVER_ADDRESS_COMMANDS.home : vpn === "other" ? null : SERVER_ADDRESS_COMMANDS[vpn],
+  /** Prints the address, unless no command can find it. */
+  const addressCommand = $derived(findsAddress ? SERVER_ADDRESS_COMMANDS[usesVpn ? vpn : "home"] : null);
+  const addressLabel = $derived(
+    t(`sync.serverSetup.steps.address.${usesVpn && (vpn === "wireguard" || vpn === "other") ? vpn : choice.role}`),
   );
   const addressStep = $derived(questions + installSteps.length + vpnSteps.length + (addressCommand ? 1 : 0) + 1);
   const total = $derived(addressStep + (enterCode ? 2 : 1));
@@ -152,7 +156,7 @@
   {/if}
   <NumberedStep number={addressStep} {total}>
     <div class="min-w-0 flex-1 pt-0.5 pb-5">
-      <label class="block text-sm leading-5 text-foreground" for={`${id}-address`}>{t(`sync.serverSetup.steps.address.${usesVpn && !addressCommand ? "vpn" : choice.role}`)}</label>
+      <label class="block text-sm leading-5 text-foreground" for={`${id}-address`}>{addressLabel}</label>
       <input
         id={`${id}-address`}
         class={["field mt-2 w-full px-3 font-mono text-sm", mobile ? "h-11" : "h-8"]}

@@ -250,6 +250,11 @@ These hold in the current build and keep every invariant above unless a line say
 - A removed person keeps every row, file, and message their devices received before the removal. Removal stops future delivery only, and the interface says so.
 - A device that leaves purges its own copy, but nothing can make another person's device purge.
 
+### Private channel anchors
+
+- After the previous channel admin left the project, a former channel admin who is still a member can send an old channel log before the real successor does.
+- A repoint through a relay lapses after about 8 days. If the project's anchor stays offline that long after the previous admin left the channel, the repoint waits until that person leaves the project.
+
 ### Relay and metadata
 
 - The relay cannot read records, assets, or mailbox messages, but it sees the unpadded metadata that [Network and privacy](network-and-privacy.md#relay-encryption) lists.

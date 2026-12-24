@@ -1099,7 +1099,7 @@ impl Engine {
     }
 
     /// The proof that the selected epoch of the member child space `ctx` hands its anchor to
-    /// the device it names, which that device places in the parent's log, see
+    /// the device it names, which a claim carries to the parent's anchor, see
     /// [`ChildAnchorProof`]. `None` while the founding device anchors the child.
     pub async fn child_anchor_proof(
         &self,
@@ -1108,6 +1108,23 @@ impl Engine {
     ) -> SyncResult<Option<ChildAnchorProof>> {
         log::ensure_space(conn, ctx.space).await?;
         child_anchor_proof(conn, ctx.space).await
+    }
+
+    /// Whether the selected log of the parent space `ctx` lets the device `signer` point the
+    /// member child space `child` at the device `target`: a live device of the person it names
+    /// as the child's holder, or the target itself once that person left the parent.
+    pub async fn may_point_child(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        child: &SpaceId,
+        signer: &str,
+        target: &str,
+    ) -> SyncResult<bool> {
+        log::ensure_space(conn, ctx.space).await?;
+        Ok(select(conn, ctx.space)
+            .await?
+            .is_some_and(|selection| selection.state.may_point_child(child, signer, target)))
     }
 
     /// The kit point at `entry` for a handover the kit key `signer` signs for the desktop

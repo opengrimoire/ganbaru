@@ -89,9 +89,9 @@ export const sync = {
         reach: "Tus dispositivos también pueden llegar a él fuera de casa, con una aplicación como Tailscale",
       },
       relay: {
-        label: "De una empresa de hosting",
+        label: "De un proveedor de VPS",
         machine: "Le rentas un servidor pequeño con Linux",
-        holds: "Guarda los cambios hasta que tus dispositivos los recogen, cifrados para que la empresa no pueda leerlos",
+        holds: "Guarda los cambios hasta que tus dispositivos los recogen, cifrados para que el proveedor no pueda leerlos",
         joining: "Para unirse, un dispositivo nuevo necesita otro de tus dispositivos",
         reach: "Tus dispositivos pueden llegar a él desde cualquier lugar",
       },
@@ -144,7 +144,7 @@ export const sync = {
       },
       address: {
         anchor: "Escribe la dirección que imprimió",
-        relay: "Escribe la dirección pública del servidor, que muestra tu empresa de hosting",
+        relay: "Escribe la dirección pública del servidor, que muestra tu proveedor de VPS",
       },
       setupCode: "Imprime un código de configuración, que funciona durante 10 minutos",
     },

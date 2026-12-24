@@ -2,7 +2,7 @@
 
 **Status: Implemented in source.** The optional `ganbaru-server` program runs on a machine you control. Relay mode, anchor mode, and their Settings exist; physical acceptance is pending.
 
-This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. It first asks who owns the server: **You** makes it an anchor and **A hosting company** makes it a relay. Then it asks how you want to install it and, for your own server, where you need your devices to sync. It shows the commands for your answers. The app calls them **Server with a full copy** and **Encrypted server**, and it calls the device with the anchor role the **main device**. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
+This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. It first asks who owns the server: **You** makes it an anchor and **A VPS provider** makes it a relay. Then it asks how you want to install it and, for your own server, where you need your devices to sync. It shows the commands for your answers. The app calls them **Server with a full copy** and **Encrypted server**, and it calls the device with the anchor role the **main device**. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
 
 ## Do you need a server?
 
@@ -52,7 +52,7 @@ On hardware you own, this command prints the server's address on your network. I
 ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'
 ```
 
-That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). With Tailscale, `tailscale ip -4` prints the address. For a rented server, use the public address that the hosting company shows.
+That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). With Tailscale, `tailscale ip -4` prints the address. For a rented server, use the public address that the VPS provider shows.
 
 ## Run it with Podman
 
@@ -200,7 +200,7 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
 
 **A forwarded port.**
 
-- Forward TCP 43823 on your router to the server. A rented server needs no forwarding, but some hosting companies also have a firewall in their control panel.
+- Forward TCP 43823 on your router to the server. A rented server needs no forwarding, but some VPS providers also have a firewall in their control panel.
 - Use a domain name you control, or a dynamic DNS name if your home address changes.
 - Traffic stays encrypted and pinned, and the server limits connections from unknown addresses ([details](../../data/security/network-and-privacy.md)).
 

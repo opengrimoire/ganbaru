@@ -58,7 +58,7 @@
         }),
   );
   const kindStep = $derived(roles.length > 1 ? 2 : 1);
-  /** Only a server at home has an address its owner may have to look up; a hosting company shows a rented one. */
+  /** Only a server at home has an address its owner may have to look up; a VPS provider shows a rented one. */
   const findsAddress = $derived(choice.role === "anchor");
   /** The questions about the server, which come before every command. */
   const questions = $derived(kindStep + (findsAddress ? 1 : 0));

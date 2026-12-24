@@ -35,6 +35,8 @@ function buttonNamed(root: ParentNode, name: string): HTMLButtonElement {
 
 beforeAll(() => {
   Element.prototype.animate = finishedAnimation;
+  // jsdom does not lay out, so it has no scrollIntoView.
+  Element.prototype.scrollIntoView = () => undefined;
 });
 
 describe("ConnectDialog", () => {
@@ -340,6 +342,7 @@ describe("ConnectDialog adding a device", () => {
 
   it("stays open while a server is added and reports a failure under the code", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const shown = vi.spyOn(Element.prototype, "scrollIntoView");
     let fail: (cause: Error) => void = () => undefined;
     addSyncServer.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
     enterServerCode(CODE);
@@ -349,6 +352,7 @@ describe("ConnectDialog adding a device", () => {
     expect(onClose).not.toHaveBeenCalled();
     fail(new Error("offline"));
     await vi.waitFor(() => expect(target.querySelector("#sync-server-outcome")?.textContent).toContain("could not be changed"));
+    await vi.waitFor(() => expect(shown.mock.instances.some((element) => (element as unknown as Element).closest("#sync-server-outcome") !== null)).toBe(true));
     expect(addServer.onAdded).not.toHaveBeenCalled();
   });
 
@@ -379,6 +383,39 @@ describe("ConnectDialog adding a device", () => {
     flushSync();
     await vi.waitFor(() => expect(target.querySelector("#pairing-code")).toBeNull());
     expect(target.querySelector("[data-invite]")).not.toBeNull();
+  });
+
+  it("keeps the title and the buttons outside the part that scrolls on every tab", async () => {
+    open(true);
+    const body = target.querySelector<HTMLElement>("[data-connect-body]");
+    if (!body) throw new Error("missing scrolling part");
+    const expectFixedButtons = (...names: string[]): void => {
+      for (const name of names) expect(body.contains(buttonNamed(target, name)), name).toBe(false);
+    };
+    expect(body.contains(target.querySelector("#connect-dialog-title"))).toBe(false);
+    expectFixedButtons("Close");
+    target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
+    flushSync();
+    expectFixedButtons("Close", "Add server");
+    joinLink()?.click();
+    flushSync();
+    expectFixedButtons("Back", "Connect");
+    target.querySelector<HTMLButtonElement>("#connect-tab-computer")?.click();
+    flushSync();
+    target.querySelector<HTMLButtonElement>("#connect-computer-code-enter")?.click();
+    flushSync();
+    expectFixedButtons("Close", "Connect");
+  });
+
+  it("starts each tab at its first step", async () => {
+    open(false);
+    const body = target.querySelector<HTMLElement>("[data-connect-body]");
+    if (!body) throw new Error("missing scrolling part");
+    target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
+    await tick();
+    body.scrollTop = 120;
+    target.querySelector<HTMLButtonElement>("#connect-tab-computer")?.click();
+    await vi.waitFor(() => expect(body.scrollTop).toBe(0));
   });
 
   it("offers no other computer's code once this computer syncs", () => {

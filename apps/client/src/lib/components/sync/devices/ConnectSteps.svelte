@@ -53,7 +53,7 @@
     onSubmit,
     onEdit,
     onServerActivated,
-    actions,
+    submitButton = true,
     children,
   }: {
     source: ConnectSource | null;
@@ -78,8 +78,8 @@
     onEdit: () => void;
     /** Called once the vault copied from the server is the active vault. */
     onServerActivated: () => void;
-    /** Buttons shown before the submit button, such as a dialog's Close. */
-    actions?: Snippet;
+    /** Whether the steps end with their own submit button; a dialog shows one in its footer instead. */
+    submitButton?: boolean;
     /** The panel shown while `source` is null. */
     children?: Snippet;
   } = $props();
@@ -111,7 +111,7 @@
   let cameraFailed = $state(false);
   const anyBusy = $derived(busy || serverBusy);
   /** A scanner submits on its own, so the submit button shows only beside a code field. */
-  const footerShown = $derived(source !== null && !scanning[source]);
+  const footerShown = $derived(submitButton && source !== null && !scanning[source]);
   const canSubmit = $derived(
     !anyBusy
       && (source === "computer"
@@ -129,6 +129,11 @@
   async function focusCodeField(): Promise<void> {
     await tick();
     (source === "computer" ? pairingInput : source === "server" ? serverInput : null)?.focus();
+  }
+
+  /** Whether {@link submit} has a complete code to use now. */
+  export function ready(): boolean {
+    return canSubmit;
   }
 
   /** Uses the shown source's code, when it is complete and nothing is running. */
@@ -473,9 +478,7 @@
     {/if}
   </div>
   {#if footerShown}
-    <div class="absolute inset-x-0 bottom-0 mx-auto flex h-14 max-w-md items-end justify-end gap-2"
-    >
-      {@render actions?.()}
+    <div class="absolute inset-x-0 bottom-0 mx-auto flex h-14 max-w-md items-end justify-end">
       <button
         type="button"
         data-connect-submit

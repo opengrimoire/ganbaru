@@ -40,8 +40,15 @@ fn raise_window_for_second_launch(app: &tauri::AppHandle) {
 
 /// Shows the initialized main window. `background` is the RGB surface the page paints first; the
 /// native window and WebView take it so no other color shows while the window maps or resizes.
+///
+/// Only the first page load shows and focuses the window. A page that reloads, or one that took
+/// longer than the reveal fallback, finds it on screen already, and showing it again would hide a
+/// WebView that is painting, which can leave the window on its last frame. A window the user closed
+/// to the tray also stays there.
 #[tauri::command]
 fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "main window is unavailable".to_string())?;
@@ -51,8 +58,12 @@ fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Res
     {
         eprintln!("failed to set the main window background: {error}");
     }
+    if MAIN_WINDOW_FRONTEND_READY.load(Ordering::Acquire) || window.is_visible().unwrap_or(false) {
+        MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
+        return Ok(());
+    }
     show_initialized_main_window(&app, &window)?;
-    MAIN_WINDOW_FRONTEND_READY.store(true, std::sync::atomic::Ordering::Release);
+    MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
     window.set_focus().map_err(|error| error.to_string())
 }
 

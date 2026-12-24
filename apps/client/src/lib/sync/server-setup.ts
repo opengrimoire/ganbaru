@@ -11,6 +11,7 @@ import {
   SERVER_SERVICE,
   serverBinaryCommands,
   serverDockerRunCommand,
+  serverOpenPortCommand,
   type ServerArchitecture,
   type ServerInstallKind,
   type ServerInstallTarget,
@@ -47,11 +48,17 @@ export function defaultServerSetupChoice(role: ServerRole): ServerSetupChoice {
   return { role, kind: DEFAULT_SERVER_INSTALL_KIND, architecture: SERVER_ARCHITECTURES[0] };
 }
 
+/** Where the devices reach a server at home from: its own network, or anywhere through Tailscale. */
+export type ServerReach = "home" | "anywhere";
+
 /**
  * The command that prints the address a server has on its own network, and nothing else. It reads the route toward a
  * public address without sending anything, so addresses of containers and other virtual networks stay out.
  */
-export const SERVER_ADDRESS_COMMAND = String.raw`ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'`;
+const HOME_ADDRESS_COMMAND = String.raw`ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'`;
+
+/** The command that prints the address devices reach a server at home with, by where they reach it from. */
+export const SERVER_ADDRESS_COMMANDS: Record<ServerReach, string> = { home: HOME_ADDRESS_COMMAND, anywhere: "tailscale ip -4" };
 
 /** The placeholder the server guide writes in place of the server's address. */
 export const SERVER_ADDRESS_PLACEHOLDER = "<address>";
@@ -149,7 +156,7 @@ export function serverSetupCodeCommand(kind: ServerInstallKind, role: ServerRole
  * the other kinds have a firewall step.
  */
 export function serverInstallSteps(kind: ServerInstallKind, target: ServerInstallTarget): ServerSetupStep[] {
-  const openPort: ServerSetupStep = { id: "openPort", command: `sudo ufw allow ${SERVER_PORT}/tcp` };
+  const openPort: ServerSetupStep = { id: "openPort", command: serverOpenPortCommand(SERVER_PORT) };
   switch (kind) {
     case "podman":
       return [

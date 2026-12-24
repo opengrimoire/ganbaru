@@ -86,7 +86,7 @@ export const sync = {
         machine: "Cualquier equipo con Linux que siempre esté encendido, como una PC vieja, un servidor en casa o un NAS",
         holds: "Guarda una copia completa de tu bóveda, que puede leer quien controle ese equipo",
         joining: "Otros dispositivos pueden unirse solo con un código, incluso con tus computadoras apagadas",
-        reach: "Fuera de casa, tus dispositivos necesitan una VPN o un puerto abierto en tu router para llegar a él",
+        reach: "Tus dispositivos también pueden llegar a él fuera de casa, con una aplicación como Tailscale",
       },
       relay: {
         label: "Un servidor rentado",
@@ -115,6 +115,18 @@ export const sync = {
         needs: "Funciona en Linux con systemd, sin Podman ni Docker",
       },
     },
+    reach: {
+      question: "¿Dónde se sincronizarán tus dispositivos?",
+      home: {
+        label: "Solo en casa",
+        when: "Tus dispositivos se sincronizan mientras están en la misma red que el servidor",
+      },
+      anywhere: {
+        label: "En cualquier lugar",
+        needs: "Necesita Tailscale, una aplicación que conecta el servidor y tus dispositivos de forma privada",
+        when: "Tus dispositivos se sincronizan donde tengan Internet y Tailscale activado",
+      },
+    },
     steps: {
       podmanFiles: "En el servidor, crea la carpeta de datos y el archivo del servicio",
       podmanStart: "Inícialo, mantenlo en marcha al cerrar sesión y activa las actualizaciones diarias",
@@ -124,13 +136,14 @@ export const sync = {
       binaryInstall: "Instálalo y crea su usuario del sistema",
       binaryService: "Crea el servicio",
       binaryStart: "Inícialo, ahora y después de cada reinicio",
-      openPort: "Si el servidor tiene un cortafuegos, abre su puerto",
+      openPort: "Permite que tus dispositivos se conecten a él",
+      installTailscale: "Instala Tailscale desde tailscale.com en el servidor y en cada dispositivo, e inicia sesión con la misma cuenta",
       findAddress: {
-        firstCommand: "En el servidor, imprime su dirección en tu red",
-        afterInstall: "Imprime la dirección del servidor en tu red",
+        firstCommand: "En el servidor, imprime su dirección",
+        afterInstall: "Imprime la dirección del servidor",
       },
       address: {
-        anchor: "Escríbela, o usa la dirección VPN o pública del servidor para sincronizar también fuera de casa",
+        anchor: "Escribe la dirección que imprimió",
         relay: "Escribe la dirección pública del servidor, que muestra tu empresa de hosting",
       },
       setupCode: "Imprime un código de configuración, que funciona durante 10 minutos",

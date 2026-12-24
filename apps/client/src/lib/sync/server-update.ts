@@ -86,6 +86,17 @@ export function serverBinaryCommands(
   };
 }
 
+/**
+ * The command that lets devices reach `port` through whichever firewall tool the server has, and does nothing without
+ * one, so nobody has to know whether there is a firewall. It looks for the tools as root, because some systems hide
+ * them from other users.
+ */
+export function serverOpenPortCommand(port: number): string {
+  const ufw = `if command -v ufw >/dev/null; then ufw allow ${port}/tcp; fi`;
+  const firewalld = `if command -v firewall-cmd >/dev/null; then firewall-cmd --permanent --add-port=${port}/tcp && firewall-cmd --reload; fi`;
+  return `sudo sh -c '${ufw}; ${firewalld}'`;
+}
+
 /** The command that stops and removes the server's Docker container, which keeps its data folder. */
 export const SERVER_DOCKER_REMOVE_COMMAND = `sudo docker stop ${SERVER_SERVICE} && sudo docker rm ${SERVER_SERVICE}`;
 

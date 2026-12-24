@@ -2,7 +2,7 @@
 
 **Status: Implemented in source.** The optional `ganbaru-server` program runs on a machine you control. Relay mode, anchor mode, and their Settings exist; physical acceptance is pending.
 
-This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. It first asks where the server runs: **Your own server** is an anchor and **A rented server** is a relay. Then it asks what the server runs with, and it shows the commands for your answers. The app calls them **Server with a full copy** and **Encrypted server**, and it calls the device with the anchor role the **main device**. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
+This is the setup guide. Every step is a command you can paste, so you can also give this page to an AI assistant. The app shows the same steps in Settings > Sync, under **Add device** > **a server**. It first asks where the server runs: **Your own server** is an anchor and **A rented server** is a relay. Then it asks what the server runs with and, for your own server, where your devices sync. It shows the commands for your answers. The app calls them **Server with a full copy** and **Encrypted server**, and it calls the device with the anchor role the **main device**. [Sync](../../data/sync.md) owns the behavior, and [Network and privacy](../../data/security/network-and-privacy.md) owns the security boundary.
 
 ## Do you need a server?
 
@@ -35,10 +35,16 @@ Pick one mode per server, and one server per vault.
 - A Linux machine that stays on, x86_64 or 64-bit ARM. A relay fits the smallest rented server. An anchor needs disk space for the whole vault.
 - TCP port 43823, reachable from your devices through a VPN or a forwarded port. You need no domain or certificate, because devices pin the server's certificate.
 - No TLS-terminating proxy in front of the server. Plain TCP forwarding is fine.
-- An open port in the machine's firewall, if it has one. Run `sudo ufw allow 43823/tcp`, or `sudo firewall-cmd --permanent --add-port=43823/tcp && sudo firewall-cmd --reload`. Docker usually opens published ports by itself.
+- An open port in the machine's firewall. The command below opens it in `ufw` or `firewalld`, and it does nothing on a machine without them. Docker usually opens published ports by itself.
 - The same version as your app. Ganbaru updates itself, so let the server update too ([Updates](#updates)).
 
 Below, `<address>` is an address your devices can reach. You can replace `anchor` with `relay`. `ganbaru-server help` lists every command. `ganbaru-server licenses` prints the licenses of the server and of the software in it.
+
+This command opens the port on the server:
+
+```sh
+sudo sh -c 'if command -v ufw >/dev/null; then ufw allow 43823/tcp; fi; if command -v firewall-cmd >/dev/null; then firewall-cmd --permanent --add-port=43823/tcp && firewall-cmd --reload; fi'
+```
 
 On hardware you own, this command prints the server's address on your network. It reads the local routing table and sends nothing:
 
@@ -46,7 +52,7 @@ On hardware you own, this command prints the server's address on your network. I
 ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'
 ```
 
-That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). For a rented server, use the public address that the hosting company shows.
+That address works only at home. To sync from other places too, use a VPN or public address ([Reach it from other places](#reach-it-from-other-places)). With Tailscale, `tailscale ip -4` prints the address. For a rented server, use the public address that the hosting company shows.
 
 ## Run it with Podman
 
@@ -190,11 +196,11 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
 - Put the server and every device on the same VPN. Use the server's VPN address as `<address>`. No port is open to the Internet.
 - [Tailscale](https://tailscale.com) is the easiest. [Headscale](https://headscale.net) and [NetBird](https://netbird.io) are fully open and self-hostable. Plain [WireGuard](https://www.wireguard.com) works too.
 - Phones need the VPN app on.
-- If the server has a firewall, allow the port on the VPN, for example `sudo ufw allow in on tailscale0 to any port 43823 proto tcp`.
+- To open the port only on the VPN and not on the home network, run this instead of the command above: `sudo ufw allow in on tailscale0 to any port 43823 proto tcp`.
 
 **A forwarded port.**
 
-- Forward TCP 43823 on your router to the server. On a rented server, open the port, for example with `sudo ufw allow 43823/tcp`.
+- Forward TCP 43823 on your router to the server. A rented server needs no forwarding, but some hosting companies also have a firewall in their control panel.
 - Use a domain name you control, or a dynamic DNS name if your home address changes.
 - Traffic stays encrypted and pinned, and the server limits connections from unknown addresses ([details](../../data/security/network-and-privacy.md)).
 
@@ -244,10 +250,10 @@ It needs Linux 5.13 or later with Landlock turned on. Raspberry Pi OS, Unraid, a
      ghcr.io/opengrimoire/ganbaru-server:latest anchor
    ```
 
-   With Podman or the binary, also allow the port when the server has a firewall:
+   With Podman or the binary, also allow the port in the firewall. The command does nothing on a machine without one:
 
    ```sh
-   sudo ufw allow 43824/tcp
+   sudo sh -c 'if command -v ufw >/dev/null; then ufw allow 43824/tcp; fi; if command -v firewall-cmd >/dev/null; then firewall-cmd --permanent --add-port=43824/tcp && firewall-cmd --reload; fi'
    ```
 
 2. On an admin desktop, open the **Invitation server** row in Settings > Contacts.

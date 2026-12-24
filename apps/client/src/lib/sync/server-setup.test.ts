@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { SERVER_ADDRESS_COMMAND, SERVER_ADDRESS_PLACEHOLDER, serverInstallSteps, serverSetupCodeCommand, serverSetupEndpoint } from "./server-setup";
+import { SERVER_ADDRESS_COMMANDS, SERVER_ADDRESS_PLACEHOLDER, serverInstallSteps, serverSetupCodeCommand, serverSetupEndpoint } from "./server-setup";
 import { SERVER_INSTALL_KINDS, type ServerInstallKind, type ServerInstallTarget } from "./server-update";
 
 // Load test-only Node APIs without introducing Node globals into the browser type environment.
@@ -26,7 +26,7 @@ const documented: ServerInstallTarget = { role: "anchor", version: null, archite
 function setupCommands(kind: ServerInstallKind, target: ServerInstallTarget): string[] {
   return [
     ...serverInstallSteps(kind, target).map((step) => step.command),
-    SERVER_ADDRESS_COMMAND,
+    ...Object.values(SERVER_ADDRESS_COMMANDS),
     serverSetupCodeCommand(kind, target.role, ""),
   ];
 }

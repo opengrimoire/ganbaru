@@ -81,7 +81,7 @@ export const sync = {
         machine: "Any Linux machine that stays on, such as an old PC, a home server, or a NAS",
         holds: "Keeps a full copy of your vault, which anyone who controls that machine can read",
         joining: "New devices can join with only a code, even while your computers are off",
-        reach: "Away from home, your devices need a VPN or an open port on your router to reach it",
+        reach: "Your devices can also reach it away from home, with an app such as Tailscale",
       },
       relay: {
         label: "A rented server",
@@ -110,6 +110,18 @@ export const sync = {
         needs: "Works on Linux with systemd, without Podman or Docker",
       },
     },
+    reach: {
+      question: "Where will your devices sync?",
+      home: {
+        label: "Only at home",
+        when: "Your devices sync while they are on the same network as the server",
+      },
+      anywhere: {
+        label: "Anywhere",
+        needs: "Needs Tailscale, an app that connects the server and your devices privately",
+        when: "Your devices sync wherever they have Internet and Tailscale is on",
+      },
+    },
     steps: {
       podmanFiles: "On the server, create the data folder and the service file",
       podmanStart: "Start it, keep it running after you log out, and turn on daily updates",
@@ -119,13 +131,14 @@ export const sync = {
       binaryInstall: "Install it and create its system user",
       binaryService: "Create the service",
       binaryStart: "Start it, now and after every reboot",
-      openPort: "If the server has a firewall, open its port",
+      openPort: "Let your devices connect to it",
+      installTailscale: "Install Tailscale from tailscale.com on the server and on each device, and sign in to the same account",
       findAddress: {
-        firstCommand: "On the server, print its address on your network",
-        afterInstall: "Print the server's address on your network",
+        firstCommand: "On the server, print its address",
+        afterInstall: "Print the server's address",
       },
       address: {
-        anchor: "Enter it, or the server's VPN or public address to sync away from home too",
+        anchor: "Enter the address it printed",
         relay: "Enter the server's public address, which your hosting company shows",
       },
       setupCode: "Print a setup code, which works for 10 minutes",

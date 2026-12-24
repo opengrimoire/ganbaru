@@ -10,6 +10,7 @@ import {
   SERVER_PORT,
   SERVER_SERVICE,
   serverDockerRunCommand,
+  serverOpenPortCommand,
   type ServerInstallKind,
 } from "./server-update";
 
@@ -22,7 +23,7 @@ export interface ServerDeliveryPort {
 }
 
 const PODMAN_UNIT = `~/.config/containers/systemd/${SERVER_SERVICE}.container`;
-const ALLOW_PORT = `sudo ufw allow ${SERVER_DELIVERY_PORT}/tcp`;
+const ALLOW_PORT = serverOpenPortCommand(SERVER_DELIVERY_PORT);
 
 /** The commands that open the delivery port of a server installed as `kind`. Each works when it is repeated. */
 export function serverDeliveryPort(kind: ServerInstallKind): ServerDeliveryPort {

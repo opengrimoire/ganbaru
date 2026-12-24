@@ -137,7 +137,7 @@ export const contacts = {
       address: "Address people reach your server at",
       localAddress: "Only people on the same network can reach this address",
       openPort: "Open the port on your server, installed with",
-      firewall: "If the server has a firewall",
+      firewall: "Let people connect to it",
       unchecked: "Couldn't check from here that people elsewhere reach it, which is common behind a home router",
     },
     error: {

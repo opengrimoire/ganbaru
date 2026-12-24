@@ -24,7 +24,7 @@ describe("serverDeliveryPort", () => {
     expect(serverDeliveryPort("podman").publish).toContain("PublishPort=43824:43824");
     expect(serverDeliveryPort("docker").publish).toContain("-p 43823:43823 -p 43824:43824 ");
     expect(serverDeliveryPort("docker").firewall).toBeNull();
-    expect(serverDeliveryPort("binary")).toEqual({ publish: null, firewall: "sudo ufw allow 43824/tcp" });
+    expect(serverDeliveryPort("binary")).toEqual({ publish: null, firewall: expect.stringContaining("ufw allow 43824/tcp") });
   });
 
   it("starts the Docker container again as a full copy", () => {

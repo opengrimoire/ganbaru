@@ -4,7 +4,7 @@ import { createRawSnippet, flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VaultBootstrapOutcome } from "$lib/api/sync-devices";
 import type { SyncServerAddStep } from "$lib/api/sync";
-import { SERVER_ADDRESS_COMMAND } from "$lib/sync/server-setup";
+import { SERVER_ADDRESS_COMMANDS } from "$lib/sync/server-setup";
 import ConnectDialog from "./ConnectDialog.svelte";
 
 const joinVaultThroughServer = vi.hoisted(() => vi.fn<(code: string) => Promise<VaultBootstrapOutcome>>());
@@ -137,7 +137,7 @@ describe("ConnectDialog", () => {
 
   it("joins a server that already runs, so it asks what it runs with and skips where to run it and how to install it", async () => {
     await chooseServer();
-    expect(target.querySelectorAll("ol > li")).toHaveLength(5);
+    expect(target.querySelectorAll("ol > li")).toHaveLength(6);
     expect(target.textContent).toContain("What does the server run with?");
     expect(target.textContent).not.toContain("Where should the server run?");
     expect(target.textContent).not.toContain("create the data folder");
@@ -150,7 +150,7 @@ describe("ConnectDialog", () => {
     const [find, copy] = target.querySelectorAll<HTMLButtonElement>("[data-copy-command]");
     if (!find || !copy) throw new Error("missing copy button");
     find.click();
-    await vi.waitFor(() => expect(writeTextToClipboard).toHaveBeenCalledWith(SERVER_ADDRESS_COMMAND));
+    await vi.waitFor(() => expect(writeTextToClipboard).toHaveBeenCalledWith(SERVER_ADDRESS_COMMANDS.home));
     expect(target.textContent).toMatch(/ anchor setup --endpoint <address>:43823/);
     const address = target.querySelector<HTMLInputElement>("[data-server-address]");
     if (!address) throw new Error("missing address field");
@@ -323,7 +323,7 @@ describe("ConnectDialog adding a device", () => {
   it("shows the server steps whole at once and adds the entered relay", async () => {
     addSyncServer.mockResolvedValue("proposed");
     enterServerCode("ganbaru-relay:abc");
-    expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
     expect(target.querySelector("[role=checkbox], input[type=checkbox]")).toBeNull();
     buttonNamed(target, "Add server").click();
     await vi.waitFor(() => expect(addServer.onAdded).toHaveBeenCalledOnce());
@@ -463,14 +463,14 @@ describe("ConnectDialog adding a device", () => {
     expect(radioNamed(target, "Your own server").checked).toBe(true);
     expect(radioNamed(target, "Podman").checked).toBe(true);
     expect(target.textContent).toContain("Exec=anchor");
-    expect(target.textContent).toContain(SERVER_ADDRESS_COMMAND);
+    expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.home);
     expect(target.textContent?.match(/On the server,/g)).toHaveLength(1);
     expect(target.querySelector<HTMLInputElement>("#sync-server-code")?.placeholder).toBe("ganbaru-anchor:…");
     radioNamed(target, "A rented server").click();
     radioNamed(target, "Docker").click();
     flushSync();
     expect(target.textContent).not.toContain("Exec=");
-    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMAND);
+    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.home);
     expect(target.querySelector<HTMLInputElement>("#sync-server-code")?.placeholder).toBe("ganbaru-relay:…");
     expect(target.textContent).toContain("sudo docker run");
     expect(target.textContent).toContain("sudo docker exec ganbaru-server /usr/local/bin/ganbaru-server relay setup --endpoint ");
@@ -478,6 +478,23 @@ describe("ConnectDialog adding a device", () => {
     radioNamed(target, "Binary").click();
     flushSync();
     expect(stepNumbers()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+  });
+
+  it("asks for the Tailscale address when the devices sync anywhere, and asks nothing about it for a rented server", () => {
+    open(false);
+    target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
+    flushSync();
+    expect(target.textContent).not.toContain("Install Tailscale");
+    radioNamed(target, "Anywhere").click();
+    flushSync();
+    expect(target.textContent).toContain("Install Tailscale");
+    expect(target.textContent).toContain(SERVER_ADDRESS_COMMANDS.anywhere);
+    expect(target.textContent).not.toContain(SERVER_ADDRESS_COMMANDS.home);
+    expect(stepNumbers()).toEqual(Array.from({ length: 11 }, (_, index) => String(index + 1)));
+    radioNamed(target, "A rented server").click();
+    flushSync();
+    expect(target.textContent).not.toContain("Install Tailscale");
+    expect(target.textContent).not.toContain("Where will your devices sync?");
   });
 
   it("moves between the binary's architectures with the arrow keys", async () => {

@@ -4,11 +4,12 @@
   import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
-  import { SERVER_ADDRESS_COMMAND, serverInstallSteps, serverSetupCodeCommand, type ServerSetupChoice } from "$lib/sync/server-setup";
+  import { SERVER_ADDRESS_COMMANDS, serverInstallSteps, serverSetupCodeCommand, type ServerReach, type ServerSetupChoice } from "$lib/sync/server-setup";
   import { SERVER_ARCHITECTURES, type ServerRole } from "$lib/sync/server-update";
   import ConnectSourceTabs from "./devices/ConnectSourceTabs.svelte";
   import ServerKindChoice from "./ServerKindChoice.svelte";
   import ServerPlaceChoice from "./ServerPlaceChoice.svelte";
+  import ServerReachChoice from "./ServerReachChoice.svelte";
 
   /**
    * The numbered steps toward a server's setup code: say where the server runs and with what, run the commands that
@@ -35,11 +36,12 @@
     enterCode?: Snippet;
   } = $props();
 
-  /** The kind of address each role usually has, on a home network or a public one, which reads the same in every language. */
-  const EXAMPLE_ADDRESSES: Record<ServerRole, string> = { anchor: "192.168.1.20", relay: "203.0.113.20" };
+  /** The kind of address each server usually has, which reads the same in every language. */
+  const EXAMPLE_ADDRESSES: Record<ServerReach | "relay", string> = { home: "192.168.1.20", anywhere: "100.101.102.103", relay: "203.0.113.20" };
   const id = $props.id();
   const { t } = getLocalization();
   const sync = getSync();
+  let reach = $state<ServerReach>("home");
   let address = $state("");
   let architectureTabs = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
 
@@ -58,7 +60,10 @@
   const kindStep = $derived(roles.length > 1 ? 2 : 1);
   /** Only a server at home has an address its owner may have to look up; a hosting company shows a rented one. */
   const findsAddress = $derived(choice.role === "anchor");
-  const addressStep = $derived(kindStep + installSteps.length + (findsAddress ? 2 : 1));
+  /** The questions about the server, which come before every command. */
+  const questions = $derived(kindStep + (findsAddress ? 1 : 0));
+  const installsTailscale = $derived(findsAddress && reach === "anywhere");
+  const addressStep = $derived(questions + installSteps.length + (installsTailscale ? 1 : 0) + (findsAddress ? 2 : 1));
   const total = $derived(addressStep + (enterCode ? 2 : 1));
 
   /** Moves between the architectures for a modal that captures keys, and answers whether it claimed the key. */
@@ -76,8 +81,13 @@
   <NumberedStep number={kindStep} {total}>
     <div class="min-w-0 flex-1 pt-0.5 pb-5"><ServerKindChoice {installed} {disabled} bind:value={choice.kind} /></div>
   </NumberedStep>
+  {#if findsAddress}
+    <NumberedStep number={questions} {total}>
+      <div class="min-w-0 flex-1 pt-0.5 pb-5"><ServerReachChoice {disabled} bind:value={reach} /></div>
+    </NumberedStep>
+  {/if}
   {#each installSteps as step, index (step.id)}
-    <NumberedStep number={kindStep + index + 1} {total}>
+    <NumberedStep number={questions + index + 1} {total}>
       <div class="min-w-0 flex-1 pt-0.5 pb-5">
         <p class="text-sm leading-5 text-foreground">
           {t(`sync.serverSetup.steps.${step.id}`)}
@@ -100,13 +110,18 @@
     </NumberedStep>
   {/each}
   {#if findsAddress}
+    {#if installsTailscale}
+      <NumberedStep number={addressStep - 2} {total}>
+        <p class="min-w-0 flex-1 pt-0.5 pb-5 text-sm leading-5 text-foreground">{t("sync.serverSetup.steps.installTailscale")}</p>
+      </NumberedStep>
+    {/if}
     <NumberedStep number={addressStep - 1} {total}>
       <div class="min-w-0 flex-1 pt-0.5 pb-5">
         <!-- Only the first command says where the commands run. -->
         <p class="text-sm leading-5 text-foreground">
           {installSteps.length > 0 ? t("sync.serverSetup.steps.findAddress.afterInstall") : t("sync.serverSetup.steps.findAddress.firstCommand")}
         </p>
-        <CommandBox class="mt-2" command={SERVER_ADDRESS_COMMAND} />
+        <CommandBox class="mt-2" command={SERVER_ADDRESS_COMMANDS[reach]} />
       </div>
     </NumberedStep>
   {/if}
@@ -121,7 +136,7 @@
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
-        placeholder={EXAMPLE_ADDRESSES[choice.role]}
+        placeholder={EXAMPLE_ADDRESSES[findsAddress ? reach : "relay"]}
         data-server-address
         {disabled}
         bind:value={address}

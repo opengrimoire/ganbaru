@@ -140,7 +140,7 @@ export const contacts = {
       address: "Dirección con la que otras personas llegan a tu servidor",
       localAddress: "Solo las personas en la misma red pueden llegar a esta dirección",
       openPort: "Abre el puerto en tu servidor, instalado con",
-      firewall: "Si el servidor tiene un firewall",
+      firewall: "Permite que otras personas se conecten a él",
       unchecked: "No se pudo comprobar desde aquí que otras personas lleguen a él, algo común detrás de un router doméstico",
     },
     error: {

@@ -1759,3 +1759,166 @@ fn trust_for_an_older_configuration_runs_untrusted() {
     }
     assert!(!marker.exists(), "a changed configuration kept its trust");
 }
+
+/// Creates another repository beside the fixture, with one commit.
+fn second_repository(repository: &TestRepository, name: &str) -> PathBuf {
+    let root = repository.base().join(name);
+    fs::create_dir_all(&root).expect("second repository directory should be created");
+    let target = root.to_string_lossy().into_owned();
+    repository.git(&["-C", &target, "init", "--quiet"]);
+    fs::write(root.join("file.txt"), "content\n").expect("file should write");
+    repository.git(&["-C", &target, "add", "-A"]);
+    repository.git(&["-C", &target, "commit", "-q", "-m", "test: inner"]);
+    root
+}
+
+#[test]
+fn usual_repository_layouts_and_settings_have_nothing_to_decide() {
+    let repository = TestRepository::new();
+    let inner = second_repository(&repository, "inner");
+    repository.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "--quiet",
+        &inner.to_string_lossy(),
+        "sub",
+    ]);
+    fs::create_dir_all(repository.root.join("packages/app")).expect("subfolder should be created");
+    fs::write(repository.root.join("packages/app/file.txt"), "content\n")
+        .expect("file should write");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "test: layout"]);
+    let linked = repository.base().join("linked");
+    repository.git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "linked",
+        &linked.to_string_lossy(),
+    ]);
+    for (key, value) in [
+        ("remote.origin.url", "https://example.invalid/repo.git"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.partialCloneFilter", "blob:none"),
+        ("branch.main.remote", "origin"),
+        ("user.name", "Another name"),
+        ("lfs.repositoryformatversion", "0"),
+        (
+            "lfs.https://example.invalid/repo.git/info/lfs.access",
+            "basic",
+        ),
+    ] {
+        repository.git(&["config", key, value]);
+    }
+    for (key, value) in [
+        ("filter.lfs.clean", "git-lfs clean -- %f"),
+        ("filter.lfs.smudge", "git-lfs smudge -- %f"),
+        ("filter.lfs.process", "git-lfs filter-process"),
+        ("filter.lfs.required", "true"),
+    ] {
+        repository.git(&["config", "--global", key, value]);
+    }
+
+    for folder in [
+        repository.root.clone(),
+        repository.root.join("sub"),
+        repository.root.join("packages/app"),
+        linked,
+    ] {
+        let configuration =
+            folder_configuration_blocking(&folder).expect("configuration should digest");
+        assert!(configuration.git_is_empty, "{}", folder.display());
+        assert!(configuration.provider_is_empty, "{}", folder.display());
+        let arguments = [OsStr::new("add"), OsStr::new("--all")];
+        let environment = repository.environment();
+        let output = run_blocking(GitRun {
+            root: &folder,
+            arguments: &arguments,
+            policy: USER_UNTRUSTED.changing_work_tree(),
+            deadline: TEST_DEADLINE,
+            input: None,
+            stdout: GitStdout::Memory(TEST_OUTPUT_BYTES),
+            environment: &environment,
+            cancel: None,
+        })
+        .expect("staging should run");
+        assert!(output.status.success(), "{}", folder.display());
+    }
+}
+
+#[test]
+fn a_work_tree_kept_elsewhere_is_part_of_the_digest() {
+    let repository = TestRepository::new();
+    let initial = repository.configuration();
+    let first = repository.base().join("first");
+    let second = repository.base().join("second");
+    for directory in [&first, &second] {
+        fs::create_dir_all(directory).expect("work tree should be created");
+    }
+    let configured = |path: &Path| {
+        repository.git(&["config", "core.worktree", &path.to_string_lossy()]);
+        repository.configuration()
+    };
+
+    let at_first = configured(&first);
+    let at_second = configured(&second);
+    assert!(!at_first.git_is_empty && !at_second.git_is_empty);
+    assert_ne!(at_first.git, initial.git);
+    assert_ne!(at_first.git, at_second.git);
+    assert!(!configured(&repository.base().join("missing")).git_is_empty);
+
+    let in_place = configured(&repository.root);
+    assert!(in_place.git_is_empty);
+}
+
+#[test]
+fn a_submodule_work_tree_kept_elsewhere_needs_a_decision() {
+    let repository = TestRepository::new();
+    let inner = second_repository(&repository, "inner");
+    repository.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "--quiet",
+        &inner.to_string_lossy(),
+        "sub",
+    ]);
+    let before = repository.configuration();
+    assert!(before.git_is_empty);
+    let elsewhere = repository.base().join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("work tree should be created");
+    let elsewhere = fs::canonicalize(elsewhere).expect("work tree should resolve");
+    repository.git(&[
+        "config",
+        "--file",
+        ".git/modules/sub/config",
+        "core.worktree",
+        &elsewhere.to_string_lossy(),
+    ]);
+
+    let after = repository.configuration();
+    assert!(!after.git_is_empty);
+    assert_ne!(before.git, after.git);
+    let changing = |trust| {
+        repository.run(
+            GitPolicy::user(trust).changing_work_tree(),
+            &["add", "--all", "--", "."],
+            None,
+            TEST_DEADLINE,
+        )
+    };
+    for trust in [
+        GitFolderTrust::Untrusted,
+        GitFolderTrust::Trusted(before.git),
+    ] {
+        assert!(matches!(
+            changing(trust),
+            Err(GitRunError::WorkTreeOutside(path)) if path == elsewhere
+        ));
+    }
+    changing(GitFolderTrust::Trusted(after.git)).expect("a trusted folder should run");
+}

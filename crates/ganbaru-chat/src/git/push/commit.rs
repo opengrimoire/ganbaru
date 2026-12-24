@@ -186,9 +186,13 @@ pub async fn advance_branch(
         GitCall::Requested,
     )
     .await?;
-    run(folder, &["reset", "-q", "--mixed"], GitCall::Requested)
-        .await
-        .map(|_| ())
+    run(
+        folder,
+        &["reset", "-q", "--mixed"],
+        GitCall::RequestedChange,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// The tree a private index holds after loading `parent` and adding every change under the
@@ -209,7 +213,7 @@ async fn run_indexed(
     run_bounded_with_storage(
         folder,
         arguments,
-        GitCall::Requested,
+        GitCall::RequestedChange,
         None,
         MAX_GIT_OUTPUT_BYTES,
         None,

@@ -132,6 +132,9 @@ pub enum GitFolderTrust {
 pub struct GitPolicy {
     pub origin: GitOrigin,
     pub trust: GitFolderTrust,
+    /// Whether the run changes files or an index. Such a run is refused in an
+    /// untrusted folder whose configuration keeps the files somewhere else.
+    pub changes_work_tree: bool,
 }
 
 impl GitPolicy {
@@ -139,6 +142,7 @@ impl GitPolicy {
         Self {
             origin: GitOrigin::Internal,
             trust,
+            changes_work_tree: false,
         }
     }
 
@@ -146,6 +150,7 @@ impl GitPolicy {
         Self {
             origin: GitOrigin::User,
             trust,
+            changes_work_tree: false,
         }
     }
 
@@ -155,6 +160,15 @@ impl GitPolicy {
         Self {
             origin: GitOrigin::Requested,
             trust: GitFolderTrust::Untrusted,
+            changes_work_tree: false,
+        }
+    }
+
+    /// The same policy for a run that changes files or an index.
+    pub const fn changing_work_tree(self) -> Self {
+        Self {
+            changes_work_tree: true,
+            ..self
         }
     }
 
@@ -228,6 +242,15 @@ fn resolve_policy(
             }
         }
     };
+    if policy.changes_work_tree && policy.trust == GitFolderTrust::Untrusted {
+        require_files_in_place(
+            root,
+            &entries,
+            &submodules,
+            deadline.saturating_sub(started.elapsed()),
+            cancel,
+        )?;
+    }
     entries.extend(
         submodules
             .into_iter()
@@ -239,6 +262,35 @@ fn resolve_policy(
             }),
     );
     Ok((policy, entries))
+}
+
+/// Refuses a repository whose own configuration keeps its files outside the
+/// directory that holds its `.git` entry, for `root` and each submodule. Only
+/// repositories that configure a work tree start another process.
+fn require_files_in_place(
+    root: &Path,
+    entries: &[GitConfigEntry],
+    submodules: &[submodules::Submodule],
+    deadline: Duration,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<(), GitRunError> {
+    let started = Instant::now();
+    let repositories = std::iter::once((root, entries)).chain(
+        submodules
+            .iter()
+            .map(|submodule| (submodule.root.as_path(), submodule.entries.as_slice())),
+    );
+    for (directory, entries) in repositories {
+        if digest::configured_work_tree(entries).is_none() {
+            continue;
+        }
+        let remaining = deadline.saturating_sub(started.elapsed());
+        let locations = digest::repository_locations(directory, remaining, cancel)?;
+        if let Some(work_tree) = digest::work_tree_outside(directory, entries, locations.as_ref()) {
+            return Err(GitRunError::WorkTreeOutside(work_tree));
+        }
+    }
+    Ok(())
 }
 
 /// Scope reported by `git config --list --show-scope`.
@@ -1065,6 +1117,9 @@ pub enum GitRunError {
     OutputTooLarge,
     /// The owner cancelled the run; the process tree was stopped.
     Cancelled,
+    /// The folder is untrusted and its configuration keeps the files in this
+    /// directory, so a run that changes files did not start.
+    WorkTreeOutside(PathBuf),
 }
 
 impl From<GitRunError> for ChatError {
@@ -1096,6 +1151,14 @@ impl From<GitRunError> for ChatError {
             GitRunError::Cancelled => ChatError::new(
                 ChatErrorCode::Cancelled,
                 "Git operation was cancelled",
+                true,
+            ),
+            GitRunError::WorkTreeOutside(work_tree) => ChatError::new(
+                ChatErrorCode::Permission,
+                format!(
+                    "Git keeps the files of this folder in {}. Trust the folder to change them.",
+                    super::diagnostic_text(work_tree.as_os_str().as_encoded_bytes())
+                ),
                 true,
             ),
         }

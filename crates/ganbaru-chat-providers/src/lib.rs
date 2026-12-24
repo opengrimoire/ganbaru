@@ -33,6 +33,7 @@ mod pi;
 mod registry;
 #[cfg(test)]
 mod replay;
+mod repository_root;
 mod response_map;
 pub mod runtime_review;
 mod turn_prompt;
@@ -47,6 +48,7 @@ pub use ganbaru_chat_contracts::models::ProviderAuthoritySupport;
 pub use home_identity::provider_home_identity;
 pub use host_path::{host_variable, search_path};
 pub use registry::ProviderDriverRegistry;
+pub use repository_root::nearest_repository_directory;
 pub use unsupported::*;
 
 #[cfg(test)]

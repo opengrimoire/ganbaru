@@ -1,10 +1,11 @@
 //! Content digests that a device-local folder trust decision covers.
 //!
 //! The Git digest covers what can make Git run a program: command-bearing
-//! keys from local or worktree configuration (including files those include)
-//! and the files of the repository hooks directory, for the folder and each
-//! populated submodule. Ordinary keys such as remotes, branches, and identity
-//! are left out, so pushing a new branch or adding a remote never asks again.
+//! keys from local or worktree configuration (including files those include),
+//! the files of the repository hooks directory, and a work tree kept outside
+//! the directory that holds `.git`, for the folder and each populated
+//! submodule. Ordinary keys such as remotes, branches, and identity are left
+//! out, so pushing a new branch or adding a remote never asks again.
 //! `.gitattributes` is left out as well: it only selects drivers that
 //! configuration defines, and a branch checkout that touches it must not ask
 //! again.
@@ -30,6 +31,7 @@ use super::{
     empty_hooks_directory, execute, hardening_for, read_effective_config,
 };
 use ganbaru_chat_contracts::models::ProviderConfigurationPath;
+use ganbaru_chat_providers::nearest_repository_directory;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -85,12 +87,13 @@ impl FolderConfigDigest {
 /// Digests of one folder's configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FolderConfiguration {
-    /// Repository programs and hooks; verified before every trusted Git run.
+    /// Repository programs, hooks, and a work tree kept elsewhere; verified
+    /// before every trusted Git run.
     pub git: FolderConfigDigest,
     /// Project provider configuration that can run commands.
     pub provider: FolderConfigDigest,
-    /// True when the folder defines no repository programs or hooks, so
-    /// Git has nothing to decide.
+    /// True when the folder defines no repository programs or hooks and keeps
+    /// its files in place, so Git has nothing to decide.
     pub git_is_empty: bool,
     /// True when the folder has no project provider configuration.
     pub provider_is_empty: bool,
@@ -209,8 +212,8 @@ pub(super) fn git_configuration(
     })
 }
 
-/// Adds the programs and hooks of one repository to `hasher`. Returns true
-/// when it defines none.
+/// Adds the programs, the hooks, and a work tree kept elsewhere of one
+/// repository to `hasher`. Returns true when it defines none.
 fn hash_repository(
     hasher: &mut DigestWriter,
     root: &Path,
@@ -233,6 +236,11 @@ fn hash_repository(
         }
     }
     let locations = repository_locations(root, deadline, cancel)?;
+    if let Some(work_tree) = work_tree_outside(root, entries, locations.as_ref()) {
+        is_empty = false;
+        hasher.field(b"worktree");
+        hasher.field(work_tree.as_os_str().as_encoded_bytes());
+    }
     if let Some(hooks) = hooks_directory(root, entries, locations.as_ref()) {
         hasher.field(b"hooks");
         let files = hash_directory(hasher, &hooks)?;
@@ -448,6 +456,36 @@ pub(super) fn repository_locations(
         },
         top_level: PathBuf::from(top_level),
     }))
+}
+
+/// The work tree that repository configuration names, as written. Submodules
+/// always name one, which points back at their own directory.
+pub(super) fn configured_work_tree(entries: &[GitConfigEntry]) -> Option<&str> {
+    entries
+        .iter()
+        .rev()
+        .find(|entry| {
+            entry.scope.is_repository() && entry.key.eq_ignore_ascii_case("core.worktree")
+        })
+        .map(|entry| entry.value.as_deref().unwrap_or_default())
+}
+
+/// The work tree of the repository at `root` when its configuration keeps the
+/// files outside the directory that holds the `.git` entry. A configured work
+/// tree that Git cannot use counts as outside, with the path as written.
+pub(super) fn work_tree_outside(
+    root: &Path,
+    entries: &[GitConfigEntry],
+    locations: Option<&RepositoryLocations>,
+) -> Option<PathBuf> {
+    let configured = configured_work_tree(entries)?;
+    let Some(locations) = locations else {
+        return Some(PathBuf::from(configured));
+    };
+    let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let work_tree = canonical(&locations.top_level);
+    let in_place = nearest_repository_directory(&canonical(root)) == Some(work_tree.as_path());
+    (!in_place).then_some(work_tree)
 }
 
 /// Resolves the hooks directory repository content controls. Hooks chosen by

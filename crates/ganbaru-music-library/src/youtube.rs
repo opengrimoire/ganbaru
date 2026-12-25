@@ -58,24 +58,58 @@ pub async fn upsert_video(
         .begin()
         .await
         .map_err(|error| MusicLibraryError::database("begin YouTube video save", error))?;
-    let item_id = canonical_youtube_item_id(&mut transaction, &request.video_id).await?;
-    upsert_video_row(
-        &mut transaction,
-        &item_id,
-        &request,
-        VideoWriteOrigin::Video,
-    )
-    .await?;
-    super::search::refresh_item(&mut transaction, &item_id).await?;
-    let version: i64 = sqlx::query_scalar("SELECT version FROM music_library_items WHERE id = ?")
-        .bind(&item_id)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("load saved YouTube video", error))?;
+    let receipt = save_video(&mut transaction, &request).await?;
     transaction
         .commit()
         .await
         .map_err(|error| MusicLibraryError::database("commit YouTube video save", error))?;
+    Ok(receipt)
+}
+
+/// Saves what playback reports about a video that the library still has, and returns whether it
+/// has it. A queue can outlive the videos it lists, and playing one must not add it again.
+///
+/// # Errors
+///
+/// Returns an error when the report is invalid or the library cannot be written.
+pub async fn update_video(
+    pool: &SqlitePool,
+    request: MusicYouTubeVideoWrite,
+) -> MusicLibraryResult<bool> {
+    validate_video_write(&request)?;
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(|error| MusicLibraryError::database("begin YouTube video report", error))?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM music_library_items WHERE youtube_video_id = ?)",
+    )
+    .bind(&request.video_id)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(|error| MusicLibraryError::database("find reported YouTube video", error))?;
+    if exists {
+        save_video(&mut transaction, &request).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| MusicLibraryError::database("commit YouTube video report", error))?;
+    }
+    Ok(exists)
+}
+
+async fn save_video(
+    transaction: &mut Transaction<'_, Sqlite>,
+    request: &MusicYouTubeVideoWrite,
+) -> MusicLibraryResult<MusicWriteReceipt> {
+    let item_id = canonical_youtube_item_id(transaction, &request.video_id).await?;
+    upsert_video_row(transaction, &item_id, request, VideoWriteOrigin::Video).await?;
+    super::search::refresh_item(transaction, &item_id).await?;
+    let version: i64 = sqlx::query_scalar("SELECT version FROM music_library_items WHERE id = ?")
+        .bind(&item_id)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|error| MusicLibraryError::database("load saved YouTube video", error))?;
     Ok(MusicWriteReceipt {
         id: item_id,
         version,
@@ -871,6 +905,43 @@ mod tests {
             assert_eq!(stored.2, 95_000);
             assert_eq!(stored.3, "reviewed");
             assert_eq!(stored.4, "embedding-blocked");
+        });
+    }
+
+    #[test]
+    fn a_playback_report_changes_a_known_video_and_never_adds_one() {
+        crate::test_support::block_on(async {
+            let pool = pool().await;
+            let report = |resolution_state| MusicYouTubeVideoWrite {
+                video_id: "abcDEF_1234".into(),
+                title: String::new(),
+                channel: String::new(),
+                duration_ms: None,
+                resolution_state,
+                resolved_at_ms: 1_700_000_100_000,
+            };
+            let unavailable = MusicYouTubeResolutionState::Unavailable;
+            assert!(!update_video(&pool, report(unavailable)).await.unwrap());
+            assert!(!has_videos(&pool).await.unwrap());
+
+            let known = MusicYouTubeVideoWrite {
+                title: "Opening theme".into(),
+                duration_ms: Some(95_000),
+                ..report(MusicYouTubeResolutionState::Ready)
+            };
+            upsert_video(&pool, known).await.unwrap();
+            assert!(update_video(&pool, report(unavailable)).await.unwrap());
+            let stored: (String, i64, String) = sqlx::query_as(
+                "SELECT original_title, duration_ms, youtube_resolution_state
+                 FROM music_library_items",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                stored,
+                ("Opening theme".into(), 95_000, "unavailable".into())
+            );
         });
     }
 

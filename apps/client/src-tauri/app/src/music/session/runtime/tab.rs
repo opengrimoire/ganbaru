@@ -298,7 +298,7 @@ impl Owner {
             .pool
             .as_ref()
             .ok_or_else(|| MusicLibraryError::conflict("Music vault is not active"))?;
-        ganbaru_music_library::youtube::upsert_video(pool, write)
+        ganbaru_music_library::youtube::update_video(pool, write)
             .await
             .map(|_| ())
     }

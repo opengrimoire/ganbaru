@@ -116,20 +116,29 @@ impl Owner {
         {
             return Err("Music playback delivery is revoked while the vault is changing".into());
         }
-        #[cfg(not(target_os = "ios"))]
-        self.drain_native_delivery().await?;
         let target = self.state.current_entry().map(|entry| entry.backend);
         let browser = target == Some(SessionBackend::Browser);
         #[cfg(desktop)]
-        if target != Some(SessionBackend::YoutubeTab)
-            && matches!(
-                effect,
-                SessionEffect::Load { .. } | SessionEffect::Stop { .. }
-            )
-        {
-            // The tab falls silent before anything else starts.
+        let silences = matches!(
+            effect,
+            SessionEffect::Pause { .. } | SessionEffect::Stop { .. }
+        );
+        // The tab falls silent before anything that can fail, and before anything else starts.
+        #[cfg(desktop)]
+        if target == Some(SessionBackend::YoutubeTab) {
+            if silences {
+                self.tab
+                    .apply(&effect, std::time::Instant::now())
+                    .map_err(backend::Failure::Source)?;
+            }
+        } else if matches!(
+            effect,
+            SessionEffect::Load { .. } | SessionEffect::Stop { .. }
+        ) {
             self.tab.leave(std::time::Instant::now());
         }
+        #[cfg(not(target_os = "ios"))]
+        self.drain_native_delivery().await?;
         #[cfg(not(target_os = "ios"))]
         let authority = if matches!(
             target,
@@ -178,7 +187,7 @@ impl Owner {
                     .map_err(|error| error.to_string())?;
             }
             #[cfg(desktop)]
-            let tab = if target == Some(SessionBackend::YoutubeTab) {
+            let tab = if target == Some(SessionBackend::YoutubeTab) && !silences {
                 Some((self.native_delivery_authority(&effect)?, effect.clone()))
             } else {
                 None

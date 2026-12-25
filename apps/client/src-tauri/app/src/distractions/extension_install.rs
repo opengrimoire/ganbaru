@@ -74,6 +74,9 @@ pub(super) const EXTENSION_FILES: &[(&str, &[u8])] = extension_files![
     "popup.html",
     "popup.js",
     "theme.css",
+    "youtube-page.js",
+    "youtube-player.js",
+    "youtube-tab.js",
 ];
 
 /// One extension and host pair. The app and its development build use different ones, so both can

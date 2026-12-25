@@ -17,12 +17,14 @@ const MANIFEST_PATH = path.resolve(
 /**
  * Permissions the extension uses. Tab URLs come from `tabs`, navigation events from
  * `webNavigation`, and the block page favicon from `favicon`; none of them need site access.
+ * `scripting` reaches only YouTube, the one site in the host permissions.
  */
 const ALLOWED_PERMISSIONS = [
   "alarms",
   "favicon",
   "idle",
   "nativeMessaging",
+  "scripting",
   "storage",
   "tabs",
   "webNavigation",
@@ -31,17 +33,17 @@ const ALLOWED_PERMISSIONS = [
 describe("Chromium extension manifest", () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
 
-  it("requests no access to page content", () => {
-    expect(manifest.host_permissions).toBeUndefined();
+  it("reaches page content only on YouTube, and runs nothing there by itself", () => {
+    expect(manifest.host_permissions).toEqual(["https://www.youtube.com/*"]);
     expect(manifest.optional_host_permissions).toBeUndefined();
     expect(manifest.content_scripts).toBeUndefined();
   });
 
-  it("requires a browser with session storage, so tab URLs never fall back to disk", () => {
-    expect(Number(manifest.minimum_chrome_version)).toBeGreaterThanOrEqual(102);
+  it("requires a browser whose open native port keeps the worker alive while music plays", () => {
+    expect(Number(manifest.minimum_chrome_version)).toBeGreaterThanOrEqual(105);
   });
 
-  it("requests only the permissions its blocking paths use", () => {
+  it("requests only the permissions that blocking and YouTube playback use", () => {
     expect([...manifest.permissions].sort()).toEqual(ALLOWED_PERMISSIONS);
     expect(manifest.optional_permissions).toBeUndefined();
   });

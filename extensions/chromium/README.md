@@ -1,6 +1,23 @@
 # Ganbaru Chromium extension
 
-This is the anti-distraction extension for Chrome, Chromium, Brave, and Edge. The app contains these files and installs them, so no terminal command is necessary.
+This is the Ganbaru extension for Chrome, Chromium, Brave, and Edge. It blocks distractions, and it plays the YouTube music of the library in a browser tab. The app contains these files and installs them, so no terminal command is necessary.
+
+## How it plays YouTube
+
+The app cannot show a YouTube page itself, so the extension opens one pinned YouTube tab and controls it for the app.
+
+- `youtube-player.js` runs in the worker. It connects to the app, opens the tab, and reads playlists.
+- `youtube-tab.js` runs in the tab. It uses only the media element of the page: play, pause, position, volume, and speed.
+- `youtube-page.js` reads YouTube addresses and page data.
+
+These rules are part of the design:
+
+- The extension never skips, mutes, or speeds up an ad. A new position or speed waits until the ad ends.
+- The extension does not imitate a person, and it does not hide itself from the page.
+- The extension reaches page content only on `www.youtube.com`, only in its own tab and in the short-lived tab that reads a playlist.
+- The blocker allows the tab only while it shows the song that the app plays.
+
+A browser loads no media in a tab that was never visible. For this reason, the tab comes to the front for a moment when it opens. Some browser profiles also want one click on the page before they let a video start.
 
 ## How the app installs it
 

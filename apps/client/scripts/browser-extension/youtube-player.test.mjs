@@ -258,7 +258,7 @@ describe("YouTube player tab", () => {
         volume: 0.5,
         muted: false,
         rate: 1,
-        shown: false,
+        played: false,
       },
     ]);
     page.onMessage.fire(pageState("loading"));
@@ -288,6 +288,26 @@ describe("YouTube player tab", () => {
     await settle();
     expect(tabs.size).toBe(2);
     expect(tab).toMatchObject({ url: watchUrl(NEXT_VIDEO), active: false });
+  });
+
+  it("shows the tab again for the next song when the first one never played", async () => {
+    const context = setup();
+    const app = context.connectApp();
+    app.onMessage.fire(loadCommand());
+    await settle();
+    const tab = managedTab(context.tabs);
+    context.connectPage(tab.id).onMessage.fire(pageState("unavailable"));
+    await settle();
+    expect(context.tabs.get(HOME_TAB).active).toBe(true);
+    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    await settle();
+    expect(tab).toMatchObject({ url: watchUrl(NEXT_VIDEO), active: true });
+    const page = context.connectPage(tab.id);
+    expect(page.sent[0].played).toBe(false);
+    page.onMessage.fire(pageState("playing", { generation: 2, videoId: NEXT_VIDEO }));
+    await settle();
+    expect(context.tabs.get(HOME_TAB).active).toBe(true);
+    expect(context.stored.youtubeTab.played).toBe(true);
   });
 
   it("ignores reports of the song before the current one", async () => {
@@ -364,7 +384,7 @@ describe("YouTube player tab", () => {
   it("finds its tab again after the worker restarted", async () => {
     const context = setup();
     const tab = await context.browser.tabs.create({ url: watchUrl(VIDEO), pinned: true });
-    context.stored.youtubeTab = { tabId: tab.id, videoId: VIDEO, shown: true };
+    context.stored.youtubeTab = { tabId: tab.id, videoId: VIDEO, played: true };
     context.connectApp().onMessage.fire(loadCommand({ videoId: NEXT_VIDEO }));
     await settle();
     expect(context.tabs.size).toBe(2);
@@ -375,7 +395,7 @@ describe("YouTube player tab", () => {
     const { app, page, connectPage, tab } = await playing();
     app.sent.length = 0;
     page.onMessage.fire({ type: "sign_in", generation: 1 });
-    expect(app.sent.at(-1)).toMatchObject({ type: "state", status: "unavailable" });
+    expect(app.sent.at(-1)).toMatchObject({ type: "state", status: "refused" });
     app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
     await settle();
     connectPage(tab.id).onMessage.fire({ type: "sign_in", generation: 2 });

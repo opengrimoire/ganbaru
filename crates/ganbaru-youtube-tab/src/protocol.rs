@@ -378,6 +378,8 @@ pub enum TabStatus {
     Playing,
     Paused,
     Ended,
+    /// The page asks for a sign-in. That tells about the account of this browser, not the video.
+    Refused,
     /// The page itself says that it cannot play the video.
     Unavailable,
 }

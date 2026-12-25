@@ -32,7 +32,7 @@
   const port = chrome.runtime.connect({ name: "youtube-tab" });
   let video = null;
   let observer = null;
-  /** @type {null | { generation: number, videoId: string, phase: "starting" | "started" | "ended", playing: boolean, seekMs: number | null, volume: number, muted: boolean, rate: number, positionMs: number, durationMs: number | null, title: string | null, channel: string | null, announcedSeconds: number | null, reportedAt: number, shown: boolean, heldAfterEnd: boolean }} */
+  /** @type {null | { generation: number, videoId: string, phase: "starting" | "started" | "ended", playing: boolean, seekMs: number | null, volume: number, muted: boolean, rate: number, positionMs: number, durationMs: number | null, title: string | null, channel: string | null, announcedSeconds: number | null, reportedAt: number, played: boolean, heldAfterEnd: boolean }} */
   let target = null;
 
   function pageVideoId() {
@@ -226,17 +226,11 @@
     else if (UNAVAILABLE_STATUSES.has(status)) report("unavailable");
   }
 
-  /** A browser loads no media in a tab that was never on screen, and keeps loading it after that. */
-  function noteVisible() {
-    if (!target || target.shown || document.visibilityState !== "visible") return;
-    target.shown = true;
-    post({ type: "visible" });
-  }
-
+  /** A browser loads no media in a hidden tab until some media played there. */
   function checkLoading(generation) {
     if (target?.generation !== generation || target.phase !== "starting" || !target.playing) return;
     if (video && video.readyState > 0) return;
-    if (target.shown) startElement();
+    if (target.played || document.visibilityState === "visible") startElement();
     else post({ type: "attention", reason: "hidden" });
   }
 
@@ -256,18 +250,15 @@
       channel: null,
       announcedSeconds: null,
       reportedAt: 0,
-      shown: message.shown,
+      played: message.played,
       heldAfterEnd: false,
     };
-    noteVisible();
     const ready = document.readyState !== "loading";
     if (ready) readPage();
     else document.addEventListener("DOMContentLoaded", readPage, { once: true });
     findVideo();
     setTimeout(checkLoading, LOAD_CHECK_MS, message.generation);
   }
-
-  document.addEventListener("visibilitychange", noteVisible);
 
   port.onMessage.addListener((message) => {
     if (message.type === "load") {
@@ -312,7 +303,6 @@
     if (target) video?.pause();
     target = null;
     observer?.disconnect();
-    document.removeEventListener("visibilitychange", noteVisible);
     globalThis.ganbaruYouTubeTab = false;
   });
 })();

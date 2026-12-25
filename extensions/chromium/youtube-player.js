@@ -13,14 +13,14 @@ import {
 const PROTOCOL_VERSION = 1;
 const MANAGED_TAB_STORAGE_KEY = "youtubeTab";
 const PLAYLIST_READ_TIMEOUT_MS = 20_000;
-const TAB_STATUSES = new Set(["loading", "ready", "playing", "paused", "ended", "unavailable"]);
+const TAB_STATUSES = new Set(["loading", "ready", "playing", "paused", "ended", "refused", "unavailable"]);
 const CONSENT_HOST = "consent.youtube.com";
 
 /**
  * Runs YouTube playback for the Ganbaru app in one pinned tab.
  *
  * The app sends commands over a native messaging port. The tab stays a normal YouTube page: the
- * script in it uses only the media element, and the tab is shown once so the browser loads media.
+ * script in it uses only the media element.
  *
  * @param {{ browser: typeof chrome, hostName: string, setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} options
  *   Browser API and native host name.
@@ -40,7 +40,7 @@ export function createYouTubePlayer({
    */
   let load = null;
   /**
-   * @type {{ kind: "none" } | { kind: "opening", videoId: string } | { kind: "managed", tabId: number, videoId: string, shown: boolean, returnTo: number | null, page: chrome.runtime.Port | null }}
+   * @type {{ kind: "none" } | { kind: "opening", videoId: string } | { kind: "managed", tabId: number, videoId: string, played: boolean, returnTo: number | null, page: chrome.runtime.Port | null }}
    */
   let tab = { kind: "none" };
   let signInRefusals = 0;
@@ -90,7 +90,7 @@ export function createYouTubePlayer({
   async function remember() {
     if (tab.kind === "managed") {
       await browser.storage.session.set({
-        [MANAGED_TAB_STORAGE_KEY]: { tabId: tab.tabId, videoId: tab.videoId, shown: tab.shown },
+        [MANAGED_TAB_STORAGE_KEY]: { tabId: tab.tabId, videoId: tab.videoId, played: tab.played },
       });
     } else {
       await browser.storage.session.remove(MANAGED_TAB_STORAGE_KEY);
@@ -111,7 +111,7 @@ export function createYouTubePlayer({
       kind: "managed",
       tabId: stored.tabId,
       videoId: stored.videoId,
-      shown: stored.shown === true,
+      played: stored.played === true,
       returnTo: null,
       page: null,
     };
@@ -127,7 +127,7 @@ export function createYouTubePlayer({
     await remember();
   }
 
-  /** Opens the tab in front once, since a browser loads no media in a tab that never showed. */
+  /** Opens the tab in front, since a browser loads no media in a hidden tab that never played any. */
   async function openTab(videoId) {
     tab = { kind: "opening", videoId };
     try {
@@ -158,7 +158,7 @@ export function createYouTubePlayer({
       const opened = await browser.windows.create({ url, focused: false });
       created = opened.tabs[0];
     }
-    tab = { kind: "managed", tabId: created.id, videoId, shown: false, returnTo, page: null };
+    tab = { kind: "managed", tabId: created.id, videoId, played: false, returnTo, page: null };
     await remember();
     await browser.tabs.update(created.id, { autoDiscardable: false });
     await injectPage(created.id);
@@ -205,10 +205,18 @@ export function createYouTubePlayer({
     tab.videoId = request.videoId;
     tab.page = null;
     await remember();
-    const updated = await browser.tabs
-      .update(tabId, { url: watchUrl(request.videoId) })
+    const url = watchUrl(request.videoId);
+    const updated = await (tab.played ? browser.tabs.update(tabId, { url }) : openInFront(url))
       .catch(() => null);
     if (!updated) await openTab(request.videoId);
+  }
+
+  /** Shows the tab again, because its videos so far never played. */
+  async function openInFront(url) {
+    const { windowId } = await browser.tabs.get(tab.tabId);
+    const [previous] = await browser.tabs.query({ active: true, windowId });
+    if (previous && previous.id !== tab.tabId) tab.returnTo = previous.id;
+    return browser.tabs.update(tab.tabId, { url, active: true });
   }
 
   /** Starts the current request, or continues it when the tab already has its video. */
@@ -306,10 +314,6 @@ export function createYouTubePlayer({
     if (tab.kind !== "managed" || tab.page !== page || !load) return;
     if (message?.generation !== load.generation) return;
     switch (message.type) {
-      case "visible":
-        tab.shown = true;
-        void enqueue(remember);
-        break;
       case "state":
         handlePageState(message);
         break;
@@ -323,10 +327,11 @@ export function createYouTubePlayer({
         void enqueue(returnFocus);
         break;
       case "sign_in":
-        // One refused video may be age restricted. A second in a row means the page wants the user.
+        // One refused video may be age restricted, which this account cannot play. A second in a row
+        // means the page wants the user.
         signInRefusals += 1;
         if (signInRefusals > 1) sendForLoad({ type: "attention", reason: "click" });
-        else sendState("unavailable");
+        else sendState("refused");
         void enqueue(returnFocus);
         break;
       case "left":
@@ -342,6 +347,10 @@ export function createYouTubePlayer({
     if (message.status === "playing") {
       load.playing = true;
       signInRefusals = 0;
+      if (!tab.played) {
+        tab.played = true;
+        void enqueue(remember);
+      }
     } else if (message.status === "paused") {
       load.playing = false;
     }
@@ -449,7 +458,7 @@ export function createYouTubePlayer({
       volume: load.volume,
       muted: load.muted,
       rate: load.rate,
-      shown: tab.shown,
+      played: tab.played,
     });
   });
 

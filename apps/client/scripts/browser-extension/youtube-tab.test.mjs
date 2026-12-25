@@ -101,7 +101,7 @@ function openPage({ playability = "OK", visible = true } = {}) {
         volume: 0.4,
         muted: false,
         rate: 1.5,
-        shown: true,
+        played: true,
         ...overrides,
       }),
     media: (seconds) => {
@@ -227,9 +227,9 @@ describe("YouTube tab script", () => {
     expect(port.sent.at(-1)).toEqual({ type: "attention", generation: 1, reason: "click" });
   });
 
-  it("asks to be shown when a tab that was never visible loads nothing", () => {
+  it("asks to be shown when a hidden tab that never played loads nothing", () => {
     const { load, timers, port } = openPage({ visible: false });
-    load({ shown: false });
+    load({ played: false });
     timers[0]();
     expect(port.sent.at(-1)).toEqual({ type: "attention", generation: 1, reason: "hidden" });
   });

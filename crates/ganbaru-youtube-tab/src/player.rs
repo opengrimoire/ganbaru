@@ -531,7 +531,10 @@ impl TabMachine {
                     return output;
                 }
                 TabStatus::Paused => {}
-                TabStatus::Loading | TabStatus::Ended | TabStatus::Unavailable => return output,
+                TabStatus::Loading
+                | TabStatus::Ended
+                | TabStatus::Refused
+                | TabStatus::Unavailable => return output,
             }
         }
         match (status, tab.phase) {
@@ -545,7 +548,7 @@ impl TabMachine {
             (TabStatus::Playing | TabStatus::Loading | TabStatus::Ready, phase) => {
                 tab.phase = started_phase(status, ad, phase, now);
             }
-            (TabStatus::Ended | TabStatus::Unavailable, _) => {
+            (TabStatus::Ended | TabStatus::Refused | TabStatus::Unavailable, _) => {
                 tab.phase = Phase::Resting { since: now };
             }
             (TabStatus::Paused, phase) => {
@@ -569,7 +572,7 @@ impl TabMachine {
                 wanted.play = false;
                 output.events.push(Event::Paused);
             }
-            TabStatus::Ended | TabStatus::Unavailable => wanted.play = false,
+            TabStatus::Ended | TabStatus::Refused | TabStatus::Unavailable => wanted.play = false,
             _ => {}
         }
         output

@@ -261,6 +261,21 @@ async fn an_unavailable_video_is_saved_and_the_next_one_loads() {
 }
 
 #[tokio::test]
+async fn a_video_that_wants_a_sign_in_is_skipped_but_not_saved() {
+    let queue = vec![entry("one", Some(FIRST)), entry("two", Some(SECOND))];
+    let (mut player, mut browser) = Player::connected(queue).await;
+    player.start("one");
+    let mut first = Loaded::next(&mut browser, true).await;
+    browser
+        .report(first.state(TabStatus::Refused, 0, false))
+        .await;
+    player.event().await;
+    let second = Loaded::next(&mut browser, true).await;
+    assert_eq!(second.video_id.as_str(), SECOND);
+    assert!(player.saved.is_empty());
+}
+
+#[tokio::test]
 async fn the_only_video_that_is_unavailable_leaves_its_error_code() {
     let (mut player, mut browser) = Player::connected(vec![entry("one", Some(FIRST))]).await;
     player.start("one");

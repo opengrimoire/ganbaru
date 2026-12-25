@@ -208,7 +208,7 @@ fn session_observation(
         TabStatus::Playing => SessionStatus::Playing,
         TabStatus::Paused => SessionStatus::Paused,
         TabStatus::Ended => SessionStatus::Ended,
-        TabStatus::Unavailable => SessionStatus::Error,
+        TabStatus::Refused | TabStatus::Unavailable => SessionStatus::Error,
     };
     SessionObservation {
         session_id: state.session_id.clone(),

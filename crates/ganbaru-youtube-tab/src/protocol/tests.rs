@@ -72,6 +72,7 @@ fn every_report_of_the_contract_parses() {
     for report in [
         state(json!({})),
         state(json!({"status": "unavailable", "ad": true, "durationMs": 7})),
+        state(json!({"status": "refused"})),
         json!({"type": "attention", "session": "s", "generation": 1, "reason": "hidden"}),
         json!({"type": "attention", "session": "s", "generation": 1, "reason": "click"}),
         json!({"type": "closed", "session": "s", "generation": 1}),

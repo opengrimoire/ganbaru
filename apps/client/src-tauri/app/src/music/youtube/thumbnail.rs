@@ -9,8 +9,6 @@ use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::{Mutex, Semaphore};
 
-use super::metadata::fetch_video_thumbnail_url;
-
 const MAX_CACHE_AGE: Duration = Duration::from_secs(28 * 24 * 60 * 60);
 const MAX_TEMPORARY_AGE: Duration = Duration::from_secs(60 * 60);
 const MAX_THUMBNAIL_BYTES: usize = 512 * 1024;
@@ -53,11 +51,11 @@ impl YouTubeThumbnailSize {
             .find(|size| size.cache_label() == label)
     }
 
-    /// The published file names to try, best first.
+    /// The published file names to try, best first. The last one has bands but always exists.
     fn file_names(self) -> &'static [&'static str] {
         match self {
-            Self::Small => &["mqdefault.jpg"],
-            Self::Large => &["maxresdefault.jpg", "mqdefault.jpg"],
+            Self::Small => &["mqdefault.jpg", "hqdefault.jpg"],
+            Self::Large => &["maxresdefault.jpg", "mqdefault.jpg", "hqdefault.jpg"],
         }
     }
 }
@@ -69,38 +67,18 @@ fn is_valid_video_id(video_id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn validated_thumbnail_url(value: &str, video_id: &str) -> Result<Url, String> {
-    let url =
-        Url::parse(value).map_err(|error| format!("invalid YouTube thumbnail URL: {error}"))?;
-    let expected_prefix = format!("/vi/{video_id}/");
-    if url.scheme() != "https"
-        || url.host_str() != Some("i.ytimg.com")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !url.path().starts_with(&expected_prefix)
-        || !url.path().ends_with(".jpg")
-    {
-        return Err("YouTube supplied an unexpected thumbnail URL.".to_string());
-    }
-    Ok(url)
-}
-
-/// The pictures to try for a size, ending with the one YouTube supplied in case it has no other.
-fn thumbnail_candidates(supplied: Url, size: YouTubeThumbnailSize) -> Result<Vec<Url>, String> {
-    let mut candidates = size
-        .file_names()
+/// The addresses to try for a valid video ID, best first.
+///
+/// They are built from the ID because YouTube's metadata surface names no picture for a video
+/// whose owner blocks embedding, although the picture exists.
+fn thumbnail_urls(video_id: &str, size: YouTubeThumbnailSize) -> Result<Vec<Url>, String> {
+    size.file_names()
         .iter()
         .map(|name| {
-            supplied
-                .join(name)
+            Url::parse(&format!("https://i.ytimg.com/vi/{video_id}/{name}"))
                 .map_err(|error| format!("name YouTube thumbnail: {error}"))
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    candidates.push(supplied);
-    Ok(candidates)
+        .collect()
 }
 
 fn is_valid_jpeg(bytes: &[u8]) -> bool {
@@ -185,18 +163,6 @@ fn thumbnail_client() -> Result<&'static Client, String> {
         })
         .as_ref()
         .map_err(Clone::clone)
-}
-
-async fn fetch_thumbnail(
-    client: &Client,
-    video_id: &str,
-    size: YouTubeThumbnailSize,
-) -> Result<Option<Vec<u8>>, String> {
-    let Some(thumbnail_url) = fetch_video_thumbnail_url(client, video_id).await else {
-        return Ok(None);
-    };
-    let supplied = validated_thumbnail_url(&thumbnail_url, video_id)?;
-    fetch_first_image(client, thumbnail_candidates(supplied, size)?).await
 }
 
 /// Downloads the first picture that exists and fits the size limit.
@@ -353,7 +319,7 @@ async fn maybe_prune_cache(directory: &Path, after_write: bool) -> Result<(), St
     Ok(())
 }
 
-/// Loads a YouTube-supplied JPEG from a bounded, device-local cache.
+/// Loads one of YouTube's own thumbnails from a bounded, device-local cache.
 #[tauri::command]
 pub async fn music_youtube_thumbnail<R: Runtime>(
     app: AppHandle<R>,
@@ -383,7 +349,8 @@ pub async fn music_youtube_thumbnail<R: Runtime>(
         if let Some(bytes) = cached_thumbnail(&path).await? {
             bytes
         } else {
-            let Some(bytes) = fetch_thumbnail(thumbnail_client()?, &video_id, size).await? else {
+            let urls = thumbnail_urls(&video_id, size)?;
+            let Some(bytes) = fetch_first_image(thumbnail_client()?, urls).await? else {
                 return Ok(None);
             };
             save_thumbnail(&path, &bytes).await?;
@@ -423,14 +390,9 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_the_pictures_without_bands_before_the_supplied_one() {
+    fn asks_for_the_pictures_without_bands_first() {
         let names = |size| {
-            let supplied = validated_thumbnail_url(
-                "https://i.ytimg.com/vi/01L4CFQdrWA/hqdefault.jpg",
-                "01L4CFQdrWA",
-            )
-            .unwrap();
-            thumbnail_candidates(supplied, size)
+            thumbnail_urls("01L4CFQdrWA", size)
                 .unwrap()
                 .into_iter()
                 .map(String::from)
@@ -468,30 +430,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_ids_and_unrelated_image_hosts() {
+    fn rejects_ids_that_could_change_the_address() {
         assert!(is_valid_video_id("01L4CFQdrWA"));
-        assert!(!is_valid_video_id("../../private"));
-        assert!(
-            validated_thumbnail_url(
-                "https://i.ytimg.com/vi/01L4CFQdrWA/hqdefault.jpg",
-                "01L4CFQdrWA"
-            )
-            .is_ok()
-        );
-        assert!(
-            validated_thumbnail_url(
-                "https://example.com/vi/01L4CFQdrWA/hqdefault.jpg",
-                "01L4CFQdrWA"
-            )
-            .is_err()
-        );
-        assert!(
-            validated_thumbnail_url(
-                "https://i.ytimg.com/vi/OTHER_VIDEO/hqdefault.jpg",
-                "01L4CFQdrWA"
-            )
-            .is_err()
-        );
+        for id in ["../../private", "../../abcde", "01L4CFQdrW?", "01L4CFQdrW"] {
+            assert!(!is_valid_video_id(id), "{id}");
+        }
     }
 
     #[test]

@@ -1,0 +1,19 @@
+[package]
+name = "ganbaru-youtube-tab"
+version = "0.1.0"
+description = "Ganbaru contract and playback state for YouTube music in a browser tab"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+ganbaru-atomic-files = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

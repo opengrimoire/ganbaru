@@ -2100,6 +2100,7 @@ version = "0.1.5"
 dependencies = [
  "chrono",
  "ganbaru-distractions-authority",
+ "ganbaru-youtube-tab",
  "jiff",
  "serde",
  "serde_json",
@@ -2436,6 +2437,15 @@ name = "ganbaru-working-folders"
 version = "0.1.5"
 dependencies = [
  "chrono",
+ "ganbaru-atomic-files",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ganbaru-youtube-tab"
+version = "0.1.0"
+dependencies = [
  "ganbaru-atomic-files",
  "serde",
  "serde_json",

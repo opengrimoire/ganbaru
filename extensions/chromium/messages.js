@@ -1,7 +1,7 @@
 /**
- * Text of the popup and the block page. They keep their own catalog because the browser reads
- * `_locales` only when it loads the manifest, so a running extension would miss new text after an
- * app update.
+ * Text of the popup, the block page, and the YouTube access page. They keep their own catalog
+ * because the browser reads `_locales` only when it loads the manifest, so a running extension
+ * would miss new text after an app update.
  *
  * @typedef {object} Messages
  * @property {string} locale Locale for numbers.
@@ -20,6 +20,9 @@
  * @property {Record<"focus" | "short_break" | "long_break", (time: string) => string>} timeLeft
  * @property {string} sessionPaused
  * @property {string} closeTab
+ * @property {string} youtubeAccessTitle
+ * @property {string} youtubeAccessText
+ * @property {string} allowYouTube
  */
 
 /** @type {Messages} */
@@ -47,6 +50,9 @@ const en = {
   },
   sessionPaused: "Session paused",
   closeTab: "Close tab",
+  youtubeAccessTitle: "Play your YouTube music here",
+  youtubeAccessText: "Ganbaru opens one YouTube tab and controls it from the app.",
+  allowYouTube: "Allow YouTube",
 };
 
 /** @type {Messages} */
@@ -74,6 +80,9 @@ const es = {
   },
   sessionPaused: "Sesión en pausa",
   closeTab: "Cerrar pestaña",
+  youtubeAccessTitle: "Reproduce aquí tu música de YouTube",
+  youtubeAccessText: "Ganbaru abre una pestaña de YouTube y la controla desde la aplicación.",
+  allowYouTube: "Permitir YouTube",
 };
 
 /**

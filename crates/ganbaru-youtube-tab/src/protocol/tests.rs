@@ -80,6 +80,7 @@ fn every_report_of_the_contract_parses() {
         json!({"type": "playlist", "requestId": 1, "title": null, "total": null, "videos": [
             {"videoId": "dQw4w9WgXcQ", "title": null, "channel": "C", "durationMs": 1}
         ]}),
+        json!({"type": "playlist_failed", "requestId": 1, "reason": "access"}),
         json!({"type": "playlist_failed", "requestId": 1, "reason": "not_found"}),
     ] {
         parse::<Report>(report.clone()).unwrap_or_else(|error| panic!("{report}: {error}"));

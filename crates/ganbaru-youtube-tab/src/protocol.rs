@@ -389,7 +389,7 @@ pub enum TabStatus {
 pub enum AttentionReason {
     /// The tab was never on screen, so the browser loads no media in it.
     Hidden,
-    /// The browser or the page waits for a click.
+    /// The browser, the page, or the access page of the extension waits for a click.
     Click,
 }
 
@@ -405,6 +405,8 @@ pub struct PlaylistVideo {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaylistFailure {
+    /// The user has not given the extension access to YouTube.
+    Access,
     NotFound,
     Timeout,
     Failed,

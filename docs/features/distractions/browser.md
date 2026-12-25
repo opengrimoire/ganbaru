@@ -1,6 +1,6 @@
 # Anti-distraction browser integration
 
-The Chromium extension is a small enforcement and status client for the local Ganbaru application. It also plays YouTube music in a tab that it opens. A Firefox adapter should later implement the same product behavior.
+The Chromium extension is the browser companion for Ganbaru focus sessions. It blocks distracting websites, shows the session status, and plays YouTube focus music in a tab that it opens. All of this stays in one extension, and every part must be allowed in the Chrome Web Store. A Firefox adapter should later implement the same product behavior.
 
 ## Responsibilities
 
@@ -14,7 +14,7 @@ The extension:
 - Reports bounded diagnostics and normalized block events.
 - Controls the one tab that plays YouTube for Music, when the app asks for it.
 
-It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. Its only host access is `https://www.youtube.com/*`, which the [YouTube music tab](#youtube-music-tab) needs. Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension cannot read or change the content of any other site.
+It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. It installs without access to the content of any site. The only access it can ask for is `https://www.youtube.com/*`, when the [YouTube music tab](#youtube-music-tab) first needs it, so blocking alone never asks. Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension cannot read or change the content of any other site.
 
 ## Native messaging
 

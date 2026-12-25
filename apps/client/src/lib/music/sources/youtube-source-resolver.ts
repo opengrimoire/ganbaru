@@ -46,6 +46,7 @@ const defaultDependencies: MusicYouTubeResolverDependencies = {
 const PLAYLIST_READ_ERROR_MESSAGE_KEYS = {
   "youtube-player-unavailable": "music.errors.youtubePlaylistNeedsBrowser",
   "youtube-extension-outdated": "music.nativeSession.youtubeExtensionOutdated",
+  "youtube-access-needed": "music.errors.youtubeAccessNeeded",
   "youtube-playlist-not-found": "music.errors.youtubePlaylistUnavailable",
   "youtube-playlist-timeout": "music.errors.youtubeTimedOut",
   "youtube-playlist-failed": "music.errors.youtubeResolveFailed",

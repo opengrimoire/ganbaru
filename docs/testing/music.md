@@ -15,6 +15,7 @@
 
 Use a desktop with a supported browser and the current extension. [YouTube playback](../features/music/playback.md#youtube-playback) specifies the behavior.
 
+- Play a YouTube track in a browser that never allowed it. The browser asks for access to YouTube, and the track starts after the user allows it. Remove the access on the details page of the extension, then repeat with a playlist link and by closing the page.
 - Play a playlist that mixes YouTube and local tracks. One pinned tab opens, the previous browser tab comes back, and the order of the queue holds in both directions.
 - Close the browser during a YouTube track. The next local track starts. Repeat with only YouTube tracks: playback stops and says why.
 - Turn off the network during a YouTube track. Playback continues with a local track or stops.

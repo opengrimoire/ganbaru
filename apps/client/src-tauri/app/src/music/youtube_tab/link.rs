@@ -99,6 +99,8 @@ pub(crate) struct PlaylistRead {
 pub(crate) enum PlaylistError {
     Unavailable,
     Outdated,
+    /// The browser has no access to YouTube yet, and now asks the user for it.
+    Access,
     NotFound,
     Timeout,
     Failed,
@@ -110,6 +112,7 @@ impl PlaylistError {
         match self {
             Self::Unavailable => "youtube-player-unavailable",
             Self::Outdated => "youtube-extension-outdated",
+            Self::Access => "youtube-access-needed",
             Self::NotFound => "youtube-playlist-not-found",
             Self::Timeout => "youtube-playlist-timeout",
             Self::Failed => "youtube-playlist-failed",
@@ -398,6 +401,7 @@ async fn pass_reports(
                 ),
                 Report::PlaylistFailed { request_id, reason } => {
                     let error = match reason {
+                        PlaylistFailure::Access => PlaylistError::Access,
                         PlaylistFailure::NotFound => PlaylistError::NotFound,
                         PlaylistFailure::Timeout => PlaylistError::Timeout,
                         PlaylistFailure::Failed => PlaylistError::Failed,

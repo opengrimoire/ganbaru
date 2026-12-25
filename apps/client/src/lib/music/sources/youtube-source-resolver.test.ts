@@ -92,6 +92,7 @@ describe("YouTube playlist resolver", () => {
   it.each([
     ["youtube-player-unavailable", "Ganbaru extension"],
     ["youtube-extension-outdated", "too old"],
+    ["youtube-access-needed", "Allow YouTube"],
     ["youtube-playlist-not-found", "unavailable, private, or empty"],
     ["youtube-playlist-timeout", "did not respond in time"],
     ["youtube-playlist-failed", "could not be checked"],

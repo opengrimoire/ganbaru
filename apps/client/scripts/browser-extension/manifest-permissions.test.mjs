@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { YOUTUBE_ACCESS } from "../../../../extensions/chromium/youtube-access.js";
+
 const MANIFEST_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -17,7 +19,7 @@ const MANIFEST_PATH = path.resolve(
 /**
  * Permissions the extension uses. Tab URLs come from `tabs`, navigation events from
  * `webNavigation`, and the block page favicon from `favicon`; none of them need site access.
- * `scripting` reaches only YouTube, the one site in the host permissions.
+ * `scripting` reaches only YouTube, the one site that the user can allow.
  */
 const ALLOWED_PERMISSIONS = [
   "alarms",
@@ -33,10 +35,14 @@ const ALLOWED_PERMISSIONS = [
 describe("Chromium extension manifest", () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
 
-  it("reaches page content only on YouTube, and runs nothing there by itself", () => {
-    expect(manifest.host_permissions).toEqual(["https://www.youtube.com/*"]);
-    expect(manifest.optional_host_permissions).toBeUndefined();
+  it("reaches page content only on YouTube once the user allows it, and runs nothing there by itself", () => {
+    expect(manifest.host_permissions).toBeUndefined();
+    expect(manifest.optional_host_permissions).toEqual(YOUTUBE_ACCESS.origins);
     expect(manifest.content_scripts).toBeUndefined();
+  });
+
+  it("has a description that the Chrome Web Store accepts", () => {
+    expect(manifest.description.length).toBeLessThanOrEqual(132);
   });
 
   it("requires a browser whose open native port keeps the worker alive while music plays", () => {

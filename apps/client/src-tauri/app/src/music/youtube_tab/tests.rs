@@ -328,6 +328,7 @@ async fn a_playlist_read_says_why_it_failed() {
     );
     assert!(browser.command().await.is_some());
     for (reason, expected) in [
+        (PlaylistFailure::Access, PlaylistError::Access),
         (PlaylistFailure::NotFound, PlaylistError::NotFound),
         (PlaylistFailure::Timeout, PlaylistError::Timeout),
         (PlaylistFailure::Failed, PlaylistError::Failed),

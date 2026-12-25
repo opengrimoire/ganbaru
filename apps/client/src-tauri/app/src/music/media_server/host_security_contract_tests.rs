@@ -10,12 +10,10 @@ fn bytes_media(bytes: &[u8]) -> HostedMedia {
 
 const TEST_HOST: &str = "127.0.0.1:1234";
 
-/// A host whose media token is the page token with a `-media` suffix.
 fn test_shared(token: &str) -> MusicHostShared {
     MusicHostShared {
         host: TEST_HOST.to_string(),
-        page_token: token.to_string(),
-        media_token: format!("{token}-media"),
+        media_token: token.to_string(),
         registry: Arc::new(Mutex::new(MusicMediaRegistry::with_limits(8, 1024))),
         media_streams: Arc::new(MusicHostConnectionLimit::new(2)),
     }
@@ -23,10 +21,8 @@ fn test_shared(token: &str) -> MusicHostShared {
 
 fn test_state(token: &str) -> MusicHostState {
     MusicHostState {
-        youtube_url: format!("http://{TEST_HOST}/youtube-player.html?token={token}"),
         media_base_url: format!("http://{TEST_HOST}"),
-        page_token: token.to_string(),
-        media_token: format!("{token}-media"),
+        media_token: token.to_string(),
         media_id_key: format!("{token}-key"),
         registry: Arc::new(Mutex::new(MusicMediaRegistry::with_limits(8, 1024))),
     }
@@ -57,7 +53,7 @@ impl Read for SlowHeaderReader {
             return Err(io::Error::from(io::ErrorKind::WouldBlock));
         }
         self.sent_prefix = true;
-        let prefix = b"GET /youtube-player.html HTTP/1.1\r\nHost: localhost\r\n";
+        let prefix = b"GET /media/id HTTP/1.1\r\nHost: localhost\r\n";
         buffer[..prefix.len()].copy_from_slice(prefix);
         Ok(prefix.len())
     }
@@ -82,7 +78,7 @@ fn music_host_security_contract_hides_invalid_token_and_returns_hardened_headers
     let shared = test_shared("correct-token");
     let request = HttpRequest {
         method: "GET".to_string(),
-        path: "/youtube-player.html?token=attacker-token".to_string(),
+        path: "/media/media-id?token=attacker-token".to_string(),
         host: Some(TEST_HOST.to_string()),
         range: None,
     };
@@ -116,22 +112,11 @@ fn music_host_security_contract_validates_lifecycle_urls_without_exposing_tokens
     assert_eq!(error, "invalid hosted media URL");
     assert!(!error.contains("correct-token"));
     assert!(!error.contains("attacker-token"));
-    assert!(
-        hosted_media_ids(
-            &state,
-            vec![
-                state
-                    .youtube_url
-                    .replace("youtube-player.html", "media/media-id")
-            ],
-        )
-        .is_err()
-    );
 }
 
 #[test]
-fn music_host_security_contract_page_token_never_authorizes_media() {
-    let shared = test_shared("page-token");
+fn music_host_security_contract_serves_media_only_with_the_token_of_the_launch() {
+    let shared = test_shared("media-token");
     shared
         .registry
         .lock()
@@ -139,22 +124,17 @@ fn music_host_security_contract_page_token_never_authorizes_media() {
         .register("main", "media-id".to_string(), bytes_media(&[1, 2, 3]), 1)
         .unwrap();
 
-    let page_token_media = respond(
-        &shared,
-        &request("/media/media-id?token=page-token", Some(TEST_HOST)),
-    );
-    assert!(page_token_media.starts_with("HTTP/1.1 404 Not Found\r\n"));
-    let media_token_page = respond(
-        &shared,
-        &request(
-            "/youtube-player.html?token=page-token-media",
-            Some(TEST_HOST),
-        ),
-    );
-    assert!(media_token_page.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    for path in [
+        "/media/media-id",
+        "/media/media-id?token=other",
+        "/?token=media-token",
+    ] {
+        let refused = respond(&shared, &request(path, Some(TEST_HOST)));
+        assert!(refused.starts_with("HTTP/1.1 404 Not Found\r\n"), "{path}");
+    }
     let media = respond(
         &shared,
-        &request("/media/media-id?token=page-token-media", Some(TEST_HOST)),
+        &request("/media/media-id?token=media-token", Some(TEST_HOST)),
     );
     assert!(media.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(!media.contains("Access-Control-Allow-Origin"));
@@ -162,7 +142,7 @@ fn music_host_security_contract_page_token_never_authorizes_media() {
 
 #[test]
 fn music_host_security_contract_rejects_every_other_host_header() {
-    let shared = test_shared("page-token");
+    let shared = test_shared("media-token");
     for host in [
         None,
         Some("localhost:1234"),
@@ -170,15 +150,11 @@ fn music_host_security_contract_rejects_every_other_host_header() {
         Some("127.0.0.1:1235"),
         Some("rebind.attacker.test:1234"),
     ] {
-        let response = respond(
-            &shared,
-            &request("/youtube-player.html?token=page-token", host),
-        );
+        let response = respond(&shared, &request("/media/media-id?token=media-token", host));
         assert!(
             response.starts_with("HTTP/1.1 421 Misdirected Request\r\n"),
             "{host:?}"
         );
-        assert!(!response.contains("<!doctype html>"));
     }
     assert_eq!(
         read_http_request(&mut Cursor::new(
@@ -199,7 +175,7 @@ fn music_host_security_contract_rejects_every_other_host_header() {
 
 #[test]
 fn music_host_security_contract_media_ids_are_keyed_per_launch() {
-    let state = test_state("page-token");
+    let state = test_state("media-token");
     let other_launch = test_state("other-token");
     let identity = b"/home/user/Music/song.mp3";
     let id = hosted_media_id(&state, identity);
@@ -209,28 +185,6 @@ fn music_host_security_contract_media_ids_are_keyed_per_launch() {
     assert_ne!(id, hosted_media_id(&state, b"/home/user/Music/other.mp3"));
     assert_eq!(id.len(), MUSIC_HOST_MEDIA_ID_BYTES * 2);
     assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-}
-
-#[test]
-fn music_host_security_contract_youtube_headers_allow_only_required_remote_sources() {
-    let shared = test_shared("correct-token");
-    let request = HttpRequest {
-        method: "HEAD".to_string(),
-        path: "/youtube-player.html?token=correct-token".to_string(),
-        host: Some(TEST_HOST.to_string()),
-        range: None,
-    };
-    let mut response = Vec::new();
-    handle_music_host_request(&mut response, &request, &shared);
-    let response = String::from_utf8(response).unwrap();
-
-    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(response.contains("script-src 'unsafe-inline' https://www.youtube.com"));
-    assert!(
-        response.contains("frame-src https://www.youtube.com https://www.youtube-nocookie.com")
-    );
-    assert!(response.ends_with("\r\n\r\n"));
-    assert!(!response.contains("<!doctype html>"));
 }
 
 #[test]
@@ -313,14 +267,14 @@ fn music_host_security_contract_caps_concurrent_workers() {
 
 #[test]
 fn music_host_security_contract_reserves_media_streams_for_authorized_requests() {
-    let shared = test_shared("page-token");
+    let shared = test_shared("media-token");
     shared
         .registry
         .lock()
         .unwrap()
         .register("main", "media-id".to_string(), bytes_media(&[1, 2, 3]), 1)
         .unwrap();
-    let media = request("/media/media-id?token=page-token-media", Some(TEST_HOST));
+    let media = request("/media/media-id?token=media-token", Some(TEST_HOST));
     let held = [
         shared.media_streams.try_acquire().unwrap(),
         shared.media_streams.try_acquire().unwrap(),
@@ -332,11 +286,6 @@ fn music_host_security_contract_reserves_media_streams_for_authorized_requests()
         &request("/media/media-id?token=guess", Some(TEST_HOST)),
     );
     assert!(unauthorized.starts_with("HTTP/1.1 404 Not Found\r\n"));
-    let page = respond(
-        &shared,
-        &request("/youtube-player.html?token=page-token", Some(TEST_HOST)),
-    );
-    assert!(page.starts_with("HTTP/1.1 200 OK\r\n"));
 
     drop(held);
     assert!(respond(&shared, &media).starts_with("HTTP/1.1 200 OK\r\n"));

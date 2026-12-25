@@ -1,4 +1,4 @@
-use crate::identity::{collection_id, stable_id, youtube_item_id, youtube_playlist_identity_key};
+use crate::identity::{collection_id, youtube_item_id, youtube_playlist_identity_key};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::{HashMap, HashSet};
 
@@ -7,7 +7,6 @@ use super::*;
 const MAX_YOUTUBE_PLAYLIST_ITEMS: usize = 5_000;
 const MAX_YOUTUBE_TITLE_CHARS: usize = 500;
 const MAX_YOUTUBE_CHANNEL_CHARS: usize = 300;
-const MAX_YOUTUBE_ERROR_CHARS: usize = 200;
 
 pub async fn duplicate_video_count(
     pool: &SqlitePool,
@@ -280,76 +279,6 @@ async fn order_unlisted_items(
     .await
     .map_err(|error| MusicLibraryError::database("order unlisted YouTube videos", error))?;
     Ok(())
-}
-
-pub async fn report_source_failure(
-    pool: &SqlitePool,
-    request: MusicYouTubeSourceFailureWrite,
-) -> MusicLibraryResult<()> {
-    validate_source_failure(&request)?;
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|error| MusicLibraryError::database("begin YouTube source failure", error))?;
-    let collection_id = ensure_collection(
-        &mut transaction,
-        &request.playlist_id,
-        &request.name,
-        request.occurred_at,
-    )
-    .await?;
-    sqlx::query(
-        "UPDATE music_source_collections
-         SET refresh_state = 'failed', last_refresh_error_code = ? WHERE id = ?",
-    )
-    .bind(&request.error_code)
-    .bind(&collection_id)
-    .execute(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("mark YouTube source failure", error))?;
-    let occurrence = request.occurred_at.to_string();
-    let job_id = stable_id("youtube-failure", &[&collection_id, &occurrence]);
-    let generation: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(generation), 0) + 1 FROM music_refresh_jobs
-         WHERE source_collection_id = ?",
-    )
-    .bind(&collection_id)
-    .fetch_one(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("allocate YouTube failure generation", error))?;
-    sqlx::query(
-        "INSERT INTO music_refresh_jobs
-            (id, source_collection_id, kind, state, generation, issue_count,
-             status_message, requested_at_ms, started_at_ms, finished_at_ms, updated_at_ms)
-         VALUES (?, ?, 'youtube-playlist', 'failed', ?, 1, ?, ?, ?, ?, ?)",
-    )
-    .bind(&job_id)
-    .bind(&collection_id)
-    .bind(generation)
-    .bind(failure_message(request.resolution_state))
-    .bind(request.occurred_at)
-    .bind(request.occurred_at)
-    .bind(request.occurred_at)
-    .bind(request.occurred_at)
-    .execute(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("save YouTube failure job", error))?;
-    sqlx::query(
-        "INSERT INTO music_refresh_job_issues
-            (id, job_id, issue_code, message, created_at_ms) VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(stable_id("youtube-issue", &[&job_id, &request.error_code]))
-    .bind(&job_id)
-    .bind(&request.error_code)
-    .bind(failure_message(request.resolution_state))
-    .bind(request.occurred_at)
-    .execute(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("save YouTube source issue", error))?;
-    transaction
-        .commit()
-        .await
-        .map_err(|error| MusicLibraryError::database("commit YouTube source failure", error))
 }
 
 /// What asks for a YouTube video row to be written.
@@ -672,28 +601,6 @@ fn validate_playlist_snapshot(
     Ok(())
 }
 
-fn validate_source_failure(request: &MusicYouTubeSourceFailureWrite) -> MusicLibraryResult<()> {
-    validate_collection_fields(&request.playlist_id, &request.name, request.occurred_at)?;
-    if matches!(
-        request.resolution_state,
-        MusicYouTubeResolutionState::Ready | MusicYouTubeResolutionState::Resolving
-    ) {
-        return Err(MusicLibraryError::validation(
-            "resolutionState",
-            "must describe an unavailable, blocked, or timed-out source",
-        ));
-    }
-    if request.error_code.trim().is_empty()
-        || request.error_code.chars().count() > MAX_YOUTUBE_ERROR_CHARS
-    {
-        return Err(MusicLibraryError::validation(
-            "errorCode",
-            "is required and must be concise",
-        ));
-    }
-    Ok(())
-}
-
 fn validate_collection_fields(
     playlist_id: &str,
     name: &str,
@@ -772,23 +679,6 @@ async fn canonical_youtube_item_id(
                 youtube_item_id(video_id),
             )
             .await
-        }
-    }
-}
-
-fn failure_message(state: MusicYouTubeResolutionState) -> &'static str {
-    match state {
-        MusicYouTubeResolutionState::Unavailable => {
-            "The YouTube source is unavailable or private. The last successful snapshot was preserved."
-        }
-        MusicYouTubeResolutionState::EmbeddingBlocked => {
-            "The owner does not allow this YouTube source in embedded players. The last successful snapshot was preserved."
-        }
-        MusicYouTubeResolutionState::TimedOut => {
-            "YouTube did not finish resolving this source in time. The last successful snapshot was preserved."
-        }
-        MusicYouTubeResolutionState::Resolving | MusicYouTubeResolutionState::Ready => {
-            "The YouTube source did not complete. The last successful snapshot was preserved."
         }
     }
 }
@@ -946,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn playlist_snapshots_deduplicate_reorder_and_preserve_last_success_on_failure() {
+    fn playlist_snapshots_deduplicate_reorder_and_mark_removed_videos() {
         crate::test_support::block_on(async {
             let pool = pool().await;
             let first = apply_playlist_snapshot(
@@ -996,29 +886,6 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(removed_from_snapshot, 1);
-
-            report_source_failure(
-                &pool,
-                MusicYouTubeSourceFailureWrite {
-                    playlist_id: "PLabcdef12345".to_string(),
-                    name: "Focus soundtrack".to_string(),
-                    resolution_state: MusicYouTubeResolutionState::TimedOut,
-                    error_code: "playlist-timeout".to_string(),
-                    occurred_at: 1_700_000_200_000,
-                },
-            )
-            .await
-            .unwrap();
-            let preserved: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM music_source_collection_items
-                 WHERE collection_id = ?
-                   AND missing_from_latest_snapshot = 0",
-            )
-            .bind(&first.collection_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(preserved, 1);
         });
     }
 

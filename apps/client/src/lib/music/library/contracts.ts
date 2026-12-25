@@ -380,13 +380,6 @@ export interface MusicYouTubePlaylistVideoWrite {
   channel: string;
   durationMs: number | null;
 }
-export interface MusicYouTubeSourceFailureWrite {
-  playlistId: string;
-  name: string;
-  resolutionState: MusicYouTubeResolutionState;
-  errorCode: string;
-  occurredAt: number;
-}
 export interface MusicYouTubeSnapshotResult {
   collectionId: string;
   canonicalItemCount: number;

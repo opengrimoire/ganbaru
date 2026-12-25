@@ -598,8 +598,8 @@ fn app_csp_runs_only_bundled_scripts_and_frames_only_known_hosts() {
         }
         assert_eq!(
             csp_sources(&config, policy, "frame-src"),
-            ["http://127.0.0.1:*", "https://www.youtube-nocookie.com"],
-            "{policy} frames only the loopback Music host and YouTube previews"
+            ["'none'"],
+            "{policy} frames nothing"
         );
         for directive in [
             "script-src",

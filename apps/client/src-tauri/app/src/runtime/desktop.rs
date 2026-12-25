@@ -630,7 +630,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_upsert_youtube_video,
             music::library::commands::music_library_youtube_duplicate_count,
             music::library::commands::music_library_apply_youtube_playlist_snapshot,
-            music::library::commands::music_library_report_youtube_source_failure,
             music::library::commands::music_library_create_relink_plan,
             music::library::commands::music_library_relink_plan_entries,
             music::library::commands::music_library_apply_relink_plan,
@@ -704,7 +703,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::session::runtime::music_session_read_frame,
             music::session::runtime::music_session_acknowledge,
             music::session::runtime::music_session_unsubscribe,
-            music::media_server::music_youtube_host_url,
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
             music::youtube_tab::music_youtube_tab_read_playlist,
@@ -1268,7 +1266,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::provider_status::start(app.handle());
             #[cfg(target_os = "linux")]
             tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
-            music::setup_youtube_host(app.handle())?;
+            music::media_server::setup_media_host(app.handle())?;
             music::session::setup(app.handle());
             distractions::runtime::setup(app.handle());
             distractions::extension_install::refresh_installed(app.handle());

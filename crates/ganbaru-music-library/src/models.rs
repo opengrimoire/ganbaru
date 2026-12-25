@@ -396,16 +396,6 @@ pub struct MusicYouTubePlaylistVideoWrite {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MusicYouTubeSourceFailureWrite {
-    pub playlist_id: String,
-    pub name: String,
-    pub resolution_state: MusicYouTubeResolutionState,
-    pub error_code: String,
-    pub occurred_at: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct MusicYouTubeSnapshotResult {
     pub collection_id: String,
     pub canonical_item_count: i64,

@@ -78,7 +78,6 @@ import {
   type MusicWriteReceipt,
   type MusicYouTubePlaylistSnapshotWrite,
   type MusicYouTubeSnapshotResult,
-  type MusicYouTubeSourceFailureWrite,
   type MusicYouTubeVideoWrite,
 } from "$lib/music/library/contracts";
 
@@ -156,8 +155,6 @@ export const applyMusicYouTubePlaylistSnapshot = (
   request: MusicYouTubePlaylistSnapshotWrite,
 ): Promise<MusicYouTubeSnapshotResult> =>
   call("music_library_apply_youtube_playlist_snapshot", databaseArgs({ request }), parseYouTubeSnapshotResult);
-export const reportMusicYouTubeSourceFailure = (request: MusicYouTubeSourceFailureWrite): Promise<void> =>
-  call("music_library_report_youtube_source_failure", databaseArgs({ request }), parseVoid);
 export const createMusicRelinkPlan = (request: MusicRelinkPlanRequest): Promise<MusicRelinkPlanSummary> =>
   call("music_library_create_relink_plan", databaseArgs({ request }), parseRelinkPlanSummary);
 export const getMusicRelinkPlanEntries = (

@@ -36,7 +36,7 @@
         "font-src": "'self'",
         "connect-src": "ipc: http://ipc.localhost",
         "object-src": "'none'",
-        "frame-src": "http://127.0.0.1:* https://www.youtube-nocookie.com",
+        "frame-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'",
         "frame-ancestors": "'none'"
@@ -51,7 +51,7 @@
         "font-src": "'self' http://localhost:1420 http://127.0.0.1:1420",
         "connect-src": "ipc: http://ipc.localhost http://localhost:1420 http://127.0.0.1:1420 ws://localhost:1420 ws://127.0.0.1:1420 ws://localhost:1421 ws://127.0.0.1:1421",
         "object-src": "'none'",
-        "frame-src": "http://127.0.0.1:* https://www.youtube-nocookie.com",
+        "frame-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'",
         "frame-ancestors": "'none'"

@@ -1,66 +1,42 @@
-// Android hosts YouTube natively and never starts the loopback server, so only its shared state is used there.
-#![cfg_attr(mobile, allow(dead_code, unused_imports))]
+//! Loopback server that lends local media files and covers to the desktop webviews.
 
 use std::{
-    io::{self, Read, Write},
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::{self, Read, Seek, SeekFrom, Write},
     net::{TcpListener, TcpStream},
+    path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
 
-#[cfg(desktop)]
-use std::{
-    collections::{HashMap, HashSet},
-    fs::File,
-    io::{Seek, SeekFrom},
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
-
 use tauri::{Manager, State};
 
-#[cfg(desktop)]
 use super::path_authority::{MusicPathKind, authorize};
-use super::youtube::player_page::{youtube_host_content_security_policy, youtube_host_html};
-#[cfg(desktop)]
 use ganbaru_music_library::artwork::{ArtworkImage, extract_embedded_artwork, read_artwork_file};
-#[cfg(desktop)]
 use ganbaru_music_library::managed_artwork;
-#[cfg(desktop)]
 use sha2::{Digest, Sha256};
 
-/// Loopback host secrets. The YouTube page token is visible to YouTube's player script, which
-/// runs in the page, so it never authorizes media; media URLs carry a separate token and keyed IDs.
+/// Loopback host secrets. Media URLs carry the token of this launch and keyed IDs.
 pub struct MusicHostState {
-    pub youtube_url: String,
-    #[cfg(desktop)]
     media_base_url: String,
-    page_token: String,
-    #[cfg(desktop)]
     media_token: String,
-    #[cfg(desktop)]
     media_id_key: String,
-    #[cfg(desktop)]
     registry: Arc<Mutex<MusicMediaRegistry>>,
 }
 
 struct MusicHostShared {
     /// The exact `Host` header the loopback listener answers, which refuses DNS rebinding.
     host: String,
-    page_token: String,
-    #[cfg(desktop)]
     media_token: String,
-    #[cfg(desktop)]
     registry: Arc<Mutex<MusicMediaRegistry>>,
-    #[cfg(desktop)]
     media_streams: Arc<MusicHostConnectionLimit>,
 }
 
-#[cfg(desktop)]
 #[derive(Clone)]
 enum HostedMedia {
     File(PathBuf),
@@ -70,7 +46,6 @@ enum HostedMedia {
     },
 }
 
-#[cfg(desktop)]
 impl HostedMedia {
     fn resident_bytes(&self) -> usize {
         match self {
@@ -81,7 +56,6 @@ impl HostedMedia {
 }
 
 /// One window's claim on a hosted entry.
-#[cfg(desktop)]
 #[derive(Clone)]
 struct HostedMediaHold {
     /// Newest playback generation of the window that asked for the entry.
@@ -90,7 +64,6 @@ struct HostedMediaHold {
     retained: bool,
 }
 
-#[cfg(desktop)]
 #[derive(Clone)]
 struct HostedMediaEntry {
     media: HostedMedia,
@@ -99,7 +72,6 @@ struct HostedMediaEntry {
     last_used: u64,
 }
 
-#[cfg(desktop)]
 impl HostedMediaEntry {
     fn is_retained(&self) -> bool {
         self.holders.values().any(|hold| hold.retained)
@@ -110,7 +82,6 @@ impl HostedMediaEntry {
 ///
 /// Every window presents playback by itself and numbers its own generations, so one window
 /// never makes the registrations of another stale and never releases its media.
-#[cfg(desktop)]
 struct MusicMediaRegistry {
     entries: HashMap<String, HostedMediaEntry>,
     clock: u64,
@@ -118,7 +89,6 @@ struct MusicMediaRegistry {
     max_resident_bytes: usize,
 }
 
-#[cfg(desktop)]
 impl MusicMediaRegistry {
     fn new() -> Self {
         Self::with_limits(
@@ -263,7 +233,6 @@ struct HttpRequest {
     method: String,
     path: String,
     host: Option<String>,
-    #[cfg(desktop)]
     range: Option<String>,
 }
 
@@ -314,7 +283,6 @@ impl HttpRequestError {
     }
 }
 
-#[cfg(desktop)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ByteRange {
     pub(super) start: u64,
@@ -323,27 +291,21 @@ pub(super) struct ByteRange {
 
 const MUSIC_HOST_TOKEN_BYTES: usize = 32;
 /// Keyed media IDs keep 128 bits of the digest.
-#[cfg(desktop)]
 const MUSIC_HOST_MEDIA_ID_BYTES: usize = 16;
 /// Connections still sending request headers; each holds a slot for at most the read timeout.
 const MUSIC_HOST_MAX_PENDING_CONNECTIONS: usize = 32;
 /// Authorized media responses, which only token holders can occupy.
-#[cfg(desktop)]
 const MUSIC_HOST_MAX_MEDIA_STREAMS: usize = 8;
 const MUSIC_HOST_MAX_REQUEST_HEADER_BYTES: usize = 16 * 1024;
 const MUSIC_HOST_READ_TIMEOUT: Duration = Duration::from_secs(3);
 const MUSIC_HOST_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(desktop)]
 const MUSIC_HOST_MAX_REGISTRY_ENTRIES: usize = 128;
-#[cfg(desktop)]
 const MUSIC_HOST_MAX_REGISTRY_BYTES: usize = 64 * 1024 * 1024;
-#[cfg(desktop)]
 const MUSIC_HOST_MAX_MEDIA_URLS_PER_COMMAND: usize = 128;
 const BASIC_RESPONSE_CSP: &str =
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox";
 
 #[tauri::command]
-#[cfg(desktop)]
 pub async fn music_register_media_file(
     window: tauri::WebviewWindow,
     path: String,
@@ -372,7 +334,6 @@ pub async fn music_register_media_file(
 /// Hosts the cover of a playing track for the calling window, or returns `None` when the track
 /// has no readable cover. `artwork_path` is the stored cover location the session reports.
 #[tauri::command]
-#[cfg(desktop)]
 pub async fn music_register_track_artwork(
     window: tauri::WebviewWindow,
     path: String,
@@ -407,7 +368,6 @@ pub async fn music_register_track_artwork(
 }
 
 /// Identity of hosted cover bytes, so tracks that share a cover also share its URL.
-#[cfg(desktop)]
 fn artwork_identity(artwork: &ArtworkImage) -> Vec<u8> {
     let mut identity = b"artwork:".to_vec();
     identity.extend_from_slice(artwork.content_type.as_bytes());
@@ -419,7 +379,6 @@ fn artwork_identity(artwork: &ArtworkImage) -> Vec<u8> {
 ///
 /// A stored cover can be deleted or replaced after the library recorded it, so a failure there
 /// is logged and the next source is tried.
-#[cfg(desktop)]
 pub(super) fn load_track_artwork<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     path: &str,
@@ -438,7 +397,6 @@ pub(super) fn load_track_artwork<R: tauri::Runtime>(
 }
 
 /// Reads a managed vault cover or an image file inside an authorized library folder.
-#[cfg(desktop)]
 fn load_stored_artwork<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     stored: &str,
@@ -457,7 +415,6 @@ fn load_stored_artwork<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-#[cfg(desktop)]
 pub fn music_retain_hosted_media(
     window: tauri::WebviewWindow,
     state: State<'_, MusicHostState>,
@@ -474,7 +431,6 @@ pub fn music_retain_hosted_media(
 }
 
 /// Releases the hosted media of a window that closed.
-#[cfg(desktop)]
 pub(crate) fn release_window_media(window: &tauri::Window) {
     let Some(state) = window.try_state::<MusicHostState>() else {
         return;
@@ -485,46 +441,13 @@ pub(crate) fn release_window_media(window: &tauri::Window) {
     }
 }
 
-#[tauri::command]
-#[cfg(mobile)]
-pub fn music_retain_hosted_media(media_urls: Vec<String>, generation: u64) {
-    let _ = (media_urls, generation);
-}
-
-#[tauri::command]
-pub fn music_youtube_host_url(state: State<'_, MusicHostState>) -> String {
-    state.youtube_url.clone()
-}
-
-impl MusicHostState {
-    /// Per-launch secret that authorizes YouTube host pages and their messages, never media.
-    #[cfg_attr(desktop, allow(dead_code))]
-    pub(crate) fn token(&self) -> &str {
-        &self.page_token
-    }
-}
-
-/// Starts the YouTube host. Desktop serves the player page from a loopback
-/// server; Android serves it from a separate native WebView, so no port opens.
-pub fn setup_youtube_host(app: &tauri::AppHandle) -> Result<(), String> {
-    #[cfg(desktop)]
+/// Starts the media host of this launch.
+pub(crate) fn setup_media_host(app: &tauri::AppHandle) -> Result<(), String> {
     app.manage(spawn_music_host()?);
-    #[cfg(mobile)]
-    app.manage(native_music_host()?);
     Ok(())
 }
 
-#[cfg(mobile)]
-fn native_music_host() -> Result<MusicHostState, String> {
-    let page_token = make_music_host_token()?;
-    Ok(MusicHostState {
-        youtube_url: super::youtube::native_host::native_youtube_host_url(&page_token),
-        page_token,
-    })
-}
-
 /// A per-launch keyed ID for hosted media, so a path or artwork identity cannot predict its URL.
-#[cfg(desktop)]
 fn hosted_media_id(state: &MusicHostState, identity: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(state.media_id_key.as_bytes());
@@ -533,7 +456,6 @@ fn hosted_media_id(state: &MusicHostState, identity: &[u8]) -> String {
     hex(&hasher.finalize()[..MUSIC_HOST_MEDIA_ID_BYTES])
 }
 
-#[cfg(desktop)]
 fn hosted_media_url(state: &MusicHostState, id: &str) -> String {
     format!(
         "{}/media/{id}?token={}",
@@ -541,7 +463,6 @@ fn hosted_media_url(state: &MusicHostState, id: &str) -> String {
     )
 }
 
-#[cfg(desktop)]
 fn hosted_media_ids(
     state: &MusicHostState,
     media_urls: Vec<String>,
@@ -618,19 +539,16 @@ impl Drop for MusicHostConnectionPermit {
     }
 }
 
-#[cfg(desktop)]
 fn spawn_music_host() -> Result<MusicHostState, String> {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| format!("failed to bind music player host: {e}"))?;
     let addr = listener
         .local_addr()
         .map_err(|e| format!("failed to inspect music player host address: {e}"))?;
-    let page_token = make_music_host_token()?;
     let media_token = make_music_host_token()?;
     let registry = Arc::new(Mutex::new(MusicMediaRegistry::new()));
     let shared = Arc::new(MusicHostShared {
         host: addr.to_string(),
-        page_token: page_token.clone(),
         media_token: media_token.clone(),
         registry: Arc::clone(&registry),
         media_streams: Arc::new(MusicHostConnectionLimit::new(MUSIC_HOST_MAX_MEDIA_STREAMS)),
@@ -664,11 +582,8 @@ fn spawn_music_host() -> Result<MusicHostState, String> {
         })
         .map_err(|e| format!("failed to start music player host: {e}"))?;
 
-    let base_url = format!("http://{addr}");
     Ok(MusicHostState {
-        youtube_url: format!("{base_url}/youtube-player.html?token={page_token}"),
-        media_base_url: base_url,
-        page_token,
+        media_base_url: format!("http://{addr}"),
         media_token,
         media_id_key: make_music_host_token()?,
         registry,
@@ -761,8 +676,6 @@ fn handle_music_host_request<W: Write>(
         return;
     }
     let token = request_token(&request.path);
-    let page_authorized =
-        token.is_some_and(|token| constant_time_token_eq(&shared.page_token, token));
     if request.method != "GET" && request.method != "HEAD" {
         let _ = write_http_response(
             stream,
@@ -775,18 +688,6 @@ fn handle_music_host_request<W: Write>(
         return;
     }
     let route = request.path.split('?').next().unwrap_or_default();
-    if route == "/youtube-player.html" && page_authorized {
-        let _ = write_http_response(
-            stream,
-            "200 OK",
-            "text/html; charset=utf-8",
-            youtube_host_html(),
-            is_head,
-            youtube_host_content_security_policy(),
-        );
-        return;
-    }
-    #[cfg(desktop)]
     if route.starts_with("/media/")
         && token.is_some_and(|token| constant_time_token_eq(&shared.media_token, token))
     {
@@ -884,7 +785,6 @@ fn read_http_request<R: Read>(stream: &mut R) -> Result<HttpRequest, HttpRequest
         return Err(HttpRequestError::Malformed);
     }
     let mut host = None;
-    #[cfg(desktop)]
     let mut range = None;
     for line in lines {
         let (name, value) = line.split_once(':').ok_or(HttpRequestError::Malformed)?;
@@ -904,7 +804,6 @@ fn read_http_request<R: Read>(stream: &mut R) -> Result<HttpRequest, HttpRequest
             }
             host = Some(value.trim().to_string());
         }
-        #[cfg(desktop)]
         if name.eq_ignore_ascii_case("range") {
             if range.is_some() {
                 return Err(HttpRequestError::Malformed);
@@ -916,7 +815,6 @@ fn read_http_request<R: Read>(stream: &mut R) -> Result<HttpRequest, HttpRequest
         method,
         path,
         host,
-        #[cfg(desktop)]
         range,
     })
 }
@@ -936,7 +834,7 @@ fn request_token(path: &str) -> Option<&str> {
     token
 }
 
-pub(super) fn constant_time_token_eq(expected: &str, candidate: &str) -> bool {
+fn constant_time_token_eq(expected: &str, candidate: &str) -> bool {
     let expected = expected.as_bytes();
     let candidate = candidate.as_bytes();
     let mut difference = expected.len() ^ candidate.len();
@@ -946,7 +844,6 @@ pub(super) fn constant_time_token_eq(expected: &str, candidate: &str) -> bool {
     difference == 0
 }
 
-#[cfg(desktop)]
 fn media_from_request(
     request: &HttpRequest,
     shared: &MusicHostShared,
@@ -964,7 +861,6 @@ fn media_from_request(
         .ok_or("404 Not Found")
 }
 
-#[cfg(desktop)]
 fn write_media_file_response<W: Write>(
     stream: &mut W,
     request: &HttpRequest,
@@ -999,7 +895,6 @@ fn write_media_file_response<W: Write>(
     Ok(())
 }
 
-#[cfg(desktop)]
 fn write_hosted_media_response<W: Write>(
     stream: &mut W,
     request: &HttpRequest,
@@ -1014,7 +909,6 @@ fn write_hosted_media_response<W: Write>(
     }
 }
 
-#[cfg(desktop)]
 fn write_media_bytes_response<W: Write>(
     stream: &mut W,
     request: &HttpRequest,
@@ -1051,7 +945,6 @@ fn write_media_bytes_response<W: Write>(
     Ok(())
 }
 
-#[cfg(desktop)]
 fn write_media_headers<W: Write>(
     stream: &mut W,
     status: &str,
@@ -1072,7 +965,6 @@ fn write_media_headers<W: Write>(
     stream.write_all(response.as_bytes())
 }
 
-#[cfg(desktop)]
 fn copy_limited<W: Write>(
     file: &mut File,
     stream: &mut W,
@@ -1092,7 +984,6 @@ fn copy_limited<W: Write>(
     stream.flush()
 }
 
-#[cfg(desktop)]
 pub(super) fn parse_byte_range(header: &str, len: u64) -> Option<ByteRange> {
     if len == 0 {
         return None;
@@ -1124,7 +1015,6 @@ pub(super) fn parse_byte_range(header: &str, len: u64) -> Option<ByteRange> {
     Some(ByteRange { start, end })
 }
 
-#[cfg(desktop)]
 pub(super) fn media_content_type(path: &Path) -> &'static str {
     match path
         .extension()

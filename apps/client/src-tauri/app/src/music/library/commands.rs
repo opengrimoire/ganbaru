@@ -117,18 +117,6 @@ pub async fn music_library_apply_youtube_playlist_snapshot(
     Ok(written)
 }
 
-#[tauri::command]
-pub async fn music_library_report_youtube_source_failure(
-    app: tauri::AppHandle,
-    db_url: String,
-    request: MusicYouTubeSourceFailureWrite,
-) -> MusicLibraryResult<()> {
-    let pool = connect_sqlite(app, db_url)
-        .await
-        .map_err(connection_error)?;
-    ganbaru_music_library::youtube::report_source_failure(&pool, request).await
-}
-
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn music_library_create_relink_plan(

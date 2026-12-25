@@ -116,7 +116,7 @@ A YouTube entry needs a supported browser with the extension and an internet con
 ### The tab
 
 - The browser loads no media in a hidden tab that never played any. The tab therefore comes to the front when it opens and stays there until its first video plays. Then the user's tab returns.
-- Some browser profiles want one click on the page before they allow sound. The player then offers **Show YouTube tab**.
+- Some browser profiles want one click on the page before they allow sound, and a minimized browser loads no video. The player then offers **Show YouTube tab**, which also restores the window.
 - Play, pause, and seek in the tab also change the session. Closing the tab is a pause.
 - The tab closes after 10 minutes without YouTube playback, because a video page uses about 300 MB of memory. The next play opens it again at the same position.
 - The tab closes when the app exits, and pauses when the connection breaks.

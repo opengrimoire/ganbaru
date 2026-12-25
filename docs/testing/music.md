@@ -21,6 +21,7 @@ Use a desktop with a supported browser and the current extension. [YouTube playb
 - Let an ad play. The player says so, a seek waits, and the ad keeps its normal length and sound.
 - Pause, play, seek, and close the tab in the browser. The app shows each change.
 - Block `youtube.com` and start a focus phase. The music tab keeps playing, and another YouTube tab shows the block page.
+- Minimize the browser before the first video. The player offers the YouTube tab, and showing it restores the window and starts playback.
 - Use a new browser profile. If the page wants a click, the player offers the YouTube tab, and one click starts playback.
 - Pause for more than 10 minutes. The tab closes, and Play opens it at the same position.
 - Add a playlist with more than 100 videos. All entries up to 200 arrive, and no tab stays open.

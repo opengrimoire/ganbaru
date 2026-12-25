@@ -206,17 +206,17 @@ export function createYouTubePlayer({
     tab.page = null;
     await remember();
     const url = watchUrl(request.videoId);
-    const updated = await (tab.played ? browser.tabs.update(tabId, { url }) : openInFront(url))
+    const updated = await (tab.played ? browser.tabs.update(tabId, { url }) : openInFront(tabId, url))
       .catch(() => null);
     if (!updated) await openTab(request.videoId);
   }
 
   /** Shows the tab again, because its videos so far never played. */
-  async function openInFront(url) {
-    const { windowId } = await browser.tabs.get(tab.tabId);
+  async function openInFront(tabId, url) {
+    const { windowId } = await browser.tabs.get(tabId);
     const [previous] = await browser.tabs.query({ active: true, windowId });
-    if (previous && previous.id !== tab.tabId) tab.returnTo = previous.id;
-    return browser.tabs.update(tab.tabId, { url, active: true });
+    if (tab.kind === "managed" && previous && previous.id !== tabId) tab.returnTo = previous.id;
+    return browser.tabs.update(tabId, { url, active: true });
   }
 
   /** Starts the current request, or continues it when the tab already has its video. */
@@ -299,7 +299,12 @@ export function createYouTubePlayer({
     if (tab.kind !== "managed") return;
     tab.returnTo = null;
     const shown = await browser.tabs.update(tab.tabId, { active: true });
-    await browser.windows.update(shown.windowId, { focused: true });
+    const window = await browser.windows.get(shown.windowId);
+    // Focus alone leaves a minimized window minimized, and its tabs hidden.
+    await browser.windows.update(window.id, {
+      focused: true,
+      ...(window.state === "minimized" ? { state: "normal" } : {}),
+    });
   }
 
   async function releaseTab() {

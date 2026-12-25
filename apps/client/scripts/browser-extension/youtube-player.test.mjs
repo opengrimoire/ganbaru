@@ -82,6 +82,7 @@ function fakeBrowser() {
     windows: {
       getLastFocused: vi.fn(async () => ({ id: 1, incognito: false })),
       create: vi.fn(async ({ url }) => ({ tabs: [await browser.tabs.create({ url, active: true })] })),
+      get: vi.fn(async (windowId) => ({ id: windowId, state: "normal" })),
       update: vi.fn(async () => undefined),
     },
     tabs: {
@@ -308,6 +309,34 @@ describe("YouTube player tab", () => {
     await settle();
     expect(context.tabs.get(HOME_TAB).active).toBe(true);
     expect(context.stored.youtubeTab.played).toBe(true);
+  });
+
+  it("touches no other tab when its own closes while it is brought to the front", async () => {
+    const context = setup();
+    const app = context.connectApp();
+    app.onMessage.fire(loadCommand());
+    await settle();
+    const tab = managedTab(context.tabs);
+    context.browser.tabs.query.mockImplementationOnce(async () => {
+      await context.browser.tabs.remove(tab.id);
+      return [{ id: HOME_TAB }];
+    });
+    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    await settle();
+    expect(context.tabs.get(HOME_TAB).url).toBe("https://example.com/");
+    expect(context.browser.tabs.update.mock.calls.every(([tabId]) => Number.isInteger(tabId))).toBe(true);
+  });
+
+  it.each([
+    ["restores a minimized window", "minimized", { focused: true, state: "normal" }],
+    ["keeps the size of an open window", "maximized", { focused: true }],
+  ])("%s when the user asks for the tab", async (_, state, changes) => {
+    const { app, browser, tab } = await playing();
+    browser.windows.get.mockResolvedValueOnce({ id: 1, state });
+    app.onMessage.fire(command("show"));
+    await settle();
+    expect(tab.active).toBe(true);
+    expect(browser.windows.update).toHaveBeenLastCalledWith(1, changes);
   });
 
   it("ignores reports of the song before the current one", async () => {

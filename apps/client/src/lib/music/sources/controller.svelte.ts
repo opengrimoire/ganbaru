@@ -51,6 +51,7 @@ import { LocalizedError } from "$lib/i18n/user-errors";
 import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
 import { translate } from "$lib/i18n/translator.svelte";
 import {
+  isYouTubeAccessNeeded,
   resolveMusicYouTubeSource,
   type MusicYouTubeSourcePreview,
 } from "./youtube-source-resolver";
@@ -226,6 +227,11 @@ export class MusicSourcesController {
   /** Why the last YouTube resolution failed, or `null`. */
   get resolutionError(): string | null {
     return this.resolution.phase === "failed" ? this.resolution.error : null;
+  }
+
+  /** Whether the last YouTube resolution failed because the browser extension may not use YouTube yet. */
+  get resolutionNeedsYouTubeAccess(): boolean {
+    return this.resolution.phase === "failed" && this.resolution.needsYouTubeAccess;
   }
 
   /** The last resolved YouTube preview, or `null`. */
@@ -503,7 +509,12 @@ export class MusicSourcesController {
     } catch (error) {
       if (!isCurrentYouTubeResolution(this.resolution, controller) || controller.signal.aborted) return null;
       const message = musicErrorMessage(error, translate("music.errors.youtubeResolveFailed"));
-      this.resolution = transitionYouTubeResolution(this.resolution, { type: "failed", controller, error: message });
+      this.resolution = transitionYouTubeResolution(this.resolution, {
+        type: "failed",
+        controller,
+        error: message,
+        needsYouTubeAccess: isYouTubeAccessNeeded(error),
+      });
       return null;
     } finally {
       this.resolution = transitionYouTubeResolution(this.resolution, { type: "settled", controller });

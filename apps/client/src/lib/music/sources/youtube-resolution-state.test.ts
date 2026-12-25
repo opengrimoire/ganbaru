@@ -23,7 +23,7 @@ describe("transitionYouTubeResolution", () => {
       IDLE_YOUTUBE_RESOLUTION,
       resolving(),
       { phase: "resolved", preview },
-      { phase: "failed", error: "offline" },
+      { phase: "failed", error: "offline", needsYouTubeAccess: false },
     ];
     for (const state of states) {
       expect(transitionYouTubeResolution(state, { type: "started", controller })).toEqual({ phase: "resolving", controller });
@@ -36,7 +36,7 @@ describe("transitionYouTubeResolution", () => {
     expect(isCurrentYouTubeResolution(current, current.controller)).toBe(true);
     expect(isCurrentYouTubeResolution(current, stale)).toBe(false);
     expect(transitionYouTubeResolution(current, { type: "resolved", controller: stale, preview })).toBe(current);
-    expect(transitionYouTubeResolution(current, { type: "failed", controller: stale, error: "x" })).toBe(current);
+    expect(transitionYouTubeResolution(current, { type: "failed", controller: stale, error: "x", needsYouTubeAccess: false })).toBe(current);
     expect(transitionYouTubeResolution(current, { type: "settled", controller: stale })).toBe(current);
   });
 
@@ -44,8 +44,8 @@ describe("transitionYouTubeResolution", () => {
     const current = resolving();
     expect(transitionYouTubeResolution(current, { type: "resolved", controller: current.controller, preview }))
       .toEqual({ phase: "resolved", preview });
-    expect(transitionYouTubeResolution(current, { type: "failed", controller: current.controller, error: "offline" }))
-      .toEqual({ phase: "failed", error: "offline" });
+    expect(transitionYouTubeResolution(current, { type: "failed", controller: current.controller, error: "offline", needsYouTubeAccess: false }))
+      .toEqual({ phase: "failed", error: "offline", needsYouTubeAccess: false });
   });
 
   it("returns to idle when the running request settles without an outcome", () => {
@@ -58,13 +58,13 @@ describe("transitionYouTubeResolution", () => {
     const controller = new AbortController();
     const resolved: YouTubeResolutionState = { phase: "resolved", preview };
     expect(transitionYouTubeResolution(resolved, { type: "settled", controller })).toBe(resolved);
-    expect(transitionYouTubeResolution(resolved, { type: "failed", controller, error: "late" })).toBe(resolved);
+    expect(transitionYouTubeResolution(resolved, { type: "failed", controller, error: "late", needsYouTubeAccess: false })).toBe(resolved);
   });
 
   it("cancels only a running request and keeps a finished outcome", () => {
     expect(transitionYouTubeResolution(resolving(), { type: "cancelled" })).toBe(IDLE_YOUTUBE_RESOLUTION);
     const resolved: YouTubeResolutionState = { phase: "resolved", preview };
-    const failed: YouTubeResolutionState = { phase: "failed", error: "offline" };
+    const failed: YouTubeResolutionState = { phase: "failed", error: "offline", needsYouTubeAccess: false };
     expect(transitionYouTubeResolution(resolved, { type: "cancelled" })).toBe(resolved);
     expect(transitionYouTubeResolution(failed, { type: "cancelled" })).toBe(failed);
     expect(transitionYouTubeResolution(IDLE_YOUTUBE_RESOLUTION, { type: "cancelled" })).toBe(IDLE_YOUTUBE_RESOLUTION);

@@ -14,7 +14,7 @@ The extension:
 - Reports bounded diagnostics and normalized block events.
 - Controls the one tab that plays YouTube for Music, when the app asks for it.
 
-It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. It installs without access to the content of any site. The only access it can ask for is `https://www.youtube.com/*`, when the [YouTube music tab](#youtube-music-tab) first needs it, so blocking alone never asks. Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension cannot read or change the content of any other site.
+It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. It installs without access to the content of any site. The only access it can ask for is `https://www.youtube.com/*`, when the user turns on YouTube music in the popup, so blocking alone never asks. The extension reports that access to the app, which [guides the user to the switch](../music/playback.md#turning-on-youtube-music). Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension cannot read or change the content of any other site.
 
 ## Native messaging
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { withYouTubeAccess } from "../../../../extensions/chromium/youtube-access.js";
 import { createYouTubePlayer } from "../../../../extensions/chromium/youtube-player.js";
 import { playlistUrl, watchUrl } from "../../../../extensions/chromium/youtube-page.js";
 
@@ -75,6 +76,7 @@ function fakeBrowser() {
     permissions: {
       contains: vi.fn(async () => access.granted),
       onAdded: eventSource(),
+      onRemoved: eventSource(),
     },
     storage: {
       session: {
@@ -474,20 +476,20 @@ describe("YouTube pages the blocker leaves alone", () => {
 });
 
 describe("YouTube access", () => {
-  const ACCESS_PAGE = "chrome-extension://extension/youtube-access.html";
-  const attention = { type: "attention", reason: "click", session: "session", generation: 1 };
+  const attention = { type: "attention", reason: "access", session: "session", generation: 1 };
+  const closed = { type: "closed", session: "session", generation: 1 };
 
   function openUrls(tabs) {
     return [...tabs.values()].map((tab) => tab.url);
   }
 
-  async function asking(overrides = {}) {
+  async function waiting(overrides = {}) {
     const context = setup();
     context.access.granted = false;
     const app = context.connectApp();
     app.onMessage.fire(loadCommand(overrides));
     await settle();
-    return { ...context, app, asked: managedTab(context.tabs) };
+    return { ...context, app };
   }
 
   async function grant({ access, browser }) {
@@ -496,32 +498,35 @@ describe("YouTube access", () => {
     await settle();
   }
 
-  it("is asked for on one page of the extension before YouTube opens", async () => {
-    const { app, tabs, asked } = await asking();
-    expect(asked).toMatchObject({ url: ACCESS_PAGE, active: true, pinned: false });
+  async function revoke({ access, browser }) {
+    access.granted = false;
+    browser.permissions.onRemoved.fire({ origins: ["https://www.youtube.com/*"] });
+    await settle();
+  }
+
+  it("is asked for in the app, so nothing opens in the browser", async () => {
+    const { app, tabs } = await waiting();
     expect(app.sent).toEqual([attention]);
     app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
     await settle();
-    expect(openUrls(tabs)).toEqual(["https://example.com/", ACCESS_PAGE]);
     expect(app.sent.at(-1)).toEqual({ ...attention, generation: 2 });
+    expect(openUrls(tabs)).toEqual(["https://example.com/"]);
   });
 
-  it("is not asked for by a paused load", async () => {
-    const { tabs, app } = await asking({ autoplay: false });
-    expect(tabs.size).toBe(1);
+  it("is not asked for by a paused load until it plays", async () => {
+    const { app } = await waiting({ autoplay: false });
+    expect(app.sent.map((report) => report.type)).toEqual(["state"]);
     app.onMessage.fire(command("play"));
     await settle();
-    expect(openUrls(tabs)).toContain(ACCESS_PAGE);
+    expect(app.sent.at(-1)).toEqual(attention);
   });
 
   it("starts the current song once granted, and still returns to the tab the user had", async () => {
-    const context = await asking();
+    const context = await waiting();
     context.app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
     await settle();
-    context.app.sent.length = 0;
     await grant(context);
     expect(openUrls(context.tabs)).toEqual(["https://example.com/", watchUrl(NEXT_VIDEO)]);
-    expect(context.app.sent.filter((report) => report.type === "closed")).toEqual([]);
     const page = context.connectPage(managedTab(context.tabs).id);
     page.onMessage.fire(pageState("playing", { generation: 2, videoId: NEXT_VIDEO }));
     await settle();
@@ -529,52 +534,51 @@ describe("YouTube access", () => {
   });
 
   it("opens nothing after a grant when the user paused meanwhile", async () => {
-    const context = await asking();
+    const context = await waiting();
     context.app.onMessage.fire(command("pause"));
     await settle();
     await grant(context);
     expect(openUrls(context.tabs)).toEqual(["https://example.com/"]);
+    expect(context.app.sent.at(-1)).toMatchObject({ type: "state", status: "ready" });
   });
 
-  it("counts closing the page as closing the tab, and asks again on the next play", async () => {
-    const { app, browser, tabs, asked } = await asking();
-    await browser.tabs.remove(asked.id);
+  it("closes the tab when it is turned off, and asks again on the next play", async () => {
+    const context = await playing();
+    await revoke(context);
+    expect(openUrls(context.tabs)).toEqual(["https://example.com/"]);
+    expect(context.app.sent.filter((report) => report.type === "closed")).toEqual([closed]);
+    context.app.onMessage.fire(command("play"));
     await settle();
-    expect(app.sent.at(-1)).toEqual({ type: "closed", session: "session", generation: 1 });
-    app.onMessage.fire(command("play"));
-    await settle();
-    expect(openUrls(tabs)).toEqual(["https://example.com/", ACCESS_PAGE]);
+    expect(context.app.sent.at(-1)).toEqual(attention);
+    await grant(context);
+    expect(openUrls(context.tabs)).toEqual(["https://example.com/", watchUrl(VIDEO)]);
   });
 
-  it("brings the page to the front when the app shows the tab", async () => {
-    const { app, browser, tabs, asked } = await asking();
-    await browser.tabs.update(HOME_TAB, { active: true });
-    app.onMessage.fire(command("show"));
+  it("leaves the tab alone when another access is removed", async () => {
+    const context = await playing();
+    context.browser.permissions.onRemoved.fire({ origins: [] });
     await settle();
-    expect(tabs.get(asked.id).active).toBe(true);
-    expect(browser.windows.update).toHaveBeenCalledWith(1, expect.objectContaining({ focused: true }));
+    expect(context.tabs.size).toBe(2);
+    expect(context.app.sent.filter((report) => report.type === "closed")).toEqual([]);
   });
 
-  it("closes the page when the app releases the tab or goes away", async () => {
-    const released = await asking();
-    released.app.onMessage.fire(command("release"));
-    await settle();
-    expect(released.tabs.size).toBe(1);
-    const gone = await asking();
-    gone.app.onDisconnect.fire();
-    await settle();
-    expect(gone.tabs.size).toBe(1);
-  });
-
-  it("is asked for at once by a playlist, which fails with that reason", async () => {
-    const { access, connectApp, browser, tabs } = setup();
+  it("is the reason that a playlist fails, without opening anything", async () => {
+    const { access, connectApp, tabs } = setup();
     access.granted = false;
     const app = connectApp();
     app.onMessage.fire({ type: "read_playlist", requestId: "read", playlistId: "PL12" });
     await settle();
     expect(app.sent).toEqual([{ type: "playlist_failed", requestId: "read", reason: "access" }]);
-    expect(openUrls(tabs)).toEqual(["https://example.com/", ACCESS_PAGE]);
-    expect(browser.windows.update).toHaveBeenCalledWith(1, expect.objectContaining({ focused: true }));
+    expect(openUrls(tabs)).toEqual(["https://example.com/"]);
+  });
+
+  it("goes with every message to the native host, which keeps only the newest one", async () => {
+    const { browser, access } = setup();
+    expect(await withYouTubeAccess(browser.permissions, { type: "decide_url", host: "a.com" }))
+      .toEqual({ type: "decide_url", host: "a.com", youtubeAccess: true });
+    access.granted = false;
+    expect(await withYouTubeAccess(browser.permissions, { type: "get_state" }))
+      .toEqual({ type: "get_state", youtubeAccess: false });
   });
 });
 

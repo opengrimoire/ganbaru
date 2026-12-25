@@ -90,6 +90,7 @@ impl TabDriver {
         Some(match self.machine.level() {
             TabLevel::Connected => TabPlayer::Connected,
             TabLevel::Attention => TabPlayer::Attention,
+            TabLevel::AccessNeeded => TabPlayer::AccessNeeded,
             TabLevel::Cooldown => TabPlayer::Cooldown,
             TabLevel::Disconnected if matches!(hub.presence(), Presence::Outdated) => {
                 TabPlayer::Outdated

@@ -152,9 +152,10 @@ const STATUSES = ["idle", "loading", "ready", "playing", "paused", "ended", "err
 const BACKENDS = ["native-audio", "browser", "youtube-tab"] as const;
 const ISSUES = [
   "browser-host-unavailable", "no-eligible-items", "source-failure", "persistence-failure", "interrupted", "restored",
-  "youtube-player-unavailable", "youtube-extension-outdated", "youtube-attention", "youtube-player-unresponsive",
+  "youtube-player-unavailable", "youtube-extension-outdated", "youtube-access-needed", "youtube-attention",
+  "youtube-player-unresponsive",
 ] as const;
-const TAB_PLAYERS = ["unsupported", "waiting", "outdated", "attention", "cooldown", "connected"] as const;
+const TAB_PLAYERS = ["unsupported", "waiting", "outdated", "access-needed", "attention", "cooldown", "connected"] as const;
 const ORDERS = ["in-order", "shuffle", "mix"] as const;
 
 function record(value: unknown): Record<string, unknown> {

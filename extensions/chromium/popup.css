@@ -10,13 +10,15 @@
 html,
 body {
   width: 240px;
-  height: 240px;
+  height: 288px;
   margin: 0;
   overflow: hidden;
   background: var(--background);
 }
 
 body {
+  display: flex;
+  flex-direction: column;
   color: var(--foreground);
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   font-size: 13px;
@@ -30,9 +32,68 @@ p {
 
 .panel {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  height: 100%;
+  min-height: 0;
   padding: 14px;
+}
+
+/* Stays at the bottom while no answer has arrived and no panel shows yet. */
+.youtube {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  margin-top: auto;
+  padding: 0 16px;
+  border-top: 1px solid var(--track);
+  cursor: pointer;
+}
+
+.switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  border-radius: 10px;
+  background: var(--track);
+  cursor: inherit;
+  transition: background-color 120ms;
+}
+
+.switch::before {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  content: "";
+  transition: transform 120ms, background-color 120ms;
+}
+
+.switch:checked {
+  background: var(--button);
+}
+
+.switch:checked::before {
+  background: var(--button-foreground);
+  transform: translateX(14px);
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--arc);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch::before {
+    transition: none;
+  }
 }
 
 .session {

@@ -318,6 +318,7 @@ pub(super) fn disconnected_extension_status(
         connected: false,
         last_seen_at: None,
         last_message_type: None,
+        youtube_access: None,
         checked_at: checked_at.to_rfc3339_opts(SecondsFormat::Millis, true),
         stale_seconds: EXTENSION_CONNECTION_STALE_SECONDS,
         reason: Some(reason.into()),
@@ -345,6 +346,7 @@ pub(super) fn extension_status_from_file_contents(
         connected: age_seconds <= EXTENSION_CONNECTION_STALE_SECONDS && !before_current_app_session,
         last_seen_at: Some(record.last_seen_at),
         last_message_type: record.last_message_type,
+        youtube_access: record.youtube_access,
         checked_at: checked_at.to_rfc3339_opts(SecondsFormat::Millis, true),
         stale_seconds: EXTENSION_CONNECTION_STALE_SECONDS,
         reason: if before_current_app_session {

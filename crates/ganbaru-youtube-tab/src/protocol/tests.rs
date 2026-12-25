@@ -75,6 +75,7 @@ fn every_report_of_the_contract_parses() {
         state(json!({"status": "refused"})),
         json!({"type": "attention", "session": "s", "generation": 1, "reason": "hidden"}),
         json!({"type": "attention", "session": "s", "generation": 1, "reason": "click"}),
+        json!({"type": "attention", "session": "s", "generation": 1, "reason": "access"}),
         json!({"type": "closed", "session": "s", "generation": 1}),
         json!({"type": "resumed", "session": "s", "generation": 1}),
         json!({"type": "playlist", "requestId": 1, "title": null, "total": null, "videos": [

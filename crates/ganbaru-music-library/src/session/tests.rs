@@ -485,7 +485,8 @@ fn set_player(state: &mut SessionPolicy, player: TabPlayer) -> Transition {
     state.apply(SessionIntent::TabPlayer { player }, 500)
 }
 
-const UNAVAILABLE_PLAYERS: [(TabPlayer, SessionIssue); 4] = [
+const UNAVAILABLE_PLAYERS: [(TabPlayer, SessionIssue); 5] = [
+    (TabPlayer::AccessNeeded, SessionIssue::YoutubeAccessNeeded),
     (TabPlayer::Waiting, SessionIssue::YoutubePlayerUnavailable),
     (TabPlayer::Outdated, SessionIssue::YoutubeExtensionOutdated),
     (TabPlayer::Attention, SessionIssue::YoutubeAttention),
@@ -564,7 +565,7 @@ fn losing_the_tab_player_without_a_local_entry_stops_on_the_entry_with_a_reason(
         assert_eq!(state.status, SessionStatus::Paused);
         assert_eq!(state.issue, Some(issue));
         // Only a tab that waits for the user keeps the request to play.
-        let waits = player == TabPlayer::Attention;
+        let waits = matches!(player, TabPlayer::Attention | TabPlayer::AccessNeeded);
         assert_eq!(state.autoplay_requested, waits);
         assert_eq!(transition.effects.is_empty(), waits);
     }
@@ -590,24 +591,29 @@ fn losing_the_tab_player_while_paused_keeps_the_entry() {
 
 #[test]
 fn a_tab_that_starts_after_attention_plays_the_entry_that_waited() {
-    let mut state = session(1);
-    use_tab(&mut state, &[0]);
-    state.tab_player = TabPlayer::Connected;
-    state.initial(Some("item-0"), None, true, 100);
-    set_player(&mut state, TabPlayer::Attention);
-    let retry = state.apply(SessionIntent::Play, 200);
-    assert!(matches!(
-        retry.effects.as_slice(),
-        [SessionEffect::Play { .. }]
-    ));
-    assert_eq!(state.status, SessionStatus::Paused);
-    assert_eq!(state.issue, Some(SessionIssue::YoutubeAttention));
+    for (player, issue) in [
+        (TabPlayer::Attention, SessionIssue::YoutubeAttention),
+        (TabPlayer::AccessNeeded, SessionIssue::YoutubeAccessNeeded),
+    ] {
+        let mut state = session(1);
+        use_tab(&mut state, &[0]);
+        state.tab_player = TabPlayer::Connected;
+        state.initial(Some("item-0"), None, true, 100);
+        set_player(&mut state, player);
+        let retry = state.apply(SessionIntent::Play, 200);
+        assert!(matches!(
+            retry.effects.as_slice(),
+            [SessionEffect::Play { .. }]
+        ));
+        assert_eq!(state.status, SessionStatus::Paused);
+        assert_eq!(state.issue, Some(issue));
 
-    set_player(&mut state, TabPlayer::Connected);
-    let transition = state.apply(observe(&state, 1, SessionStatus::Playing, 0), 300);
-    assert_eq!(state.status, SessionStatus::Playing);
-    assert_eq!(state.issue, None);
-    assert!(transition.effects.is_empty());
+        set_player(&mut state, TabPlayer::Connected);
+        let transition = state.apply(observe(&state, 1, SessionStatus::Playing, 0), 300);
+        assert_eq!(state.status, SessionStatus::Playing);
+        assert_eq!(state.issue, None);
+        assert!(transition.effects.is_empty());
+    }
 }
 
 #[test]

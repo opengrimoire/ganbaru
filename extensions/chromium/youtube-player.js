@@ -1,4 +1,4 @@
-import { YOUTUBE_ACCESS, YOUTUBE_ACCESS_PAGE } from "./youtube-access.js";
+import { YOUTUBE_ACCESS } from "./youtube-access.js";
 import {
   firstPlaylistVideo,
   isPlaylistId,
@@ -44,11 +44,6 @@ export function createYouTubePlayer({
    * @type {{ kind: "none" } | { kind: "opening", videoId: string } | { kind: "managed", tabId: number, videoId: string, played: boolean, returnTo: number | null, page: chrome.runtime.Port | null }}
    */
   let tab = { kind: "none" };
-  /**
-   * The page that asks for access to YouTube, while it is open.
-   * @type {null | { tabId: number, returnTo: number | null }}
-   */
-  let accessPage = null;
   let signInRefusals = 0;
   /** Playlist pages that are open for reading, by playlist ID. */
   const readings = new Map();
@@ -137,29 +132,6 @@ export function createYouTubePlayer({
     return browser.permissions.contains(YOUTUBE_ACCESS);
   }
 
-  /** Asks for access to YouTube on a page of the extension, since a browser wants a click for it. */
-  async function openAccessPage() {
-    if (accessPage) return;
-    const url = browser.runtime.getURL(YOUTUBE_ACCESS_PAGE);
-    const windowId = await userWindowId();
-    if (windowId === null) {
-      const opened = await browser.windows.create({ url, focused: false });
-      accessPage = { tabId: opened.tabs[0].id, returnTo: null };
-      return;
-    }
-    const [previous] = await browser.tabs.query({ active: true, windowId });
-    const created = await browser.tabs.create({ windowId, url, active: true });
-    accessPage = { tabId: created.id, returnTo: previous?.id ?? null };
-  }
-
-  async function closeAccessPage() {
-    if (!accessPage) return;
-    const { tabId, returnTo } = accessPage;
-    accessPage = null;
-    if (returnTo !== null) await activateInstead(tabId, returnTo);
-    await browser.tabs.remove(tabId).catch(() => undefined);
-  }
-
   /** Returns the window that the user used last, if YouTube can open there. */
   async function userWindowId() {
     const window = await browser.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
@@ -208,11 +180,6 @@ export function createYouTubePlayer({
     if (tab.kind !== "managed" || tab.returnTo === null) return;
     const { tabId, returnTo } = tab;
     tab.returnTo = null;
-    await activateInstead(tabId, returnTo);
-  }
-
-  /** Brings a tab back in place of one of the player, unless the user moved on already. */
-  async function activateInstead(tabId, returnTo) {
     const current = await browser.tabs.get(tabId).catch(() => null);
     if (current?.active) await browser.tabs.update(returnTo, { active: true }).catch(() => undefined);
   }
@@ -228,7 +195,10 @@ export function createYouTubePlayer({
     }).catch(() => undefined);
   }
 
-  /** Sends the tab to the requested video. A paused request waits for its first play. */
+  /**
+   * Sends the tab to the requested video. A paused request waits for its first play, and a request
+   * without access waits until the user turns YouTube on in the popup.
+   */
   async function startLoad(request) {
     await recoverTab();
     if (load !== request) return;
@@ -241,8 +211,7 @@ export function createYouTubePlayer({
       return;
     }
     if (!(await hasAccess())) {
-      await openAccessPage();
-      if (load === request) sendForLoad({ type: "attention", reason: "click" });
+      if (load === request) sendForLoad({ type: "attention", reason: "access" });
       return;
     }
     if (load !== request) return;
@@ -345,12 +314,10 @@ export function createYouTubePlayer({
     }
   }
 
-  /** Shows the tab that waits for the user, which is the access page while it is open. */
   async function showTab() {
-    const waiting = accessPage ?? (tab.kind === "managed" ? tab : null);
-    if (!waiting) return;
-    waiting.returnTo = null;
-    const shown = await browser.tabs.update(waiting.tabId, { active: true });
+    if (tab.kind !== "managed") return;
+    tab.returnTo = null;
+    const shown = await browser.tabs.update(tab.tabId, { active: true });
     const window = await browser.windows.get(shown.windowId);
     // Focus alone leaves a minimized window minimized, and its tabs hidden.
     await browser.windows.update(window.id, {
@@ -360,7 +327,6 @@ export function createYouTubePlayer({
   }
 
   async function releaseTab() {
-    await closeAccessPage();
     await recoverTab();
     if (tab.kind !== "managed") return;
     const { tabId } = tab;
@@ -425,17 +391,24 @@ export function createYouTubePlayer({
   async function leaveTab() {
     if (tab.kind !== "managed") return;
     await forgetTab();
+    reportClosed();
+  }
+
+  function reportClosed() {
     if (!load) return;
     load.playing = false;
     if (!load.ended) sendForLoad({ type: "closed" });
   }
 
+  /** Closes the tab after the user turned YouTube off, since its page can no longer be controlled. */
+  async function loseAccess() {
+    if (await hasAccess()) return;
+    await releaseTab();
+    reportClosed();
+  }
+
   async function readPlaylist(requestId, playlistId) {
     if (!(await hasAccess())) {
-      await enqueue(async () => {
-        await openAccessPage();
-        await showTab();
-      });
       send({ type: "playlist_failed", requestId, reason: "access" });
       return;
     }
@@ -496,15 +469,6 @@ export function createYouTubePlayer({
     postToPage({ type: "pause" });
     connection = { kind: "closed" };
     load = null;
-    void enqueue(closeAccessPage);
-  }
-
-  /** Reports that the user closed the access page, which declines the video like closing its tab. */
-  function declineAccess() {
-    accessPage = null;
-    if (!load || load.opened) return;
-    load.playing = false;
-    sendForLoad({ type: "closed" });
   }
 
   browser.runtime.onConnect.addListener((page) => {
@@ -573,18 +537,16 @@ export function createYouTubePlayer({
   });
 
   browser.permissions.onAdded.addListener(() => {
-    void enqueue(async () => {
-      if (!accessPage || !(await hasAccess())) return;
-      await closeAccessPage();
-      if (load && !load.opened) requestStart();
-    });
+    if (!load || load.opened) return;
+    if (load.playing) requestStart();
+    else sendState("ready");
+  });
+
+  browser.permissions.onRemoved.addListener(() => {
+    void enqueue(loseAccess);
   });
 
   browser.tabs.onRemoved.addListener((tabId) => {
-    if (accessPage?.tabId === tabId) {
-      declineAccess();
-      return;
-    }
     if (tab.kind !== "managed" || tab.tabId !== tabId) return;
     void enqueue(async () => {
       if (tab.kind === "managed" && tab.tabId === tabId) await leaveTab();

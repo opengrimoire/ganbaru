@@ -56,6 +56,12 @@ function isPlaylistReadError(value: unknown): value is keyof typeof PLAYLIST_REA
   return typeof value === "string" && Object.hasOwn(PLAYLIST_READ_ERROR_MESSAGE_KEYS, value);
 }
 
+/** Whether a resolution failed because the browser extension may not use YouTube yet. */
+export function isYouTubeAccessNeeded(error: unknown): boolean {
+  const code: keyof typeof PLAYLIST_READ_ERROR_MESSAGE_KEYS = "youtube-access-needed";
+  return error instanceof LocalizedError && error.cause === code;
+}
+
 function cancelled(): DOMException {
   return new DOMException("Resolution cancelled", "AbortError");
 }

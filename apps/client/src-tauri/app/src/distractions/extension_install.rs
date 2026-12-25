@@ -74,8 +74,6 @@ pub(super) const EXTENSION_FILES: &[(&str, &[u8])] = extension_files![
     "popup.html",
     "popup.js",
     "theme.css",
-    "youtube-access-page.js",
-    "youtube-access.html",
     "youtube-access.js",
     "youtube-page.js",
     "youtube-player.js",

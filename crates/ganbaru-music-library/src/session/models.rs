@@ -112,6 +112,8 @@ pub enum SessionIssue {
     YoutubeExtensionOutdated,
     /// The browser tab waits for the user to show it or to press play in it.
     YoutubeAttention,
+    /// The user has not turned YouTube on in the browser extension.
+    YoutubeAccessNeeded,
     /// The browser tab did not start in time and is left alone for a short while.
     YoutubePlayerUnresponsive,
     NoEligibleItems,
@@ -135,6 +137,8 @@ pub enum TabPlayer {
     Outdated,
     /// The connected tab cannot start until the user acts in it.
     Attention,
+    /// The tab cannot open until the user turns YouTube on in the extension.
+    AccessNeeded,
     /// The connected tab failed to start and rests before the next try.
     Cooldown,
     Connected,
@@ -156,9 +160,15 @@ impl TabPlayer {
             Self::Unsupported | Self::Waiting => Some(SessionIssue::YoutubePlayerUnavailable),
             Self::Outdated => Some(SessionIssue::YoutubeExtensionOutdated),
             Self::Attention => Some(SessionIssue::YoutubeAttention),
+            Self::AccessNeeded => Some(SessionIssue::YoutubeAccessNeeded),
             Self::Cooldown => Some(SessionIssue::YoutubePlayerUnresponsive),
             Self::Connected => None,
         }
+    }
+
+    /// Returns whether the tab keeps the request to play and starts once the user acts.
+    pub const fn waits_for_user(self) -> bool {
+        matches!(self, Self::Attention | Self::AccessNeeded)
     }
 }
 
@@ -170,6 +180,7 @@ impl SessionIssue {
             Self::YoutubePlayerUnavailable
                 | Self::YoutubeExtensionOutdated
                 | Self::YoutubeAttention
+                | Self::YoutubeAccessNeeded
                 | Self::YoutubePlayerUnresponsive
         )
     }

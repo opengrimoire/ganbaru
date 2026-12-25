@@ -1,6 +1,7 @@
 import { HOST_NAME } from "./host-config.js";
 import { messagesFor } from "./messages.js";
 import { formatCountdown, popupView, remainingMsAt, ringFraction } from "./popup-view.js";
+import { YOUTUBE_ACCESS, withYouTubeAccess } from "./youtube-access.js";
 
 /** @typedef {import("./popup-view.js").PopupView} PopupView */
 
@@ -23,6 +24,7 @@ let latestRequest = 0;
 
 document.documentElement.lang = messages.locale;
 elements.retry.textContent = messages.tryAgain;
+elements["youtube-label"].textContent = messages.youtubeMusic;
 
 /**
  * Asks the native host directly, so the popup also works while the browser still runs the
@@ -30,12 +32,13 @@ elements.retry.textContent = messages.tryAgain;
  *
  * @returns {Promise<unknown>} The answer, or null when the host does not give one.
  */
-function requestPopupState() {
+async function requestPopupState() {
+  const message = await withYouTubeAccess(chrome.permissions, { type: "get_popup_state" });
   return new Promise((resolve) => {
     const timeout = setTimeout(() => resolve(null), ANSWER_TIMEOUT_MS);
     chrome.runtime.sendNativeMessage(
       HOST_NAME,
-      { type: "get_popup_state" },
+      message,
       (response) => {
         clearTimeout(timeout);
         resolve(chrome.runtime.lastError ? null : response);
@@ -109,7 +112,27 @@ elements.retry.addEventListener("click", () => {
   void refresh();
 });
 
+/** Shows whether YouTube is allowed. The browser owns that answer, so the switch never guesses it. */
+async function renderYouTubeAccess() {
+  elements.youtube.checked = await chrome.permissions.contains(YOUTUBE_ACCESS);
+  elements.youtube.disabled = false;
+}
+
+elements.youtube.addEventListener("change", () => {
+  // The browser asks only during the click itself, so nothing may wait before this request. Its
+  // prompt closes the popup, and the service worker then learns the answer from the event.
+  const change = elements.youtube.checked
+    ? chrome.permissions.request(YOUTUBE_ACCESS)
+    : chrome.permissions.remove(YOUTUBE_ACCESS);
+  void change
+    .catch((error) => console.warn("Ganbaru YouTube access:", error))
+    .then(renderYouTubeAccess);
+});
+chrome.permissions.onAdded.addListener(renderYouTubeAccess);
+chrome.permissions.onRemoved.addListener(renderYouTubeAccess);
+
 setInterval(renderSession, 250);
+void renderYouTubeAccess();
 void refresh();
 // The service worker rechecks the open tabs when the session or the rules changed since its last
 // poll. The popup does not need its answer.

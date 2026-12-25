@@ -113,9 +113,16 @@ A YouTube entry needs a supported browser with the extension and an internet con
 - When YouTube wants a sign-in for one video, the session advances and does not mark the video.
 - When an entry makes no progress for about 25 seconds, the session treats it as a player problem and waits a minute before it tries YouTube again. Ads do not count.
 
+### Turning on YouTube music
+
+The user turns on YouTube music with a switch in the popup of the extension, and the browser then asks for access to YouTube. The app cannot do this itself, because the browser accepts only a click in the extension. The app shows the way instead, and never opens a page in the browser for it.
+
+- The welcome tour has a step for it, right after the extension step. When the extension is not installed, the step says to do it after the installation.
+- Adding YouTube music shows the same guide first while access is off. The user can continue without it, because a single video needs no access to be added.
+- When a YouTube entry needs the access, the player offers **Turn on**, which opens the guide. The entry starts by itself after the access is on.
+
 ### The tab
 
-- The first YouTube entry or playlist link opens a page of the extension that asks for access to YouTube. After the user allows it, the entry starts by itself, and a playlist link needs another try. Closing the page is a pause.
 - The browser loads no media in a hidden tab that never played any. The tab therefore comes to the front when it opens and stays there until its first video plays. Then the user's tab returns.
 - Some browser profiles want one click on the page before they allow sound, and a minimized browser loads no video. The player then offers **Show YouTube tab**, which also restores the window.
 - Play, pause, and seek in the tab also change the session. Closing the tab is a pause.

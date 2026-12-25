@@ -91,11 +91,15 @@ impl Bench {
     }
 
     fn attention(&mut self) -> Output {
+        self.attention_for(AttentionReason::Click)
+    }
+
+    fn attention_for(&mut self, reason: AttentionReason) -> Output {
         self.machine.report(
             Report::Attention {
                 session: SESSION.to_string(),
                 generation: self.generation,
-                reason: AttentionReason::Click,
+                reason,
             },
             self.now,
         )
@@ -340,6 +344,31 @@ fn attention_ends_when_the_wanted_video_plays() {
     let output = bench.state(TabStatus::Playing, 10);
     assert_eq!(output.commands, []);
     assert_eq!(statuses(&output), [TabStatus::Playing]);
+    assert_eq!(bench.machine.level(), TabLevel::Connected);
+}
+
+#[test]
+fn missing_access_has_its_own_level_until_the_extension_is_ready() {
+    let mut bench = Bench::connected();
+    bench.load("aaaaaaaaaaa", true);
+    assert_eq!(
+        bench.attention_for(AttentionReason::Access),
+        Output::default()
+    );
+    assert_eq!(bench.machine.level(), TabLevel::AccessNeeded);
+    assert_eq!(bench.wait(START_LIMIT), Output::default());
+    assert_eq!(
+        statuses(&bench.state(TabStatus::Loading, 0)),
+        [TabStatus::Loading]
+    );
+    bench.state(TabStatus::Playing, 10);
+    assert_eq!(bench.machine.level(), TabLevel::Connected);
+
+    bench.load("bbbbbbbbbbb", true);
+    bench.attention_for(AttentionReason::Access);
+    bench.machine.pause(bench.now);
+    assert_eq!(bench.machine.level(), TabLevel::AccessNeeded);
+    assert_eq!(bench.state(TabStatus::Ready, 0).events, []);
     assert_eq!(bench.machine.level(), TabLevel::Connected);
 }
 

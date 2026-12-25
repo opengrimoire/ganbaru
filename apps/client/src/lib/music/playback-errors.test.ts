@@ -66,6 +66,7 @@ describe("native music snapshot messages", () => {
     const session = en.music.nativeSession;
     expect(nativeMusicIssueMessage("youtube-player-unavailable", mainWindow)).toBe(session.youtubePlayerUnavailable);
     expect(nativeMusicIssueMessage("youtube-extension-outdated", mainWindow)).toBe(session.youtubeExtensionOutdated);
+    expect(nativeMusicIssueMessage("youtube-access-needed", mainWindow)).toBe(session.youtubeAccessNeeded);
     expect(nativeMusicIssueMessage("youtube-attention", mainWindow)).toBe(session.youtubeAttention);
     expect(nativeMusicIssueMessage("youtube-player-unresponsive", mainWindow)).toBe(session.youtubePlayerUnresponsive);
   });
@@ -73,6 +74,7 @@ describe("native music snapshot messages", () => {
   it("offers a step only where one solves the issue", () => {
     expect(nativeMusicIssueAction("youtube-player-unavailable", "waiting")).toBe("open-extension-settings");
     expect(nativeMusicIssueAction("youtube-extension-outdated", "outdated")).toBe("open-extension-settings");
+    expect(nativeMusicIssueAction("youtube-access-needed", "access-needed")).toBe("turn-on-youtube");
     expect(nativeMusicIssueAction("youtube-attention", "attention")).toBe("show-youtube-tab");
     expect(nativeMusicIssueAction("youtube-player-unresponsive", "cooldown")).toBeNull();
     expect(nativeMusicIssueAction("interrupted", "connected")).toBeNull();

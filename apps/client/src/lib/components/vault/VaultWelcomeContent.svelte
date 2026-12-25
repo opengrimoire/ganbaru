@@ -6,6 +6,7 @@
   import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
   import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
   import { loadWelcomeWebsitesStep } from "$lib/vault/welcome-websites-loader";
+  import { loadWelcomeYouTubeStep } from "$lib/vault/welcome-youtube-loader";
   import { clampWelcomeStep, welcomeProgress, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
   import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
   import WelcomeAboutStep from "./welcome/WelcomeAboutStep.svelte";
@@ -81,6 +82,7 @@
   $effect(() => {
     if (nearing("websites")) preload(loadWelcomeWebsitesStep());
     if (nearing("extension")) preload(loadWelcomeExtensionStep());
+    if (nearing("youtube")) preload(loadWelcomeYouTubeStep());
     if (nearing("agents")) preload(loadWelcomeAgentsStep());
     if (nearing("ownProjects")) preload(loadWelcomeOwnProjectsStep());
   });
@@ -128,6 +130,10 @@
       {:else if current === "extension"}
         {#await loadWelcomeExtensionStep() then WelcomeExtensionStep}
           <WelcomeExtensionStep />
+        {/await}
+      {:else if current === "youtube"}
+        {#await loadWelcomeYouTubeStep() then WelcomeYouTubeStep}
+          <WelcomeYouTubeStep />
         {/await}
       {:else if current === "music"}
         <WelcomeMusicStep />

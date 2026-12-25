@@ -9,7 +9,7 @@ The app cannot show a YouTube page itself, so the extension opens one pinned You
 - `youtube-player.js` runs in the worker. It connects to the app, opens the tab, and reads playlists.
 - `youtube-tab.js` runs in the tab. It uses only the media element of the page: play, pause, position, volume, and speed.
 - `youtube-page.js` reads YouTube addresses and page data.
-- `youtube-access.html` asks for access to YouTube. The browser wants a click for it, so the page opens when the app first needs YouTube.
+- `popup.html` has the YouTube music switch, which asks for access to YouTube. The browser wants a click in the extension for it, so the app shows where the switch is.
 
 These rules are part of the design:
 
@@ -57,7 +57,7 @@ If you add a file that the browser loads, add it to `EXTENSION_FILES` in `apps/c
 6. Click the extension on the block page. Confirm that the popup counts the phase down.
 7. Add another blocked website while focus is active. After the next state poll, confirm that an open tab for that website redirects.
 8. Stop the Pomodoro session and confirm that the site is allowed again.
-9. Add a YouTube video in the Music library of the app and play it. Click **Allow YouTube** in the browser and accept. Confirm that one pinned tab opens and that the app controls it.
+9. Click the extension, turn on **YouTube music**, and accept the access. Add a YouTube video in the Music library of the app and play it. Confirm that one pinned tab opens and that the app controls it.
 10. Block `youtube.com`, start a focus phase, and confirm that only the music tab stays open.
 
 The extension fails open. It does not block pages in these conditions:

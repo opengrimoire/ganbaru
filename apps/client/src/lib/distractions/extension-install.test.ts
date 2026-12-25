@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { extensionSetupView } from "./extension-install";
+import { extensionSetupView, youtubeAccessView } from "./extension-install";
+
+describe("YouTube access view", () => {
+  const seen = "2026-12-25T10:00:00Z";
+
+  it("waits for the first status read, and offers the setup when it cannot be read", () => {
+    expect(youtubeAccessView(null, false)).toBe("checking");
+    expect(youtubeAccessView(null, true)).toBe("install");
+  });
+
+  it("follows what the extension reported, also while its browser is closed", () => {
+    for (const connected of [true, false]) {
+      expect(youtubeAccessView({ connected, lastSeenAt: seen, youtubeAccess: true }, false)).toBe("granted");
+      expect(youtubeAccessView({ connected, lastSeenAt: seen, youtubeAccess: false }, false)).toBe("turn-on");
+    }
+  });
+
+  it("asks for a reload when an extension connected without reporting access", () => {
+    expect(youtubeAccessView({ connected: true, lastSeenAt: seen, youtubeAccess: null }, false)).toBe("reload");
+    expect(youtubeAccessView({ connected: false, lastSeenAt: seen, youtubeAccess: null }, false)).toBe("reload");
+  });
+
+  it("asks for the extension first when none has ever connected", () => {
+    expect(youtubeAccessView({ connected: false, lastSeenAt: null, youtubeAccess: null }, false)).toBe("install");
+  });
+});
 
 describe("browser extension setup view", () => {
   it("waits for the first status read before showing steps", () => {

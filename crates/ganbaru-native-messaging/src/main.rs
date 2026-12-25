@@ -51,6 +51,8 @@ struct NativeRequest {
     elapsed_seconds: Option<i64>,
     started_at_ms: Option<i64>,
     local_date: Option<String>,
+    /// Whether the user turned YouTube on in the extension, sent with every message.
+    youtube_access: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,9 +136,7 @@ fn run() -> Result<Option<NativeResponse>, String> {
         }
         return Ok(None);
     }
-    if let Err(err) =
-        record_extension_connection(snapshot.config_dir.as_deref(), &request.message_type)
-    {
+    if let Err(err) = record_extension_connection(snapshot.config_dir.as_deref(), &request) {
         eprintln!("failed to record extension connection: {err}");
     }
     let status = runtime_status(&snapshot);
@@ -234,13 +234,14 @@ fn extension_connection_dir(config_dir: Option<&Path>) -> Option<PathBuf> {
 
 fn record_extension_connection(
     config_dir: Option<&Path>,
-    message_type: &str,
+    request: &NativeRequest,
 ) -> Result<(), String> {
     let status_dir = extension_connection_dir(config_dir)
         .ok_or_else(|| "app config directory is unavailable".to_string())?;
     let payload = serde_json::json!({
         "lastSeenAt": now_utc().to_rfc3339_opts(SecondsFormat::Millis, true),
-        "lastMessageType": message_type,
+        "lastMessageType": request.message_type,
+        "youtubeAccess": request.youtube_access,
     });
     let json = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
     write_text_file_atomically(&status_dir.join(EXTENSION_CONNECTION_FILE), &json)

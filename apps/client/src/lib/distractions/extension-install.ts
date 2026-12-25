@@ -23,5 +23,26 @@ export function extensionSetupView(
   return status.lastSeenAt === null ? "install" : "returning";
 }
 
+/**
+ * What a screen that asks for YouTube access shows:
+ *
+ * - `checking` until the first status read ends.
+ * - `granted` when the extension last reported access, which a closed browser does not take back.
+ * - `turn-on` when the extension reported that it has no access.
+ * - `reload` when an extension connected without reporting it, since the browser still runs an older version.
+ * - `install` when no extension has ever connected, or the status cannot be read.
+ */
+export type YouTubeAccessView = "checking" | "granted" | "turn-on" | "reload" | "install";
+
+/** Picks the YouTube access view from the last status read and whether the first read failed. */
+export function youtubeAccessView(
+  status: Pick<DistractionsExtensionStatus, "connected" | "lastSeenAt" | "youtubeAccess"> | null,
+  failed: boolean,
+): YouTubeAccessView {
+  if (!status) return failed ? "install" : "checking";
+  if (status.youtubeAccess !== null) return status.youtubeAccess ? "granted" : "turn-on";
+  return status.connected || status.lastSeenAt !== null ? "reload" : "install";
+}
+
 /** The extension's name in the browser, where a development app installs its own copy beside the released one. */
 export const BROWSER_EXTENSION_NAME = import.meta.env.DEV ? "Ganbaru Dev" : "Ganbaru";

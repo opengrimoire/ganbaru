@@ -93,6 +93,8 @@ export function nativeMusicIssueMessage(issue: NativeMusicIssue | null, surface:
         : "music.nativeSession.youtubePlayerUnavailable");
     case "youtube-extension-outdated":
       return translate("music.nativeSession.youtubeExtensionOutdated");
+    case "youtube-access-needed":
+      return translate("music.nativeSession.youtubeAccessNeeded");
     case "youtube-attention":
       return translate("music.nativeSession.youtubeAttention");
     case "youtube-player-unresponsive":
@@ -107,7 +109,7 @@ export function nativeMusicIssueMessage(issue: NativeMusicIssue | null, surface:
 }
 
 /** The step that solves a native session issue, or null when the player offers none. */
-export type MusicIssueAction = "open-extension-settings" | "show-youtube-tab";
+export type MusicIssueAction = "open-extension-settings" | "show-youtube-tab" | "turn-on-youtube";
 
 /**
  * The step that solves an issue with the YouTube tab.
@@ -121,6 +123,7 @@ export function nativeMusicIssueAction(
 ): MusicIssueAction | null {
   if (tabPlayer === "unsupported") return null;
   if (issue === "youtube-attention") return "show-youtube-tab";
+  if (issue === "youtube-access-needed") return "turn-on-youtube";
   return issue === "youtube-player-unavailable" || issue === "youtube-extension-outdated"
     ? "open-extension-settings"
     : null;

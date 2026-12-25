@@ -13,6 +13,9 @@ pub use ganbaru_distractions_authority::{
 pub struct DistractionsExtensionConnectionFile {
     pub last_seen_at: String,
     pub last_message_type: Option<String>,
+    /// Whether the user turned YouTube on in the extension. Extensions without that switch do
+    /// not say.
+    pub youtube_access: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -21,6 +24,8 @@ pub struct DistractionsExtensionStatus {
     pub connected: bool,
     pub last_seen_at: Option<String>,
     pub last_message_type: Option<String>,
+    /// The last known answer, also while the extension is disconnected.
+    pub youtube_access: Option<bool>,
     pub checked_at: String,
     pub stale_seconds: i64,
     pub reason: Option<String>,

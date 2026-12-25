@@ -1,6 +1,7 @@
 import { HOST_NAME } from "./host-config.js";
 import { createActiveUsageTracker } from "./active-usage.js";
 import { decisionUrl, hostFromUrl, isSupportedPageUrl } from "./page-url.js";
+import { withYouTubeAccess } from "./youtube-access.js";
 import { createYouTubePlayer } from "./youtube-player.js";
 
 const BLOCKED_PAGE_STORAGE_PREFIX = "blockedPage:";
@@ -11,9 +12,10 @@ const recentRedirects = new Map();
 let lastEnforcementStateKey = "";
 const youtubePlayer = createYouTubePlayer({ browser: chrome, hostName: HOST_NAME });
 
-function sendNativeMessage(message) {
+async function sendNativeMessage(message) {
+  const report = await withYouTubeAccess(chrome.permissions, message);
   return new Promise((resolve) => {
-    chrome.runtime.sendNativeMessage(HOST_NAME, message, (response) => {
+    chrome.runtime.sendNativeMessage(HOST_NAME, report, (response) => {
       const error = chrome.runtime.lastError;
       if (error) {
         resolve({
@@ -407,11 +409,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return false;
 });
 
-void sendNativeMessage({ type: "get_state" }).then(applyStatus);
+/** Tells the app the current state at once instead of at the next poll. */
+function reportState() {
+  void sendNativeMessage({ type: "get_state" }).then(applyStatus);
+}
+
+chrome.permissions.onAdded.addListener(reportState);
+chrome.permissions.onRemoved.addListener(reportState);
+
+reportState();
 void refreshActiveUsage();
 chrome.alarms.create("ganbaru-state-poll", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== "ganbaru-state-poll") return;
   void refreshActiveUsage({ forceFlush: true });
-  void sendNativeMessage({ type: "get_state" }).then(applyStatus);
+  reportState();
 });

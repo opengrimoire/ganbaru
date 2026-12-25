@@ -8,12 +8,12 @@ export type YouTubeResolutionState =
   | { phase: "idle" }
   | { phase: "resolving"; controller: AbortController }
   | { phase: "resolved"; preview: MusicYouTubeSourcePreview }
-  | { phase: "failed"; error: string };
+  | { phase: "failed"; error: string; needsYouTubeAccess: boolean };
 
 export type YouTubeResolutionEvent =
   | { type: "started"; controller: AbortController }
   | { type: "resolved"; controller: AbortController; preview: MusicYouTubeSourcePreview }
-  | { type: "failed"; controller: AbortController; error: string }
+  | { type: "failed"; controller: AbortController; error: string; needsYouTubeAccess: boolean }
   | { type: "settled"; controller: AbortController }
   | { type: "cancelled" };
 
@@ -35,7 +35,9 @@ export function transitionYouTubeResolution(
     case "resolved":
       return isCurrentYouTubeResolution(state, event.controller) ? { phase: "resolved", preview: event.preview } : state;
     case "failed":
-      return isCurrentYouTubeResolution(state, event.controller) ? { phase: "failed", error: event.error } : state;
+      return isCurrentYouTubeResolution(state, event.controller)
+        ? { phase: "failed", error: event.error, needsYouTubeAccess: event.needsYouTubeAccess }
+        : state;
     case "settled":
       return isCurrentYouTubeResolution(state, event.controller) ? IDLE_YOUTUBE_RESOLUTION : state;
     case "cancelled":

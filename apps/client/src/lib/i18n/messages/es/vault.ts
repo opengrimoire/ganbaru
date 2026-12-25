@@ -206,6 +206,10 @@ export const vaultSetup = {
       showFullUrls: "Mostrar siempre URLs completas",
     },
   },
+  youtube: {
+    headline: "Reproduce música de YouTube en tu navegador",
+    installFirst: "La extensión aún no está instalada, así que cuando la instales, recuerda activar Música de YouTube desde su menú.",
+  },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",
     listLabel: "Agentes de IA en esta computadora",

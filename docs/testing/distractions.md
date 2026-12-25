@@ -39,7 +39,7 @@ Also run the distraction blocker cases in [Android acceptance](android.md#distra
 
 ## Browser extension
 
-Add the extension with the steps in Settings or the welcome tour, or load `extensions/chromium/` from a source checkout. The extension asks for no site access until YouTube music needs it. Record the browser and its version.
+Add the extension with the steps in Settings or the welcome tour, or load `extensions/chromium/` from a source checkout. The extension asks for no site access until the user turns on YouTube music in its popup. Record the browser and its version.
 
 - With no extension connected, the steps name the browsers on the computer. Load the shown folder: the same screen turns to connected without a restart of the app or the browser.
 - Open, reload, and navigate to a blocked site. Each redirects the tab to the block page, which shows the site's favicon.

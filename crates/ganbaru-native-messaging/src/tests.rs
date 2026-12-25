@@ -439,6 +439,7 @@ fn retried_browser_usage_keeps_the_same_device_sample_id() {
         elapsed_seconds: Some(30),
         started_at_ms: Some(1_700_000_000_000),
         local_date: Some("2026-06-10".to_string()),
+        youtube_access: None,
     };
     let first = super::normalize_usage_sample(&request).unwrap();
     let retry = super::normalize_usage_sample(&request).unwrap();
@@ -1233,6 +1234,36 @@ fn host_created_configuration_directories_are_private() {
     for directory in [root.as_path(), status_path.parent().unwrap()] {
         let mode = std::fs::metadata(directory).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700, "{}", directory.display());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn every_message_records_the_youtube_access_that_it_carries() {
+    let root = std::env::temp_dir().join(format!(
+        "ganbaru-native-connection-{}-{}",
+        std::process::id(),
+        super::now_epoch_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    for (message, expected) in [
+        (
+            r#"{"type":"get_state","youtubeAccess":false}"#,
+            serde_json::json!(false),
+        ),
+        (
+            r#"{"type":"decide_url","host":"example.com","youtubeAccess":true}"#,
+            serde_json::json!(true),
+        ),
+        (r#"{"type":"get_state"}"#, serde_json::Value::Null),
+    ] {
+        let request: super::NativeRequest = serde_json::from_str(message).unwrap();
+        super::record_extension_connection(Some(&root), &request).unwrap();
+        let contents =
+            std::fs::read_to_string(root.join(super::EXTENSION_CONNECTION_FILE)).unwrap();
+        let record: serde_json::Value = serde_json::from_str(&contents).unwrap();
+        assert_eq!(record["youtubeAccess"], expected, "{message}");
+        assert_eq!(record["lastMessageType"], request.message_type);
     }
     let _ = std::fs::remove_dir_all(&root);
 }

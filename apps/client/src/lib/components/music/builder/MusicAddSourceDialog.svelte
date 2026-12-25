@@ -1,6 +1,7 @@
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
+  import YouTubeAccessGuide, { startsWithYouTubeAccess } from "$lib/components/music/YouTubeAccessGuide.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { musicErrorMessage } from "$lib/music/user-errors";
@@ -33,10 +34,28 @@
   let error = $state<string | null>(null);
   let saving = $state(false);
   let resolveRequest = 0;
+  let linkInput = $state<HTMLInputElement | null>(null);
+  let skipButton = $state<HTMLButtonElement | null>(null);
+  /** Whether the dialog shows how to turn on YouTube music, before the link or after a playlist needed it. */
+  let turningOnYouTube = $state(untrack(() => kind === "youtube" && startsWithYouTubeAccess()));
 
   function dialogTitle(): string {
     if (kind === "local-root") return t("music.builder.localFolder");
-    return t("music.builder.youtube");
+    return t(turningOnYouTube ? "music.youtubeAccess.title" : "music.builder.youtube");
+  }
+
+  /** Move on to the link, which keeps what was typed before the guide showed. */
+  async function showLink(): Promise<void> {
+    turningOnYouTube = false;
+    await tick();
+    linkInput?.focus();
+  }
+
+  /** Return to the guide, with the focus inside the dialog so its keys keep working. */
+  async function showAccessGuide(): Promise<void> {
+    turningOnYouTube = true;
+    await tick();
+    skipButton?.focus();
   }
 
   async function chooseLocal(): Promise<void> {
@@ -60,7 +79,8 @@
     const resolved = await controller.resolveYouTube(parsed.source);
     if (request !== resolveRequest) return;
     preview = resolved;
-    if (!resolved) error = controller.resolutionError;
+    if (!resolved && controller.resolutionNeedsYouTubeAccess) await showAccessGuide();
+    else if (!resolved) error = controller.resolutionError;
     else if (!name.trim()) name = resolved.title;
   }
 
@@ -105,7 +125,7 @@
 <MusicBuilderDialog
   title={dialogTitle()}
   titleId="music-add-source-title"
-  size={preview ? "large" : "small"}
+  size={preview || turningOnYouTube ? "large" : "small"}
   dismissDisabled={controller.busy || controller.resolving || saving}
   onDismiss={onClose}
 >
@@ -120,11 +140,13 @@
         {#if localRelationship === "duplicate"}<p class="mt-3 text-xs text-destructive">{t("music.builder.duplicateFolder")}</p>{:else if localRelationship !== "separate"}<p class="mt-3 text-xs text-destructive">{t("music.builder.nestedFolder")}</p>{/if}
         <button type="button" class="mt-3 text-xs font-medium text-primary hover:underline" onclick={() => { void chooseLocal(); }}>{t("music.builder.chooseDifferentFolder")}</button>
       {/if}
+    {:else if turningOnYouTube}
+      <YouTubeAccessGuide onGranted={() => { void showLink(); }} />
     {:else}
       <label class="block">
         <span class="sr-only">{t("music.builder.youtubeLink")}</span>
         <span class="grid grid-cols-[minmax(0,1fr)_auto] gap-2 max-[480px]:grid-cols-1">
-          <input data-dialog-autofocus bind:value={link} oninput={editLink} class="source-input field min-w-0" placeholder="https://www.youtube.com/…" />
+          <input data-dialog-autofocus bind:this={linkInput} bind:value={link} oninput={editLink} class="source-input field min-w-0" placeholder="https://www.youtube.com/…" />
           <button type="button" onclick={() => { void resolveLink(); }} disabled={controller.resolving || !link.trim()} class="source-action h-(--control-height)">{#if controller.resolving}<LoaderCircle class="animate-spin motion-reduce:animate-none" size={15} />{:else}{t("music.builder.resolveLink")}{/if}</button>
         </span>
       </label>
@@ -141,6 +163,8 @@
     <button type="button" onclick={onClose} disabled={controller.busy || controller.resolving || saving} class="source-cancel">{t("music.builder.cancel")}</button>
     {#if kind === "local-root"}
       <button type="button" onclick={() => { void saveLocal(); }} disabled={!localSelection || !name.trim() || localRelationship === "duplicate" || saving} class="source-save">{t("music.builder.saveAndScan")}</button>
+    {:else if turningOnYouTube}
+      <button bind:this={skipButton} type="button" onclick={() => { void showLink(); }} class="source-cancel">{t("music.youtubeAccess.skip")}</button>
     {:else if preview}
       <button type="button" onclick={() => { void saveYouTube(); }} disabled={saving} class="source-save">{t("music.builder.addToLibrary")}</button>
     {/if}

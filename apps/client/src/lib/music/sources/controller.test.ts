@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MusicRelinkPlanSummary, MusicSourceCollection } from "$lib/music/library/contracts";
+import { LocalizedError } from "$lib/i18n/user-errors";
+import type { MusicRelinkPlanSummary,MusicSourceCollection } from "$lib/music/library/contracts";
 import type { MusicSourceRefreshController } from "./refresh";
 import {
   createMusicSourcesController,
@@ -641,6 +642,22 @@ describe("MusicSourcesController", () => {
     expect(controller.resolving).toBe(false);
     await pending;
     expect(controller.resolutionError).toBeNull();
+  });
+
+  it("tells a playlist that needs YouTube access apart from other failures", async () => {
+    const resolveYouTube = vi.fn<MusicSourcesControllerApi["resolveYouTube"]>()
+      .mockRejectedValueOnce(new LocalizedError("Turn it on", { cause: "youtube-access-needed" }))
+      .mockRejectedValueOnce(new Error("offline"));
+    const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
+    const parsed = controller.parseYouTubeInput("https://youtu.be/abcDEF_1234");
+    expect(controller.resolutionNeedsYouTubeAccess).toBe(false);
+
+    await controller.resolveYouTube(parsed.source!);
+    expect(controller.resolutionNeedsYouTubeAccess).toBe(true);
+
+    await controller.resolveYouTube(parsed.source!);
+    expect(controller.resolutionError).not.toBeNull();
+    expect(controller.resolutionNeedsYouTubeAccess).toBe(false);
   });
 
   it("keeps a resolved preview when a later cancel finds nothing running", async () => {

@@ -638,8 +638,8 @@ impl SessionPolicy {
                 return;
             }
         }
-        if player == TabPlayer::Attention {
-            // The tab keeps the request to play, so showing it or pressing play in it is enough.
+        if player.waits_for_user() {
+            // The tab keeps the request to play, so what the user does in the browser is enough.
             if playing {
                 self.status = SessionStatus::Paused;
             }
@@ -1031,7 +1031,7 @@ impl SessionPolicy {
                 .current_entry()
                 .is_some_and(|entry| entry.backend == SessionBackend::YoutubeTab)
         {
-            if self.tab_player == TabPlayer::Attention {
+            if self.tab_player.waits_for_user() {
                 // The tab tries again. The entry counts as playing once the tab says so.
                 transition.effects.push(SessionEffect::Play {
                     generation: self.generation,

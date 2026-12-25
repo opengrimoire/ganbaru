@@ -4,7 +4,7 @@
 //! extension reports into events for the session. It reads no clock and has no input or output of
 //! its own. A tab that fails to start is a problem of this device and never one of the video.
 
-use crate::protocol::{Command, PageText, Report, TabStatus, VideoId};
+use crate::protocol::{AttentionReason, Command, PageText, Report, TabStatus, VideoId};
 use std::{
     mem,
     time::{Duration, Instant},
@@ -28,6 +28,8 @@ pub enum TabLevel {
     Connected,
     /// The tab cannot start until the user acts in it.
     Attention,
+    /// The tab cannot open until the user turns YouTube on in the extension.
+    AccessNeeded,
     /// The tab failed to start and rests.
     Cooldown,
 }
@@ -141,6 +143,7 @@ enum Phase {
     },
     Playing,
     NeedsUser {
+        reason: AttentionReason,
         since: Instant,
     },
 }
@@ -224,10 +227,13 @@ impl TabMachine {
             (
                 Availability::Connected,
                 Tab::Loaded(Loaded {
-                    phase: Phase::NeedsUser { .. },
+                    phase: Phase::NeedsUser { reason, .. },
                     ..
                 }),
-            ) => TabLevel::Attention,
+            ) => match reason {
+                AttentionReason::Hidden | AttentionReason::Click => TabLevel::Attention,
+                AttentionReason::Access => TabLevel::AccessNeeded,
+            },
             (Availability::Connected, _) => TabLevel::Connected,
         }
     }
@@ -458,12 +464,12 @@ impl TabMachine {
             Report::Attention {
                 session,
                 generation,
-                ..
+                reason,
             } => {
                 if let Some((tab, wanted)) = self.loaded(&session, generation)
                     && wanted.is_some_and(|wanted| wanted.play)
                 {
-                    tab.phase = Phase::NeedsUser { since: now };
+                    tab.phase = Phase::NeedsUser { reason, since: now };
                 }
                 Output::default()
             }
@@ -636,7 +642,7 @@ impl TabMachine {
             Phase::Resting { since } if now.duration_since(since) >= RELEASE_AFTER => {
                 output = self.release();
             }
-            Phase::NeedsUser { since } if now.duration_since(since) >= RELEASE_AFTER => {
+            Phase::NeedsUser { since, .. } if now.duration_since(since) >= RELEASE_AFTER => {
                 let waiting = self.wanted.as_ref().is_some_and(|wanted| wanted.play);
                 output = self.release();
                 if waiting {

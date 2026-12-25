@@ -198,6 +198,10 @@ export const vaultSetup = {
       showFullUrls: "Always show full URLs",
     },
   },
+  youtube: {
+    headline: "Play YouTube music in your browser",
+    installFirst: "The extension is not installed yet, so when you install it, remember to turn on YouTube music from its menu.",
+  },
   agents: {
     headline: "Use the AI agents you already have",
     listLabel: "AI agents on this computer",

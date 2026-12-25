@@ -389,8 +389,10 @@ pub enum TabStatus {
 pub enum AttentionReason {
     /// The tab was never on screen, so the browser loads no media in it.
     Hidden,
-    /// The browser, the page, or the access page of the extension waits for a click.
+    /// The browser or the page waits for a click.
     Click,
+    /// The user has not turned YouTube on in the extension.
+    Access,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

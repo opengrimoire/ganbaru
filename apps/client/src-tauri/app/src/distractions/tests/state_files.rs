@@ -303,6 +303,32 @@ fn stale_extension_status_is_disconnected() {
 }
 
 #[test]
+fn extension_status_keeps_the_last_known_youtube_access() {
+    let last_seen_at = DateTime::parse_from_rfc3339("2026-05-26T00:00:00.000Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    for (field, expected) in [
+        (r#","youtubeAccess":true"#, Some(true)),
+        (r#","youtubeAccess":false"#, Some(false)),
+        (r#","youtubeAccess":null"#, None),
+        ("", None),
+    ] {
+        let contents = format!(
+            r#"{{"lastSeenAt":"2026-05-26T00:00:00.000Z","lastMessageType":"get_state"{field}}}"#
+        );
+        for (age_seconds, connected) in [(5, true), (3_600, false)] {
+            let status = extension_status_from_file_contents(
+                &contents,
+                last_seen_at + chrono::Duration::seconds(age_seconds),
+                None,
+            );
+            assert_eq!(status.connected, connected);
+            assert_eq!(status.youtube_access, expected, "{contents}");
+        }
+    }
+}
+
+#[test]
 fn previous_app_session_extension_status_is_disconnected() {
     let checked_at = DateTime::parse_from_rfc3339("2026-05-26T00:01:00.000Z")
         .unwrap()

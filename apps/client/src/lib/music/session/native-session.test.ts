@@ -57,10 +57,10 @@ describe("native Music response validation", () => {
       issue: "youtube-attention", queue: [{ ...entry, backend: "youtube-tab" }] });
     expect(parsed).toMatchObject({ backend: "youtube-tab", ad: true, tabPlayer: "connected", issue: "youtube-attention" });
     expect(parsed.queue?.[0].backend).toBe("youtube-tab");
-    for (const issue of ["youtube-player-unavailable", "youtube-extension-outdated", "youtube-player-unresponsive"]) {
+    for (const issue of ["youtube-player-unavailable", "youtube-extension-outdated", "youtube-access-needed", "youtube-player-unresponsive"]) {
       expect(parseNativeMusicSnapshot({ ...snapshot, issue }).issue).toBe(issue);
     }
-    for (const tabPlayer of ["unsupported", "waiting", "outdated", "attention", "cooldown"]) {
+    for (const tabPlayer of ["unsupported", "waiting", "outdated", "access-needed", "attention", "cooldown"]) {
       expect(parseNativeMusicSnapshot({ ...snapshot, tabPlayer }).tabPlayer).toBe(tabPlayer);
     }
     expect(() => parseNativeMusicSnapshot({ ...snapshot, tabPlayer: "ready" })).toThrow("enum");

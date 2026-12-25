@@ -1,11 +1,13 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_distractions_authority::ActivePhase;
+use ganbaru_youtube_tab::endpoint::Endpoint;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 mod config;
 mod events;
+mod player;
 mod popup_state;
 mod rules;
 mod snapshot;
@@ -33,6 +35,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 const HOST_NAME: &str = "org.opengrimoire.ganbaru.distractions";
 const DEV_HOST_NAME: &str = "org.opengrimoire.ganbaru.distractions_dev";
 const EXTENSION_CONNECTION_FILE: &str = "distractions-extension-status.json";
+const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,11 +74,15 @@ struct NativeResponse {
     /// Answer to `get_popup_state`, absent from every other response.
     #[serde(skip_serializing_if = "Option::is_none")]
     popup_state: Option<PopupState>,
+    /// Whether the app offers a YouTube tab player, present only in the answer to `get_state`.
+    #[serde(rename = "player_endpoint", skip_serializing_if = "Option::is_none")]
+    player_endpoint: Option<bool>,
 }
 
 fn main() {
     let response = match run() {
-        Ok(response) => response,
+        Ok(Some(response)) => response,
+        Ok(None) => return,
         Err(reason) => NativeResponse {
             message_type: "error",
             host_name: native_host_name(),
@@ -92,6 +99,7 @@ fn main() {
             reason: Some(reason),
             environment_name: "Ganbaru",
             popup_state: None,
+            player_endpoint: None,
         },
     };
 
@@ -107,9 +115,25 @@ fn native_host_name() -> String {
     }
 }
 
-fn run() -> Result<NativeResponse, String> {
-    let request = read_native_message()?;
+/// Answers one message, or returns `None` after serving the player connection that it opened.
+fn run() -> Result<Option<NativeResponse>, String> {
+    let message = read_native_message()?;
+    let request: NativeRequest =
+        serde_json::from_slice(&message).map_err(|e| format!("parse native message: {e}"))?;
     let snapshot = load_snapshot();
+    if request.message_type == player::CONNECT_MESSAGE {
+        // This connection says nothing about the blocker, so it leaves the recorded contact alone.
+        let config_dir = extension_connection_dir(snapshot.config_dir.as_deref());
+        if let Err(reason) = player::serve(
+            &message,
+            config_dir.as_deref(),
+            std::io::stdin(),
+            std::io::stdout(),
+        ) {
+            eprintln!("player connection ended: {reason}");
+        }
+        return Ok(None);
+    }
     if let Err(err) =
         record_extension_connection(snapshot.config_dir.as_deref(), &request.message_type)
     {
@@ -153,14 +177,22 @@ fn run() -> Result<NativeResponse, String> {
         }
     } else if request.message_type == "get_popup_state" {
         response.popup_state = Some(popup_state_at(&snapshot, now_utc()));
-    } else if request.message_type != "get_state" {
+    } else if request.message_type == "get_state" {
+        response.player_endpoint = Some(offers_player(&snapshot));
+    } else {
         response.reason = Some(format!(
             "unsupported message type '{}'",
             request.message_type
         ));
     }
 
-    Ok(response)
+    Ok(Some(response))
+}
+
+/// Returns whether a running app left an endpoint. Only a connection proves that it still listens.
+fn offers_player(snapshot: &StateSnapshot) -> bool {
+    extension_connection_dir(snapshot.config_dir.as_deref())
+        .is_some_and(|directory| Endpoint::read(&directory).is_ok())
 }
 
 /// Creates missing directories readable only by the current user, matching the app's own
@@ -214,32 +246,53 @@ fn record_extension_connection(
     write_text_file_atomically(&status_dir.join(EXTENSION_CONNECTION_FILE), &json)
 }
 
-fn read_native_message() -> Result<NativeRequest, String> {
-    let mut stdin = std::io::stdin().lock();
+fn read_native_message() -> Result<Vec<u8>, String> {
+    read_native_frame(&mut std::io::stdin().lock(), MAX_NATIVE_MESSAGE_BYTES)?
+        .ok_or_else(|| "read message length: no message".to_string())
+}
+
+/// Reads one length-prefixed message, or `None` when the browser closed the pipe between messages.
+fn read_native_frame(input: &mut impl Read, limit: usize) -> Result<Option<Vec<u8>>, String> {
     let mut length_bytes = [0_u8; 4];
-    stdin
-        .read_exact(&mut length_bytes)
+    let first = loop {
+        match input.read(&mut length_bytes[..1]) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            read => break read.map_err(|e| format!("read message length: {e}"))?,
+        }
+    };
+    if first == 0 {
+        return Ok(None);
+    }
+    input
+        .read_exact(&mut length_bytes[1..])
         .map_err(|e| format!("read message length: {e}"))?;
     let length = u32::from_ne_bytes(length_bytes) as usize;
-    if length > 1024 * 1024 {
-        return Err("native message exceeds 1 MiB".to_string());
+    if length > limit {
+        let limit = match limit / 1_024 {
+            kibibytes if kibibytes % 1_024 == 0 => format!("{} MiB", kibibytes / 1_024),
+            kibibytes => format!("{kibibytes} KiB"),
+        };
+        return Err(format!("native message exceeds {limit}"));
     }
     let mut buffer = vec![0_u8; length];
-    stdin
+    input
         .read_exact(&mut buffer)
         .map_err(|e| format!("read message body: {e}"))?;
-    serde_json::from_slice(&buffer).map_err(|e| format!("parse native message: {e}"))
+    Ok(Some(buffer))
 }
 
 fn write_native_message(response: &NativeResponse) -> Result<(), String> {
     let bytes = serde_json::to_vec(response).map_err(|e| e.to_string())?;
+    write_native_frame(&mut std::io::stdout().lock(), &bytes)
+}
+
+fn write_native_frame(output: &mut impl Write, bytes: &[u8]) -> Result<(), String> {
     let length = u32::try_from(bytes.len())
         .map_err(|_| "native response exceeds u32 length".to_string())?
         .to_ne_bytes();
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(&length).map_err(|e| e.to_string())?;
-    stdout.write_all(&bytes).map_err(|e| e.to_string())?;
-    stdout.flush().map_err(|e| e.to_string())
+    output.write_all(&length).map_err(|e| e.to_string())?;
+    output.write_all(bytes).map_err(|e| e.to_string())?;
+    output.flush().map_err(|e| e.to_string())
 }
 
 fn response_from_snapshot(snapshot: &StateSnapshot, status: &RuntimeStatus) -> NativeResponse {
@@ -264,6 +317,7 @@ fn response_from_snapshot(snapshot: &StateSnapshot, status: &RuntimeStatus) -> N
         reason: status.reason.map(|reason| reason.as_str().to_string()),
         environment_name: "Ganbaru",
         popup_state: None,
+        player_endpoint: None,
     }
 }
 

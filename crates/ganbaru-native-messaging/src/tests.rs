@@ -1416,3 +1416,21 @@ fn popup_state_answers_with_the_wire_names_the_popup_reads() {
         })
     );
 }
+
+#[test]
+fn only_an_answer_to_get_state_names_the_player_endpoint() {
+    let snapshot = StateSnapshot {
+        config_dir: None,
+        vault_path: None,
+        config: config(),
+        limit_state: None,
+        runtime: None,
+    };
+    let status = super::runtime_status(&snapshot);
+    let mut response = super::response_from_snapshot(&snapshot, &status);
+    let value = serde_json::to_value(&response).unwrap();
+    assert!(value.get("player_endpoint").is_none());
+    response.player_endpoint = Some(false);
+    let value = serde_json::to_value(&response).unwrap();
+    assert_eq!(value["player_endpoint"], false);
+}

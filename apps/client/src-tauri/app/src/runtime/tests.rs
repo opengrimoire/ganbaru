@@ -125,7 +125,6 @@ fn mobile_runtime_registers_portable_core_commands() {
         "music::library::commands::music_library_playlist_summaries",
         "music::root_bindings::music_local_root_bindings",
         "music::root_bindings::music_local_root_devices",
-        "music::path_authority::music_confirm_local_sources",
         "profile_images::profile_image_asset_data_url",
         "profile_images::profile_image_save_data_url",
         "projects::icons::projects_icon_asset_data_url",

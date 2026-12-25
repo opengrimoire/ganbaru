@@ -377,7 +377,6 @@ commands.allow = [
   "music_artwork_asset_data_url",
   "music_artwork_data_url",
   "music_clear_local_root_binding",
-  "music_confirm_local_sources",
   "music_detect_default_folder",
   "music_embedded_artwork_data_url",
   "music_library_apply_item_repair",

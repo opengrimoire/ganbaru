@@ -825,6 +825,11 @@ mod tests {
             upsert_video(&pool, known).await.unwrap();
             assert!(update_video(&pool, report(unavailable)).await.unwrap());
             assert!(!update_video(&pool, report(unavailable)).await.unwrap());
+            let later = MusicYouTubeVideoWrite {
+                resolved_at_ms: 1_700_000_200_000,
+                ..report(unavailable)
+            };
+            assert!(!update_video(&pool, later).await.unwrap());
             let stored: (String, i64, String) = sqlx::query_as(
                 "SELECT original_title, duration_ms, youtube_resolution_state
                  FROM music_library_items",

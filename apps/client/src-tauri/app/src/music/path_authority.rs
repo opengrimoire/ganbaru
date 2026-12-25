@@ -1,11 +1,11 @@
 //! Desktop authority for Music file paths that arrive from the webview.
 //!
 //! A path is usable only when a folder or file the user granted on this device covers it:
-//! a native picker result, a natively confirmed typed source, or a root binding of the
-//! active vault. Grants persist in device-local app state so restored sessions keep
-//! playing after a restart. Coverage is lexical, so symlinks the user placed inside a
-//! granted folder keep working, while `..` segments and device namespaces are rejected
-//! before any filesystem call. Network shares are reachable only through such a grant.
+//! a native picker result or a root binding of the active vault. Grants persist in
+//! device-local app state so restored sessions keep playing after a restart. Coverage is
+//! lexical, so symlinks the user placed inside a granted folder keep working, while `..`
+//! segments and device namespaces are rejected before any filesystem call. Network shares
+//! are reachable only through such a grant.
 
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
@@ -17,7 +17,7 @@ use std::{
 #[cfg(desktop)]
 use tauri::Runtime;
 
-/// Picker and confirmation grants kept on this device before the oldest one is evicted.
+/// Picker grants kept on this device before the oldest one is evicted.
 #[cfg(desktop)]
 pub(crate) const MAX_MUSIC_PATH_GRANTS: usize = 1_024;
 
@@ -214,7 +214,7 @@ fn is_covered(
         || roots.iter().any(|root| key.is_within(root))
 }
 
-/// Records a picker or confirmation result in device-local app state. Callers must not hold
+/// Records a picker result in device-local app state. Callers must not hold
 /// an app state update, because this takes the same lock.
 #[cfg(desktop)]
 pub(crate) fn grant_path<R: Runtime>(
@@ -286,149 +286,6 @@ pub(crate) fn authorize<R: Runtime>(
     }
     require_kind(&path, kind)?;
     Ok(path)
-}
-
-/// Most paths one confirmation request may carry.
-#[cfg(desktop)]
-pub(crate) const MAX_MUSIC_CONFIRM_PATHS: usize = 64;
-/// Most paths listed in one native confirmation before summarizing the rest.
-#[cfg(desktop)]
-const MAX_MUSIC_CONFIRM_DIALOG_ITEMS: usize = 12;
-
-/// Localized text for the native local source confirmation.
-// Android accepts the prompt to keep one command signature but never shows it.
-#[cfg_attr(mobile, allow(dead_code))]
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicLocalSourcePrompt {
-    pub title: String,
-    pub message: String,
-    pub allow_label: String,
-    pub cancel_label: String,
-    /// Suffix for the count of paths not listed, with `{count}` replaced natively.
-    pub more_label: String,
-}
-
-/// Returns the distinct paths no grant covers, rejecting malformed input before any
-/// filesystem call so a share is never contacted before the user agrees.
-#[cfg(desktop)]
-fn ungranted_paths<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    paths: &[String],
-) -> Result<Vec<PathBuf>, MusicPathError> {
-    let mut seen = std::collections::HashSet::new();
-    let mut pending = Vec::new();
-    for path in paths {
-        let path = PathBuf::from(path);
-        let key = path_key(&path)?;
-        if seen.insert(key.clone()) && !is_granted(app, &key, MusicPathKind::File) {
-            pending.push(path);
-        }
-    }
-    Ok(pending)
-}
-
-#[cfg(desktop)]
-fn confirm_dialog_message(prompt: &MusicLocalSourcePrompt, paths: &[PathBuf]) -> String {
-    let mut lines = vec![prompt.message.trim().to_string(), String::new()];
-    lines.extend(
-        paths
-            .iter()
-            .take(MAX_MUSIC_CONFIRM_DIALOG_ITEMS)
-            .map(|path| path.display().to_string()),
-    );
-    let hidden = paths.len().saturating_sub(MAX_MUSIC_CONFIRM_DIALOG_ITEMS);
-    if hidden > 0 {
-        lines.push(
-            prompt
-                .more_label
-                .trim()
-                .replace("{count}", &hidden.to_string()),
-        );
-    }
-    lines.join("\n")
-}
-
-#[cfg(desktop)]
-async fn ask_confirmation(
-    app: &tauri::AppHandle,
-    prompt: &MusicLocalSourcePrompt,
-    paths: &[PathBuf],
-) -> Result<bool, String> {
-    use tauri_plugin_dialog::{
-        DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
-    };
-    let allow_label = prompt.allow_label.trim().to_string();
-    let (sender, mut receiver) = tauri::async_runtime::channel(1);
-    app.dialog()
-        .message(confirm_dialog_message(prompt, paths))
-        .title(prompt.title.trim())
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            allow_label.clone(),
-            prompt.cancel_label.trim().to_string(),
-        ))
-        .show_with_result(move |result| {
-            let allowed = match result {
-                MessageDialogResult::Ok | MessageDialogResult::Yes => true,
-                MessageDialogResult::Custom(label) => label == allow_label,
-                _ => false,
-            };
-            let _ = sender.try_send(allowed);
-        });
-    receiver
-        .recv()
-        .await
-        .ok_or_else(|| "local source confirmation closed without a result".to_string())
-}
-
-/// Grants typed or imported local sources after the user confirms them natively. Paths a
-/// picker or root binding already covers pass without a dialog.
-#[cfg(desktop)]
-#[tauri::command]
-pub async fn music_confirm_local_sources(
-    app: tauri::AppHandle,
-    paths: Vec<String>,
-    prompt: MusicLocalSourcePrompt,
-) -> Result<bool, String> {
-    if paths.len() > MAX_MUSIC_CONFIRM_PATHS {
-        return Err(format!(
-            "local source confirmation exceeds the {MAX_MUSIC_CONFIRM_PATHS} path limit"
-        ));
-    }
-    let lookup_app = app.clone();
-    let pending =
-        tauri::async_runtime::spawn_blocking(move || ungranted_paths(&lookup_app, &paths))
-            .await
-            .map_err(|error| format!("local source lookup failed: {error}"))??;
-    if pending.is_empty() {
-        return Ok(true);
-    }
-    if !ask_confirmation(&app, &prompt, &pending).await? {
-        return Ok(false);
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        for path in &pending {
-            require_kind(path, MusicPathKind::File)?;
-        }
-        for path in &pending {
-            grant_path(&app, MusicPathKind::File, path)?;
-        }
-        Ok(true)
-    })
-    .await
-    .map_err(|error| format!("local source grant failed: {error}"))?
-}
-
-/// Android sources are document URIs whose access the system picker already scoped.
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn music_confirm_local_sources(
-    paths: Vec<String>,
-    prompt: MusicLocalSourcePrompt,
-) -> Result<bool, String> {
-    let _ = (paths, prompt);
-    Ok(true)
 }
 
 #[cfg(all(test, desktop))]
@@ -528,26 +385,6 @@ mod tests {
             restored.keys(),
             &[]
         ));
-    }
-
-    #[test]
-    fn confirmation_lists_a_bounded_number_of_paths_and_counts_the_rest() {
-        let prompt = MusicLocalSourcePrompt {
-            title: "Play local files?".into(),
-            message: " These files were typed or imported. ".into(),
-            allow_label: "Play".into(),
-            cancel_label: "Cancel".into(),
-            more_label: "and {count} more".into(),
-        };
-        let paths: Vec<PathBuf> = (0..MAX_MUSIC_CONFIRM_DIALOG_ITEMS + 3)
-            .map(|index| PathBuf::from(format!("/music/{index}.mp3")))
-            .collect();
-        let message = confirm_dialog_message(&prompt, &paths);
-        let lines: Vec<&str> = message.lines().collect();
-        assert_eq!(lines[0], "These files were typed or imported.");
-        assert_eq!(lines.len(), 2 + MAX_MUSIC_CONFIRM_DIALOG_ITEMS + 1);
-        assert_eq!(lines.last(), Some(&"and 3 more"));
-        assert!(!message.contains(&format!("{}.mp3", MAX_MUSIC_CONFIRM_DIALOG_ITEMS)));
     }
 
     #[cfg(unix)]

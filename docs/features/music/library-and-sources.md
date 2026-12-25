@@ -21,7 +21,7 @@ The library stores a stable root plus a relative location and file metadata, to 
 - On desktop, a refresh looks again for a cover for unchanged files without an embedded one, because nearby images can change.
 - Missing files stay visible with a repair path. Relinking previews its effect, can be cancelled, and never silently binds ambiguous matches.
 
-The folder chosen for a root is device-local state, not vault data. A root without a folder on this device, or whose folder is gone, shows a choose-folder action instead of an empty list, and Refresh offers the same action. A root never linked here is bound directly and scanned. A moved folder goes through relink, which also binds the replacement folder. Folders, replacement files, and layer audio files come from the native picker on this device. A typed or pasted local file plays after one native confirmation.
+The folder chosen for a root is device-local state, not vault data. A root without a folder on this device, or whose folder is gone, shows a choose-folder action instead of an empty list, and Refresh offers the same action. A root never linked here is bound directly and scanned. A moved folder goes through relink, which also binds the replacement folder. Folders, replacement files, and layer audio files come from the native picker on this device.
 
 ### Across devices
 

@@ -282,11 +282,6 @@ pub enum SessionQueueIntent {
         selected_item_id: Option<String>,
         name: String,
     },
-    Sources {
-        sources: Vec<SessionSource>,
-        selected_index: Option<usize>,
-        name: String,
-    },
     ReviewItem {
         item_id: String,
     },

@@ -708,7 +708,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::youtube_tab::music_youtube_tab_read_playlist,
             music::youtube_tab::music_youtube_tab_show,
             music::player::media_player_probe,
-            music::path_authority::music_confirm_local_sources,
             music::soundscape::music_soundscape_start,
             music::soundscape::music_soundscape_pause,
             music::soundscape::music_soundscape_resume,

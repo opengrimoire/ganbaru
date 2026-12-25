@@ -68,64 +68,6 @@ pub fn validate_action_id(value: &str) -> MusicLibraryResult<()> {
     Ok(())
 }
 
-fn source_entry(source: SessionSource) -> MusicLibraryResult<SessionQueueEntry> {
-    bounded_text(&source.identity, "source.identity")?;
-    bounded_text(&source.title, "source.title")?;
-    bounded_text(&source.original_input, "source.originalInput")?;
-    if let Some(artist) = &source.artist {
-        bounded_text(artist, "source.artist")?;
-    }
-    if let Some(album) = &source.album {
-        bounded_text(album, "source.album")?;
-    }
-    if source
-        .end_ms
-        .is_some_and(|end| end <= source.start_ms.unwrap_or(0))
-    {
-        return Err(validation("source end must follow its start"));
-    }
-    let backend = match source.kind {
-        SourceKind::LocalFile => {
-            let path = source
-                .path
-                .as_deref()
-                .ok_or_else(|| validation("local source requires a path"))?;
-            bounded_text(path, "source.path")?;
-            local_backend(path, None)
-        }
-        SourceKind::YoutubeVideo => {
-            let identifier = source
-                .video_id
-                .as_deref()
-                .ok_or_else(|| validation("YouTube source requires an identifier"))?;
-            if identifier.len() > 256
-                || !identifier
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-            {
-                return Err(validation("invalid YouTube source identifier"));
-            }
-            SessionBackend::YoutubeTab
-        }
-    };
-    Ok(SessionQueueEntry {
-        item_id: None,
-        membership_id: None,
-        source,
-        backend,
-        availability: MusicItemAvailability::Available,
-        enabled: true,
-        weight: MusicWeight::Normal,
-        snoozed_until: None,
-        snoozed_indefinitely: false,
-        bound: true,
-        phase_allowed: true,
-        skip_ranges: Vec::new(),
-        volume: None,
-        rate: None,
-    })
-}
-
 fn local_backend(path: &str, media_kind: Option<&str>) -> SessionBackend {
     #[cfg(target_os = "android")]
     {
@@ -352,29 +294,6 @@ pub async fn load_queue(
 ) -> MusicLibraryResult<Option<String>> {
     state.playlist_id = None;
     let (mut entries, selected) = match definition {
-        SessionQueueIntent::Sources {
-            sources,
-            selected_index,
-            name,
-        } => {
-            if sources.is_empty() || sources.len() > MAX_QUEUE_ENTRIES {
-                return Err(validation("source queue size is outside its limit"));
-            }
-            bounded_text(name, "queue.name")?;
-            if selected_index.is_some_and(|index| index >= sources.len()) {
-                return Err(validation("selected source is outside the queue"));
-            }
-            let entries = sources
-                .iter()
-                .cloned()
-                .map(source_entry)
-                .collect::<MusicLibraryResult<Vec<_>>>()?;
-            state.queue_name = name.clone();
-            (
-                entries,
-                selected_index.map(|index| sources[index].identity.clone()),
-            )
-        }
         SessionQueueIntent::SavedPlaylist {
             playlist_id,
             explicit_item_id,

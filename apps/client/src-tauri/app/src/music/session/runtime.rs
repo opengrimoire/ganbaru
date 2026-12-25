@@ -1242,9 +1242,6 @@ impl Owner {
         let Some(definition) = self.state.definition.clone() else {
             return Ok(());
         };
-        if matches!(definition, SessionQueueIntent::Sources { .. }) {
-            return Ok(());
-        }
         let _permit = self.write_permit().await?;
         let mut next = self.state.clone();
         let pool = self.pool.as_ref().expect("initialized pool").clone();

@@ -39,7 +39,7 @@ Rust owns file import and export. Desktop commands open native dialogs, apply li
 
 Music keeps paths in the webview, so Rust holds the authority instead:
 
-- A Music picker records a grant in Rust when it returns a folder or file. A typed or pasted local file needs one native confirmation.
+- A Music picker records a grant in Rust when it returns a folder or file.
 - Every desktop Music command that takes a path acts only on a path that a grant or a root binding on this device covers. Device-local app state keeps the grants.
 - Artwork overrides are not paths. The picker copies the image into the vault and returns a managed reference.
 - Coverage is lexical: Rust rejects `..` segments before any filesystem call. Symlinks inside a chosen folder keep working, because libraries on mounted shares often use them.

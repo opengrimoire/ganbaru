@@ -95,7 +95,6 @@ export type NativeMusicIntent =
 export type NativeMusicQueueIntent =
   | { kind: "saved-playlist"; playlistId: string; explicitItemId: string | null; avoidItemId: string | null }
   | { kind: "library-items"; itemIds: string[]; selectedItemId: string | null; name: string }
-  | { kind: "sources"; sources: MusicSource[]; selectedIndex: number | null; name: string }
   | { kind: "review-item"; itemId: string };
 
 export interface NativeMusicStart {

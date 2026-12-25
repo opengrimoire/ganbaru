@@ -170,7 +170,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::organization::chat_steer_assignment_input,
             chat::organization::chat_reorder_assignment_inputs,
             music::player::media_player_probe,
-            music::path_authority::music_confirm_local_sources,
             music::session::runtime::music_session_start,
             music::session::runtime::music_session_command,
             music::session::runtime::music_session_snapshot,

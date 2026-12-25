@@ -9,16 +9,17 @@ Music plays local media and YouTube, organizes playlists, reviews new tracks, pl
 | Native app-level player with queue, order modes, repeat, volume, and resume | Implemented; physical platform acceptance pending |
 | Canonical local and YouTube library, refresh, repair, artwork, search, and JSON/M3U8 transfer | Implemented |
 | Playlist membership settings, review, snooze, and playlist management | Implemented |
-| Desktop local audio, local video, YouTube, soundscapes, tray, title-bar, and hardware controls | Implemented with platform codec limits |
+| Desktop local audio, local video, soundscapes, tray, title-bar, and hardware controls | Implemented with platform codec limits |
+| Desktop YouTube in a browser tab that the Chromium extension controls | Implemented in source; physical acceptance pending |
+| YouTube on Android | Deferred |
 | Android selected-folder local audio through Media3 | Implemented in source; release validation pending |
 | Android soundscapes with background playback and copied local loops | Implemented in source; physical acceptance pending |
 | Project and Calendar event phase soundtrack assignments | Implemented |
 | Work-environment and sleep-alarm automation | Planned |
-| YouTube player presentation that complies with embedding policy | Redesign required |
 
 ## Sources
 
-Ganbaru plays local media that the user selects, and YouTube through an embedded player. Music files stay in the user's own library. The vault stores library identity, playlists, settings, and playback state, never copies of the media.
+Ganbaru plays local media that the user selects. On desktop, it also plays [YouTube in a browser tab](playback.md#youtube-playback). Music files stay in the user's own library. The vault stores library identity, playlists, settings, and playback state, never copies of the media.
 
 Spotify is unsupported because its integration model does not fit a local open-source product. This is a product boundary, not a statement about current quotas.
 

@@ -37,9 +37,16 @@ Android uses the system directory-tree picker and keeps the granted read permiss
 
 ## YouTube sources
 
-Users can add YouTube video and playlist links. Playlist links resolve into canonical video items, so Ganbaru owns queue order without a YouTube Data API key. Resolution has a timeout and explicit ready, unavailable, embedding-blocked, and timed-out states. Missing metadata keeps a stable fallback label.
+On desktop, users can add YouTube video and playlist links. Playlist links resolve into canonical video items, so Ganbaru owns queue order without a YouTube Data API key.
 
-Ganbaru never bypasses owner-disabled embedding by scraping streams, proxying media, impersonating clients, or using download tools. The recovery action opens the video on YouTube.
+- A single video resolves through the keyless oEmbed metadata of YouTube.
+- A playlist resolves in the browser. The [extension](../distractions/browser.md#youtube-music-tab) opens the playlist in a short-lived tab, reads the list that the page shows, and closes the tab. Reading a playlist therefore needs a connected browser.
+- One read returns at most 200 videos. A list with fewer entries than its total adds and updates items but never removes one.
+- Resolution has a timeout and explicit ready, unavailable, and timed-out states. Missing metadata keeps a stable fallback label. A video whose owner blocks embedding is a normal playable video.
+
+Ganbaru never extracts streams, proxies media, impersonates clients, or uses download tools. The recovery action opens the video on YouTube.
+
+Android keeps synced YouTube items and their playlist memberships, but does not play, add, or refresh them. The queue skips them and says that they play on the computer.
 
 ## Artwork and metadata
 
@@ -58,7 +65,7 @@ YouTube thumbnails stay in a size-bounded, device-local cache outside the vault 
 
 ## Source health
 
-Sources report refresh state, availability, missing permission, missing files, ambiguous matches, unsupported media, and embedding failures. Refresh and relink belong to source management and do not repeat on every playlist. Repair never removes playlist membership or authored metadata because a source is temporarily offline.
+Sources report refresh state, availability, missing permission, missing files, ambiguous matches, unsupported media, and unavailable videos. Refresh and relink belong to source management and do not repeat on every playlist. Repair never removes playlist membership or authored metadata because a source is temporarily offline.
 
 ## Search
 
@@ -79,4 +86,4 @@ Android uses the bounded system document picker and Downloads adapter.
 
 ## Privacy
 
-Local file names, paths, listening history, and playlist choices stay local. YouTube receives only the requests that its embedded player and metadata surfaces require when the user loads a YouTube source. Ganbaru adds no analytics around them.
+Local file names, paths, listening history, and playlist choices stay local. YouTube receives metadata and thumbnail requests from the app, and what a normal visit sends when a song plays in the browser tab. The browser uses its own YouTube session, so songs can appear in the watch history of the signed-in account. Ganbaru adds no analytics around them.

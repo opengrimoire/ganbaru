@@ -22,11 +22,9 @@ The capability files in `apps/client/src-tauri/capabilities/` are authoritative 
 
 The production CSP runs only bundled scripts and permits Tauri IPC plus the sources that current features need. These exceptions are scoped, not a generic permission for remote scripts or frames:
 
-- Desktop permits `http://127.0.0.1:*` image, media, and frame sources for the Music loopback service, whose port and token change per launch.
-- Desktop permits `https://www.youtube-nocookie.com` frames for YouTube source previews in the Music builder.
-- YouTube player scripts run only inside the loopback host page, under that page's own policy.
+- Desktop permits `http://127.0.0.1:*` image and media sources for the Music loopback service, whose port and token change per launch.
 - Chat previews are separate native webviews, not frames, so they need no CSP source.
-- Android denies every frame source and hosts YouTube in a separate bridgeless native WebView (see [Android permissions and security](../../platforms/android/permissions-and-security.md#webview-and-bridge)).
+- Every platform denies every frame source.
 - Android also permits a connection to the GitHub releases API for its in-app update check.
 
 The development CSP also supports Vite and hot reload, including `unsafe-eval`. Do not copy a development exception into production configuration.
@@ -139,15 +137,24 @@ Mobile enforcement plugins expose only launchable-app discovery, selected settin
 
 ## Music loopback service
 
-Desktop Music uses an ephemeral loopback service for selected local media and the YouTube player. Android does not start it. Being local does not make the origin trusted.
+Desktop Music uses an ephemeral loopback service for selected local media. Android does not start it. Being local does not make the origin trusted.
 
 - The service binds to 127.0.0.1 on an ephemeral port. It answers only requests whose `Host` is exactly that address and port, which refuses DNS rebinding.
 - Per-process random tokens protect the routes. The service never logs, persists, or returns them in errors.
-- The YouTube page token never authorizes media, because YouTube's player script can read it. Media URLs carry their own token and unpredictable IDs.
 - Media responses send no CORS headers.
-- The page posts messages only to the exact app origin where it can be named, and gives YouTube only its origin as the widget referrer.
 
-The server accepts a small bounded HTTP subset. Authorized media streams have their own connection budget, so a local process without the media token cannot starve playback. Responses disable caching and MIME sniffing and apply a route-specific CSP: media and text routes deny active content, and YouTube routes permit only the origins that the embedded player requires.
+The server accepts a small bounded HTTP subset. Authorized media streams have their own connection budget, so a local process without the media token cannot starve playback. Responses disable caching and MIME sniffing and apply a CSP that denies active content.
+
+## YouTube tab endpoint
+
+Desktop Music controls the [YouTube tab](../../features/distractions/browser.md#youtube-music-tab) through a second loopback listener. The native messaging host connects to it and relays messages between the app and the extension.
+
+- The listener opens only when Music needs YouTube. It binds to 127.0.0.1 on an ephemeral port and closes when the app exits.
+- The app writes the port and a random token for this launch to a file that only the current user can read. The host refuses a file of another user.
+- The host proves access with the token in its first message. The token never reaches the extension or a page.
+- One browser owns playback. A second one is refused while the first is connected.
+- Every message has a closed type, a protocol version at the start of the connection, and a size limit. The extension and the app both validate it.
+- Messages carry only playback commands, playback state, and playlist entries. They cannot reach the vault, files, or other commands.
 
 ## Privileged Linux helpers
 

@@ -18,7 +18,7 @@ A separately authorized MCP service for external clients is planned. It must not
 
 ## Browser extension
 
-The Chromium Manifest V3 extension talks to a separate local native messaging host. The extension receives bounded blocker state, reports redacted events, and opens a block page that it owns. The host never opens the vault. It writes redacted block events and usage to a device-local spool, and the app ingests that spool. The extension never turns the browser into a general data bridge.
+The Chromium Manifest V3 extension talks to a separate local native messaging host. The extension receives bounded blocker state, reports redacted events, and opens a block page that it owns. The host never opens the vault. It writes redacted block events and usage to a device-local spool, and the app ingests that spool. The same host also relays the bounded [YouTube tab messages](../features/distractions/browser.md#youtube-music-tab) between the extension and the running app. The extension never turns the browser into a general data bridge.
 
 Firefox support is planned with the same product-level rule semantics. See [Distraction blocker](../features/distractions/README.md).
 
@@ -27,8 +27,9 @@ Firefox support is planned with the same product-level rule semantics. See [Dist
 - Desktop local audio uses the Rust media service with Rodio and selected Symphonia decoders.
 - Local video uses the platform WebView media stack through a token-gated loopback file host.
 - Android local audio uses a Media3 session service and selected document-tree grants.
+- YouTube on desktop plays in a tab of the user's browser, through the Chromium extension. The extension uses the normal media controls of the page and never changes its ads.
 
-YouTube uses the official IFrame Player API. The [YouTube Required Minimum Functionality](https://developers.google.com/youtube/terms/required-minimum-functionality) rules require that the embedded player stays unobscured and keeps its required interactions. The current input-locking behavior needs a redesign before the docs can call it compliant. Ganbaru never scrapes or proxies YouTube streams.
+Ganbaru uses no embedded YouTube player, because the [YouTube Required Minimum Functionality](https://developers.google.com/youtube/terms/required-minimum-functionality) rules do not allow the presentation that Ganbaru wants. Ganbaru never extracts or proxies YouTube streams. Controlling a tab from an extension is not an official YouTube interface, so the risk of a page or policy change stays.
 
 Spotify is not an active integration. Music files stay where the user keeps them. The vault stores library metadata, playlist definitions, assignments, and playback state. See [Music](../features/music/README.md).
 

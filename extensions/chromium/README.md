@@ -17,7 +17,7 @@ These rules are part of the design:
 - The extension reaches page content only on `www.youtube.com`, only in its own tab and in the short-lived tab that reads a playlist.
 - The blocker allows the tab only while it shows the song that the app plays.
 
-A browser loads no media in a tab that was never visible. For this reason, the tab comes to the front for a moment when it opens. Some browser profiles also want one click on the page before they let a video start.
+A browser loads no media in a hidden tab that never played any. For this reason, the tab comes to the front when it opens and stays there until its first video plays. Some browser profiles also want one click on the page before they let a video start.
 
 ## How the app installs it
 
@@ -56,6 +56,8 @@ If you add a file that the browser loads, add it to `EXTENSION_FILES` in `apps/c
 6. Click the extension on the block page. Confirm that the popup counts the phase down.
 7. Add another blocked website while focus is active. After the next state poll, confirm that an open tab for that website redirects.
 8. Stop the Pomodoro session and confirm that the site is allowed again.
+9. Add a YouTube video in the Music library of the app and play it. Confirm that one pinned tab opens and that the app controls it.
+10. Block `youtube.com`, start a focus phase, and confirm that only the music tab stays open.
 
 The extension fails open. It does not block pages in these conditions:
 

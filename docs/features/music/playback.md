@@ -4,7 +4,7 @@ This document covers the native Music session, transport and queue, resume, each
 
 ## Native session owner
 
-One Rust-owned Music session per device owns the active source, queue, eligibility, listening records, and playback boundaries. The Music panel, title bar, tray, media keys, and Calendar and Focus automation all send commands to it. Browser media (YouTube and local video) only report what they observe and run the session's effects. They never choose the next track.
+One Rust-owned Music session per device owns the active source, queue, eligibility, listening records, and playback boundaries. The Music panel, title bar, tray, media keys, and Calendar and Focus automation all send commands to it. Local video in the webview and the YouTube browser tab only report what they observe and run the session's effects. They never choose the next track.
 
 Playback is native because it must survive closed panels, suspended WebView JavaScript, detached windows, and vault replacement, and automation must not race a second frontend decision.
 
@@ -62,7 +62,7 @@ Saved playback state belongs to one device. It holds only portable item and memb
 
 Windows show the native session state and cannot replay old queue intent. A vault change clears the state they show.
 
-Only the primary window plays browser media. Detached windows show the session and send commands without creating another player. When the primary window is not available, native audio continues, but browser playback pauses and says why. It stays paused when the window returns.
+Only the primary window plays local video. Detached windows show the session and send commands without creating another player. When the primary window is not available, native audio and YouTube continue, but local video pauses and says why. It stays paused when the window returns.
 
 ## Desktop local audio
 
@@ -86,20 +86,44 @@ Android local audio uses ExoPlayer inside a Media3 session service. The service 
 
 See the [Media3 background playback contract](https://developer.android.com/media/media3/session/background-playback) and [Android native services](../../platforms/android/native-services-and-data.md).
 
-## YouTube playback and redesign gap
+## YouTube playback
 
-YouTube plays through an embedded IFrame player on a host page that supplies the required embedding context. Desktop uses a token-gated loopback host, and Android uses a separate native WebView. Embedding failures and owner restrictions are shown explicitly.
+On desktop, YouTube plays on its own website, in one pinned tab of the user's browser. The [Chromium extension](../distractions/browser.md#youtube-music-tab) controls that tab for the native session. The app shows the thumbnail, the title, and its own controls, and never a YouTube page. Android does not play YouTube.
 
-- A YouTube item is eligible unless it is known to be embedding-blocked or unavailable.
-- Resolution state replicates with the library, so a video resolved on one device plays on another with no refresh.
-- Playlist counts and review issues use the same rule.
-- If the queue reaches a YouTube item while its host window is unavailable, playback pauses on it. The session does not skip it or promise background YouTube playback.
+This design replaces an embedded player. YouTube's rules for embedded players forbid covering or disabling their controls, and an embed cannot play videos whose owner blocks embedding. A normal tab keeps the whole page, with its ads and controls, as YouTube made it.
 
-The current presentation disables pointer input on the embedded frame and places a transparent Ganbaru hit target over it. [YouTube Required Minimum Functionality](https://developers.google.com/youtube/terms/required-minimum-functionality) forbids overlays over the embedded player, so this is an unresolved redesign gap and must not be described as compliant. A redesign must keep usable Ganbaru controls without covering required player interaction, and be reviewed against the current policy. The gap never justifies scraping, proxying, downloading, or bypassing embedding restrictions.
+### Limits that protect the user
+
+- Ganbaru never skips, blocks, mutes, or speeds up an ad. The player shows that an ad plays, and a new position waits until the ad ends. The volume that the user sets applies to the whole tab.
+- Ganbaru never downloads, proxies, or extracts a stream, and never calls private YouTube endpoints.
+- The extension uses only the media element of the page. It does not imitate a person and does not hide itself from the page.
+- When YouTube asks if the user still watches, its pause stays a pause.
+
+YouTube can change its page or its rules, so this playback is best effort. No design can promise that YouTube accepts it.
+
+### When the tab cannot play
+
+A YouTube entry needs a supported browser with the extension and an internet connection. Problems with that connection are never saved as a problem of the video.
+
+- When the player becomes unavailable during a YouTube entry, the session continues with the next local track. It stops with an explanation when the queue has no local track.
+- The queue skips every YouTube entry until the player is available again.
+- When playback is paused, the session stays on the entry and shows the problem.
+- When the user selects a YouTube entry while the player is unavailable, current playback continues and the player says what is missing.
+- When a video itself is unavailable, the session advances and marks the video.
+- When YouTube wants a sign-in for one video, the session advances and does not mark the video.
+- When an entry makes no progress for about 25 seconds, the session treats it as a player problem and waits a minute before it tries YouTube again. Ads do not count.
+
+### The tab
+
+- The browser loads no media in a hidden tab that never played any. The tab therefore comes to the front when it opens and stays there until its first video plays. Then the user's tab returns.
+- Some browser profiles want one click on the page before they allow sound. The player then offers **Show YouTube tab**.
+- Play, pause, and seek in the tab also change the session. Closing the tab is a pause.
+- The tab closes after 10 minutes without YouTube playback, because a video page uses about 300 MB of memory. The next play opens it again at the same position.
+- The tab closes when the app exits, and pauses when the connection breaks.
 
 ## Errors and recovery
 
-Errors tell apart missing permission, missing file, unsupported format, decode failure, network failure, embedding restriction, and unavailable source. Retry never duplicates queue items or revives a stale source.
+Errors tell apart missing permission, missing file, unsupported format, decode failure, network failure, unavailable browser player, and unavailable source. Retry never duplicates queue items or revives a stale source.
 
 When part of a playlist is unavailable, the player continues with the playable tracks and quietly marks the others. A non-empty playlist with no playable tracks links to its review workspace. Selecting an empty playlist does not interrupt current playback.
 

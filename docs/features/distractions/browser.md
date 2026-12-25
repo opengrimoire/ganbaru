@@ -1,6 +1,6 @@
 # Anti-distraction browser integration
 
-The Chromium extension is a small enforcement and status client for the local Ganbaru application. A Firefox adapter should later implement the same product behavior.
+The Chromium extension is a small enforcement and status client for the local Ganbaru application. It also plays YouTube music in a tab that it opens. A Firefox adapter should later implement the same product behavior.
 
 ## Responsibilities
 
@@ -12,15 +12,16 @@ The extension:
 - Redirects blocked top-level navigation to an extension-owned block page.
 - Rechecks open tabs when rules, phase, or budget state changes.
 - Reports bounded diagnostics and normalized block events.
+- Controls the one tab that plays YouTube for Music, when the app asks for it.
 
-It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. It requests no host access. Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension still cannot read or change page content.
+It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. Its only host access is `https://www.youtube.com/*`, which the [YouTube music tab](#youtube-music-tab) needs. Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension cannot read or change the content of any other site.
 
 ## Native messaging
 
 Messages are typed JSON with a 1 MiB request bound, and the host validates every field before use.
 
 - An unknown message type returns an error reason and applies no state.
-- There is no protocol version, because the extension and host ship from the same source. The wire schema lives in source (`crates/ganbaru-native-messaging/`).
+- Blocker messages have no protocol version, because the extension and host ship from the same source. The wire schema lives in source (`crates/ganbaru-native-messaging/`).
 - The extension treats an error or a missing response as not blocked, so a broken connection fails visibly (disconnected status) and open.
 - The host never opens the vault. It writes normalized block events to a bounded device-local spool, and the app validates them and moves them into the vault database when this device may write Distractions.
 
@@ -46,6 +47,19 @@ If the host is unavailable, the popup says that it cannot connect, and the exten
 - The extension polls every 30 seconds, so app start and phase changes arrive without a browser restart.
 - Opening the popup asks for fresh state. Open tabs are reevaluated when the phase or the rules changed.
 
+## YouTube music tab
+
+The extension plays the YouTube entries of the [Music queue](../music/playback.md#youtube-playback) in one pinned tab. The native Music session decides what plays, and the extension only follows it.
+
+- The extension puts its script only in the tab that it opened, and in the short-lived tab that reads a playlist. It never touches a YouTube tab that the user opened.
+- The script runs in the isolated world of the browser. It uses the media element for play, pause, position, volume, and speed, and reads the title, the channel, and the error screen.
+- The script never changes the page and never makes clicks or other user events. During an ad it only plays, pauses, and sets the volume that the user chose.
+- The extension does not disguise itself. The small footprint lowers the risk of a reaction from YouTube, but nobody can rule it out.
+- The blocker allows the tab only while it shows the exact video that the app plays. Any other page in that tab follows the normal rules, and other YouTube tabs stay blocked.
+- The usage time of a website counts only the focused tab, so music in a background tab uses no limit.
+
+These messages have a protocol version. An older extension gets a clear request to update instead of a silent failure. The connection rules live in [Application security boundaries](../../data/security/application-boundaries.md#youtube-tab-endpoint).
+
 ## Block page
 
 The block page is deliberately quiet. It shows the normalized host, whether a daily or weekly limit blocked it, the time left in the current phase, and a close-tab action. It checks by itself whether the site is still blocked and returns to the site when it is not. It has no feeds, rewards, streaks, statistics, browsing history, or quick bypass. Access changes happen in Ganbaru settings, where their scope is explicit. The page uses only extension-owned assets.
@@ -69,7 +83,7 @@ The extension evaluates only `http` and `https` pages. Its own pages, browser se
 
 The host receives only the origin and path of a page, because the extension removes query strings, fragments, and credentials first. The host stores only normalized hosts. The extension keeps the original URL of a blocked tab in browser session storage, which never goes to disk, so it can restore the tab when the block ends.
 
-Basic blocking collects no page content. A future content script would run only on documented domains and return the minimum local metadata that a user-enabled rule needs. Private browsing stays off unless the user enables the extension there. Multiple browser profiles connect as separate clients.
+Blocking collects no page content. Any content script runs only on documented domains and returns the minimum local metadata that the feature needs. Private browsing stays off unless the user enables the extension there. Multiple browser profiles connect as separate clients.
 
 ## Planned tab actions
 

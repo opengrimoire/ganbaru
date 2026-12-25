@@ -84,7 +84,7 @@ apps/
         src/pomodoro.rs, pomodoro/: Focus command adapters, native execution runtime, idle probes, and timer overlays with enforcement
         src/projects.rs, projects/: Projects command adapters, icon assets, and working-folder device state
         src/distractions.rs, distractions/: browser, desktop, and Android blocking, observation, close authorization, the usage and block event spool ingestion, and replicated usage totals and block history
-        src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube host, soundscapes, and post-apply sync hooks
+        src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata and the YouTube tab endpoint, soundscapes, and post-apply sync hooks
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
         src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
         src/contacts.rs, contacts/: person identity storage, contact card assembly, contact and request persistence, and LAN request delivery

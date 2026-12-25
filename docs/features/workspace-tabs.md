@@ -86,7 +86,7 @@ On desktop, all windows are equal, as in a browser. Each window holds its own ta
 
 All windows of a vault share one recently closed list, which also takes the tabs of a closed window. Closing the last window asks to close the app. Windows still open when the app quits reopen with their tabs on the next launch.
 
-The window the app starts with also hosts app-wide work, such as schedulers, update checks, and Music playback. Closing it while other windows stay open hides it, so that work keeps running. Every window has the Music panel and the title bar Music controls. YouTube and in-app video show only in the starting window.
+The window the app starts with also hosts app-wide work, such as schedulers, update checks, and Music playback. Closing it while other windows stay open hides it, so that work keeps running. Every window has the Music panel and the title bar Music controls. In-app video shows only in the starting window.
 
 ## Phone
 

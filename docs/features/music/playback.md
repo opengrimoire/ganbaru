@@ -117,7 +117,7 @@ A YouTube entry needs a supported browser with the extension and an internet con
 
 The user turns on YouTube music with a switch in the popup of the extension, and the browser then asks for access to YouTube. The app cannot do this itself, because the browser accepts only a click in the extension. The app shows the way instead, and never opens a page in the browser for it.
 
-- The welcome tour has a step for it, right after the extension step. When the extension is not installed, the step says to do it after the installation.
+- The welcome tour has a step for it, right after the extension step. When no extension has ever connected, the step says to do it after the installation.
 - Adding YouTube music shows the same guide first while access is off. The user can continue without it, because a single video needs no access to be added.
 - When a YouTube entry needs the access, the player offers **Turn on**, which opens the guide. The entry starts by itself after the access is on.
 

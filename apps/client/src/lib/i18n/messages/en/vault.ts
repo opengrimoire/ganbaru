@@ -200,7 +200,7 @@ export const vaultSetup = {
   },
   youtube: {
     headline: "Play YouTube music in your browser",
-    installFirst: "The extension is not installed yet, so when you install it, remember to turn on YouTube music from its menu.",
+    installFirst: "When you install the Ganbaru extension, remember to turn on YouTube music in it, as shown here.",
   },
   agents: {
     headline: "Use the AI agents you already have",

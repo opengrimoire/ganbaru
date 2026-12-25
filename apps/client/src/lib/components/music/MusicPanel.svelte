@@ -513,7 +513,14 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
-    if (!visible || youtubeAccessOpen) return;
+    if (!visible) return;
+    if (youtubeAccessOpen) {
+      // The guide replaces its steps by itself, which can leave the focus outside the dialog.
+      if (event.key !== "Escape") return;
+      claimKeyboardShortcut(event);
+      youtubeAccessOpen = false;
+      return;
+    }
     if (event.target instanceof HTMLElement && event.target.closest("[data-music-track-preferences-open]")) return;
     if (event.key === "Escape" && !mediaSurfaceFullscreen) {
       if (builderOpen) return;

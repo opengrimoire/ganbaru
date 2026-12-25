@@ -1,7 +1,7 @@
 import { musicYouTubeThumbnailDataUrl } from "$lib/music/library/artwork-cache";
 import type { MusicSource } from "$lib/music/sources";
+import { loadTrackArtwork } from "$lib/stores/music-player/track-artwork";
 import type { MusicArtworkTrack, MusicTrackArtworkLoader } from "./track-artwork-contracts";
-import { loadTrackArtwork } from "./track-artwork";
 
 /** The track whose cover stands for a source, or null for a playlist, which has no cover of its own. */
 export function musicArtworkTrack(source: MusicSource): MusicArtworkTrack | null {

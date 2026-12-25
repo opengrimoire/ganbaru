@@ -369,7 +369,7 @@ impl Owner {
                         context.state = if autoplay { "playing" } else { "prepared" }.into();
                     }
                     let transition = next.initial(None, avoid, autoplay, now_ms());
-                    if next.issue == Some(SessionIssue::NoEligibleItems)
+                    if next.current.is_none()
                         && let Some(context) = &mut next.context
                     {
                         context.state = "unavailable".into();

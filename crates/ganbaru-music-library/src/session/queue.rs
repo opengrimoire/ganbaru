@@ -108,7 +108,7 @@ fn source_entry(source: SessionSource) -> MusicLibraryResult<SessionQueueEntry> 
             {
                 return Err(validation("invalid YouTube source identifier"));
             }
-            SessionBackend::Browser
+            SessionBackend::YoutubeTab
         }
     };
     Ok(SessionQueueEntry {
@@ -215,7 +215,7 @@ fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String>
 
 /// Availability used by the queue policy: the device observation for local files, and the replicated
 /// resolution state for YouTube videos, so a video resolved on one device plays on every online device.
-/// An embedding block is reported separately by the policy.
+/// An embedding block does not matter, since the video plays on its own page.
 fn row_availability(
     local: bool,
     observed: &str,
@@ -268,7 +268,7 @@ fn row_entry(
     let backend = if local {
         local_backend(path.as_deref().unwrap_or_default(), Some(&row.media_kind))
     } else {
-        SessionBackend::Browser
+        SessionBackend::YoutubeTab
     };
     let availability = row_availability(
         local,

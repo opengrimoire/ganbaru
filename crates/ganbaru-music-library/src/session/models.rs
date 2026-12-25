@@ -38,7 +38,10 @@ pub struct SessionSource {
 #[serde(rename_all = "kebab-case")]
 pub enum SessionBackend {
     NativeAudio,
+    /// Local media that only a WebView can decode.
     Browser,
+    /// Every YouTube source, played by one tab of the user's own browser.
+    YoutubeTab,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -93,7 +96,7 @@ pub enum SkipReason {
     Snoozed,
     Offline,
     Unavailable,
-    EmbeddingBlocked,
+    YoutubePlayerUnavailable,
     PhaseConstraint,
     UnboundRoot,
     InvalidSource,
@@ -103,6 +106,14 @@ pub enum SkipReason {
 #[serde(rename_all = "kebab-case")]
 pub enum SessionIssue {
     BrowserHostUnavailable,
+    /// No browser with the Ganbaru extension is connected.
+    YoutubePlayerUnavailable,
+    /// The browser runs an extension that cannot play for this version and needs a reload.
+    YoutubeExtensionOutdated,
+    /// The browser tab waits for the user to show it or to press play in it.
+    YoutubeAttention,
+    /// The browser tab did not start in time and is left alone for a short while.
+    YoutubePlayerUnresponsive,
     NoEligibleItems,
     SourceFailure,
     PersistenceFailure,
@@ -110,6 +121,58 @@ pub enum SessionIssue {
     /// The checkpoint was restored paused at startup. This is expected and not shown to the
     /// user, but the first explicit Play reloads the selection like an interruption.
     Restored,
+}
+
+/// Whether the browser tab can play YouTube on this device right now.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabPlayer {
+    /// This platform has no tab player.
+    Unsupported,
+    /// No browser is connected.
+    Waiting,
+    /// The installed extension is too old for this app.
+    Outdated,
+    /// The connected tab cannot start until the user acts in it.
+    Attention,
+    /// The connected tab failed to start and rests before the next try.
+    Cooldown,
+    Connected,
+}
+
+impl TabPlayer {
+    /// Returns the state before any browser connected on this platform.
+    pub const fn initial() -> Self {
+        if cfg!(desktop) {
+            Self::Waiting
+        } else {
+            Self::Unsupported
+        }
+    }
+
+    /// Returns what keeps the tab from playing, or `None` while it can play.
+    pub const fn issue(self) -> Option<SessionIssue> {
+        match self {
+            Self::Unsupported | Self::Waiting => Some(SessionIssue::YoutubePlayerUnavailable),
+            Self::Outdated => Some(SessionIssue::YoutubeExtensionOutdated),
+            Self::Attention => Some(SessionIssue::YoutubeAttention),
+            Self::Cooldown => Some(SessionIssue::YoutubePlayerUnresponsive),
+            Self::Connected => None,
+        }
+    }
+}
+
+impl SessionIssue {
+    /// Returns whether the issue describes the tab player and ends with its recovery.
+    pub const fn is_tab_player(self) -> bool {
+        matches!(
+            self,
+            Self::YoutubePlayerUnavailable
+                | Self::YoutubeExtensionOutdated
+                | Self::YoutubeAttention
+                | Self::YoutubePlayerUnresponsive
+        )
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -131,6 +194,7 @@ pub struct SessionQueueEntry {
     pub weight: MusicWeight,
     pub snoozed_until: Option<i64>,
     pub snoozed_indefinitely: bool,
+    /// Replicated fact about the embedded player. Playback in a browser tab does not depend on it.
     pub embedding_blocked: bool,
     pub bound: bool,
     pub phase_allowed: bool,
@@ -151,6 +215,9 @@ pub struct SessionObservation {
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
     pub error: Option<String>,
+    /// An advertisement plays in the tab, so position and duration keep their last values.
+    #[serde(default)]
+    pub ad: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -175,6 +242,7 @@ pub enum SessionIntent {
     Order { order: PlaybackOrder },
     Online { online: bool },
     BrowserHost { available: bool },
+    TabPlayer { player: TabPlayer },
     Observe { observation: SessionObservation },
     Refresh,
     RetryContext,
@@ -285,6 +353,12 @@ pub struct SessionProjection {
     pub status: SessionStatus,
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
+    /// An advertisement plays in the YouTube tab instead of the selected source.
+    #[serde(default)]
+    pub ad: bool,
+    /// What the browser tab can do, which explains the entries that are passed over.
+    #[serde(default = "TabPlayer::initial")]
+    pub tab_player: TabPlayer,
     pub volume: f64,
     pub muted: bool,
     pub rate: f64,

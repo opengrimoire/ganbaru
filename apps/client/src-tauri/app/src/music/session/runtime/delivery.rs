@@ -68,6 +68,7 @@ impl Owner {
                                 position_ms: self.state.position_ms,
                                 duration_ms: self.state.duration_ms,
                                 error: self.state.error.clone(),
+                                ad: false,
                             });
                     }
                 }
@@ -111,12 +112,14 @@ impl Owner {
         }
         #[cfg(not(target_os = "ios"))]
         self.drain_native_delivery().await?;
-        let browser = self
-            .state
-            .current_entry()
-            .is_some_and(|entry| entry.backend == SessionBackend::Browser);
+        let target = self.state.current_entry().map(|entry| entry.backend);
+        let browser = target == Some(SessionBackend::Browser);
         #[cfg(not(target_os = "ios"))]
-        let authority = if browser && matches!(effect, SessionEffect::Load { .. }) {
+        let authority = if matches!(
+            target,
+            Some(SessionBackend::Browser | SessionBackend::YoutubeTab)
+        ) && matches!(effect, SessionEffect::Load { .. })
+        {
             self.native_delivery_authority(&SessionEffect::Stop {
                 generation: backend::effect_generation(&effect),
             })?
@@ -160,7 +163,7 @@ impl Owner {
             }
             backend::apply(
                 &self.app,
-                self.state.current_entry().map(|entry| entry.backend),
+                target,
                 effect,
                 #[cfg(not(target_os = "ios"))]
                 authority,

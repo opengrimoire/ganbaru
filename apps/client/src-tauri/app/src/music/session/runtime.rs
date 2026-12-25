@@ -590,7 +590,9 @@ pub(crate) async fn music_session_command(
     queue::validate_action_id(&request.action_id)?;
     if matches!(
         request.intent,
-        SessionIntent::Observe { .. } | SessionIntent::BrowserHost { .. }
+        SessionIntent::Observe { .. }
+            | SessionIntent::BrowserHost { .. }
+            | SessionIntent::TabPlayer { .. }
     ) {
         return Err(MusicLibraryError::validation(
             "intent",
@@ -703,8 +705,10 @@ impl Owner {
         self.device_id = device_id;
         self.frozen = false;
         let generation = self.state.generation.saturating_add(1);
+        let tab_player = self.state.tab_player;
         self.state = new_policy();
         self.state.generation = generation;
+        self.state.tab_player = tab_player;
         self.focus = None;
         #[cfg(desktop)]
         {
@@ -1020,6 +1024,7 @@ impl Owner {
         next.revision = self.state.revision;
         next.queue_revision = self.state.queue_revision;
         next.browser_host = self.state.browser_host;
+        next.tab_player = self.state.tab_player;
         next.online = self.state.online;
         next.order = start.order;
         next.volume = start.volume;
@@ -1114,6 +1119,7 @@ impl Owner {
             intent,
             SessionIntent::Online { .. }
                 | SessionIntent::BrowserHost { .. }
+                | SessionIntent::TabPlayer { .. }
                 | SessionIntent::Refresh
                 | SessionIntent::Observe { .. }
         ) {

@@ -4,12 +4,12 @@ use std::collections::HashMap;
 
 /// SQL predicate over `item` that matches the native queue policy: a local file plays when this
 /// device observed it available, and a YouTube video plays unless its replicated resolution state
-/// is `embedding-blocked` or `unavailable`. Device availability of a YouTube video is never used,
-/// so every device counts a synced video the same way.
+/// is `unavailable`. An embedding block does not matter to a video that plays on its own page. Device
+/// availability of a YouTube video is never used, so every device counts a synced video the same way.
 macro_rules! item_playable_sql {
     () => {
         "(CASE WHEN item.source_kind = 'youtube-video'
-              THEN COALESCE(item.youtube_resolution_state, '') NOT IN ('embedding-blocked', 'unavailable')
+              THEN COALESCE(item.youtube_resolution_state, '') <> 'unavailable'
               ELSE item.availability = 'available' END)"
     };
 }
@@ -29,7 +29,7 @@ macro_rules! item_issue_sql {
 macro_rules! item_unavailable_sql {
     () => {
         "(CASE WHEN item.source_kind = 'youtube-video'
-              THEN COALESCE(item.youtube_resolution_state, '') IN ('embedding-blocked', 'unavailable')
+              THEN COALESCE(item.youtube_resolution_state, '') = 'unavailable'
               ELSE item.availability = 'unavailable' END)"
     };
 }

@@ -378,6 +378,9 @@ pub struct MusicYouTubePlaylistSnapshotWrite {
     pub video_ids: Vec<String>,
     #[serde(default)]
     pub videos: Vec<MusicYouTubePlaylistVideoWrite>,
+    /// Whether the playlist may hold more videos than the listed ones, so the absence of a video
+    /// says nothing about it.
+    pub partial: bool,
     pub resolved_at_ms: i64,
 }
 
@@ -387,6 +390,8 @@ pub struct MusicYouTubePlaylistVideoWrite {
     pub video_id: String,
     pub title: String,
     pub channel: String,
+    /// `None` keeps the stored duration.
+    pub duration_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

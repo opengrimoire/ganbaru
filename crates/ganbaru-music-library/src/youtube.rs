@@ -112,7 +112,7 @@ pub async fn apply_playlist_snapshot(
                 video_id: video_id.clone(),
                 title: video_metadata.map_or_else(String::new, |video| video.title.clone()),
                 channel: video_metadata.map_or_else(String::new, |video| video.channel.clone()),
-                duration_ms: None,
+                duration_ms: video_metadata.and_then(|video| video.duration_ms),
                 resolution_state: if video_metadata.is_some() {
                     MusicYouTubeResolutionState::Ready
                 } else {
@@ -147,16 +147,17 @@ pub async fn apply_playlist_snapshot(
         .map_err(|error| MusicLibraryError::database("save YouTube playlist order", error))?;
         super::search::refresh_item(&mut transaction, &item_id).await?;
     }
-    sqlx::query(
-        "UPDATE music_source_collection_items
-         SET missing_from_latest_snapshot = 1
-         WHERE collection_id = ? AND last_seen_generation < ?",
-    )
-    .bind(&collection_id)
-    .bind(generation)
-    .execute(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("reconcile YouTube playlist snapshot", error))?;
+    if request.partial {
+        order_unlisted_items(
+            &mut transaction,
+            &collection_id,
+            generation,
+            unique_video_ids.len(),
+        )
+        .await?;
+    } else {
+        mark_unlisted_items_missing(&mut transaction, &collection_id, generation).await?;
+    }
     sqlx::query(
         "UPDATE music_source_collections
          SET refresh_state = 'idle', last_successful_refresh_at_ms = ?,
@@ -182,6 +183,55 @@ pub async fn apply_playlist_snapshot(
         repeated_video_count: repeated_video_count as i64,
         generation,
     })
+}
+
+async fn mark_unlisted_items_missing(
+    transaction: &mut Transaction<'_, Sqlite>,
+    collection_id: &str,
+    generation: i64,
+) -> MusicLibraryResult<()> {
+    sqlx::query(
+        "UPDATE music_source_collection_items
+         SET missing_from_latest_snapshot = 1
+         WHERE collection_id = ? AND last_seen_generation < ?",
+    )
+    .bind(collection_id)
+    .bind(generation)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|error| MusicLibraryError::database("reconcile YouTube playlist snapshot", error))?;
+    Ok(())
+}
+
+/// Places the present items that a partial snapshot does not list after the listed ones, in their
+/// existing order. Positions sync, so rows that keep theirs are not written.
+async fn order_unlisted_items(
+    transaction: &mut Transaction<'_, Sqlite>,
+    collection_id: &str,
+    generation: i64,
+    listed_count: usize,
+) -> MusicLibraryResult<()> {
+    sqlx::query(
+        "UPDATE music_source_collection_items AS target
+         SET source_position = ordered.position
+         FROM (
+            SELECT item_id,
+                   ? + ROW_NUMBER() OVER (ORDER BY source_position, item_id) - 1 AS position
+            FROM music_source_collection_items
+            WHERE collection_id = ? AND last_seen_generation < ?
+              AND missing_from_latest_snapshot = 0
+         ) AS ordered
+         WHERE target.collection_id = ? AND target.item_id = ordered.item_id
+           AND target.source_position <> ordered.position",
+    )
+    .bind(listed_count as i64)
+    .bind(collection_id)
+    .bind(generation)
+    .bind(collection_id)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|error| MusicLibraryError::database("order unlisted YouTube videos", error))?;
+    Ok(())
 }
 
 pub async fn report_source_failure(
@@ -517,9 +567,13 @@ fn validate_video_write(request: &MusicYouTubeVideoWrite) -> MusicLibraryResult<
     validate_text(&request.title, "title", MAX_YOUTUBE_TITLE_CHARS)?;
     validate_text(&request.channel, "channel", MAX_YOUTUBE_CHANNEL_CHARS)?;
     validate_time(request.resolved_at_ms, "resolvedAt")?;
-    if request.duration_ms.is_some_and(|duration| duration < 0) {
+    validate_duration(request.duration_ms, "durationMs")
+}
+
+fn validate_duration(duration_ms: Option<i64>, field: &str) -> MusicLibraryResult<()> {
+    if duration_ms.is_some_and(|duration| duration < 0) {
         return Err(MusicLibraryError::validation(
-            "durationMs",
+            field,
             "must be zero or greater",
         ));
     }
@@ -559,6 +613,7 @@ fn validate_playlist_snapshot(
             &format!("videos[{index}].channel"),
             MAX_YOUTUBE_CHANNEL_CHARS,
         )?;
+        validate_duration(video.duration_ms, &format!("videos[{index}].durationMs"))?;
         if !video_ids.contains(&video.video_id) || !metadata_ids.insert(video.video_id.as_str()) {
             return Err(MusicLibraryError::validation(
                 "videos",
@@ -716,6 +771,7 @@ mod tests {
             name: "Focus soundtrack".to_string(),
             video_ids: video_ids.into_iter().map(str::to_string).collect(),
             videos: Vec::new(),
+            partial: false,
             resolved_at_ms: 1_700_000_000_000,
         }
     }
@@ -890,6 +946,7 @@ mod tests {
                 video_id: "01L4CFQdrWA".to_string(),
                 title: "Endless Embrace".to_string(),
                 channel: "MYTH & ROID - Topic".to_string(),
+                duration_ms: Some(240_000),
             });
             apply_playlist_snapshot(&pool, request).await.unwrap();
 
@@ -914,6 +971,121 @@ mod tests {
             .unwrap();
             assert_eq!(unresolved.0, "unknown");
             assert_eq!(unresolved.1, "resolving");
+        });
+    }
+
+    async fn positions(pool: &SqlitePool) -> Vec<(String, i64, bool)> {
+        sqlx::query_as(
+            "SELECT item.youtube_video_id, source_item.source_position,
+                    source_item.missing_from_latest_snapshot
+             FROM music_source_collection_items AS source_item
+             JOIN music_library_items AS item ON item.id = source_item.item_id
+             ORDER BY source_item.source_position, item.youtube_video_id",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    #[test]
+    fn a_partial_snapshot_keeps_unlisted_videos_after_the_listed_ones() {
+        crate::test_support::block_on(async {
+            let pool = pool().await;
+            apply_playlist_snapshot(
+                &pool,
+                snapshot(vec![
+                    "gone_567890",
+                    "first_67890",
+                    "other_67890",
+                    "third_67890",
+                ]),
+            )
+            .await
+            .unwrap();
+            apply_playlist_snapshot(
+                &pool,
+                snapshot(vec!["first_67890", "other_67890", "third_67890"]),
+            )
+            .await
+            .unwrap();
+            let gone = ("gone_567890".to_string(), 0, true);
+            assert!(positions(&pool).await.contains(&gone));
+
+            let mut partial = snapshot(vec!["third_67890", "fresh_67890"]);
+            partial.partial = true;
+            apply_playlist_snapshot(&pool, partial.clone())
+                .await
+                .unwrap();
+            let expected = vec![
+                gone,
+                ("third_67890".to_string(), 0, false),
+                ("fresh_67890".to_string(), 1, false),
+                ("first_67890".to_string(), 2, false),
+                ("other_67890".to_string(), 3, false),
+            ];
+            assert_eq!(positions(&pool).await, expected);
+
+            sqlx::raw_sql(
+                "CREATE TEMP TABLE moved (item_id TEXT);
+                 CREATE TEMP TRIGGER watch_moves AFTER UPDATE ON music_source_collection_items
+                 WHEN old.source_position IS NOT new.source_position
+                 BEGIN INSERT INTO moved VALUES (new.item_id); END;",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            apply_playlist_snapshot(&pool, partial).await.unwrap();
+            assert_eq!(positions(&pool).await, expected);
+            let moved: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM moved")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(moved, 0);
+
+            apply_playlist_snapshot(&pool, snapshot(vec!["third_67890"]))
+                .await
+                .unwrap();
+            assert_eq!(
+                positions(&pool)
+                    .await
+                    .into_iter()
+                    .filter(|(_, _, missing)| !missing)
+                    .collect::<Vec<_>>(),
+                [("third_67890".to_string(), 0, false)]
+            );
+        });
+    }
+
+    #[test]
+    fn playlist_durations_are_saved_and_kept_when_not_listed() {
+        crate::test_support::block_on(async {
+            let pool = pool().await;
+            let listed = |duration_ms| {
+                let mut request = snapshot(vec!["abcDEF_1234"]);
+                request.videos.push(MusicYouTubePlaylistVideoWrite {
+                    video_id: "abcDEF_1234".to_string(),
+                    title: "Song".to_string(),
+                    channel: String::new(),
+                    duration_ms,
+                });
+                request
+            };
+            for duration_ms in [Some(61_000), None] {
+                apply_playlist_snapshot(&pool, listed(duration_ms))
+                    .await
+                    .unwrap();
+                let stored: Option<i64> =
+                    sqlx::query_scalar("SELECT duration_ms FROM music_library_items")
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                assert_eq!(stored, Some(61_000));
+            }
+            assert!(
+                apply_playlist_snapshot(&pool, listed(Some(-1)))
+                    .await
+                    .is_err()
+            );
         });
     }
 

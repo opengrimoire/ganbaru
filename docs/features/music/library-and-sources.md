@@ -61,7 +61,7 @@ An artwork override is a copy of the picked image under `assets/music/artwork/`,
 
 Stored title, artist, and album text is capped at 500 characters, and longer tag or import text is truncated. A crafted file or transfer therefore never blocks a scan or bloats the library.
 
-YouTube thumbnails stay in a size-bounded, device-local cache outside the vault that expires within 30 days. They are not transformed and are excluded from vault backups and transfers.
+YouTube thumbnails stay in a size-bounded, device-local cache outside the vault that expires within 30 days. They are excluded from vault backups and transfers. YouTube's rules forbid altering a thumbnail, so the app shows it whole and never crops it. The app uses the 16:9 pictures that YouTube publishes, because the 4:3 ones carry black bands.
 
 ## Source health
 

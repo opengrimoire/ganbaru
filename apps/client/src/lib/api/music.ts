@@ -168,9 +168,12 @@ export async function getYouTubeMetadata(
   });
 }
 
+/** The YouTube picture a view needs: `small` for lists and previews, `large` for the player. */
+export type YouTubeThumbnailSize = "small" | "large";
+
 /** Loads a validated YouTube thumbnail from the device-local image cache. */
-export async function getYouTubeThumbnail(videoId: string): Promise<string | null> {
-  return invoke("music_youtube_thumbnail", { videoId });
+export async function getYouTubeThumbnail(videoId: string, size: YouTubeThumbnailSize): Promise<string | null> {
+  return invoke("music_youtube_thumbnail", { videoId, size });
 }
 
 /**

@@ -14,7 +14,7 @@
     const videoId = thumbnailVideoId;
     let current = true;
     thumbnailUrl = null;
-    if (videoId) void musicYouTubeThumbnailDataUrl(videoId).then((url) => { if (current) thumbnailUrl = url; });
+    if (videoId) void musicYouTubeThumbnailDataUrl(videoId, "small").then((url) => { if (current) thumbnailUrl = url; });
     return () => { current = false; };
   });
 </script>
@@ -22,7 +22,7 @@
 <section class="youtube-preview" aria-label={preview.title}>
   <div class="youtube-summary">
     <span class="youtube-thumbnail">
-      {#if thumbnailUrl}<img src={thumbnailUrl} alt="" class="h-full w-full object-cover" />{:else}<SquarePlay size={20} strokeWidth={1.5} />{/if}
+      {#if thumbnailUrl}<img src={thumbnailUrl} alt="" class="h-full w-full object-contain" />{:else}<SquarePlay size={20} strokeWidth={1.5} />{/if}
     </span>
     <div class="min-w-0 flex-1">
       <strong class="block truncate text-sm">{preview.title}</strong>

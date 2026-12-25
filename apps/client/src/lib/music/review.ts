@@ -62,7 +62,7 @@ export function musicReviewArtworkDataUrl(
     return musicArtworkAssetDataUrl(detail.item.artworkOverride);
   }
   if (detail.item.sourceKind === "youtube-video" && detail.item.youtubeVideoId) {
-    return musicYouTubeThumbnailDataUrl(detail.item.youtubeVideoId);
+    return musicYouTubeThumbnailDataUrl(detail.item.youtubeVideoId, "small");
   }
   const source = musicReviewSource(detail, bindings);
   if (!source || source.kind !== "local-file") return Promise.resolve(null);

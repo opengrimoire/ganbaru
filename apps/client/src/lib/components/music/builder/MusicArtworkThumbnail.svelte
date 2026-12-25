@@ -35,7 +35,7 @@
           ? musicArtworkDataUrl(source.path)
           : musicEmbeddedArtworkDataUrl(source.path, source.identity)
       : youtubeVideoId
-        ? musicYouTubeThumbnailDataUrl(youtubeVideoId)
+        ? musicYouTubeThumbnailDataUrl(youtubeVideoId, "small")
         : null;
     if (!load) return;
     void load.then((url) => {

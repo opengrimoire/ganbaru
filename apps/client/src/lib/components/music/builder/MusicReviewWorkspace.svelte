@@ -800,7 +800,7 @@
   .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: var(--text-xs); font-weight: 600; }
   .review-action:disabled { cursor: not-allowed; }
   .review-action:disabled:not(.review-save) { opacity: 0.4; }
-  .review-media-youtube { width: 9.3333rem; }
+  .review-media-youtube { width: calc(7rem * 16 / 9); }
   .review-controls-locked :global(button),
   .review-controls-locked :global(input),
   .review-controls-locked :global([role="button"]) { cursor: not-allowed !important; opacity: 0.38; }
@@ -809,6 +809,7 @@
     .review-toolbar-actions { flex-wrap: nowrap; column-gap: 0.125rem; }
     .review-toolbar-action { gap: 0.25rem; padding-inline: 0.375rem; }
     .review-audition { padding: 0.625rem; }
+    .review-media-youtube { height: calc(9.3333rem * 9 / 16); width: 9.3333rem; }
   }
   /* The compact workspace scrolls as a whole on short screens, while the browser keeps a bounded height of its own. */
   .review-compact { overflow-y: auto; }
@@ -816,7 +817,7 @@
   @container (width < 380px) {
     .review-player { align-items: flex-start; }
     .review-media { height: 5rem; width: 5rem; }
-    .review-media-youtube { width: 6.6667rem; }
+    .review-media-youtube { height: calc(6.6667rem * 9 / 16); width: 6.6667rem; }
     .review-play { height: 2rem; width: 2rem; }
   }
   @container (width >= 620px) and (width < 860px) {

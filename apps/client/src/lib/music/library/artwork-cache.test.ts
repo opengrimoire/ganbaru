@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { getYouTubeThumbnail, loadArtworkDataUrl, loadEmbeddedArtworkDataUrl } = vi.hoisted(() => ({
-  getYouTubeThumbnail: vi.fn(async (videoId: string) => `data:image/jpeg,${videoId}`),
+  getYouTubeThumbnail: vi.fn(async (videoId: string, size: string) => `data:image/jpeg,${videoId},${size}`),
   loadArtworkDataUrl: vi.fn(async (path: string) => `data:image/mock,${path}`),
   loadEmbeddedArtworkDataUrl: vi.fn(async (path: string) => `data:image/embedded,${path}`),
 }));
@@ -58,26 +58,40 @@ describe("music artwork cache", () => {
   });
 
   it("shares visible YouTube requests and bounds their memory cache", async () => {
-    const first = musicYouTubeThumbnailDataUrl("abcDEF_1234");
-    const second = musicYouTubeThumbnailDataUrl("abcDEF_1234");
+    const first = musicYouTubeThumbnailDataUrl("abcDEF_1234", "small");
+    const second = musicYouTubeThumbnailDataUrl("abcDEF_1234", "small");
     expect(first).toBe(second);
     await first;
     expect(getYouTubeThumbnail).toHaveBeenCalledOnce();
 
     for (let index = 0; index < 96; index += 1) {
-      await musicYouTubeThumbnailDataUrl(String(index).padStart(11, "0"));
+      await musicYouTubeThumbnailDataUrl(String(index).padStart(11, "0"), "small");
     }
-    await musicYouTubeThumbnailDataUrl("abcDEF_1234");
+    await musicYouTubeThumbnailDataUrl("abcDEF_1234", "small");
     expect(getYouTubeThumbnail).toHaveBeenCalledTimes(98);
+  });
+
+  it("keeps few large YouTube pictures and never lets them replace the small ones", async () => {
+    expect(await musicYouTubeThumbnailDataUrl("abcDEF_1234", "small")).toBe("data:image/jpeg,abcDEF_1234,small");
+    expect(await musicYouTubeThumbnailDataUrl("abcDEF_1234", "large")).toBe("data:image/jpeg,abcDEF_1234,large");
+    for (let index = 0; index < 4; index += 1) {
+      await musicYouTubeThumbnailDataUrl(String(index).padStart(11, "0"), "large");
+    }
+    expect(getYouTubeThumbnail).toHaveBeenCalledTimes(6);
+
+    await musicYouTubeThumbnailDataUrl("abcDEF_1234", "small");
+    expect(getYouTubeThumbnail).toHaveBeenCalledTimes(6);
+    await musicYouTubeThumbnailDataUrl("abcDEF_1234", "large");
+    expect(getYouTubeThumbnail).toHaveBeenCalledTimes(7);
   });
 
   it("rechecks native storage when a long-running thumbnail memory entry expires", async () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
-      await musicYouTubeThumbnailDataUrl("abcDEF_1234");
+      await musicYouTubeThumbnailDataUrl("abcDEF_1234", "small");
       clock.mockReturnValue(now + 21 * 60 * 60 * 1000);
-      await musicYouTubeThumbnailDataUrl("abcDEF_1234");
+      await musicYouTubeThumbnailDataUrl("abcDEF_1234", "small");
       expect(getYouTubeThumbnail).toHaveBeenCalledTimes(2);
     } finally {
       clock.mockRestore();

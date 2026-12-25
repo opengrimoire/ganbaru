@@ -122,7 +122,7 @@
 
 <style>
   .music-builder-row {
-    --music-youtube-artwork-width: 3.6667rem;
+    --music-youtube-artwork-width: calc(2.75rem * 16 / 9);
     display: flex;
     position: relative;
     height: 4rem;

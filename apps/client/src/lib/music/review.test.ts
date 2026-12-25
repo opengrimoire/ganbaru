@@ -91,7 +91,7 @@ describe("music review helpers", () => {
     youtubeDetail.item.youtubeVideoId = "abcDEF_1234";
 
     expect(await musicReviewArtworkDataUrl(youtubeDetail, [])).toBe("youtube:abcDEF_1234");
-    expect(musicYouTubeThumbnailDataUrl).toHaveBeenCalledWith("abcDEF_1234");
+    expect(musicYouTubeThumbnailDataUrl).toHaveBeenCalledWith("abcDEF_1234", "small");
 
     youtubeDetail.item.artworkOverride = managedArtwork;
     expect(await musicReviewArtworkDataUrl(youtubeDetail, [])).toBe(`asset:${managedArtwork}`);

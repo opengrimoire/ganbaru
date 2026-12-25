@@ -15,5 +15,5 @@ export function musicArtworkTrack(source: MusicSource): MusicArtworkTrack | null
 /** Loads the cover of whatever the player presents: the stored thumbnail of a video, or the cover of a local track. */
 export const loadPlayerArtwork: MusicTrackArtworkLoader = (track, generation) =>
   track.kind === "youtube-video"
-    ? musicYouTubeThumbnailDataUrl(track.videoId)
+    ? musicYouTubeThumbnailDataUrl(track.videoId, "large")
     : loadTrackArtwork(track, generation);

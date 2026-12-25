@@ -361,3 +361,20 @@ fn an_oversized_extension_status_file_reads_as_disconnected_without_being_read_w
     );
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn an_extension_contact_needs_a_valid_time_and_a_message_type() {
+    let contact = super::super::state_files::extension_contact(
+        r#"{"lastSeenAt":"2026-05-26T00:00:05.000Z","lastMessageType":"get_state"}"#,
+    )
+    .unwrap();
+    assert_eq!(contact.message_type, "get_state");
+    assert_eq!(contact.at.to_rfc3339(), "2026-05-26T00:00:05+00:00");
+    for contents in [
+        "",
+        r#"{"lastSeenAt":"yesterday","lastMessageType":"get_state"}"#,
+        r#"{"lastSeenAt":"2026-05-26T00:00:05.000Z","lastMessageType":null}"#,
+    ] {
+        assert!(super::super::state_files::extension_contact(contents).is_none());
+    }
+}

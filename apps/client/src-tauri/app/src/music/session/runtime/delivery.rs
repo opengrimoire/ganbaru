@@ -28,6 +28,8 @@ impl Owner {
                 self.state.issue = Some(SessionIssue::SourceFailure);
                 let source_failure = error.is_source_failure();
                 self.state.error = Some(error.to_string());
+                #[cfg(desktop)]
+                self.tab.leave(std::time::Instant::now());
                 if self
                     .state
                     .current_entry()
@@ -93,6 +95,10 @@ impl Owner {
         #[cfg(not(target_os = "ios"))]
         self.follow_music_with_soundscape(prior_status).await;
         self.publish(queue_changed)?;
+        #[cfg(desktop)]
+        if queue_changed {
+            self.open_tab_for_queue().await;
+        }
         Ok(())
     }
 
@@ -114,6 +120,16 @@ impl Owner {
         self.drain_native_delivery().await?;
         let target = self.state.current_entry().map(|entry| entry.backend);
         let browser = target == Some(SessionBackend::Browser);
+        #[cfg(desktop)]
+        if target != Some(SessionBackend::YoutubeTab)
+            && matches!(
+                effect,
+                SessionEffect::Load { .. } | SessionEffect::Stop { .. }
+            )
+        {
+            // The tab falls silent before anything else starts.
+            self.tab.leave(std::time::Instant::now());
+        }
         #[cfg(not(target_os = "ios"))]
         let authority = if matches!(
             target,
@@ -161,6 +177,12 @@ impl Owner {
                     )
                     .map_err(|error| error.to_string())?;
             }
+            #[cfg(desktop)]
+            let tab = if target == Some(SessionBackend::YoutubeTab) {
+                Some((self.native_delivery_authority(&effect)?, effect.clone()))
+            } else {
+                None
+            };
             backend::apply(
                 &self.app,
                 target,
@@ -168,7 +190,17 @@ impl Owner {
                 #[cfg(not(target_os = "ios"))]
                 authority,
             )
-            .await
+            .await?;
+            #[cfg(desktop)]
+            if let Some((admitted, effect)) = tab {
+                if !admitted() {
+                    return Err("Music playback authority ended before the tab got it".into());
+                }
+                self.tab
+                    .apply(&effect, std::time::Instant::now())
+                    .map_err(backend::Failure::Source)?;
+            }
+            Ok(())
         }
     }
 

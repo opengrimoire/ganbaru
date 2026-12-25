@@ -272,6 +272,30 @@ impl SessionPolicy {
             .find(|index| eligible.binary_search(index).is_ok())
     }
 
+    fn explicit_index(&self, item: &str) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|entry| entry.item_id.as_deref().unwrap_or(&entry.source.identity) == item)
+    }
+
+    /// Returns whether a queue that went through [`Self::initial`] cannot start as asked, only
+    /// because no browser can play.
+    pub fn start_waits_for_tab_player(&self, explicit_item: Option<&str>, now_ms: i64) -> bool {
+        explicit_item
+            .and_then(|id| self.explicit_index(id))
+            .is_some_and(|index| self.waits_for_tab_player(index, true, now_ms))
+            || (self.current.is_none() && self.issue.is_some_and(SessionIssue::is_tab_player))
+    }
+
+    /// Keeps the current playback and names what the refused start needs.
+    pub fn refuse_start(&mut self) -> Transition {
+        self.issue = self.tab_player.issue();
+        self.finish(Transition {
+            changed: true,
+            ..Transition::default()
+        })
+    }
+
     pub fn initial(
         &mut self,
         explicit_item: Option<&str>,
@@ -280,11 +304,7 @@ impl SessionPolicy {
         now_ms: i64,
     ) -> Transition {
         self.autoplay_requested = autoplay;
-        let explicit = explicit_item.and_then(|id| {
-            self.queue
-                .iter()
-                .position(|entry| entry.item_id.as_deref().unwrap_or(&entry.source.identity) == id)
-        });
+        let explicit = explicit_item.and_then(|id| self.explicit_index(id));
         let eligible = self.eligible(now_ms);
         let avoid = avoid_item.and_then(|id| {
             self.queue

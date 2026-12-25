@@ -27,6 +27,10 @@ pub(crate) use context::{quiet_check_vault_work, read_snapshot as read_calendar_
 mod context_soundscape;
 mod delivery;
 mod focus;
+#[cfg(desktop)]
+mod tab;
+#[cfg(desktop)]
+pub(crate) use tab::{release_youtube_tab, show_youtube_tab};
 #[cfg(test)]
 mod tests;
 
@@ -84,6 +88,12 @@ enum Request {
     Focus(ganbaru_pomodoro::CommittedFocusEffect),
     #[cfg(desktop)]
     CalendarChanged,
+    #[cfg(desktop)]
+    Tab(crate::music::youtube_tab::LinkEvent),
+    #[cfg(desktop)]
+    ShowTab,
+    #[cfg(desktop)]
+    CloseTab,
     #[cfg(target_os = "android")]
     BackendUnavailable {
         session_id: String,
@@ -128,6 +138,8 @@ struct Owner {
     lifecycle: LifecycleControl,
     #[cfg(desktop)]
     completion_duck: Option<completion::CompletionDuck>,
+    #[cfg(desktop)]
+    tab: tab::TabDriver,
     /// Music volume setting last pushed to the soundscape engine, which plays relative to it.
     #[cfg(not(target_os = "ios"))]
     soundscape_master: Option<f64>,
@@ -199,6 +211,8 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
     let (sender, mut receiver) = mpsc::channel::<Message>(MESSAGE_CAPACITY);
     let lifecycle = LifecycleControl::new();
     let mut lifecycle_receiver = lifecycle.subscribe();
+    #[cfg(desktop)]
+    let tab = tab::setup(app, sender.clone());
     app.manage(MusicSessionState {
         sender,
         lifecycle: lifecycle.clone(),
@@ -225,6 +239,8 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             lifecycle,
             #[cfg(desktop)]
             completion_duck: None,
+            #[cfg(desktop)]
+            tab,
             #[cfg(not(target_os = "ios"))]
             soundscape_master: None,
         };
@@ -706,6 +722,8 @@ impl Owner {
         self.frozen = false;
         let generation = self.state.generation.saturating_add(1);
         let tab_player = self.state.tab_player;
+        #[cfg(desktop)]
+        let tab_player = self.tab.player().unwrap_or(tab_player);
         self.state = new_policy();
         self.state.generation = generation;
         self.state.tab_player = tab_player;
@@ -757,6 +775,8 @@ impl Owner {
             let transition = persistence::restore(&mut restored, &saved, selection, now_ms());
             self.commit(restored, transition, None, true).await?;
         }
+        #[cfg(desktop)]
+        self.open_tab_for_library().await;
         self.publish(true)?;
         Ok(())
     }
@@ -813,6 +833,21 @@ impl Owner {
             #[cfg(desktop)]
             Request::CalendarChanged => {
                 self.calendar.poll_now();
+                return Ok(self.state.projection(false, now_ms()));
+            }
+            #[cfg(desktop)]
+            Request::Tab(event) => {
+                self.receive_tab_event(event).await?;
+                return Ok(self.state.projection(false, now_ms()));
+            }
+            #[cfg(desktop)]
+            Request::ShowTab => {
+                self.show_tab()?;
+                return Ok(self.state.projection(false, now_ms()));
+            }
+            #[cfg(desktop)]
+            Request::CloseTab => {
+                self.close_tab();
                 return Ok(self.state.projection(false, now_ms()));
             }
             request => request,
@@ -993,7 +1028,7 @@ impl Owner {
             #[cfg(desktop)]
             Request::ReleaseWindow { .. } => (),
             #[cfg(desktop)]
-            Request::CalendarChanged => (),
+            Request::CalendarChanged | Request::Tab(_) | Request::ShowTab | Request::CloseTab => (),
         }
         Ok(self.state.projection(include_queue, now_ms()))
     }
@@ -1058,6 +1093,29 @@ impl Owner {
             None
         };
         let mut transition = next.initial(selected.as_deref(), avoid, start.autoplay, now_ms());
+        #[cfg(desktop)]
+        if self.state.current.is_some()
+            && next.start_waits_for_tab_player(selected.as_deref(), now_ms())
+        {
+            // What plays now is worth more than a queue that cannot start.
+            let mut kept = self.state.clone();
+            let transition = kept.refuse_start();
+            persistence::commit_in_transaction(
+                &mut transaction,
+                &self.device_id,
+                &kept,
+                &transition,
+                Some((&start.action_id, &hash)),
+                now_ms(),
+            )
+            .await?;
+            transaction
+                .commit()
+                .await
+                .map_err(|error| MusicLibraryError::database("keep music queue", error))?;
+            crate::music::youtube_tab::open_or_log(&self.app).await;
+            return self.install(kept, transition).await;
+        }
         if start.resume
             && self.state.definition == next.definition
             && self.state.current == next.current
@@ -1151,15 +1209,20 @@ impl Owner {
         let reconnect = false;
         #[cfg(not(target_os = "ios"))]
         let mut prepared = if reconnect
-            || (matches!(
-                self.state.issue,
-                Some(SessionIssue::Interrupted | SessionIssue::Restored)
-            ) && matches!(intent, SessionIntent::Play | SessionIntent::Toggle)
+            || (matches!(intent, SessionIntent::Play | SessionIntent::Toggle)
                 && self
                     .state
                     .current_entry()
-                    .is_some_and(|entry| entry.backend == SessionBackend::NativeAudio))
-        {
+                    .is_some_and(|entry| match entry.backend {
+                        SessionBackend::NativeAudio => matches!(
+                            self.state.issue,
+                            Some(SessionIssue::Interrupted | SessionIssue::Restored)
+                        ),
+                        SessionBackend::YoutubeTab => {
+                            self.state.issue == Some(SessionIssue::Interrupted)
+                        }
+                        SessionBackend::Browser => false,
+                    })) {
             next.reconnect_backend()
         } else {
             Transition::default()
@@ -1427,6 +1490,9 @@ impl Owner {
         self.subscriptions.expire(now_ms());
         self.subscriptions.flush(now_ms());
         if self.frozen || self.lifecycle.is_revoked() {
+            // The tab still closes on time. What it reports belongs to a vault that is leaving.
+            #[cfg(desktop)]
+            self.tab.tick(std::time::Instant::now());
             return Ok(());
         }
         #[cfg(not(target_os = "ios"))]
@@ -1447,6 +1513,10 @@ impl Owner {
                 self.ensure_context().await?;
             }
         }
+        #[cfg(desktop)]
+        let tab_events = self.tab.tick(std::time::Instant::now());
+        #[cfg(desktop)]
+        self.follow_tab(tab_events).await?;
         #[cfg(desktop)]
         self.poll_completion().await?;
         self.expire_focus().await?;

@@ -392,6 +392,30 @@ pub(super) fn write_text_file_atomically(
     write_result
 }
 
+/// The last message that the messaging host got from the browser extension.
+pub(crate) struct ExtensionContact {
+    pub at: DateTime<Utc>,
+    pub message_type: String,
+}
+
+/// Returns the last contact, or `None` when no valid record of one exists.
+pub(crate) fn last_extension_contact<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Option<ExtensionContact> {
+    let contents = read_bounded_state(&extension_connection_path(app).ok()?)?;
+    extension_contact(&contents)
+}
+
+pub(super) fn extension_contact(contents: &str) -> Option<ExtensionContact> {
+    let record: DistractionsExtensionConnectionFile = serde_json::from_str(contents).ok()?;
+    Some(ExtensionContact {
+        at: DateTime::parse_from_rfc3339(&record.last_seen_at)
+            .ok()?
+            .with_timezone(&Utc),
+        message_type: record.last_message_type?,
+    })
+}
+
 /// Extension connection status recorded at `path` by the native messaging host. An oversized or
 /// unreadable record reads as disconnected, like any other invalid record.
 pub(super) fn extension_status_at(

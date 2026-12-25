@@ -707,6 +707,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::media_server::music_youtube_host_url,
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
+            music::youtube_tab::music_youtube_tab_read_playlist,
+            music::youtube_tab::music_youtube_tab_show,
             music::player::media_player_probe,
             music::path_authority::music_confirm_local_sources,
             music::soundscape::music_soundscape_start,
@@ -1341,6 +1343,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             app_handle
                 .state::<chat::preview::ChatBrowserManager>()
                 .close_all(app_handle);
+            tauri::async_runtime::block_on(music::youtube_tab::finish(app_handle));
             app_handle.state::<sync::lan::CoordinatorLifecycle>().stop();
             app_handle
                 .state::<sync::lan::MemberListenerLifecycle>()

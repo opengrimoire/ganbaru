@@ -475,6 +475,8 @@ commands.allow = [
   "music_youtube_native_close",
   "music_youtube_native_open",
   "music_youtube_native_post",
+  "music_youtube_tab_read_playlist",
+  "music_youtube_tab_show",
   "music_youtube_thumbnail",
   "navigation_filter_names",
   "navigation_search_close",

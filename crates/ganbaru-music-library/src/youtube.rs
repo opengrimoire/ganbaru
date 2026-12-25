@@ -35,6 +35,20 @@ pub async fn duplicate_video_count(
     .map_err(|error| MusicLibraryError::database("count known YouTube videos", error))
 }
 
+/// Returns whether the library has any YouTube video.
+///
+/// # Errors
+///
+/// Returns an error when the library cannot be read.
+pub async fn has_videos(pool: &SqlitePool) -> MusicLibraryResult<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM music_library_items WHERE youtube_video_id IS NOT NULL)",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|error| MusicLibraryError::database("look for YouTube videos", error))
+}
+
 pub async fn upsert_video(
     pool: &SqlitePool,
     request: MusicYouTubeVideoWrite,

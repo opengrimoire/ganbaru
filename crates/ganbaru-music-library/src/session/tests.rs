@@ -705,3 +705,33 @@ fn a_review_checkpoint_keeps_the_current_player_and_network_state() {
     assert_eq!(state.status, SessionStatus::Paused);
     assert_eq!(state.issue, Some(SessionIssue::YoutubePlayerUnavailable));
 }
+
+#[test]
+fn a_start_that_needs_a_browser_is_refused_without_touching_the_current_playback() {
+    let mut playing = session(1);
+    playing.initial(None, None, true, 100);
+    playing.apply(observe(&playing, 1, SessionStatus::Playing, 10), 110);
+    playing.tab_player = TabPlayer::Waiting;
+    for (tabs, explicit, refused) in [
+        (vec![1], Some("item-1"), true),
+        (vec![1], Some("item-0"), false),
+        (vec![1], None, false),
+        (vec![0, 1], None, true),
+    ] {
+        let mut next = session(2);
+        use_tab(&mut next, &tabs);
+        next.tab_player = TabPlayer::Waiting;
+        next.initial(explicit, None, true, 120);
+        assert_eq!(
+            next.start_waits_for_tab_player(explicit, 120),
+            refused,
+            "{tabs:?} {explicit:?}"
+        );
+    }
+    let revision = playing.revision;
+    let transition = playing.refuse_start();
+    assert!(transition.effects.is_empty() && transition.listening.is_empty());
+    assert!(playing.revision > revision);
+    assert_eq!(playing.status, SessionStatus::Playing);
+    assert_eq!(playing.issue, Some(SessionIssue::YoutubePlayerUnavailable));
+}

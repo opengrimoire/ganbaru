@@ -2362,6 +2362,7 @@ dependencies = [
  "ganbaru-themes",
  "ganbaru-voice-capture",
  "ganbaru-working-folders",
+ "ganbaru-youtube-tab",
  "gtk",
  "hyper",
  "hyper-util",

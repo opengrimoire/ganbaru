@@ -45,6 +45,8 @@ pub(crate) mod soundscape_service;
 pub(crate) mod sync;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod youtube;
+#[cfg(desktop)]
+pub(crate) mod youtube_tab;
 
 #[cfg(not(target_os = "ios"))]
 pub(crate) use media_server::setup_youtube_host;

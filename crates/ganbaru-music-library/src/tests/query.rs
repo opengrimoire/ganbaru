@@ -645,10 +645,6 @@ fn youtube_counts_and_issues_follow_the_replicated_resolution_state_not_device_a
                     "availability:item-4".to_string(),
                     "youtube-unavailable".to_string()
                 ),
-                (
-                    "availability:item-5".to_string(),
-                    "youtube-embedding-blocked".to_string()
-                ),
             ]
         );
     });

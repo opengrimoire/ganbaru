@@ -20,7 +20,7 @@ macro_rules! item_playable_sql {
 macro_rules! item_issue_sql {
     () => {
         "(CASE WHEN item.source_kind = 'youtube-video'
-              THEN COALESCE(item.youtube_resolution_state, '') IN ('embedding-blocked', 'unavailable', 'timed-out')
+              THEN COALESCE(item.youtube_resolution_state, '') IN ('unavailable', 'timed-out')
               ELSE item.availability IN ('missing', 'ambiguous', 'unavailable') END)"
     };
 }
@@ -700,7 +700,6 @@ pub async fn issues(
              FROM (
                 SELECT 'availability:' || item.id AS id,
                     CASE
-                        WHEN item.youtube_resolution_state = 'embedding-blocked' THEN 'youtube-embedding-blocked'
                         WHEN item.youtube_resolution_state = 'timed-out' THEN 'youtube-timed-out'
                         WHEN item.source_kind = 'youtube-video' THEN 'youtube-unavailable'
                         ELSE 'item-' || item.availability

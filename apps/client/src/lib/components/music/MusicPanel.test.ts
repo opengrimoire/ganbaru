@@ -34,7 +34,7 @@ function nativeSnapshot(patch: Partial<NativeMusicSnapshot> = {}): NativeMusicSn
   return { sessionId: "panel-session", revision: nativeRevision, generation: 1, queueRevision: nativeRevision,
     currentIndex: null, currentSource: null, backend: null, status: "idle", positionMs: 0, durationMs: null,
     volume: 0.8, muted: false, rate: 1, order: "shuffle", repeatMode: "off", owner: "manual", context: null,
-    playlistId: null, queueName: "", canPrevious: false, canNext: false, issue: null, error: null,
+    playlistId: null, queueName: "", ad: false, tabPlayer: "waiting", canPrevious: false, canNext: false, issue: null, error: null,
     reviewCheckpointId: null, queue: [], ...patch };
 }
 

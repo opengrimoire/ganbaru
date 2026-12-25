@@ -17,7 +17,7 @@ export type MusicPlaylistSkipReason =
   | "snoozed"
   | "offline"
   | "unavailable"
-  | "embedding-blocked"
+  | "youtube-player-unavailable"
   | "phase-constraint"
   | "unbound-root"
   | "invalid-source";
@@ -76,7 +76,7 @@ export const emptyMusicSkipBreakdown = (): Record<MusicPlaylistSkipReason, numbe
   snoozed: 0,
   offline: 0,
   unavailable: 0,
-  "embedding-blocked": 0,
+  "youtube-player-unavailable": 0,
   "phase-constraint": 0,
   "unbound-root": 0,
   "invalid-source": 0,
@@ -96,9 +96,6 @@ export function evaluateMusicQueueEntry(
   if (activelySnoozed && !explicit) return { eligible: false, reason: "snoozed" };
   if (entry.sourceKind === "youtube-video") {
     if (!context.online) return { eligible: false, reason: "offline" };
-    if (entry.youtubeResolutionState === "embedding-blocked") {
-      return { eligible: false, reason: "embedding-blocked" };
-    }
     if (!youtubeResolutionAllowsPlayback(entry.youtubeResolutionState)) {
       return { eligible: false, reason: "unavailable" };
     }

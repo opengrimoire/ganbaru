@@ -96,8 +96,8 @@ describe("saved playlist playback policy", () => {
       youtube("ready", "a0"), youtube("resolving", "a1"), youtube("timed-out", "a2"), youtube(null, "a3"),
       youtube("embedding-blocked", "a4"), youtube("unavailable", "a5"),
     ], [], context);
-    expect(projection.eligibleIndices).toEqual([0, 1, 2, 3]);
-    expect(projection.skipped).toMatchObject({ "embedding-blocked": 1, unavailable: 1 });
+    expect(projection.eligibleIndices).toEqual([0, 1, 2, 3, 4]);
+    expect(projection.skipped).toMatchObject({ unavailable: 1 });
   });
 
 });

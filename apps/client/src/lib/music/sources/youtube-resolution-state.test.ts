@@ -9,7 +9,7 @@ import {
 
 const preview: MusicYouTubeSourcePreview = {
   kind: "youtube-video", videoId: "abcDEF_1234", playlistId: null, title: "Video", channel: "Channel",
-  durationMs: 1_000, videoIds: ["abcDEF_1234"], videos: [], metadataTruncated: false, duplicateCount: 0,
+  durationMs: 1_000, videoIds: ["abcDEF_1234"], videos: [], partial: false, duplicateCount: 0,
 };
 
 function resolving(controller = new AbortController()): Extract<YouTubeResolutionState, { phase: "resolving" }> {

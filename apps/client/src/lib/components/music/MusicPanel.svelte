@@ -4,6 +4,7 @@
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import ListMusic from "@lucide/svelte/icons/list-music";
   import MonitorPlay from "@lucide/svelte/icons/monitor-play";
+  import SquareArrowOutUpRight from "@lucide/svelte/icons/square-arrow-out-up-right";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
@@ -33,6 +34,7 @@
     musicPlaylistWindow,
   } from "$lib/music/playlists/window";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
+  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { cn } from "$lib/utils";
@@ -46,7 +48,7 @@
     type MusicBuilderInitialAction,
   } from "$lib/music/builder/loader";
   import { getMusicSourcesController } from "$lib/music/sources/controller.svelte";
-  import { musicPlaybackErrorMessage } from "$lib/music/playback-errors";
+  import { musicPlaybackErrorMessage, nativeMusicIssueAction } from "$lib/music/playback-errors";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import { technicalErrorDetail } from "$lib/i18n/user-errors";
 
@@ -61,7 +63,9 @@
   } = $props();
 
   const player = getMusicPlayer();
+  const settingsLauncher = getSettingsLauncher();
   const sources = getMusicSourcesController();
+  const issueAction = $derived(player.snapshot.error || player.parseError ? null : nativeMusicIssueAction(player.issue, player.tabPlayer));
   const { t } = getLocalization();
   const supportsLocalFileReveal = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-file-reveal");
   const supportsSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
@@ -643,6 +647,11 @@
   }
 
 
+  function openExtensionSettings(): void {
+    onClose();
+    settingsLauncher.open("distractions", { distractionsTab: "browser" });
+  }
+
   function showMainWindow(): void {
     void openMusicInHostWindow().catch((error: unknown) => {
       console.error("Failed to show the main window for Music:", error);
@@ -867,6 +876,13 @@
             <AlertCircle class="shrink-0 text-muted-foreground" size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
             <span class="truncate">{player.parseError ?? player.playerError}</span>
           </div>
+          {#if issueAction}
+            <button
+              type="button"
+              onclick={() => { if (issueAction === "show-youtube-tab") void player.showYouTubeTab(); else openExtensionSettings(); }}
+              class="shrink-0 text-[0.733333rem] font-medium text-primary hover:underline"
+            >{t(issueAction === "show-youtube-tab" ? "music.nativeSession.showYouTubeTab" : "music.nativeSession.setUpExtension")}</button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -946,7 +962,7 @@
               class="text-[0.733333rem] font-medium text-primary hover:underline"
             >{t("music.nativeSession.showMainWindow")}</button>
           </div>
-        {:else if player.currentSource?.kind === "local-file" && (!player.localHasVideo || player.snapshot.error)}
+        {:else if player.currentSource && (player.currentSource.kind !== "local-file" || !player.localHasVideo || player.snapshot.error)}
           <div class="absolute inset-0 flex items-center justify-center text-muted-foreground" style="background-color: var(--cal-bg);">
             {#if player.currentArtworkUrl && !player.snapshot.error}
               <img
@@ -963,6 +979,20 @@
                 <AlertCircle size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
                 <span class="max-w-full truncate">{musicPlaybackErrorMessage(player.snapshot.error)}</span>
               </div>
+            {/if}
+            {#if player.isAdPlaying}
+              <span class="absolute bottom-2 left-2 rounded-md bg-background/80 px-1.5 py-0.5 text-[0.733333rem] font-medium text-foreground" role="status">{t("music.nativeSession.youtubeAd")}</span>
+            {/if}
+            {#if player.playsInYouTubeTab && !mediaSurfaceFullscreen}
+              <button
+                type="button"
+                onclick={(event) => { event.stopPropagation(); void player.showYouTubeTab(); }}
+                onmousedown={(event) => event.stopPropagation()}
+                onkeydown={(event) => event.stopPropagation()}
+                class="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md bg-background/80 text-foreground transition-colors hover:bg-background"
+                title={t("music.nativeSession.showYouTubeTab")}
+                aria-label={t("music.nativeSession.showYouTubeTab")}
+              ><SquareArrowOutUpRight size={14} strokeWidth={musicIconStrokeWidth} /></button>
             {/if}
           </div>
         {/if}
@@ -1077,12 +1107,12 @@
           <button
             type="button"
             onclick={() => { void player.togglePlay(); }}
-            disabled={!player.currentSource || player.youtubePlaybackStarting}
+            disabled={!player.currentSource || player.youtubeTabLoading}
             class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
-            title={player.youtubePlaybackStarting ? t("music.builder.loading") : player.isPlaying ? t("music.pauseShortcut") : t("music.playShortcut")}
-            aria-label={player.youtubePlaybackStarting ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
+            title={player.youtubeTabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pauseShortcut") : t("music.playShortcut")}
+            aria-label={player.youtubeTabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
           >
-            {#if player.youtubePlaybackStarting}
+            {#if player.youtubeTabLoading}
               <LoaderCircle size={musicIconSize} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />
             {:else if player.isPlaying}
               <Pause size={musicIconSize} strokeWidth={musicIconStrokeWidth} />

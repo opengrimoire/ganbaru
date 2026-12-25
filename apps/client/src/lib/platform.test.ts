@@ -32,6 +32,7 @@ describe("platform profiles", () => {
     expect(platformHasCapability(profile, "music.local-root-relink-plans")).toBe(true);
     expect(platformHasCapability(profile, "music.local-root-reselection")).toBe(false);
     expect(platformHasCapability(profile, "music.soundscapes")).toBe(true);
+    expect(platformHasCapability(profile, "music.youtube")).toBe(true);
     expect(platformHasCapability(profile, "notifications.native-scheduling")).toBe(true);
     expect(platformHasCapability(profile, "pomodoro.native-idle-detection")).toBe(true);
     expect(platformHasCapability(profile, "projects.working-folders")).toBe(true);
@@ -70,6 +71,7 @@ describe("platform profiles", () => {
     expect(platformHasCapability(profile, "music.local-root-relink-plans")).toBe(false);
     expect(platformHasCapability(profile, "music.local-root-reselection")).toBe(true);
     expect(platformHasCapability(profile, "music.soundscapes")).toBe(true);
+    expect(platformHasCapability(profile, "music.youtube")).toBe(false);
     expect(platformHasCapability(profile, "notifications.native-scheduling")).toBe(true);
     expect(platformHasCapability(profile, "pomodoro.native-idle-detection")).toBe(false);
     expect(platformHasCapability(profile, "projects.working-folders")).toBe(false);

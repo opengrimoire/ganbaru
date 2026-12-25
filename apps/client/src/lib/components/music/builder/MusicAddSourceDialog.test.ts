@@ -17,7 +17,7 @@ function videoPreview(videoId: string, title: string): MusicYouTubeSourcePreview
     durationMs: 1_000,
     videoIds: [videoId],
     videos: [],
-    metadataTruncated: false,
+    partial: false,
     duplicateCount: 0,
   };
 }

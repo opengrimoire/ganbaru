@@ -6,7 +6,6 @@ import {
   formatVolumePercent,
   localMediaSeekTargetMs,
   normalizeLocalPlayableStartMs,
-  stableStatusDuringYouTubeBuffering,
 } from "./playback";
 
 describe("formatPlaybackTime", () => {
@@ -14,19 +13,6 @@ describe("formatPlaybackTime", () => {
     expect(formatPlaybackTime(61_000)).toBe("1:01");
     expect(formatPlaybackTime(3_661_000)).toBe("1:01:01");
     expect(formatPlaybackTime(null)).toBe("0:00");
-  });
-});
-
-describe("stableStatusDuringYouTubeBuffering", () => {
-  it("keeps playback controls stable during normal YouTube buffering", () => {
-    expect(stableStatusDuringYouTubeBuffering("playing", "loading")).toBe("playing");
-    expect(stableStatusDuringYouTubeBuffering("paused", "loading")).toBe("paused");
-    expect(stableStatusDuringYouTubeBuffering("loading", "loading")).toBe("loading");
-  });
-
-  it("accepts non-buffering YouTube status changes", () => {
-    expect(stableStatusDuringYouTubeBuffering("playing", "paused")).toBe("paused");
-    expect(stableStatusDuringYouTubeBuffering("paused", "playing")).toBe("playing");
   });
 });
 

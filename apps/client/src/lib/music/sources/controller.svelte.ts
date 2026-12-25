@@ -48,6 +48,7 @@ import { parseMusicSourceInput, type YouTubePlaylistSource, type YouTubeVideoSou
 import { notifyMusicLibraryChanged } from "$lib/music/library/events";
 import { musicErrorMessage, musicSourceInputErrorMessage } from "$lib/music/user-errors";
 import { LocalizedError } from "$lib/i18n/user-errors";
+import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
 import { translate } from "$lib/i18n/translator.svelte";
 import {
   resolveMusicYouTubeSource,
@@ -177,6 +178,8 @@ export class MusicSourcesController {
     now: () => number = Date.now,
     id: () => string = () => crypto.randomUUID(),
     refreshOverride: MusicSourceRefreshController | null = null,
+    /** Whether this device has a browser that reads playlists. */
+    private readonly readsYouTubePlaylists = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.youtube"),
   ) {
     this.api = api;
     this.now = now;
@@ -202,7 +205,8 @@ export class MusicSourcesController {
           videoIds: preview.videoIds,
           videos: preview.videos
             .filter((video) => video.metadataResolved)
-            .map(({ videoId, title, channel }) => ({ videoId, title, channel })),
+            .map(({ videoId, title, channel, durationMs }) => ({ videoId, title, channel, durationMs })),
+          partial: preview.partial,
           resolvedAtMs: this.now(),
         });
       },
@@ -516,10 +520,10 @@ export class MusicSourcesController {
     if (preview.kind === "youtube-video" && preview.videoId) {
       await this.api.saveYouTubeVideo({
         videoId: preview.videoId,
-        title: preview.title,
+        title: preview.videos[0]?.metadataResolved ? preview.title : "",
         channel: preview.channel,
         durationMs: preview.durationMs,
-        resolutionState: "ready",
+        resolutionState: preview.videos[0]?.metadataResolved ? "ready" : "resolving",
         resolvedAtMs,
       });
       return preview.videoId;
@@ -531,7 +535,8 @@ export class MusicSourcesController {
       videoIds: preview.videoIds,
       videos: preview.videos
         .filter((video) => video.metadataResolved)
-        .map(({ videoId, title, channel }) => ({ videoId, title, channel })),
+        .map(({ videoId, title, channel, durationMs }) => ({ videoId, title, channel, durationMs })),
+      partial: preview.partial,
       resolvedAtMs,
     });
     await this.load();
@@ -548,7 +553,7 @@ export class MusicSourcesController {
         const binding = bindings.get(collection.localRootId);
         if (!binding?.folderPath) continue;
         targets.push(this.localTarget(collection.id, collection.localRootId, collection.name, binding.folderPath, this.now()));
-      } else if (collection.kind === "youtube-playlist") {
+      } else if (collection.kind === "youtube-playlist" && this.readsYouTubePlaylists) {
         targets.push({ collectionId: collection.id, kind: "youtube-playlist", name: collection.name });
       }
     }
@@ -791,8 +796,9 @@ export function createMusicSourcesController(
   now: () => number = Date.now,
   id: () => string = () => crypto.randomUUID(),
   refreshOverride: MusicSourceRefreshController | null = null,
+  readsYouTubePlaylists?: boolean,
 ): MusicSourcesController {
-  return new MusicSourcesController(api, now, id, refreshOverride);
+  return new MusicSourcesController(api, now, id, refreshOverride, readsYouTubePlaylists);
 }
 
 let sharedMusicSourcesController: MusicSourcesController | null = null;

@@ -66,7 +66,7 @@ describe("music source playback", () => {
       video("blocked", "embedding-blocked"), video("gone", "unavailable"),
       { ...video("missing-but-ready", "ready"), availability: "missing" },
     ], []);
-    expect(queue.map((entry) => entry.itemId)).toEqual(["ready", "resolving", "timed-out", "none", "missing-but-ready"]);
+    expect(queue.map((entry) => entry.itemId)).toEqual(["ready", "resolving", "timed-out", "none", "blocked", "missing-but-ready"]);
   });
 
   it("keeps source queue Snooze indicators for playable rows", () => {

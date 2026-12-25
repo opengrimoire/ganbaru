@@ -370,12 +370,15 @@ export interface MusicYouTubePlaylistSnapshotWrite {
   name: string;
   videoIds: string[];
   videos?: MusicYouTubePlaylistVideoWrite[];
+  /** Whether the list holds fewer videos than the playlist, so absent videos are not treated as removed. */
+  partial: boolean;
   resolvedAtMs: number;
 }
 export interface MusicYouTubePlaylistVideoWrite {
   videoId: string;
   title: string;
   channel: string;
+  durationMs: number | null;
 }
 export interface MusicYouTubeSourceFailureWrite {
   playlistId: string;

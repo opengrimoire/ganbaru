@@ -23,10 +23,9 @@ export function parseMusicReviewAutoplay(value: unknown): boolean {
 /** Uses newly learned playback metadata while a retained Review item is still stale. */
 export function musicReviewDurationMs(
   liveDurationMs: number | null,
-  learnedDurationMs: number | null,
   savedDurationMs: number | null,
 ): number {
-  for (const durationMs of [liveDurationMs, learnedDurationMs, savedDurationMs]) {
+  for (const durationMs of [liveDurationMs, savedDurationMs]) {
     if (durationMs !== null && Number.isFinite(durationMs) && durationMs > 0) return durationMs;
   }
   return 0;

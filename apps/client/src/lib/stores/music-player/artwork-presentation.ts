@@ -8,10 +8,10 @@ export const PREVIOUS_ARTWORK_SWAP_LIMIT_MS = 600;
 /** Time for a loaded image to paint before the previous cover goes. */
 const ARTWORK_PAINT_MS = 80;
 
-/** One load of a local track; `key` changes with every new load, even of the same file. */
-export interface MusicArtworkSubject extends MusicArtworkTrack {
+/** One load of a track; `key` changes with every new load, even of the same track. */
+export type MusicArtworkSubject = MusicArtworkTrack & {
   key: string;
-}
+};
 
 /** The cover the player presents, with the previous one kept on top until the new one paints. */
 export type MusicArtworkPresentation =

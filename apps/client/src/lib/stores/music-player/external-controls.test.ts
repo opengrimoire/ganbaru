@@ -27,7 +27,6 @@ function createContext() {
     setVolume: vi.fn(async () => undefined),
     setRate: vi.fn(async () => undefined),
     toggleShuffle: vi.fn(),
-    handleWindowMessage: vi.fn(),
   };
   return { context };
 }

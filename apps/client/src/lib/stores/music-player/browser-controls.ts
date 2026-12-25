@@ -35,7 +35,6 @@ export function createMusicBrowserControls(
     if (initialized) return;
     initialized = true;
     if (typeof window !== "undefined") {
-      window.addEventListener("message", context.handleWindowMessage);
       window.addEventListener("keydown", handleHardwareKeydown, { capture: true });
     }
     update();
@@ -43,7 +42,6 @@ export function createMusicBrowserControls(
 
   function destroy(): void {
     if (typeof window !== "undefined") {
-      window.removeEventListener("message", context.handleWindowMessage);
       window.removeEventListener("keydown", handleHardwareKeydown, { capture: true });
     }
     initialized = false;

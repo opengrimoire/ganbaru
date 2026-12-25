@@ -1,5 +1,5 @@
 import { emptyMusicSkipBreakdown, type MusicPlaylistSkipReason } from "$lib/music/playlists/playback";
-import type { NativeMusicQueueEntry } from "$lib/music/session/native-session";
+import type { NativeMusicQueueEntry, NativeMusicTabPlayer } from "$lib/music/session/native-session";
 import type { MusicSource } from "$lib/music/sources";
 
 /** What the queue rows and the skipped notice show about the native queue, read once per queue rather than per frame. */
@@ -16,14 +16,14 @@ function snoozedAt(entry: NativeMusicQueueEntry, now: number): boolean {
   return entry.snoozedIndefinitely || (entry.snoozedUntil ?? 0) > now;
 }
 
-function skipReason(entry: NativeMusicQueueEntry, online: boolean, now: number): MusicPlaylistSkipReason | null {
+function skipReason(entry: NativeMusicQueueEntry, online: boolean, tabPlayer: NativeMusicTabPlayer, now: number): MusicPlaylistSkipReason | null {
   if (!entry.enabled) return "disabled";
   if (!entry.phaseAllowed) return "phase-constraint";
   if (snoozedAt(entry, now)) return "snoozed";
   if (!entry.bound) return "unbound-root";
   if (!online && entry.source.kind !== "local-file") return "offline";
-  if (entry.embeddingBlocked) return "embedding-blocked";
-  return entry.availability !== "available" ? "unavailable" : null;
+  if (entry.availability !== "available") return "unavailable";
+  return entry.backend === "youtube-tab" && tabPlayer !== "connected" ? "youtube-player-unavailable" : null;
 }
 
 /**
@@ -31,9 +31,15 @@ function skipReason(entry: NativeMusicQueueEntry, online: boolean, now: number):
  *
  * @param entries - The queue as the native session sent it.
  * @param online - Whether the device is online, since streamed entries are skipped offline.
+ * @param tabPlayer - What the YouTube tab can do, since YouTube entries are skipped unless it is connected.
  * @param now - The time snoozes are compared with, in Unix milliseconds.
  */
-export function presentMusicQueue(entries: readonly NativeMusicQueueEntry[], online: boolean, now: number): MusicQueuePresentation {
+export function presentMusicQueue(
+  entries: readonly NativeMusicQueueEntry[],
+  online: boolean,
+  tabPlayer: NativeMusicTabPlayer,
+  now: number,
+): MusicQueuePresentation {
   const snoozedItemIds = new Set<string>();
   const skipBreakdown = emptyMusicSkipBreakdown();
   let nextSnoozeEnd: number | null = null;
@@ -43,7 +49,7 @@ export function presentMusicQueue(entries: readonly NativeMusicQueueEntry[], onl
       const end = entry.snoozedIndefinitely ? null : entry.snoozedUntil;
       if (end !== null && (nextSnoozeEnd === null || end < nextSnoozeEnd)) nextSnoozeEnd = end;
     }
-    const reason = skipReason(entry, online, now);
+    const reason = skipReason(entry, online, tabPlayer, now);
     if (reason) skipBreakdown[reason] += 1;
   }
   return { snoozedItemIds, skipBreakdown, nextSnoozeEnd };

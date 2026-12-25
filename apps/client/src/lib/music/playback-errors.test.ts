@@ -6,9 +6,9 @@ import {
   MUSIC_PLAYBACK_ERROR_CODES,
   MUSIC_PLAYBACK_ERROR_MESSAGE_KEYS,
   musicPlaybackErrorMessage,
+  nativeMusicIssueAction,
   nativeMusicIssueMessage,
   nativeMusicSnapshotMessage,
-  youtubePlaybackErrorCode,
 } from "./playback-errors";
 
 function catalogText(catalog: unknown, key: string): unknown {
@@ -27,15 +27,6 @@ describe("music playback error messages", () => {
     }
   });
 
-  it("maps YouTube player error numbers to stable codes", () => {
-    expect(youtubePlaybackErrorCode(2)).toBe("youtube-invalid-video");
-    expect(youtubePlaybackErrorCode(5)).toBe("youtube-html5");
-    expect(youtubePlaybackErrorCode(100)).toBe("youtube-unavailable");
-    expect(youtubePlaybackErrorCode(101)).toBe("youtube-embedding-blocked");
-    expect(youtubePlaybackErrorCode(150)).toBe("youtube-embedding-blocked");
-    expect(youtubePlaybackErrorCode(153)).toBe("youtube-client-rejected");
-    expect(youtubePlaybackErrorCode(999)).toBe("youtube-failed");
-  });
 
   it("maps media element error codes to stable codes", () => {
     expect(localMediaErrorCode(1)).toBe("local-aborted");
@@ -46,7 +37,7 @@ describe("music playback error messages", () => {
   });
 
   it("shows the specific message for a known code", () => {
-    expect(musicPlaybackErrorMessage("youtube-embedding-blocked")).toBe(en.music.errors.youtubeEmbeddingBlocked);
+    expect(musicPlaybackErrorMessage("youtube-unavailable")).toBe(en.music.errors.youtubeUnavailable);
   });
 
   it("shows the generic playback message for native English text or unknown codes", () => {
@@ -56,16 +47,41 @@ describe("music playback error messages", () => {
 });
 
 describe("native music snapshot messages", () => {
+  const mainWindow = { decodesBrowserMedia: true, tabPlayer: "waiting" } as const;
+
   it("explains issues a person can act on and stays quiet for the rest", () => {
-    expect(nativeMusicIssueMessage("browser-host-unavailable", true)).toBe(en.music.nativeSession.browserUnavailable);
-    expect(nativeMusicIssueMessage("browser-host-unavailable", false)).toBe(en.music.nativeSession.browserUnavailableOtherWindow);
-    expect(nativeMusicIssueMessage("interrupted", true)).toBe(en.music.nativeSession.interrupted);
-    expect(nativeMusicIssueMessage("restored", true)).toBeNull();
-    expect(nativeMusicIssueMessage(null, true)).toBeNull();
+    expect(nativeMusicIssueMessage("browser-host-unavailable", mainWindow)).toBe(en.music.nativeSession.browserUnavailable);
+    expect(nativeMusicIssueMessage("browser-host-unavailable", { ...mainWindow, decodesBrowserMedia: false })).toBe(en.music.nativeSession.browserUnavailableOtherWindow);
+    expect(nativeMusicIssueMessage("interrupted", mainWindow)).toBe(en.music.nativeSession.interrupted);
+    expect(nativeMusicIssueMessage("restored", mainWindow)).toBeNull();
+    expect(nativeMusicIssueMessage(null, mainWindow)).toBeNull();
   });
 
   it("prefers the playback error over the issue", () => {
-    expect(nativeMusicSnapshotMessage("local-decode", "interrupted", true)).toBe(en.music.errors.localDecode);
-    expect(nativeMusicSnapshotMessage(null, "interrupted", true)).toBe(en.music.nativeSession.interrupted);
+    expect(nativeMusicSnapshotMessage("local-decode", "interrupted", mainWindow)).toBe(en.music.errors.localDecode);
+    expect(nativeMusicSnapshotMessage(null, "interrupted", mainWindow)).toBe(en.music.nativeSession.interrupted);
+  });
+
+  it("says how to get YouTube playing in the browser", () => {
+    const session = en.music.nativeSession;
+    expect(nativeMusicIssueMessage("youtube-player-unavailable", mainWindow)).toBe(session.youtubePlayerUnavailable);
+    expect(nativeMusicIssueMessage("youtube-extension-outdated", mainWindow)).toBe(session.youtubeExtensionOutdated);
+    expect(nativeMusicIssueMessage("youtube-attention", mainWindow)).toBe(session.youtubeAttention);
+    expect(nativeMusicIssueMessage("youtube-player-unresponsive", mainWindow)).toBe(session.youtubePlayerUnresponsive);
+  });
+
+  it("offers a step only where one solves the issue", () => {
+    expect(nativeMusicIssueAction("youtube-player-unavailable", "waiting")).toBe("open-extension-settings");
+    expect(nativeMusicIssueAction("youtube-extension-outdated", "outdated")).toBe("open-extension-settings");
+    expect(nativeMusicIssueAction("youtube-attention", "attention")).toBe("show-youtube-tab");
+    expect(nativeMusicIssueAction("youtube-player-unresponsive", "cooldown")).toBeNull();
+    expect(nativeMusicIssueAction("interrupted", "connected")).toBeNull();
+    expect(nativeMusicIssueAction(null, "connected")).toBeNull();
+  });
+
+  it("points a platform without a YouTube tab to the computer and offers no browser step", () => {
+    const phone = { decodesBrowserMedia: true, tabPlayer: "unsupported" } as const;
+    expect(nativeMusicIssueMessage("youtube-player-unavailable", phone)).toBe(en.music.nativeSession.youtubeUnsupported);
+    expect(nativeMusicIssueAction("youtube-player-unavailable", "unsupported")).toBeNull();
   });
 });

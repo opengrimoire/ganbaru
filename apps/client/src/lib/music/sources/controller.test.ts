@@ -60,7 +60,7 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
         durationMs: source.kind === "youtube-video" ? 120_000 : null,
         metadataResolved: true,
       })),
-      metadataTruncated: false,
+      partial: false,
       duplicateCount: 0,
     })),
     youtubeDuplicateCount: vi.fn(async () => 0),
@@ -204,6 +204,23 @@ describe("MusicSourcesController", () => {
     ]);
     expect(controller.unlinkedLocalSources(["moved", "ready"]).map(({ collection }) => collection.id)).toEqual(["moved"]);
     expect(controller.prepareRefresh(["never-linked"]).targets).toEqual([]);
+  });
+
+  it("refreshes YouTube playlists only on a device whose browser can read them", () => {
+    const playlist = {
+      ...localCollection("list-1", "unused"),
+      kind: "youtube-playlist" as const,
+      localRootId: null,
+      youtubePlaylistId: "PL1",
+    };
+    const targets = (readsYouTubePlaylists: boolean) => {
+      const controller = createMusicSourcesController(api(), () => 20, () => "id", refreshStub(), readsYouTubePlaylists);
+      controller.collections = [playlist];
+      return controller.prepareRefresh().targets.map((target) => target.collectionId);
+    };
+
+    expect(targets(true)).toEqual(["list-1"]);
+    expect(targets(false)).toEqual([]);
   });
 
   it("points this device at the relinked folder and scans it after applying the plan", async () => {
@@ -545,8 +562,8 @@ describe("MusicSourcesController", () => {
       name: "Focus soundtrack",
       videoIds: ["video-1", "video-2"],
       videos: [
-        { videoId: "video-1", title: "video-1", channel: "Channel" },
-        { videoId: "video-2", title: "video-2", channel: "Channel" },
+        { videoId: "video-1", title: "video-1", channel: "Channel", durationMs: null },
+        { videoId: "video-2", title: "video-2", channel: "Channel", durationMs: null },
       ],
     }));
   });
@@ -567,7 +584,7 @@ describe("MusicSourcesController", () => {
         durationMs: null,
         videoIds: [],
         videos: [],
-        metadataTruncated: false,
+        partial: false,
         duplicateCount: 0,
       };
     });
@@ -586,7 +603,7 @@ describe("MusicSourcesController", () => {
       await new Promise<void>((resolve) => { releases.push(resolve); });
       return {
         kind: source.kind, videoId: null, playlistId: null, title: `Title ${releases.length}`, channel: "",
-        durationMs: null, videoIds: [], videos: [], metadataTruncated: false, duplicateCount: 0,
+        durationMs: null, videoIds: [], videos: [], partial: false, duplicateCount: 0,
       };
     });
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());

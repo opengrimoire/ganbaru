@@ -13,8 +13,8 @@ import { createMusicHostedMediaController } from "./hosted-media-controller";
 
 type Reply = { resolve(url: string | null): void; reject(error: unknown): void };
 
-function track(key: string): MusicArtworkSubject {
-  return { key, path: `/music/${key}.flac`, artworkPath: null };
+function track(key: string): MusicArtworkSubject & { kind: "local-file" } {
+  return { key, kind: "local-file", path: `/music/${key}.flac`, artworkPath: null };
 }
 
 function setup() {
@@ -29,7 +29,9 @@ function setup() {
       retain: async (urls) => { retained.push(urls); },
       firstGeneration: 1,
     }),
-    load: ({ path }) => new Promise((resolve, reject) => {
+    load: (subject) => new Promise((resolve, reject) => {
+      if (subject.kind !== "local-file") throw new Error("Only local tracks load here");
+      const { path } = subject;
       replies.set(path, [...(replies.get(path) ?? []), { resolve, reject }]);
     }),
   });

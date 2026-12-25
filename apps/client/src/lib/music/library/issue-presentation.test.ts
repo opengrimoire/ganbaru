@@ -14,7 +14,6 @@ describe("music issue presentation", () => {
     ["root-unavailable", "root-unavailable"],
     ["ambiguous-match", "ambiguous-match"],
     ["youtube-unavailable", "youtube-unavailable"],
-    ["embedding-blocked", "embedding-blocked"],
     ["refresh-partial", "refresh-incomplete"],
   ] as const)("maps %s to %s", (kind, expected) => {
     expect(musicIssueGroup(issue(kind))).toBe(expected);
@@ -56,7 +55,6 @@ describe("music issue messages", () => {
 
   it("explains each native issue kind with its own message", () => {
     expect(musicIssueMessageKey("item-missing")).toBe("music.issueMessages.itemMissing");
-    expect(musicIssueMessageKey("youtube-embedding-blocked")).toBe("music.issueMessages.youtubeEmbeddingBlocked");
     expect(musicIssueMessageKey("relink-ambiguous")).toBe("music.issueMessages.relinkAmbiguous");
   });
 

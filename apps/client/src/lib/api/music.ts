@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { translate } from "$lib/i18n/translator.svelte";
 
 export interface MediaFolderTrack {
@@ -23,7 +23,26 @@ export interface MusicYouTubeMetadataItem {
 export interface MusicYouTubeMetadataResponse {
   playlist: MusicYouTubeMetadataItem | null;
   videos: MusicYouTubeMetadataItem[];
+  /** Requested videos that YouTube reports as removed, private, or never existing. */
+  missingVideoIds: string[];
+  /** Requested videos that exist but whose owner blocks embedding, so YouTube gives no details. */
+  restrictedVideoIds: string[];
   truncated: boolean;
+}
+
+/** One video of a playlist that the browser tab read. */
+export interface YouTubePlaylistReadVideo {
+  videoId: string;
+  title: string | null;
+  channel: string | null;
+  durationMs: number | null;
+}
+
+/** What the browser tab read of a playlist; `total` is the count that YouTube states. */
+export interface YouTubePlaylistRead {
+  title: string | null;
+  total: number | null;
+  videos: YouTubePlaylistReadVideo[];
 }
 
 export async function pickMediaFolder(): Promise<MediaFolderSelection | null> {
@@ -96,49 +115,48 @@ export async function revealLocalFile(path: string): Promise<void> {
   await invoke("music_reveal_local_file", { path });
 }
 
-export async function getYouTubeHostUrl(): Promise<string> {
-  return invoke("music_youtube_host_url");
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
-/** Android native YouTube host instance: the visible player or the hidden source resolver. */
-export type NativeYouTubeHostInstance = "playback" | "resolver";
-
-/** Native YouTube host placement in CSS pixels of the app WebView. */
-export interface NativeYouTubeHostBounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  scale: number;
-  visible: boolean;
+function optionalText(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
 }
 
-/** Opens a separate Android WebView for the YouTube host page; its messages arrive on `channel`. */
-export async function openNativeYouTubeHost(
-  instance: NativeYouTubeHostInstance,
-  url: string,
-  bounds: NativeYouTubeHostBounds,
-  channel: Channel<unknown>,
-): Promise<void> {
-  await invoke("music_youtube_native_open", { instance, url, bounds, channel });
+function optionalCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-export async function setNativeYouTubeHostBounds(
-  instance: NativeYouTubeHostInstance,
-  bounds: NativeYouTubeHostBounds,
-): Promise<void> {
-  await invoke("music_youtube_native_bounds", { instance, bounds });
+/** Validates a playlist read, since its texts and counts come from a web page. */
+export function parseYouTubePlaylistRead(value: unknown): YouTubePlaylistRead {
+  if (!isRecord(value) || !Array.isArray(value.videos)) throw new Error("Invalid YouTube playlist response");
+  return {
+    title: optionalText(value.title),
+    total: optionalCount(value.total),
+    videos: value.videos.map((video: unknown) => {
+      if (!isRecord(video) || typeof video.videoId !== "string") throw new Error("Invalid YouTube playlist video");
+      return {
+        videoId: video.videoId,
+        title: optionalText(video.title),
+        channel: optionalText(video.channel),
+        durationMs: optionalCount(video.durationMs),
+      };
+    }),
+  };
 }
 
-export async function postNativeYouTubeHostMessage(
-  instance: NativeYouTubeHostInstance,
-  message: Record<string, unknown>,
-): Promise<void> {
-  await invoke("music_youtube_native_post", { instance, message });
+/** Brings the browser tab that plays YouTube to the front. */
+export async function showYouTubeTab(): Promise<void> {
+  await invoke("music_youtube_tab_show");
 }
 
-export async function closeNativeYouTubeHost(instance: NativeYouTubeHostInstance): Promise<void> {
-  await invoke("music_youtube_native_close", { instance });
+/**
+ * Reads the videos of a YouTube playlist in a temporary browser tab. It can hold fewer videos than its total.
+ *
+ * @throws A stable code such as `youtube-player-unavailable` or `youtube-playlist-not-found`.
+ */
+export async function readYouTubePlaylist(playlistId: string): Promise<YouTubePlaylistRead> {
+  return parseYouTubePlaylistRead(await invoke("music_youtube_tab_read_playlist", { playlistId }));
 }
 
 export async function getYouTubeMetadata(

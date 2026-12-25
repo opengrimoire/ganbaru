@@ -127,6 +127,7 @@
   const supportsItemRepair = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-item-repair");
   const supportsRelinkPlans = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-root-relink-plans");
   const supportsRootReselection = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-root-reselection");
+  const supportsYouTube = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.youtube");
   const mobilePresentation = $derived(presentation === "mobile");
   let root = $state<HTMLElement | null>(null);
   let width = $state(1000);
@@ -201,13 +202,14 @@
     },
     deviceNames(),
   ));
+  // A phone lists YouTube only for the videos that other devices added.
   const sourceBrowserNodes = $derived(buildMusicSourceBrowser(
     allLibraryItems,
     sources.collections,
     library.sourceSummaries,
     sourceBrowserNames,
     sourceLocalGroups,
-  ));
+  ).filter((node) => supportsYouTube || node.sourceType !== "youtube" || node.itemIds.length > 0));
   const selectedSourceNode = $derived(findMusicSourceBrowserNode(sourceBrowserNodes, contextViewState.selectedSourceId));
   const selectedSourcePath = $derived(selectedSourceNode
     ? musicSourceBrowserPath(sourceBrowserNodes, selectedSourceNode.id)
@@ -594,7 +596,8 @@
   function canRepairIssue(issue: MusicIssue): boolean {
     if (issue.rootId) return supportsRelinkPlans || supportsRootReselection;
     if (issue.itemId) return supportsItemRepair;
-    return Boolean(issue.collectionId);
+    const collection = sources.collections.find((entry) => entry.id === issue.collectionId);
+    return collection?.kind === "local-root" || (supportsYouTube && collection?.kind === "youtube-playlist");
   }
 
   function openItemRepair(itemId: string): void {
@@ -1032,12 +1035,12 @@
 {#snippet headerActions()}
   {#if destination.kind === "playlist"}
     {#if library.undoCount > 0}<button type="button" onclick={() => { void library.undoLast(); }} class="toolbar-icon" aria-label={t("music.builder.undo")}><Undo2 size={14} /></button>{/if}
-    <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
-      {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
+    <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.youtubeTabLoading} class="toolbar-icon" aria-label={audition.musicPlayer.youtubeTabLoading ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
+      {#if audition.musicPlayer.youtubeTabLoading}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
     </button>
     <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
   {:else if destination.kind === "sources"}
-    {#if selectedSourceNode?.sourceType === "youtube"}
+    {#if supportsYouTube && selectedSourceNode?.sourceType === "youtube"}
       <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
     {/if}
   {/if}
@@ -1218,7 +1221,7 @@
             bindings={sources.bindings}
             playlistName={activePlaylistName}
             playingItemId={activePlaylistInPlayer ? playingItemId : null}
-            startingItemId={pendingPlaylistItemId ?? (activePlaylistInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
+            startingItemId={pendingPlaylistItemId ?? (activePlaylistInPlayer && audition.musicPlayer.youtubeTabLoading ? playingItemId : null)}
             playbackActive={activePlaylistPlaying}
             initialScrollTop={library.currentState.scrollTop}
             onScrollTop={(scrollTop) => library.setScrollTop(scrollTop)}
@@ -1246,12 +1249,12 @@
           onRemoveSource={(collectionId) => { void openRemoval(collectionId); }}
           onRepairSource={(collectionId) => { void openRelink(collectionId); }}
           playingItemId={activeSourceQueueInPlayer ? playingItemId : null}
-          startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
+          startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.youtubeTabLoading ? playingItemId : null)}
           playbackActive={activeSourceQueuePlaying}
           showLocationAction={supportsLocalFileReveal}
           onSelect={(nodeId) => contextViewState.selectedSourceId = nodeId}
           onRefresh={refreshSelectedSource}
-          refreshDisabled={sources.collections.length === 0 || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
+          refreshDisabled={sources.collections.length === 0 || (!supportsYouTube && selectedSourceNode?.sourceType === "youtube") || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
           refreshing={sourceRefreshActive}
           onTogglePlayback={(item) => { void toggleSourceItem(item); }}
           onShowLocation={showItemLocation}

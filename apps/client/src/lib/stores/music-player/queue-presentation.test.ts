@@ -31,14 +31,14 @@ describe("presentMusicQueue", () => {
       entry("snoozed", { snoozedUntil: NOW + 10 }),
       entry("unbound", { bound: false }),
       entry("offline", { source: streamedSource }),
-      entry("blocked", { embeddingBlocked: true }),
+      entry("no-browser", { backend: "youtube-tab" }),
       entry("missing", { availability: "missing" }),
       entry("playable"),
-    ], false, NOW);
+    ], false, "waiting", NOW);
 
     expect(presentation.skipBreakdown).toEqual({
       ...emptyMusicSkipBreakdown(),
-      disabled: 1, "phase-constraint": 1, snoozed: 1, "unbound-root": 1, offline: 1, "embedding-blocked": 1, unavailable: 1,
+      disabled: 1, "phase-constraint": 1, snoozed: 1, "unbound-root": 1, offline: 1, "youtube-player-unavailable": 1, unavailable: 1,
     });
     expect([...presentation.snoozedItemIds]).toEqual(["disabled", "snoozed"]);
   });
@@ -49,15 +49,18 @@ describe("presentMusicQueue", () => {
       entry("later", { snoozedUntil: NOW + 500 }),
       entry("sooner", { snoozedUntil: NOW + 100 }),
       entry("ended", { snoozedUntil: NOW }),
-    ], true, NOW);
+    ], true, "connected", NOW);
 
     expect(presentation.nextSnoozeEnd).toBe(NOW + 100);
     expect(presentation.snoozedItemIds).toEqual(new Set(["forever", "later", "sooner"]));
-    expect(presentMusicQueue([entry("forever", { snoozedIndefinitely: true })], true, NOW).nextSnoozeEnd).toBeNull();
+    expect(presentMusicQueue([entry("forever", { snoozedIndefinitely: true })], true, "connected", NOW).nextSnoozeEnd).toBeNull();
   });
 
-  it("streams online, so a streamed entry is not skipped", () => {
-    expect(presentMusicQueue([entry("online", { source: streamedSource })], true, NOW).skipBreakdown.offline).toBe(0);
+  it("does not skip a YouTube entry while the device is online and a browser is connected", () => {
+    const queue = [entry("online", { source: streamedSource, backend: "youtube-tab" })];
+    expect(presentMusicQueue(queue, true, "connected", NOW).skipBreakdown).toEqual(emptyMusicSkipBreakdown());
+    expect(presentMusicQueue(queue, true, "attention", NOW).skipBreakdown["youtube-player-unavailable"]).toBe(1);
+    expect(presentMusicQueue(queue, false, "waiting", NOW).skipBreakdown).toMatchObject({ offline: 1, "youtube-player-unavailable": 0 });
   });
 });
 

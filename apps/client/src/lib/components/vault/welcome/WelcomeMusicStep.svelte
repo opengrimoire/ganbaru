@@ -6,7 +6,7 @@
   import WelcomeScene from "./WelcomeScene.svelte";
   import WelcomeSceneStep from "./WelcomeSceneStep.svelte";
 
-  /** The welcome screen on Music: local files and YouTube in playlists, which a project's events play for work and for breaks, on a loop. */
+  /** The welcome screen on Music: local files, and YouTube on a desktop, in playlists that a project's events play for work and for breaks, on a loop. */
   const { t } = getLocalization();
   /** A phone plays a longer scene, since it opens a sheet to pick each playlist. */
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
@@ -22,7 +22,7 @@
     duration={musicSceneEnd(mobileShell)}
     hold={MUSIC_END_HOLD_MS}
     still={musicSceneStill(mobileShell)}
-    description={t("vaultSetup.music.sceneDescription")}
+    description={t(mobileShell ? "vaultSetup.music.phoneSceneDescription" : "vaultSetup.music.sceneDescription")}
   >
     {#snippet frame(elapsed, width, height)}<WelcomeMusicScene {elapsed} {width} {height} />{/snippet}
   </WelcomeScene>

@@ -3,12 +3,12 @@ import type { MusicItemAvailability, MusicLibrarySourceKind, MusicYouTubeResolut
 /**
  * Whether the replicated resolution state allows attempting YouTube playback on this device.
  *
- * `embedding-blocked` and `unavailable` block. `ready` plays, and `resolving`, `timed-out`, or no state
- * attempt playback, so a transient state written by one device never blocks another and a video resolved
+ * Only `unavailable` blocks. A video plays on the YouTube page, so `embedding-blocked` plays like `ready`. `resolving`,
+ * `timed-out`, or no state attempt playback, so a transient state written by one device never blocks another and a video resolved
  * on one device plays on every online device without a refresh.
  */
 export function youtubeResolutionAllowsPlayback(state: MusicYouTubeResolutionState | null): boolean {
-  return state !== "embedding-blocked" && state !== "unavailable";
+  return state !== "unavailable";
 }
 
 /** The fields of a library item that decide whether it can play here. */

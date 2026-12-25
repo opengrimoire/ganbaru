@@ -23,7 +23,6 @@ export interface NativeMusicQueueEntry {
   weight: MusicWeight;
   snoozedUntil: number | null;
   snoozedIndefinitely: boolean;
-  embeddingBlocked: boolean;
   bound: boolean;
   phaseAllowed: boolean;
   skipRanges: { startMs: number; endMs: number }[];
@@ -199,10 +198,9 @@ function choice<const T extends readonly string[]>(value: unknown, values: T): T
 export function parseNativeMusicSource(value: unknown): MusicSource {
   const raw = record(value);
   const common = { identity: text(raw.identity), originalInput: text(raw.originalInput), title: text(raw.title), artist: optional(raw.artist, text), album: optional(raw.album, text), startMs: optional(raw.startMs, integer), endMs: optional(raw.endMs, integer) };
-  const kind = choice(raw.kind, ["local-file", "youtube-video", "youtube-playlist"] as const);
+  const kind = choice(raw.kind, ["local-file", "youtube-video"] as const);
   if (kind === "local-file") return { ...common, kind, path: optional(raw.path, text) ?? "", artworkPath: optional(raw.artworkPath, text) };
-  if (kind === "youtube-video") return { ...common, kind, videoId: text(raw.videoId), playlistId: optional(raw.playlistId, text) };
-  return { ...common, kind, playlistId: text(raw.playlistId), videoId: optional(raw.videoId, text) };
+  return { ...common, kind, videoId: text(raw.videoId) };
 }
 
 function parseEntry(value: unknown): NativeMusicQueueEntry {
@@ -213,7 +211,7 @@ function parseEntry(value: unknown): NativeMusicQueueEntry {
     backend: choice(raw.backend, BACKENDS), availability: choice(raw.availability, ["available", "missing", "unavailable", "ambiguous", "unknown"] as const),
     enabled: boolean(raw.enabled), weight: choice(raw.weight, ["rarely", "less-often", "normal", "more-often", "much-more-often"] as const),
     snoozedUntil: optional(raw.snoozedUntil, integer), snoozedIndefinitely: boolean(raw.snoozedIndefinitely),
-    embeddingBlocked: boolean(raw.embeddingBlocked), bound: boolean(raw.bound), phaseAllowed: boolean(raw.phaseAllowed),
+    bound: boolean(raw.bound), phaseAllowed: boolean(raw.phaseAllowed),
     skipRanges: raw.skipRanges.map((value) => { const range = record(value); return { startMs: integer(range.startMs), endMs: integer(range.endMs) }; }),
     volume: optional(raw.volume, volume), rate: optional(raw.rate, rate),
   };

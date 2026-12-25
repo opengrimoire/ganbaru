@@ -42,7 +42,8 @@ On desktop, users can add YouTube video and playlist links. Playlist links resol
 - A single video resolves through the keyless oEmbed metadata of YouTube.
 - A playlist resolves in the browser. The [extension](../distractions/browser.md#youtube-music-tab) opens the playlist in a short-lived tab, reads the list that the page shows, and closes the tab. Reading a playlist therefore needs a connected browser.
 - One read returns at most 200 videos. A list with fewer entries than its total adds and updates items but never removes one.
-- Resolution has a timeout and explicit ready, unavailable, and timed-out states. Missing metadata keeps a stable fallback label. A video whose owner blocks embedding is a normal playable video.
+- A video is resolving, ready, or unavailable. Missing metadata keeps a stable fallback label.
+- A video whose owner blocks embedding is a normal playable video. The keyless metadata omits its name, so the video gets its name when it first plays.
 
 Ganbaru never extracts streams, proxies media, impersonates clients, or uses download tools. The recovery action opens the video on YouTube.
 

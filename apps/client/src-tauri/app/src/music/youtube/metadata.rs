@@ -2,149 +2,71 @@ use reqwest::{Client, Response, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use std::time::Duration;
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
-use tokio::time::Instant;
 
 const YOUTUBE_OEMBED_ENDPOINT: &str = "https://www.youtube.com/oembed";
-const MAX_METADATA_VIDEOS: usize = 250;
-const MAX_CONCURRENT_REQUESTS: usize = 12;
 /// oEmbed documents are a few hundred bytes; larger bodies are refused while streaming.
 const MAX_OEMBED_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const METADATA_BATCH_TIMEOUT: Duration = Duration::from_secs(12);
 
 static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
-/// Bounds oEmbed requests across concurrent metadata commands and thumbnail lookups.
-static OEMBED_REQUEST_LIMIT: Semaphore = Semaphore::const_new(MAX_CONCURRENT_REQUESTS);
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicYouTubeMetadataRequest {
-    pub playlist_id: Option<String>,
-    pub video_ids: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicYouTubeMetadataItem {
-    pub video_id: Option<String>,
-    pub title: String,
-    pub channel: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicYouTubeMetadataResponse {
-    pub playlist: Option<MusicYouTubeMetadataItem>,
-    pub videos: Vec<MusicYouTubeMetadataItem>,
-    /// Requested videos that do not exist, were removed, or are private.
-    pub missing_video_ids: Vec<String>,
-    /// Requested videos whose owner blocks embedding. They still play on their own page.
-    pub restricted_video_ids: Vec<String>,
-    pub truncated: bool,
+/// What YouTube's keyless oEmbed endpoint says about one video.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum MusicYouTubeVideoMetadata {
+    Found {
+        title: String,
+        channel: String,
+    },
+    /// The video does not exist, was removed, or is private.
+    Missing,
+    /// The owner blocks embedding, so oEmbed gives no details. The video still plays in its tab.
+    Restricted,
+    /// The request gave no usable answer, so nothing is known about the video.
+    Unknown,
 }
 
 #[derive(Debug, Deserialize)]
 struct YouTubeOEmbedDocument {
     title: String,
     author_name: String,
-    thumbnail_url: Option<String>,
-}
-
-/// What one oEmbed request says about a source.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum OembedOutcome<T> {
-    Found(T),
-    Missing,
-    Restricted,
-    /// The request gave no usable answer, so nothing is known about the source.
-    Unknown,
-}
-
-impl<T> OembedOutcome<T> {
-    fn found(self) -> Option<T> {
-        match self {
-            Self::Found(value) => Some(value),
-            Self::Missing | Self::Restricted | Self::Unknown => None,
-        }
-    }
-
-    fn map<U>(self, convert: impl FnOnce(T) -> U) -> OembedOutcome<U> {
-        match self {
-            Self::Found(value) => OembedOutcome::Found(convert(value)),
-            Self::Missing => OembedOutcome::Missing,
-            Self::Restricted => OembedOutcome::Restricted,
-            Self::Unknown => OembedOutcome::Unknown,
-        }
-    }
 }
 
 /// Classifies a response status. `None` means that the body holds the answer.
-fn refusal<T>(status: StatusCode) -> Option<OembedOutcome<T>> {
+fn refusal(status: StatusCode) -> Option<MusicYouTubeVideoMetadata> {
     match status {
         status if status.is_success() => None,
-        StatusCode::UNAUTHORIZED => Some(OembedOutcome::Restricted),
+        StatusCode::UNAUTHORIZED => Some(MusicYouTubeVideoMetadata::Restricted),
         StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
-            Some(OembedOutcome::Missing)
+            Some(MusicYouTubeVideoMetadata::Missing)
         }
-        _ => Some(OembedOutcome::Unknown),
+        _ => Some(MusicYouTubeVideoMetadata::Unknown),
     }
 }
 
-fn is_valid_youtube_id(value: &str, minimum_length: usize, maximum_length: usize) -> bool {
-    (minimum_length..=maximum_length).contains(&value.len())
+fn is_valid_video_id(value: &str) -> bool {
+    (6..=64).contains(&value.len())
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn validate_request(request: &MusicYouTubeMetadataRequest) -> Result<(), String> {
-    if request.video_ids.len() > 5_000 {
-        return Err("A YouTube metadata request cannot contain more than 5000 videos.".to_string());
-    }
-    if request
-        .playlist_id
-        .as_deref()
-        .is_some_and(|value| !is_valid_youtube_id(value, 6, 100))
-    {
-        return Err("The YouTube playlist id is invalid.".to_string());
-    }
-    if request
-        .video_ids
-        .iter()
-        .any(|value| !is_valid_youtube_id(value, 6, 64))
-    {
-        return Err("A YouTube video id is invalid.".to_string());
-    }
-    Ok(())
-}
-
-async fn fetch_oembed(client: &Client, source_url: &str) -> OembedOutcome<YouTubeOEmbedDocument> {
-    let request_url = format!(
-        "{YOUTUBE_OEMBED_ENDPOINT}?url={}&format=json",
-        percent_encode_query_value(source_url)
-    );
-    let Ok(_permit) = OEMBED_REQUEST_LIMIT.acquire().await else {
-        return OembedOutcome::Unknown;
-    };
-    request_oembed(client, request_url).await
-}
-
-async fn request_oembed(
-    client: &Client,
-    request_url: String,
-) -> OembedOutcome<YouTubeOEmbedDocument> {
+async fn request_oembed(client: &Client, request_url: String) -> MusicYouTubeVideoMetadata {
     let Ok(response) = client.get(request_url).send().await else {
-        return OembedOutcome::Unknown;
+        return MusicYouTubeVideoMetadata::Unknown;
     };
     if let Some(refusal) = refusal(response.status()) {
         return refusal;
     }
     read_bounded_body(response, MAX_OEMBED_BYTES)
         .await
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .map_or(OembedOutcome::Unknown, OembedOutcome::Found)
+        .and_then(|bytes| serde_json::from_slice::<YouTubeOEmbedDocument>(&bytes).ok())
+        .map_or(MusicYouTubeVideoMetadata::Unknown, |document| {
+            MusicYouTubeVideoMetadata::Found {
+                title: document.title,
+                channel: document.author_name,
+            }
+        })
 }
 
 /// Reads a response body chunk by chunk, abandoning it as soon as it exceeds `limit` bytes.
@@ -165,15 +87,6 @@ async fn read_bounded_body(mut response: Response, limit: usize) -> Option<Vec<u
     Some(bytes)
 }
 
-/// Reads the thumbnail URL supplied by YouTube for a validated video ID.
-pub(super) async fn fetch_video_thumbnail_url(client: &Client, video_id: &str) -> Option<String> {
-    let source_url = format!("https://www.youtube.com/watch?v={video_id}");
-    fetch_oembed(client, &source_url)
-        .await
-        .found()?
-        .thumbnail_url
-}
-
 fn percent_encode_query_value(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut encoded = String::with_capacity(value.len());
@@ -187,85 +100,6 @@ fn percent_encode_query_value(value: &str) -> String {
         }
     }
     encoded
-}
-
-async fn fetch_playlist(
-    client: &Client,
-    playlist_id: Option<&str>,
-) -> Option<MusicYouTubeMetadataItem> {
-    let playlist_id = playlist_id?;
-    let source_url = format!("https://www.youtube.com/playlist?list={playlist_id}");
-    let document = fetch_oembed(client, &source_url).await.found()?;
-    Some(MusicYouTubeMetadataItem {
-        video_id: None,
-        title: document.title,
-        channel: document.author_name,
-    })
-}
-
-/// Asks about every video and returns the outcomes in request order.
-async fn fetch_videos(
-    client: &Client,
-    video_ids: &[String],
-) -> Vec<OembedOutcome<MusicYouTubeMetadataItem>> {
-    let mut next_index = 0;
-    let mut tasks = JoinSet::new();
-    let mut resolved = vec![OembedOutcome::Unknown; video_ids.len()];
-    let deadline = Instant::now() + METADATA_BATCH_TIMEOUT;
-
-    while next_index < video_ids.len() && tasks.len() < MAX_CONCURRENT_REQUESTS {
-        spawn_video_request(
-            &mut tasks,
-            client.clone(),
-            next_index,
-            video_ids[next_index].clone(),
-        );
-        next_index += 1;
-    }
-
-    while !tasks.is_empty() {
-        let result = tokio::select! {
-            result = tasks.join_next() => result,
-            () = tokio::time::sleep_until(deadline) => {
-                tasks.abort_all();
-                break;
-            }
-        };
-        if let Some(Ok((index, outcome))) = result {
-            resolved[index] = outcome;
-        }
-        if next_index < video_ids.len() {
-            spawn_video_request(
-                &mut tasks,
-                client.clone(),
-                next_index,
-                video_ids[next_index].clone(),
-            );
-            next_index += 1;
-        }
-    }
-
-    resolved
-}
-
-fn spawn_video_request(
-    tasks: &mut JoinSet<(usize, OembedOutcome<MusicYouTubeMetadataItem>)>,
-    client: Client,
-    index: usize,
-    video_id: String,
-) {
-    tasks.spawn(async move {
-        let source_url = format!("https://www.youtube.com/watch?v={video_id}");
-        let outcome =
-            fetch_oembed(&client, &source_url)
-                .await
-                .map(|document| MusicYouTubeMetadataItem {
-                    video_id: Some(video_id),
-                    title: document.title,
-                    channel: document.author_name,
-                });
-        (index, outcome)
-    });
 }
 
 fn metadata_client() -> Result<&'static Client, String> {
@@ -282,48 +116,18 @@ fn metadata_client() -> Result<&'static Client, String> {
         .map_err(Clone::clone)
 }
 
+/// Reads the public title and channel of one video.
 #[tauri::command]
-pub async fn music_youtube_metadata(
-    request: MusicYouTubeMetadataRequest,
-) -> Result<MusicYouTubeMetadataResponse, String> {
-    validate_request(&request)?;
-    let client = metadata_client()?;
-    let truncated = request.video_ids.len() > MAX_METADATA_VIDEOS;
-    let video_ids = request
-        .video_ids
-        .iter()
-        .take(MAX_METADATA_VIDEOS)
-        .cloned()
-        .collect::<Vec<_>>();
-    let (playlist, outcomes) = tokio::join!(
-        fetch_playlist(client, request.playlist_id.as_deref()),
-        fetch_videos(client, &video_ids),
-    );
-    Ok(response(playlist, video_ids, outcomes, truncated))
-}
-
-fn response(
-    playlist: Option<MusicYouTubeMetadataItem>,
-    video_ids: Vec<String>,
-    outcomes: Vec<OembedOutcome<MusicYouTubeMetadataItem>>,
-    truncated: bool,
-) -> MusicYouTubeMetadataResponse {
-    let mut response = MusicYouTubeMetadataResponse {
-        playlist,
-        videos: Vec::new(),
-        missing_video_ids: Vec::new(),
-        restricted_video_ids: Vec::new(),
-        truncated,
-    };
-    for (video_id, outcome) in video_ids.into_iter().zip(outcomes) {
-        match outcome {
-            OembedOutcome::Found(item) => response.videos.push(item),
-            OembedOutcome::Missing => response.missing_video_ids.push(video_id),
-            OembedOutcome::Restricted => response.restricted_video_ids.push(video_id),
-            OembedOutcome::Unknown => {}
-        }
+pub async fn music_youtube_metadata(video_id: String) -> Result<MusicYouTubeVideoMetadata, String> {
+    if !is_valid_video_id(&video_id) {
+        return Err("The YouTube video id is invalid.".to_string());
     }
-    response
+    let source_url = format!("https://www.youtube.com/watch?v={video_id}");
+    let request_url = format!(
+        "{YOUTUBE_OEMBED_ENDPOINT}?url={}&format=json",
+        percent_encode_query_value(&source_url)
+    );
+    Ok(request_oembed(metadata_client()?, request_url).await)
 }
 
 #[cfg(test)]
@@ -331,90 +135,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_bounded_youtube_identifiers() {
-        assert!(
-            validate_request(&MusicYouTubeMetadataRequest {
-                playlist_id: Some("PLdR7m7PFLzQ5uOyE0psTM3pCleLxeKaCj".to_string()),
-                video_ids: vec!["01L4CFQdrWA".to_string()],
-            })
-            .is_ok()
-        );
-    }
-
-    #[test]
     fn rejects_identifiers_that_could_change_the_remote_url() {
-        assert!(
-            validate_request(&MusicYouTubeMetadataRequest {
-                playlist_id: Some("playlist&format=xml".to_string()),
-                video_ids: vec!["01L4CFQdrWA".to_string()],
-            })
-            .is_err()
-        );
-        assert!(
-            validate_request(&MusicYouTubeMetadataRequest {
-                playlist_id: None,
-                video_ids: vec!["../../account".to_string()],
-            })
-            .is_err()
-        );
+        assert!(is_valid_video_id("01L4CFQdrWA"));
+        for id in ["../../account", "video&format=xml", "short"] {
+            assert!(!is_valid_video_id(id), "{id}");
+        }
+        assert!(!is_valid_video_id(&"a".repeat(65)));
     }
 
     #[test]
     fn only_a_definite_refusal_names_a_video_missing_or_restricted() {
-        let classify = |status: u16| refusal::<()>(StatusCode::from_u16(status).unwrap());
+        let classify = |status: u16| refusal(StatusCode::from_u16(status).unwrap());
         assert_eq!(classify(200), None);
-        assert_eq!(classify(401), Some(OembedOutcome::Restricted));
+        assert_eq!(classify(401), Some(MusicYouTubeVideoMetadata::Restricted));
         for status in [400, 403, 404] {
-            assert_eq!(classify(status), Some(OembedOutcome::Missing));
+            assert_eq!(classify(status), Some(MusicYouTubeVideoMetadata::Missing));
         }
         for status in [302, 408, 429, 500, 503] {
-            assert_eq!(classify(status), Some(OembedOutcome::Unknown));
+            assert_eq!(classify(status), Some(MusicYouTubeVideoMetadata::Unknown));
         }
     }
 
     #[test]
-    fn a_response_lists_each_outcome_in_request_order() {
-        let ids = ["first", "second", "third", "fourth", "fifth"];
-        let response = response(
-            None,
-            ids.map(str::to_string).to_vec(),
-            vec![
-                OembedOutcome::Missing,
-                OembedOutcome::Restricted,
-                OembedOutcome::Found(MusicYouTubeMetadataItem {
-                    video_id: Some("third".to_string()),
-                    title: "Song".to_string(),
-                    channel: "Channel".to_string(),
-                }),
-                OembedOutcome::Unknown,
-                OembedOutcome::Missing,
-            ],
-            false,
-        );
-        let value = serde_json::to_value(response).unwrap();
+    fn answers_name_their_status_for_the_frontend() {
+        let found = MusicYouTubeVideoMetadata::Found {
+            title: "Song".to_string(),
+            channel: "Channel".to_string(),
+        };
         assert_eq!(
-            value["missingVideoIds"],
-            serde_json::json!(["first", "fifth"])
+            serde_json::to_value(found).unwrap(),
+            serde_json::json!({ "status": "found", "title": "Song", "channel": "Channel" })
         );
-        assert_eq!(value["restrictedVideoIds"], serde_json::json!(["second"]));
-        assert_eq!(value["videos"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            serde_json::to_value(MusicYouTubeVideoMetadata::Restricted).unwrap(),
+            serde_json::json!({ "status": "restricted" })
+        );
     }
 
     #[tokio::test]
-    async fn served_refusals_and_broken_documents_are_told_apart() {
+    async fn served_refusals_and_documents_are_told_apart() {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let client = Client::new();
         for (status, body, expected) in [
             (
                 "401 Unauthorized",
                 &b"Unauthorized"[..],
-                OembedOutcome::Restricted,
+                MusicYouTubeVideoMetadata::Restricted,
             ),
-            ("400 Bad Request", b"Bad Request", OembedOutcome::Missing),
-            ("200 OK", b"not json", OembedOutcome::Unknown),
+            (
+                "400 Bad Request",
+                b"Bad Request",
+                MusicYouTubeVideoMetadata::Missing,
+            ),
+            ("200 OK", b"not json", MusicYouTubeVideoMetadata::Unknown),
+            (
+                "200 OK",
+                br#"{"title":"Song","author_name":"Channel"}"#,
+                MusicYouTubeVideoMetadata::Found {
+                    title: "Song".to_string(),
+                    channel: "Channel".to_string(),
+                },
+            ),
         ] {
             let url = serve_status(status, body, false).await;
-            let outcome = request_oembed(&client, url).await.map(|_| ());
+            let outcome = request_oembed(&client, url).await;
             assert_eq!(outcome, expected, "{status}");
         }
     }

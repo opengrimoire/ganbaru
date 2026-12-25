@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 /// SQL predicate over `item` that matches the native queue policy: a local file plays when this
 /// device observed it available, and a YouTube video plays unless its replicated resolution state
-/// is `unavailable`. An embedding block does not matter to a video that plays on its own page. Device
-/// availability of a YouTube video is never used, so every device counts a synced video the same way.
+/// is `unavailable`. Device availability of a YouTube video is never used, so every device counts a
+/// synced video the same way.
 macro_rules! item_playable_sql {
     () => {
         "(CASE WHEN item.source_kind = 'youtube-video'
@@ -15,12 +15,11 @@ macro_rules! item_playable_sql {
 }
 
 /// SQL predicate over `item` for items that need review attention: a local file by its device
-/// availability, and a YouTube video by its replicated resolution state. A timed-out video is an
-/// issue to review but still attempts playback.
+/// availability, and a YouTube video by its replicated resolution state.
 macro_rules! item_issue_sql {
     () => {
         "(CASE WHEN item.source_kind = 'youtube-video'
-              THEN COALESCE(item.youtube_resolution_state, '') IN ('unavailable', 'timed-out')
+              THEN COALESCE(item.youtube_resolution_state, '') = 'unavailable'
               ELSE item.availability IN ('missing', 'ambiguous', 'unavailable') END)"
     };
 }
@@ -700,7 +699,6 @@ pub async fn issues(
              FROM (
                 SELECT 'availability:' || item.id AS id,
                     CASE
-                        WHEN item.youtube_resolution_state = 'timed-out' THEN 'youtube-timed-out'
                         WHEN item.source_kind = 'youtube-video' THEN 'youtube-unavailable'
                         ELSE 'item-' || item.availability
                     END AS issue_kind,

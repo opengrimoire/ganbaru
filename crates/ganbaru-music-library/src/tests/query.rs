@@ -636,16 +636,10 @@ fn youtube_counts_and_issues_follow_the_replicated_resolution_state_not_device_a
         issues.sort();
         assert_eq!(
             issues,
-            vec![
-                (
-                    "availability:item-3".to_string(),
-                    "youtube-timed-out".to_string()
-                ),
-                (
-                    "availability:item-4".to_string(),
-                    "youtube-unavailable".to_string()
-                ),
-            ]
+            vec![(
+                "availability:item-4".to_string(),
+                "youtube-unavailable".to_string()
+            ),]
         );
     });
 }

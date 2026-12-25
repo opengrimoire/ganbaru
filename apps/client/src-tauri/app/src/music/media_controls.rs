@@ -125,7 +125,7 @@ pub(crate) fn publish_session(
             source.artist.clone().unwrap_or_else(|| {
                 match source.kind {
                     SourceKind::LocalFile => "Local file",
-                    SourceKind::YoutubeVideo | SourceKind::YoutubePlaylist => "YouTube",
+                    SourceKind::YoutubeVideo => "YouTube",
                 }
                 .into()
             })

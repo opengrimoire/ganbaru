@@ -97,7 +97,7 @@
   const seekProgress = $derived(player.progressMax > 0
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");
-  const playerError = $derived(player.parseError ?? player.playerError);
+  const playerError = $derived(player.playerError);
   /**
    * The error the artwork shows in place of the cover, so a failure reads once, where playback is. A playing video
    * keeps its frame, and its error shows under the title instead.
@@ -246,10 +246,6 @@
           aria-label={player.youtubeTabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
         >{@render playPauseIcon(22)}</button>
       </div>
-
-      {#if player.folderScanTruncated}
-        <p class="mx-4 mb-2 shrink-0 rounded-lg bg-warning/10 px-3 py-2 text-panel-detail text-warning">{t("music.scanTruncated")}</p>
-      {/if}
 
       <div
         bind:this={queueScroller}

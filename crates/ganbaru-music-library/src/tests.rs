@@ -1331,7 +1331,7 @@ fn playlist_reorder_and_playback_projection_share_canonical_memberships() {
         assert_eq!(entries[0].youtube_video_id.as_deref(), Some("abcdefghijk"));
         assert_eq!(
             entries[0].youtube_resolution_state,
-            Some(MusicYouTubeResolutionState::EmbeddingBlocked)
+            Some(MusicYouTubeResolutionState::Ready)
         );
         assert_eq!(entries[1].skip_ranges.len(), 1);
         assert_eq!(entries[1].skip_ranges[0].end_ms, 2_000);
@@ -1688,4 +1688,22 @@ fn overlapping_snoozes_expire_and_resume_independently() {
                 .unwrap();
         assert!(!expired[0].snoozed);
     });
+}
+
+#[test]
+fn retired_youtube_states_read_as_states_that_still_play() {
+    let read = |stored| super::resolution_state(Some(stored)).unwrap();
+    assert_eq!(
+        read("embedding-blocked"),
+        Some(MusicYouTubeResolutionState::Ready)
+    );
+    assert_eq!(
+        read("timed-out"),
+        Some(MusicYouTubeResolutionState::Resolving)
+    );
+    assert_eq!(
+        read("unavailable"),
+        Some(MusicYouTubeResolutionState::Unavailable)
+    );
+    assert!(super::resolution_state(Some("removed")).is_err());
 }

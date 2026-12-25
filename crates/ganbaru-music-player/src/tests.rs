@@ -404,7 +404,6 @@ fn native_load_effect(path: &Path) -> SessionEffect {
             path: Some(path.to_string_lossy().into_owned()),
             artwork_path: None,
             video_id: None,
-            playlist_id: None,
             start_ms: None,
             end_ms: None,
         }),

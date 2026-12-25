@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { parseYouTubePlaylistRead } from "./music";
+import { parseYouTubePlaylistRead, parseYouTubeVideoMetadata } from "./music";
+
+describe("YouTube video metadata", () => {
+  it("keeps the texts of a found video and the plain statuses", () => {
+    const found = { status: "found", title: "Song", channel: "Artist" };
+    expect(parseYouTubeVideoMetadata(found)).toEqual(found);
+    expect(parseYouTubeVideoMetadata({ status: "restricted" })).toEqual({ status: "restricted" });
+  });
+
+  it.each([null, { status: "found", title: "Song" }, { status: "blocked" }])("refuses %j", (value) => {
+    expect(() => parseYouTubeVideoMetadata(value)).toThrow("Invalid YouTube video");
+  });
+});
 
 describe("YouTube playlist read", () => {
   it("keeps the texts and counts of a complete answer", () => {

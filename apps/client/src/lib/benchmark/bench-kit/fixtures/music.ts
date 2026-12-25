@@ -66,7 +66,6 @@ function fixtureEntry(index: number): NativeMusicQueueEntry {
     weight: "normal",
     snoozedUntil: null,
     snoozedIndefinitely: false,
-    embeddingBlocked: false,
     bound: true,
     phaseAllowed: true,
     skipRanges: [],

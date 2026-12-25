@@ -93,10 +93,10 @@ describe("saved playlist playback policy", () => {
       youtubeVideoId: "abcdefghijk", youtubeResolutionState: state, availability: "unknown", rootId: null, relativePath: null, orderKey,
     });
     const projection = projectMusicPlaylistPlayback([
-      youtube("ready", "a0"), youtube("resolving", "a1"), youtube("timed-out", "a2"), youtube(null, "a3"),
-      youtube("embedding-blocked", "a4"), youtube("unavailable", "a5"),
+      youtube("ready", "a0"), youtube("resolving", "a1"), youtube(null, "a2"),
+      youtube("unavailable", "a3"),
     ], [], context);
-    expect(projection.eligibleIndices).toEqual([0, 1, 2, 3, 4]);
+    expect(projection.eligibleIndices).toEqual([0, 1, 2]);
     expect(projection.skipped).toMatchObject({ unavailable: 1 });
   });
 

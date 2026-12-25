@@ -65,8 +65,9 @@ pub async fn upsert_video(
     Ok(receipt)
 }
 
-/// Saves what playback reports about a video that the library still has, and returns whether it
-/// has it. A queue can outlive the videos it lists, and playing one must not add it again.
+/// Saves what playback reports about a video that the library still has, and returns whether the
+/// report changed it. A queue can outlive the videos it lists, and playing one must not add it
+/// again.
 ///
 /// # Errors
 ///
@@ -80,21 +81,21 @@ pub async fn update_video(
         .begin()
         .await
         .map_err(|error| MusicLibraryError::database("begin YouTube video report", error))?;
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM music_library_items WHERE youtube_video_id = ?)",
-    )
-    .bind(&request.video_id)
-    .fetch_one(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("find reported YouTube video", error))?;
-    if exists {
-        save_video(&mut transaction, &request).await?;
-        transaction
-            .commit()
+    let known_version: Option<i64> =
+        sqlx::query_scalar("SELECT version FROM music_library_items WHERE youtube_video_id = ?")
+            .bind(&request.video_id)
+            .fetch_optional(&mut *transaction)
             .await
-            .map_err(|error| MusicLibraryError::database("commit YouTube video report", error))?;
-    }
-    Ok(exists)
+            .map_err(|error| MusicLibraryError::database("find reported YouTube video", error))?;
+    let Some(known_version) = known_version else {
+        return Ok(false);
+    };
+    let receipt = save_video(&mut transaction, &request).await?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| MusicLibraryError::database("commit YouTube video report", error))?;
+    Ok(receipt.version != known_version)
 }
 
 async fn save_video(
@@ -296,15 +297,15 @@ enum VideoWriteOrigin {
 /// The resolution state a write leaves, or `None` when the stored one stays.
 fn next_resolution_state(
     origin: VideoWriteOrigin,
-    stored: Option<&str>,
+    stored: Option<MusicYouTubeResolutionState>,
     requested: MusicYouTubeResolutionState,
 ) -> Option<MusicYouTubeResolutionState> {
     let stored_resolving =
-        stored.is_none_or(|state| state == MusicYouTubeResolutionState::Resolving.as_ref());
+        stored.is_none_or(|state| state == MusicYouTubeResolutionState::Resolving);
     let keeps_stored = match origin {
         VideoWriteOrigin::Video => {
             requested == MusicYouTubeResolutionState::Resolving
-                && stored == Some(MusicYouTubeResolutionState::Ready.as_ref())
+                && stored == Some(MusicYouTubeResolutionState::Ready)
         }
         VideoWriteOrigin::PlaylistSnapshot => !stored_resolving,
     };
@@ -330,9 +331,7 @@ async fn upsert_video_row(
     let availability = match request.resolution_state {
         MusicYouTubeResolutionState::Ready => "available",
         MusicYouTubeResolutionState::Resolving => "unknown",
-        MusicYouTubeResolutionState::Unavailable
-        | MusicYouTubeResolutionState::EmbeddingBlocked
-        | MusicYouTubeResolutionState::TimedOut => "unavailable",
+        MusicYouTubeResolutionState::Unavailable => "unavailable",
     };
     let existing =
         sqlx::query_as::<_, (String, String, String, Option<i64>, Option<String>, bool)>(
@@ -368,7 +367,11 @@ async fn upsert_video_row(
         .map_err(|error| MusicLibraryError::database("save canonical YouTube video", error))?;
         return Ok(());
     };
-    let resolution = next_resolution_state(origin, state.as_deref(), request.resolution_state);
+    let resolution = next_resolution_state(
+        origin,
+        resolution_state(state.as_deref())?,
+        request.resolution_state,
+    );
     let next_metadata_resolved = metadata_resolved || supplies_metadata;
     let next_title = if supplied_title.is_empty() {
         title.as_str()
@@ -776,7 +779,7 @@ mod tests {
                     title: String::new(),
                     channel: String::new(),
                     duration_ms: None,
-                    resolution_state: MusicYouTubeResolutionState::EmbeddingBlocked,
+                    resolution_state: MusicYouTubeResolutionState::Unavailable,
                     resolved_at_ms: 1_700_000_100_000,
                 },
             )
@@ -794,7 +797,7 @@ mod tests {
             assert_eq!(stored.1, "Official channel");
             assert_eq!(stored.2, 95_000);
             assert_eq!(stored.3, "reviewed");
-            assert_eq!(stored.4, "embedding-blocked");
+            assert_eq!(stored.4, "unavailable");
         });
     }
 
@@ -821,6 +824,7 @@ mod tests {
             };
             upsert_video(&pool, known).await.unwrap();
             assert!(update_video(&pool, report(unavailable)).await.unwrap());
+            assert!(!update_video(&pool, report(unavailable)).await.unwrap());
             let stored: (String, i64, String) = sqlx::query_as(
                 "SELECT original_title, duration_ms, youtube_resolution_state
                  FROM music_library_items",

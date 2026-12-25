@@ -3,6 +3,7 @@
 use super::*;
 use crate::music::youtube_tab::{self, Hub, Link, LinkEvent, Presence};
 use ganbaru_music_library::{MusicYouTubeResolutionState, MusicYouTubeVideoWrite};
+use ganbaru_sync::manifest::vault::music;
 use ganbaru_youtube_tab::{
     player::{Event, Observation, Output, Selection, Settings, TabLevel, TabMachine, VideoDetails},
     protocol::{TabStatus, VideoId},
@@ -293,15 +294,26 @@ impl Owner {
         }
     }
 
-    async fn save_tab_video(&self, write: MusicYouTubeVideoWrite) -> MusicLibraryResult<()> {
-        let _permit = self.write_permit().await?;
-        let pool = self
-            .pool
-            .as_ref()
-            .ok_or_else(|| MusicLibraryError::conflict("Music vault is not active"))?;
-        ganbaru_music_library::youtube::update_video(pool, write)
-            .await
-            .map(|_| ())
+    /// Saves what the tab reports. The open library and the queue then show a name that only the
+    /// page knows, such as that of a video whose owner blocks embedding.
+    async fn save_tab_video(&mut self, write: MusicYouTubeVideoWrite) -> MusicLibraryResult<()> {
+        let described = write.resolution_state == MusicYouTubeResolutionState::Ready;
+        let changed = {
+            let _permit = self.write_permit().await?;
+            let pool = self
+                .pool
+                .as_ref()
+                .ok_or_else(|| MusicLibraryError::conflict("Music vault is not active"))?;
+            ganbaru_music_library::youtube::update_video(pool, write).await?
+        };
+        if !changed {
+            return Ok(());
+        }
+        crate::sync::emit_applied(&self.app, vec![music::ITEMS.name.to_string()]);
+        if described {
+            self.refresh(None).await?;
+        }
+        Ok(())
     }
 
     /// Listens for a browser when the queue has entries that need one.

@@ -5,9 +5,7 @@ describe("youtube resolution eligibility", () => {
   it.each([
     ["ready", true],
     ["resolving", true],
-    ["timed-out", true],
     [null, true],
-    ["embedding-blocked", true],
     ["unavailable", false],
   ] as const)("treats %s as playable: %s", (state, playable) => {
     expect(youtubeResolutionAllowsPlayback(state)).toBe(playable);

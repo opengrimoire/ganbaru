@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { YouTubePlaylistRead } from "$lib/api/music";
+import type { YouTubePlaylistRead, YouTubeVideoMetadata } from "$lib/api/music";
 import { parseMusicSourceInput, youtubeVideoSourceFromId, type YouTubePlaylistSource } from "$lib/music/sources";
 import { resolveMusicYouTubeSource, type MusicYouTubeResolverDependencies } from "./youtube-source-resolver";
 
@@ -11,14 +11,8 @@ function playlistSource(): YouTubePlaylistSource {
   return parsed.source;
 }
 
-function metadata(
-  response: Partial<Awaited<ReturnType<MusicYouTubeResolverDependencies["metadata"]>>>,
-): Partial<MusicYouTubeResolverDependencies> {
-  return {
-    metadata: async () => ({
-      playlist: null, videos: [], missingVideoIds: [], restrictedVideoIds: [], truncated: false, ...response,
-    }),
-  };
+function metadata(answer: YouTubeVideoMetadata): Partial<MusicYouTubeResolverDependencies> {
+  return { metadata: async () => answer };
 }
 
 function resolveVideo(overrides: Partial<MusicYouTubeResolverDependencies>) {
@@ -31,24 +25,22 @@ function resolvePlaylist(read: YouTubePlaylistRead) {
 
 describe("YouTube video resolver", () => {
   it("uses the public metadata of the video", async () => {
-    const preview = await resolveVideo(metadata({
-      videos: [{ videoId: "abcDEF_1234", title: " Resolved title ", channel: "Composer" }],
-    }));
+    const preview = await resolveVideo(metadata({ status: "found", title: " Resolved title ", channel: "Composer" }));
     expect(preview).toMatchObject({ title: "Resolved title", channel: "Composer", videoIds: ["abcDEF_1234"], partial: false });
     expect(preview.videos[0]?.metadataResolved).toBe(true);
   });
 
   it("accepts a video whose owner blocks embedding, without a title of its own", async () => {
-    const preview = await resolveVideo(metadata({ restrictedVideoIds: ["abcDEF_1234"] }));
+    const preview = await resolveVideo(metadata({ status: "restricted" }));
     expect(preview.videos).toEqual([expect.objectContaining({ videoId: "abcDEF_1234", metadataResolved: false })]);
   });
 
   it("rejects a missing video", async () => {
-    await expect(resolveVideo(metadata({ missingVideoIds: ["abcDEF_1234"] }))).rejects.toThrow("removed or is private");
+    await expect(resolveVideo(metadata({ status: "missing" }))).rejects.toThrow("removed or is private");
   });
 
   it("asks to check the connection when YouTube gave no answer", async () => {
-    await expect(resolveVideo(metadata({}))).rejects.toThrow("check your connection");
+    await expect(resolveVideo(metadata({ status: "unknown" }))).rejects.toThrow("check your connection");
     await expect(resolveVideo({ metadata: async () => { throw new Error("offline"); } })).rejects.toThrow("check your connection");
   });
 });

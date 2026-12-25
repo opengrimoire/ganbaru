@@ -12,7 +12,6 @@ pub const MAX_RECENT: usize = 5;
 pub enum SourceKind {
     LocalFile,
     YoutubeVideo,
-    YoutubePlaylist,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -29,7 +28,6 @@ pub struct SessionSource {
     pub path: Option<String>,
     pub artwork_path: Option<String>,
     pub video_id: Option<String>,
-    pub playlist_id: Option<String>,
     pub start_ms: Option<u64>,
     pub end_ms: Option<u64>,
 }
@@ -205,8 +203,6 @@ pub struct SessionQueueEntry {
     pub weight: MusicWeight,
     pub snoozed_until: Option<i64>,
     pub snoozed_indefinitely: bool,
-    /// Replicated fact about the embedded player. Playback in a browser tab does not depend on it.
-    pub embedding_blocked: bool,
     pub bound: bool,
     pub phase_allowed: bool,
     pub skip_ranges: Vec<SessionSkipRange>,

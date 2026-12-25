@@ -17,7 +17,6 @@ fn entry(index: usize) -> SessionQueueEntry {
             path: Some(format!("/music/{index}.flac")),
             artwork_path: None,
             video_id: None,
-            playlist_id: None,
             start_ms: None,
             end_ms: None,
         },
@@ -27,7 +26,6 @@ fn entry(index: usize) -> SessionQueueEntry {
         weight: MusicWeight::Normal,
         snoozed_until: None,
         snoozed_indefinitely: false,
-        embedding_blocked: false,
         bound: true,
         phase_allowed: true,
         skip_ranges: Vec::new(),
@@ -497,7 +495,6 @@ const UNAVAILABLE_PLAYERS: [(TabPlayer, SessionIssue); 5] = [
 fn youtube_entries_are_eligible_only_while_the_tab_player_is_connected() {
     let mut state = session(2);
     use_tab(&mut state, &[1]);
-    Arc::make_mut(&mut state.queue)[1].embedding_blocked = true;
     assert_eq!(state.eligible(100), vec![0]);
     assert_eq!(
         state.skip_reason(1, true, 100),
@@ -740,4 +737,26 @@ fn a_start_that_needs_a_browser_is_refused_without_touching_the_current_playback
     assert!(playing.revision > revision);
     assert_eq!(playing.status, SessionStatus::Playing);
     assert_eq!(playing.issue, Some(SessionIssue::YoutubePlayerUnavailable));
+}
+
+#[test]
+fn a_name_learned_while_a_video_plays_does_not_restart_it() {
+    let mut state = session(2);
+    use_tab(&mut state, &[0, 1]);
+    state.tab_player = TabPlayer::Connected;
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(observe(&state, 1, SessionStatus::Playing, 12_000), 200);
+    let mut named = state.clone();
+    Arc::make_mut(&mut named.queue)[0].source.title = "Learned name".to_string();
+    let transition = named.reconcile_queue(&state, 200);
+    assert_eq!(named.current, state.current);
+    assert_eq!(named.generation, state.generation);
+    assert_eq!(named.position_ms, state.position_ms);
+    assert_eq!(named.status, SessionStatus::Playing);
+    assert!(
+        transition
+            .effects
+            .iter()
+            .all(|effect| matches!(effect, SessionEffect::Settings { .. }))
+    );
 }

@@ -175,6 +175,8 @@ pub fn parse_artwork_reference(reference: &str) -> Result<ArtworkFile, InvalidAr
 mod allowed {
     pub const ITEM_SOURCE_KINDS: &[&str] = &["local-file", "youtube-video"];
     pub const MEDIA_KINDS: &[&str] = &["audio", "video", "unknown"];
+    /// `embedding-blocked` and `timed-out` are retired: no device writes them, and stored rows and
+    /// operations that carry them stay valid.
     pub const YOUTUBE_RESOLUTION_STATES: &[&str] = &[
         "resolving",
         "ready",
@@ -289,7 +291,8 @@ fn fields<'value, const N: usize>(
 
 /// YouTube resolution states from lowest to highest merge precedence. `resolving` is lowest
 /// so a device that never resolved a video cannot hide a concurrent resolution; `timed-out`
-/// is the least informative outcome and `ready` the most useful one.
+/// is the least informative outcome and `ready` the most useful one. The retired values keep
+/// their rank, so every version orders the same operations alike.
 const RESOLUTION_PRECEDENCE: &[&str] = &[
     "resolving",
     "timed-out",

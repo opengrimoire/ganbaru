@@ -3,12 +3,11 @@ import type { MusicSource } from "$lib/music/sources";
 import { loadTrackArtwork } from "$lib/stores/music-player/track-artwork";
 import type { MusicArtworkTrack, MusicTrackArtworkLoader } from "./track-artwork-contracts";
 
-/** The track whose cover stands for a source, or null for a playlist, which has no cover of its own. */
-export function musicArtworkTrack(source: MusicSource): MusicArtworkTrack | null {
+/** The track whose cover stands for a source. */
+export function musicArtworkTrack(source: MusicSource): MusicArtworkTrack {
   switch (source.kind) {
     case "local-file": return { kind: "local-file", path: source.path, artworkPath: source.artworkPath ?? null };
     case "youtube-video": return { kind: "youtube-video", videoId: source.videoId };
-    case "youtube-playlist": return null;
   }
 }
 

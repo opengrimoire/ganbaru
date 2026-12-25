@@ -106,16 +106,13 @@ describe("youtubeVideoIdFromIdentity", () => {
 });
 
 describe("youtubeVideoSourceFromId", () => {
-  it("creates stable playlist queue entries", () => {
+  it("uses the standalone library identity and keeps the played part", () => {
     expect(youtubeVideoSourceFromId("abcDEF_1234", {
-      playlistId: "PLabcdef",
-      playlistIndex: 2,
       startMs: 10_000,
     })).toMatchObject({
       kind: "youtube-video",
       videoId: "abcDEF_1234",
-      playlistId: "PLabcdef",
-      identity: "youtube:playlist:PLabcdef:item:2:video:abcDEF_1234",
+      identity: "youtube:video:abcDEF_1234",
       startMs: 10_000,
     });
   });

@@ -288,7 +288,6 @@ mod tests {
                 path: path.map(str::to_string),
                 artwork_path: None,
                 video_id: None,
-                playlist_id: None,
                 start_ms: None,
                 end_ms: None,
             }),

@@ -3,17 +3,16 @@ import type { MusicPlaybackMode, MusicRepeatMode, MusicWeight } from "$lib/music
 import type { MusicActivityPhase, MusicAssignmentBehavior, MusicAssignmentSource } from "$lib/music/context-assignment";
 import { emptyMusicSkipBreakdown, type MusicPlaylistSkipReason, type MusicSavedQueueEntry } from "$lib/music/playlists/playback";
 import { probeLocalMedia } from "$lib/api/media-player";
-import { confirmLocalMusicSources, pickMediaFolder, registerMediaFile, showYouTubeTab } from "$lib/api/music";
-import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
+import { registerMediaFile, showYouTubeTab } from "$lib/api/music";
 import { clampRate, clampVolume, formatVolumePercent, MAX_VOLUME, type PlaybackSnapshot } from "$lib/music/playback";
-import { formatSourceKind, localFileSourceFromPath, parseMusicSourceInput, sourceDisplayLabel, type MusicSource } from "$lib/music/sources";
+import { formatSourceKind, sourceDisplayLabel, type MusicSource } from "$lib/music/sources";
 import { NativeMusicSessionClient } from "$lib/music/session/native-session-client";
 import type { NativeMusicEffect, NativeMusicIntent, NativeMusicIssue, NativeMusicQueueEntry, NativeMusicQueueIntent, NativeMusicSnapshot, NativeMusicTabPlayer } from "$lib/music/session/native-session";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 import { focusMusicWindow } from "$lib/music/session/platform-controls";
 import { getLocalization, translate } from "$lib/i18n/translator.svelte";
 import { nativeMusicSnapshotMessage } from "$lib/music/playback-errors";
-import { musicErrorMessage, musicSourceInputErrorMessage } from "$lib/music/user-errors";
+import { musicErrorMessage } from "$lib/music/user-errors";
 import { MusicSurfaceClaims } from "$lib/stores/music-player/surface-claims";
 import { initialMusicSnapshot, loadMusicPlayerSettings, persistMusicPlayerSettings } from "$lib/stores/music-player/settings";
 import { MusicLoadRuntime } from "$lib/stores/music-player/load-runtime";
@@ -77,13 +76,6 @@ export interface MusicSourceQueueEntry {
   snoozed: boolean;
 }
 
-/** User intent passed to the native source loader from a Music surface. */
-export interface LoadSourceOptions {
-  autoplay?: boolean;
-  resume?: boolean;
-  preserveQueue?: boolean;
-}
-
 export interface MusicReviewPlaybackCheckpoint { checkpointId: string }
 
 const PROGRESS_MAX_FALLBACK = 1;
@@ -94,13 +86,10 @@ const initialPlayerSettings = loadMusicPlayerSettings();
 
 /** Presents the native Music session and runs the browser playback it delegates. */
 class MusicPlayerStore {
-  sourceInput = $state("");
   currentSource = $state.raw<MusicSource | null>(null);
-  parseError = $state<string | null>(null);
   playerError = $state<string | null>(null);
   snapshot = $state<PlaybackSnapshot>(initialMusicSnapshot(initialPlayerSettings));
   queue = $state.raw<MusicSource[]>([]);
-  folderScanTruncated = $state(false);
   shuffleEnabled = $state(initialPlayerSettings.shuffleEnabled);
   mixEnabled = $state(initialPlayerSettings.mixEnabled);
   get playbackMode(): MusicPlaybackMode {
@@ -119,7 +108,6 @@ class MusicPlayerStore {
   surfaceMoving = $state(false);
   /** Whether this window runs the browser decoders; other windows show the session without its video. */
   decodesBrowserMedia = $state(true);
-  sourceActionBusy = $state(false);
   volumeFeedbackId = $state(0);
   /** Platform media volume level that replaces the app volume, or null where the app volume applies. */
   deviceVolumeLevel = $state<number | null>(null);
@@ -439,7 +427,7 @@ class MusicPlayerStore {
     this.savedQueueSkipBreakdown = emptyMusicSkipBreakdown();
     this.contextOwner = "manual"; this.contextPlayback = null;
     this.snapshot = { ...this.snapshot, status: "idle", positionMs: 0, durationMs: null, error: null };
-    this.playerError = null; this.sourceActionBusy = false; this.volumeRequest = null;
+    this.playerError = null; this.volumeRequest = null;
     this.externalControls.updateBrowser();
     this.syncObservation();
   }
@@ -587,26 +575,6 @@ class MusicPlayerStore {
     return this.client.start({ queue, autoplay, resume, order: this.playbackMode, volume: this.usesDeviceVolume ? MAX_VOLUME : this.volumeControlValue, muted: this.muted, rate: this.snapshot.rate });
   }
 
-  async loadFromInput(): Promise<void> {
-    const parsed = parseMusicSourceInput(this.sourceInput); this.parseError = parsed.error ? musicSourceInputErrorMessage(parsed.error) : null;
-    if (parsed.source) await this.loadSource(parsed.source, { autoplay: true });
-  }
-  async loadFolder(): Promise<void> {
-    this.sourceActionBusy = true;
-    try {
-      const selected = await pickMediaFolder(); if (!selected) return;
-      this.folderScanTruncated = selected.truncated;
-      const sources = selected.tracks.map((track) => localFileSourceFromPath(track.path, track.title, track.artworkPath));
-      if (sources.length) await this.start({ kind: "sources", sources, selectedIndex: null, name: sources[0]?.title ?? "" });
-    } finally { this.sourceActionBusy = false; }
-  }
-  async loadSource(source: MusicSource, options: LoadSourceOptions = {}): Promise<void> {
-    const deviceArtworkPaths = source.kind === "local-file" && source.artworkPath && !isManagedMusicArtworkReference(source.artworkPath)
-      ? [source.artworkPath]
-      : [];
-    if (source.kind === "local-file" && !(await confirmLocalMusicSources([source.path, ...deviceArtworkPaths]))) return;
-    await this.start({ kind: "sources", sources: [source], selectedIndex: 0, name: source.title }, options.autoplay ?? false, options.resume ?? true);
-  }
   async loadReviewItem(itemId: string, autoplay: boolean): Promise<void> { await this.start({ kind: "review-item", itemId }, autoplay); }
   async suspendForReview(): Promise<MusicReviewPlaybackCheckpoint> {
     const snapshot = await this.command({ kind: "suspend-review" }, "system");

@@ -33,7 +33,6 @@ export type MusicIssueMessageKey = Extract<TranslationKey, `music.issueMessages.
  * diagnostic detail, so the person sees these messages instead.
  */
 export const MUSIC_ISSUE_MESSAGE_KEYS = {
-  "youtube-timed-out": "music.issueMessages.youtubeTimedOut",
   "youtube-unavailable": "music.issueMessages.youtubeUnavailable",
   "item-missing": "music.issueMessages.itemMissing",
   "item-ambiguous": "music.issueMessages.itemAmbiguous",

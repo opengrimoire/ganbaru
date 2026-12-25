@@ -12,13 +12,13 @@ const localSource: MusicSource = {
 };
 const streamedSource: MusicSource = {
   kind: "youtube-video", originalInput: "https://youtu.be/v", identity: "youtube:v", title: "V", startMs: null, endMs: null,
-  videoId: "v", playlistId: null,
+  videoId: "v",
 };
 
 function entry(itemId: string, change: Partial<NativeMusicQueueEntry> = {}): NativeMusicQueueEntry {
   return {
     itemId, membershipId: `membership-${itemId}`, source: localSource, backend: "native-audio", availability: "available",
-    enabled: true, weight: "normal", snoozedUntil: null, snoozedIndefinitely: false, embeddingBlocked: false, bound: true,
+    enabled: true, weight: "normal", snoozedUntil: null, snoozedIndefinitely: false, bound: true,
     phaseAllowed: true, skipRanges: [], volume: null, rate: null, ...change,
   };
 }

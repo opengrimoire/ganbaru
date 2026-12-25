@@ -286,7 +286,7 @@ describe("MusicPanel", () => {
     sessionApi.command.mockResolvedValueOnce(nativeSnapshot({ queue: [{
       itemId: "snoozed", membershipId: null, source: player.queue[0]!, backend: "native-audio",
       availability: "available", enabled: true, weight: "normal", snoozedUntil: null,
-      snoozedIndefinitely: false, embeddingBlocked: false, bound: true, phaseAllowed: true,
+      snoozedIndefinitely: false, bound: true, phaseAllowed: true,
       skipRanges: [], volume: null, rate: null,
     }] }));
     const play = vi.spyOn(player, "playQueueItem").mockResolvedValue(undefined);

@@ -67,7 +67,7 @@
   const player = getMusicPlayer();
   const settingsLauncher = getSettingsLauncher();
   const sources = getMusicSourcesController();
-  const issueAction = $derived(player.snapshot.error || player.parseError ? null : nativeMusicIssueAction(player.issue, player.tabPlayer));
+  const issueAction = $derived(player.snapshot.error ? null : nativeMusicIssueAction(player.issue, player.tabPlayer));
   const { t } = getLocalization();
   const supportsLocalFileReveal = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-file-reveal");
   const supportsSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
@@ -894,11 +894,11 @@
           {/if}
         {/if}
       </div>
-      {#if player.parseError || player.playerError}
+      {#if player.playerError}
         <div class="relative z-10 ml-auto flex min-w-0 items-center gap-2">
-          <div class="flex min-w-0 max-w-28 items-center gap-1.5 text-[0.733333rem] text-foreground min-[720px]:max-w-56" role="alert" title={player.parseError ?? player.playerError ?? undefined}>
+          <div class="flex min-w-0 max-w-28 items-center gap-1.5 text-[0.733333rem] text-foreground min-[720px]:max-w-56" role="alert" title={player.playerError}>
             <AlertCircle class="shrink-0 text-muted-foreground" size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
-            <span class="truncate">{player.parseError ?? player.playerError}</span>
+            <span class="truncate">{player.playerError}</span>
           </div>
           {#if issueAction}
             <button
@@ -1037,12 +1037,6 @@
               </div>
               <div class="text-[0.733333rem] text-muted-foreground">{t("music.tracks", player.queue.length)}</div>
             </div>
-
-            {#if player.folderScanTruncated}
-              <div class="mx-4 mt-3 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-[0.733333rem] text-warning">
-                {t("music.scanTruncated")}
-              </div>
-            {/if}
 
             <div class="relative isolate min-h-0 flex-1">
               <div

@@ -1,9 +1,8 @@
 import type { MusicErrorKey } from "./user-errors";
 
-export type MusicSourceKind = "local-file" | "youtube-video" | "youtube-playlist";
+export type MusicSourceKind = "local-file" | "youtube-video";
 
 export interface MusicSourceBase {
-  kind: MusicSourceKind;
   originalInput: string;
   identity: string;
   title: string;
@@ -24,7 +23,6 @@ export interface LocalFileSource extends MusicSourceBase {
 export interface YouTubeVideoSource extends MusicSourceBase {
   kind: "youtube-video";
   videoId: string;
-  playlistId: string | null;
 }
 
 export interface YouTubePlaylistSource extends MusicSourceBase {
@@ -33,11 +31,10 @@ export interface YouTubePlaylistSource extends MusicSourceBase {
   videoId: string | null;
 }
 
-export type MusicSource = LocalFileSource | YouTubeVideoSource | YouTubePlaylistSource;
+/** What the player can play. A playlist link adds its videos to the library and never plays itself. */
+export type MusicSource = LocalFileSource | YouTubeVideoSource;
 
 export interface YouTubeVideoSourceOptions {
-  playlistId?: string | null;
-  playlistIndex?: number | null;
   startMs?: number | null;
   endMs?: number | null;
 }
@@ -62,7 +59,7 @@ export const MUSIC_SOURCE_INPUT_ERROR_MESSAGE_KEYS: Readonly<Record<MusicSourceI
 };
 
 export interface SourceParseResult {
-  source: MusicSource | null;
+  source: MusicSource | YouTubePlaylistSource | null;
   error: MusicSourceInputError | null;
 }
 
@@ -127,8 +124,6 @@ export function formatSourceKind(kind: MusicSourceKind): string {
       return "Local file";
     case "youtube-video":
       return "YouTube video";
-    case "youtube-playlist":
-      return "YouTube playlist";
   }
 }
 
@@ -139,8 +134,6 @@ export function sourceDisplayLabel(source: MusicSource): string {
       return fileNameFromPath(source.path);
     case "youtube-video":
       return source.videoId;
-    case "youtube-playlist":
-      return source.playlistId;
   }
 }
 
@@ -152,26 +145,15 @@ export function youtubeVideoSourceFromId(
   videoId: string,
   options: YouTubeVideoSourceOptions = {},
 ): YouTubeVideoSource {
-  const playlistId = options.playlistId ?? null;
-  const playlistIndex = options.playlistIndex ?? null;
   return {
     kind: "youtube-video",
-    originalInput: playlistId
-      ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&list=${encodeURIComponent(playlistId)}`
-      : `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
-    identity: playlistId && playlistIndex !== null
-      ? `youtube:playlist:${playlistId}:item:${playlistIndex}:video:${videoId}`
-      : `youtube:video:${videoId}`,
+    originalInput: `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+    identity: `youtube:video:${videoId}`,
     title: videoId,
     videoId,
-    playlistId,
     startMs: options.startMs ?? null,
     endMs: options.endMs ?? null,
   };
-}
-
-export function isYouTubeSource(source: MusicSource): source is YouTubeVideoSource | YouTubePlaylistSource {
-  return source.kind === "youtube-video" || source.kind === "youtube-playlist";
 }
 
 export function parseTimestampMs(value: string | null): number | null {
@@ -245,7 +227,6 @@ function parseYouTubeSource(originalInput: string, url: URL): SourceParseResult 
         identity: `youtube:video:${videoId}`,
         title: videoId,
         videoId,
-        playlistId: null,
         startMs,
         endMs,
       },

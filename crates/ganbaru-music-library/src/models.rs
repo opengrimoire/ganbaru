@@ -116,9 +116,25 @@ string_enum!(MusicYouTubeResolutionState {
     Resolving => "resolving",
     Ready => "ready",
     Unavailable => "unavailable",
-    EmbeddingBlocked => "embedding-blocked",
-    TimedOut => "timed-out",
 });
+
+impl MusicYouTubeResolutionState {
+    /// Reads a stored state. Sync still accepts two retired values: `embedding-blocked`, which
+    /// does not matter to a video that plays on its own page, and `timed-out`, which says nothing
+    /// about the video.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the value is not a known state.
+    pub fn from_stored(value: &str) -> Result<Self, String> {
+        match value {
+            "embedding-blocked" => Ok(Self::Ready),
+            "timed-out" => Ok(Self::Resolving),
+            current => Self::try_from(current),
+        }
+    }
+}
+
 string_enum!(MusicWeight {
     Rarely => "rarely",
     LessOften => "less-often",

@@ -14,7 +14,7 @@ import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
 import { orderMusicPlaylists } from "$lib/music/playlists/order";
 import { sidecarArtworkRelativePath } from "$lib/music/artwork-identity";
 import { resolveLocalMusicPath } from "$lib/music/platform-paths";
-import { localFileSourceFromPath, parseMusicSourceInput, type MusicSource } from "./sources";
+import { localFileSourceFromPath, youtubeVideoSourceFromId, type MusicSource } from "./sources";
 
 export function parseMusicReviewAutoplay(value: unknown): boolean {
   return value === true;
@@ -37,7 +37,7 @@ export function musicReviewSource(
 ): MusicSource | null {
   const item = detail.item;
   if (item.sourceKind === "youtube-video" && item.youtubeVideoId) {
-    return parseMusicSourceInput(`https://www.youtube.com/watch?v=${item.youtubeVideoId}`).source;
+    return youtubeVideoSourceFromId(item.youtubeVideoId);
   }
   const availableLocation = detail.locations.find((location) => location.availability === "available");
   if (!availableLocation) return null;

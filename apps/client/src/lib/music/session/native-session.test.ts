@@ -3,7 +3,7 @@ import { parseNativeMusicEffect, parseNativeMusicFrame, parseNativeMusicNotice, 
 
 const source = { kind: "local-file", identity: "root:music/árbol.flac", originalInput: "árbol.flac", title: "Árbol", path: null, artworkPath: null, startMs: 20, endMs: 90 };
 const entry = { source, itemId: "item", membershipId: "membership", backend: "native-audio", availability: "available",
-  enabled: true, weight: "normal", snoozedUntil: null, snoozedIndefinitely: false, embeddingBlocked: false, bound: false,
+  enabled: true, weight: "normal", snoozedUntil: null, snoozedIndefinitely: false, bound: false,
   phaseAllowed: true, skipRanges: [{ startMs: 30, endMs: 40 }], volume: null, rate: null };
 const snapshot = { sessionId: "session", revision: 2, generation: 1, queueRevision: 1, currentIndex: 0, currentSource: source,
   backend: "native-audio", ad: false, tabPlayer: "waiting", status: "paused", positionMs: 20, durationMs: 100, volume: 0.7, muted: false, rate: 1,

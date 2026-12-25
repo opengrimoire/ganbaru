@@ -93,14 +93,11 @@ fn source_entry(source: SessionSource) -> MusicLibraryResult<SessionQueueEntry> 
             bounded_text(path, "source.path")?;
             local_backend(path, None)
         }
-        SourceKind::YoutubeVideo | SourceKind::YoutubePlaylist => {
-            let identifier = if source.kind == SourceKind::YoutubeVideo {
-                source.video_id.as_deref()
-            } else {
-                source.playlist_id.as_deref()
-            };
-            let identifier =
-                identifier.ok_or_else(|| validation("YouTube source requires an identifier"))?;
+        SourceKind::YoutubeVideo => {
+            let identifier = source
+                .video_id
+                .as_deref()
+                .ok_or_else(|| validation("YouTube source requires an identifier"))?;
             if identifier.len() > 256
                 || !identifier
                     .bytes()
@@ -121,7 +118,6 @@ fn source_entry(source: SessionSource) -> MusicLibraryResult<SessionQueueEntry> 
         weight: MusicWeight::Normal,
         snoozed_until: None,
         snoozed_indefinitely: false,
-        embedding_blocked: false,
         bound: true,
         phase_allowed: true,
         skip_ranges: Vec::new(),
@@ -215,7 +211,6 @@ fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String>
 
 /// Availability used by the queue policy: the device observation for local files, and the replicated
 /// resolution state for YouTube videos, so a video resolved on one device plays on every online device.
-/// An embedding block does not matter, since the video plays on its own page.
 fn row_availability(
     local: bool,
     observed: &str,
@@ -295,7 +290,6 @@ fn row_entry(
             path,
             artwork_path,
             video_id: row.youtube_video_id,
-            playlist_id: None,
             start_ms: row.start_ms.and_then(|value| u64::try_from(value).ok()),
             end_ms: row.end_ms.and_then(|value| u64::try_from(value).ok()),
         },
@@ -305,7 +299,6 @@ fn row_entry(
         weight,
         snoozed_until: row.snoozed_until,
         snoozed_indefinitely: row.snoozed_indefinitely != 0,
-        embedding_blocked: row.youtube_resolution_state.as_deref() == Some("embedding-blocked"),
         bound,
         phase_allowed: true,
         skip_ranges: Vec::new(),
@@ -533,7 +526,7 @@ mod availability_tests {
         for (state, expected) in [
             (None, MusicItemAvailability::Available),
             (Some("resolving"), MusicItemAvailability::Available),
-            (Some("timed-out"), MusicItemAvailability::Available),
+            (Some("embedding-blocked"), MusicItemAvailability::Available),
             (Some("ready"), MusicItemAvailability::Available),
             (Some("unavailable"), MusicItemAvailability::Unavailable),
         ] {

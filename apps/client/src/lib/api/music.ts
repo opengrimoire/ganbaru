@@ -14,21 +14,13 @@ export interface MediaFolderSelection {
   truncated: boolean;
 }
 
-export interface MusicYouTubeMetadataItem {
-  videoId: string | null;
-  title: string;
-  channel: string;
-}
-
-export interface MusicYouTubeMetadataResponse {
-  playlist: MusicYouTubeMetadataItem | null;
-  videos: MusicYouTubeMetadataItem[];
-  /** Requested videos that YouTube reports as removed, private, or never existing. */
-  missingVideoIds: string[];
-  /** Requested videos that exist but whose owner blocks embedding, so YouTube gives no details. */
-  restrictedVideoIds: string[];
-  truncated: boolean;
-}
+/**
+ * What YouTube's public metadata says about one video: its texts, that it was removed, is private, or never existed
+ * (`missing`), that its owner blocks embedding and so gets no details (`restricted`), or nothing usable (`unknown`).
+ */
+export type YouTubeVideoMetadata =
+  | { status: "found"; title: string; channel: string }
+  | { status: "missing" | "restricted" | "unknown" };
 
 /** One video of a playlist that the browser tab read. */
 export interface YouTubePlaylistReadVideo {
@@ -159,13 +151,19 @@ export async function readYouTubePlaylist(playlistId: string): Promise<YouTubePl
   return parseYouTubePlaylistRead(await invoke("music_youtube_tab_read_playlist", { playlistId }));
 }
 
-export async function getYouTubeMetadata(
-  playlistId: string | null,
-  videoIds: string[],
-): Promise<MusicYouTubeMetadataResponse> {
-  return invoke("music_youtube_metadata", {
-    request: { playlistId, videoIds },
-  });
+/** Validates the public metadata of a video. */
+export function parseYouTubeVideoMetadata(value: unknown): YouTubeVideoMetadata {
+  if (isRecord(value)) {
+    const { status, title, channel } = value;
+    if (status === "missing" || status === "restricted" || status === "unknown") return { status };
+    if (status === "found" && typeof title === "string" && typeof channel === "string") return { status, title, channel };
+  }
+  throw new Error("Invalid YouTube video response");
+}
+
+/** Reads the public title and channel of one video. */
+export async function getYouTubeMetadata(videoId: string): Promise<YouTubeVideoMetadata> {
+  return parseYouTubeVideoMetadata(await invoke("music_youtube_metadata", { videoId }));
 }
 
 /** The YouTube picture a view needs: `small` for lists and previews, `large` for the player. */

@@ -1,8 +1,8 @@
 import {
   getYouTubeMetadata,
   readYouTubePlaylist,
-  type MusicYouTubeMetadataResponse,
   type YouTubePlaylistRead,
+  type YouTubeVideoMetadata,
 } from "$lib/api/music";
 import type { YouTubePlaylistSource, YouTubeVideoSource } from "$lib/music/sources";
 import { LocalizedError } from "$lib/i18n/user-errors";
@@ -33,7 +33,7 @@ export interface MusicYouTubeSourcePreview {
 }
 
 export interface MusicYouTubeResolverDependencies {
-  metadata(playlistId: string | null, videoIds: string[]): Promise<MusicYouTubeMetadataResponse>;
+  metadata(videoId: string): Promise<YouTubeVideoMetadata>;
   readPlaylist(playlistId: string): Promise<YouTubePlaylistRead>;
 }
 
@@ -80,25 +80,21 @@ async function resolveVideo(
   signal: AbortSignal,
   dependencies: MusicYouTubeResolverDependencies,
 ): Promise<MusicYouTubeSourcePreview> {
-  const metadata = await untilAborted(dependencies.metadata(null, [source.videoId]), signal)
+  const metadata = await untilAborted(dependencies.metadata(source.videoId), signal)
     .catch((error: unknown) => {
       if (signal.aborted) throw error;
       throw new LocalizedError(translate("music.errors.youtubeResolveFailed"), { cause: error });
     });
-  if (metadata.missingVideoIds.includes(source.videoId)) {
-    throw new LocalizedError(translate("music.errors.youtubeUnavailable"));
-  }
-  const details = metadata.videos.find((video) => video.videoId === source.videoId);
-  // YouTube describes no video whose owner blocks embedding, but such a video still plays in its tab.
-  if (!details && !metadata.restrictedVideoIds.includes(source.videoId)) {
-    throw new LocalizedError(translate("music.errors.youtubeResolveFailed"));
-  }
+  if (metadata.status === "missing") throw new LocalizedError(translate("music.errors.youtubeUnavailable"));
+  if (metadata.status === "unknown") throw new LocalizedError(translate("music.errors.youtubeResolveFailed"));
+  // A restricted video has no details here, but it plays in its tab, which then reports its texts.
+  const title = metadata.status === "found" ? metadata.title.trim() : "";
   const video: MusicYouTubePreviewVideo = {
     videoId: source.videoId,
-    title: details?.title.trim() || source.title,
-    channel: details?.channel.trim() ?? "",
+    title: title || source.title,
+    channel: metadata.status === "found" ? metadata.channel.trim() : "",
     durationMs: null,
-    metadataResolved: Boolean(details?.title.trim()),
+    metadataResolved: title !== "",
   };
   return {
     kind: "youtube-video",

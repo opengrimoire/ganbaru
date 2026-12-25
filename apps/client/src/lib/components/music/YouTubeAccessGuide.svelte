@@ -29,7 +29,8 @@
   onMount(() => access.start());
 
   $effect(() => {
-    if (access.view !== "granted" || finished) return;
+    // Only an own read may finish the guide, because the last known answer can be older than the switch.
+    if (!access.checked || access.view !== "granted" || finished) return;
     finished = true;
     onGranted();
   });

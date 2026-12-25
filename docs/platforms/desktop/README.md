@@ -39,7 +39,7 @@ The tour has one screen per feature, each with a short looping scene of the real
 11. The person's display name, full name, and picture. The display name is required to continue.
 12. The projects they work on, optionally in groups, each with its own color or picture.
 13. The websites to block: the categories, their own websites, and the exceptions, with the same controls as Settings.
-14. Installing the browser extension: whether it is connected, a way to check again, and the steps while it is not, with a scene that plays them.
+14. Installing the browser extension: whether it is connected, and while it is not, the steps and a way to check again, with a scene that plays them.
 15. Turning on YouTube music in the extension, with a scene that plays the steps. While no extension has ever connected, it reminds the user to do this after the installation.
 16. An about screen with the public source repository, the full AGPL 3.0 text, acknowledgments, and the source link.
 

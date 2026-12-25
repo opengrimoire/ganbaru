@@ -1,25 +1,28 @@
 import { youtubeAccessView, type YouTubeAccessView } from "$lib/distractions/extension-install";
 import { getDistractionsExtensionConnection } from "$lib/stores/distractions-extension-status.svelte";
 
-/** How often a screen that waits for the switch in the browser looks again, so it moves on soon after the click. */
-const WAITING_POLL_MS = 2_000;
+/** How often a screen that shows the switch in the browser looks again, so it follows soon after the click. */
+const POLL_MS = 2_000;
 
-/** Whether the browser extension may play YouTube, kept current while a screen that asks for it is open. */
+/** Whether the browser extension may play YouTube, kept current while a screen that shows it is open. */
 export interface YouTubeAccessWatch {
+  /** What the last known status shows, from the first frame on when the app already read one. */
   readonly view: YouTubeAccessView;
+  /** Whether this watch has read the status itself, for screens that act on the answer instead of showing it. */
+  readonly checked: boolean;
   /** Reads the status again and returns what it shows now. */
   refresh(): Promise<YouTubeAccessView>;
   /** Watches until the returned function runs. Coming back to the window looks again at once. */
   start(): () => void;
 }
 
-/** Creates a watch that stays at `checking` until its own first read ends, so a stale answer never shows. */
+/** Creates a watch over the extension status that the whole app shares. */
 export function createYouTubeAccessWatch(): YouTubeAccessWatch {
   const connection = getDistractionsExtensionConnection();
   let checked = $state(false);
 
   function currentView(): YouTubeAccessView {
-    return checked ? youtubeAccessView(connection.status, connection.error !== null) : "checking";
+    return youtubeAccessView(connection.status, connection.error !== null);
   }
 
   async function refresh(): Promise<YouTubeAccessView> {
@@ -32,15 +35,16 @@ export function createYouTubeAccessWatch(): YouTubeAccessWatch {
     get view() {
       return currentView();
     },
+    get checked() {
+      return checked;
+    },
     refresh,
     start() {
       const lookAgain = () => {
         if (document.visibilityState === "visible") void refresh();
       };
       void refresh();
-      const timer = window.setInterval(() => {
-        if (currentView() !== "granted") lookAgain();
-      }, WAITING_POLL_MS);
+      const timer = window.setInterval(lookAgain, POLL_MS);
       window.addEventListener("focus", lookAgain);
       document.addEventListener("visibilitychange", lookAgain);
       return () => {

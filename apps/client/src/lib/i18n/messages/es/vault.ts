@@ -208,7 +208,7 @@ export const vaultSetup = {
   },
   youtube: {
     headline: "Reproduce música de YouTube en tu navegador",
-    installFirst: "Cuando instales la extensión de Ganbaru, recuerda activar Música de YouTube en ella, como se muestra aquí.",
+    installFirst: "Después de instalar la extensión, activa Música de YouTube en ella.",
   },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",

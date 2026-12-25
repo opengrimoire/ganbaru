@@ -28,9 +28,9 @@ export const music = {
     title: "Activa la música de YouTube",
     skip: "Continuar sin activarla",
     switchLabel: "Música de YouTube",
-    on: "La música de YouTube está activada, así que tus videos y playlists pueden reproducirse en tu navegador.",
-    turnOn: "Abre Ganbaru desde el menú de extensiones de tu navegador, activa Música de YouTube y permite el acceso que el navegador solicita.",
-    reload: "Tu navegador todavía usa una versión anterior de la extensión, así que abre su página de extensiones y recarga Ganbaru ahí.",
+    on: "La música de YouTube está activada.",
+    turnOn: "Activa Música de YouTube en la extensión de Ganbaru.",
+    reload: "Recarga Ganbaru en la página de extensiones de tu navegador para actualizarla.",
     install: "La música de YouTube se reproduce en tu navegador mediante la extensión de Ganbaru, así que instálala primero.",
     sceneDescription:
       "Una animación corta de un navegador, donde se abre el menú de extensiones, se elige Ganbaru, se activa Música de YouTube en su ventana y se permite el acceso a YouTube que el navegador solicita.",

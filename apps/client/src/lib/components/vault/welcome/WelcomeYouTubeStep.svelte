@@ -39,12 +39,13 @@
       {#if access.view === "checking"}
         <Loading layout="inline" showLabel label={t("settings.distractions.extension.checking")} />
       {:else}
+        <!-- Success offers nothing to retry, and the screen keeps looking by itself. -->
         <Notice
           icon={access.view === "granted" ? CircleCheck : CircleDashed}
           role="status"
           copy={false}
           {message}
-          onRetry={checkAgain}
+          onRetry={access.view === "granted" ? undefined : checkAgain}
           retryLabel={t("vaultSetup.extension.checkAgain")}
         />
       {/if}

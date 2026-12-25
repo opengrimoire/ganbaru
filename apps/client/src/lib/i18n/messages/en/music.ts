@@ -30,9 +30,9 @@ export const music = {
     title: "Turn on YouTube music",
     skip: "Continue without it",
     switchLabel: "YouTube music",
-    on: "YouTube music is on, so your videos and playlists can play in your browser.",
-    turnOn: "Open Ganbaru from your browser's extensions menu, turn on YouTube music, and allow the access that the browser asks for.",
-    reload: "Your browser still runs an older version of the extension, so open its extensions page and reload Ganbaru there.",
+    on: "YouTube music is on.",
+    turnOn: "Turn on YouTube music in the Ganbaru extension.",
+    reload: "Reload Ganbaru on your browser's extensions page to update it.",
     install: "YouTube music plays in your browser through the Ganbaru extension, so install it first.",
     sceneDescription:
       "A short animation of a browser, where the extensions menu is opened, Ganbaru is chosen in it, YouTube music is turned on in its popup, and the access to YouTube that the browser asks for is allowed.",

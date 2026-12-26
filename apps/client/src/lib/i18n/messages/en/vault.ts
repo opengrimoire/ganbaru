@@ -285,8 +285,6 @@ export const language = {
   preferenceLabel: "Language",
   preferenceDescription: "Choose the app language.",
   systemOption: "System language",
-  englishOption: "English",
-  spanishOption: "Spanish",
 } as const;
 
 export const syncDevices = {

@@ -293,8 +293,6 @@ export const language = {
   preferenceLabel: "Idioma",
   preferenceDescription: "Elige el idioma de la aplicación.",
   systemOption: "Idioma del sistema",
-  englishOption: "Inglés",
-  spanishOption: "Español",
 } as const satisfies MessageShape<typeof enLanguage>;
 
 export const syncDevices = {

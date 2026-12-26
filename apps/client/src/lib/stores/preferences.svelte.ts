@@ -33,7 +33,6 @@ import {
   DEFAULT_TITLE_BAR_VISIBILITY,
   DEFAULT_CALENDAR_VIEW_MODE,
   DEFAULT_CONTACT_TRUST_DURATION,
-  LANGUAGE_PREFERENCES,
   type CalendarTimeFormat,
   type CalendarViewMode,
   type FocusBreakEndEscPresses,
@@ -868,9 +867,6 @@ export function getPreferences() {
     },
     get languagePreference(): LanguagePreference {
       return localization.languagePreference;
-    },
-    get languagePreferences(): readonly (typeof LANGUAGE_PREFERENCES)[number][] {
-      return LANGUAGE_PREFERENCES;
     },
     get calendarTimeFormat(): CalendarTimeFormat {
       return calendarTimeFormat;

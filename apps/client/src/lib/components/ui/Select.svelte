@@ -406,7 +406,7 @@
             data-app-tooltip-disabled={touch && reason ? "true" : undefined}
             data-app-tooltip-keep-on-click={reason ? "true" : undefined}
             onclick={(event) => press(option, event.currentTarget)}
-            class="menu-item justify-between gap-3"
+            class={cn("menu-item justify-between gap-3", reason && "focus-visible:bg-accent")}
           >
             <span
               class={cn(

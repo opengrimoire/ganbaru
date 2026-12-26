@@ -264,7 +264,7 @@ describe("Spotify playlist reading", () => {
     const context = start();
     longPlaylist(context, 47);
     context.app.onMessage.fire(request);
-    await context.steps(5);
+    await context.steps(6);
     expect(context.app.sent.at(-1)).toMatchObject({ type: "playlist", total: 47, end: "complete" });
     expect(context.app.sent.at(-1).items.map((item) => item.title)).toEqual(rows(1, 47).map(({ item }) => item.title));
   });
@@ -278,7 +278,7 @@ describe("Spotify playlist reading", () => {
     list.drawn = false;
     await steps(60);
     // The rows of the last scroll were drawn before the page went out of sight.
-    expect(app.sent.at(-1)).toMatchObject({ type: "read_progress", read: 30, total: 47, hidden: true });
+    expect(app.sent.at(-1)).toMatchObject({ type: "read_progress", read: 28, total: 47, hidden: true });
     list.drawn = true;
     await steps(8);
     expect(app.sent.at(-1)).toMatchObject({ type: "playlist", total: 47, end: "complete" });
@@ -298,6 +298,62 @@ describe("Spotify playlist reading", () => {
     await browser.tabs.update(others()[0].id, { active: true });
     await steps(5);
     expect(app.sent.at(-1)).toMatchObject({ type: "playlist", end: "complete" });
+  });
+
+  it("reads every song when the user scrolls the page meanwhile", async () => {
+    const context = start();
+    const list = longPlaylist(context, 47);
+    context.app.onMessage.fire(request);
+    for (const first of [30, 1, 1, 38]) {
+      await context.steps(1);
+      list.first = first;
+    }
+    await context.steps(6);
+    expect(context.app.sent.at(-1)).toMatchObject({ type: "playlist", total: 47, end: "complete" });
+    expect(context.app.sent.at(-1).items.map((item) => item.title)).toEqual(rows(1, 47).map(({ item }) => item.title));
+  });
+
+  it("does not take the results of a search in the playlist for the whole playlist", async () => {
+    const context = start();
+    const { app, pageData, steps } = context;
+    longPlaylist(context, 47);
+    app.onMessage.fire(request);
+    await steps(1);
+    pageData.get = (key) => key === url ? page([{ ...row(20), index: 1 }], { total: 1 }) : undefined;
+    await steps(3);
+    expect(app.sent.at(-1)).toMatchObject({ type: "playlist", total: 47, end: "changed" });
+    expect(app.sent.at(-1).items).toHaveLength(10);
+  });
+
+  it("goes on when the user clears the search", async () => {
+    const context = start();
+    const { app, pageData, steps } = context;
+    longPlaylist(context, 47);
+    app.onMessage.fire(request);
+    await steps(1);
+    const whole = pageData.get;
+    pageData.get = (key) => key === url ? page([row(1)], { total: 1 }) : undefined;
+    await steps(2);
+    expect(app.sent.at(-1)).toMatchObject({ type: "read_progress", read: 10, total: 47 });
+    pageData.get = whole;
+    await steps(6);
+    expect(app.sent.at(-1)).toMatchObject({ type: "playlist", total: 47, end: "complete" });
+  });
+
+  it("ends the read when the user sorts the playlist", async () => {
+    const context = start();
+    const { app, pageData, steps } = context;
+    longPlaylist(context, 47);
+    app.onMessage.fire(request);
+    await steps(2);
+    const whole = pageData.get;
+    pageData.get = (key) => {
+      const shown = whole(key);
+      return shown && { ...shown, rows: shown.rows.map(({ index }) => ({ ...row(48 - index), index })) };
+    };
+    await steps(3);
+    expect(app.sent.at(-1)).toMatchObject({ type: "playlist", total: 47, end: "changed" });
+    expect(app.sent.at(-1).items.map((item) => item.title)).toEqual(rows(1, 19).map(({ item }) => item.title));
   });
 
   it("ends with what it read when the page stays out of sight", async () => {

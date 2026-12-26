@@ -21,6 +21,8 @@ const PLAYLIST_HIDDEN_LIMIT_MS = 180_000;
 const ROW_STEPS = 3;
 /** The page may show its login button for a moment while it still loads the account. */
 const SIGNED_OUT_STEPS = 3;
+/** Steps with another list, such as one the user searches or sorts, before the reading ends. */
+const CHANGED_LIST_STEPS = 3;
 
 /** @type {import("./music-tab.js").MusicSite} */
 const SPOTIFY = {
@@ -142,6 +144,8 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
   /**
    * Reads a playlist in a tab in front, since the page draws its rows only while it is on screen.
    * Reading waits while the page is out of sight. The user gets what was read when it ends early.
+   * Rows count only while they agree with those read before, so a list that the user searches or
+   * sorts meanwhile is never taken for the whole playlist.
    */
   async function readPlaylist(requestId, playlistId, current) {
     await openInFront(current);
@@ -156,6 +160,7 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
     let hiddenMs = 0;
     let stalledMs = 0;
     let signedOutSteps = 0;
+    let changedSteps = 0;
     const lastRow = () => Math.min(total ?? 0, MAX_PLAYLIST_SONGS);
     while (end === null) {
       const waited = await pause(current, 1000, 2500);
@@ -176,7 +181,10 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
       signedOutSteps = step?.signedOut ? signedOutSteps + 1 : 0;
       if (signedOutSteps >= SIGNED_OUT_STEPS) return { type: "read_failed", reason: "sign_in" };
       const before = seen.size;
-      if (step && step.total !== null) {
+      const listed = step !== null && step.total !== null;
+      const changed = listed && listChanged(step, songs, total);
+      if (listed) changedSteps = changed ? changedSteps + 1 : 0;
+      if (listed && !changed) {
         title = pageText(step.title) ?? title;
         total = step.total;
         for (const row of step.rows) {
@@ -193,6 +201,7 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
       if (!hidden && total !== null) stalledMs = grew ? 0 : stalledMs + waited;
       send({ type: "read_progress", requestId, read: songs.size, total: total === null ? null : lastRow(), hidden });
       if (total !== null && seen.size >= lastRow()) end = total > MAX_PLAYLIST_SONGS ? "limit" : "complete";
+      else if (changedSteps >= CHANGED_LIST_STEPS) end = "changed";
       else if (hiddenMs >= PLAYLIST_HIDDEN_LIMIT_MS) end = "hidden";
       else if (stalledMs >= PLAYLIST_STALL_LIMIT_MS || openingMs >= PLAYLIST_OPEN_LIMIT_MS) end = "stalled";
       else if (!hidden && total !== null) {
@@ -202,7 +211,9 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
           wanted = missingRow(seen, wanted, lastRow()) ?? missingRow(seen, 0, lastRow());
           wantedSteps = 0;
         }
-        await runStep(current.tabId, (index) => globalThis.ganbaruSpotify.showPlaylistRow(index), [wanted])
+        // The row before it is known, so it shows whether the list is still the same.
+        const from = Math.max(1, wanted - 1);
+        await runStep(current.tabId, (index) => globalThis.ganbaruSpotify.showPlaylistRow(index), [from])
           .catch(() => null);
       }
     }
@@ -279,6 +290,15 @@ function missingRow(seen, after, last) {
     if (!seen.has(index)) return index;
   }
   return null;
+}
+
+/** Whether a page shows another list than the one read so far: a shorter one, or other songs in the same rows. */
+function listChanged(step, songs, total) {
+  if (songs.size === 0) return false;
+  return step.total < total || step.rows.some(({ index, item }) => {
+    const known = songs.get(index);
+    return known !== undefined && isSpotifyId(item?.mediaId) && item.mediaId !== known.mediaId;
+  });
 }
 
 /** Validates a song read from a page. Returns null for a row that is not a song. */

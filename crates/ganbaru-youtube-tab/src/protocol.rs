@@ -529,6 +529,8 @@ pub enum ReadEnd {
     Hidden,
     /// The user closed the page or went on to another one.
     Closed,
+    /// The page showed another list, for example because the user searched in it or sorted it.
+    Changed,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

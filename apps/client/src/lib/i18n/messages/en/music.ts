@@ -349,6 +349,7 @@ export const music = {
     playlistReadStopped: {
       hidden: (read: number, total: number) => `Only ${read} of ${total} songs were read because the Spotify page was out of view.`,
       closed: (read: number, total: number) => `Only ${read} of ${total} songs were read because the Spotify page was closed.`,
+      changed: (read: number, total: number) => `Only ${read} of ${total} songs were read because the list on the Spotify page changed.`,
       stalled: (read: number, total: number) => `Only ${read} of ${total} songs were read because Spotify showed no more.`,
     },
     playlistReadPartly: (count: number) => `Only the first ${count} ${count === 1 ? "item" : "items"} of this playlist will be added`,

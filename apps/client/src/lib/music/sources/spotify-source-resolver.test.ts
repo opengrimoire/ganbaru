@@ -48,6 +48,7 @@ describe("Spotify source resolver", () => {
     ["stalled", true],
     ["hidden", true],
     ["closed", true],
+    ["changed", true],
   ])("trusts the reader over the count of the page when it ended as %s", async (end, partial) => {
     const preview = await resolveMusicSpotifySource(spotifyPlaylistSourceFromId(PLAYLIST), new AbortController().signal, undefined, {
       readPlaylist: async () => ({ title: "Focus", total: partial ? 1 : 5, end, items: [item(TRACK, "One")] }),

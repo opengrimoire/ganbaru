@@ -15,7 +15,7 @@ export function isYouTubeSourcePreview(preview: MusicOnlineSourcePreview): previ
 export function stoppedReadMessage(preview: MusicYouTubeSourcePreview | Omit<MusicSpotifySourcePreview, "duplicateCount">): string | null {
   if (!("tracks" in preview) || preview.total === null) return null;
   const { readEnd, total, tracks } = preview;
-  if (readEnd !== "hidden" && readEnd !== "closed" && readEnd !== "stalled") return null;
+  if (readEnd === null || readEnd === "complete" || readEnd === "limit") return null;
   return translate(`music.builder.playlistReadStopped.${readEnd}`, tracks.length, total);
 }
 

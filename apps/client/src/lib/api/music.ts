@@ -33,11 +33,11 @@ export interface MusicTabPageItem {
   durationMs: number | null;
 }
 
-const MUSIC_TAB_READ_ENDS = ["complete", "limit", "stalled", "hidden", "closed"] as const;
+const MUSIC_TAB_READ_ENDS = ["complete", "limit", "stalled", "hidden", "closed", "changed"] as const;
 
 /**
  * Why the read of a playlist stopped: every item was read, Ganbaru's own limit, a page that showed no more, a page
- * that stayed out of view, or a tab that was closed.
+ * that stayed out of view, a tab that was closed, or a list that changed meanwhile.
  */
 export type MusicTabReadEnd = (typeof MUSIC_TAB_READ_ENDS)[number];
 

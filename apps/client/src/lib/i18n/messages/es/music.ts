@@ -352,6 +352,7 @@ export const music = {
     playlistReadStopped: {
       hidden: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque la página de Spotify no estaba a la vista.`,
       closed: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque la página de Spotify se cerró.`,
+      changed: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque la lista de la página de Spotify cambió.`,
       stalled: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque Spotify no mostró más.`,
     },
     playlistReadPartly: (count: number) => `Solo se ${count === 1 ? "agregará el primer elemento" : `agregarán los primeros ${count} elementos`} de esta playlist`,

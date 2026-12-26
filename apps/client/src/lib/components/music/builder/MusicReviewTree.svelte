@@ -73,17 +73,27 @@
   const localization = getLocalization();
   const { t } = localization;
   let explicitlyCollapsedIds = $state<Set<string>>(new Set(untrack(() => viewState.collapsedFolderIds)));
-  let lastExpandedActiveItemId = $state<string | null>(null);
+  let openGroupId = $state(untrack(() => viewState.openGroupId));
+  let revealedItemId = $state(untrack(() => viewState.revealedItemId));
   let selectedIds = $state<Set<string>>(new Set(untrack(() => viewState.selectedItemIds)));
   let selectedFolderIds = $state<Set<string>>(new Set(untrack(() => viewState.selectedFolderIds)));
   let handledSelectionClearRequest = $state(untrack(() => selectionClearRequest));
   let search = $state(untrack(() => viewState.search));
-  let scrollTop = $state(untrack(() => viewState.scrollTop));
   let scrollNode = $state<HTMLElement | null>(null);
   let revealGeneration = 0;
   const expandedIds = $derived(new Set([...musicReviewTreeFolderIds(tree)]
     .filter((folderId) => !explicitlyCollapsedIds.has(folderId))));
   const searching = $derived(search.trim().length > 0);
+  /** The open group at the top level, whose rows scroll between the headers of all groups, which always show. */
+  const openGroup = $derived(openGroupId === null ? null
+    : tree.find((node) => node.id === openGroupId)
+      ?? tree.find((node) => activeItemId !== null && node.itemIds.includes(activeItemId))
+      ?? tree[0] ?? null);
+  /** The list that scrolls: the results of a search over every group, or the rows of the open group. */
+  const listId = $derived(searching ? "search" : openGroup?.id);
+  /** The offset belongs to one list, so another list starts at its top. */
+  let scroll = $state.raw(untrack(() => ({ listId, top: viewState.scrollTop })));
+  const scrollTop = $derived(scroll.listId === listId ? scroll.top : 0);
   const searchResult = $derived(searchMusicReviewTree(tree, search));
   const searchQuery = $derived(musicReviewTreeQuery(search));
   /** Folders collapsed inside search results, kept only for the query they were collapsed under. */
@@ -91,7 +101,7 @@
   const searchCollapsedIds = $derived<ReadonlySet<string>>(searchCollapse.query === searchQuery ? searchCollapse.folderIds : new Set());
   const rows = $derived(searching
     ? collapseMusicReviewTreeRows(searchResult.rows, searchCollapsedIds)
-    : flattenMusicReviewTree(tree, expandedIds));
+    : openGroup ? flattenMusicReviewTree([openGroup], new Set([...expandedIds, openGroup.id])).slice(1) : []);
   const folderSelectionReady = $derived(items.length >= totalCount);
   let viewportHeight = $state(0);
   /** Row height in pixels, measured from the root font size because rows are a fixed 2rem tall. */
@@ -128,16 +138,14 @@
 
   $effect(() => {
     const itemId = activeItemId;
-    if (!itemId || itemId === lastExpandedActiveItemId) return;
-    lastExpandedActiveItemId = itemId;
-    const ancestorIds = musicReviewTreeAncestorFolderIds(tree, itemId);
-    if (ancestorIds.length > 0) {
-      const nextCollapsed = new Set(explicitlyCollapsedIds);
-      for (const folderId of ancestorIds) {
-        nextCollapsed.delete(folderId);
-      }
-      explicitlyCollapsedIds = nextCollapsed;
-    }
+    if (!itemId || itemId === revealedItemId) return;
+    const [groupId, ...folderIds] = musicReviewTreeAncestorFolderIds(tree, itemId);
+    if (!groupId) return;
+    revealedItemId = itemId;
+    openGroupId = groupId;
+    const nextCollapsed = new Set(explicitlyCollapsedIds);
+    for (const folderId of folderIds) nextCollapsed.delete(folderId);
+    explicitlyCollapsedIds = nextCollapsed;
     void revealActiveItem(itemId);
   });
 
@@ -159,15 +167,24 @@
   }
 
   function isExpanded(nodeId: string): boolean {
-    return searching ? !searchCollapsedIds.has(nodeId) : expandedIds.has(nodeId);
+    return searching ? !searchCollapsedIds.has(nodeId) : nodeId === openGroup?.id || expandedIds.has(nodeId) && !isGroup(nodeId);
   }
 
+  function isGroup(nodeId: string): boolean {
+    return tree.some((node) => node.id === nodeId);
+  }
+
+  /** Folds or unfolds a folder. Outside a search, opening a group closes the one that was open. */
   function toggleExpanded(nodeId: string): void {
     if (searching) {
       const nextCollapsed = new Set(searchCollapsedIds);
       if (nextCollapsed.has(nodeId)) nextCollapsed.delete(nodeId);
       else nextCollapsed.add(nodeId);
       searchCollapse = { query: searchQuery, folderIds: nextCollapsed };
+      return;
+    }
+    if (isGroup(nodeId)) {
+      openGroupId = nodeId === openGroup?.id ? null : nodeId;
       return;
     }
     const nextCollapsed = new Set(explicitlyCollapsedIds);
@@ -277,10 +294,12 @@
   $effect(() => {
     onViewStateChange({
       search,
+      openGroupId,
       collapsedFolderIds: [...explicitlyCollapsedIds],
       selectedItemIds: [...selectedIds],
       selectedFolderIds: [...selectedFolderIds],
       scrollTop,
+      revealedItemId,
     });
   });
 </script>
@@ -305,38 +324,31 @@
     </button>
   {/if}
 
-  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => scrollTop = event.currentTarget.scrollTop} class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 scrollbar-gutter-stable" data-music-scrollable="true">
+  <!-- The headers hold their place and the open list takes the room left, unless that is too little to read it. -->
+  <div class="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2" data-music-scrollable="true">
+    {#if searching}
+      {@render list()}
+    {:else}
+      {#each tree as group (group.id)}
+        <div class="shrink-0 overflow-hidden px-1.5 scrollbar-gutter-stable">{@render folderRow(group, 0)}</div>
+        {#if group.id === openGroup?.id}{@render list()}{/if}
+      {/each}
+    {/if}
+  </div>
+</section>
+
+{#snippet list()}
+  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => { scroll = { listId, top: event.currentTarget.scrollTop }; }} class="overflow-y-auto px-1.5 scrollbar-gutter-stable" style:min-height={`min(${rows.length * rowHeight}px, 6rem)`} data-music-scrollable="true">
     {#if searching && rows.length === 0}
       <p class="px-3 py-6 text-center text-panel-detail text-muted-foreground">{t("music.builder.noReviewSearchMatches")}</p>
     {/if}
     <div style={`height: ${windowed.topSpacer}px`} aria-hidden="true"></div>
     {#each visibleRows as row (row.kind === "folder" ? row.node.id : row.item.id)}
       {#if row.kind === "folder"}
-        {@const heading = row.node.kind === "heading"}
-        {@const empty = row.node.directItems.length + row.node.children.length === 0}
-        {@const service = row.node.service}
-        {@const checked = !heading && isFolderChecked(row.node)}
-        {@const visibleItemIds = visibleFolderItemIds(row.node)}
-        {@const partialMatch = visibleItemIds.length !== row.node.itemIds.length}
-        <div class={cn("group relative flex h-8 min-w-0 items-center rounded-lg", checked ? "bg-primary/10" : "hover:bg-accent/60")} style={`padding-left: ${row.depth * 0.75}rem`}>
-          {#if !empty}<button type="button" onclick={() => toggleExpanded(row.node.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-label={isExpanded(row.node.id) ? t("music.builder.collapseFolder", row.node.name) : t("music.builder.expandFolder", row.node.name)} aria-expanded={isExpanded(row.node.id)}></button>{/if}
-          <span class="pointer-events-none grid h-8 w-7 shrink-0 place-items-center text-muted-foreground">
-            {#if !empty}<ChevronRight size={13} class={cn("transition-transform motion-reduce:transition-none", isExpanded(row.node.id) && "rotate-90")} />{/if}
-          </span>
-          {#if !heading}<label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
-            <Checkbox {checked} disabled={empty || !folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(row.node)} label={partialMatch ? t("music.builder.selectFolderMatches", row.node.name, visibleItemIds.length) : t("music.builder.selectFolder", row.node.name, row.node.itemIds.length)} />
-          </label>{/if}
-          <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
-            <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal font-medium">{row.node.name}</span>
-            <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{partialMatch ? t("music.builder.folderMatchCount", formatNumber(localization.locale, visibleItemIds.length), formatNumber(localization.locale, row.node.itemIds.length)) : formatNumber(localization.locale, row.node.itemIds.length)}</span>
-          </span>
-          {#if service && onAddOnline}
-            <button type="button" onclick={() => onAddOnline(service)} class="relative z-10 mr-1 grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.addServiceLink", row.node.name)} title={t("music.builder.addServiceLink", row.node.name)}><Plus size={13} /></button>
-          {/if}
-        </div>
+        {@render folderRow(row.node, row.depth)}
       {:else}
         <div data-review-item-id={row.item.id} class={cn("relative flex h-8 min-w-0 items-center rounded-lg", selectedIds.has(row.item.id) || activeItemId === row.item.id ? "bg-primary/10 text-foreground" : "hover:bg-accent/50")} style={`padding-left: ${row.depth * 0.75 + 1.75}rem`}>
-          <button type="button" onclick={() => onActivate(row.item.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-label={row.item.reviewState === "reviewed" ? `${row.item.title}, ${t("music.builder.markReviewed")}` : row.item.reviewState === "ignored" ? `${row.item.title}, ${t("music.builder.ignored")}` : row.item.title} aria-current={activeItemId === row.item.id ? "true" : undefined}></button>
+          <button type="button" onclick={() => onActivate(row.item.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" aria-label={row.item.reviewState === "reviewed" ? `${row.item.title}, ${t("music.builder.markReviewed")}` : row.item.reviewState === "ignored" ? `${row.item.title}, ${t("music.builder.ignored")}` : row.item.title} aria-current={activeItemId === row.item.id ? "true" : undefined}></button>
           <label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
             <Checkbox checked={selectedIds.has(row.item.id)} disabled={selectionDisabled} onChange={() => toggleItem(row.item.id)} label={t("music.builder.selectTrack", row.item.title)} />
           </label>
@@ -355,4 +367,29 @@
     {/each}
     <div style={`height: ${windowed.bottomSpacer}px`} aria-hidden="true"></div>
   </div>
-</section>
+{/snippet}
+
+{#snippet folderRow(node: MusicReviewTreeNode, depth: number)}
+  {@const heading = node.kind === "heading"}
+  {@const empty = node.directItems.length + node.children.length === 0}
+  {@const service = node.service}
+  {@const checked = !heading && isFolderChecked(node)}
+  {@const visibleItemIds = visibleFolderItemIds(node)}
+  {@const partialMatch = visibleItemIds.length !== node.itemIds.length}
+  <div class={cn("group relative flex h-8 min-w-0 items-center rounded-lg", checked ? "bg-primary/10" : "hover:bg-accent/60")} style={`padding-left: ${depth * 0.75}rem`}>
+    {#if !empty}<button type="button" onclick={() => toggleExpanded(node.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" aria-label={isExpanded(node.id) ? t("music.builder.collapseFolder", node.name) : t("music.builder.expandFolder", node.name)} aria-expanded={isExpanded(node.id)}></button>{/if}
+    <span class="pointer-events-none grid h-8 w-7 shrink-0 place-items-center text-muted-foreground">
+      {#if !empty}<ChevronRight size={13} class={cn("transition-transform motion-reduce:transition-none", isExpanded(node.id) && "rotate-90")} />{/if}
+    </span>
+    {#if !heading}<label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
+      <Checkbox {checked} disabled={empty || !folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(node)} label={partialMatch ? t("music.builder.selectFolderMatches", node.name, visibleItemIds.length) : t("music.builder.selectFolder", node.name, node.itemIds.length)} />
+    </label>{/if}
+    <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
+      <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal font-medium">{node.name}</span>
+      <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{partialMatch ? t("music.builder.folderMatchCount", formatNumber(localization.locale, visibleItemIds.length), formatNumber(localization.locale, node.itemIds.length)) : formatNumber(localization.locale, node.itemIds.length)}</span>
+    </span>
+    {#if service && onAddOnline}
+      <button type="button" onclick={() => onAddOnline(service)} class="relative z-10 mr-1 grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.addServiceLink", node.name)} title={t("music.builder.addServiceLink", node.name)}><Plus size={13} /></button>
+    {/if}
+  </div>
+{/snippet}

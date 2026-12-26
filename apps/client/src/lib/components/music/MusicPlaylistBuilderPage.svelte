@@ -677,6 +677,7 @@
     if (!item) return;
     clearReviewSelection();
     reviewTreeViewState.search = "";
+    reviewTreeViewState.revealedItemId = null;
     if (item.reviewState === "ignored") showIgnoredReviewItems = true;
     library.selectItem(itemId);
   }

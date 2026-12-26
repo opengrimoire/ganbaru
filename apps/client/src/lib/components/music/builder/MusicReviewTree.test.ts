@@ -3,6 +3,7 @@
 import { mount, tick, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
+import { createMusicReviewTreeViewState } from "$lib/music/builder/view-state";
 import { reviewTreeOf } from "$lib/music/review/tree.fixtures";
 import MusicReviewTree from "./MusicReviewTree.svelte";
 
@@ -39,6 +40,95 @@ describe("MusicReviewTree", () => {
     target?.remove();
     component = null;
     target = null;
+  });
+
+  /** Fold or unfold the row whose button has this label. */
+  function clickRow(label: string): void {
+    const button = target?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (!button) throw new Error(`missing row ${label}`);
+    button.click();
+  }
+
+  /** The labels of the group headers, which sit outside the list that scrolls. */
+  function groupHeaders(): (string | null)[] {
+    return [...target?.querySelectorAll("button[aria-expanded]") ?? []]
+      .filter((button) => !button.closest("[data-music-scrollable] [data-music-scrollable]"))
+      .map((button) => button.getAttribute("aria-label"));
+  }
+
+  /** Mount many local tracks beside one Spotify song. */
+  function mountGroups(props: Partial<TreeProps> = {}): void {
+    const items = [
+      ...Array.from({ length: 500 }, (_, index) => item(`local-${index}`, `Local ${index}`, `Album/${index}.flac`)),
+      { ...item("song", "Online song", ""), sourceKind: "spotify-track" as const, localRootId: null, relativePath: null },
+    ];
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mountTree(target, { items, totalCount: items.length, activeItemId: null, onActivate: vi.fn(), ...props });
+  }
+
+  it("keeps every group in reach and opens one at a time", async () => {
+    mountGroups();
+    await tick();
+    expect(groupHeaders()).toEqual(["Collapse Local (Laptop) (this device)", "Expand Online"]);
+    expect(target?.textContent).toContain("Local 0");
+    expect(target?.textContent).not.toContain("Online song");
+
+    clickRow("Expand Online");
+    await tick();
+    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Collapse Online"]);
+    expect(target?.textContent).toContain("Online song");
+    expect(target?.textContent).not.toContain("Local 0");
+
+    clickRow("Collapse Online");
+    await tick();
+    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Expand Online"]);
+    expect(target?.querySelector("[data-review-item-id]")).toBeNull();
+  });
+
+  it("starts another group at its top and shows its rows after a long scroll", async () => {
+    mountGroups();
+    await tick();
+    const list = target?.querySelector<HTMLElement>("[data-music-scrollable] [data-music-scrollable]");
+    if (!list) throw new Error("missing list");
+    list.scrollTop = 9_000;
+    list.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(target?.textContent).not.toContain("Album");
+
+    clickRow("Expand Online");
+    await tick();
+    expect(target?.textContent).toContain("Online song");
+  });
+
+  it("opens the group of the active track, but not again when the user comes back to the tree", async () => {
+    mountGroups({ activeItemId: "song" });
+    await tick();
+    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Collapse Online"]);
+    if (component) await unmount(component);
+    target?.remove();
+
+    mountGroups({
+      activeItemId: "song",
+      viewState: { ...createMusicReviewTreeViewState(), openGroupId: "review-device:", revealedItemId: "song" },
+    });
+    await tick();
+    expect(groupHeaders()[1]).toBe("Expand Online");
+  });
+
+  it("searches every group at once", async () => {
+    mountGroups();
+    await tick();
+    const search = target?.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
+    if (!search) throw new Error("Missing search field");
+    search.value = "l 499";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+    expect(target?.textContent).toContain("Local 499");
+    search.value = "online song";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+    expect(target?.textContent).toContain("Online song");
   });
 
   it("selects a complete folder as the active review selection", async () => {
@@ -294,18 +384,20 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    const folderCheckboxes = [...target.querySelectorAll<HTMLInputElement>('input[aria-label^="Select all"]')];
-    expect(folderCheckboxes.map((input) => [input.getAttribute("aria-label"), input.disabled])).toEqual([
+    const folderCheckboxes = () => [...target?.querySelectorAll<HTMLInputElement>('input[aria-label^="Select all"]') ?? []]
+      .map((input) => [input.getAttribute("aria-label"), input.disabled]);
+    expect(folderCheckboxes()).toEqual([
       ["Select all 2 tracks in Music", false],
       ["Select all 2 tracks in Album", false],
+    ]);
+
+    clickRow("Expand Online");
+    await tick();
+    expect(folderCheckboxes()).toEqual([
       ["Select all 0 tracks in YouTube", true],
       ["Select all 0 tracks in Spotify", true],
     ]);
-
     expect(target.querySelector('button[aria-label="Collapse YouTube"]')).toBeNull();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Collapse Online"]')?.click();
-    await tick();
-    expect(target.textContent).not.toContain("YouTube");
 
     const search = target.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
     if (!search) throw new Error("Missing search field");

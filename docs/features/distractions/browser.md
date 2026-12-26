@@ -32,7 +32,7 @@ The desktop app sets up its own side of the connection. When the user opens the 
 - After setup, each app start refreshes both, so an update reaches the browser the next time it loads the extension.
 - Browsers installed through Snap or Flatpak are not supported. Nothing removes the registration on uninstall yet.
 
-The app can tell only whether the extension has connected, not whether a browser holds it. Setup therefore says it is connected, that it connected before, or shows the steps. It never claims the extension is missing and never blocks the tour.
+The app can tell only whether the extension has connected, not whether a browser holds it. Setup therefore says it is connected, that it connected before, or shows the steps. It never claims the extension is missing and never blocks the tour. Settings shows the connection only when the extension is not connected or the status cannot be read.
 
 ## Connection and stale state
 

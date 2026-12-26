@@ -31,7 +31,11 @@ Storage, sync, encryption, recurrence, Focus execution, and coding-agent session
 
 ### Is Tauri the same as Electron?
 
-No. Electron ships its own copy of Chromium and a Node.js runtime with each app. Tauri uses the webview of the operating system and a Rust backend. Ganbaru chose Tauri over Electron from the start for its lower memory use and smaller downloads.
+No. Electron ships its own copy of Chromium and a Node.js runtime with each app. Tauri uses the webview of the operating system and a Rust backend. Ganbaru chose Tauri over Electron from the start for three reasons:
+
+- **Rust:** the core of the app is written in a language that prevents many memory and concurrency errors before the app runs.
+- **Memory:** the app does not run its own copy of Chromium.
+- **App size:** the installed app is smaller, because it does not include a browser.
 
 A webview still costs memory, and that is the part we want to remove. See [Expected gains](gains.md).
 

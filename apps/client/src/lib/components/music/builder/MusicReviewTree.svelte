@@ -324,13 +324,13 @@
     </button>
   {/if}
 
-  <!-- The headers hold their place and the open list takes the room left, unless that is too little to read it. -->
+  <!-- The headers hold their place and the open list takes the room left, unless that is too little to read it. Padding lines the headers up with the list beside its scrollbar: clipping them for a gutter makes WebKitGTK leave a line of the hover color behind at fractional scales. -->
   <div class="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2" data-music-scrollable="true">
     {#if searching}
       {@render list()}
     {:else}
       {#each tree as group (group.id)}
-        <div class="shrink-0 overflow-hidden px-1.5 scrollbar-gutter-stable">{@render folderRow(group, 0)}</div>
+        <div class="shrink-0 pr-[calc(0.375rem+var(--app-scrollbar-size))] pl-1.5">{@render folderRow(group, 0)}</div>
         {#if group.id === openGroup?.id}{@render list()}{/if}
       {/each}
     {/if}
@@ -338,7 +338,7 @@
 </section>
 
 {#snippet list()}
-  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => { scroll = { listId, top: event.currentTarget.scrollTop }; }} class="overflow-y-auto px-1.5 scrollbar-gutter-stable" style:min-height={`min(${rows.length * rowHeight}px, 6rem)`} data-music-scrollable="true">
+  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => { scroll = { listId, top: event.currentTarget.scrollTop }; }} class="overflow-y-auto px-1.5 [scrollbar-gutter:stable]" style:min-height={`min(${rows.length * rowHeight}px, 6rem)`} data-music-scrollable="true">
     {#if searching && rows.length === 0}
       <p class="px-3 py-6 text-center text-panel-detail text-muted-foreground">{t("music.builder.noReviewSearchMatches")}</p>
     {/if}

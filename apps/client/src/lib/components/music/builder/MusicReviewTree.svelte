@@ -379,7 +379,8 @@
   <div class={cn("group relative flex h-8 min-w-0 items-center rounded-lg", checked ? "bg-primary/10" : "hover:bg-accent/60")} style={`padding-left: ${depth * 0.75}rem`}>
     {#if !empty}<button type="button" onclick={() => toggleExpanded(node.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" aria-label={isExpanded(node.id) ? t("music.builder.collapseFolder", node.name) : t("music.builder.expandFolder", node.name)} aria-expanded={isExpanded(node.id)}></button>{/if}
     <span class="pointer-events-none grid h-8 w-7 shrink-0 place-items-center text-muted-foreground">
-      {#if !empty}<ChevronRight size={13} class={cn("transition-transform motion-reduce:transition-none", isExpanded(node.id) && "rotate-90")} />{/if}
+      <!-- The arrow turns at once, like the rows: WebKitGTK hides the list scrollbar while an icon inside the list animates. -->
+      {#if !empty}<ChevronRight size={13} class={cn(isExpanded(node.id) && "rotate-90")} />{/if}
     </span>
     {#if !heading}<label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
       <Checkbox {checked} disabled={empty || !folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(node)} label={partialMatch ? t("music.builder.selectFolderMatches", node.name, visibleItemIds.length) : t("music.builder.selectFolder", node.name, node.itemIds.length)} />

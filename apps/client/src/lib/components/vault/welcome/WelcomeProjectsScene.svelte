@@ -75,7 +75,7 @@
   import WelcomePhoneCalendarToolbar, { WELCOME_PHONE_CALENDAR_TOOLBAR_H } from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
   import WelcomePhoneBottomBar, { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
-  import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
+  import WelcomeProjectViewCrumb from "$lib/components/vault/welcome/WelcomeProjectViewCrumb.svelte";
   import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { CALENDAR_SCROLLBAR_TRACK_PX, calendarScrollbarThumb } from "$lib/calendar/timeline-scroll";
@@ -1333,12 +1333,11 @@
               <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
                 <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
                 <span class="truncate">{t("vaultSetup.projects.project")}</span>
-                <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
               </span>
+              <WelcomeProjectViewCrumb view="list" terminal />
               <span class="grid h-7 w-7 shrink-0 place-items-center rounded-md"><WorkspaceBreadcrumbTerminalIcon kind="plus" /></span>
             </span>
             <span class="flex-1"></span>
-            <WelcomeProjectViews active="list" />
             <span class="flex shrink-0 items-center gap-1">
               <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Share2 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
               <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><ListFilter size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
@@ -1346,6 +1345,7 @@
               <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Columns3 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
               <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Layers size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
               <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings2 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
             </span>
           </div>
         {/if}

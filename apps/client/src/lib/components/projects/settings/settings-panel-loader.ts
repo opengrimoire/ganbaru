@@ -5,7 +5,7 @@ export type ProjectSettingsPanelComponent = typeof import("./ProjectSettingsPane
 
 type ProjectSettingsPanelModule = "settings" | "calendar";
 
-/** Keeps the settings panels and their pickers out of the shells that host the project view strip and the Calendar. */
+/** Keeps the settings panels and their pickers out of the shells that host the project content headers and the Calendar. */
 const loader = createLazyComponentLoader<ProjectSettingsPanelModule, ProjectSettingsPanelComponent>({
   settings: () => import("./ProjectSettingsPanel.svelte"),
   calendar: () => import("./ProjectCalendarDefaultsPanel.svelte"),

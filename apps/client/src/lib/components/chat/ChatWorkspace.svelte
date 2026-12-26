@@ -60,6 +60,8 @@
   import ChatWorkspaceHeader from "./ChatWorkspaceHeader.svelte";
   import ChatFirstUse from "./ChatFirstUse.svelte";
   import ChatHeaderActions from "./ChatHeaderActions.svelte";
+  import ProjectContentSettingsButton from "$lib/components/projects/ProjectContentSettingsButton.svelte";
+  import type { ProjectView } from "$lib/projects/types";
   import ChatProjectSettingsPanel from "./ChatProjectSettingsPanel.svelte";
   import ChatChannelRail from "$lib/components/chat/channels/ChatChannelRail.svelte";
   import ChatChannelArchive from "$lib/components/chat/channels/ChatChannelArchive.svelte";
@@ -79,11 +81,11 @@
   import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
 
   let {
-    projectViews = undefined,
+    onSelectProjectView = undefined,
     projectViewSwitcher = undefined,
   }: {
-    /** Desktop strip of the project's views, shown in the channel header when Chat shows inside a project. */
-    projectViews?: Snippet;
+    /** Opens another view of the project from the desktop breadcrumb; given when Chat shows inside a project. */
+    onSelectProjectView?: (view: ProjectView) => void;
     /**
      * Phone switcher between the project's views, shown in the action row when Chat shows inside a project. The
      * phone keeps the channel sheet.
@@ -119,6 +121,7 @@
   let rootElement: HTMLDivElement | undefined = $state();
   let primaryHeaderElement: HTMLDivElement | undefined = $state();
   let globalActionsElement: HTMLDivElement | undefined = $state();
+  let projectSettingsButton = $state<ReturnType<typeof ProjectContentSettingsButton> | null>(null);
   let canvasEdgeElement: HTMLDivElement | undefined = $state();
   let railShell: HTMLDivElement | undefined = $state();
   let composerDockElement: HTMLDivElement | undefined = $state();
@@ -436,6 +439,13 @@
       if (chat.loading) initialLoadingVisible = true;
     }, 140);
   });
+
+  /** Opens another view of the project once any unsaved project settings are kept or discarded. */
+  function selectProjectView(view: ProjectView): void {
+    const open = (): void => onSelectProjectView?.(view);
+    if (projectSettingsButton) projectSettingsButton.closeSettingsThen(open);
+    else open();
+  }
 
   function refreshHeaderActionInset(): void {
     if (!primaryHeaderElement || !globalActionsElement || !paneShown()) return;
@@ -1174,7 +1184,7 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div bind:this={rootElement} class="chat-workspace @container/chat-shell relative grid h-full min-h-0 overflow-hidden" class:resizing-panels={resizingInspector || resizingReplyThread || resizingBottomPanel} class:panel-transitions-enabled={panelTransitionsEnabled} data-chat-workspace data-density={timelineDensity} data-layout={layout.variant} data-rail-presentation={layout.railPresentation} data-inspector-presentation={layout.inspectorPresentation} data-reply-thread-presentation={layout.replyThreadPresentation} data-active-surface={layout.activeSurface} data-rail-open={visibleRailOpen} data-rail-docked={railDocked} data-canvas-edge={!mobileShell} data-reply-thread-tab={replyThreadTab} style={`container-type:inline-size;container-name:chat-shell;--chat-panel-transition-duration:${PANEL_TRANSITION_MS}ms;--chat-bottom-min-height:${MIN_BOTTOM_PANEL_HEIGHT}px;--chat-inspector-width:${displayedInspectorWidth}px;--chat-reply-thread-width:${displayedReplyThreadWidth}px;${canvasEdgeWidth === null ? "" : `--chat-canvas-edge-width:${canvasEdgeWidth}px;`}`}>
+<div bind:this={rootElement} class="chat-workspace @container/chat-shell relative grid h-full min-h-0 overflow-hidden" class:resizing-panels={resizingInspector || resizingReplyThread || resizingBottomPanel} class:panel-transitions-enabled={panelTransitionsEnabled} data-chat-workspace data-project-settings-action={onSelectProjectView !== undefined && !mobileShell} data-density={timelineDensity} data-layout={layout.variant} data-rail-presentation={layout.railPresentation} data-inspector-presentation={layout.inspectorPresentation} data-reply-thread-presentation={layout.replyThreadPresentation} data-active-surface={layout.activeSurface} data-rail-open={visibleRailOpen} data-rail-docked={railDocked} data-canvas-edge={!mobileShell} data-reply-thread-tab={replyThreadTab} style={`container-type:inline-size;container-name:chat-shell;--chat-panel-transition-duration:${PANEL_TRANSITION_MS}ms;--chat-bottom-min-height:${MIN_BOTTOM_PANEL_HEIGHT}px;--chat-inspector-width:${displayedInspectorWidth}px;--chat-reply-thread-width:${displayedReplyThreadWidth}px;${canvasEdgeWidth === null ? "" : `--chat-canvas-edge-width:${canvasEdgeWidth}px;`}`}>
   <div class="chat-canvas" aria-hidden="true"></div>
 {#if WorkspaceObserver}<WorkspaceObserver />{/if}
   <div class="sr-only" aria-live="polite" aria-atomic="true">{politeAnnouncement}</div>
@@ -1195,7 +1205,7 @@
       onOpenRail={openRail}
       trailingActions={mobileShell ? headerActions : undefined}
       projectViewSwitcher={mobileShell ? projectViewSwitcher : undefined}
-      projectViews={mobileShell ? undefined : projectViews}
+      onSelectProjectView={mobileShell || !onSelectProjectView ? undefined : selectProjectView}
     />
   </div>
   {#if railUsesMobilePanel}
@@ -1257,7 +1267,10 @@
 
   {#if !mobileShell}
     <!-- Desktop overlays the actions on whichever panel owns the top edge; the phone row carries them inline. -->
-    <div bind:this={globalActionsElement} class="chat-global-actions">{@render headerActions()}</div>
+    <div bind:this={globalActionsElement} class="chat-global-actions">
+      {@render headerActions()}
+      {#if onSelectProjectView}<ProjectContentSettingsButton bind:this={projectSettingsButton} />{/if}
+    </div>
   {/if}
   {#if projectSettingsOpen && projectSettingsTrigger && projects.selectedProject}
     <ChatProjectSettingsPanel
@@ -1325,6 +1338,8 @@
     grid-template-columns: var(--chat-rail-column-width) minmax(0, 1fr) 0 var(--chat-reply-thread-column-width) 0 var(--chat-inspector-column-width);
     grid-template-rows: var(--toolbar-h) minmax(0, 1fr) auto auto;
   }
+  /* The project settings button follows the panel actions when Chat shows inside a project. */
+  .chat-workspace[data-project-settings-action="true"] { --chat-global-actions-width: 8.5rem; }
   .chat-workspace :global(svg.lucide:not(.explorer-sidebar *)) { stroke-width: var(--chat-icon-stroke-width); }
   .chat-workspace :global(svg.lucide[stroke-width="1"]:not(.explorer-sidebar *)) { stroke-width: 1; }
   .chat-workspace :global(svg.lucide[stroke-width="1.5"]:not(.explorer-sidebar *)) { stroke-width: var(--chat-compact-icon-stroke-width); }
@@ -1350,7 +1365,7 @@
   .chat-workspace[data-rail-docked="true"] :is(.chat-canvas, .chat-canvas-edge) { grid-column: 2 / 7; border-radius: var(--content-radius); }
   .chat-primary-header { grid-column: 1 / 3; grid-row: 1; min-width: 0; }
   .chat-workspace[data-rail-docked="true"] .chat-primary-header { grid-column: 2; }
-  .chat-global-actions { position: absolute; top: var(--chat-canvas-inset); right: var(--chat-canvas-inset); z-index: 5; display: flex; width: max-content; min-width: var(--chat-global-actions-width); height: var(--toolbar-h); align-items: center; justify-content: flex-end; background: var(--cal-bg); padding-right: 0.75rem; }
+  .chat-global-actions { position: absolute; top: var(--chat-canvas-inset); right: var(--chat-canvas-inset); z-index: 5; display: flex; width: max-content; min-width: var(--chat-global-actions-width); height: var(--toolbar-h); align-items: center; justify-content: flex-end; gap: 0.25rem; background: var(--cal-bg); padding-right: 0.75rem; }
   .chat-rail-shell { grid-column: 1; grid-row: 2; min-width: 0; overflow: hidden; }
   .chat-workspace[data-rail-presentation="column"][data-rail-open="true"] .chat-rail-shell { grid-row: 2 / 5; }
   .chat-workspace[data-rail-presentation="column"][data-rail-docked="true"] .chat-rail-shell { grid-row: 1 / 5; }

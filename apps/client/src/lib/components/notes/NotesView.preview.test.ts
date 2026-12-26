@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRawSnippet, mount, tick, unmount } from "svelte";
+import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { applyBlockUpdate, blockPlainText, createBlockUpdate } from "$lib/notes/blocks/factory";
 import { notesBlockOutlineFromBlock } from "$lib/notes/blocks/outline";
@@ -683,8 +683,7 @@ describe("Notes preview ownership", () => {
     await unmount(component!);
     getProjects().selectedProjectId = "other-project";
     const { default: NotesView } = await import("./NotesView.svelte");
-    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
-    component = mount(NotesView, { target: document.body, props: { inProject: true, projectViews } });
+    component = mount(NotesView, { target: document.body, props: { inProject: true, onSelectProjectView: () => undefined } });
     await tick();
     document.querySelector(`[data-notes-pane="${notes.mainPaneId}"]`)?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(getProjects().selectedProjectId).toBe("other-project");
@@ -699,8 +698,7 @@ describe("Notes preview ownership", () => {
   async function showInProject(): Promise<void> {
     await unmount(component!);
     const { default: NotesView } = await import("./NotesView.svelte");
-    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
-    component = mount(NotesView, { target: document.body, props: { inProject: true, projectViews } });
+    component = mount(NotesView, { target: document.body, props: { inProject: true, onSelectProjectView: () => undefined } });
     await tick(); await tick();
   }
 
@@ -734,8 +732,7 @@ describe("Notes preview ownership", () => {
     const { getProjects } = await import("$lib/stores/projects.svelte");
     await unmount(component!);
     const { default: NotesView } = await import("./NotesView.svelte");
-    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
-    component = mount(NotesView, { target: document.body, props: { inProject: true, projectViews } });
+    component = mount(NotesView, { target: document.body, props: { inProject: true, onSelectProjectView: () => undefined } });
     await tick();
     const shellReads = backend.workspaceRequests.length;
     await notes.selectPage(other.page.id, { openMode: "side" });

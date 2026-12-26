@@ -36,7 +36,7 @@ export function projectToolbarPanelSettingsSection(panel: ProjectToolbarPanel | 
 /**
  * Returns the toolbar panels that apply to a view, in toolbar order. Columns and grouping exist only in the list, and
  * sorting only where tasks keep the requested order: Gantt orders rows by date and Calendar and the dashboard by time.
- * Task settings close the list; project settings live beside the view names instead.
+ * Task settings close the list; project settings have their own button at the end of the header.
  */
 export function projectToolbarPanelsForView(view: ProjectViewId): readonly ProjectToolbarPanel[] {
   const panels: ProjectToolbarPanel[] = ["filters"];

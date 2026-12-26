@@ -6,7 +6,7 @@ import { getProjectPeople } from "$lib/stores/project-people.svelte";
 import { useProjects } from "$lib/stores/projects.svelte";
 import { projectViewLabel, projectViewTypeLabel } from "./sidebar/project-view-presentation";
 
-/** The changes a person makes to one project's views from the header strip or the phone view switcher. */
+/** The changes a person makes to one project's views from the header breadcrumb or the phone view switcher. */
 export interface ProjectViewActions {
   /** The project's views in display order, starred views first. */
   readonly views: ProjectView[];

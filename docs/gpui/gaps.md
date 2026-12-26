@@ -34,7 +34,7 @@ The community project [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile
 | Chat code review | Web diff library | Custom diff view |
 | Chat browser preview | System webview | System webview, loaded on demand |
 | Calendar grid, Gantt, and Kanban | Custom web layout and drag | Custom elements and drag |
-| Local video in Music and Notes | Webview media support | Native video library, or a webview on demand |
+| Local video in Music and Notes | Webview media support | Native playback, for example with [gpui-video-player](https://github.com/cijiugechu/gpui-video-player), which uses GStreamer |
 | Audio in Notes and Quick notes | Webview media support | Native playback in Rust |
 | Themes and localization | CSS variables and a TypeScript catalog | A shared format that both interfaces can read |
 

@@ -67,5 +67,5 @@ All of that bridge code would be deleted at the end.
 - **Android:** keep Svelte, move to GPUI when its Android support is ready, or build a native interface over the Rust crates. Until this is decided, Android stays on Tauri and Svelte.
 - **Apple platforms:** macOS could start directly on GPUI. It still depends on Apple hardware and signing.
 - **Component library:** use GPUI Kit, or only parts of it. The choice needs a dependency review.
-- **Video:** use a native library or a webview on demand.
+- **Video library:** use GStreamer or FFmpeg. Ganbaru already records voice with GStreamer on Linux. The choice needs a review of codecs, licenses, and what the Windows app must include.
 - **Preview on Wayland:** use XWayland, a separate window, or wait for upstream support.

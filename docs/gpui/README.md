@@ -51,7 +51,7 @@ We intend to follow the same order: prove the product first, then rewrite the in
 
 ### Will the app be 100% Rust, with no webview?
 
-The interface will be, on desktop. The Chat browser preview shows real web pages, so it needs a browser engine. That webview will load only while a preview is open, instead of running all day. Local video may also use a webview while it plays. That is [not decided](plan.md#open-decisions).
+The interface will be, on desktop. The Chat browser preview shows real web pages, so it needs a browser engine. That webview will load only while a preview is open, instead of running all day. Local music, audio, and video will play natively, without a webview.
 
 ### Will I lose features or data?
 

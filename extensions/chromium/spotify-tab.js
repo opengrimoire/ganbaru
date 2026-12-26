@@ -3,7 +3,7 @@
  * own player. The worker injects this file, after `spotify-dom.js`, only into that tab.
  *
  * Time comes only from the position that the page shows, so playback at another speed stays right.
- * During an ad, nothing but the user's own play and pause reaches the page.
+ * During an ad, only the user's own play, pause, and volume reach the page.
  */
 (() => {
   if (globalThis.ganbaruSpotifyTab) return;

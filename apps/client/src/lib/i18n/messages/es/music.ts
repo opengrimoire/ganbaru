@@ -18,7 +18,7 @@ export const music = {
     spotifyPlayerUnavailable: "Spotify se reproduce en tu navegador, así que abre uno que tenga la extensión de Ganbaru.",
     spotifyUnsupported: "La música de Spotify solo se reproduce en tu computadora.",
     spotifyExtensionOutdated: "La extensión de Ganbaru en tu navegador es demasiado antigua para reproducir Spotify, así que actualízala.",
-    spotifyAttention: "Spotify espera un clic en tu navegador.",
+    spotifyAttention: "Spotify te espera en tu navegador.",
     spotifyPlayerUnresponsive: "Spotify no se inició en tu navegador, así que inténtalo de nuevo en un minuto.",
     spotifyAccessNeeded: "La música de Spotify está desactivada en la extensión de Ganbaru.",
     showSpotifyTab: "Mostrar pestaña de Spotify",

@@ -94,7 +94,7 @@ This design replaces an embedded player. YouTube's rules for embedded players fo
 
 ### Limits that protect the user
 
-- Ganbaru never skips, blocks, mutes, or speeds up an ad. The player shows that an ad plays, and a new position waits until the ad ends. The volume that the user sets applies to the whole tab.
+- Ganbaru never skips, blocks, mutes, or speeds up an ad. The player shows that an ad plays, and a new position waits until the ad ends. The volume that the user sets applies to the whole tab, ads included.
 - Ganbaru never downloads, proxies, or extracts a stream, and never calls private endpoints of a service.
 - The extension uses only the media element of a YouTube page and the visible controls of a Spotify page. It does not imitate a person and does not hide itself from the page.
 - When YouTube asks if the user still watches, its pause stays a pause.
@@ -118,6 +118,7 @@ An online entry needs a supported browser with the extension and an internet con
 - When the user selects an online entry while its player is unavailable, current playback continues and the player says what is missing.
 - When a video or song itself is unavailable, the session advances and marks it.
 - When YouTube wants a sign-in for one video, the session advances and does not mark the video.
+- When the browser is signed out of Spotify, the entry waits and the player offers **Show Spotify tab**, where the user can sign in.
 - When an entry makes no progress for about 25 seconds, the session treats it as a player problem and waits a minute before it tries that service again. Ads do not count.
 
 ### Turning on a service

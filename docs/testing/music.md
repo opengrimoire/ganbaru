@@ -42,4 +42,6 @@ Use the same setup, signed in to Spotify in the browser. Test slowly, with one a
 - Play a playlist that mixes Spotify, YouTube, and local tracks. Only one of them sounds at a time.
 - Pause for a minute, then start another Spotify song. It plays from its start.
 - Pause, play, seek, and change the volume in the app while the Spotify tab is hidden. The tab stays hidden.
+- Play a song that Spotify shows as unavailable. The next track starts, and the song is marked.
+- Sign out of Spotify in the browser. Adding a link asks for a sign-in, and playing a song offers the Spotify tab. After the sign-in, the song starts.
 - With an account that has ads, let an ad play. The player says so, and the ad keeps its normal length and sound.

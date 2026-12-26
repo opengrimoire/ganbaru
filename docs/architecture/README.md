@@ -39,7 +39,7 @@ SQLite owns structured application records and the Notes graph. Files own format
 
 ### Optional integrations
 
-Native coding-agent providers, browser blocking, YouTube, Android system services, sync, and future BYOK assistants all sit behind explicit adapters. Provider trust, browser installation, operating-system permission, or network reachability never widens application authority on its own. See [Integration boundaries](integrations.md).
+Native coding-agent providers, browser blocking, YouTube, Spotify, Android system services, sync, and future BYOK assistants all sit behind explicit adapters. Provider trust, browser installation, operating-system permission, or network reachability never widens application authority on its own. See [Integration boundaries](integrations.md).
 
 ## Technology choices
 

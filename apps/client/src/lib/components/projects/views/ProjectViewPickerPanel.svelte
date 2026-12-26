@@ -1,64 +1,59 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
-  import AppWindow from "@lucide/svelte/icons/app-window";
-  import ArrowDown from "@lucide/svelte/icons/arrow-down";
-  import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
-  import Star from "@lucide/svelte/icons/star";
-  import Trash2 from "@lucide/svelte/icons/trash";
   import ProjectNameDraftForm from "$lib/components/projects/pickers/ProjectNameDraftForm.svelte";
   import {
     PROJECT_VIEW_TYPE_ICONS,
     projectViewLabel,
     projectViewTypeLabel,
   } from "$lib/components/projects/sidebar/project-view-presentation";
-  import type { ProjectViewActions } from "$lib/components/projects/view-actions.svelte";
   import StarredIconBadge from "$lib/components/ui/StarredIconBadge.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatShortcut, isNewItemShortcut, SHORTCUT_MODIFIER_TOKEN } from "$lib/keyboard-shortcuts";
+  import { projectEditAccess } from "$lib/projects/edit-access";
   import {
+    projectPickerMenuAimRect,
     projectPickerPointerPoint,
     projectPickerSubpanelAimOrigin,
     projectPickerSubpanelSide,
   } from "$lib/projects/picker-panels";
   import { PROJECT_CONTENT_VIEW_TYPES, type ProjectView, type ProjectViewType } from "$lib/projects/types";
-  import { projectViewAddOptions, projectViewsFor } from "$lib/projects/views";
+  import { isProjectContentViewType, projectViewAddOptions, projectViewsFor } from "$lib/projects/views";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
-  import { anchoredPanelContentHeight, anchoredSidePanelStyle } from "$lib/utils/anchored-panel";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
   import { createHoverDelay, isPointerAimingAtSubmenu, SUBMENU_AIM_TOLERANCES } from "$lib/utils/menu-aim";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { openInNewTabIntent, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import ProjectViewElementsPanel from "./ProjectViewElementsPanel.svelte";
 
   /**
    * The breadcrumb panel of a project's views. A row opens its view and shows the shortcut that opens it from anywhere
-   * in the project; the row's side panel opens the view in a new tab, renames, moves, stars, or removes it. The footer
-   * adds a view, whose type is chosen from the button before its name.
+   * in the project; a Notes or Chat row also shows its pages or channels beside it. The footer adds a view, whose type
+   * is chosen from the button before its name. Project settings rename, order, star, and remove views.
    */
   let {
     projectId,
-    actions,
     maxHeight,
     onSelectView,
     onClose,
+    onCreateChannel = undefined,
   }: {
     projectId: string;
-    /** Owned by the host, so a rename or a removal being confirmed outlives this panel. */
-    actions: ProjectViewActions;
     maxHeight: number;
     onSelectView: (view: ProjectView) => void;
     onClose: () => void;
+    /** Starts a new channel, where the host shows the Chat that hears it. */
+    onCreateChannel?: () => void;
   } = $props();
 
   /** What the panel shows beside or in place of its rows. The name being typed lives in `nameDraft`. */
   type PanelState =
     | { readonly kind: "list" }
-    | { readonly kind: "actions"; readonly viewId: string; readonly anchor: HTMLElement }
-    | { readonly kind: "rename"; readonly viewId: string }
+    | { readonly kind: "elements"; readonly viewId: string; readonly anchor: HTMLElement }
     | {
       readonly kind: "create";
       readonly viewType: ProjectViewType;
@@ -68,10 +63,9 @@
   const LIST: PanelState = { kind: "list" };
   /** The Ctrl and digit shortcut reaches the first nine views. */
   const SHORTCUT_VIEW_COUNT = 9;
-  /** Lays the side panel out unseen, so it can be measured before it is placed. */
-  const MEASURE_STYLE = "position: fixed; left: 0; top: 0; visibility: hidden";
 
   const projects = useProjects();
+  const projectPeople = getProjectPeople();
   const tabs = getWorkspaceTabs();
   const { t } = getLocalization();
   const hoverDelay = createHoverDelay();
@@ -79,21 +73,23 @@
   let panel = $state.raw<PanelState>(LIST);
   let nameDraft = $state("");
   let rootElement = $state<HTMLDivElement | null>(null);
-  let actionsElement = $state<HTMLDivElement | null>(null);
-  let actionsBodyElement = $state<HTMLDivElement | null>(null);
-  let actionsStyle = $state(MEASURE_STYLE);
+  let elementsElement = $state<HTMLDivElement | undefined>();
   let typeButton = $state<HTMLButtonElement | null>(null);
   let typeMenuElement = $state<HTMLDivElement | null>(null);
 
-  const views = $derived(actions.views);
+  const views = $derived(projects.viewsForProject(projectId));
   /** Every view of the project, including content views this window hides, so a content view already present stays unavailable. */
   const allProjectViews = $derived(projectViewsFor(projects.views, projectId, PROJECT_CONTENT_VIEW_TYPES));
   const addOptions = $derived(projectViewAddOptions(allProjectViews, projects.contentViewTypes));
-  const structureEditable = $derived(actions.structureEditable);
+  const structureEditable = $derived(projectEditAccess(projectPeople.read(projectId)).structure);
   const managersOnlyReason = $derived(structureEditable ? undefined : t("projects.access.managersOnly"));
-  const actionsView = $derived.by(() => {
+  const elementsView = $derived.by(() => {
     const current = panel;
-    return current.kind === "actions" ? views.find((view) => view.id === current.viewId) ?? null : null;
+    return current.kind === "elements" ? views.find((view) => view.id === current.viewId) ?? null : null;
+  });
+
+  $effect(() => {
+    projectPeople.ensure(projectId);
   });
 
   onDestroy(() => {
@@ -108,61 +104,42 @@
     if (projects.activeViewId !== openedViewId) onClose();
   });
 
-  $effect(() => {
-    if (panel.kind !== "actions" || !actionsElement || !actionsBodyElement) return;
-    const surface = actionsElement;
-    const body = actionsBodyElement;
-    const anchor = panel.anchor;
-    const place = (): void => placeActions(surface, body, anchor);
-    place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  });
-
-  function placeActions(surface: HTMLDivElement, body: HTMLDivElement, anchor: HTMLElement): void {
-    const alignOffset = (Number.parseFloat(getComputedStyle(surface).borderTopWidth) || 0)
-      + (Number.parseFloat(getComputedStyle(body).paddingTop) || 0);
-    actionsStyle = anchoredSidePanelStyle({
-      triggerRect: anchor.getBoundingClientRect(),
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      preferredWidth: surface.getBoundingClientRect().width,
-      contentHeight: anchoredPanelContentHeight(surface, [body]),
-      alignOffset,
-    });
+  /** The side panel and the bridge that joins it to its row, which share a wrapper. */
+  function elementsContain(target: Node): boolean {
+    return elementsElement?.closest("[data-project-view-elements]")?.contains(target) ?? false;
   }
 
-  function rowElement(viewId: string): HTMLButtonElement | null {
-    return rootElement?.querySelector<HTMLButtonElement>(`[data-project-view-id="${CSS.escape(viewId)}"]`) ?? null;
-  }
-
-  /** Opens a view's side panel, unless a name is being typed, which a passing pointer must not discard. */
-  function showActions(view: ProjectView, anchor: HTMLElement, focusFirst = false): void {
+  /**
+   * Shows what a Notes or Chat view holds beside its row, and nothing beside other rows. A name being typed for a new
+   * view stays, since a passing pointer must not discard it.
+   */
+  function showElements(view: ProjectView, anchor: HTMLElement, focusFirst = false): void {
     hoverDelay.cancel();
-    if (panel.kind === "rename" || panel.kind === "create") return;
-    if (panel.kind !== "actions" || panel.viewId !== view.id) {
-      actionsStyle = MEASURE_STYLE;
-      panel = { kind: "actions", viewId: view.id, anchor };
+    if (panel.kind === "create") return;
+    if (!isProjectContentViewType(view.viewType)) {
+      panel = LIST;
+      return;
     }
-    if (focusFirst) void tick().then(() => focusMenuItem(actionsElement, 0));
+    if (panel.kind !== "elements" || panel.viewId !== view.id) panel = { kind: "elements", viewId: view.id, anchor };
+    if (focusFirst) void tick().then(() => elementsElement?.querySelector<HTMLElement>("button")?.focus());
   }
 
-  function closeActions(refocus = false): void {
+  function closeElements(refocus = false): void {
     hoverDelay.cancel();
-    if (panel.kind !== "actions") return;
-    const { viewId } = panel;
+    if (panel.kind !== "elements") return;
+    const { anchor } = panel;
     panel = LIST;
-    if (refocus) rowElement(viewId)?.focus();
+    if (refocus) anchor.focus();
   }
 
-  function pointerAimsAtActions(event: PointerEvent): boolean {
-    if (panel.kind !== "actions" || !actionsElement) return false;
+  function pointerAimsAtElements(event: PointerEvent): boolean {
+    if (panel.kind !== "elements" || !elementsElement) return false;
     const anchorRect = panel.anchor.getBoundingClientRect();
-    const submenu = actionsElement.getBoundingClientRect();
+    const submenu = elementsElement.getBoundingClientRect();
     return isPointerAimingAtSubmenu({
       origin: projectPickerSubpanelAimOrigin(anchorRect),
       point: projectPickerPointerPoint(event),
-      submenu,
+      submenu: projectPickerMenuAimRect(submenu),
       side: projectPickerSubpanelSide(anchorRect, submenu),
       ...SUBMENU_AIM_TOLERANCES,
     });
@@ -171,16 +148,16 @@
   function handleRowPointer(event: PointerEvent, view: ProjectView): void {
     if (event.pointerType === "touch" || !(event.currentTarget instanceof HTMLElement)) return;
     const anchor = event.currentTarget;
-    if (panel.kind === "actions" && panel.viewId === view.id) hoverDelay.cancel();
-    else if (pointerAimsAtActions(event)) hoverDelay.schedule(() => showActions(view, anchor));
-    else showActions(view, anchor);
+    if (panel.kind === "elements" && panel.viewId === view.id) hoverDelay.cancel();
+    else if (pointerAimsAtElements(event)) hoverDelay.schedule(() => showElements(view, anchor));
+    else showElements(view, anchor);
   }
 
-  function handleActionsBoundaryLeave(event: PointerEvent): void {
-    if (panel.kind !== "actions") return;
+  function handleElementsBoundaryLeave(event: PointerEvent): void {
+    if (panel.kind !== "elements") return;
     const next = event.relatedTarget;
-    if (next instanceof Node && (panel.anchor.contains(next) || actionsElement?.contains(next))) return;
-    hoverDelay.schedule(() => closeActions());
+    if (next instanceof Node && (panel.anchor.contains(next) || elementsContain(next))) return;
+    hoverDelay.schedule(() => closeElements());
   }
 
   function openInNewTab(view: ProjectView, intent: OpenInNewTabIntent): void {
@@ -197,6 +174,12 @@
     onSelectView(view);
   }
 
+  /** Shows the view a page or channel was picked for; the open view already shows the pick. */
+  function handleElementPick(view: ProjectView): void {
+    if (view.id === projects.activeViewId) onClose();
+    else selectView(view);
+  }
+
   /** Opens the view, a new tab when the gesture asks for one, or the side panel when its arrow is pressed. */
   function handleRowClick(event: MouseEvent, view: ProjectView): void {
     const intent = tabs.canOpenTabs ? openInNewTabIntent(event) : null;
@@ -207,37 +190,14 @@
     }
     if (event.type !== "click") return;
     const onArrow = event.target instanceof Element && event.target.closest("[data-project-view-arrow]") !== null;
-    if (onArrow && event.currentTarget instanceof HTMLElement) showActions(view, event.currentTarget);
+    if (onArrow && event.currentTarget instanceof HTMLElement) showElements(view, event.currentTarget);
     else selectView(view);
-  }
-
-  function handleRowContextMenu(event: MouseEvent, view: ProjectView): void {
-    event.preventDefault();
-    if (event.currentTarget instanceof HTMLElement) showActions(view, event.currentTarget, true);
   }
 
   function handleRowKeydown(event: KeyboardEvent, view: ProjectView): void {
     if (event.key !== "ArrowRight" || !(event.currentTarget instanceof HTMLElement)) return;
     event.preventDefault();
-    showActions(view, event.currentTarget, true);
-  }
-
-  function runAction(action: () => void): void {
-    closeActions();
-    action();
-  }
-
-  function beginRename(view: ProjectView): void {
-    if (!structureEditable) return;
-    hoverDelay.cancel();
-    nameDraft = projectViewLabel(t, view);
-    panel = { kind: "rename", viewId: view.id };
-    void tick().then(() => rootElement?.querySelector<HTMLInputElement>("[data-project-view-rename] input")?.select());
-  }
-
-  function saveRename(view: ProjectView): void {
-    panel = LIST;
-    actions.rename(view, nameDraft);
+    showElements(view, event.currentTarget, true);
   }
 
   function openCreator(): void {
@@ -315,7 +275,7 @@
       event.preventDefault();
       event.stopPropagation();
       if (panel.kind === "list") onClose();
-      else if (panel.kind === "actions") closeActions(true);
+      else if (panel.kind === "elements") closeElements(true);
       else panel = LIST;
     }
   }
@@ -335,50 +295,46 @@
     class="hide-scrollbar surface-floating-body min-h-0 flex-1 overflow-y-auto"
     aria-label={t("projects.toolbar.views")}
     use:scrollEdgeFadeAction
-    onscroll={() => closeActions()}
+    onscroll={() => closeElements()}
   >
     {#each views as view, index (view.id)}
-      {#if panel.kind === "rename" && panel.viewId === view.id}
-        <div data-project-view-rename>
-          <ProjectNameDraftForm
-            bind:name={nameDraft}
-            placeholder={projectViewTypeLabel(t, view.viewType)}
-            onSubmit={() => saveRename(view)}
-            onCancel={() => { panel = LIST; }}
-          />
-        </div>
-      {:else}
-        {@const Icon = PROJECT_VIEW_TYPE_ICONS[view.viewType]}
-        {@const current = view.id === projects.activeViewId}
-        <button
-          type="button"
-          class="menu-item"
-          aria-current={current ? "page" : undefined}
-          aria-haspopup="menu"
-          aria-expanded={panel.kind === "actions" && panel.viewId === view.id}
-          aria-keyshortcuts={index < SHORTCUT_VIEW_COUNT ? `Control+${index + 1} Meta+${index + 1}` : undefined}
-          data-project-view-id={view.id}
-          data-project-place={view.viewType}
-          onpointerenter={(event) => handleRowPointer(event, view)}
-          onpointermove={(event) => handleRowPointer(event, view)}
-          onpointerleave={handleActionsBoundaryLeave}
-          onmousedown={preventMiddleClickAutoscroll}
-          onclick={(event) => handleRowClick(event, view)}
-          onauxclick={(event) => handleRowClick(event, view)}
-          oncontextmenu={(event) => handleRowContextMenu(event, view)}
-          onkeydown={(event) => handleRowKeydown(event, view)}
-        >
-          <StarredIconBadge starred={projects.isViewStarred(view.id)}><Icon size={16} strokeWidth={1.6} /></StarredIconBadge>
-          <span class="min-w-0 flex-1 truncate">{actions.viewName(view)}</span>
-          {#if current}<Check class="size-3.5 shrink-0" aria-hidden="true" />{/if}
-          {#if index < SHORTCUT_VIEW_COUNT}
-            <span class="shrink-0 text-panel-detail text-muted-foreground" aria-hidden="true" data-project-view-shortcut>{formatShortcut(`${SHORTCUT_MODIFIER_TOKEN} + ${index + 1}`)}</span>
+      {@const Icon = PROJECT_VIEW_TYPE_ICONS[view.viewType]}
+      {@const current = view.id === projects.activeViewId}
+      {@const hasElements = isProjectContentViewType(view.viewType)}
+      <button
+        type="button"
+        class="menu-item"
+        aria-current={current ? "page" : undefined}
+        aria-haspopup={hasElements ? "dialog" : undefined}
+        aria-expanded={hasElements ? panel.kind === "elements" && panel.viewId === view.id : undefined}
+        aria-keyshortcuts={index < SHORTCUT_VIEW_COUNT ? `Control+${index + 1} Meta+${index + 1}` : undefined}
+        data-project-view-id={view.id}
+        data-project-place={view.viewType}
+        onpointerenter={(event) => handleRowPointer(event, view)}
+        onpointermove={(event) => handleRowPointer(event, view)}
+        onpointerleave={handleElementsBoundaryLeave}
+        onmousedown={preventMiddleClickAutoscroll}
+        onclick={(event) => handleRowClick(event, view)}
+        onauxclick={(event) => handleRowClick(event, view)}
+        onkeydown={(event) => handleRowKeydown(event, view)}
+      >
+        <StarredIconBadge starred={projects.isViewStarred(view.id)}><Icon size={16} strokeWidth={1.6} /></StarredIconBadge>
+        <span class="min-w-0 flex-1 truncate">{projectViewLabel(t, view)}</span>
+        {#if current}<Check class="size-3.5 shrink-0" aria-hidden="true" />{/if}
+        {#if index < SHORTCUT_VIEW_COUNT}
+          <span class="shrink-0 text-panel-detail text-muted-foreground" aria-hidden="true" data-project-view-shortcut>{formatShortcut(`${SHORTCUT_MODIFIER_TOKEN} + ${index + 1}`)}</span>
+        {/if}
+        <!-- Every row keeps the arrow's width, so the shortcuts line up. -->
+        <span class="-my-1 -me-2 flex shrink-0 self-stretch items-center pe-2" data-project-view-arrow-slot>
+          {#if hasElements}
+            <span class="flex self-stretch items-center" data-project-view-arrow>
+              <ChevronRight size={13} strokeWidth={1.6} class="text-popover-foreground/60" aria-hidden="true" />
+            </span>
+          {:else}
+            <span class="w-[13px]" aria-hidden="true"></span>
           {/if}
-          <span class="-my-1 -me-2 flex shrink-0 self-stretch items-center pe-2" data-project-view-arrow>
-            <ChevronRight size={13} strokeWidth={1.6} class="text-popover-foreground/60" aria-hidden="true" />
-          </span>
-        </button>
-      {/if}
+        </span>
+      </button>
     {:else}
       <div class="px-2 py-1.5 text-muted-foreground">{t("projects.sidebar.noViews")}</div>
     {/each}
@@ -465,78 +421,20 @@
       {/each}
     </div>
   </div>
-{:else if actionsView}
-  {@const view = actionsView}
-  {@const starred = projects.isViewStarred(view.id)}
-  <div
-    bind:this={actionsElement}
-    class="surface-floating z-90 flex w-floating-sm flex-col overflow-hidden"
-    style={actionsStyle}
-    role="menu"
-    tabindex="-1"
-    aria-label={t("projects.sidebar.viewActions", actions.viewName(view))}
-    data-app-floating-surface
-    data-project-view-menu={view.id}
-    onpointerenter={hoverDelay.cancel}
-    onpointerleave={handleActionsBoundaryLeave}
-    onkeydown={(event) => handleMenuKeydown(event, actionsElement, () => closeActions(true))}
-  >
-    <div bind:this={actionsBodyElement} class="surface-floating-body flex min-h-0 flex-col overflow-y-auto">
-      {#if tabs.canOpenTabs}
-        <button type="button" role="menuitem" class="menu-item" onclick={() => openInNewTab(view, { background: false })}>
-          <AppWindow />
-          <span>{t("titleBar.tab.openInNewTab")}</span>
-        </button>
-      {/if}
-      {#if structureEditable}
-        <button type="button" role="menuitem" class="menu-item" onclick={() => beginRename(view)}>
-          <Pencil />
-          <span>{t("projects.sidebar.renameView")}</span>
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          class="menu-item"
-          aria-disabled={actions.canMove(view.id, -1) ? undefined : "true"}
-          onclick={() => {
-            if (actions.canMove(view.id, -1)) runAction(() => actions.move(view.id, -1));
-          }}
-        >
-          <ArrowUp />
-          <span>{t("projects.toolbar.moveViewUp")}</span>
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          class="menu-item"
-          aria-disabled={actions.canMove(view.id, 1) ? undefined : "true"}
-          onclick={() => {
-            if (actions.canMove(view.id, 1)) runAction(() => actions.move(view.id, 1));
-          }}
-        >
-          <ArrowDown />
-          <span>{t("projects.toolbar.moveViewDown")}</span>
-        </button>
-      {/if}
-      <button type="button" role="menuitem" class="menu-item" onclick={() => runAction(() => actions.toggleStar(view.id))}>
-        <Star class={starred ? "fill-current text-primary" : undefined} />
-        <span>{starred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span>
-      </button>
-      {#if structureEditable}
-        <div class="menu-separator" aria-hidden="true"></div>
-        <button
-          type="button"
-          role="menuitem"
-          class="menu-item menu-item-destructive"
-          onclick={() => {
-            onClose();
-            actions.requestRemove(view);
-          }}
-        >
-          <Trash2 />
-          <span>{t("projects.sidebar.removeView")}</span>
-        </button>
-      {/if}
-    </div>
-  </div>
+{:else if elementsView && panel.kind === "elements" && rootElement}
+  {@const view = elementsView}
+  {#key view.id}
+    <ProjectViewElementsPanel
+      bind:rootElement={elementsElement}
+      {view}
+      anchor={panel.anchor}
+      sourcePanel={rootElement}
+      onPick={() => handleElementPick(view)}
+      {onClose}
+      onBack={() => closeElements(true)}
+      {onCreateChannel}
+      onPointerEnter={hoverDelay.cancel}
+      onPointerLeave={handleElementsBoundaryLeave}
+    />
+  {/key}
 {/if}

@@ -112,7 +112,6 @@
   let projectNavigatorAnchorElement = $state<HTMLElement | null>(null);
   let projectGroupTriggerElement = $state<HTMLButtonElement | null>(null);
   let projectTriggerElement = $state<HTMLButtonElement | null>(null);
-  let viewCrumb = $state<ReturnType<typeof ProjectViewCrumb> | null>(null);
   let projectNavigatorPanelElement = $state<HTMLDivElement | null>(null);
   let projectNavigatorPanelStyle = $state("");
   let projectNavigatorPanelMaxHeight = $state(0);
@@ -437,7 +436,6 @@
       </button>
       <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
       <ProjectViewCrumb
-        bind:this={viewCrumb}
         projectId={selectedProject.id}
         open={projectNavigatorOpen && projectNavigatorMode === "views"}
         terminal
@@ -473,15 +471,12 @@
         onkeydown={projectNavigatorHover.pin}
       >
         {#if projectNavigatorMode === "views"}
-          {#if viewCrumb}
-            <ProjectViewPickerPanel
-              projectId={selectedProject.id}
-              actions={viewCrumb.actions}
-              maxHeight={projectNavigatorPanelMaxHeight}
-              {onSelectView}
-              onClose={closeProjectNavigator}
-            />
-          {/if}
+          <ProjectViewPickerPanel
+            projectId={selectedProject.id}
+            maxHeight={projectNavigatorPanelMaxHeight}
+            {onSelectView}
+            onClose={closeProjectNavigator}
+          />
         {:else}
           <ProjectNavigator
             {selectedProjectId}

@@ -120,7 +120,6 @@
   let groupTriggerElement = $state<HTMLButtonElement | null>(null);
   let projectTriggerElement = $state<HTMLButtonElement | null>(null);
   let noteTriggerElement = $state<HTMLButtonElement | null>(null);
-  let viewCrumb = $state<ReturnType<typeof ProjectViewCrumb> | null>(null);
   let projectSettingsButton = $state<ReturnType<typeof ProjectContentSettingsButton> | null>(null);
   let navigatorPanelElement = $state<HTMLDivElement | null>(null);
   let navigatorPanelStyle = $state("");
@@ -665,7 +664,6 @@
         {#if onSelectProjectView}
           <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
           <ProjectViewCrumb
-            bind:this={viewCrumb}
             class={databaseSelected ? "shrink-0" : undefined}
             projectId={selectedProject.id}
             open={navigatorOpen && navigatorMode === "views"}
@@ -778,10 +776,9 @@
               onClose={() => { navigatorOpen = false; }}
             />
           {:else if navigatorMode === "views"}
-            {#if viewCrumb && selectedProject}
+            {#if selectedProject}
               <ProjectViewPickerPanel
                 projectId={selectedProject.id}
-                actions={viewCrumb.actions}
                 maxHeight={navigatorPanelMaxHeight}
                 onSelectView={selectProjectView}
                 onClose={() => { navigatorOpen = false; }}

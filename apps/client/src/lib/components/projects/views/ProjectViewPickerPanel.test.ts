@@ -2,7 +2,6 @@
 
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ProjectViewActions } from "$lib/components/projects/view-actions.svelte";
 import type { ProjectContentViewType, ProjectView, ProjectViewType } from "$lib/projects/types";
 import { projectViewsFor } from "$lib/projects/views";
 import ProjectViewPickerPanel from "./ProjectViewPickerPanel.svelte";
@@ -10,14 +9,17 @@ import ProjectViewPickerPanel from "./ProjectViewPickerPanel.svelte";
 const store = vi.hoisted(() => ({
   views: [] as ProjectView[],
   contentViewTypes: ["notes", "chat"] as ProjectContentViewType[],
+  activeViewId: "view-1",
+  managerCount: 0,
   addView: vi.fn(),
+  selectChannel: vi.fn(async () => undefined),
 }));
 
 vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({
     get views() { return store.views; },
     get contentViewTypes() { return store.contentViewTypes; },
-    activeViewId: "view-1",
+    get activeViewId() { return store.activeViewId; },
     viewsForProject: (projectId: string) => projectViewsFor(store.views, projectId, store.contentViewTypes),
     addView: store.addView,
     isViewStarred: () => false,
@@ -25,8 +27,45 @@ vi.mock("$lib/stores/projects.svelte", () => {
   return { getProjects, useProjects: getProjects };
 });
 
+vi.mock("$lib/projects/edit-access", async (original) => ({
+  ...await original<typeof import("$lib/projects/edit-access")>(),
+  projectEditAccess: () => ({ structure: store.managerCount === 0 }),
+}));
+
+vi.mock("$lib/stores/project-people.svelte", () => ({
+  getProjectPeople: () => ({ read: () => ({ phase: "idle" }), ensure: () => undefined }),
+}));
+
 vi.mock("$lib/stores/workspace-tabs.svelte", () => ({
   getWorkspaceTabs: () => ({ canOpenTabs: false, openLocation: () => undefined }),
+}));
+
+vi.mock("$lib/stores/place-opener", () => ({ openPlaceInTab: vi.fn() }));
+
+vi.mock("$lib/stores/notes.svelte", () => ({
+  useNotesWorkspace: () => ({ ensureLoaded: async () => undefined }),
+}));
+
+vi.mock("$lib/components/notes/navigation/NotesHierarchyPickerPanel.svelte", () => ({ default: () => ({}) }));
+
+vi.mock("$lib/stores/chat.svelte", () => ({
+  useChat: () => ({
+    loaded: true,
+    error: null,
+    selectedChannelId: null,
+    ensureLoaded: async () => undefined,
+    ensureProjectChannels: async () => undefined,
+    listedChannelsForProject: () => [{ id: "channel-1", projectId: "project-a", name: "general", isDefault: true }],
+    listedArchivedChannelsForProject: () => [],
+    selectChannel: store.selectChannel,
+  }),
+}));
+
+vi.mock("$lib/stores/chat/sidebar-order.svelte", () => ({
+  getChatSidebarOrder: () => ({
+    sortChannels: (_projectId: string, channels: unknown[]) => channels,
+    isChannelStarred: () => false,
+  }),
 }));
 
 const PROJECT_ID = "project-a";
@@ -39,26 +78,10 @@ function view(id: string, viewType: ProjectViewType, name?: string): ProjectView
   return { id, projectId: PROJECT_ID, viewType, orderKey: id, name, createdAt: "", updatedAt: "" };
 }
 
-function render(structureEditable = true): void {
-  const actions: ProjectViewActions = {
-    views: store.views,
-    structureEditable,
-    reordering: false,
-    removeCandidate: null,
-    viewName: (entry) => entry.name ?? entry.viewType,
-    siblingIds: () => [],
-    canMove: () => false,
-    moveTo: () => Promise.resolve(),
-    move: () => undefined,
-    rename: () => undefined,
-    toggleStar: () => undefined,
-    requestRemove: () => undefined,
-    cancelRemove: () => undefined,
-    confirmRemove: () => undefined,
-  };
+function render(): void {
   component = mount(ProjectViewPickerPanel, {
     target,
-    props: { projectId: PROJECT_ID, actions, maxHeight: 400, onSelectView, onClose },
+    props: { projectId: PROJECT_ID, maxHeight: 400, onSelectView, onClose },
   });
   flushSync();
 }
@@ -74,6 +97,26 @@ function click(selector: string): void {
   flushSync();
 }
 
+function hover(viewId: string): void {
+  element(`[data-project-view-id="${viewId}"]`).dispatchEvent(new Event("pointerenter"));
+  flushSync();
+}
+
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1) await tick();
+  flushSync();
+}
+
+async function pickChannel(): Promise<void> {
+  hover("view-2");
+  await settle();
+  const row = [...target.querySelectorAll<HTMLButtonElement>("[data-project-view-elements] button")]
+    .find((button) => button.textContent?.includes("general"));
+  if (!row) throw new Error("No channel row");
+  row.click();
+  await settle();
+}
+
 async function submitCreator(): Promise<void> {
   click("[data-project-view-creator] button[type=\"submit\"]");
   await tick();
@@ -82,10 +125,18 @@ async function submitCreator(): Promise<void> {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  });
   target = document.createElement("div");
   document.body.append(target);
   store.views = [view("view-1", "dashboard"), view("view-2", "list", "Backlog")];
+  store.activeViewId = "view-1";
+  store.managerCount = 0;
   store.addView.mockReset();
+  store.selectChannel.mockClear();
   onSelectView.mockReset();
   onClose.mockReset();
 });
@@ -94,6 +145,7 @@ afterEach(async () => {
   if (component) await unmount(component);
   component = undefined;
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
 });
 
 describe("ProjectViewPickerPanel", () => {
@@ -155,8 +207,57 @@ describe("ProjectViewPickerPanel", () => {
   });
 
   it("does not open the creator for people who cannot change the project's views", () => {
-    render(false);
+    store.managerCount = 1;
+    render();
     click("[data-project-add-view-button]");
     expect(target.querySelector("[data-project-view-creator]")).toBeNull();
+  });
+
+  it("keeps the arrow's place on every row and shows the arrow on views that hold pages or channels", () => {
+    store.views = [view("view-1", "dashboard"), view("view-2", "notes"), view("view-3", "chat")];
+    render();
+    const rows = [...target.querySelectorAll<HTMLElement>("[data-project-view-id]")];
+    expect(rows.map((row) => row.lastElementChild?.hasAttribute("data-project-view-arrow-slot"))).toEqual([true, true, true]);
+    expect(rows.map((row) => row.querySelector("[data-project-view-arrow]") !== null)).toEqual([false, true, true]);
+  });
+
+  it("shows what a hovered view holds, and closes it over a view that holds nothing", () => {
+    store.views = [view("view-1", "dashboard"), view("view-2", "chat")];
+    render();
+    hover("view-2");
+    expect(target.querySelector('[data-project-view-elements="view-2"]')).not.toBeNull();
+    hover("view-1");
+    expect(target.querySelector("[data-project-view-elements]")).toBeNull();
+  });
+
+  it("opens the view a channel was picked for", async () => {
+    store.views = [view("view-1", "dashboard"), view("view-2", "chat")];
+    render();
+    await pickChannel();
+    expect(store.selectChannel).toHaveBeenCalledWith("channel-1");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onSelectView).toHaveBeenCalledWith(expect.objectContaining({ id: "view-2" }));
+  });
+
+  it("only closes after a pick inside the view already open", async () => {
+    store.views = [view("view-1", "dashboard"), view("view-2", "chat")];
+    store.activeViewId = "view-2";
+    render();
+    await pickChannel();
+    expect(store.selectChannel).toHaveBeenCalledWith("channel-1");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onSelectView).not.toHaveBeenCalled();
+  });
+
+  it("returns to the row on Escape", async () => {
+    store.views = [view("view-1", "dashboard"), view("view-2", "chat")];
+    render();
+    hover("view-2");
+    await settle();
+    element("[data-project-view-elements] button").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    flushSync();
+    expect(target.querySelector("[data-project-view-elements]")).toBeNull();
+    expect(document.activeElement).toBe(element('[data-project-view-id="view-2"]'));
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

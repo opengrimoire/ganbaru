@@ -118,7 +118,6 @@
   let projectTriggerElement = $state<HTMLButtonElement | null>(null);
   let channelTriggerElement = $state<HTMLButtonElement | null>(null);
   let directTriggerElement = $state<HTMLButtonElement | null>(null);
-  let viewCrumb = $state<ReturnType<typeof ProjectViewCrumb> | null>(null);
   let identityElement = $state<HTMLDivElement | null>(null);
   let headerElement = $state<HTMLDivElement | null>(null);
   let navigatorPanelElement = $state<HTMLDivElement | null>(null);
@@ -414,7 +413,6 @@
         {#if onSelectProjectView}
           <span class="chat-context-divider">/</span>
           <ProjectViewCrumb
-            bind:this={viewCrumb}
             projectId={selectedProject.id}
             open={navigatorOpen && navigatorMode === "views"}
             terminal={!selectedChannel && !directConversation}
@@ -467,12 +465,12 @@
             onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
           />{/if}
         {:else if navigatorMode === "views"}
-          {#if viewCrumb && selectedProject && onSelectProjectView}
+          {#if selectedProject && onSelectProjectView}
             <ProjectViewPickerPanel
               projectId={selectedProject.id}
-              actions={viewCrumb.actions}
               maxHeight={navigatorPanelMaxHeight}
               onSelectView={onSelectProjectView}
+              onCreateChannel={createChannel}
               onClose={() => { navigatorOpen = false; }}
             />
           {/if}

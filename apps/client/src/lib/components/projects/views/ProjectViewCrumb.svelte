@@ -1,7 +1,5 @@
 <script lang="ts">
-  import ProjectViewRemoveDialog from "$lib/components/projects/ProjectViewRemoveDialog.svelte";
-  import { PROJECT_VIEW_TYPE_ICONS } from "$lib/components/projects/sidebar/project-view-presentation";
-  import { createProjectViewActions } from "$lib/components/projects/view-actions.svelte";
+  import { PROJECT_VIEW_TYPE_ICONS, projectViewLabel } from "$lib/components/projects/sidebar/project-view-presentation";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { COMPACT_IDENTITY_ICON_SIZE, COMPACT_IDENTITY_ICON_STROKE_WIDTH } from "$lib/icon-sizing";
@@ -10,8 +8,7 @@
   import type { HoverMenu } from "$lib/utils/menu-aim";
 
   /**
-   * The open view in the breadcrumb of a project's workspace header. The host's navigator shows the views panel, which
-   * takes `actions` from here, so a rename being saved or a removal being confirmed outlives that panel.
+   * The open view in the breadcrumb of a project's workspace header, whose host shows the panel of the project's views.
    */
   let {
     projectId,
@@ -37,11 +34,8 @@
   const projects = useProjects();
   const { t } = getLocalization();
 
-  /** The changes the views panel makes to this project's views. */
-  export const actions = createProjectViewActions(() => projectId, "breadcrumb");
-
-  const view = $derived(actions.views.find((entry) => entry.id === projects.activeViewId) ?? null);
-  const label = $derived(view ? actions.viewName(view) : t("projects.toolbar.views"));
+  const view = $derived(projects.viewsForProject(projectId).find((entry) => entry.id === projects.activeViewId) ?? null);
+  const label = $derived(view ? projectViewLabel(t, view) : t("projects.toolbar.views"));
 </script>
 
 <button
@@ -71,7 +65,3 @@
     <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
   {/if}
 </button>
-
-{#if actions.removeCandidate}
-  <ProjectViewRemoveDialog view={actions.removeCandidate} onConfirm={actions.confirmRemove} onCancel={actions.cancelRemove} />
-{/if}

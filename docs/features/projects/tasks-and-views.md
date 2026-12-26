@@ -58,7 +58,7 @@ Tasks and Kanban support multi-select with bulk status, priority, scheduling, ar
 
 ## Header and views
 
-On desktop, the header breadcrumb names the group, project, and open view. It switches, creates, and manages groups, projects, and views, and also lists projects shared with the viewer. The open view's actions come next, and the project settings button ends the header in every view.
+On desktop, the header breadcrumb names the group, project, and open view. It switches and creates groups, projects, and views, manages groups and projects, and also lists projects shared with the viewer. In its view list, hovering a Notes or Chat view shows the pages and folders or the channels of that view, which open there. The open view's actions come next, and the project settings button ends the header in every view. Project settings rename, order, star, and remove views.
 
 Only the Notes and Chat views have a sidebar: the Notes explorer and the channel rail. A project's pages and channels open inside these views. Ctrl (Cmd on Apple) with a digit opens the project's views in the order of the breadcrumb's view list, which shows each shortcut. Each project's open view persists per device. On phones, the action row manages views. See [Android experience](../../platforms/android/experience.md).
 

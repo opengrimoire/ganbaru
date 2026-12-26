@@ -17,6 +17,7 @@ Ganbaru documentation describes what the app is meant to be and why the team mad
 | Performance | [Performance](performance/README.md) | Measurement rules, benchmark harness, and recorded results |
 | Testing | [Testing](testing/README.md) | Validation gates, test design, and resource constraints |
 | Project operations | [Operations](operations/README.md) | Repository rules, releases, and release notes |
+| GPUI | [Why Tauri and Svelte, and when GPUI](gpui/README.md) | Reasons for the current framework and the planned desktop rewrite |
 
 ## Status language
 
@@ -43,6 +44,7 @@ A feature's main document states its current status in one sentence near the beg
 - `testing/` defines validation gates, infrastructure, test design, and manual acceptance matrices.
 - `operations/` contains contributor and maintainer procedures.
 - `development/` contains small contributor-facing implementation references.
+- `gpui/` explains the current interface framework and the planned desktop rewrite with GPUI.
 
 ## Writing style
 

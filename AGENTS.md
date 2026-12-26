@@ -19,6 +19,7 @@ All documentation lives in `docs/`. Start with [docs/README.md](docs/README.md),
 - `docs/performance/`: benchmark methodology and recorded measurements.
 - `docs/testing/`: validation gates, infrastructure, test design, and manual matrices.
 - `docs/operations/` and `CONTRIBUTING.md`: branch, PR, ruleset, and release workflow.
+- `docs/gpui/`: why the app uses Tauri and Svelte, and the planned GPUI rewrite of the desktop interface.
 
 Docs describe what the app is meant to be and why, not a transcript of the code. When to update them:
 

@@ -78,6 +78,8 @@ These statuses describe the current repository head. The latest published releas
 
 See the [documentation index](docs/README.md), [feature index](docs/features/README.md), and [roadmap](docs/ROADMAP.md) for detailed status and product direction.
 
+Wondering why Ganbaru uses Tauri and Svelte instead of a full Rust interface? See [why, and the plan for GPUI](docs/gpui/README.md).
+
 ## Building from source
 
 ### Prerequisites

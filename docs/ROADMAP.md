@@ -120,6 +120,10 @@ Reviewable planning proposals, task-linked agent runs, assignment and review wor
 
 Hosted and local BYOK assistants use the same agent, permission, and provenance model. A separately authorized external MCP service follows the same model. Native coding-provider trust is never reused as general Ganbaru authority. See [AI integration](features/ai/README.md).
 
+### Native desktop interface
+
+A rewrite of the desktop interface in Rust with GPUI, on the existing domain crates and vault format. A prototype of the Notes editor and the Chat timeline comes first, and the goal is to start it in the months after December 2026. Android stays on Tauri and Svelte until its path is decided. See [the GPUI plan](gpui/README.md).
+
 ### Additional platforms and interoperability
 
 - macOS and iOS after Apple hardware and release infrastructure are available.

@@ -3,6 +3,11 @@
   import { musicTabAccessView } from "$lib/distractions/extension-install";
   import { getDistractionsExtensionConnection } from "$lib/stores/distractions-extension-status.svelte";
 
+  /** Reads whether the browser may play the music services, so a dialog that opens next has its final content and size at once. */
+  export function readMusicTabAccess(): Promise<void> {
+    return getDistractionsExtensionConnection().refresh();
+  }
+
   /** Whether a screen of a music service starts with this guide, judged from the last known status so it opens at once. */
   export function startsWithMusicTabAccess(service: MusicTabService): boolean {
     return musicTabAccessView(service, getDistractionsExtensionConnection().status, false) !== "granted";

@@ -7,7 +7,7 @@ import type { MusicTabService } from "$lib/api/music";
 import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
 import type { MusicSpotifySourcePreview } from "$lib/music/sources/spotify-source-resolver";
 import type { MusicYouTubeSourcePreview } from "$lib/music/sources/youtube-source-resolver";
-import { getDistractionsExtensionConnection } from "$lib/stores/distractions-extension-status.svelte";
+import { readMusicTabAccess } from "$lib/components/music/MusicTabAccessGuide.svelte";
 import MusicAddSourceDialog from "./MusicAddSourceDialog.svelte";
 
 const native = vi.hoisted(() => ({ youtubeAccess: true, spotifyAccess: true, focusMusicWindow: vi.fn() }));
@@ -120,9 +120,9 @@ describe("MusicAddSourceDialog", () => {
     target = undefined;
   });
 
-  /** Open the dialog for a service with the last status the app already knows. */
+  /** Open the dialog for a service as the builder does, once the browser access is read. */
   async function openDialog(controller: MusicSourcesController, kind: MusicTabService = "youtube"): Promise<HTMLElement> {
-    await getDistractionsExtensionConnection().refresh();
+    await readMusicTabAccess();
     target = document.createElement("div");
     document.body.append(target);
     component = mount(MusicAddSourceDialog, {
@@ -284,6 +284,16 @@ describe("MusicAddSourceDialog", () => {
 
     typeLink(dialog, PLAYLIST_LINK);
     expect(dialog.querySelector("[data-playlist-read]")).toBe(explained);
+  });
+
+  it("opens on the final content, never on a check of the browser", async () => {
+    native.spotifyAccess = false;
+    await readMusicTabAccess();
+    native.spotifyAccess = true;
+    const dialog = await openDialog(sourcesController(), "spotify");
+    expect(guide(dialog)).toBeNull();
+    expect(linkInput(dialog)).not.toBeNull();
+    expect(dialog.querySelector("[data-playlist-read='explained'] figure")).not.toBeNull();
   });
 
   it("follows no playlist while it reads a single song", async () => {

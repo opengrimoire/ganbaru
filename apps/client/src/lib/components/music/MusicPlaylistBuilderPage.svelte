@@ -69,6 +69,7 @@
   import MusicPreparationActivity from "$lib/components/music/builder/MusicPreparationActivity.svelte";
   import MusicDetectedFolderCard from "$lib/components/music/builder/MusicDetectedFolderCard.svelte";
   import MusicVirtualItemList from "$lib/components/music/builder/MusicVirtualItemList.svelte";
+  import { readMusicTabAccess } from "$lib/components/music/MusicTabAccessGuide.svelte";
   import MusicAddSourceDialog from "$lib/components/music/builder/MusicAddSourceDialog.svelte";
   import MusicReviewIssuesPanel from "$lib/components/music/builder/MusicReviewIssuesPanel.svelte";
   import MusicItemRepairDialog from "$lib/components/music/builder/MusicItemRepairDialog.svelte";
@@ -453,9 +454,11 @@
     }
   }
 
-  function openOnlineSource(service: MusicTabService): void {
+  /** Opens the dialog of a service once the browser access is known, so it does not open on a check and then change size. */
+  async function openOnlineSource(service: MusicTabService): Promise<void> {
     toolbarMenuOpen = false;
-    sourceSurface = `add-${service}`;
+    await readMusicTabAccess();
+    if (sourceSurface === null) sourceSurface = `add-${service}`;
   }
 
   async function chooseLocalSource(): Promise<void> {
@@ -1061,7 +1064,7 @@
   {:else if destination.kind === "sources"}
     {#if supportsOnlineMusic && selectedSourceNode && selectedSourceNode.sourceType !== "local"}
       {@const { sourceType } = selectedSourceNode}
-      <button type="button" onclick={() => openOnlineSource(sourceType)} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
+      <button type="button" onclick={() => { void openOnlineSource(sourceType); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
     {/if}
   {/if}
 {/snippet}
@@ -1097,7 +1100,7 @@
       canRefresh={localSourceCollectionIds.length > 0}
       refreshing={localSourceRefreshActive}
       onRefresh={refreshReviewFolders}
-      onAddOnline={supportsOnlineMusic ? openOnlineSource : undefined}
+      onAddOnline={supportsOnlineMusic ? (service) => { void openOnlineSource(service); } : undefined}
       showIgnored={showIgnoredReviewItems}
       onShowIgnoredChange={setIgnoredTracksVisible}
       viewState={reviewTreeViewState}

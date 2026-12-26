@@ -14,7 +14,7 @@ The repository has a substantial local desktop and Android foundation:
 - Notes with pages, blocks, databases, templates, links, comments, assets, history, and transfer workflows.
 - Quick notes, English and Spanish localization, profiles, and customizable themes.
 - Project channels over durable native coding-agent sessions, with workspace tools, terminals, checkpoints, review, and per-channel agent access.
-- Local Music libraries and playlists with desktop and Android playback, plus YouTube on desktop.
+- Local Music libraries and playlists with desktop and Android playback, plus YouTube and Spotify on desktop.
 - Chromium website blocking, desktop application blocking, and consented Android application enforcement.
 - An adaptive Android shell covering the main features, portable backup and restore, and notifications.
 - Device sync between one person's desktop and Android devices, with physical multi-device acceptance pending:
@@ -93,7 +93,7 @@ See [Chat](features/chat/README.md), [AI integration](features/ai/README.md), an
 ### Music and the distraction blocker
 
 - Complete local library repair and assignment workflows and Android background playback reliability.
-- Finish physical acceptance of YouTube playback in a browser tab, then decide how Android plays YouTube.
+- Finish physical acceptance of YouTube and Spotify playback in browser tabs, then decide how Android plays them.
 - Complete blocking rule coverage, diagnostics, and false-positive recovery across platforms.
 
 See [Music](features/music/README.md) and [Distraction blocker](features/distractions/README.md).

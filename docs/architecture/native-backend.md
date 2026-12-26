@@ -28,7 +28,7 @@ Other boundary rules for crates:
 
 - `ganbaru-civil-time` converts between instants and zoned wall times. Zones are always explicit. An explicit time takes the earlier fold and the pre-transition offset in a gap. Generated recurrence times skip nonexistent wall times.
 - `ganbaru-music-player` is a desktop-only dependency for media inspection and decoding. It executes committed Music session effects under the delivery authority that the app supplies.
-- `ganbaru-youtube-tab` is the shared contract between the app and the messaging host for the browser tab that plays YouTube. It holds the closed message types, the private endpoint file, and the pure player state machine. The app owns the listener.
+- `ganbaru-youtube-tab` is the shared contract between the app and the messaging host for the browser tabs that play YouTube and Spotify. It holds the closed message types, the private endpoint file, and the pure player state machine of each tab. The app owns the listener.
 - `ganbaru-themes` owns user theme persistence and validates rows on write and read. The frontend pins built-in themes in code.
 - `ganbaru-atomic-files` replaces vault and export files atomically and creates managed folders without traversing symlinks. It also reads bounded regular files.
 - `ganbaru-distractions-authority` owns the device-local phase snapshot and the single rule that decides whether it enforces phase blocking. Desktop close authorization and the native messaging host share this rule. It depends only on serde, so the host binary stays free of sync and crypto dependencies.

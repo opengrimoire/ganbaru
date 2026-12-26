@@ -1,6 +1,6 @@
 # Music library and sources
 
-The Music library records media from local folders and YouTube links, never media bytes. The library, sources, and playlists sync. Folder bindings and availability stay on each device.
+The Music library records media from local folders and from YouTube and Spotify links, never media bytes. The library, sources, and playlists sync. Folder bindings and availability stay on each device.
 
 ## Canonical model
 
@@ -40,14 +40,26 @@ Android uses the system directory-tree picker and keeps the granted read permiss
 On desktop, users can add YouTube video and playlist links. Playlist links resolve into canonical video items, so Ganbaru owns queue order without a YouTube Data API key.
 
 - A single video resolves through the keyless oEmbed metadata of YouTube.
-- A playlist resolves in the browser. The [extension](../distractions/browser.md#youtube-music-tab) opens the playlist in a short-lived tab, reads the list that the page shows, and closes the tab. Reading a playlist therefore needs a connected browser.
+- A playlist resolves in the browser. The [extension](../distractions/browser.md#music-tabs) opens the playlist in a short-lived tab, reads the list that the page shows, and closes the tab. Reading a playlist therefore needs a connected browser.
 - One read returns at most 200 videos. A list with fewer entries than its total adds and updates items but never removes one.
 - A video is resolving, ready, or unavailable. Missing metadata keeps a stable fallback label.
 - A video whose owner blocks embedding is a normal playable video. The keyless metadata omits its name, so the video gets its name when it first plays.
 
 Ganbaru never extracts streams, proxies media, impersonates clients, or uses download tools. The recovery action opens the video on YouTube.
 
-Android keeps synced YouTube items and their playlist memberships, but does not play, add, or refresh them. The queue skips them and says that they play on the computer.
+## Spotify sources
+
+On desktop, users can add Spotify song and playlist links. Every Spotify name comes from the page in the user's browser, so adding a link needs the extension with its Spotify access.
+
+- The extension reads a page only when the user adds or refreshes that link. It never reads on a schedule, and it reads one page at a time.
+- Spotify draws the rows of a playlist only in a visible tab. The playlist therefore comes to the front while the extension reads it, and then the user's tab returns.
+- One read returns at most 5,000 songs. An incomplete read adds and updates songs but never removes one.
+- A playlist cannot be read while Spotify plays, because a second page would stop the music. A single song is then added without its name, and gets it when it first plays.
+- Podcast episodes are not songs, so a playlist read leaves them out.
+
+## Online sources on Android
+
+Android keeps synced YouTube and Spotify items and their playlist memberships, but does not play, add, or refresh them. The queue skips them and says that they play on the computer.
 
 ## Artwork and metadata
 
@@ -62,7 +74,7 @@ An artwork override is a copy of the picked image under `assets/music/artwork/`,
 
 Stored title, artist, and album text is capped at 500 characters, and longer tag or import text is truncated. A crafted file or transfer therefore never blocks a scan or bloats the library.
 
-YouTube thumbnails stay in a size-bounded, device-local cache outside the vault that expires within 30 days. They are excluded from vault backups and transfers. YouTube's rules forbid altering a thumbnail, so the app shows it whole and never crops it. The app uses the 16:9 pictures that YouTube publishes, because the 4:3 ones carry black bands.
+YouTube thumbnails and Spotify covers stay in a size-bounded, device-local cache outside the vault that expires within 30 days. They are excluded from vault backups and transfers. YouTube's rules forbid altering a thumbnail, so the app shows it whole and never crops it. The app uses the 16:9 pictures that YouTube publishes, because the 4:3 ones carry black bands.
 
 ## Source health
 
@@ -87,4 +99,4 @@ Android uses the bounded system document picker and Downloads adapter.
 
 ## Privacy
 
-Local file names, paths, listening history, and playlist choices stay local. YouTube receives metadata and thumbnail requests from the app, and what a normal visit sends when a song plays in the browser tab. The browser uses its own YouTube session, so songs can appear in the watch history of the signed-in account. Ganbaru adds no analytics around them.
+Local file names, paths, listening history, and playlist choices stay local. YouTube receives metadata and thumbnail requests from the app, and Spotify receives cover requests. Both also receive what a normal visit sends when a song plays or a page is read in the browser. The browser uses its own sessions, so songs can appear in the history of the signed-in account. Ganbaru adds no analytics around them.

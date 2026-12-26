@@ -11,13 +11,14 @@ Current code uses the network only for these feature-owned purposes:
 - The public ACP registry: its list of agents and their icons, read from `cdn.agentclientprotocol.com` when the person opens the agent picker, at most once a day. The request names only a generic client. Redirects are refused, and the list, each icon, and the number of agents have limits. Icons draw as images, so their markup never enters the page.
 - Chat hosted source control: GitHub, GitLab, and Azure DevOps through their user-installed CLIs, and Bitbucket through its API with a stored credential.
 - YouTube metadata and thumbnails for the Music player. Playback and playlist reading happen in the user's own browser, on the YouTube website, with the session of that browser.
+- Spotify covers for the Music library, from `i.scdn.co`. Playback and the reading of names happen in the user's own browser, on the Spotify website, with the session of that browser.
 - User-initiated Notion API import, and remote icon import from a user-supplied URL.
 - Chat browser previews and URLs that the user opens explicitly.
 - Sync on the local network: adding devices, concurrent sync, peer exchange, Chat live reads, contact requests, and discovery. The subsections below give their rules.
 - Connections to a self-hosted [server](../../platforms/server/README.md), the one exception to local-only dialing.
-- The Chrome extension's native-messaging connection and the loopback connection that carries [YouTube tab messages](application-boundaries.md#youtube-tab-endpoint). Both are local, not remote services.
+- The Chrome extension's native-messaging connection and the loopback connection that carries [music tab messages](application-boundaries.md#music-tab-endpoint). Both are local, not remote services.
 
-Each adapter owns its own request rules ([URL and request rules](#url-and-request-rules)). No generic command fetches an arbitrary URL with application credentials. YouTube lookups refuse redirects and stop reading a body past its size cap. Icon requests use HTTPS only: an `http` URL, typed or reached by redirect, is upgraded before any request.
+Each adapter owns its own request rules ([URL and request rules](#url-and-request-rules)). No generic command fetches an arbitrary URL with application credentials. YouTube and Spotify lookups refuse redirects and stop reading a body past its size cap. Icon requests use HTTPS only: an `http` URL, typed or reached by redirect, is upgraded before any request.
 
 Provider network behavior follows the selected provider and its own policy. Ganbaru constrains the process, workspace, environment, host tools, and context it supplies. It cannot promise that an external provider does not keep submitted content. The UI must make provider choice and data transfer understandable.
 

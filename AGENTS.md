@@ -84,7 +84,7 @@ apps/
         src/pomodoro.rs, pomodoro/: Focus command adapters, native execution runtime, idle probes, and timer overlays with enforcement
         src/projects.rs, projects/: Projects command adapters, icon assets, and working-folder device state
         src/distractions.rs, distractions/: browser, desktop, and Android blocking, observation, close authorization, the usage and block event spool ingestion, and replicated usage totals and block history
-        src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata and the YouTube tab endpoint, soundscapes, and post-apply sync hooks
+        src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata, Spotify covers, and the music tab endpoint, soundscapes, and post-apply sync hooks
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
         src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
         src/contacts.rs, contacts/: person identity storage, contact card assembly, contact and request persistence, and LAN request delivery
@@ -113,7 +113,7 @@ crates/
   ganbaru-music/: Tauri-free Music context assignments per Focus phase and the Music library error shape
   ganbaru-music-library/: Tauri-free Music library persistence, queries, playlists, review, transfer, soundscapes, local media refresh and artwork, and session policy
   ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects
-  ganbaru-youtube-tab/: Tauri-free protocol, private endpoint file, and player state machine of the browser tab that plays YouTube for Music
+  ganbaru-youtube-tab/: Tauri-free protocol, private endpoint file, and player state machine of the browser tabs that play YouTube and Spotify for Music
   ganbaru-navigation/: Tauri-free place search for the search tab: Unicode folding, fuzzy matching, the place index with frecency ranking, and bounded search sessions
   ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, and validation
   ganbaru-calendar/: Tauri-free Calendar persistence, iCalendar import and export, native reads, scoped edits, deletion and Undo, and recurrence expansion
@@ -282,7 +282,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 
 ### Project philosophy
 
-- The project is donation-funded and does not sell a hosted service. Core behavior must not depend on project-operated infrastructure. Optional third-party integrations (YouTube, update delivery, user-configured AI providers) may use their documented services. Product infrastructure such as sync must be user-provisioned and self-hostable, with setup guidance accessible to non-technical users and no project-operated lock-in.
+- The project is donation-funded and does not sell a hosted service. Core behavior must not depend on project-operated infrastructure. Optional third-party integrations (YouTube, Spotify, update delivery, user-configured AI providers) may use their documented services. Product infrastructure such as sync must be user-provisioned and self-hostable, with setup guidance accessible to non-technical users and no project-operated lock-in.
 
 ### Development workflow
 
@@ -297,4 +297,4 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
   - Prefer official packages from standards bodies or well-known maintainers, and native browser APIs (Intl, Temporal, fetch) over libraries when effort is similar.
   - Use the Temporal API (via `@js-temporal/polyfill` until browsers ship it) for date and time handling.
   - Add dependencies only when actually needed and remove unused ones promptly.
-  - No analytics or telemetry. Core local behavior must work offline. Network access is limited to documented feature flows such as update checks, YouTube, remote imports, and user-configured providers.
+  - No analytics or telemetry. Core local behavior must work offline. Network access is limited to documented feature flows such as update checks, YouTube, Spotify, remote imports, and user-configured providers.

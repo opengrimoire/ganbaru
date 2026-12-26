@@ -59,7 +59,7 @@ The app validates untrusted file and native responses before they become typed f
 
 The app WebView denies every frame source, so no remote or loopback page loads inside the WebView that holds the Tauri bridge.
 
-Android does not start the loopback Music server and does not play YouTube.
+Android does not start the loopback Music server and does not play YouTube or Spotify.
 
 Release builds restrict the bridge scripts that Tauri injects to the `tauri.localhost` origins, and the build fails if the generated source changes shape. Debug builds keep every origin for the development server, and frame denial keeps those scripts out of embedded content.
 

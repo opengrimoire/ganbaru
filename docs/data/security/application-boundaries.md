@@ -145,11 +145,11 @@ Desktop Music uses an ephemeral loopback service for selected local media. Andro
 
 The server accepts a small bounded HTTP subset. Authorized media streams have their own connection budget, so a local process without the media token cannot starve playback. Responses disable caching and MIME sniffing and apply a CSP that denies active content.
 
-## YouTube tab endpoint
+## Music tab endpoint
 
-Desktop Music controls the [YouTube tab](../../features/distractions/browser.md#youtube-music-tab) through a second loopback listener. The native messaging host connects to it and relays messages between the app and the extension.
+Desktop Music controls the [music tabs](../../features/distractions/browser.md#music-tabs) through a second loopback listener. The native messaging host connects to it and relays messages between the app and the extension.
 
-- The listener opens only when Music needs YouTube. It binds to 127.0.0.1 on an ephemeral port and closes when the app exits.
+- The listener opens only when Music needs YouTube or Spotify. It binds to 127.0.0.1 on an ephemeral port and closes when the app exits.
 - The app writes the port and a random token for this launch to a file that only the current user can read. The host refuses a file of another user.
 - The host proves access with the token in its first message. The token never reaches the extension or a page.
 - One browser owns playback. A second one is refused while the first is connected.

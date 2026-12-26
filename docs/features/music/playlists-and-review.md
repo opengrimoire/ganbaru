@@ -43,7 +43,7 @@ Newly discovered items enter review. Review shows source hierarchy, metadata, ar
 - The builder shows a complete projection, not a progressively filling list. It keeps its workspace, active item, and drafts while the app shell is alive.
 - Review tree search matches folder names, titles, artists, albums, and paths. It keeps the spaces that the user types. Folders show matching and total track counts. Selecting a folder during a search selects only its matches.
 
-Opening the builder does not interrupt current playback unless Review autoplay is on. Review playback suspends the prior player source, queue, position, and play state, and returning to the player restores them. Explicit playback of another playlist, or Calendar or Focus automation, replaces the suspended state instead. YouTube durations learned during playback are stored and used at once.
+Opening the builder does not interrupt current playback unless Review autoplay is on. Review playback suspends the prior player source, queue, position, and play state, and returning to the player restores them. Explicit playback of another playlist, or Calendar or Focus automation, replaces the suspended state instead. YouTube and Spotify durations learned during playback are stored and used at once.
 
 ## Playlist management
 
@@ -53,13 +53,14 @@ Built-in and custom playlists share one stored order. Reordering works with poin
 
 Sources is a library explorer, not a configuration dashboard.
 
-- The top level lists a local music group for each device of the vault (see [library and sources](library-and-sources.md)), then YouTube.
+- The top level lists a local music group for each device of the vault (see [library and sources](library-and-sources.md)), then YouTube, then Spotify. On Android, an online service shows only when the library has items of it.
 - A group is marked when its device links no folder yet.
 - Only this device's group can add a folder. On desktop, each of its folders shows where it lives on disk.
 - Selecting a root, collection, or folder shows its children and tracks.
 
 - Local music mirrors each connected folder's structure without copying or changing files. A fresh vault tries to connect the operating system Music folder. When none is found, the player offers to choose one, and the builder opens only after a folder is chosen.
 - On desktop, YouTube has one link entry point for videos and playlists. Playlists keep their own collection, and single videos go to Saved videos. A link preview shows the thumbnail and the list before the user adds it. The name of a single video comes from YouTube's keyless metadata, and the names of a playlist and its videos come from the browser.
+- On desktop, Spotify has the same entry point for songs and playlists. Single songs go to Saved songs, and all names come from the browser.
 - One failed video never blocks a playlist. Refreshes keep metadata already resolved and any terminal resolution state. Only playback asks to resolve a video again.
 
 Activating a track starts a normal player queue for that source branch. Refresh applies to the selected root or collection. Each source row can remove the source and, when its folder is missing or has issues on this device, repair it. A local source takes its name from its folder and cannot be renamed.

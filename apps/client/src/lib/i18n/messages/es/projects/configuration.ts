@@ -174,6 +174,9 @@ export const configuration = {
     groupUnavailable: "Ese grupo ya no existe, así que elige otro o ninguno.",
     invalidDuration: "Elige una duración predeterminada de 1 minuto a 24 horas.",
     saveFailed: "No se pudo guardar la configuración del proyecto.",
+    views: "Vistas",
+    dragView: (name: string) => `Arrastrar vista ${name}`,
+    saveBeforeRemovingView: "Guarda o descarta tus cambios antes de quitar la vista abierta.",
     musicLoadFailed: "No se pudo cargar la configuración de música.",
   },
   lifecycle: {

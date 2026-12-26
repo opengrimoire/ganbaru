@@ -43,9 +43,12 @@ function render(structureEditable = true): void {
   const actions: ProjectViewActions = {
     views: store.views,
     structureEditable,
+    reordering: false,
     removeCandidate: null,
     viewName: (entry) => entry.name ?? entry.viewType,
+    siblingIds: () => [],
     canMove: () => false,
+    moveTo: () => Promise.resolve(),
     move: () => undefined,
     rename: () => undefined,
     toggleStar: () => undefined,

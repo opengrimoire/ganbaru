@@ -198,8 +198,8 @@
               void addView();
             }}
           />
-          <!-- Keeps the width of the favorite button, so the name lines up with the names above. -->
-          <span class="w-7" aria-hidden="true"></span>
+          <!-- With the add button, as wide as the favorite and remove buttons, so the name lines up with the names above. -->
+          <span class="w-[calc(3.5rem-var(--control-height))]" aria-hidden="true"></span>
           <button
             type="button"
             class="flex size-(--control-height) shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"

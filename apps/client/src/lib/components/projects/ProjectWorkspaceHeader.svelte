@@ -104,6 +104,8 @@
   let projectHeaderElement = $state<HTMLDivElement | null>(null);
   let headerSpacerElement = $state<HTMLDivElement | null>(null);
   let viewControlsSlot = $state<HTMLDivElement | null>(null);
+  /** The free space the row keeps beside its breadcrumb while view controls are in it. */
+  const MIN_FREE_HEADER_WIDTH_PX = 1;
   let viewControlsFit = $state(true);
   let viewControlsShown = $state(false);
   let viewControlsWidth = 0;
@@ -300,8 +302,8 @@
   const paneShown = getWorkspacePaneShown();
 
   /**
-   * Keeps view controls in the header row only while the whole row fits. Shown controls leave as soon as the row
-   * overflows, and return once the free space can hold their last measured width.
+   * Keeps view controls in the header row only while the whole row fits. Shown controls leave as soon as the row has no
+   * free space left, before the breadcrumb gives up width, and return once that space can hold their last measured width.
    */
   function refreshViewControlsFit(): void {
     if (!projectHeaderElement || !paneShown() || !viewControlsSlot || !headerSpacerElement) return;
@@ -309,11 +311,11 @@
     viewControlsShown = slotWidth > 0;
     if (slotWidth > 0) {
       viewControlsWidth = slotWidth;
-      if (projectHeaderElement.scrollWidth > projectHeaderElement.clientWidth + 1) viewControlsFit = false;
+      if (headerSpacerElement.getBoundingClientRect().width < MIN_FREE_HEADER_WIDTH_PX) viewControlsFit = false;
       return;
     }
     const gap = Number.parseFloat(getComputedStyle(projectHeaderElement).columnGap);
-    const requiredWidth = viewControlsWidth + (Number.isFinite(gap) ? gap : 0) + 1;
+    const requiredWidth = viewControlsWidth + (Number.isFinite(gap) ? gap : 0) + 2 * MIN_FREE_HEADER_WIDTH_PX;
     viewControlsFit = viewControlsWidth === 0
       || headerSpacerElement.getBoundingClientRect().width >= requiredWidth;
   }
@@ -373,7 +375,7 @@
       "relative",
       mobileLayout
         ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
-        : "min-w-36 shrink-0 min-[760px]:max-w-2xl",
+        : "min-w-48 min-[760px]:max-w-2xl",
     )}
   >
     {#if mobileLayout}

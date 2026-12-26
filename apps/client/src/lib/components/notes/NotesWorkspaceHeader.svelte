@@ -605,7 +605,7 @@
         ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
         : databaseSelected
           ? "min-w-0 flex-1 overflow-hidden"
-          : "min-w-36 min-[760px]:max-w-3xl",
+          : "min-w-48 min-[760px]:max-w-3xl",
     )}
   >
     {#if mobileLayout}

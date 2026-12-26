@@ -391,7 +391,7 @@
 
 <div bind:this={headerElement} class={cn("chat-workspace-header flex min-w-0 items-center", mobilePresentation ? "gap-0 overflow-hidden pl-(--mobile-chrome-inset)" : "gap-1 overflow-x-auto pl-3")} class:mobilePresentation style={`height:var(--toolbar-h);padding-right:${mobilePresentation ? "var(--mobile-chrome-inset)" : `var(--chat-header-action-inset, ${reserveGlobalActions ? "var(--chat-global-actions-width)" : "0.75rem"})`}`} onscroll={refreshNavigatorGeometry} data-chat-workspace-header>
   {#if showRailButton}<button bind:this={railButtonElement} type="button" class={toolbarIconButtonClass} aria-label={t("chat.openRail")} data-chat-rail-button onclick={onOpenRail}>{#if mobilePresentation}<PanelLeft size={16} strokeWidth={1.75} />{:else}<Menu size={14} />{/if}</button>{/if}
-  <div bind:this={identityElement} class={cn("relative", mobilePresentation ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden" : "min-w-36 shrink-0 min-[760px]:max-w-3xl")}>
+  <div bind:this={identityElement} class={cn("relative", mobilePresentation ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden" : "min-w-48 min-[760px]:max-w-3xl")}>
     {#if mobilePresentation}
       {#if selectedChannel && editingTitle && !selectedChannel.isDefault}
         <div class="flex h-12 min-w-0 flex-1 items-center px-1 text-identity font-medium"><div class="min-w-0 flex-1"><ChatTitleEditor title={selectedChannel.name} onCommit={commitTitle} onCancel={() => { editingTitle = false; }} /></div></div>

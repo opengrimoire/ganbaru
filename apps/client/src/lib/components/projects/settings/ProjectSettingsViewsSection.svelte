@@ -169,7 +169,7 @@
 
       {#if actions.structureEditable && newType}
         <div
-          class="grid min-h-(--control-height) grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-1.5 px-1 py-0.5"
+          class="grid min-h-(--control-height) grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] items-center gap-1.5 px-1 py-0.5"
           data-project-settings-new-view
         >
           <ProjectSettingsNewRowDragHandle showIcon={actions.views.length === 0} />
@@ -198,6 +198,8 @@
               void addView();
             }}
           />
+          <!-- Keeps the width of the favorite button, so the name lines up with the names above. -->
+          <span class="w-7" aria-hidden="true"></span>
           <button
             type="button"
             class="flex size-(--control-height) shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"

@@ -14,6 +14,7 @@
     titleId,
     description,
     size = "medium",
+    steady = false,
     role = "dialog",
     dismissDisabled = false,
     enterAction,
@@ -29,6 +30,8 @@
     titleId: string;
     description?: string;
     size?: DialogSize;
+    /** Keeps one height whatever the dialog shows, for content that changes while it is open. */
+    steady?: boolean;
     role?: "dialog" | "alertdialog";
     dismissDisabled?: boolean;
     enterAction?: () => void;
@@ -72,7 +75,7 @@
       onEnter: enterAction,
       enterDisabled,
     }}
-    class={`relative z-10 flex max-h-full w-full ${widthClass} flex-col overflow-hidden surface-dialog outline-none`}
+    class={`relative z-10 flex max-h-full w-full ${widthClass} ${steady ? "h-160" : ""} flex-col overflow-hidden surface-dialog outline-none`}
     style="--foreground: var(--card-foreground);"
     {role}
     aria-modal="true"

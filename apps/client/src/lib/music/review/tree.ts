@@ -7,13 +7,14 @@ import {
   type MusicSourceLocalGroups,
 } from "$lib/music/sources/browser";
 
+/** The heading over the online services, where music from any of them is added. */
+export const MUSIC_REVIEW_ONLINE_ID = "review-online";
+
 export interface MusicReviewTreeNode {
   id: string;
   /** A heading only groups folders by where they come from: it cannot be selected and the search skips its name. */
   kind: "heading" | "folder";
   name: string;
-  /** The online service whose songs the folder holds, or null for local music. */
-  service: MusicTabService | null;
   itemIds: string[];
   directItems: MusicItemListEntry[];
   children: MusicReviewTreeNode[];
@@ -65,14 +66,13 @@ function freezeFolders(nodes: Iterable<MutableNode>): MusicReviewTreeNode[] {
     .map((node) => freezeFolder(node));
 }
 
-function freezeFolder(node: MutableNode, service: MusicTabService | null = null): MusicReviewTreeNode {
+function freezeFolder(node: MutableNode): MusicReviewTreeNode {
   const children = freezeFolders(node.children.values());
   const directItems = [...node.directItems].sort((left, right) => reviewTreeCollator.compare(left.title, right.title));
   return {
     id: node.id,
     kind: "folder",
     name: node.name,
-    service,
     directItems,
     children,
     itemIds: [...directItems.map((item) => item.id), ...children.flatMap((child) => child.itemIds)],
@@ -81,7 +81,7 @@ function freezeFolder(node: MutableNode, service: MusicTabService | null = null)
 
 function heading(id: string, name: string, children: MusicReviewTreeNode[]): MusicReviewTreeNode[] {
   if (children.length === 0) return [];
-  return [{ id, kind: "heading", name, service: null, directItems: [], children, itemIds: children.flatMap((child) => child.itemIds) }];
+  return [{ id, kind: "heading", name, directItems: [], children, itemIds: children.flatMap((child) => child.itemIds) }];
 }
 
 /**
@@ -132,9 +132,9 @@ export function buildMusicReviewTree(
     ...devices.flatMap(({ deviceId, name, folders }) =>
       heading(`review-device:${deviceId ?? ""}`, name, freezeFolders(folders.filter(hasTracks)))),
     ...freezeFolders([unlinked].filter(hasTracks)),
-    ...heading("review-online", names.online, services
+    ...heading(MUSIC_REVIEW_ONLINE_ID, names.online, services
       .filter(({ node }) => emptyServices || hasTracks(node))
-      .map(({ node, sourceType }) => freezeFolder(node, sourceType))),
+      .map(({ node }) => freezeFolder(node))),
   ];
 }
 

@@ -546,11 +546,17 @@ export default defineConfig({
           ? "src/lib/components/music/MusicTabAccessGuide.mobile.svelte"
           : "src/lib/components/music/MusicTabAccessGuide.svelte",
       ),
-      "$lib/components/music/builder/MusicPlaylistReadGuide.svelte": path.resolve(
+      "$lib/components/music/builder/MusicOnlineLinkGuide.svelte": path.resolve(
         configDir,
         isMobileBuild
-          ? "src/lib/components/music/builder/MusicPlaylistReadGuide.mobile.svelte"
-          : "src/lib/components/music/builder/MusicPlaylistReadGuide.svelte",
+          ? "src/lib/components/music/builder/MusicOnlineLinkGuide.mobile.svelte"
+          : "src/lib/components/music/builder/MusicOnlineLinkGuide.svelte",
+      ),
+      "$lib/components/music/builder/MusicPlaylistReadProgress.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/music/builder/MusicPlaylistReadProgress.mobile.svelte"
+          : "src/lib/components/music/builder/MusicPlaylistReadProgress.svelte",
       ),
       "$lib/components/music/builder/MusicItemRepairDialog.svelte": path.resolve(
         configDir,

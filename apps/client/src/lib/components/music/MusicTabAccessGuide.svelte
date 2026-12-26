@@ -24,9 +24,10 @@
 
   /**
    * What is left to do before a music service plays in the browser: installing the extension, then the switch in its popup. It
-   * follows the browser on its own and calls `onGranted` once, when the extension may play the service.
+   * follows the browser on its own and calls `onGranted` once, when the extension may play the service. With `fill`, its scene
+   * takes the height that its parent leaves instead of its own.
    */
-  let { service, onGranted }: { service: MusicTabService; onGranted: () => void } = $props();
+  let { service, fill = false, onGranted }: { service: MusicTabService; fill?: boolean; onGranted?: () => void } = $props();
 
   const { t } = getLocalization();
   const access = createMusicTabAccessWatch();
@@ -39,11 +40,11 @@
     // Only an own read may finish the guide, because the last known answer can be older than the switch.
     if (!access.checked || view !== "granted" || finished) return;
     finished = true;
-    onGranted();
+    onGranted?.();
   });
 </script>
 
-<div class="flex min-w-0 flex-col gap-4 text-sm leading-relaxed text-foreground" data-music-tab-access={view}>
+<div class={["flex min-w-0 flex-col gap-4 text-sm leading-relaxed text-foreground", fill && "flex-1"]} data-music-tab-access={view}>
   {#if view === "checking" || view === "granted"}
     <Loading layout="inline" showLabel label={t("settings.distractions.extension.checking")} />
   {:else if view === "install"}
@@ -51,6 +52,6 @@
     <BrowserExtensionSteps />
   {:else}
     <p role="status">{view === "reload" ? t("music.tabAccess.reload") : t(`music.tabAccess.${service}.turnOn`)}</p>
-    {#if view === "turn-on"}<WelcomeMusicTabSceneFrame {service} class="h-80 w-full" />{/if}
+    {#if view === "turn-on"}<WelcomeMusicTabSceneFrame {service} class={fill ? "w-full flex-1" : "h-80 w-full"} />{/if}
   {/if}
 </div>

@@ -126,7 +126,7 @@ An online entry needs a supported browser with the extension and an internet con
 The user turns on YouTube music and Spotify music with separate switches in the popup of the extension. The browser then asks for access to that service. The app cannot do this itself, because the browser accepts only a click in the extension. The app shows the way instead, and never opens a page in the browser for it.
 
 - The welcome tour has a step for it, right after the extension step. When no extension has ever connected, the step says to do it after the installation.
-- Adding online music shows the same guide first while access is off. The user can continue without it for YouTube, because a single video needs no access to be added. Every Spotify link needs the access.
+- The add dialog shows the same guide below its link field while the service of the link has no access, or while no service has it and there is no link. A single YouTube video needs no access to be added. YouTube playlists and all Spotify links need it.
 - When an online entry needs the access, the player offers **Turn on**, which opens the guide. The entry starts by itself after the access is on.
 
 ### The tabs

@@ -19,6 +19,7 @@
   import WelcomeBrowserPage from "./WelcomeBrowserPage.svelte";
   import WelcomeBrowserWindow, { BROWSER_ADDRESS_H, BROWSER_BEZEL, BROWSER_TABS_H } from "./WelcomeBrowserWindow.svelte";
   import WelcomeCursor from "./WelcomeCursor.svelte";
+  import WelcomeExtensionPopup from "./WelcomeExtensionPopup.svelte";
 
   /**
    * One frame of the scene that turns on one music service in the browser extension: a browser drawn as in the scene that
@@ -37,17 +38,13 @@
   /** The distance of the menu and the popup from the toolbar and the browser's right edge. */
   const SURFACE_INSET = 6;
   const MENU_W = 196;
-  /** The switches of the popup, in the order of the real one. */
-  const SERVICES: readonly MusicTabService[] = ["youtube", "spotify"];
-  /** The popup, in the proportions of the real one. */
-  const POPUP_W = 190;
-  const POPUP_H = 246;
   const QUESTION_MAX_W = 290;
   /** The widths of the other extensions' names in the menu, as fractions of their room. */
   const NAME_WIDTHS = [0.6, 0.45];
 
   const canvasW = $derived(width - 2 * BROWSER_BEZEL);
   const frame = $derived(musicTabSceneFrame(elapsed));
+  const enabled = $derived({ youtube: 0, spotify: 0, [service]: frame.enabled });
   const hovered = (target: string) => welcomeCursorOn(MUSIC_TAB_CURSOR, elapsed, target);
 </script>
 
@@ -98,33 +95,12 @@
   </div>
 
   <div
-    class="absolute flex flex-col overflow-hidden rounded-xl border border-border bg-background text-[11px] shadow-lg"
+    class="absolute"
     style:top={`${BROWSER_TABS_H + BROWSER_ADDRESS_H + SURFACE_INSET}px`}
     style:right={`${SURFACE_INSET}px`}
-    style:width={`${POPUP_W}px`}
-    style:height={`${POPUP_H}px`}
     style:opacity={frame.popup}
   >
-    <span class="grid min-h-0 flex-1 place-items-center">
-      <span class="grid size-32 place-items-center rounded-full border-5 border-foreground/12">
-        <span class="h-2 w-16 rounded-full bg-foreground/20"></span>
-      </span>
-    </span>
-    <span class="flex shrink-0 flex-col border-t border-border py-1">
-      {#each SERVICES as listed (listed)}
-        {@const turning = listed === service}
-        <span class="flex h-8 items-center justify-between gap-2 px-3">
-          <span class="truncate font-medium">{t(`music.tabAccess.${listed}.switchLabel`)}</span>
-          <span
-            class="relative block h-4 w-7 shrink-0 overflow-hidden rounded-full bg-foreground/20"
-            data-cursor={turning ? MUSIC_TAB_CURSOR_TARGETS.switch : undefined}
-          >
-            {#if turning}<span class="absolute inset-0 bg-primary" style:opacity={frame.enabled}></span>{/if}
-            <span class="absolute top-0.5 left-0.5 size-3 rounded-full bg-background" style:transform={`translateX(${turning ? frame.enabled * 100 : 0}%)`}></span>
-          </span>
-        </span>
-      {/each}
-    </span>
+    <WelcomeExtensionPopup {enabled} cursorService={service} cursorTarget={MUSIC_TAB_CURSOR_TARGETS.switch} />
   </div>
 
   <div

@@ -1,9 +1,10 @@
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import { onDestroy, tick, untrack } from "svelte";
-  import MusicTabAccessGuide, { startsWithMusicTabAccess } from "$lib/components/music/MusicTabAccessGuide.svelte";
+  import { onDestroy, untrack } from "svelte";
+  import MusicTabAccessGuide, { readMusicTabAccess, startsWithMusicTabAccess } from "$lib/components/music/MusicTabAccessGuide.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import MusicPlaylistReadGuide from "$lib/components/music/builder/MusicPlaylistReadGuide.svelte";
+  import MusicOnlineLinkGuide from "$lib/components/music/builder/MusicOnlineLinkGuide.svelte";
+  import type { MusicTabService } from "$lib/api/music";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import type { MusicAddSourceKind, MusicLocalSourceSelection } from "$lib/music/sources/drafts";
@@ -28,11 +29,8 @@
     onSaved: () => void;
   } = $props();
 
-  const LINK_PLACEHOLDERS = { youtube: "https://www.youtube.com/…", spotify: "https://open.spotify.com/…" } as const;
-
   const { t } = getLocalization();
-  /** The service whose link the dialog takes, or null for a folder. */
-  const service = $derived(kind === "local-root" ? null : kind);
+  const online = $derived(kind === "online");
   let localSelection = $state(untrack(() => localSource?.selection ?? null));
   let localRelationship = $state<MusicLocalSourceSelection["relationship"]>(untrack(() => localSource?.relationship ?? "separate"));
   let name = $state(untrack(() => localSource?.name ?? ""));
@@ -41,41 +39,27 @@
   let error = $state<string | null>(null);
   let saving = $state(false);
   let resolveRequest = 0;
-  let linkInput = $state<HTMLInputElement | null>(null);
-  let skipButton = $state<HTMLButtonElement | null>(null);
-  let content = $state<HTMLElement | null>(null);
-  /** Whether the dialog shows how to turn on the service, before the link or after a read needed it. */
-  let turningOnAccess = $state(untrack(() => kind !== "local-root" && startsWithMusicTabAccess(kind)));
-  /** The kind of the typed link, or null while it is not a link of the service. */
-  const linkKind = $derived(service && link.trim() ? controller.parseOnlineInput(service, link).source?.kind ?? null : null);
-  const readsPlaylist = $derived(linkKind === "youtube-playlist" || linkKind === "spotify-playlist");
-  /** Every Spotify link explains the read at once, and a YouTube playlist, which opens nothing in front, only follows it. */
-  const showsPlaylistRead = $derived(!turningOnAccess && !preview && (service === "spotify" || readsPlaylist));
-  /** Spotify needs the room of its guides from the start, so the dialog does not change its width between them. */
-  const large = $derived(preview !== null || turningOnAccess || service === "spotify");
+  /** What the typed link leads to, or null while it is not a link that the library takes. */
+  const linkSource = $derived(online && link.trim() ? controller.parseOnlineInput(link).source : null);
+  const linkService = $derived.by((): MusicTabService | null => {
+    if (!linkSource) return null;
+    return linkSource.kind === "youtube-video" || linkSource.kind === "youtube-playlist" ? "youtube" : "spotify";
+  });
+  /**
+   * The service to turn on before the link can be read: the one of the link, or, before there is a link, YouTube while the
+   * browser may play neither. It follows the shared status, so the guide leaves as soon as the switch is on.
+   */
+  const accessService = $derived.by((): MusicTabService | null => {
+    if (!online || preview) return null;
+    if (linkService) return startsWithMusicTabAccess(linkService) ? linkService : null;
+    return startsWithMusicTabAccess("youtube") && startsWithMusicTabAccess("spotify") ? "youtube" : null;
+  });
+  /** A YouTube video is the only link that is read without the browser. */
+  const waitsForAccess = $derived(accessService !== null && linkSource !== null && linkSource.kind !== "youtube-video");
+  const readsPlaylist = $derived(linkSource?.kind === "youtube-playlist" || linkSource?.kind === "spotify-playlist");
   const isPlaylist = $derived(preview?.kind === "youtube-playlist" || preview?.kind === "spotify-playlist");
-
-  /** Every Spotify link is read in the browser, so only YouTube can go on without its access. */
-  const hasActions = $derived(!service || (turningOnAccess ? service === "youtube" : preview !== null));
-
-  function dialogTitle(): string {
-    if (!service) return t("music.builder.localFolder");
-    return turningOnAccess ? t(`music.tabAccess.${service}.title`) : t(`music.builder.${service}`);
-  }
-
-  /** Move on to the link, which keeps what was typed before the guide showed. */
-  async function showLink(): Promise<void> {
-    turningOnAccess = false;
-    await tick();
-    linkInput?.focus();
-  }
-
-  /** Return to the guide, with the focus inside the dialog so its keys keep working. */
-  async function showAccessGuide(): Promise<void> {
-    turningOnAccess = true;
-    await tick();
-    (skipButton ?? content)?.focus();
-  }
+  /** The guide shows an error in the place of its text, so its scene does not move. */
+  const showsLinkGuide = $derived(online && !accessService && !isPlaylist);
 
   async function chooseLocal(): Promise<void> {
     error = null;
@@ -88,8 +72,7 @@
 
   /** Resolve the typed link into a preview, ignoring a result that lands after the link changed. */
   async function resolveLink(): Promise<void> {
-    if (!service) return;
-    const parsed = controller.parseOnlineInput(service, link);
+    const parsed = controller.parseOnlineInput(link);
     if (!parsed.source) {
       error = parsed.error;
       return;
@@ -105,9 +88,17 @@
       ? resolved.kind === "spotify-playlist" && resolved.readEnd !== "hidden"
       : parsed.source.kind === "spotify-playlist" && leftMusicTabInFront(controller.resolutionProgress);
     if (browserInFront) focusMusicWindow();
-    if (!resolved && controller.resolutionNeedsAccess) await showAccessGuide();
-    else if (!resolved) error = controller.resolutionError;
-    else if (!name.trim()) name = resolved.title;
+    if (resolved) {
+      if (!name.trim()) name = resolved.title;
+      return;
+    }
+    const failure = controller.resolutionError;
+    if (controller.resolutionNeedsAccess) {
+      // The switch may have been turned off since the last look, and then the guide explains more than the error.
+      await readMusicTabAccess();
+      if (request !== resolveRequest || accessService) return;
+    }
+    error = failure;
   }
 
   /** Close the dialog, which also stops a read that is still running in the browser. */
@@ -161,17 +152,18 @@
 </script>
 
 <MusicBuilderDialog
-  title={dialogTitle()}
+  title={t(online ? "music.builder.addLink" : "music.builder.localFolder")}
   titleId="music-add-source-title"
-  size={large ? "large" : "small"}
+  size={online ? "large" : "small"}
+  steady={online}
   dismissDisabled={controller.busy || controller.resolving || saving}
   onDismiss={onClose}
   onClose={cancel}
   closeDisabled={controller.busy || saving}
-  footer={hasActions ? actions : undefined}
+  footer={!online || preview ? actions : undefined}
 >
-  <div bind:this={content} class="source-dialog-scroll outline-none" tabindex="-1" data-add-source-kind={kind}>
-    {#if !service}
+  <div class={["source-dialog-scroll", online && "flex h-full flex-col gap-4"]} data-add-source-kind={kind}>
+    {#if !online}
       {#if localSelection}
         <div class="rounded-md bg-secondary/55 p-3">
           <p class="truncate text-sm font-medium" title={localSelection.folderPath}>{localSelection.displayName ?? localSelection.folderPath.split(/[\\/]/).filter(Boolean).at(-1)}</p>
@@ -181,34 +173,39 @@
         {#if localRelationship === "duplicate"}<p class="mt-3 text-xs text-destructive">{t("music.builder.duplicateFolder")}</p>{:else if localRelationship !== "separate"}<p class="mt-3 text-xs text-destructive">{t("music.builder.nestedFolder")}</p>{/if}
         <button type="button" class="mt-3 text-xs font-medium text-primary hover:underline" onclick={() => { void chooseLocal(); }}>{t("music.builder.chooseDifferentFolder")}</button>
       {/if}
-    {:else if turningOnAccess}
-      <MusicTabAccessGuide {service} onGranted={() => { void showLink(); }} />
+      {#if error}<Notice class="mt-3 text-sm" message={error} />{/if}
     {:else}
-      <label class="block">
-        <span class="sr-only">{t(`music.builder.${service}Link`)}</span>
+      <label class="block shrink-0">
+        <span class="sr-only">{t("music.builder.onlineLink")}</span>
         <span class="grid grid-cols-[minmax(0,1fr)_auto] gap-2 max-[480px]:grid-cols-1">
-          <input data-dialog-autofocus bind:this={linkInput} bind:value={link} oninput={editLink} class="source-input field min-w-0" placeholder={LINK_PLACEHOLDERS[service]} />
-          <button type="button" onclick={() => { void resolveLink(); }} disabled={controller.resolving || !link.trim()} class="source-action h-(--control-height)">{#if controller.resolving}<LoaderCircle class="animate-spin motion-reduce:animate-none" size={15} />{:else}{t("music.builder.resolveLink")}{/if}</button>
+          <input data-dialog-autofocus bind:value={link} oninput={editLink} class="source-input field min-w-0" placeholder={t("music.builder.onlineLink")} />
+          <button type="button" onclick={() => { void resolveLink(); }} disabled={controller.resolving || !link.trim() || waitsForAccess} class="source-action h-(--control-height)">{#if controller.resolving}<LoaderCircle class="animate-spin motion-reduce:animate-none" size={15} />{:else}{t("music.builder.resolveLink")}{/if}</button>
         </span>
       </label>
       {#if preview}
-        <div class="mt-4"><MusicOnlineSourcePreviewPanel {preview} onReadAgain={() => { void resolveLink(); }} /></div>
-        {#if isPlaylist}<label class="mt-4 block"><span class="mb-1.5 block text-xs font-medium">{t("music.builder.sourceName")}</span><input bind:value={name} class="source-input field" maxlength="200" /></label>{/if}
-        {#if isPlaylist && preview.duplicateCount > 0}<p class="mt-2 text-xs text-muted-foreground">{t("music.builder.knownDuplicates", preview.duplicateCount)}</p>{/if}
+        <MusicOnlineSourcePreviewPanel {preview} onReadAgain={() => { void resolveLink(); }} />
+        {#if isPlaylist}<label class="block shrink-0"><span class="mb-1.5 block text-xs font-medium">{t("music.builder.sourceName")}</span><input bind:value={name} class="source-input field" maxlength="200" /></label>{/if}
+        {#if isPlaylist && preview.duplicateCount > 0}<p class="shrink-0 text-xs text-muted-foreground">{t("music.builder.knownDuplicates", preview.duplicateCount)}</p>{/if}
       {/if}
-    {/if}
-    {#if error}<Notice class="mt-3 text-sm" message={error} />{/if}
-    {#if showsPlaylistRead}
-      <MusicPlaylistReadGuide opensPage={service === "spotify"} reading={controller.resolving && readsPlaylist} progress={controller.resolutionProgress} />
+      {#if showsLinkGuide}
+        <MusicOnlineLinkGuide
+          topic={linkService === "spotify" && !preview ? "playlist-read" : "playback"}
+          service={linkService ?? "youtube"}
+          reading={controller.resolving && readsPlaylist}
+          progress={controller.resolutionProgress}
+          {error}
+        />
+      {:else if error}
+        <Notice class="shrink-0 text-sm" message={error} />
+      {/if}
+      {#if accessService}<MusicTabAccessGuide service={accessService} fill />{/if}
     {/if}
   </div>
 </MusicBuilderDialog>
 
 {#snippet actions()}
-  {#if kind === "local-root"}
+  {#if !online}
     <button type="button" onclick={() => { void saveLocal(); }} disabled={!localSelection || !name.trim() || localRelationship === "duplicate" || saving} class="source-save">{t("music.builder.saveAndScan")}</button>
-  {:else if turningOnAccess}
-    <button bind:this={skipButton} type="button" onclick={() => { void showLink(); }} class="source-skip">{t("music.tabAccess.skip")}</button>
   {:else}
     <button type="button" onclick={() => { void saveOnline(); }} disabled={saving} class="source-save">{t("music.builder.addToLibrary")}</button>
   {/if}
@@ -218,11 +215,8 @@
   .source-dialog-scroll { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent; }
   .source-action { border-radius: var(--floating-item-radius); }
   .source-input { width: 100%; padding-inline: 0.75rem; color: var(--foreground); font-size: calc(0.875rem * var(--type-scale)); }
-  .source-action, .source-save, .source-skip { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; border: 1px solid var(--border); padding-inline: 0.95rem; font-size: calc(0.875rem * var(--type-scale)); font-weight: 500; white-space: nowrap; }
+  .source-action, .source-save { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; border: 1px solid var(--border); padding-inline: 0.95rem; font-size: calc(0.875rem * var(--type-scale)); font-weight: 500; white-space: nowrap; }
   .source-action { background: var(--primary); color: var(--primary-foreground); }
-  .source-save, .source-skip { min-height: var(--control-height); border-radius: 0.375rem; }
-  .source-save { background: var(--primary); color: var(--primary-foreground); }
-  .source-skip { background: var(--card); color: var(--foreground); }
-  .source-skip:hover { background: var(--accent); }
+  .source-save { min-height: var(--control-height); border-radius: 0.375rem; background: var(--primary); color: var(--primary-foreground); }
   .source-action:disabled, .source-save:disabled { opacity: 0.45; }
 </style>

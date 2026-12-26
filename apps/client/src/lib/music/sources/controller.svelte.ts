@@ -4,7 +4,6 @@ import {
   pickMediaFolder,
   type MediaFolderSelection,
   type MusicTabReadProgress,
-  type MusicTabService,
 } from "$lib/api/music";
 import {
   applyMusicRelinkPlan,
@@ -512,21 +511,15 @@ export class MusicSourcesController {
     return collectionId;
   }
 
-  /** Reads a link to one service; a link to anything else explains what the service takes. */
-  parseOnlineInput(service: MusicTabService, input: string):
+  /** Reads a YouTube or Spotify link; anything else explains what the library takes. */
+  parseOnlineInput(input: string):
     | { source: OnlineMusicSource; error: null }
     | { source: null; error: string } {
-    const parsed = parseMusicSourceInput(input);
-    if (!parsed.source || parsed.error) return { source: null, error: musicSourceInputErrorMessage(parsed.error ?? "empty") };
-    const { source } = parsed;
-    if (service === "youtube") {
-      return source.kind === "youtube-video" || source.kind === "youtube-playlist"
-        ? { source, error: null }
-        : { source: null, error: translate("music.errors.youtubeLinkRequired") };
-    }
-    return source.kind === "spotify-track" || source.kind === "spotify-playlist"
+    const { source, error } = parseMusicSourceInput(input);
+    if (error) return { source: null, error: musicSourceInputErrorMessage(error) };
+    return source && source.kind !== "local-file"
       ? { source, error: null }
-      : { source: null, error: translate("music.errors.spotifyLinkUnsupported") };
+      : { source: null, error: translate("music.errors.onlineLinkRequired") };
   }
 
   /** Resolves a link into a preview, or null when it fails or a newer link replaces it. */

@@ -58,7 +58,7 @@
   });
 </script>
 
-<section class="online-preview" aria-label={preview.title}>
+<section class={["online-preview", content.isPlaylist ? "min-h-32" : "shrink-0"]} aria-label={preview.title}>
   <div class="online-summary">
     <span class={["online-picture", content.service === "youtube" ? "aspect-video w-24" : "size-14"]}>
       {#if pictureUrl}<img src={pictureUrl} alt="" class="h-full w-full object-contain" />{:else if content.service === "youtube"}<SquarePlay size={20} strokeWidth={1.5} />{:else}<Music2 size={20} strokeWidth={1.5} />{/if}
@@ -87,14 +87,14 @@
   {/if}
 </section>
 {#if stoppedEarly}
-  <Notice class="mt-2 text-sm" role="status" message={stoppedEarly} copy={false} onRetry={onReadAgain} />
-{:else if preview.partial}<p class="mt-2 text-xs text-muted-foreground">{t("music.builder.playlistReadPartly", content.itemCount)}</p>{/if}
+  <Notice class="text-sm" role="status" message={stoppedEarly} copy={false} onRetry={onReadAgain} />
+{:else if preview.partial}<p class="text-xs text-muted-foreground">{t("music.builder.playlistReadPartly", content.itemCount)}</p>{/if}
 
 <style>
-  .online-preview { overflow: hidden; border: 1px solid var(--border); border-radius: 0.5rem; }
-  .online-summary { display: flex; align-items: center; gap: 0.8rem; padding: 0.7rem 0.9rem; }
+  .online-preview { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 0.5rem; }
+  .online-summary { display: flex; flex-shrink: 0; align-items: center; gap: 0.8rem; padding: 0.7rem 0.9rem; }
   .online-picture { display: grid; flex-shrink: 0; place-items: center; overflow: hidden; border-radius: 0.375rem; background: var(--secondary); color: var(--muted-foreground); }
-  .online-track-list { max-height: 16rem; overflow-y: auto; border-top: 1px solid var(--border); scrollbar-width: thin; }
+  .online-track-list { min-height: 0; overflow-y: auto; border-top: 1px solid var(--border); scrollbar-width: thin; }
   .online-track { display: grid; width: 100%; grid-template-columns: 1.75rem minmax(0, 1fr); align-items: center; gap: 0.35rem; border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent); padding: 0.62rem 0.9rem; color: var(--muted-foreground); }
   .online-track:last-child { border-bottom: 0; }
   .track-index { display: grid; min-width: 0; place-items: center; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }

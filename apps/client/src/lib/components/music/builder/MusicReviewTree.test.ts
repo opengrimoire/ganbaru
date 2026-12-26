@@ -411,7 +411,7 @@ describe("MusicReviewTree", () => {
     expect(row("Local (Laptop) (this device)")?.className).not.toContain("bg-primary/10");
   });
 
-  it("adds online music from the row of its service without folding it", async () => {
+  it("adds online music from the Online heading alone, without folding it", async () => {
     const onAddOnline = vi.fn();
     const items = [{ ...item("song", "Song", ""), sourceKind: "spotify-track" as const, localRootId: null, relativePath: null }];
     target = document.createElement("div");
@@ -426,10 +426,12 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    target.querySelector<HTMLButtonElement>('button[aria-label="Add YouTube link"]')?.click();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Add Spotify link"]')?.click();
+    const buttons = target.querySelectorAll<HTMLButtonElement>('button[aria-label="Add link"]');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]?.parentElement?.textContent).toContain("Online");
+    buttons[0]?.click();
     await tick();
-    expect(onAddOnline.mock.calls).toEqual([["youtube"], ["spotify"]]);
+    expect(onAddOnline).toHaveBeenCalledOnce();
     expect(target.textContent).toContain("Song");
   });
 
@@ -441,7 +443,7 @@ describe("MusicReviewTree", () => {
     await tick();
 
     expect(target.textContent).toContain("Spotify");
-    expect(target.querySelector('button[aria-label="Add Spotify link"]')).toBeNull();
+    expect(target.querySelector('button[aria-label="Add link"]')).toBeNull();
   });
 
   it("requests a local-folder refresh from the search toolbar", async () => {

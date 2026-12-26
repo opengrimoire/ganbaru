@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { MusicTabService } from "$lib/api/music";
   import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, onMount, tick } from "svelte";
@@ -141,7 +140,7 @@
   let unsubscribeVault: (() => void) | null = null;
   let unsubscribeLibraryChanges: (() => void) | null = null;
   let localRefreshBroadcastSuppression = 0;
-  let sourceSurface = $state<"add-local" | "add-youtube" | "add-spotify" | "relink" | "remove" | "item-repair" | null>(null);
+  let sourceSurface = $state<"add-local" | "add-online" | "relink" | "remove" | "item-repair" | null>(null);
   let localSourceSelection = $state<MusicLocalSourceSelection | null>(null);
   let sourceSurfaceCollection = $state<MusicSourceCollection | null>(null);
   /** The operating system's name for this device, shown while the user gave it no name. */
@@ -171,11 +170,7 @@
   const addSourceKind = $derived<MusicAddSourceKind | null>(
     sourceSurface === "add-local"
       ? "local-root"
-      : sourceSurface === "add-youtube"
-        ? "youtube"
-        : sourceSurface === "add-spotify"
-          ? "spotify"
-          : null,
+      : sourceSurface === "add-online" ? "online" : null,
   );
   let previouslyActive = false;
   const contextViewState = $state(createMusicBuilderContextViewState());
@@ -454,11 +449,11 @@
     }
   }
 
-  /** Opens the dialog of a service once the browser access is known, so it does not open on a check and then change size. */
-  async function openOnlineSource(service: MusicTabService): Promise<void> {
+  /** Opens the dialog for links once the browser access is known, so it does not open on a check that flashes by. */
+  async function openOnlineSource(): Promise<void> {
     toolbarMenuOpen = false;
     await readMusicTabAccess();
-    if (sourceSurface === null) sourceSurface = `add-${service}`;
+    if (sourceSurface === null) sourceSurface = "add-online";
   }
 
   async function chooseLocalSource(): Promise<void> {
@@ -1064,8 +1059,7 @@
     <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
   {:else if destination.kind === "sources"}
     {#if supportsOnlineMusic && selectedSourceNode && selectedSourceNode.sourceType !== "local"}
-      {@const { sourceType } = selectedSourceNode}
-      <button type="button" onclick={() => { void openOnlineSource(sourceType); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
+      <button type="button" onclick={() => { void openOnlineSource(); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
     {/if}
   {/if}
 {/snippet}
@@ -1101,7 +1095,7 @@
       canRefresh={localSourceCollectionIds.length > 0}
       refreshing={localSourceRefreshActive}
       onRefresh={refreshReviewFolders}
-      onAddOnline={supportsOnlineMusic ? (service) => { void openOnlineSource(service); } : undefined}
+      onAddOnline={supportsOnlineMusic ? () => { void openOnlineSource(); } : undefined}
       showIgnored={showIgnoredReviewItems}
       onShowIgnoredChange={setIgnoredTracksVisible}
       viewState={reviewTreeViewState}

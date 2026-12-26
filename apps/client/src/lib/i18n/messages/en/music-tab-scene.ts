@@ -1,6 +1,8 @@
 /** Texts of the scene that turns on music in the browser extension, which only desktop builds show. */
 export const musicTabScene = {
   question: (name: string) => `"${name}" has requested additional permissions`,
+  noSession: "No session",
+  focus: "Focus",
   deny: "Deny",
   allow: "Allow",
   youtube: {

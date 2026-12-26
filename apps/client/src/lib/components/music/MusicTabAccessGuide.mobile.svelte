@@ -11,5 +11,5 @@
 </script>
 
 <script lang="ts">
-  let { service, onGranted }: { service: MusicTabService; onGranted: () => void } = $props();
+  let { service, fill = false, onGranted }: { service: MusicTabService; fill?: boolean; onGranted?: () => void } = $props();
 </script>

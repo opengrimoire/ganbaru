@@ -66,9 +66,9 @@ export type MusicSourceInputError =
 
 /** Message for every source input error. */
 export const MUSIC_SOURCE_INPUT_ERROR_MESSAGE_KEYS: Readonly<Record<MusicSourceInputError, MusicErrorKey>> = {
-  empty: "music.errors.sourceInputEmpty",
-  unsupported: "music.errors.sourceInputUnsupported",
-  "not-absolute": "music.errors.sourceInputNotAbsolute",
+  empty: "music.errors.onlineLinkRequired",
+  unsupported: "music.errors.onlineLinkRequired",
+  "not-absolute": "music.errors.onlineLinkRequired",
   "invalid-youtube-playlist": "music.errors.youtubePlaylistIdInvalid",
   "invalid-youtube-video": "music.errors.youtubeVideoIdInvalid",
   "missing-youtube-id": "music.errors.youtubeIdMissing",

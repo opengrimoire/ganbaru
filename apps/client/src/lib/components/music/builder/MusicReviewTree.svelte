@@ -11,12 +11,12 @@
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import type { MusicTabService } from "$lib/api/music";
   import type { MusicItemListEntry } from "$lib/music/library/contracts";
   import { createMusicReviewTreeViewState, type MusicReviewTreeViewState } from "$lib/music/builder/view-state";
   import {
     collapseMusicReviewTreeRows,
     flattenMusicReviewTree,
+    MUSIC_REVIEW_ONLINE_ID,
     musicReviewTreeAncestorFolderIds,
     musicReviewTreeFolderIds,
     musicReviewTreeFullySelectedFolderIds,
@@ -62,8 +62,8 @@
     canRefresh?: boolean;
     refreshing?: boolean;
     onRefresh?: () => void;
-    /** Adds music from an online service, or undefined where online music cannot be added. */
-    onAddOnline?: (service: MusicTabService) => void;
+    /** Adds music by its link, or undefined where online music cannot be added. */
+    onAddOnline?: () => void;
     showIgnored?: boolean;
     onShowIgnoredChange?: (showIgnored: boolean) => void;
     viewState?: MusicReviewTreeViewState;
@@ -372,7 +372,6 @@
 {#snippet folderRow(node: MusicReviewTreeNode, depth: number)}
   {@const heading = node.kind === "heading"}
   {@const empty = node.directItems.length + node.children.length === 0}
-  {@const service = node.service}
   {@const checked = !heading && isFolderChecked(node)}
   {@const visibleItemIds = visibleFolderItemIds(node)}
   {@const partialMatch = visibleItemIds.length !== node.itemIds.length}
@@ -389,8 +388,8 @@
       <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal font-medium">{node.name}</span>
       <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{partialMatch ? t("music.builder.folderMatchCount", formatNumber(localization.locale, visibleItemIds.length), formatNumber(localization.locale, node.itemIds.length)) : formatNumber(localization.locale, node.itemIds.length)}</span>
     </span>
-    {#if service && onAddOnline}
-      <button type="button" onclick={() => onAddOnline(service)} class="relative z-10 mr-1 grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.addServiceLink", node.name)} title={t("music.builder.addServiceLink", node.name)}><Plus size={13} /></button>
+    {#if node.id === MUSIC_REVIEW_ONLINE_ID && onAddOnline}
+      <button type="button" onclick={() => onAddOnline()} class="relative z-10 mr-1 grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.addLink")} title={t("music.builder.addLink")}><Plus size={13} /></button>
     {/if}
   </div>
 {/snippet}

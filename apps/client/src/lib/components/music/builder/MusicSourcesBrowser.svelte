@@ -17,7 +17,7 @@
   import type { MusicSnoozePreset } from "$lib/music/session/snooze";
   import type { UnlinkedMusicSource } from "$lib/music/sources/controller.svelte";
   import type { MusicSourceRefreshStatus } from "$lib/music/sources/refresh";
-  import MusicPlaylistReadGuide from "$lib/components/music/builder/MusicPlaylistReadGuide.svelte";
+  import MusicPlaylistReadProgress from "$lib/components/music/builder/MusicPlaylistReadProgress.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { middleTruncate } from "$lib/utils/middle-truncate";
   import MusicSourceContentList from "./MusicSourceContentList.svelte";
@@ -157,7 +157,7 @@
       <div class="flex shrink-0 items-end gap-4 border-b border-border/55 px-4 py-2 text-xs">
         <div class="min-w-0 flex-1">
           <p class="truncate font-medium">{refresh.name}</p>
-          <MusicPlaylistReadGuide class="mt-0.5" opensPage={false} reading progress={refresh.tabProgress} />
+          <MusicPlaylistReadProgress class="mt-0.5" progress={refresh.tabProgress} />
         </div>
         <button type="button" class="shrink-0 rounded-md px-1.5 py-0.5 font-medium transition-colors hover:bg-accent" onclick={() => onCancelRefresh(refresh.collectionId)}>{t("music.builder.cancel")}</button>
       </div>

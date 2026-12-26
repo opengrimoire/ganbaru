@@ -37,7 +37,7 @@ A webview still costs memory, and that is the part we want to remove. See [Expec
 
 ### Discord is moving to GPUI. Why not do the same now?
 
-Discord released its Rust client to [early access](https://discord.com/blog/discord-patch-notes-december-14-2026) on December 10, 2026. Discord reports [up to 90% faster startup](https://discord.com/blog/discord-update-december-22-2026), from its own measurements. It suggests that GPUI can carry a large app, and that encourages us. Three details matter:
+Discord released its Rust client to [early access](https://discord.com/blog/discord-patch-notes-december-14-2026) on December 10, 2026. Discord reports [up to 90% faster startup](https://discord.com/blog/discord-update-december-22-2026). This suggests that GPUI can carry a large app, and that encourages us. Three details matter:
 
 - Discord uses GPUI on desktop only. Its mobile apps [keep native interfaces and share Rust code](https://bool.dev/news/detail/discord-rust).
 - It still uses the system webview for embedded content such as YouTube and Activities.

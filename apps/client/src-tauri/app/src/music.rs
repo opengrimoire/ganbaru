@@ -37,6 +37,8 @@ pub(crate) mod media_server {
     }
 }
 pub(crate) mod path_authority;
+#[cfg(not(target_os = "ios"))]
+mod picture_cache;
 pub(crate) mod player;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod root_bindings;
@@ -50,6 +52,8 @@ pub(crate) mod soundscape_loops;
 pub(crate) mod soundscape_paths;
 #[cfg(target_os = "android")]
 pub(crate) mod soundscape_service;
+#[cfg(not(target_os = "ios"))]
+pub(crate) mod spotify;
 pub(crate) mod sync;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod youtube;

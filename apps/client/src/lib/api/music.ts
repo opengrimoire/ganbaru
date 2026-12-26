@@ -188,3 +188,8 @@ export type YouTubeThumbnailSize = "small" | "large";
 export async function getYouTubeThumbnail(videoId: string, size: YouTubeThumbnailSize): Promise<string | null> {
   return invoke("music_youtube_thumbnail", { videoId, size });
 }
+
+/** Loads a validated Spotify cover from the device-local image cache. */
+export async function getSpotifyCover(imageId: string): Promise<string | null> {
+  return invoke("music_spotify_cover", { imageId });
+}

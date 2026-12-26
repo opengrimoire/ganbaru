@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Folder from "@lucide/svelte/icons/folder";
   import Plus from "@lucide/svelte/icons/plus";
@@ -156,7 +157,7 @@
         position={windowed.startIndex + visibleIndex + 1}
         setSize={entries.length}
         playing={playbackActive && entry.item.id === playingItemId}
-        starting={entry.item.sourceKind === "youtube-video" && entry.item.id === startingItemId}
+        starting={isOnlineMusicSourceKind(entry.item.sourceKind) && entry.item.id === startingItemId}
         {onTogglePlayback}
         {onShowLocation}
         {onSnooze}

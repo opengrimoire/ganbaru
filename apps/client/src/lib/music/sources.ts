@@ -1,6 +1,6 @@
 import type { MusicErrorKey } from "./user-errors";
 
-export type MusicSourceKind = "local-file" | "youtube-video";
+export type MusicSourceKind = "local-file" | "youtube-video" | "spotify-track";
 
 export interface MusicSourceBase {
   originalInput: string;
@@ -31,8 +31,23 @@ export interface YouTubePlaylistSource extends MusicSourceBase {
   videoId: string | null;
 }
 
-/** What the player can play. A playlist link adds its videos to the library and never plays itself. */
-export type MusicSource = LocalFileSource | YouTubeVideoSource;
+export interface SpotifyTrackSource extends MusicSourceBase {
+  kind: "spotify-track";
+  trackId: string;
+  /** Cover of the song, or null while no page has reported one. */
+  imageId: string | null;
+}
+
+export interface SpotifyPlaylistSource extends MusicSourceBase {
+  kind: "spotify-playlist";
+  playlistId: string;
+}
+
+/** What the player can play. A playlist link adds its items to the library and never plays itself. */
+export type MusicSource = LocalFileSource | YouTubeVideoSource | SpotifyTrackSource;
+
+/** What a link to an online service adds to the library. */
+export type OnlineMusicSource = YouTubeVideoSource | YouTubePlaylistSource | SpotifyTrackSource | SpotifyPlaylistSource;
 
 export interface YouTubeVideoSourceOptions {
   startMs?: number | null;
@@ -46,7 +61,8 @@ export type MusicSourceInputError =
   | "not-absolute"
   | "invalid-youtube-playlist"
   | "invalid-youtube-video"
-  | "missing-youtube-id";
+  | "missing-youtube-id"
+  | "unsupported-spotify-link";
 
 /** Message for every source input error. */
 export const MUSIC_SOURCE_INPUT_ERROR_MESSAGE_KEYS: Readonly<Record<MusicSourceInputError, MusicErrorKey>> = {
@@ -56,10 +72,11 @@ export const MUSIC_SOURCE_INPUT_ERROR_MESSAGE_KEYS: Readonly<Record<MusicSourceI
   "invalid-youtube-playlist": "music.errors.youtubePlaylistIdInvalid",
   "invalid-youtube-video": "music.errors.youtubeVideoIdInvalid",
   "missing-youtube-id": "music.errors.youtubeIdMissing",
+  "unsupported-spotify-link": "music.errors.spotifyLinkUnsupported",
 };
 
 export interface SourceParseResult {
-  source: MusicSource | YouTubePlaylistSource | null;
+  source: MusicSource | YouTubePlaylistSource | SpotifyPlaylistSource | null;
   error: MusicSourceInputError | null;
 }
 
@@ -74,6 +91,9 @@ const YOUTUBE_HOSTS = new Set([
   "www.youtube-nocookie.com",
 ]);
 
+const SPOTIFY_HOSTS = new Set(["open.spotify.com", "spotify.com", "www.spotify.com", "spotify.link"]);
+
+const SPOTIFY_ID_PATTERN = /^[0-9A-Za-z]{22}$/;
 const VIDEO_ID_PATTERN = /^[a-zA-Z0-9_-]{6,}$/;
 const PLAYLIST_ID_PATTERN = /^[a-zA-Z0-9_-]{2,}$/;
 const WINDOWS_ABSOLUTE_PATH_PATTERN = /^[a-zA-Z]:[\\/]/;
@@ -87,6 +107,14 @@ export function youtubeVideoIdFromIdentity(identityKey: string): string | null {
   return VIDEO_ID_PATTERN.test(videoId) ? videoId : null;
 }
 
+/** Extracts the track ID from a Spotify library identity. */
+export function spotifyTrackIdFromIdentity(identityKey: string): string | null {
+  const prefix = "spotify-track:";
+  if (!identityKey.startsWith(prefix)) return null;
+  const trackId = identityKey.slice(prefix.length);
+  return SPOTIFY_ID_PATTERN.test(trackId) ? trackId : null;
+}
+
 export function parseMusicSourceInput(input: string): SourceParseResult {
   const trimmed = input.trim();
   if (!trimmed) {
@@ -97,6 +125,9 @@ export function parseMusicSourceInput(input: string): SourceParseResult {
   if (url) {
     if (isYouTubeUrl(url)) {
       return parseYouTubeSource(trimmed, url);
+    }
+    if (url.protocol === "spotify:" || SPOTIFY_HOSTS.has(url.hostname.toLowerCase())) {
+      return parseSpotifySource(trimmed, url);
     }
     if (url.protocol === "file:") {
       const path = decodeFileUrl(url);
@@ -124,6 +155,8 @@ export function formatSourceKind(kind: MusicSourceKind): string {
       return "Local file";
     case "youtube-video":
       return "YouTube video";
+    case "spotify-track":
+      return "Spotify song";
   }
 }
 
@@ -134,6 +167,8 @@ export function sourceDisplayLabel(source: MusicSource): string {
       return fileNameFromPath(source.path);
     case "youtube-video":
       return source.videoId;
+    case "spotify-track":
+      return source.trackId;
   }
 }
 
@@ -153,6 +188,36 @@ export function youtubeVideoSourceFromId(
     videoId,
     startMs: options.startMs ?? null,
     endMs: options.endMs ?? null,
+  };
+}
+
+/** The playable source of a Spotify track, whose cover is known only once a page reported it. */
+export function spotifyTrackSourceFromId(
+  trackId: string,
+  options: { imageId?: string | null; startMs?: number | null; endMs?: number | null } = {},
+): SpotifyTrackSource {
+  return {
+    kind: "spotify-track",
+    originalInput: `https://open.spotify.com/track/${trackId}`,
+    identity: `spotify-track:${trackId}`,
+    title: trackId,
+    trackId,
+    imageId: options.imageId ?? null,
+    startMs: options.startMs ?? null,
+    endMs: options.endMs ?? null,
+  };
+}
+
+/** The source of a whole Spotify playlist. */
+export function spotifyPlaylistSourceFromId(playlistId: string): SpotifyPlaylistSource {
+  return {
+    kind: "spotify-playlist",
+    originalInput: `https://open.spotify.com/playlist/${playlistId}`,
+    identity: `spotify-playlist:${playlistId}`,
+    title: playlistId,
+    playlistId,
+    startMs: null,
+    endMs: null,
   };
 }
 
@@ -235,6 +300,20 @@ function parseYouTubeSource(originalInput: string, url: URL): SourceParseResult 
   }
 
   return { source: null, error: "missing-youtube-id" };
+}
+
+/**
+ * Reads a Spotify link or URI. A link may start with a language segment and either form may name the playlist owner,
+ * so the kind and the id are the last two parts.
+ */
+function parseSpotifySource(originalInput: string, url: URL): SourceParseResult {
+  const parts = url.pathname.split(url.protocol === "spotify:" ? ":" : "/").filter(Boolean);
+  const [kind, id] = parts.slice(-2);
+  if (id && SPOTIFY_ID_PATTERN.test(id)) {
+    if (kind === "track") return { source: { ...spotifyTrackSourceFromId(id), originalInput }, error: null };
+    if (kind === "playlist") return { source: { ...spotifyPlaylistSourceFromId(id), originalInput }, error: null };
+  }
+  return { source: null, error: "unsupported-spotify-link" };
 }
 
 function parseUrl(input: string): URL | null {

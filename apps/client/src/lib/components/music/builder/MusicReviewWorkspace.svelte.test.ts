@@ -53,7 +53,7 @@ function listItem(id: string, reviewState: MusicReviewState): MusicItemListEntry
     id, identityKey: `local:${id}`, sourceKind: "local-file", mediaKind: "audio",
     title: id, artist: "Artist", album: "Album", localRootId: "root",
     relativePath: `${id}.flac`, sourceCollectionIds: ["source"], originalArtworkIdentity: null, artworkOverride: null,
-    youtubeResolutionState: null, durationMs: 1_000, availability: "available", reviewState,
+    youtubeResolutionState: null, spotifyImageId: null, durationMs: 1_000, availability: "available", reviewState,
     discoveredAtMs: 1, updatedAtMs: 1, version: 1, playlistCount: 0, activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0,
     membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null,
   };
@@ -63,7 +63,7 @@ function detail(entry: MusicItemListEntry): MusicInspectorDetail {
   return {
     item: {
       id: entry.id, identityKey: entry.identityKey, sourceKind: entry.sourceKind, mediaKind: entry.mediaKind,
-      youtubeVideoId: null, originalTitle: entry.title, originalArtist: entry.artist, originalAlbum: entry.album,
+      youtubeVideoId: null, spotifyTrackId: null, spotifyImageId: null, originalTitle: entry.title, originalArtist: entry.artist, originalAlbum: entry.album,
       originalTrackNumber: null, originalArtworkIdentity: null, youtubeResolutionState: null,
       titleOverride: null, artistOverride: null, albumOverride: null, artworkOverride: null,
       durationMs: entry.durationMs, availability: entry.availability, reviewState: entry.reviewState,

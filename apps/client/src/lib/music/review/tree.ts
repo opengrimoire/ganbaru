@@ -1,4 +1,5 @@
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
+import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
 
 export interface MusicReviewTreeNode {
   id: string;
@@ -66,7 +67,7 @@ export function buildMusicReviewTree(items: readonly MusicItemListEntry[]): Musi
   const local = folder("review-root:local", "Music", "");
   const online = folder("review-root:online", "Online", "online");
   for (const item of items) {
-    if (item.sourceKind === "youtube-video") {
+    if (isOnlineMusicSourceKind(item.sourceKind)) {
       online.directItems.push(item);
       continue;
     }

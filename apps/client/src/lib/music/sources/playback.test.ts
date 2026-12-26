@@ -16,7 +16,7 @@ function item(patch: Partial<MusicItemListEntry>): MusicItemListEntry {
     sourceCollectionIds: [],
     originalArtworkIdentity: null,
     artworkOverride: null,
-    youtubeResolutionState: null,
+    youtubeResolutionState: null, spotifyImageId: null,
     durationMs: 60_000,
     availability: "available",
     reviewState: "reviewed",

@@ -8,8 +8,8 @@ import type {
 } from "$lib/music/library/contracts";
 import { resolveLocalMusicPath } from "$lib/music/platform-paths";
 import { fromThousandths } from "$lib/music/thousandths";
-import { youtubeResolutionAllowsPlayback } from "$lib/music/youtube-eligibility";
-import { localFileSourceFromPath, youtubeVideoSourceFromId, type MusicSource } from "$lib/music/sources";
+import { isOnlineMusicSourceKind, onlineResolutionAllowsPlayback } from "$lib/music/online-eligibility";
+import { localFileSourceFromPath, spotifyTrackSourceFromId, youtubeVideoSourceFromId, type MusicSource } from "$lib/music/sources";
 import { compareOrderKeyThenId } from "$lib/utils/order-key";
 
 export type MusicPlaylistSkipReason =
@@ -96,9 +96,9 @@ export function evaluateMusicQueueEntry(
   const activelySnoozed = entry.snoozedIndefinitely
     || (entry.snoozedUntil !== null && entry.snoozedUntil > context.nowMs);
   if (activelySnoozed && !explicit) return { eligible: false, reason: "snoozed" };
-  if (entry.sourceKind === "youtube-video") {
+  if (isOnlineMusicSourceKind(entry.sourceKind)) {
     if (!context.online) return { eligible: false, reason: "offline" };
-    if (!youtubeResolutionAllowsPlayback(entry.youtubeResolutionState)) {
+    if (!onlineResolutionAllowsPlayback(entry.youtubeResolutionState)) {
       return { eligible: false, reason: "unavailable" };
     }
   } else if (entry.availability !== "available") {
@@ -165,6 +165,18 @@ function playbackSource(
     return {
       source: {
         ...youtubeVideoSourceFromId(entry.youtubeVideoId, { startMs: entry.startMs, endMs: entry.endMs }),
+        title: entry.title,
+      },
+      reason: "invalid-source",
+    };
+  }
+  if (entry.sourceKind === "spotify-track") {
+    if (!entry.spotifyTrackId) return { source: null, reason: "invalid-source" };
+    return {
+      source: {
+        ...spotifyTrackSourceFromId(entry.spotifyTrackId, {
+          imageId: entry.spotifyImageId, startMs: entry.startMs, endMs: entry.endMs,
+        }),
         title: entry.title,
       },
       reason: "invalid-source",

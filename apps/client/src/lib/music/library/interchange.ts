@@ -37,6 +37,7 @@ export interface MusicTransferPreview {
   unsupported: string[];
   localCount: number;
   youtubeCount: number;
+  spotifyCount: number;
   unsupportedCount: number;
   unresolvedLocalCount: number;
 }
@@ -81,7 +82,7 @@ export function parseMusicTransferPreview(value: unknown): MusicTransferPreview 
     matchedPlaylists: count(row.matchedPlaylists), newItems: count(row.newItems), matchedItems: count(row.matchedItems),
     duplicateItems: count(row.duplicateItems), missingLocalBindings: count(row.missingLocalBindings),
     conflicts: array(row.conflicts, text, 500), unsupported: array(row.unsupported, text, 200),
-    localCount: count(row.localCount), youtubeCount: count(row.youtubeCount),
+    localCount: count(row.localCount), youtubeCount: count(row.youtubeCount), spotifyCount: count(row.spotifyCount),
     unsupportedCount: count(row.unsupportedCount), unresolvedLocalCount: count(row.unresolvedLocalCount),
   };
 }

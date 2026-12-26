@@ -1,6 +1,6 @@
-import type { MediaFolderSelection } from "$lib/api/music";
+import type { MediaFolderSelection, MusicTabService } from "$lib/api/music";
 
-export type MusicAddSourceKind = "local-root" | "youtube";
+export type MusicAddSourceKind = "local-root" | MusicTabService;
 
 export interface MusicLocalSourceSelection {
   selection: MediaFolderSelection;

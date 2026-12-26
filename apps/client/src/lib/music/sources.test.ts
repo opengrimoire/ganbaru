@@ -3,6 +3,8 @@ import {
   parseMusicSourceInput,
   parseTimestampMs,
   youtubeVideoIdFromIdentity,
+  spotifyTrackIdFromIdentity,
+  spotifyTrackSourceFromId,
   youtubeVideoSourceFromId,
 } from "./sources";
 
@@ -89,6 +91,35 @@ describe("parseMusicSourceInput", () => {
     });
   });
 
+  it.each([
+    "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=abc",
+    "https://open.spotify.com/intl-es/track/4uLU6hMCjMI75M1A2tKUQC",
+    "spotify:track:4uLU6hMCjMI75M1A2tKUQC",
+  ])("reads the Spotify song of %s", (input) => {
+    expect(parseMusicSourceInput(input)).toEqual({
+      source: { ...spotifyTrackSourceFromId("4uLU6hMCjMI75M1A2tKUQC"), originalInput: input },
+      error: null,
+    });
+  });
+
+  it.each([
+    "https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65?si=abc",
+    "https://open.spotify.com/user/someone/playlist/43iW54xalkXoK8jBjTJj65",
+    "spotify:playlist:43iW54xalkXoK8jBjTJj65",
+  ])("reads the Spotify playlist of %s", (input) => {
+    expect(parseMusicSourceInput(input).source).toMatchObject({ kind: "spotify-playlist", playlistId: "43iW54xalkXoK8jBjTJj65" });
+  });
+
+  it.each([
+    "https://open.spotify.com/album/4uLU6hMCjMI75M1A2tKUQC",
+    "https://open.spotify.com/track/short",
+    "https://open.spotify.com/",
+    "https://spotify.link/abcdef",
+    "spotify:artist:4uLU6hMCjMI75M1A2tKUQC",
+  ])("explains that %s is neither a song nor a playlist", (input) => {
+    expect(parseMusicSourceInput(input)).toEqual({ source: null, error: "unsupported-spotify-link" });
+  });
+
   it("rejects unsupported remote URLs", () => {
     const result = parseMusicSourceInput("https://example.com/file.mp3");
 
@@ -102,6 +133,14 @@ describe("youtubeVideoIdFromIdentity", () => {
     expect(youtubeVideoIdFromIdentity("youtube:video:dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
     expect(youtubeVideoIdFromIdentity("youtube:playlist:PLabcdef:item:0:video:dQw4w9WgXcQ")).toBeNull();
     expect(youtubeVideoIdFromIdentity("youtube:video:bad!")).toBeNull();
+  });
+});
+
+describe("spotifyTrackIdFromIdentity", () => {
+  it("reads only well-formed track identities", () => {
+    expect(spotifyTrackIdFromIdentity("spotify-track:4uLU6hMCjMI75M1A2tKUQC")).toBe("4uLU6hMCjMI75M1A2tKUQC");
+    expect(spotifyTrackIdFromIdentity("spotify-track:short")).toBeNull();
+    expect(spotifyTrackIdFromIdentity("youtube:video:dQw4w9WgXcQ")).toBeNull();
   });
 });
 

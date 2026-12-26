@@ -7,7 +7,7 @@ import {
 
 const entry = (patch: Partial<MusicPlaylistPlaybackEntry> = {}): MusicPlaylistPlaybackEntry => ({
   membershipId: "membership-1", itemId: "item-1", identityKey: "local:item-1", sourceKind: "local-file",
-  youtubeVideoId: null, youtubeResolutionState: null, title: "Track", originalArtworkIdentity: null, artworkOverride: null,
+  youtubeVideoId: null, spotifyTrackId: null, spotifyImageId: null, youtubeResolutionState: null, title: "Track", originalArtworkIdentity: null, artworkOverride: null,
   availability: "available", rootId: "root", relativePath: "album/track.flac",
   orderKey: "a0", weight: "normal", enabled: true, startMs: null, endMs: null, volumeMilli: null, rateMilli: null,
   snoozed: false, snoozedUntil: null, snoozedIndefinitely: false, skipRanges: [], ...patch,

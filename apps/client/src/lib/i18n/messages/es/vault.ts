@@ -206,9 +206,10 @@ export const vaultSetup = {
       showFullUrls: "Mostrar siempre URLs completas",
     },
   },
-  youtube: {
-    headline: "Reproduce música de YouTube en tu navegador",
-    installFirst: "Después de instalar la extensión, activa Música de YouTube en ella.",
+  musicTabs: {
+    headline: "Reproduce YouTube y Spotify en tu navegador",
+    installFirst: "Después de instalar la extensión, activa la música de YouTube o de Spotify en ella.",
+    turnOn: "Activa la música de YouTube o de Spotify en la extensión de Ganbaru.",
   },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",

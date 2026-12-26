@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, tick, type Snippet } from "svelte";
   import Check from "@lucide/svelte/icons/check";
@@ -491,7 +492,7 @@
     lastSelectedId = null;
   }
 
-  /** Toggle review playback, marking YouTube items as starting so the preview gives feedback while the review queue is prepared. */
+  /** Toggle review playback, marking online items as starting so the preview gives feedback while the review queue is prepared. */
   async function toggleReviewPlayback(): Promise<void> {
     if (!detail || reviewStartItemId === detail.item.id || (reviewPlayerReady && player.tabLoading)) return;
     if (reviewPlayerReady) {
@@ -505,7 +506,7 @@
   async function startReviewPreview(): Promise<boolean> {
     if (!detail) return false;
     const itemId = detail.item.id;
-    if (detail.item.sourceKind === "youtube-video") reviewStartItemId = itemId;
+    if (isOnlineMusicSourceKind(detail.item.sourceKind)) reviewStartItemId = itemId;
     try {
       return await audition.preview(detail, sources.bindings, true);
     } finally {
@@ -668,7 +669,7 @@
     {:else if item}
       <div class="review-player mt-4 flex min-w-0 items-center gap-4">
         <div bind:this={surface} class:review-media-youtube={item.sourceKind === "youtube-video"} class="review-media relative grid h-28 w-28 shrink-0 place-items-center overflow-hidden rounded-xl">
-          {#if item.sourceKind === "youtube-video"}
+          {#if isOnlineMusicSourceKind(item.sourceKind)}
             {#if prefetchedArtworkUrl}
               <img src={prefetchedArtworkUrl} alt="" class="absolute inset-0 h-full w-full object-contain" draggable="false" />
             {:else if !player.currentSource || !reviewPlayerReady}

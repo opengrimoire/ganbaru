@@ -207,8 +207,9 @@ function parseTabPlayers(value: unknown): NativeMusicTabPlayers {
 export function parseNativeMusicSource(value: unknown): MusicSource {
   const raw = record(value);
   const common = { identity: text(raw.identity), originalInput: text(raw.originalInput), title: text(raw.title), artist: optional(raw.artist, text), album: optional(raw.album, text), startMs: optional(raw.startMs, integer), endMs: optional(raw.endMs, integer) };
-  const kind = choice(raw.kind, ["local-file", "youtube-video"] as const);
+  const kind = choice(raw.kind, ["local-file", "youtube-video", "spotify-track"] as const);
   if (kind === "local-file") return { ...common, kind, path: optional(raw.path, text) ?? "", artworkPath: optional(raw.artworkPath, text) };
+  if (kind === "spotify-track") return { ...common, kind, trackId: text(raw.trackId), imageId: optional(raw.imageId, text) };
   return { ...common, kind, videoId: text(raw.videoId) };
 }
 

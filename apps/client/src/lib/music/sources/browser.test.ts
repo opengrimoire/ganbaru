@@ -16,7 +16,9 @@ import {
   type MusicSourceOtherDevice,
   UNLINKED_LOCAL_FILES_ID,
   musicSourceBrowserItems,
+  SAVED_SPOTIFY_SONGS_ID,
   SAVED_YOUTUBE_VIDEOS_ID,
+  SPOTIFY_MUSIC_SOURCE_ID,
   YOUTUBE_MUSIC_SOURCE_ID,
 } from "./browser";
 
@@ -37,7 +39,7 @@ function item(
     relativePath: null,
     originalArtworkIdentity: null,
     artworkOverride: null,
-    youtubeResolutionState: null,
+    youtubeResolutionState: null, spotifyImageId: null,
     durationMs: null,
     availability: "available",
     reviewState: "unreviewed",
@@ -70,6 +72,7 @@ function collection(
     name,
     localRootId: kind === "local-root" ? `${id}-root` : null,
     youtubePlaylistId: kind === "youtube-playlist" ? `${id}-list` : null,
+    spotifyPlaylistId: kind === "spotify-playlist" ? `${id}-list` : null,
     refreshState: "idle",
     lastSuccessfulRefreshAtMs: null,
     previousSuccessfulRefreshAtMs: null,
@@ -92,6 +95,7 @@ function summary(source: MusicSourceCollection): MusicSourceSummary {
     lastSuccessfulRefreshAtMs: null,
     localRootId: source.localRootId,
     youtubePlaylistId: source.youtubePlaylistId,
+    spotifyPlaylistId: source.spotifyPlaylistId,
     itemCount: 0,
     missingCount: 0,
     newCount: 0,
@@ -105,7 +109,13 @@ function summary(source: MusicSourceCollection): MusicSourceSummary {
   };
 }
 
-const NAMES = { youtube: "YouTube", savedVideos: "Saved videos", unlinkedFiles: "Unlinked files" };
+const NAMES = {
+  youtube: "YouTube",
+  savedVideos: "Saved videos",
+  spotify: "Spotify",
+  savedSongs: "Saved songs",
+  unlinkedFiles: "Unlinked files",
+};
 
 function groups(thisDeviceRootIds: string[] = [], otherDevices: MusicSourceOtherDevice[] = []): MusicSourceLocalGroups {
   return {
@@ -119,9 +129,10 @@ function nodeIds(node: MusicSourceBrowserNode): string[] {
 }
 
 describe("music source browser", () => {
-  it("keeps two stable roots and places content in folder-shaped children", () => {
+  it("keeps stable roots and places content in folder-shaped children", () => {
     const local = collection("local", "local-root", "Main folder");
     const playlist = collection("playlist", "youtube-playlist", "Focus videos");
+    const songs = collection("songs", "spotify-playlist", "Focus songs");
     const tree = buildMusicSourceBrowser([
       item("local-track", "local-file", {
         localRootId: "local-root",
@@ -130,13 +141,14 @@ describe("music source browser", () => {
       }),
       item("playlist-video", "youtube-video", { sourceCollectionIds: ["playlist"] }),
       item("single-video", "youtube-video"),
-    ], [local, playlist], [summary(local), summary(playlist)], {
-      youtube: "YouTube",
-      savedVideos: "Saved videos",
-      unlinkedFiles: "Unlinked files",
-    }, groups());
+      item("playlist-song", "spotify-track", { sourceCollectionIds: ["songs"] }),
+      item("single-song", "spotify-track"),
+    ], [local, playlist, songs], [summary(local), summary(playlist), summary(songs)], NAMES, groups());
 
-    expect(tree.map((node) => node.id)).toEqual([LOCAL_MUSIC_SOURCE_ID, YOUTUBE_MUSIC_SOURCE_ID]);
+    expect(tree.map((node) => node.id)).toEqual([LOCAL_MUSIC_SOURCE_ID, YOUTUBE_MUSIC_SOURCE_ID, SPOTIFY_MUSIC_SOURCE_ID]);
+    expect(findMusicSourceBrowserNode(tree, "source-collection:songs")?.itemIds).toEqual(["playlist-song"]);
+    expect(findMusicSourceBrowserNode(tree, SAVED_SPOTIFY_SONGS_ID)?.itemIds).toEqual(["single-song"]);
+    expect(findMusicSourceBrowserNode(tree, SPOTIFY_MUSIC_SOURCE_ID)?.itemIds.toSorted()).toEqual(["playlist-song", "single-song"]);
     expect(findMusicSourceBrowserNode(tree, "source-collection:local")?.children[0]?.name).toBe("Games");
     expect(findMusicSourceBrowserNode(tree, "source-collection:playlist")?.itemIds).toEqual(["playlist-video"]);
     expect(findMusicSourceBrowserNode(tree, SAVED_YOUTUBE_VIDEOS_ID)?.itemIds).toEqual(["single-video"]);
@@ -153,11 +165,7 @@ describe("music source browser", () => {
         localRootId: "local-root",
         relativePath: "Games/Nier/theme.flac",
       }),
-    ], [local], [summary(local)], {
-      youtube: "YouTube",
-      savedVideos: "Saved videos",
-      unlinkedFiles: "Unlinked files",
-    }, groups());
+    ], [local], [summary(local)], NAMES, groups());
     const nier = findMusicSourceBrowserNode(tree, "source-folder:local-root:Games/Nier");
 
     expect(nier).not.toBeNull();
@@ -186,6 +194,7 @@ describe("music source browser", () => {
       "Local music on laptop (this device)",
       "Local music on phone",
       "YouTube",
+      "Spotify",
     ]);
     expect(findMusicSourceBrowserNode(tree, LOCAL_MUSIC_SOURCE_ID)!.children.map((node) => node.name)).toEqual(["Soundtracks"]);
     expect(phoneGroup.children.map((node) => node.name)).toEqual(["Podcasts", "Soundtracks"]);
@@ -213,6 +222,7 @@ describe("music source browser", () => {
       localMusicSourceGroupId("phone"),
       UNLINKED_LOCAL_FILES_ID,
       YOUTUBE_MUSIC_SOURCE_ID,
+      SPOTIFY_MUSIC_SOURCE_ID,
     ]);
     expect(tree[0]!.children.map((node) => node.name)).toEqual(["Old folder"]);
     expect(tree[0]!.pathName).toBe("Local music on laptop");
@@ -233,6 +243,6 @@ describe("music source browser", () => {
       { deviceId: "phone", name: "Local music on phone", rootIds: new Set(["there-root"]) },
     ]));
 
-    expect(tree.map((node) => node.issueCount)).toEqual([2, 5, 0]);
+    expect(tree.map((node) => node.issueCount)).toEqual([2, 5, 0, 0]);
   });
 });

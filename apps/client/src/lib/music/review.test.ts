@@ -40,7 +40,7 @@ function detail(sourceKind: "local-file" | "youtube-video"): MusicInspectorDetai
   return {
     item: {
       id: "item", identityKey: "item", sourceKind, mediaKind: "audio",
-      youtubeVideoId: sourceKind === "youtube-video" ? "abc12345" : null,
+      youtubeVideoId: sourceKind === "youtube-video" ? "abc12345" : null, spotifyTrackId: null, spotifyImageId: null,
       originalTitle: "Title", originalArtist: "Artist", originalAlbum: "Album",
       originalTrackNumber: null, originalArtworkIdentity: null, youtubeResolutionState: null,
       titleOverride: null, artistOverride: null, albumOverride: null, artworkOverride: null,

@@ -6,7 +6,8 @@ import {
 } from "$lib/api/music";
 import type { YouTubePlaylistSource, YouTubeVideoSource } from "$lib/music/sources";
 import { LocalizedError } from "$lib/i18n/user-errors";
-import { translate, type TranslationKey } from "$lib/i18n/translator.svelte";
+import { translate } from "$lib/i18n/translator.svelte";
+import { resolutionCancelled, tabReadError, untilAborted } from "./tab-read";
 
 export type MusicYouTubeResolutionSource = YouTubeVideoSource | YouTubePlaylistSource;
 
@@ -41,39 +42,6 @@ const defaultDependencies: MusicYouTubeResolverDependencies = {
   metadata: getYouTubeMetadata,
   readPlaylist: (playlistId) => readMusicTabPlaylist("youtube", playlistId),
 };
-
-/** Message for every code that a failed playlist read reports. */
-const PLAYLIST_READ_ERROR_MESSAGE_KEYS = {
-  "player-unavailable": "music.errors.youtubePlaylistNeedsBrowser",
-  "extension-outdated": "music.nativeSession.youtubeExtensionOutdated",
-  "access-needed": "music.errors.youtubeAccessNeeded",
-  "not-found": "music.errors.youtubePlaylistUnavailable",
-  timeout: "music.errors.youtubeTimedOut",
-  failed: "music.errors.youtubeResolveFailed",
-} as const satisfies Readonly<Record<string, TranslationKey>>;
-
-function isPlaylistReadError(value: unknown): value is keyof typeof PLAYLIST_READ_ERROR_MESSAGE_KEYS {
-  return typeof value === "string" && Object.hasOwn(PLAYLIST_READ_ERROR_MESSAGE_KEYS, value);
-}
-
-/** Whether a resolution failed because the browser extension may not use YouTube yet. */
-export function isYouTubeAccessNeeded(error: unknown): boolean {
-  const code: keyof typeof PLAYLIST_READ_ERROR_MESSAGE_KEYS = "access-needed";
-  return error instanceof LocalizedError && error.cause === code;
-}
-
-function cancelled(): DOMException {
-  return new DOMException("Resolution cancelled", "AbortError");
-}
-
-/** Settles with the work, or rejects as soon as the signal aborts; the work itself is left to finish unobserved. */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const onAbort = (): void => reject(cancelled());
-    signal.addEventListener("abort", onAbort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
-}
 
 async function resolveVideo(
   source: YouTubeVideoSource,
@@ -118,8 +86,7 @@ async function resolvePlaylist(
   const playlist = await untilAborted(dependencies.readPlaylist(source.playlistId), signal)
     .catch((error: unknown) => {
       if (signal.aborted) throw error;
-      const key = isPlaylistReadError(error) ? PLAYLIST_READ_ERROR_MESSAGE_KEYS[error] : "music.errors.youtubeResolveFailed";
-      throw new LocalizedError(translate(key), { cause: error });
+      throw tabReadError("youtube", error);
     });
   if (playlist.items.length === 0) throw new LocalizedError(translate("music.errors.youtubePlaylistUnavailable"));
   const videos = new Map<string, MusicYouTubePreviewVideo>();
@@ -158,7 +125,7 @@ export async function resolveMusicYouTubeSource(
   signal: AbortSignal,
   overrides: Partial<MusicYouTubeResolverDependencies> = {},
 ): Promise<MusicYouTubeSourcePreview> {
-  if (signal.aborted) throw cancelled();
+  if (signal.aborted) throw resolutionCancelled();
   const dependencies = { ...defaultDependencies, ...overrides };
   return source.kind === "youtube-video"
     ? resolveVideo(source, signal, dependencies)

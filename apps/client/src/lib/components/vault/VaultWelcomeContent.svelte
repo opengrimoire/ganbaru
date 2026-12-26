@@ -6,7 +6,7 @@
   import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
   import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
   import { loadWelcomeWebsitesStep } from "$lib/vault/welcome-websites-loader";
-  import { loadWelcomeYouTubeStep } from "$lib/vault/welcome-youtube-loader";
+  import { loadWelcomeMusicTabStep } from "$lib/vault/welcome-music-tab-loader";
   import { clampWelcomeStep, welcomeProgress, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
   import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
   import WelcomeAboutStep from "./welcome/WelcomeAboutStep.svelte";
@@ -82,7 +82,7 @@
   $effect(() => {
     if (nearing("websites")) preload(loadWelcomeWebsitesStep());
     if (nearing("extension")) preload(loadWelcomeExtensionStep());
-    if (nearing("youtube")) preload(loadWelcomeYouTubeStep());
+    if (nearing("musicTabs")) preload(loadWelcomeMusicTabStep());
     if (nearing("agents")) preload(loadWelcomeAgentsStep());
     if (nearing("ownProjects")) preload(loadWelcomeOwnProjectsStep());
   });
@@ -131,9 +131,9 @@
         {#await loadWelcomeExtensionStep() then WelcomeExtensionStep}
           <WelcomeExtensionStep />
         {/await}
-      {:else if current === "youtube"}
-        {#await loadWelcomeYouTubeStep() then WelcomeYouTubeStep}
-          <WelcomeYouTubeStep />
+      {:else if current === "musicTabs"}
+        {#await loadWelcomeMusicTabStep() then WelcomeMusicTabStep}
+          <WelcomeMusicTabStep />
         {/await}
       {:else if current === "music"}
         <WelcomeMusicStep />

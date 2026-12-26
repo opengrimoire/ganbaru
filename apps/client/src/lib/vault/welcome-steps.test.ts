@@ -19,7 +19,7 @@ describe("welcome steps", () => {
 
   it("tours the features from the Calendar, checks the coding agents after Chat on desktop, then sets up the person, the websites to block, the desktop browser extension, and its YouTube music, and ends on the app's credentials", () => {
     expect(welcomeTourSteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "extension", "youtube", "about",
+      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "extension", "musicTabs", "about",
     ]);
     expect(welcomeTourSteps(platformProfileFor("windows"))).toContain("agents");
   });
@@ -33,8 +33,8 @@ describe("welcome steps", () => {
   it("leaves the websites, browser extension, and YouTube music screens out where browsers take no extension", () => {
     expect(welcomeTourSteps(android)).not.toContain("websites");
     expect(welcomeTourSteps(android)).not.toContain("extension");
-    expect(welcomeTourSteps(android)).not.toContain("youtube");
-    expect(welcomeTourSteps(desktop).slice(-4)).toEqual(["websites", "extension", "youtube", "about"]);
+    expect(welcomeTourSteps(android)).not.toContain("musicTabs");
+    expect(welcomeTourSteps(desktop).slice(-4)).toEqual(["websites", "extension", "musicTabs", "about"]);
   });
 
   it("clamps out of range and fractional positions to a real screen of the stage", () => {

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { MusicTabService } from "$lib/api/music";
+  import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, onMount, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
@@ -127,7 +129,8 @@
   const supportsItemRepair = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-item-repair");
   const supportsRelinkPlans = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-root-relink-plans");
   const supportsRootReselection = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-root-reselection");
-  const supportsYouTube = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.youtube");
+  /** Whether this device plays the online services, which all play in a browser with the extension. */
+  const supportsOnlineMusic = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.youtube");
   const mobilePresentation = $derived(presentation === "mobile");
   let root = $state<HTMLElement | null>(null);
   let width = $state(1000);
@@ -136,7 +139,7 @@
   let unsubscribeVault: (() => void) | null = null;
   let unsubscribeLibraryChanges: (() => void) | null = null;
   let localRefreshBroadcastSuppression = 0;
-  let sourceSurface = $state<"add-local" | "add-youtube" | "relink" | "remove" | "item-repair" | null>(null);
+  let sourceSurface = $state<"add-local" | "add-youtube" | "add-spotify" | "relink" | "remove" | "item-repair" | null>(null);
   let localSourceSelection = $state<MusicLocalSourceSelection | null>(null);
   let sourceSurfaceCollection = $state<MusicSourceCollection | null>(null);
   /** The operating system's name for this device, shown while the user gave it no name. */
@@ -168,6 +171,8 @@
       ? "local-root"
       : sourceSurface === "add-youtube"
         ? "youtube"
+        : sourceSurface === "add-spotify"
+          ? "spotify"
           : null,
   );
   let previouslyActive = false;
@@ -188,6 +193,8 @@
   const sourceBrowserNames = $derived({
     youtube: t("music.builder.youtube"),
     savedVideos: t("music.builder.savedVideos"),
+    spotify: t("music.builder.spotify"),
+    savedSongs: t("music.builder.savedSongs"),
     unlinkedFiles: t("music.builder.unlinkedFiles"),
   });
   const sourceLocalGroups = $derived(musicSourceLocalGroups(
@@ -202,14 +209,14 @@
     },
     deviceNames(),
   ));
-  // A phone lists YouTube only for the videos that other devices added.
+  // A phone lists an online service only for the items that other devices added.
   const sourceBrowserNodes = $derived(buildMusicSourceBrowser(
     allLibraryItems,
     sources.collections,
     library.sourceSummaries,
     sourceBrowserNames,
     sourceLocalGroups,
-  ).filter((node) => supportsYouTube || node.sourceType !== "youtube" || node.itemIds.length > 0));
+  ).filter((node) => supportsOnlineMusic || node.sourceType === "local" || node.itemIds.length > 0));
   const selectedSourceNode = $derived(findMusicSourceBrowserNode(sourceBrowserNodes, contextViewState.selectedSourceId));
   const selectedSourcePath = $derived(selectedSourceNode
     ? musicSourceBrowserPath(sourceBrowserNodes, selectedSourceNode.id)
@@ -438,9 +445,9 @@
     }
   }
 
-  function openYouTubeSource(): void {
+  function openOnlineSource(service: MusicTabService): void {
     toolbarMenuOpen = false;
-    sourceSurface = "add-youtube";
+    sourceSurface = `add-${service}`;
   }
 
   async function chooseLocalSource(): Promise<void> {
@@ -469,7 +476,8 @@
         ? selectedSourceNode.children.flatMap((child) => child.collectionId ? [child.collectionId] : [])
         : null;
     if (ids) return selectedSourceNode.deviceId ? ids.filter(collectionLinkedHere) : ids;
-    return sources.collections.filter((collection) => collection.kind === "youtube-playlist").map((collection) => collection.id);
+    const kind = `${selectedSourceNode.sourceType}-playlist`;
+    return sources.collections.filter((collection) => collection.kind === kind).map((collection) => collection.id);
   }
 
   function refreshSelectedSource(): void {
@@ -597,7 +605,7 @@
     if (issue.rootId) return supportsRelinkPlans || supportsRootReselection;
     if (issue.itemId) return supportsItemRepair;
     const collection = sources.collections.find((entry) => entry.id === issue.collectionId);
-    return collection?.kind === "local-root" || (supportsYouTube && collection?.kind === "youtube-playlist");
+    return collection?.kind === "local-root" || (supportsOnlineMusic && collection !== undefined);
   }
 
   function openItemRepair(itemId: string): void {
@@ -778,7 +786,7 @@
       await audition.musicPlayer.togglePlay();
       return;
     }
-    if (item.sourceKind === "youtube-video") pendingPlaylistItemId = item.id;
+    if (isOnlineMusicSourceKind(item.sourceKind)) pendingPlaylistItemId = item.id;
     try {
       await playCurrentPlaylist(item.id);
     } finally {
@@ -804,7 +812,7 @@
       await audition.musicPlayer.togglePlay();
       return;
     }
-    if (item.sourceKind === "youtube-video") pendingSourceItemId = item.id;
+    if (isOnlineMusicSourceKind(item.sourceKind)) pendingSourceItemId = item.id;
     try {
       await playCurrentSourceQueue(item.id);
     } finally {
@@ -1040,8 +1048,9 @@
     </button>
     <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
   {:else if destination.kind === "sources"}
-    {#if supportsYouTube && selectedSourceNode?.sourceType === "youtube"}
-      <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
+    {#if supportsOnlineMusic && selectedSourceNode && selectedSourceNode.sourceType !== "local"}
+      {@const { sourceType } = selectedSourceNode}
+      <button type="button" onclick={() => openOnlineSource(sourceType)} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
     {/if}
   {/if}
 {/snippet}
@@ -1254,7 +1263,7 @@
           showLocationAction={supportsLocalFileReveal}
           onSelect={(nodeId) => contextViewState.selectedSourceId = nodeId}
           onRefresh={refreshSelectedSource}
-          refreshDisabled={sources.collections.length === 0 || (!supportsYouTube && selectedSourceNode?.sourceType === "youtube") || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
+          refreshDisabled={sources.collections.length === 0 || (!supportsOnlineMusic && selectedSourceNode !== null && selectedSourceNode.sourceType !== "local") || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
           refreshing={sourceRefreshActive}
           onTogglePlayback={(item) => { void toggleSourceItem(item); }}
           onShowLocation={showItemLocation}

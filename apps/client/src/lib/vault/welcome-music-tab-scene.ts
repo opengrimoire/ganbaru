@@ -1,5 +1,5 @@
 /**
- * Timing for the scene that turns on YouTube music in the browser extension: the pointer opens the browser's extensions
+ * Timing for the scene that turns on a music service in the browser extension: the pointer opens the browser's extensions
  * menu, picks Ganbaru, turns the switch on, and allows the browser's question. The question closes the popup, as a real
  * browser does, so the pointer opens it once more to show the switch on. Every moment is derived from the milliseconds
  * elapsed since the scene started, so a frame is a pure function of time and the reduced-motion still is the last frame.
@@ -24,7 +24,7 @@ const ASKED = SWITCH_TAP + 320;
 const END_REST_MS = 700;
 
 /** Moments of the scene, in milliseconds from its start. */
-export const YOUTUBE_BEATS = {
+export const MUSIC_TAB_BEATS = {
   menuTap: MENU_TAP,
   popupTap: POPUP_TAP,
   switchTap: SWITCH_TAP,
@@ -36,27 +36,27 @@ export const YOUTUBE_BEATS = {
 } as const;
 
 /** The `data-cursor` names of the places the pointer goes. */
-export const YOUTUBE_CURSOR_TARGETS = {
-  page: "youtube-page",
-  menu: "youtube-extensions-menu",
-  extension: "youtube-extension",
-  switch: "youtube-switch",
-  allow: "youtube-allow",
+export const MUSIC_TAB_CURSOR_TARGETS = {
+  page: "music-tab-page",
+  menu: "music-tab-extensions-menu",
+  extension: "music-tab-extension",
+  switch: "music-tab-switch",
+  allow: "music-tab-allow",
 } as const;
 
 /** The mouse pointer, drawn on every build since the browser is a desktop one. */
-export const YOUTUBE_CURSOR: WelcomeCursorScript = [
-  cursorRest(YOUTUBE_CURSOR_TARGETS.page, 0, { stays: true }),
-  cursorClick(YOUTUBE_CURSOR_TARGETS.menu, MENU_TAP, { stays: true }),
-  cursorClick(YOUTUBE_CURSOR_TARGETS.extension, POPUP_TAP, { stays: true, after: MENU_TAP + SURFACE_MS }),
-  cursorClick(YOUTUBE_CURSOR_TARGETS.switch, SWITCH_TAP, { glyph: "pointer", stays: true, after: POPUP_TAP + SURFACE_MS }),
-  cursorClick(YOUTUBE_CURSOR_TARGETS.allow, ALLOW_TAP, { stays: true, after: ASKED + SURFACE_MS }),
-  cursorClick(YOUTUBE_CURSOR_TARGETS.menu, MENU_AGAIN_TAP, { stays: true, after: ALLOW_TAP + SURFACE_MS }),
-  cursorClick(YOUTUBE_CURSOR_TARGETS.extension, POPUP_AGAIN_TAP, { stays: true, after: MENU_AGAIN_TAP + SURFACE_MS }),
+export const MUSIC_TAB_CURSOR: WelcomeCursorScript = [
+  cursorRest(MUSIC_TAB_CURSOR_TARGETS.page, 0, { stays: true }),
+  cursorClick(MUSIC_TAB_CURSOR_TARGETS.menu, MENU_TAP, { stays: true }),
+  cursorClick(MUSIC_TAB_CURSOR_TARGETS.extension, POPUP_TAP, { stays: true, after: MENU_TAP + SURFACE_MS }),
+  cursorClick(MUSIC_TAB_CURSOR_TARGETS.switch, SWITCH_TAP, { glyph: "pointer", stays: true, after: POPUP_TAP + SURFACE_MS }),
+  cursorClick(MUSIC_TAB_CURSOR_TARGETS.allow, ALLOW_TAP, { stays: true, after: ASKED + SURFACE_MS }),
+  cursorClick(MUSIC_TAB_CURSOR_TARGETS.menu, MENU_AGAIN_TAP, { stays: true, after: ALLOW_TAP + SURFACE_MS }),
+  cursorClick(MUSIC_TAB_CURSOR_TARGETS.extension, POPUP_AGAIN_TAP, { stays: true, after: MENU_AGAIN_TAP + SURFACE_MS }),
 ];
 
 /** One frame of the scene, each number from 0 to 1. */
-export interface YouTubeSceneFrame {
+export interface MusicTabSceneFrame {
   /** How far the browser's extensions menu shows. */
   menu: number;
   /** How far the extension's popup shows, and how far its switch is on. */
@@ -67,7 +67,7 @@ export interface YouTubeSceneFrame {
 }
 
 /** The scene at `elapsed`. */
-export function youtubeSceneFrame(elapsed: number): YouTubeSceneFrame {
+export function musicTabSceneFrame(elapsed: number): MusicTabSceneFrame {
   const eased = (start: number, length: number) => easeInOutCubic(filmSpan(elapsed, start, start + length));
   const shown = (from: number, to: number) => eased(from, SURFACE_MS) * (1 - eased(to, SURFACE_MS));
   return {

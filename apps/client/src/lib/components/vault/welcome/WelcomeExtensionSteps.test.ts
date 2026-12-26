@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DistractionsExtensionStatus } from "$lib/api/distractions";
 import { getDistractionsExtensionConnection } from "$lib/stores/distractions-extension-status.svelte";
 import WelcomeExtensionStep from "./WelcomeExtensionStep.svelte";
-import WelcomeYouTubeStep from "./WelcomeYouTubeStep.svelte";
+import WelcomeMusicTabStep from "./WelcomeMusicTabStep.svelte";
 
-const native = vi.hoisted(() => ({ connected: true, youtubeAccess: true }));
+const native = vi.hoisted(() => ({ connected: true, youtubeAccess: true, spotifyAccess: true }));
 
 vi.mock("$lib/api/distractions", async (importOriginal) => ({
   ...await importOriginal<typeof import("$lib/api/distractions")>(),
@@ -16,6 +16,7 @@ vi.mock("$lib/api/distractions", async (importOriginal) => ({
     lastSeenAt: "2026-12-25T12:00:00Z",
     lastMessageType: "get_state",
     youtubeAccess: native.youtubeAccess,
+    spotifyAccess: native.spotifyAccess,
     checkedAt: "2026-12-25T12:00:01Z",
     staleSeconds: 120,
     reason: null,
@@ -37,6 +38,7 @@ describe("welcome screens of the browser extension", () => {
     vi.useFakeTimers();
     native.connected = true;
     native.youtubeAccess = true;
+    native.spotifyAccess = true;
     vi.stubGlobal("ResizeObserver", InertObserver);
     vi.stubGlobal("IntersectionObserver", InertObserver);
     vi.stubGlobal("matchMedia", vi.fn(() => ({
@@ -64,10 +66,11 @@ describe("welcome screens of the browser extension", () => {
   }
 
   const notice = (): HTMLElement | null => target.querySelector<HTMLElement>(".notice");
+  const notices = (): string[] => [...target.querySelectorAll(".notice")].map((row) => row.textContent?.trim() ?? "");
   const retry = (): HTMLElement | null => target.querySelector<HTMLElement>("[data-notice-retry]");
 
-  it("shows the known YouTube state in the first frame and keeps the same row after its own read", async () => {
-    await open(WelcomeYouTubeStep);
+  it("shows the known music state in the first frame and keeps the same row after its own read", async () => {
+    await open(WelcomeMusicTabStep);
     const first = notice();
     expect(first?.textContent).toContain("YouTube music is on");
     expect(target.querySelector("[data-loading='inline']")).toBeNull();
@@ -76,9 +79,28 @@ describe("welcome screens of the browser extension", () => {
     expect(notice()).toBe(first);
   });
 
-  it("offers to check again only while YouTube music is off, and follows the switch both ways", async () => {
+  it("asks for either service in one row while both are off", async () => {
     native.youtubeAccess = false;
-    await open(WelcomeYouTubeStep);
+    native.spotifyAccess = false;
+    await open(WelcomeMusicTabStep);
+
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]).toContain("YouTube or Spotify");
+    expect(target.querySelectorAll("[data-notice-retry]")).toHaveLength(1);
+  });
+
+  it("confirms the service that is on and shows how to turn on the other", async () => {
+    native.spotifyAccess = false;
+    await open(WelcomeMusicTabStep);
+
+    expect(notices()[0]).toContain("YouTube music is on");
+    expect(notices()[1]).toContain("Turn on Spotify music");
+    expect(target.querySelectorAll("[data-notice-retry]")).toHaveLength(1);
+  });
+
+  it("offers to check again only while a service is off, and follows the switch both ways", async () => {
+    native.youtubeAccess = false;
+    await open(WelcomeMusicTabStep);
     expect(retry()).not.toBeNull();
 
     native.youtubeAccess = true;

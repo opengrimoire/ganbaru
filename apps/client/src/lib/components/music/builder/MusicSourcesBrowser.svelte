@@ -162,6 +162,7 @@
       <div>
         <h2 class="text-sm font-medium">{t("music.builder.noSourceItems")}</h2>
         {#if selectedNode?.sourceType === "youtube"}<p class="mt-1 text-xs text-muted-foreground">{t("music.builder.addYouTubeLinkHint")}</p>
+        {:else if selectedNode?.sourceType === "spotify"}<p class="mt-1 text-xs text-muted-foreground">{t("music.builder.addSpotifyLinkHint")}</p>
         {:else if selectedNode?.kind === "group" && selectedNode.deviceId}<p class="mt-1 text-xs text-muted-foreground">{t("music.builder.otherDeviceFoldersHint")}</p>{/if}
       </div>
     </div>

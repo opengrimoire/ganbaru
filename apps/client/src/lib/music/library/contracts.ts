@@ -1,11 +1,11 @@
 import { mapSyncDeviceRef, type SyncDeviceRef } from "$lib/api/sync";
 
-export type MusicLibrarySourceKind = "local-file" | "youtube-video";
+export type MusicLibrarySourceKind = "local-file" | "youtube-video" | "spotify-track";
 export type MusicMediaKind = "audio" | "video" | "unknown";
 export type MusicReviewState = "unreviewed" | "reviewed" | "deferred" | "ignored";
 export type MusicItemAvailability = "available" | "missing" | "unavailable" | "ambiguous" | "unknown";
 export type MusicLocationAvailability = "available" | "missing" | "ambiguous" | "unsupported" | "unknown";
-export type MusicCollectionKind = "local-root" | "youtube-playlist";
+export type MusicCollectionKind = "local-root" | "youtube-playlist" | "spotify-playlist";
 export type MusicRefreshState = "idle" | "queued" | "running" | "partial" | "failed";
 export type MusicRefreshJobState = "queued" | "running" | "completed" | "partial" | "failed" | "cancelled";
 export type MusicYouTubeResolutionState = "resolving" | "ready" | "unavailable";
@@ -115,6 +115,8 @@ export interface MusicPlaylistPlaybackEntry {
   identityKey: string;
   sourceKind: MusicLibrarySourceKind;
   youtubeVideoId: string | null;
+  spotifyTrackId: string | null;
+  spotifyImageId: string | null;
   youtubeResolutionState: MusicYouTubeResolutionState | null;
   title: string;
   originalArtworkIdentity: string | null;
@@ -250,6 +252,7 @@ export interface MusicItemListEntry {
   sourceCollectionIds: string[];
   originalArtworkIdentity: string | null;
   artworkOverride: string | null;
+  spotifyImageId: string | null;
   youtubeResolutionState: MusicYouTubeResolutionState | null;
   durationMs: number | null;
   availability: MusicItemAvailability;
@@ -300,6 +303,7 @@ export interface MusicSourceSummary {
   lastSuccessfulRefreshAtMs: number | null;
   localRootId: string | null;
   youtubePlaylistId: string | null;
+  spotifyPlaylistId: string | null;
   itemCount: number;
   missingCount: number;
   newCount: number;
@@ -329,6 +333,8 @@ export interface MusicLibraryItem {
   sourceKind: MusicLibrarySourceKind;
   mediaKind: MusicMediaKind;
   youtubeVideoId: string | null;
+  spotifyTrackId: string | null;
+  spotifyImageId: string | null;
   originalTitle: string;
   originalArtist: string;
   originalAlbum: string;
@@ -385,6 +391,37 @@ export interface MusicYouTubeSnapshotResult {
   canonicalItemCount: number;
   newlyDiscoveredCount: number;
   repeatedVideoCount: number;
+  generation: number;
+}
+export interface MusicSpotifyTrackWrite {
+  trackId: string;
+  title: string;
+  artist: string;
+  imageId: string | null;
+  durationMs: number | null;
+  resolutionState: MusicYouTubeResolutionState;
+  resolvedAtMs: number;
+}
+export interface MusicSpotifyPlaylistTrackWrite {
+  trackId: string;
+  title: string;
+  artist: string;
+  imageId: string | null;
+  durationMs: number | null;
+}
+export interface MusicSpotifyPlaylistSnapshotWrite {
+  playlistId: string;
+  name: string;
+  tracks: MusicSpotifyPlaylistTrackWrite[];
+  /** Whether the list holds fewer songs than the playlist, so absent songs are not treated as removed. */
+  partial: boolean;
+  resolvedAtMs: number;
+}
+export interface MusicSpotifySnapshotResult {
+  collectionId: string;
+  canonicalItemCount: number;
+  newlyDiscoveredCount: number;
+  repeatedTrackCount: number;
   generation: number;
 }
 export interface MusicRefreshJobProgress {
@@ -454,6 +491,7 @@ export interface MusicSourceCollection {
   name: string;
   localRootId: string | null;
   youtubePlaylistId: string | null;
+  spotifyPlaylistId: string | null;
   refreshState: MusicRefreshState;
   lastSuccessfulRefreshAtMs: number | null;
   previousSuccessfulRefreshAtMs: number | null;
@@ -541,12 +579,12 @@ export interface MusicLocalRootDevice { rootId: string; device: SyncDeviceRef }
 /** This device and the devices that have a folder linked for each local root. */
 export interface MusicLocalRootDevices { thisDevice: SyncDeviceRef; links: MusicLocalRootDevice[] }
 
-const sourceKinds = ["local-file", "youtube-video"] as const;
+const sourceKinds = ["local-file", "youtube-video", "spotify-track"] as const;
 const mediaKinds = ["audio", "video", "unknown"] as const;
 const reviewStates = ["unreviewed", "reviewed", "deferred", "ignored"] as const;
 const itemAvailability = ["available", "missing", "unavailable", "ambiguous", "unknown"] as const;
 const locationAvailability = ["available", "missing", "ambiguous", "unsupported", "unknown"] as const;
-const collectionKinds = ["local-root", "youtube-playlist"] as const;
+const collectionKinds = ["local-root", "youtube-playlist", "spotify-playlist"] as const;
 const refreshStates = ["idle", "queued", "running", "partial", "failed"] as const;
 const refreshJobStates = ["queued", "running", "completed", "partial", "failed", "cancelled"] as const;
 const youtubeResolutionStates = ["resolving", "ready", "unavailable"] as const;
@@ -634,6 +672,16 @@ export function parseYouTubeSnapshotResult(value: unknown): MusicYouTubeSnapshot
     generation: number(row.generation, "YouTube playlist snapshot.generation"),
   };
 }
+export function parseSpotifySnapshotResult(value: unknown): MusicSpotifySnapshotResult {
+  const row = object(value, "Spotify playlist snapshot");
+  return {
+    collectionId: string(row.collectionId, "Spotify playlist snapshot.collectionId"),
+    canonicalItemCount: number(row.canonicalItemCount, "Spotify playlist snapshot.canonicalItemCount"),
+    newlyDiscoveredCount: number(row.newlyDiscoveredCount, "Spotify playlist snapshot.newlyDiscoveredCount"),
+    repeatedTrackCount: number(row.repeatedTrackCount, "Spotify playlist snapshot.repeatedTrackCount"),
+    generation: number(row.generation, "Spotify playlist snapshot.generation"),
+  };
+}
 export function parseRefreshJobProgress(value: unknown, label = "music refresh progress"): MusicRefreshJobProgress {
   const row = object(value, label); return {
     jobId: string(row.jobId, `${label}.jobId`), collectionId: string(row.collectionId, `${label}.collectionId`), rootId: nullable(row.rootId, string, `${label}.rootId`), kind: enumeration(row.kind, collectionKinds, `${label}.kind`), state: enumeration(row.state, refreshJobStates, `${label}.state`), generation: number(row.generation, `${label}.generation`), discoveredCount: number(row.discoveredCount, `${label}.discoveredCount`), processedCount: number(row.processedCount, `${label}.processedCount`), skippedCount: number(row.skippedCount, `${label}.skippedCount`), issueCount: number(row.issueCount, `${label}.issueCount`), truncatedCount: number(row.truncatedCount, `${label}.truncatedCount`), absenceDetermined: boolean(row.absenceDetermined, `${label}.absenceDetermined`), statusMessage: string(row.statusMessage, `${label}.statusMessage`), requestedAtMs: number(row.requestedAtMs, `${label}.requestedAtMs`), startedAtMs: nullable(row.startedAtMs, number, `${label}.startedAtMs`), finishedAtMs: nullable(row.finishedAtMs, number, `${label}.finishedAtMs`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`),
@@ -660,6 +708,7 @@ function parseItemEntry(value: unknown, label: string): MusicItemListEntry {
     localRootId: nullable(row.localRootId, string, `${label}.localRootId`), relativePath: nullable(row.relativePath, string, `${label}.relativePath`),
     sourceCollectionIds: array(row.sourceCollectionIds, string, `${label}.sourceCollectionIds`),
     originalArtworkIdentity: nullable(row.originalArtworkIdentity, string, `${label}.originalArtworkIdentity`), artworkOverride: nullable(row.artworkOverride, string, `${label}.artworkOverride`),
+    spotifyImageId: nullable(row.spotifyImageId, string, `${label}.spotifyImageId`),
     youtubeResolutionState: nullable(row.youtubeResolutionState, (entry, entryLabel) => enumeration(entry, youtubeResolutionStates, entryLabel), `${label}.youtubeResolutionState`),
     durationMs: nullable(row.durationMs, number, `${label}.durationMs`), availability: enumeration(row.availability, itemAvailability, `${label}.availability`),
     reviewState: enumeration(row.reviewState, reviewStates, `${label}.reviewState`), discoveredAtMs: number(row.discoveredAtMs, `${label}.discoveredAtMs`),
@@ -692,7 +741,7 @@ function parseSourceSummary(value: unknown, label: string): MusicSourceSummary {
   const row = object(value, label); return {
     id: string(row.id, `${label}.id`), kind: enumeration(row.kind, collectionKinds, `${label}.kind`), name: string(row.name, `${label}.name`),
     refreshState: enumeration(row.refreshState, refreshStates, `${label}.refreshState`), lastSuccessfulRefreshAtMs: nullable(row.lastSuccessfulRefreshAtMs, number, `${label}.lastSuccessfulRefreshAtMs`),
-    localRootId: nullable(row.localRootId, string, `${label}.localRootId`), youtubePlaylistId: nullable(row.youtubePlaylistId, string, `${label}.youtubePlaylistId`),
+    localRootId: nullable(row.localRootId, string, `${label}.localRootId`), youtubePlaylistId: nullable(row.youtubePlaylistId, string, `${label}.youtubePlaylistId`), spotifyPlaylistId: nullable(row.spotifyPlaylistId, string, `${label}.spotifyPlaylistId`),
     itemCount: number(row.itemCount, `${label}.itemCount`), missingCount: number(row.missingCount, `${label}.missingCount`), newCount: number(row.newCount, `${label}.newCount`), unreviewedCount: number(row.unreviewedCount, `${label}.unreviewedCount`), unavailableCount: number(row.unavailableCount, `${label}.unavailableCount`), ambiguousCount: number(row.ambiguousCount, `${label}.ambiguousCount`), openIssueCount: number(row.openIssueCount, `${label}.openIssueCount`), health: enumeration(row.health, sourceHealthStates, `${label}.health`), discoveryEnabled: boolean(row.discoveryEnabled, `${label}.discoveryEnabled`), version: number(row.version, `${label}.version`),
   };
 }
@@ -704,7 +753,7 @@ export const parseIssues = (value: unknown): MusicIssue[] => array(value, parseI
 function parseLibraryItem(value: unknown, label: string): MusicLibraryItem {
   const row = object(value, label); return {
     id: string(row.id, `${label}.id`), identityKey: string(row.identityKey, `${label}.identityKey`), sourceKind: enumeration(row.sourceKind, sourceKinds, `${label}.sourceKind`), mediaKind: enumeration(row.mediaKind, mediaKinds, `${label}.mediaKind`),
-    youtubeVideoId: nullable(row.youtubeVideoId, string, `${label}.youtubeVideoId`), originalTitle: string(row.originalTitle, `${label}.originalTitle`), originalArtist: string(row.originalArtist, `${label}.originalArtist`), originalAlbum: string(row.originalAlbum, `${label}.originalAlbum`), originalTrackNumber: nullable(row.originalTrackNumber, number, `${label}.originalTrackNumber`), originalArtworkIdentity: nullable(row.originalArtworkIdentity, string, `${label}.originalArtworkIdentity`), youtubeResolutionState: nullable(row.youtubeResolutionState, (entry, entryLabel) => enumeration(entry, youtubeResolutionStates, entryLabel), `${label}.youtubeResolutionState`),
+    youtubeVideoId: nullable(row.youtubeVideoId, string, `${label}.youtubeVideoId`), spotifyTrackId: nullable(row.spotifyTrackId, string, `${label}.spotifyTrackId`), spotifyImageId: nullable(row.spotifyImageId, string, `${label}.spotifyImageId`), originalTitle: string(row.originalTitle, `${label}.originalTitle`), originalArtist: string(row.originalArtist, `${label}.originalArtist`), originalAlbum: string(row.originalAlbum, `${label}.originalAlbum`), originalTrackNumber: nullable(row.originalTrackNumber, number, `${label}.originalTrackNumber`), originalArtworkIdentity: nullable(row.originalArtworkIdentity, string, `${label}.originalArtworkIdentity`), youtubeResolutionState: nullable(row.youtubeResolutionState, (entry, entryLabel) => enumeration(entry, youtubeResolutionStates, entryLabel), `${label}.youtubeResolutionState`),
     titleOverride: nullable(row.titleOverride, string, `${label}.titleOverride`), artistOverride: nullable(row.artistOverride, string, `${label}.artistOverride`), albumOverride: nullable(row.albumOverride, string, `${label}.albumOverride`), artworkOverride: nullable(row.artworkOverride, string, `${label}.artworkOverride`),
     durationMs: nullable(row.durationMs, number, `${label}.durationMs`), availability: enumeration(row.availability, itemAvailability, `${label}.availability`), reviewState: enumeration(row.reviewState, reviewStates, `${label}.reviewState`), reviewChangedAtMs: nullable(row.reviewChangedAtMs, number, `${label}.reviewChangedAtMs`), reviewDeferredUntilMs: nullable(row.reviewDeferredUntilMs, number, `${label}.reviewDeferredUntilMs`), discoveredAtMs: number(row.discoveredAtMs, `${label}.discoveredAtMs`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), version: number(row.version, `${label}.version`),
   };
@@ -729,7 +778,7 @@ export function parseInspectorDetail(value: unknown): MusicInspectorDetail {
 }
 function parseRoot(value: unknown, label: string): MusicLocalRoot { const row = object(value, label); return { id: string(row.id, `${label}.id`), name: string(row.name, `${label}.name`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), version: number(row.version, `${label}.version`) }; }
 export const parseRoots = (value: unknown): MusicLocalRoot[] => array(value, parseRoot, "music roots");
-function parseCollection(value: unknown, label: string): MusicSourceCollection { const row = object(value, label); return { id: string(row.id, `${label}.id`), kind: enumeration(row.kind, collectionKinds, `${label}.kind`), identityKey: string(row.identityKey, `${label}.identityKey`), name: string(row.name, `${label}.name`), localRootId: nullable(row.localRootId, string, `${label}.localRootId`), youtubePlaylistId: nullable(row.youtubePlaylistId, string, `${label}.youtubePlaylistId`), refreshState: enumeration(row.refreshState, refreshStates, `${label}.refreshState`), lastSuccessfulRefreshAtMs: nullable(row.lastSuccessfulRefreshAtMs, number, `${label}.lastSuccessfulRefreshAtMs`), previousSuccessfulRefreshAtMs: nullable(row.previousSuccessfulRefreshAtMs, number, `${label}.previousSuccessfulRefreshAtMs`), lastRefreshErrorCode: nullable(row.lastRefreshErrorCode, string, `${label}.lastRefreshErrorCode`), snapshotGeneration: number(row.snapshotGeneration, `${label}.snapshotGeneration`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), version: number(row.version, `${label}.version`), discoveryEnabled: boolean(row.discoveryEnabled, `${label}.discoveryEnabled`), removedAtMs: nullable(row.removedAtMs, number, `${label}.removedAtMs`) }; }
+function parseCollection(value: unknown, label: string): MusicSourceCollection { const row = object(value, label); return { id: string(row.id, `${label}.id`), kind: enumeration(row.kind, collectionKinds, `${label}.kind`), identityKey: string(row.identityKey, `${label}.identityKey`), name: string(row.name, `${label}.name`), localRootId: nullable(row.localRootId, string, `${label}.localRootId`), youtubePlaylistId: nullable(row.youtubePlaylistId, string, `${label}.youtubePlaylistId`), spotifyPlaylistId: nullable(row.spotifyPlaylistId, string, `${label}.spotifyPlaylistId`), refreshState: enumeration(row.refreshState, refreshStates, `${label}.refreshState`), lastSuccessfulRefreshAtMs: nullable(row.lastSuccessfulRefreshAtMs, number, `${label}.lastSuccessfulRefreshAtMs`), previousSuccessfulRefreshAtMs: nullable(row.previousSuccessfulRefreshAtMs, number, `${label}.previousSuccessfulRefreshAtMs`), lastRefreshErrorCode: nullable(row.lastRefreshErrorCode, string, `${label}.lastRefreshErrorCode`), snapshotGeneration: number(row.snapshotGeneration, `${label}.snapshotGeneration`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), version: number(row.version, `${label}.version`), discoveryEnabled: boolean(row.discoveryEnabled, `${label}.discoveryEnabled`), removedAtMs: nullable(row.removedAtMs, number, `${label}.removedAtMs`) }; }
 export const parseCollections = (value: unknown): MusicSourceCollection[] => array(value, parseCollection, "music collections");
 export function parsePlaylist(value: unknown): MusicPlaylist { const row = object(value, "music playlist"); return { id: string(row.id, "music playlist.id"), name: string(row.name, "music playlist.name"), icon: string(row.icon, "music playlist.icon"), shuffleEnabled: boolean(row.shuffleEnabled, "music playlist.shuffleEnabled"), mixEnabled: boolean(row.mixEnabled, "music playlist.mixEnabled"), repeatMode: enumeration(row.repeatMode, repeatModes, "music playlist.repeatMode"), orderKey: string(row.orderKey, "music playlist.orderKey"), createdAtMs: number(row.createdAtMs, "music playlist.createdAtMs"), updatedAtMs: number(row.updatedAtMs, "music playlist.updatedAtMs"), version: number(row.version, "music playlist.version") }; }
 function parseBinding(value: unknown, label: string): LocalRootBinding { const row = object(value, label); return { rootId: string(row.rootId, `${label}.rootId`), folderPath: nullable(row.folderPath, string, `${label}.folderPath`), status: enumeration(row.status, rootStatuses, `${label}.status`) }; }
@@ -751,6 +800,8 @@ function parsePlaylistPlaybackEntry(value: unknown, label: string): MusicPlaylis
     identityKey: string(row.identityKey, `${label}.identityKey`),
     sourceKind: enumeration(row.sourceKind, sourceKinds, `${label}.sourceKind`),
     youtubeVideoId: nullable(row.youtubeVideoId, string, `${label}.youtubeVideoId`),
+    spotifyTrackId: nullable(row.spotifyTrackId, string, `${label}.spotifyTrackId`),
+    spotifyImageId: nullable(row.spotifyImageId, string, `${label}.spotifyImageId`),
     youtubeResolutionState: nullable(row.youtubeResolutionState, (entry, entryLabel) => enumeration(entry, youtubeResolutionStates, entryLabel), `${label}.youtubeResolutionState`),
     title: string(row.title, `${label}.title`),
     originalArtworkIdentity: nullable(row.originalArtworkIdentity, string, `${label}.originalArtworkIdentity`),

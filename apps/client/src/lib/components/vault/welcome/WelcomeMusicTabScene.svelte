@@ -1,9 +1,9 @@
 <script lang="ts" module>
   /** Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. */
-  export const YOUTUBE_SCENE_MIN_WIDTH = 340;
-  export const YOUTUBE_SCENE_MAX_WIDTH = 760;
-  export const YOUTUBE_SCENE_MIN_HEIGHT = 320;
-  export const YOUTUBE_SCENE_MAX_HEIGHT = 420;
+  export const MUSIC_TAB_SCENE_MIN_WIDTH = 340;
+  export const MUSIC_TAB_SCENE_MAX_WIDTH = 760;
+  export const MUSIC_TAB_SCENE_MIN_HEIGHT = 320;
+  export const MUSIC_TAB_SCENE_MAX_HEIGHT = 420;
 </script>
 
 <script lang="ts">
@@ -16,20 +16,26 @@
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import X from "@lucide/svelte/icons/x";
   import appIconUrl from "../../../../../src-tauri/icons/64x64.png";
+  import type { MusicTabService } from "$lib/api/music";
   import DefaultThemePalette from "$lib/components/ui/DefaultThemePalette.svelte";
   import { BROWSER_EXTENSION_NAME } from "$lib/distractions/extension-install";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM } from "$lib/platform";
   import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn } from "$lib/vault/welcome-cursor";
-  import { YOUTUBE_CURSOR, YOUTUBE_CURSOR_TARGETS, youtubeSceneFrame } from "$lib/vault/welcome-youtube-scene";
+  import { MUSIC_TAB_CURSOR, MUSIC_TAB_CURSOR_TARGETS, musicTabSceneFrame } from "$lib/vault/welcome-music-tab-scene";
   import WelcomeCursor from "./WelcomeCursor.svelte";
 
   /**
-   * One frame of the scene that turns on YouTube music in the browser extension: a browser drawn as in the scene that
+   * One frame of the scene that turns on one music service in the browser extension: a browser drawn as in the scene that
    * installs the extension, with its extensions menu, the extension's popup, and the question the browser asks. Every
    * style is a function of `elapsed`, with no CSS transitions.
    */
-  let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
+  let { service, elapsed, width, height }: {
+    service: MusicTabService;
+    elapsed: number;
+    width: number;
+    height: number;
+  } = $props();
 
   const { t } = getLocalization();
 
@@ -42,9 +48,11 @@
   /** The distance of the menu and the popup from the toolbar and the browser's right edge. */
   const SURFACE_INSET = 6;
   const MENU_W = 196;
+  /** The switches of the popup, in the order of the real one. */
+  const SERVICES: readonly MusicTabService[] = ["youtube", "spotify"];
   /** The popup, in the proportions of the real one. */
   const POPUP_W = 190;
-  const POPUP_H = 228;
+  const POPUP_H = 246;
   const QUESTION_MAX_W = 290;
   /** Apple's windows keep their controls on the left; other systems keep them on the right. */
   const CONTROLS_LEADING = BUILD_PLATFORM === "macos" || BUILD_PLATFORM === "ios";
@@ -54,8 +62,8 @@
 
   const canvasW = $derived(width - 2 * BEZEL);
   const canvasH = $derived(height - 2 * BEZEL);
-  const frame = $derived(youtubeSceneFrame(elapsed));
-  const hovered = (target: string) => welcomeCursorOn(YOUTUBE_CURSOR, elapsed, target);
+  const frame = $derived(musicTabSceneFrame(elapsed));
+  const hovered = (target: string) => welcomeCursorOn(MUSIC_TAB_CURSOR, elapsed, target);
 </script>
 
 {#snippet controls()}
@@ -102,16 +110,16 @@
         <span
           class={[
             "grid size-6 shrink-0 place-items-center rounded-full text-foreground",
-            (frame.menu > 0 || hovered(YOUTUBE_CURSOR_TARGETS.menu)) && "bg-foreground/10",
+            (frame.menu > 0 || hovered(MUSIC_TAB_CURSOR_TARGETS.menu)) && "bg-foreground/10",
           ]}
-          data-cursor={YOUTUBE_CURSOR_TARGETS.menu}
+          data-cursor={MUSIC_TAB_CURSOR_TARGETS.menu}
         >
           <Puzzle size={13} strokeWidth={1.8} />
         </span>
         <Menu size={12} strokeWidth={1.8} class="shrink-0" />
       </div>
 
-      <div class="flex min-h-0 flex-1 flex-col gap-3 px-6 pt-6" data-cursor={YOUTUBE_CURSOR_TARGETS.page}>
+      <div class="flex min-h-0 flex-1 flex-col gap-3 px-6 pt-6" data-cursor={MUSIC_TAB_CURSOR_TARGETS.page}>
         <span class="h-3.5 w-2/5 rounded-full bg-foreground/15"></span>
         {#each LINE_WIDTHS as lineWidth, index (index)}
           <span class="h-2 rounded-full bg-foreground/8" style:width={`${lineWidth * 100}%`}></span>
@@ -128,8 +136,8 @@
       >
         <span class="px-3 pt-0.5 pb-1.5 font-semibold">{t("vaultSetup.extension.scene.title")}</span>
         <span
-          class={["flex h-8 items-center gap-2.5 px-3", hovered(YOUTUBE_CURSOR_TARGETS.extension) && "bg-foreground/8"]}
-          data-cursor={YOUTUBE_CURSOR_TARGETS.extension}
+          class={["flex h-8 items-center gap-2.5 px-3", hovered(MUSIC_TAB_CURSOR_TARGETS.extension) && "bg-foreground/8"]}
+          data-cursor={MUSIC_TAB_CURSOR_TARGETS.extension}
         >
           <img src={appIconUrl} alt="" class="size-4 shrink-0 rounded-[22%]" draggable="false" />
           <span class="truncate">{BROWSER_EXTENSION_NAME}</span>
@@ -151,19 +159,24 @@
         style:opacity={frame.popup}
       >
         <span class="grid min-h-0 flex-1 place-items-center">
-          <span class="grid size-36 place-items-center rounded-full border-5 border-foreground/12">
+          <span class="grid size-32 place-items-center rounded-full border-5 border-foreground/12">
             <span class="h-2 w-16 rounded-full bg-foreground/20"></span>
           </span>
         </span>
-        <span class="flex h-10 shrink-0 items-center justify-between gap-2 border-t border-border px-3">
-          <span class="truncate font-medium">{t("music.youtubeAccess.switchLabel")}</span>
-          <span
-            class="relative block h-4 w-7 shrink-0 overflow-hidden rounded-full bg-foreground/20"
-            data-cursor={YOUTUBE_CURSOR_TARGETS.switch}
-          >
-            <span class="absolute inset-0 bg-primary" style:opacity={frame.enabled}></span>
-            <span class="absolute top-0.5 left-0.5 size-3 rounded-full bg-background" style:transform={`translateX(${frame.enabled * 100}%)`}></span>
-          </span>
+        <span class="flex shrink-0 flex-col border-t border-border py-1">
+          {#each SERVICES as listed (listed)}
+            {@const turning = listed === service}
+            <span class="flex h-8 items-center justify-between gap-2 px-3">
+              <span class="truncate font-medium">{t(`music.tabAccess.${listed}.switchLabel`)}</span>
+              <span
+                class="relative block h-4 w-7 shrink-0 overflow-hidden rounded-full bg-foreground/20"
+                data-cursor={turning ? MUSIC_TAB_CURSOR_TARGETS.switch : undefined}
+              >
+                {#if turning}<span class="absolute inset-0 bg-primary" style:opacity={frame.enabled}></span>{/if}
+                <span class="absolute top-0.5 left-0.5 size-3 rounded-full bg-background" style:transform={`translateX(${turning ? frame.enabled * 100 : 0}%)`}></span>
+              </span>
+            </span>
+          {/each}
         </span>
       </div>
 
@@ -175,19 +188,19 @@
       >
         <span class="flex items-center gap-2.5">
           <img src={appIconUrl} alt="" class="size-6 shrink-0 rounded-[22%]" draggable="false" />
-          <span class="text-[12px] leading-4 font-semibold">{t("music.youtubeAccess.scene.question", BROWSER_EXTENSION_NAME)}</span>
+          <span class="text-[12px] leading-4 font-semibold">{t("music.tabAccess.scene.question", BROWSER_EXTENSION_NAME)}</span>
         </span>
-        <span class="leading-4 text-muted-foreground">{t("music.youtubeAccess.scene.permission")}</span>
+        <span class="leading-4 text-muted-foreground">{t(`music.tabAccess.${service}.permission`)}</span>
         <span class="flex justify-end gap-2 font-medium">
-          <span class="flex h-6.5 items-center rounded-full border border-foreground/25 px-3.5">{t("music.youtubeAccess.scene.deny")}</span>
+          <span class="flex h-6.5 items-center rounded-full border border-foreground/25 px-3.5">{t("music.tabAccess.scene.deny")}</span>
           <span
-            class={["flex h-6.5 items-center rounded-full bg-primary px-3.5 text-primary-foreground", hovered(YOUTUBE_CURSOR_TARGETS.allow) && "opacity-90"]}
-            data-cursor={YOUTUBE_CURSOR_TARGETS.allow}
-          >{t("music.youtubeAccess.scene.allow")}</span>
+            class={["flex h-6.5 items-center rounded-full bg-primary px-3.5 text-primary-foreground", hovered(MUSIC_TAB_CURSOR_TARGETS.allow) && "opacity-90"]}
+            data-cursor={MUSIC_TAB_CURSOR_TARGETS.allow}
+          >{t("music.tabAccess.scene.allow")}</span>
         </span>
       </div>
 
-      <WelcomeCursor script={YOUTUBE_CURSOR} {elapsed} width={canvasW} size={WELCOME_CURSOR_BROWSER_SIZE_PX} />
+      <WelcomeCursor script={MUSIC_TAB_CURSOR} {elapsed} width={canvasW} size={WELCOME_CURSOR_BROWSER_SIZE_PX} />
     </div>
   </DefaultThemePalette>
 </div>

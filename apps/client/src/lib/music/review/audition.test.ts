@@ -23,7 +23,7 @@ function detail(): MusicInspectorDetail {
   return {
     item: {
       id: "review-item", identityKey: "review-item", sourceKind: "local-file", mediaKind: "audio",
-      youtubeVideoId: null, originalTitle: "Review track", originalArtist: "Artist", originalAlbum: "Album",
+      youtubeVideoId: null, spotifyTrackId: null, spotifyImageId: null, originalTitle: "Review track", originalArtist: "Artist", originalAlbum: "Album",
       originalTrackNumber: null, originalArtworkIdentity: null, youtubeResolutionState: null,
       titleOverride: null, artistOverride: null, albumOverride: null, artworkOverride: null,
       durationMs: 1000, availability: "available", reviewState: "unreviewed",

@@ -5,14 +5,14 @@ export type MusicIssueGroup =
   | "missing-local-file"
   | "root-unavailable"
   | "ambiguous-match"
-  | "youtube-unavailable"
+  | "online-unavailable"
   | "refresh-incomplete";
 
 export const MUSIC_ISSUE_GROUPS: readonly MusicIssueGroup[] = [
   "missing-local-file",
   "root-unavailable",
   "ambiguous-match",
-  "youtube-unavailable",
+  "online-unavailable",
   "refresh-incomplete",
 ];
 
@@ -20,7 +20,7 @@ export function musicIssueGroup(issue: MusicIssue): MusicIssueGroup {
   const kind = issue.issueKind.toLocaleLowerCase();
   if (kind.includes("root") && (kind.includes("missing") || kind.includes("unavailable"))) return "root-unavailable";
   if (kind.includes("ambiguous")) return "ambiguous-match";
-  if (kind.includes("youtube") || kind.includes("video")) return "youtube-unavailable";
+  if (kind.includes("youtube") || kind.includes("video") || kind.includes("spotify")) return "online-unavailable";
   if (kind.includes("refresh") || kind.includes("scan") || kind.includes("partial")) return "refresh-incomplete";
   return "missing-local-file";
 }
@@ -34,6 +34,7 @@ export type MusicIssueMessageKey = Extract<TranslationKey, `music.issueMessages.
  */
 export const MUSIC_ISSUE_MESSAGE_KEYS = {
   "youtube-unavailable": "music.issueMessages.youtubeUnavailable",
+  "spotify-unavailable": "music.issueMessages.spotifyUnavailable",
   "item-missing": "music.issueMessages.itemMissing",
   "item-ambiguous": "music.issueMessages.itemAmbiguous",
   "item-unavailable": "music.issueMessages.itemUnavailable",

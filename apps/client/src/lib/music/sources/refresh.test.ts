@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { MusicRefreshJobProgress } from "$lib/music/library/contracts";
 import {
   createMusicSourceRefreshController,
+  type MusicOnlineRefreshTarget,
   type MusicSourceRefreshTarget,
 } from "./refresh";
 
@@ -45,8 +46,8 @@ function local(collectionId: string): MusicSourceRefreshTarget {
 
 describe("music source refresh orchestration", () => {
   it("does not start online work before explicit network confirmation", async () => {
-    const refreshYouTube = vi.fn(async () => undefined);
-    const controller = createMusicSourceRefreshController(refreshYouTube, {
+    const refreshOnline = vi.fn(async () => undefined);
+    const controller = createMusicSourceRefreshController(refreshOnline, {
       startLocal: vi.fn(async (request) => progress("completed", request.jobId)),
       wait: vi.fn(async () => undefined),
     });
@@ -58,7 +59,7 @@ describe("music source refresh orchestration", () => {
     const plan = controller.prepare([youtube]);
     expect(plan.requiresNetworkConfirmation).toBe(true);
     const statuses = await controller.run(plan, { allowNetwork: false });
-    expect(refreshYouTube).not.toHaveBeenCalled();
+    expect(refreshOnline).not.toHaveBeenCalled();
     expect(statuses[0]?.state).toBe("awaiting-network-confirmation");
   });
 
@@ -66,14 +67,14 @@ describe("music source refresh orchestration", () => {
     let active = 0;
     let maximum = 0;
     const release: Array<() => void> = [];
-    const refreshYouTube = vi.fn(async (target: Extract<MusicSourceRefreshTarget, { kind: "youtube-playlist" }>) => {
+    const refreshOnline = vi.fn(async (target: MusicOnlineRefreshTarget) => {
       active += 1;
       maximum = Math.max(maximum, active);
       await new Promise<void>((resolve) => release.push(resolve));
       active -= 1;
       if (target.collectionId === "youtube-fail") throw new Error("Private playlist");
     });
-    const controller = createMusicSourceRefreshController(refreshYouTube, {}, 2);
+    const controller = createMusicSourceRefreshController(refreshOnline, {}, 2);
     const targets = ["youtube-a", "youtube-fail", "youtube-c"].map((collectionId) => ({
       collectionId,
       kind: "youtube-playlist" as const,
@@ -89,6 +90,31 @@ describe("music source refresh orchestration", () => {
     expect(maximum).toBe(2);
     expect(statuses.find((status) => status.collectionId === "youtube-fail")?.state).toBe("failed");
     expect(statuses.filter((status) => status.state === "completed")).toHaveLength(2);
+  });
+
+  it("reads Spotify playlists one at a time", async () => {
+    const reading: string[] = [];
+    let maximum = 0;
+    const release: Array<() => void> = [];
+    const controller = createMusicSourceRefreshController(async ({ collectionId }) => {
+      reading.push(collectionId);
+      maximum = Math.max(maximum, reading.length);
+      await new Promise<void>((resolve) => release.push(resolve));
+      reading.splice(reading.indexOf(collectionId), 1);
+    }, {}, 4);
+    const targets = ["a", "b", "c"].map((collectionId) => ({
+      collectionId,
+      kind: "spotify-playlist" as const,
+      name: collectionId,
+    }));
+    const running = controller.run(controller.prepare(targets), { allowNetwork: true });
+    for (const { collectionId } of targets) {
+      await vi.waitFor(() => expect(reading).toEqual([collectionId]));
+      release.shift()?.();
+    }
+
+    expect((await running).every((status) => status.state === "completed")).toBe(true);
+    expect(maximum).toBe(1);
   });
 
   it("polls only an explicitly started local job and can cancel it", async () => {

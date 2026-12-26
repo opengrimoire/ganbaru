@@ -449,7 +449,7 @@ class MusicPlayerStore {
       this.activeQueueItemIds = value.queue.map((entry) => entry.itemId ?? "");
       this.savedQueueEntries = value.playlistId ? value.queue.map((entry) => ({
         membershipId: entry.membershipId ?? "", itemId: entry.itemId ?? "", identityKey: entry.source.identity, source: entry.source,
-        sourceKind: entry.source.kind === "local-file" ? "local-file" : "youtube-video", availability: entry.availability,
+        sourceKind: entry.source.kind, availability: entry.availability,
         youtubeResolutionState: null, weight: entry.weight, enabled: entry.enabled,
         snoozedUntil: entry.snoozedUntil, snoozedIndefinitely: entry.snoozedIndefinitely,
         skipRanges: entry.skipRanges.map((range, ordinal) => ({ ...range, membershipId: entry.membershipId ?? "", ordinal })),

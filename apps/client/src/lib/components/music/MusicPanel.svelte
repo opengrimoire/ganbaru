@@ -22,7 +22,7 @@
   import MusicContextNotice from "./MusicContextNotice.svelte";
   import MusicMobileSheet from "./mobile/MusicMobileSheet.svelte";
   import MusicSoundscapeControl from "$lib/components/music/soundscape/MusicSoundscapeControl.svelte";
-  import YouTubeAccessGuide from "$lib/components/music/YouTubeAccessGuide.svelte";
+  import MusicTabAccessGuide from "$lib/components/music/MusicTabAccessGuide.svelte";
   import MusicBuilderDialog from "$lib/components/music/builder/MusicBuilderDialog.svelte";
   import MusicPreparationActivity from "$lib/components/music/builder/MusicPreparationActivity.svelte";
   import { revealLocalFile } from "$lib/api/music";
@@ -84,8 +84,8 @@
         ? t("music.nativeSession.turnOn")
         : t("music.nativeSession.setUpExtension"),
   );
-  /** Whether the dialog that turns on YouTube music is open over the player. */
-  let youtubeAccessOpen = $state(false);
+  /** The music service that the dialog over the player turns on. */
+  let accessService = $state<MusicTabService | null>(null);
 
   let musicHeader = $state<HTMLElement | null>(null);
   let mediaSurface = $state<HTMLElement | null>(null);
@@ -519,11 +519,11 @@
 
   function handleKeydown(event: KeyboardEvent): void {
     if (!visible) return;
-    if (youtubeAccessOpen) {
+    if (accessService) {
       // The guide replaces its steps by itself, which can leave the focus outside the dialog.
       if (event.key !== "Escape") return;
       claimKeyboardShortcut(event);
-      youtubeAccessOpen = false;
+      accessService = null;
       return;
     }
     if (event.target instanceof HTMLElement && event.target.closest("[data-music-track-preferences-open]")) return;
@@ -672,7 +672,7 @@
 
   function runIssueAction(): void {
     if (issueAction?.kind === "show-tab") void player.showTab(issueAction.service);
-    else if (issueAction?.kind === "turn-on") youtubeAccessOpen = true;
+    else if (issueAction?.kind === "turn-on") accessService = issueAction.service;
     else openExtensionSettings();
   }
 
@@ -1336,19 +1336,19 @@
   </div>
 {/if}
 
-{#if visible && youtubeAccessOpen}
+{#if visible && accessService}
   <MusicBuilderDialog
-    title={t("music.youtubeAccess.title")}
-    titleId="music-youtube-access-title"
+    title={t(`music.tabAccess.${accessService}.title`)}
+    titleId="music-tab-access-title"
     size="large"
-    onDismiss={() => { youtubeAccessOpen = false; }}
+    onDismiss={() => { accessService = null; }}
   >
-    <YouTubeAccessGuide onGranted={() => { youtubeAccessOpen = false; }} />
+    <MusicTabAccessGuide service={accessService} onGranted={() => { accessService = null; }} />
     {#snippet footer()}
       <button
         type="button"
         class="inline-flex min-h-12 items-center rounded-md border border-border bg-card px-4 text-sm font-medium text-foreground hover:bg-accent"
-        onclick={() => { youtubeAccessOpen = false; }}
+        onclick={() => { accessService = null; }}
       >{t("common.close")}</button>
     {/snippet}
   </MusicBuilderDialog>

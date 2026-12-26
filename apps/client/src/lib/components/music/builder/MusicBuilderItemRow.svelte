@@ -83,7 +83,7 @@
   ></button>
   <span class={cn("music-builder-artwork pointer-events-none relative z-1", youtubeArtwork && "music-builder-artwork-youtube")}>
     <MusicArtworkThumbnail {item} {bindings} />
-    {#if !youtubeArtwork}<span class:playing class="music-builder-play-overlay">{#if playing}<Pause size={14} fill="currentColor" strokeWidth={1.5} />{:else}<Play size={14} fill="currentColor" strokeWidth={1.5} />{/if}</span>{/if}
+    {#if !youtubeArtwork}<span class:playing={playing || starting} class="music-builder-play-overlay">{#if starting}<LoaderCircle size={14} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playing}<Pause size={14} fill="currentColor" strokeWidth={1.5} />{:else}<Play size={14} fill="currentColor" strokeWidth={1.5} />{/if}</span>{/if}
   </span>
 
   <div class="pointer-events-none relative z-1 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(5rem,0.65fr)] items-center gap-3 text-left max-[470px]:grid-cols-1 max-[470px]:gap-0.5">

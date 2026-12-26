@@ -444,11 +444,11 @@ export default defineConfig({
           ? "src/lib/vault/welcome-extension-loader.mobile.ts"
           : "src/lib/vault/welcome-extension-loader.ts",
       ),
-      "$lib/vault/welcome-youtube-loader": path.resolve(
+      "$lib/vault/welcome-music-tab-loader": path.resolve(
         configDir,
         isMobileBuild
-          ? "src/lib/vault/welcome-youtube-loader.mobile.ts"
-          : "src/lib/vault/welcome-youtube-loader.ts",
+          ? "src/lib/vault/welcome-music-tab-loader.mobile.ts"
+          : "src/lib/vault/welcome-music-tab-loader.ts",
       ),
       "$lib/vault/welcome-agents-loader": path.resolve(
         configDir,
@@ -540,11 +540,11 @@ export default defineConfig({
           ? "src/lib/stores/music-player/track-artwork.mobile.ts"
           : "src/lib/stores/music-player/track-artwork.ts",
       ),
-      "$lib/components/music/YouTubeAccessGuide.svelte": path.resolve(
+      "$lib/components/music/MusicTabAccessGuide.svelte": path.resolve(
         configDir,
         isMobileBuild
-          ? "src/lib/components/music/YouTubeAccessGuide.mobile.svelte"
-          : "src/lib/components/music/YouTubeAccessGuide.svelte",
+          ? "src/lib/components/music/MusicTabAccessGuide.mobile.svelte"
+          : "src/lib/components/music/MusicTabAccessGuide.svelte",
       ),
       "$lib/components/music/builder/MusicItemRepairDialog.svelte": path.resolve(
         configDir,

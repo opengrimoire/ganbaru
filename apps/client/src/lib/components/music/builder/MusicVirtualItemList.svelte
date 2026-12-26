@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { LocalRootBinding, MusicItemListEntry, MusicWeight } from "$lib/music/library/contracts";
   import { musicVirtualWindow, revealMusicVirtualIndex } from "$lib/music/builder/virtual-window";
@@ -96,7 +97,7 @@
       position={windowed.startIndex + visibleIndex + 1}
       setSize={items.length}
       playing={playbackActive && item.id === playingItemId}
-      starting={item.sourceKind === "youtube-video" && item.id === startingItemId}
+      starting={isOnlineMusicSourceKind(item.sourceKind) && item.id === startingItemId}
       {onTogglePlayback}
       {onShowLocation}
       {onSnooze}

@@ -1,16 +1,21 @@
+import type { MusicTabService } from "$lib/api/music";
 import type {
+  MusicCollectionKind,
   MusicItemListEntry,
+  MusicLibrarySourceKind,
   MusicSourceCollection,
   MusicSourceSummary,
 } from "$lib/music/library/contracts";
 
 export const LOCAL_MUSIC_SOURCE_ID = "source-group:local";
 export const YOUTUBE_MUSIC_SOURCE_ID = "source-group:youtube";
+export const SPOTIFY_MUSIC_SOURCE_ID = "source-group:spotify";
 export const SAVED_YOUTUBE_VIDEOS_ID = "source-collection:youtube-saved-videos";
+export const SAVED_SPOTIFY_SONGS_ID = "source-collection:spotify-saved-songs";
 export const UNLINKED_LOCAL_FILES_ID = "source-collection:local-unlinked";
 
 export type MusicSourceBrowserKind = "group" | "collection" | "folder";
-export type MusicSourceBrowserType = "local" | "youtube";
+export type MusicSourceBrowserType = "local" | MusicTabService;
 
 export interface MusicSourceBrowserNode {
   id: string;
@@ -19,7 +24,7 @@ export interface MusicSourceBrowserNode {
   name: string;
   /** Name the path at the top of Sources shows, which leaves out what only the list needs, such as "(this device)". */
   pathName: string;
-  /** Another device whose local music group holds the node, or null for this device, unlinked files, and YouTube. */
+  /** Another device whose local music group holds the node, or null for this device, unlinked files, and online services. */
   deviceId: string | null;
   collectionId: string | null;
   rootId: string | null;
@@ -33,6 +38,8 @@ export interface MusicSourceBrowserNode {
 export interface MusicSourceBrowserNames {
   youtube: string;
   savedVideos: string;
+  spotify: string;
+  savedSongs: string;
   unlinkedFiles: string;
 }
 
@@ -201,9 +208,70 @@ function localDeviceGroup(
   return group;
 }
 
+/** Where Sources lists the items of an online service. */
+interface OnlineSourceService {
+  sourceType: MusicTabService;
+  groupId: string;
+  itemKind: MusicLibrarySourceKind;
+  collectionKind: MusicCollectionKind;
+  /** The collection of the items that belong to no saved playlist. */
+  savedId: string;
+  savedName: "savedVideos" | "savedSongs";
+}
+
+const ONLINE_SOURCE_SERVICES: readonly OnlineSourceService[] = [
+  {
+    sourceType: "youtube",
+    groupId: YOUTUBE_MUSIC_SOURCE_ID,
+    itemKind: "youtube-video",
+    collectionKind: "youtube-playlist",
+    savedId: SAVED_YOUTUBE_VIDEOS_ID,
+    savedName: "savedVideos",
+  },
+  {
+    sourceType: "spotify",
+    groupId: SPOTIFY_MUSIC_SOURCE_ID,
+    itemKind: "spotify-track",
+    collectionKind: "spotify-playlist",
+    savedId: SAVED_SPOTIFY_SONGS_ID,
+    savedName: "savedSongs",
+  },
+];
+
+/** Builds the group of one online service: its playlists, then the items that belong to none of them. */
+function onlineServiceGroup(
+  service: OnlineSourceService,
+  items: readonly MusicItemListEntry[],
+  collections: readonly MusicSourceCollection[],
+  summaryById: ReadonlyMap<string, MusicSourceSummary>,
+  names: MusicSourceBrowserNames,
+): MutableNode {
+  const { sourceType } = service;
+  const root = mutableNode(service.groupId, "group", sourceType, names[sourceType]);
+  const serviceItems = items.filter((item) => item.sourceKind === service.itemKind);
+  const playlists = collections.filter((entry) => entry.kind === service.collectionKind);
+  const playlistIds = new Set(playlists.map((collection) => collection.id));
+  for (const collection of playlists) {
+    const node = mutableNode(`source-collection:${collection.id}`, "collection", sourceType, collection.name, collection.id);
+    node.issueCount = summaryIssues(summaryById, collection.id);
+    node.directItems.push(...serviceItems.filter((item) => item.sourceCollectionIds.includes(collection.id)));
+    root.children.set(collection.id, node);
+  }
+  const saved = serviceItems.filter((item) => !item.sourceCollectionIds.some((id) => playlistIds.has(id)));
+  if (saved.length > 0 || playlists.length === 0) {
+    const node = mutableNode(service.savedId, "collection", sourceType, names[service.savedName]);
+    node.directItems.push(...saved);
+    root.children.set(node.id, node);
+  }
+  for (const summary of summaryById.values()) {
+    if (summary.kind === service.collectionKind) root.issueCount += summary.openIssueCount;
+  }
+  return root;
+}
+
 /**
  * Projects canonical library items into Sources: one local music group per device, this device first, then the local
- * files of no listed source folder, which belong to no device, then the YouTube group. A root linked on several
+ * files of no listed source folder, which belong to no device, then one group per online service. A root linked on several
  * devices shows under each of them.
  */
 export function buildMusicSourceBrowser(
@@ -214,9 +282,7 @@ export function buildMusicSourceBrowser(
   localGroups: MusicSourceLocalGroups,
 ): MusicSourceBrowserNode[] {
   const summaryById = new Map(summaries.map((summary) => [summary.id, summary]));
-  const youtubeRoot = mutableNode(YOUTUBE_MUSIC_SOURCE_ID, "group", "youtube", names.youtube);
   const localItems = items.filter((item) => item.sourceKind === "local-file");
-  const youtubeItems = items.filter((item) => item.sourceKind === "youtube-video");
   const rootCollections = collections.filter((entry) => entry.kind === "local-root" && entry.localRootId);
   const otherDevices = localGroups.otherDevices
     .toSorted((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
@@ -250,38 +316,8 @@ export function buildMusicSourceBrowser(
     unlinkedRoots.push(node);
   }
 
-  const youtubeCollections = collections.filter((entry) => entry.kind === "youtube-playlist");
-  const youtubeCollectionIds = new Set(youtubeCollections.map((collection) => collection.id));
-  for (const collection of youtubeCollections) {
-    const node = mutableNode(
-      `source-collection:${collection.id}`,
-      "collection",
-      "youtube",
-      collection.name,
-      collection.id,
-    );
-    node.issueCount = summaryIssues(summaryById, collection.id);
-    node.directItems.push(...youtubeItems.filter((item) => item.sourceCollectionIds.includes(collection.id)));
-    youtubeRoot.children.set(collection.id, node);
-  }
-
-  const savedVideos = youtubeItems.filter((item) =>
-    !item.sourceCollectionIds.some((collectionId) => youtubeCollectionIds.has(collectionId)));
-  if (savedVideos.length > 0 || youtubeCollections.length === 0) {
-    const node = mutableNode(
-      SAVED_YOUTUBE_VIDEOS_ID,
-      "collection",
-      "youtube",
-      names.savedVideos,
-    );
-    node.directItems.push(...savedVideos);
-    youtubeRoot.children.set(node.id, node);
-  }
-
-  youtubeRoot.directItems = youtubeItems.filter((item) => !youtubeRoot.children.size);
-  youtubeRoot.issueCount = summaries.filter((summary) => summary.kind === "youtube-playlist")
-    .reduce((total, summary) => total + summary.openIssueCount, 0);
-  return [thisDeviceRoot, ...otherDeviceRoots, ...unlinkedRoots, youtubeRoot].map(freezeTree);
+  const onlineRoots = ONLINE_SOURCE_SERVICES.map((service) => onlineServiceGroup(service, items, collections, summaryById, names));
+  return [thisDeviceRoot, ...otherDeviceRoots, ...unlinkedRoots, ...onlineRoots].map(freezeTree);
 }
 
 /** Finds one node in the source tree. */

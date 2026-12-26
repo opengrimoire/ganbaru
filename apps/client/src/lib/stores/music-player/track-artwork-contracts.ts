@@ -12,8 +12,15 @@ export interface YouTubeMusicArtworkTrack {
   videoId: string;
 }
 
+/** A Spotify song whose cover the player shows while a browser tab plays it. */
+export interface SpotifyMusicArtworkTrack {
+  kind: "spotify-track";
+  /** Cover of the song, or null while no page has reported one. */
+  imageId: string | null;
+}
+
 /** The track whose cover the player shows. */
-export type MusicArtworkTrack = LocalMusicArtworkTrack | YouTubeMusicArtworkTrack;
+export type MusicArtworkTrack = LocalMusicArtworkTrack | YouTubeMusicArtworkTrack | SpotifyMusicArtworkTrack;
 
 /** Finds the cover of a track and returns a URL an image can show, or null when it has none. */
 export type MusicTrackArtworkLoader<Track extends MusicArtworkTrack = MusicArtworkTrack> = (

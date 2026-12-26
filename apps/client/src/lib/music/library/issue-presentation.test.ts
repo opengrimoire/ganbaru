@@ -13,7 +13,8 @@ describe("music issue presentation", () => {
     ["missing-local-file", "missing-local-file"],
     ["root-unavailable", "root-unavailable"],
     ["ambiguous-match", "ambiguous-match"],
-    ["youtube-unavailable", "youtube-unavailable"],
+    ["youtube-unavailable", "online-unavailable"],
+    ["spotify-unavailable", "online-unavailable"],
     ["refresh-partial", "refresh-incomplete"],
   ] as const)("maps %s to %s", (kind, expected) => {
     expect(musicIssueGroup(issue(kind))).toBe(expected);
@@ -32,7 +33,7 @@ describe("music issue presentation", () => {
     ]);
     expect([...grouped.keys()]).toEqual([
       "missing-local-file",
-      "youtube-unavailable",
+      "online-unavailable",
       "refresh-incomplete",
     ]);
   });

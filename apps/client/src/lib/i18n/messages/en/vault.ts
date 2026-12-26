@@ -198,9 +198,10 @@ export const vaultSetup = {
       showFullUrls: "Always show full URLs",
     },
   },
-  youtube: {
-    headline: "Play YouTube music in your browser",
-    installFirst: "After you install the extension, turn on YouTube music in it.",
+  musicTabs: {
+    headline: "Play YouTube and Spotify in your browser",
+    installFirst: "After you install the extension, turn on YouTube or Spotify music in it.",
+    turnOn: "Turn on YouTube or Spotify music in the Ganbaru extension.",
   },
   agents: {
     headline: "Use the AI agents you already have",

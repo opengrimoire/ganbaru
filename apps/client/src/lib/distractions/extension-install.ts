@@ -1,3 +1,4 @@
+import type { MusicTabService } from "$lib/api/music";
 import type { DistractionsExtensionStatus } from "$lib/api/distractions";
 
 /** Every supported browser opens its extensions page from this address. */
@@ -32,15 +33,17 @@ export function extensionSetupView(
  * - `reload` when an extension connected without reporting it, since the browser still runs an older version.
  * - `install` when no extension has ever connected, or the status cannot be read.
  */
-export type YouTubeAccessView = "checking" | "granted" | "turn-on" | "reload" | "install";
+export type MusicTabAccessView = "checking" | "granted" | "turn-on" | "reload" | "install";
 
-/** Picks the YouTube access view from the last status read and whether the first read failed. */
-export function youtubeAccessView(
-  status: Pick<DistractionsExtensionStatus, "connected" | "lastSeenAt" | "youtubeAccess"> | null,
+/** Picks the view of one music service from the last status read and whether the first read failed. */
+export function musicTabAccessView(
+  service: MusicTabService,
+  status: Pick<DistractionsExtensionStatus, "connected" | "lastSeenAt" | "youtubeAccess" | "spotifyAccess"> | null,
   failed: boolean,
-): YouTubeAccessView {
+): MusicTabAccessView {
   if (!status) return failed ? "install" : "checking";
-  if (status.youtubeAccess !== null) return status.youtubeAccess ? "granted" : "turn-on";
+  const access = service === "youtube" ? status.youtubeAccess : status.spotifyAccess;
+  if (access !== null) return access ? "granted" : "turn-on";
   return status.connected || status.lastSeenAt !== null ? "reload" : "install";
 }
 

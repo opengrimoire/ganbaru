@@ -16,6 +16,8 @@ pub struct DistractionsExtensionConnectionFile {
     /// Whether the user turned YouTube on in the extension. Extensions without that switch do
     /// not say.
     pub youtube_access: Option<bool>,
+    /// Whether the user turned Spotify on in the extension.
+    pub spotify_access: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -26,6 +28,8 @@ pub struct DistractionsExtensionStatus {
     pub last_message_type: Option<String>,
     /// The last known answer, also while the extension is disconnected.
     pub youtube_access: Option<bool>,
+    /// The last known answer, also while the extension is disconnected.
+    pub spotify_access: Option<bool>,
     pub checked_at: String,
     pub stale_seconds: i64,
     pub reason: Option<String>,

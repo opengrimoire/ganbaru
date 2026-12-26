@@ -21,6 +21,7 @@
  * @property {string} sessionPaused
  * @property {string} closeTab
  * @property {string} youtubeMusic
+ * @property {string} spotifyMusic
  */
 
 /** @type {Messages} */
@@ -49,6 +50,7 @@ const en = {
   sessionPaused: "Session paused",
   closeTab: "Close tab",
   youtubeMusic: "YouTube music",
+  spotifyMusic: "Spotify music",
 };
 
 /** @type {Messages} */
@@ -77,6 +79,7 @@ const es = {
   sessionPaused: "Sesión en pausa",
   closeTab: "Cerrar pestaña",
   youtubeMusic: "Música de YouTube",
+  spotifyMusic: "Música de Spotify",
 };
 
 /**

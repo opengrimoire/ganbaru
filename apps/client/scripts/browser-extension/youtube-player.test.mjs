@@ -1,172 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { withYouTubeAccess } from "../../../../extensions/chromium/youtube-access.js";
-import { createYouTubePlayer } from "../../../../extensions/chromium/youtube-player.js";
+import { withMusicAccess } from "../../../../extensions/chromium/music-access.js";
 import { playlistUrl, watchUrl } from "../../../../extensions/chromium/youtube-page.js";
+import { HOME_TAB, fakePort, settle, setup } from "./browser-fakes.mjs";
 
 const VIDEO = "dQw4w9WgXcQ";
 const NEXT_VIDEO = "jNQXAC9IVRw";
-const HOME_TAB = 1;
-
-function eventSource() {
-  const listeners = new Set();
-  return {
-    addListener: (listener) => listeners.add(listener),
-    fire: (...args) => {
-      for (const listener of listeners) listener(...args);
-    },
-  };
-}
-
-function fakePort(overrides = {}) {
-  return {
-    sent: [],
-    postMessage(message) {
-      this.sent.push(message);
-    },
-    disconnect: vi.fn(),
-    onMessage: eventSource(),
-    onDisconnect: eventSource(),
-    ...overrides,
-  };
-}
-
-/** Lets the queued tab work finish. */
-async function settle() {
-  for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
-}
-
-/** A browser with one window, whose tabs commit each navigation at once. */
-function fakeBrowser() {
-  const tabs = new Map([[HOME_TAB, { id: HOME_TAB, windowId: 1, url: "https://example.com/", active: true, pinned: false }]]);
-  const stored = {};
-  let nextTabId = 10;
-  const nativePorts = [];
-  const pageData = new Map();
-  const onCommitted = eventSource();
-  const onDOMContentLoaded = eventSource();
-  const onRemoved = eventSource();
-  const access = { granted: true };
-
-  function activate(tab) {
-    for (const other of tabs.values()) other.active = other === tab;
-  }
-
-  function navigate(tab, url) {
-    tab.url = url;
-    void Promise.resolve().then(() => {
-      onCommitted.fire({ frameId: 0, tabId: tab.id, url });
-      onDOMContentLoaded.fire({ frameId: 0, tabId: tab.id, url });
-    });
-  }
-
-  const browser = {
-    runtime: {
-      id: "extension",
-      getURL: (path) => `chrome-extension://extension/${path}`,
-      lastError: undefined,
-      onConnect: eventSource(),
-      getManifest: () => ({ version: "9.9.9" }),
-      connectNative: vi.fn(() => {
-        const port = fakePort();
-        nativePorts.push(port);
-        return port;
-      }),
-    },
-    permissions: {
-      contains: vi.fn(async () => access.granted),
-      onAdded: eventSource(),
-      onRemoved: eventSource(),
-    },
-    storage: {
-      session: {
-        get: vi.fn(async (key) => ({ [key]: stored[key] })),
-        set: vi.fn(async (values) => Object.assign(stored, values)),
-        remove: vi.fn(async (key) => {
-          delete stored[key];
-        }),
-      },
-    },
-    windows: {
-      getLastFocused: vi.fn(async () => ({ id: 1, incognito: false })),
-      create: vi.fn(async ({ url }) => ({ tabs: [await browser.tabs.create({ url, active: true })] })),
-      get: vi.fn(async (windowId) => ({ id: windowId, state: "normal" })),
-      update: vi.fn(async () => undefined),
-    },
-    tabs: {
-      onRemoved,
-      get: vi.fn(async (tabId) => {
-        const tab = tabs.get(tabId);
-        if (!tab) throw new Error("No tab");
-        return { ...tab };
-      }),
-      query: vi.fn(async (query) =>
-        [...tabs.values()].filter(
-          (tab) =>
-            (query.active === undefined || tab.active === query.active)
-            && (query.pinned === undefined || tab.pinned === query.pinned),
-        )),
-      create: vi.fn(async ({ url, active, pinned = false }) => {
-        const tab = { id: nextTabId, windowId: 1, url: "", active: false, pinned };
-        nextTabId += 1;
-        tabs.set(tab.id, tab);
-        if (active) activate(tab);
-        navigate(tab, url);
-        return { ...tab };
-      }),
-      update: vi.fn(async (tabId, changes) => {
-        const tab = tabs.get(tabId);
-        if (!tab) throw new Error("No tab");
-        if (changes.active) activate(tab);
-        if (changes.url) navigate(tab, changes.url);
-        return { ...tab };
-      }),
-      remove: vi.fn(async (tabId) => {
-        tabs.delete(tabId);
-        onRemoved.fire(tabId);
-      }),
-    },
-    scripting: {
-      executeScript: vi.fn(async ({ target, func }) => {
-        if (!func) return [{}];
-        const data = pageData.get(tabs.get(target.tabId).url);
-        return [{ result: data === undefined ? null : JSON.stringify(data) }];
-      }),
-    },
-    webNavigation: { onCommitted, onDOMContentLoaded, onHistoryStateUpdated: eventSource() },
-  };
-  return { browser, tabs, stored, nativePorts, pageData, access };
-}
-
-function setup() {
-  const environment = fakeBrowser();
-  const timers = [];
-  const player = createYouTubePlayer({
-    browser: environment.browser,
-    hostName: "host",
-    setTimer: (callback) => timers.push(callback),
-    clearTimer: () => undefined,
-  });
-
-  function connectApp() {
-    player.connect();
-    const port = environment.nativePorts.at(-1);
-    port.onMessage.fire({ type: "welcome" });
-    port.sent.length = 0;
-    return port;
-  }
-
-  function connectPage(tabId) {
-    const page = fakePort({
-      name: "youtube-tab",
-      sender: { id: "extension", frameId: 0, tab: { id: tabId } },
-    });
-    environment.browser.runtime.onConnect.fire(page);
-    return page;
-  }
-
-  return { ...environment, player, timers, connectApp, connectPage };
-}
 
 function loadCommand(overrides = {}) {
   return {
@@ -192,12 +31,12 @@ function pageState(status, overrides = {}) {
   return {
     type: "state",
     generation: 1,
-    videoId: VIDEO,
+    mediaId: VIDEO,
     status,
     positionMs: 1000,
     durationMs: 200_000,
     title: "Song",
-    channel: "Artist",
+    creator: "Artist",
     ad: false,
     ...overrides,
   };
@@ -245,7 +84,7 @@ describe("YouTube player connection", () => {
   it("pauses the tab when the app is gone", async () => {
     const { app, page } = await playing();
     app.onDisconnect.fire();
-    expect(page.sent.at(-1)).toEqual({ type: "pause", generation: 1 });
+    expect(page.sent.at(-1)).toEqual({ type: "detach", pause: true });
   });
 });
 
@@ -262,7 +101,7 @@ describe("YouTube player tab", () => {
       {
         type: "load",
         generation: 1,
-        videoId: VIDEO,
+        mediaId: VIDEO,
         positionMs: 5000,
         playing: true,
         volume: 0.5,
@@ -314,7 +153,7 @@ describe("YouTube player tab", () => {
     expect(tab).toMatchObject({ url: watchUrl(NEXT_VIDEO), active: true });
     const page = context.connectPage(tab.id);
     expect(page.sent[0].played).toBe(false);
-    page.onMessage.fire(pageState("playing", { generation: 2, videoId: NEXT_VIDEO }));
+    page.onMessage.fire(pageState("playing", { generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     expect(context.tabs.get(HOME_TAB).active).toBe(true);
     expect(context.stored.youtubeTab.played).toBe(true);
@@ -422,7 +261,7 @@ describe("YouTube player tab", () => {
   it("finds its tab again after the worker restarted", async () => {
     const context = setup();
     const tab = await context.browser.tabs.create({ url: watchUrl(VIDEO), pinned: true });
-    context.stored.youtubeTab = { tabId: tab.id, videoId: VIDEO, played: true };
+    context.stored.youtubeTab = { tabId: tab.id, mediaId: VIDEO, played: true };
     context.connectApp().onMessage.fire(loadCommand({ mediaId: NEXT_VIDEO }));
     await settle();
     expect(context.tabs.size).toBe(2);
@@ -530,7 +369,7 @@ describe("YouTube access", () => {
     await grant(context);
     expect(openUrls(context.tabs)).toEqual(["https://example.com/", watchUrl(NEXT_VIDEO)]);
     const page = context.connectPage(managedTab(context.tabs).id);
-    page.onMessage.fire(pageState("playing", { generation: 2, videoId: NEXT_VIDEO }));
+    page.onMessage.fire(pageState("playing", { generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     expect(context.tabs.get(HOME_TAB).active).toBe(true);
   });
@@ -576,11 +415,11 @@ describe("YouTube access", () => {
 
   it("goes with every message to the native host, which keeps only the newest one", async () => {
     const { browser, access } = setup();
-    expect(await withYouTubeAccess(browser.permissions, { type: "decide_url", host: "a.com" }))
-      .toEqual({ type: "decide_url", host: "a.com", youtubeAccess: true });
+    expect(await withMusicAccess(browser.permissions, { type: "decide_url", host: "a.com" }))
+      .toEqual({ type: "decide_url", host: "a.com", youtubeAccess: true, spotifyAccess: true });
     access.granted = false;
-    expect(await withYouTubeAccess(browser.permissions, { type: "get_state" }))
-      .toEqual({ type: "get_state", youtubeAccess: false });
+    expect(await withMusicAccess(browser.permissions, { type: "get_state" }))
+      .toEqual({ type: "get_state", youtubeAccess: false, spotifyAccess: false });
   });
 });
 

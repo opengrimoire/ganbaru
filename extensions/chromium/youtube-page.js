@@ -1,7 +1,8 @@
+import { pageText } from "./page-values.js";
+
 const YOUTUBE_ORIGIN = "https://www.youtube.com";
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const PLAYLIST_ID = /^[A-Za-z0-9_-]{2,64}$/;
-const MAX_TEXT_LENGTH = 500;
 const MAX_PLAYLIST_VIDEOS = 200;
 
 /**
@@ -68,18 +69,6 @@ export function playlistIdFromUrl(url) {
   if (!parsed || (parsed.pathname !== "/watch" && parsed.pathname !== "/playlist")) return null;
   const playlistId = parsed.searchParams.get("list");
   return isPlaylistId(playlistId) ? playlistId : null;
-}
-
-/**
- * Bounds text read from a page.
- *
- * @param {unknown} value Page text.
- * @returns {string | null} The trimmed text, or null when there is none.
- */
-export function pageText(value) {
-  if (typeof value !== "string") return null;
-  const text = value.trim().slice(0, MAX_TEXT_LENGTH);
-  return text || null;
 }
 
 /**

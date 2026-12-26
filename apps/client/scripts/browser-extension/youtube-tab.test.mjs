@@ -95,7 +95,7 @@ function openPage({ playability = "OK", visible = true } = {}) {
       port.onMessage.fire({
         type: "load",
         generation: 1,
-        videoId: VIDEO,
+        mediaId: VIDEO,
         positionMs: 0,
         playing: true,
         volume: 0.4,
@@ -135,7 +135,7 @@ describe("YouTube tab script", () => {
       positionMs: 30_000,
       durationMs: 200_000,
       title: "Song",
-      channel: "Artist",
+      creator: "Artist",
       ad: false,
     });
   });

@@ -4,7 +4,6 @@ import {
   firstPlaylistVideo,
   isPlaylistId,
   isVideoId,
-  pageText,
   playlistIdFromUrl,
   playlistUrl,
   readPlaylistPanel,
@@ -107,12 +106,9 @@ describe("YouTube page data", () => {
     });
   });
 
-  it("bounds the number of videos and the length of text", () => {
+  it("bounds the number of videos", () => {
     const page = watchPage({ contents: Array.from({ length: 250 }, () => panelVideo(VIDEO)) });
     expect(readPlaylistPanel(page).items).toHaveLength(200);
-    expect(pageText("x".repeat(600))).toHaveLength(500);
-    expect(pageText("   ")).toBeNull();
-    expect(pageText(12)).toBeNull();
   });
 
   it("returns nothing for a page without a playlist panel", () => {

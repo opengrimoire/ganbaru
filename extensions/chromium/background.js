@@ -1,8 +1,8 @@
 import { HOST_NAME } from "./host-config.js";
 import { createActiveUsageTracker } from "./active-usage.js";
 import { decisionUrl, hostFromUrl, isSupportedPageUrl } from "./page-url.js";
-import { withYouTubeAccess } from "./youtube-access.js";
-import { createYouTubePlayer } from "./youtube-player.js";
+import { withMusicAccess } from "./music-access.js";
+import { createMusicPlayer } from "./music-player.js";
 
 const BLOCKED_PAGE_STORAGE_PREFIX = "blockedPage:";
 const ACTIVE_USAGE_STORAGE_KEY = "activeUsage";
@@ -10,10 +10,10 @@ const USAGE_IDLE_THRESHOLD_SECONDS = 60;
 const BLOCKED_PAGE_RELEASE_CONFIRMATION_MS = 3000;
 const recentRedirects = new Map();
 let lastEnforcementStateKey = "";
-const youtubePlayer = createYouTubePlayer({ browser: chrome, hostName: HOST_NAME });
+const musicPlayer = createMusicPlayer({ browser: chrome, hostName: HOST_NAME });
 
 async function sendNativeMessage(message) {
-  const report = await withYouTubeAccess(chrome.permissions, message);
+  const report = await withMusicAccess(chrome.permissions, message);
   return new Promise((resolve) => {
     chrome.runtime.sendNativeMessage(HOST_NAME, report, (response) => {
       const error = chrome.runtime.lastError;
@@ -75,12 +75,12 @@ async function clearActiveUsage() {
 
 /**
  * Rechecks the open tabs when the session or the rules changed since the last answer, and connects
- * the YouTube player when the app waits for one.
+ * the music player when the app waits for one.
  *
  * @param {Record<string, unknown> | undefined} status Answer of the native host.
  */
 function applyStatus(status) {
-  if (status?.player_endpoint === true) youtubePlayer.connect();
+  if (status?.player_endpoint === true) musicPlayer.connect();
   const nextEnforcementStateKey = [
     status?.active === true ? "1" : "0",
     status?.paused === true ? "1" : "0",
@@ -297,7 +297,7 @@ function blockedPageUrl(blockedPageId) {
 async function decideAndRedirect(tabId, url) {
   if (!isSupportedPageUrl(url)) return;
   const host = hostFromUrl(url);
-  if (!host || youtubePlayer.ownsPage(tabId, url)) return;
+  if (!host || musicPlayer.ownsPage(tabId, url)) return;
   const redirectKey = `${tabId}:${url}`;
   const lastRedirectAtMs = recentRedirects.get(redirectKey);
   if (typeof lastRedirectAtMs === "number" && Date.now() - lastRedirectAtMs < 3000) return;
@@ -308,7 +308,7 @@ async function decideAndRedirect(tabId, url) {
   if (!decision || decision.blocked !== true) return;
   // The player may have sent its tab to the next song while the decision was on its way.
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab || youtubePlayer.ownsPage(tabId, tab.pendingUrl ?? tab.url)) return;
+  if (!tab || musicPlayer.ownsPage(tabId, tab.pendingUrl ?? tab.url)) return;
   recentRedirects.set(redirectKey, Date.now());
   if (recentRedirects.size > 100) {
     const cutoff = Date.now() - 10_000;

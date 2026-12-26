@@ -1,7 +1,7 @@
 import { HOST_NAME } from "./host-config.js";
 import { messagesFor } from "./messages.js";
+import { SPOTIFY_ACCESS, YOUTUBE_ACCESS, withMusicAccess } from "./music-access.js";
 import { formatCountdown, popupView, remainingMsAt, ringFraction } from "./popup-view.js";
-import { YOUTUBE_ACCESS, withYouTubeAccess } from "./youtube-access.js";
 
 /** @typedef {import("./popup-view.js").PopupView} PopupView */
 
@@ -25,6 +25,7 @@ let latestRequest = 0;
 document.documentElement.lang = messages.locale;
 elements.retry.textContent = messages.tryAgain;
 elements["youtube-label"].textContent = messages.youtubeMusic;
+elements["spotify-label"].textContent = messages.spotifyMusic;
 
 /**
  * Asks the native host directly, so the popup also works while the browser still runs the
@@ -33,7 +34,7 @@ elements["youtube-label"].textContent = messages.youtubeMusic;
  * @returns {Promise<unknown>} The answer, or null when the host does not give one.
  */
 async function requestPopupState() {
-  const message = await withYouTubeAccess(chrome.permissions, { type: "get_popup_state" });
+  const message = await withMusicAccess(chrome.permissions, { type: "get_popup_state" });
   return new Promise((resolve) => {
     const timeout = setTimeout(() => resolve(null), ANSWER_TIMEOUT_MS);
     chrome.runtime.sendNativeMessage(
@@ -112,27 +113,38 @@ elements.retry.addEventListener("click", () => {
   void refresh();
 });
 
-/** Shows whether YouTube is allowed. The browser owns that answer, so the switch never guesses it. */
-async function renderYouTubeAccess() {
-  elements.youtube.checked = await chrome.permissions.contains(YOUTUBE_ACCESS);
-  elements.youtube.disabled = false;
+/**
+ * Connects a switch to the site access of a music service. The browser owns the answer, so the
+ * switch never guesses it.
+ *
+ * @param {HTMLInputElement} control Switch of the service.
+ * @param {chrome.permissions.Permissions} access Site access that the switch turns on.
+ */
+function connectAccessSwitch(control, access) {
+  async function render() {
+    control.checked = await chrome.permissions.contains(access);
+    control.disabled = false;
+  }
+
+  control.addEventListener("change", () => {
+    // The browser asks only during the click itself, so nothing may wait before this request. Its
+    // prompt closes the popup, and the service worker then learns the answer from the event.
+    const change = control.checked
+      ? chrome.permissions.request(access)
+      : chrome.permissions.remove(access);
+    void change
+      .catch((error) => console.warn("Ganbaru music access:", error))
+      .then(render);
+  });
+  chrome.permissions.onAdded.addListener(render);
+  chrome.permissions.onRemoved.addListener(render);
+  void render();
 }
 
-elements.youtube.addEventListener("change", () => {
-  // The browser asks only during the click itself, so nothing may wait before this request. Its
-  // prompt closes the popup, and the service worker then learns the answer from the event.
-  const change = elements.youtube.checked
-    ? chrome.permissions.request(YOUTUBE_ACCESS)
-    : chrome.permissions.remove(YOUTUBE_ACCESS);
-  void change
-    .catch((error) => console.warn("Ganbaru YouTube access:", error))
-    .then(renderYouTubeAccess);
-});
-chrome.permissions.onAdded.addListener(renderYouTubeAccess);
-chrome.permissions.onRemoved.addListener(renderYouTubeAccess);
+connectAccessSwitch(elements.youtube, YOUTUBE_ACCESS);
+connectAccessSwitch(elements.spotify, SPOTIFY_ACCESS);
 
 setInterval(renderSession, 250);
-void renderYouTubeAccess();
 void refresh();
 // The service worker rechecks the open tabs when the session or the rules changed since its last
 // poll. The popup does not need its answer.

@@ -53,6 +53,8 @@ struct NativeRequest {
     local_date: Option<String>,
     /// Whether the user turned YouTube on in the extension, sent with every message.
     youtube_access: Option<bool>,
+    /// Whether the user turned Spotify on in the extension.
+    spotify_access: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -242,6 +244,7 @@ fn record_extension_connection(
         "lastSeenAt": now_utc().to_rfc3339_opts(SecondsFormat::Millis, true),
         "lastMessageType": request.message_type,
         "youtubeAccess": request.youtube_access,
+        "spotifyAccess": request.spotify_access,
     });
     let json = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
     write_text_file_atomically(&status_dir.join(EXTENSION_CONNECTION_FILE), &json)

@@ -129,6 +129,8 @@ export interface DistractionsExtensionStatus {
   lastMessageType: string | null;
   /** Whether the extension may use YouTube, or null while it has not reported it. */
   youtubeAccess: boolean | null;
+  /** Whether the extension may use Spotify, or null while it has not reported it. */
+  spotifyAccess: boolean | null;
   checkedAt: string;
   staleSeconds: number;
   reason: string | null;

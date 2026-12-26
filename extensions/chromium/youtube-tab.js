@@ -32,7 +32,7 @@
   const port = chrome.runtime.connect({ name: "youtube-tab" });
   let video = null;
   let observer = null;
-  /** @type {null | { generation: number, videoId: string, phase: "starting" | "started" | "ended", playing: boolean, seekMs: number | null, volume: number, muted: boolean, rate: number, positionMs: number, durationMs: number | null, title: string | null, channel: string | null, announcedSeconds: number | null, reportedAt: number, played: boolean, heldAfterEnd: boolean }} */
+  /** @type {null | { generation: number, mediaId: string, phase: "starting" | "started" | "ended", playing: boolean, seekMs: number | null, volume: number, muted: boolean, rate: number, positionMs: number, durationMs: number | null, title: string | null, creator: string | null, announcedSeconds: number | null, reportedAt: number, played: boolean, heldAfterEnd: boolean }} */
   let target = null;
 
   function pageVideoId() {
@@ -40,7 +40,7 @@
   }
 
   function onTargetVideo() {
-    return target !== null && pageVideoId() === target.videoId;
+    return target !== null && pageVideoId() === target.mediaId;
   }
 
   function adShowing() {
@@ -86,12 +86,12 @@
     target.reportedAt = Date.now();
     post({
       type: "state",
-      videoId: target.videoId,
+      mediaId: target.mediaId,
       status,
       positionMs: target.positionMs,
       durationMs: target.durationMs,
       title: target.title,
-      channel: target.channel,
+      creator: target.creator,
       ad: adShowing(),
     });
   }
@@ -214,9 +214,9 @@
   function readPage() {
     if (!onTargetVideo()) return;
     const player = pagePlayer();
-    if (player?.videoDetails?.videoId === target.videoId) {
+    if (player?.videoDetails?.videoId === target.mediaId) {
       target.title = player.videoDetails.title ?? null;
-      target.channel = player.videoDetails.author ?? null;
+      target.creator = player.videoDetails.author ?? null;
       const seconds = Number(player.videoDetails.lengthSeconds);
       // A live stream announces no length.
       target.announcedSeconds = seconds > 0 ? seconds : null;
@@ -237,7 +237,7 @@
   function load(message) {
     target = {
       generation: message.generation,
-      videoId: message.videoId,
+      mediaId: message.mediaId,
       phase: "starting",
       playing: message.playing,
       seekMs: message.positionMs > 0 ? message.positionMs : null,
@@ -247,7 +247,7 @@
       positionMs: message.positionMs,
       durationMs: null,
       title: null,
-      channel: null,
+      creator: null,
       announcedSeconds: null,
       reportedAt: 0,
       played: message.played,

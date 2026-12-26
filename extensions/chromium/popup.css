@@ -39,15 +39,19 @@ p {
 }
 
 /* Stays at the bottom while no answer has arrived and no panel shows yet. */
-.youtube {
-  display: flex;
+.services {
   flex: none;
+  margin-top: auto;
+  padding: 6px 0;
+  border-top: 1px solid var(--track);
+}
+
+.service {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 48px;
-  margin-top: auto;
+  height: 36px;
   padding: 0 16px;
-  border-top: 1px solid var(--track);
   cursor: pointer;
 }
 

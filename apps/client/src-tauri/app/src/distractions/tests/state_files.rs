@@ -303,15 +303,24 @@ fn stale_extension_status_is_disconnected() {
 }
 
 #[test]
-fn extension_status_keeps_the_last_known_youtube_access() {
+fn extension_status_keeps_the_last_known_music_access() {
     let last_seen_at = DateTime::parse_from_rfc3339("2026-05-26T00:00:00.000Z")
         .unwrap()
         .with_timezone(&Utc);
     for (field, expected) in [
-        (r#","youtubeAccess":true"#, Some(true)),
-        (r#","youtubeAccess":false"#, Some(false)),
-        (r#","youtubeAccess":null"#, None),
-        ("", None),
+        (
+            r#","youtubeAccess":true,"spotifyAccess":false"#,
+            [Some(true), Some(false)],
+        ),
+        (
+            r#","youtubeAccess":false,"spotifyAccess":true"#,
+            [Some(false), Some(true)],
+        ),
+        (
+            r#","youtubeAccess":null,"spotifyAccess":null"#,
+            [None, None],
+        ),
+        ("", [None, None]),
     ] {
         let contents = format!(
             r#"{{"lastSeenAt":"2026-05-26T00:00:00.000Z","lastMessageType":"get_state"{field}}}"#
@@ -323,7 +332,11 @@ fn extension_status_keeps_the_last_known_youtube_access() {
                 None,
             );
             assert_eq!(status.connected, connected);
-            assert_eq!(status.youtube_access, expected, "{contents}");
+            assert_eq!(
+                [status.youtube_access, status.spotify_access],
+                expected,
+                "{contents}"
+            );
         }
     }
 }

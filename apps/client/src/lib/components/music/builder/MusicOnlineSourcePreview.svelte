@@ -4,7 +4,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { musicSpotifyCoverDataUrl, musicYouTubeThumbnailDataUrl } from "$lib/music/library/artwork-cache";
-  import { isYouTubeSourcePreview, type MusicOnlineSourcePreview } from "$lib/music/sources/online-resolution-state";
+  import { isYouTubeSourcePreview, stoppedReadMessage, type MusicOnlineSourcePreview } from "$lib/music/sources/online-resolution-state";
 
   /** What a link would add: its picture, its name, and the items of a playlist. */
   interface PreviewContent {
@@ -43,13 +43,7 @@
       items: preview.tracks.map((track) => ({ id: track.trackId, title: track.title, creator: track.artist })),
     };
   });
-  /** Why the read of a playlist stopped before its last song, when reading it again can help. */
-  const stoppedEarly = $derived.by((): string | null => {
-    if (isYouTubeSourcePreview(preview) || preview.total === null) return null;
-    const { readEnd, total } = preview;
-    if (readEnd !== "hidden" && readEnd !== "closed" && readEnd !== "stalled") return null;
-    return t(`music.builder.playlistReadStopped.${readEnd}`, content.itemCount, total);
-  });
+  const stoppedEarly = $derived(stoppedReadMessage(preview));
   let pictureUrl = $state<string | null>(null);
 
   $effect(() => {

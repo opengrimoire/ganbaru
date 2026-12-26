@@ -9,6 +9,7 @@
   import type { MusicAddSourceKind, MusicLocalSourceSelection } from "$lib/music/sources/drafts";
   import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
   import type { MusicOnlineSourcePreview } from "$lib/music/sources/online-resolution-state";
+  import { leftMusicTabInFront } from "$lib/music/sources/refresh";
   import { focusMusicWindow } from "$lib/music/session/platform-controls";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
   import MusicOnlineSourcePreviewPanel from "./MusicOnlineSourcePreview.svelte";
@@ -94,13 +95,14 @@
     const resolved = await controller.resolveOnline(parsed.source);
     if (request !== resolveRequest) return;
     preview = resolved;
+    // The browser came to the front to read a Spotify playlist, unless the person left it for something else.
+    const browserInFront = resolved
+      ? resolved.kind === "spotify-playlist" && resolved.readEnd !== "hidden"
+      : parsed.source.kind === "spotify-playlist" && leftMusicTabInFront(controller.resolutionProgress);
+    if (browserInFront) focusMusicWindow();
     if (!resolved && controller.resolutionNeedsAccess) await showAccessGuide();
     else if (!resolved) error = controller.resolutionError;
-    else {
-      if (!name.trim()) name = resolved.title;
-      // The browser came to the front to read the playlist, unless the person left it for something else.
-      if (resolved.kind === "spotify-playlist" && resolved.readEnd !== "hidden") focusMusicWindow();
-    }
+    else if (!name.trim()) name = resolved.title;
   }
 
   /** Close the dialog, which also stops a read that is still running in the browser. */

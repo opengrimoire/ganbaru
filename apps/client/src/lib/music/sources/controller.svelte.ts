@@ -84,6 +84,7 @@ import {
   type MusicOnlineSourcePreview,
   type OnlineResolutionState,
   isYouTubeSourcePreview,
+  stoppedReadMessage,
 } from "./online-resolution-state";
 
 /**
@@ -226,7 +227,14 @@ export class MusicSourcesController {
     this.now = now;
     this.id = id;
     this.refresh = refreshOverride ?? createMusicSourceRefreshController(
-      (target, signal) => this.refreshOnlinePlaylist(target, signal),
+      async (target, signal, onProgress) => {
+        try {
+          return await this.refreshOnlinePlaylist(target, signal, onProgress);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          throw new LocalizedError(musicErrorMessage(error, translate("music.errors.sourceRefreshFailed", target.name)), { cause: error });
+        }
+      },
       {
         onStatus: (status) => {
           this.refreshStatuses[status.collectionId] = status;
@@ -240,9 +248,9 @@ export class MusicSourcesController {
     return this.resolution.phase === "resolving";
   }
 
-  /** How far the read of a playlist in the browser is, or `null` before it reports anything. */
+  /** How far the read of a playlist in the browser is, or was when it failed; `null` before it reports anything. */
   get resolutionProgress(): MusicTabReadProgress | null {
-    return this.resolution.phase === "resolving" ? this.resolution.progress : null;
+    return this.resolution.phase === "resolving" || this.resolution.phase === "failed" ? this.resolution.progress : null;
   }
 
   /** Why the last resolution failed, or `null`. */
@@ -617,14 +625,18 @@ export class MusicSourcesController {
     });
   }
 
-  /** Reads a saved playlist again and stores what changed. */
-  private async refreshOnlinePlaylist(target: MusicOnlineRefreshTarget, signal: AbortSignal): Promise<void> {
+  /** Reads a saved playlist again, stores what changed, and returns why the read stopped early, if it did. */
+  private async refreshOnlinePlaylist(
+    target: MusicOnlineRefreshTarget,
+    signal: AbortSignal,
+    onProgress: (progress: MusicTabReadProgress) => void,
+  ): Promise<string | null> {
     const collection = this.collections.find((entry) => entry.id === target.collectionId);
     if (target.kind === "spotify-playlist") {
       if (!collection?.spotifyPlaylistId) throw new Error("The Spotify collection is unavailable.");
-      const preview = await this.api.resolveSpotify(spotifyPlaylistSourceFromId(collection.spotifyPlaylistId), signal);
+      const preview = await this.api.resolveSpotify(spotifyPlaylistSourceFromId(collection.spotifyPlaylistId), signal, onProgress);
       await this.saveSpotifyPlaylist(preview, collection.spotifyPlaylistId, collection.name);
-      return;
+      return stoppedReadMessage(preview);
     }
     if (!collection?.youtubePlaylistId) throw new Error("The YouTube collection is unavailable.");
     const source: YouTubePlaylistSource = {
@@ -637,7 +649,7 @@ export class MusicSourcesController {
       startMs: null,
       endMs: null,
     };
-    const preview = await this.api.resolveYouTube(source, signal);
+    const preview = await this.api.resolveYouTube(source, signal, onProgress);
     await this.api.saveYouTubePlaylist({
       playlistId: collection.youtubePlaylistId,
       name: collection.name,
@@ -648,6 +660,7 @@ export class MusicSourcesController {
       partial: preview.partial,
       resolvedAtMs: this.now(),
     });
+    return null;
   }
 
   private async addYouTube(preview: MusicYouTubeSourcePreview, name: string): Promise<string> {
@@ -722,6 +735,7 @@ export class MusicSourcesController {
 
   async runRefresh(plan: MusicSourceRefreshPlan, allowNetwork: boolean): Promise<MusicSourceRefreshStatus[]> {
     const vaultId = this.vaultId;
+    this.refreshStatuses = {};
     const statuses = await this.refresh.run(plan, { allowNetwork });
     const failure = refreshFailure(statuses);
     await this.loadProjection();

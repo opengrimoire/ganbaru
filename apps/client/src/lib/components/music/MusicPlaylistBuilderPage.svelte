@@ -51,7 +51,8 @@
   } from "$lib/music/review/tree";
   import type { MusicItemListEntry, MusicWeight } from "$lib/music/library/contracts";
   import type { MusicIssue, MusicSourceCollection } from "$lib/music/library/contracts";
-  import type { MusicSourceRefreshPlan } from "$lib/music/sources/refresh";
+  import { leftMusicTabInFront, type MusicSourceRefreshPlan } from "$lib/music/sources/refresh";
+  import { focusMusicWindow } from "$lib/music/session/platform-controls";
   import { musicBuilderPlaybackDecision } from "$lib/music/builder/playback-transition";
   import type { MusicAddSourceKind, MusicLocalSourceSelection } from "$lib/music/sources/drafts";
   import { musicSnoozeEndsAt, musicSnoozePreset, type MusicSnoozePreset } from "$lib/music/session/snooze";
@@ -273,6 +274,7 @@
   const reviewSidebarShown = $derived(destination.kind === "review" && !builderPreparation && !firstUseNeedsFolder && layout.mode !== "narrow");
   const firstUseRefreshProgress = $derived(Object.values(sources.refreshStatuses).find((status) => status.kind === "local-root"));
   const localSourceCollectionIds = $derived(sources.collections.filter((collection) => collection.kind === "local-root").map((collection) => collection.id));
+  const playlistRefreshes = $derived(Object.values(sources.refreshStatuses).filter((status) => status.kind !== "local-root"));
   const sourceRefreshActive = $derived(Object.values(sources.refreshStatuses).some((status) => status.state === "queued" || status.state === "running"));
   const localSourceRefreshActive = $derived(Object.values(sources.refreshStatuses).some((status) => status.kind === "local-root" && (status.state === "queued" || status.state === "running")));
 
@@ -543,7 +545,10 @@
     pendingRefreshPlan = null;
     localRefreshBroadcastSuppression += 1;
     try {
-      await sources.runRefresh(plan, allowNetwork);
+      const statuses = await sources.runRefresh(plan, allowNetwork);
+      // Reading a Spotify playlist brought the browser to the front.
+      const lastSpotify = statuses.findLast((status) => status.kind === "spotify-playlist" && status.state !== "cancelled");
+      if (lastSpotify && leftMusicTabInFront(lastSpotify.tabProgress)) focusMusicWindow();
       await library.refreshAfterMutation();
       notifyMusicLibraryChanged();
     } finally {
@@ -1265,6 +1270,9 @@
           onRefresh={refreshSelectedSource}
           refreshDisabled={sources.collections.length === 0 || (!supportsOnlineMusic && selectedSourceNode !== null && selectedSourceNode.sourceType !== "local") || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
           refreshing={sourceRefreshActive}
+          {playlistRefreshes}
+          onCancelRefresh={(collectionId) => { void sources.cancelRefresh(collectionId); }}
+          onRetryRefresh={(collectionId) => { void runSourceRefresh(sources.prepareRefresh([collectionId]), true); }}
           onTogglePlayback={(item) => { void toggleSourceItem(item); }}
           onShowLocation={showItemLocation}
           onSnooze={async (item, duration) => snoozeSourceItem(item, duration)}

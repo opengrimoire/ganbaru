@@ -23,7 +23,7 @@ describe("transitionOnlineResolution", () => {
       IDLE_ONLINE_RESOLUTION,
       resolving(),
       { phase: "resolved", preview },
-      { phase: "failed", error: "offline", needsAccess: false },
+      { phase: "failed", error: "offline", needsAccess: false, progress: null },
     ];
     for (const state of states) {
       expect(transitionOnlineResolution(state, { type: "started", controller })).toEqual(resolving(controller));
@@ -56,7 +56,7 @@ describe("transitionOnlineResolution", () => {
     expect(transitionOnlineResolution(current, { type: "resolved", controller: current.controller, preview }))
       .toEqual({ phase: "resolved", preview });
     expect(transitionOnlineResolution(current, { type: "failed", controller: current.controller, error: "offline", needsAccess: false }))
-      .toEqual({ phase: "failed", error: "offline", needsAccess: false });
+      .toEqual({ phase: "failed", error: "offline", needsAccess: false, progress: null });
   });
 
   it("returns to idle when the running request settles without an outcome", () => {
@@ -75,7 +75,7 @@ describe("transitionOnlineResolution", () => {
   it("cancels only a running request and keeps a finished outcome", () => {
     expect(transitionOnlineResolution(resolving(), { type: "cancelled" })).toBe(IDLE_ONLINE_RESOLUTION);
     const resolved: OnlineResolutionState = { phase: "resolved", preview };
-    const failed: OnlineResolutionState = { phase: "failed", error: "offline", needsAccess: false };
+    const failed: OnlineResolutionState = { phase: "failed", error: "offline", needsAccess: false, progress: null };
     expect(transitionOnlineResolution(resolved, { type: "cancelled" })).toBe(resolved);
     expect(transitionOnlineResolution(failed, { type: "cancelled" })).toBe(failed);
     expect(transitionOnlineResolution(IDLE_ONLINE_RESOLUTION, { type: "cancelled" })).toBe(IDLE_ONLINE_RESOLUTION);

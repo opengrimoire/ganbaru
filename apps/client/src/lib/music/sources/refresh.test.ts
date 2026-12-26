@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { MusicRefreshJobProgress } from "$lib/music/library/contracts";
 import {
   createMusicSourceRefreshController,
+  leftMusicTabInFront,
+  type MusicSourceRefreshStatus,
   type MusicOnlineRefreshTarget,
   type MusicSourceRefreshTarget,
 } from "./refresh";
@@ -46,7 +48,7 @@ function local(collectionId: string): MusicSourceRefreshTarget {
 
 describe("music source refresh orchestration", () => {
   it("does not start online work before explicit network confirmation", async () => {
-    const refreshOnline = vi.fn(async () => undefined);
+    const refreshOnline = vi.fn(async () => null);
     const controller = createMusicSourceRefreshController(refreshOnline, {
       startLocal: vi.fn(async (request) => progress("completed", request.jobId)),
       wait: vi.fn(async () => undefined),
@@ -73,6 +75,7 @@ describe("music source refresh orchestration", () => {
       await new Promise<void>((resolve) => release.push(resolve));
       active -= 1;
       if (target.collectionId === "youtube-fail") throw new Error("Private playlist");
+      return null;
     });
     const controller = createMusicSourceRefreshController(refreshOnline, {}, 2);
     const targets = ["youtube-a", "youtube-fail", "youtube-c"].map((collectionId) => ({
@@ -101,6 +104,7 @@ describe("music source refresh orchestration", () => {
       maximum = Math.max(maximum, reading.length);
       await new Promise<void>((resolve) => release.push(resolve));
       reading.splice(reading.indexOf(collectionId), 1);
+      return null;
     }, {}, 4);
     const targets = ["a", "b", "c"].map((collectionId) => ({
       collectionId,
@@ -117,11 +121,26 @@ describe("music source refresh orchestration", () => {
     expect(maximum).toBe(1);
   });
 
+  it("tells how far a playlist is read and why its read stopped early", async () => {
+    const seen: MusicSourceRefreshStatus[] = [];
+    const reading = { phase: "reading", read: 25, total: 47, hidden: true } as const;
+    const controller = createMusicSourceRefreshController(async (_target, _signal, onProgress) => {
+      onProgress(reading);
+      return "Only 25 of 47 songs were read.";
+    }, { onStatus: (status) => seen.push(status) });
+    const target = { collectionId: "a", kind: "spotify-playlist", name: "Mix" } as const;
+    const [status] = await controller.run(controller.prepare([target]), { allowNetwork: true });
+
+    expect(seen).toContainEqual(expect.objectContaining({ state: "running", tabProgress: reading }));
+    expect(status).toMatchObject({ state: "partial", error: "Only 25 of 47 songs were read.", tabProgress: reading });
+    expect(leftMusicTabInFront(status.tabProgress)).toBe(false);
+  });
+
   it("polls only an explicitly started local job and can cancel it", async () => {
     const getProgress = vi.fn(async () => progress("running", "local-1"));
     const cancelLocal = vi.fn(async () => progress("cancelled", "local-1"));
     let releaseWait: (() => void) | null = null;
-    const controller = createMusicSourceRefreshController(vi.fn(async () => undefined), {
+    const controller = createMusicSourceRefreshController(vi.fn(async () => null), {
       startLocal: vi.fn(async () => progress("running", "local-1")),
       getProgress,
       cancelLocal,

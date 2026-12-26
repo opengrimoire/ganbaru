@@ -15,11 +15,12 @@
    * How the browser reads the songs of a playlist: what is about to happen, then how far it is. Only a page that opens in
    * front of the person needs the scene, which `opensPage` tells.
    */
-  let { opensPage, reading, progress }: {
+  let { opensPage, reading, progress, class: className = "mt-4 text-sm" }: {
     opensPage: boolean;
     /** Whether the playlist is being read now. */
     reading: boolean;
     progress: MusicTabReadProgress | null;
+    class?: string;
   } = $props();
 
   const { t } = getLocalization();
@@ -35,7 +36,7 @@
 </script>
 
 {#if reading || opensPage}
-  <div class="mt-4 flex min-w-0 flex-col gap-3 text-sm leading-relaxed text-foreground" data-playlist-read={reading ? "reading" : "explained"}>
+  <div class={["flex min-w-0 flex-col gap-3 leading-relaxed text-foreground", className]} data-playlist-read={reading ? "reading" : "explained"}>
     {#if reading}
       <div class="flex flex-col gap-2">
         <p role="status" class="tabular-nums">{status}</p>

@@ -292,6 +292,20 @@ describe("MusicAddSourceDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it.each([[false, 1], [true, 0]])("comes back to the front after a failed read, unless the page was hidden: %s", async (hidden, times) => {
+    const controller = sourcesController({
+      ...parsesPlaylist(),
+      resolveOnline: vi.fn(async () => null),
+      resolutionError: "Not read",
+      resolutionProgress: { phase: "reading", read: 0, total: null, hidden },
+    });
+    const dialog = await openDialog(controller, "spotify");
+    typeLink(dialog, PLAYLIST_LINK);
+    clickButton(dialog, "Preview");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Not read"));
+    expect(native.focusMusicWindow).toHaveBeenCalledTimes(times);
+  });
+
   it("says why a read stopped early and reads again on request", async () => {
     const partial = playlistPreview({ partial: true, total: 47, readEnd: "hidden" });
     const resolveOnline = vi.fn(async () => partial).mockResolvedValueOnce(partial).mockResolvedValueOnce(playlistPreview());

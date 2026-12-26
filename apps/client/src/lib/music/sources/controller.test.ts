@@ -331,6 +331,7 @@ describe("MusicSourcesController", () => {
       name: "Music",
       state: "failed" as const,
       progress: null,
+      tabProgress: null,
       error: "The Android music refresh could not be saved.",
     }]);
     const ids = ["root-1", "job-1"];
@@ -826,6 +827,7 @@ describe("MusicSourcesController", () => {
       name: "Music",
       state: "failed",
       progress: null,
+      tabProgress: null,
       error: "The refresh failed.",
     }]);
     await running;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseYouTubePlaylistRead, parseYouTubeVideoMetadata } from "./music";
+import { parseMusicTabPage, parseYouTubeVideoMetadata } from "./music";
 
 describe("YouTube video metadata", () => {
   it("keeps the texts of a found video and the plain statuses", () => {
@@ -13,35 +13,35 @@ describe("YouTube video metadata", () => {
   });
 });
 
-describe("YouTube playlist read", () => {
+describe("music tab page", () => {
   it("keeps the texts and counts of a complete answer", () => {
-    const video = { videoId: "dQw4w9WgXcQ", title: "Song", channel: "Artist", durationMs: 213_000 };
-    expect(parseYouTubePlaylistRead({ title: "Mix", total: 12, videos: [video] })).toEqual({
+    const item = { mediaId: "dQw4w9WgXcQ", title: "Song", creator: "Artist", imageId: null, durationMs: 213_000 };
+    expect(parseMusicTabPage({ title: "Mix", total: 12, items: [item] })).toEqual({
       title: "Mix",
       total: 12,
-      videos: [video],
+      items: [item],
     });
   });
 
   it("reads texts and counts of the wrong shape as unknown", () => {
-    const read = parseYouTubePlaylistRead({
+    const read = parseMusicTabPage({
       title: 7,
       total: -1,
-      videos: [{ videoId: "dQw4w9WgXcQ", title: {}, channel: undefined, durationMs: 1.5 }],
+      items: [{ mediaId: "dQw4w9WgXcQ", title: {}, creator: undefined, imageId: 3, durationMs: 1.5 }],
     });
     expect(read).toEqual({
       title: null,
       total: null,
-      videos: [{ videoId: "dQw4w9WgXcQ", title: null, channel: null, durationMs: null }],
+      items: [{ mediaId: "dQw4w9WgXcQ", title: null, creator: null, imageId: null, durationMs: null }],
     });
   });
 
   it.each([
     ["no object", null],
-    ["no video list", { title: "Mix", total: 1 }],
-    ["a video without an ID", { videos: [{ title: "Song" }] }],
-    ["a video that is no object", { videos: ["dQw4w9WgXcQ"] }],
+    ["no item list", { title: "Mix", total: 1 }],
+    ["an item without an ID", { items: [{ title: "Song" }] }],
+    ["an item that is no object", { items: ["dQw4w9WgXcQ"] }],
   ])("refuses an answer with %s", (_, value) => {
-    expect(() => parseYouTubePlaylistRead(value)).toThrow("Invalid YouTube playlist");
+    expect(() => parseMusicTabPage(value)).toThrow("Invalid music tab page");
   });
 });

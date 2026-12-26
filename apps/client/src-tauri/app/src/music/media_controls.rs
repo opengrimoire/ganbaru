@@ -126,6 +126,7 @@ pub(crate) fn publish_session(
                 match source.kind {
                     SourceKind::LocalFile => "Local file",
                     SourceKind::YoutubeVideo => "YouTube",
+                    SourceKind::SpotifyTrack => "Spotify",
                 }
                 .into()
             })

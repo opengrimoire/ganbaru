@@ -1,15 +1,17 @@
+import type { MusicTabService } from "$lib/api/music";
 import { translate } from "$lib/i18n/translator.svelte";
-import type { NativeMusicIssue, NativeMusicTabPlayer } from "./session/native-session";
+import type { NativeMusicIssue, NativeMusicTabPlayers } from "./session/native-session";
 import type { MusicErrorKey } from "./user-errors";
 
 /**
- * Stable playback failure codes reported by the WebView player and the YouTube tab.
+ * Stable playback failure codes reported by the WebView player and the browser tabs.
  *
  * The code, not display text, travels through the native Music session in the snapshot `error`
  * field, so every window can show the message in its own language.
  */
 export const MUSIC_PLAYBACK_ERROR_CODES = [
   "youtube-unavailable",
+  "spotify-unavailable",
   "local-not-ready",
   "local-aborted",
   "local-network",
@@ -24,6 +26,7 @@ export type MusicPlaybackErrorCode = (typeof MUSIC_PLAYBACK_ERROR_CODES)[number]
 /** Message for every playback failure code. */
 export const MUSIC_PLAYBACK_ERROR_MESSAGE_KEYS: Readonly<Record<MusicPlaybackErrorCode, MusicErrorKey>> = {
   "youtube-unavailable": "music.errors.youtubeUnavailable",
+  "spotify-unavailable": "music.errors.spotifyUnavailable",
   "local-not-ready": "music.errors.localNotReady",
   "local-aborted": "music.errors.localAborted",
   "local-network": "music.errors.localNetwork",
@@ -69,7 +72,7 @@ export function musicPlaybackErrorMessage(error: string): string {
 export interface MusicIssueSurface {
   /** Whether this window plays local video itself. */
   decodesBrowserMedia: boolean;
-  tabPlayer: NativeMusicTabPlayer;
+  tabPlayers: NativeMusicTabPlayers;
 }
 
 /**
@@ -88,7 +91,7 @@ export function nativeMusicIssueMessage(issue: NativeMusicIssue | null, surface:
     case "interrupted":
       return translate("music.nativeSession.interrupted");
     case "youtube-player-unavailable":
-      return translate(surface.tabPlayer === "unsupported"
+      return translate(surface.tabPlayers.youtube === "unsupported"
         ? "music.nativeSession.youtubeUnsupported"
         : "music.nativeSession.youtubePlayerUnavailable");
     case "youtube-extension-outdated":
@@ -99,6 +102,18 @@ export function nativeMusicIssueMessage(issue: NativeMusicIssue | null, surface:
       return translate("music.nativeSession.youtubeAttention");
     case "youtube-player-unresponsive":
       return translate("music.nativeSession.youtubePlayerUnresponsive");
+    case "spotify-player-unavailable":
+      return translate(surface.tabPlayers.spotify === "unsupported"
+        ? "music.nativeSession.spotifyUnsupported"
+        : "music.nativeSession.spotifyPlayerUnavailable");
+    case "spotify-extension-outdated":
+      return translate("music.nativeSession.spotifyExtensionOutdated");
+    case "spotify-access-needed":
+      return translate("music.nativeSession.spotifyAccessNeeded");
+    case "spotify-attention":
+      return translate("music.nativeSession.spotifyAttention");
+    case "spotify-player-unresponsive":
+      return translate("music.nativeSession.spotifyPlayerUnresponsive");
     case "no-eligible-items":
     case "source-failure":
     case "persistence-failure":
@@ -108,25 +123,36 @@ export function nativeMusicIssueMessage(issue: NativeMusicIssue | null, surface:
   }
 }
 
-/** The step that solves a native session issue, or null when the player offers none. */
-export type MusicIssueAction = "open-extension-settings" | "show-youtube-tab" | "turn-on-youtube";
+/** The step that solves a native session issue, with the service that it is about. */
+export interface MusicIssueAction {
+  kind: "open-extension-settings" | "show-tab" | "turn-on";
+  service: MusicTabService;
+}
+
+/** The step for every issue that one solves. */
+const ISSUE_ACTIONS: Partial<Readonly<Record<NativeMusicIssue, MusicIssueAction>>> = {
+  "youtube-player-unavailable": { kind: "open-extension-settings", service: "youtube" },
+  "youtube-extension-outdated": { kind: "open-extension-settings", service: "youtube" },
+  "youtube-access-needed": { kind: "turn-on", service: "youtube" },
+  "youtube-attention": { kind: "show-tab", service: "youtube" },
+  "spotify-player-unavailable": { kind: "open-extension-settings", service: "spotify" },
+  "spotify-extension-outdated": { kind: "open-extension-settings", service: "spotify" },
+  "spotify-access-needed": { kind: "turn-on", service: "spotify" },
+  "spotify-attention": { kind: "show-tab", service: "spotify" },
+};
 
 /**
- * The step that solves an issue with the YouTube tab.
+ * The step that solves an issue with a browser tab, or null when the player offers none.
  *
  * @param issue The snapshot `issue` value.
- * @param tabPlayer What the browser that plays YouTube can do.
+ * @param tabPlayers What the browser that plays each service can do.
  */
 export function nativeMusicIssueAction(
   issue: NativeMusicIssue | null,
-  tabPlayer: NativeMusicTabPlayer,
+  tabPlayers: NativeMusicTabPlayers,
 ): MusicIssueAction | null {
-  if (tabPlayer === "unsupported") return null;
-  if (issue === "youtube-attention") return "show-youtube-tab";
-  if (issue === "youtube-access-needed") return "turn-on-youtube";
-  return issue === "youtube-player-unavailable" || issue === "youtube-extension-outdated"
-    ? "open-extension-settings"
-    : null;
+  const action = issue === null ? undefined : ISSUE_ACTIONS[issue];
+  return action && tabPlayers[action.service] !== "unsupported" ? action : null;
 }
 
 /**

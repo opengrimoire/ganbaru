@@ -1,4 +1,4 @@
-//! Closed, bounded messages of protocol 1.
+//! Closed, bounded messages of protocol 2.
 //!
 //! Every message is a JSON object with a `type`. A parsed message is always valid, so its readers
 //! need no checks of their own. The host and the app exchange one object per line.
@@ -11,18 +11,21 @@ use std::fmt;
 mod tests;
 
 /// The protocol that this build speaks.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 /// Largest message that travels towards the app.
-pub const MAX_APP_MESSAGE_BYTES: usize = 256 * 1_024;
+pub const MAX_APP_MESSAGE_BYTES: usize = 4 * 1_024 * 1_024;
 /// Largest message that travels towards the extension.
 pub const MAX_EXTENSION_MESSAGE_BYTES: usize = 16 * 1_024;
 
-const VIDEO_ID_LENGTH: usize = 11;
-const PLAYLIST_ID_LENGTHS: std::ops::RangeInclusive<usize> = 2..=64;
+const ID_LENGTHS: std::ops::RangeInclusive<usize> = 2..=64;
+const YOUTUBE_VIDEO_ID_LENGTH: usize = 11;
+const SPOTIFY_ID_LENGTH: usize = 22;
+const SPOTIFY_IMAGE_ID_LENGTH: usize = 40;
 const MAX_TEXT_UNITS: usize = 500;
 const MAX_VERSION_BYTES: usize = 32;
 const MAX_SESSION_BYTES: usize = 128;
-const MAX_PLAYLIST_VIDEOS: usize = 200;
+const MAX_YOUTUBE_PLAYLIST_ITEMS: usize = 200;
+const MAX_SPOTIFY_PLAYLIST_ITEMS: usize = 5_000;
 /// Largest integer that JavaScript represents exactly.
 const MAX_INTEGER: u64 = (1 << 53) - 1;
 const VOLUMES: std::ops::RangeInclusive<f64> = 0.0..=1.0;
@@ -55,6 +58,10 @@ fn is_identifier(value: &str) -> bool {
     value
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+}
+
+fn is_spotify_id(value: &str) -> bool {
+    value.len() == SPOTIFY_ID_LENGTH && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 /// Declares a text type that only holds valid values.
@@ -93,20 +100,60 @@ macro_rules! checked_text {
 }
 
 checked_text!(
-    /// A YouTube video identifier.
-    VideoId,
-    |value| value.len() == VIDEO_ID_LENGTH && is_identifier(value)
+    /// Identifier of a YouTube video or a Spotify track. The service of its message decides which.
+    MediaId,
+    |value| ID_LENGTHS.contains(&value.len()) && is_identifier(value)
 );
 checked_text!(
-    /// A YouTube playlist identifier.
+    /// Identifier of a playlist of the service that its message names.
     PlaylistId,
-    |value| PLAYLIST_ID_LENGTHS.contains(&value.len()) && is_identifier(value)
+    |value| ID_LENGTHS.contains(&value.len()) && is_identifier(value)
+);
+checked_text!(
+    /// Identifier of a Spotify cover image.
+    ImageId,
+    |value| value.len() == SPOTIFY_IMAGE_ID_LENGTH
+        && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 );
 checked_text!(
     /// Text that the page shows, such as a title.
     PageText,
     |value| value.encode_utf16().count() <= MAX_TEXT_UNITS
 );
+
+/// The music service of a browser tab. Each service has a tab of its own.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Service {
+    Youtube,
+    Spotify,
+}
+
+impl Service {
+    pub const ALL: [Self; 2] = [Self::Youtube, Self::Spotify];
+
+    /// Whether the text can be a song or video identifier of this service.
+    pub fn accepts_media(self, id: &str) -> bool {
+        match self {
+            Self::Youtube => id.len() == YOUTUBE_VIDEO_ID_LENGTH && is_identifier(id),
+            Self::Spotify => is_spotify_id(id),
+        }
+    }
+
+    fn accepts_playlist(self, id: &PlaylistId) -> bool {
+        match self {
+            Self::Youtube => true,
+            Self::Spotify => is_spotify_id(id.as_str()),
+        }
+    }
+
+    const fn max_playlist_items(self) -> usize {
+        match self {
+            Self::Youtube => MAX_YOUTUBE_PLAYLIST_ITEMS,
+            Self::Spotify => MAX_SPOTIFY_PLAYLIST_ITEMS,
+        }
+    }
+}
 
 /// The secret of one app launch.
 #[derive(Clone, Deserialize, Serialize)]
@@ -282,9 +329,10 @@ pub enum Rejection {
 )]
 pub enum Command {
     Load {
+        service: Service,
         session: String,
         generation: u64,
-        video_id: VideoId,
+        media_id: MediaId,
         position_ms: u64,
         autoplay: bool,
         volume: f64,
@@ -292,29 +340,35 @@ pub enum Command {
         rate: f64,
     },
     Play {
+        service: Service,
         session: String,
         generation: u64,
     },
     Pause {
+        service: Service,
         session: String,
         generation: u64,
     },
     /// Closes the tab to free its memory.
     Release {
+        service: Service,
         session: String,
         generation: u64,
     },
     /// Brings the tab to the front.
     Show {
+        service: Service,
         session: String,
         generation: u64,
     },
     Seek {
+        service: Service,
         session: String,
         generation: u64,
         position_ms: u64,
     },
     Settings {
+        service: Service,
         session: String,
         generation: u64,
         volume: f64,
@@ -322,8 +376,15 @@ pub enum Command {
         rate: f64,
     },
     ReadPlaylist {
+        service: Service,
         request_id: u64,
         playlist_id: PlaylistId,
+    },
+    /// Reads the name of one song without playing it.
+    ReadSong {
+        service: Service,
+        request_id: u64,
+        media_id: MediaId,
     },
 }
 
@@ -337,37 +398,79 @@ pub enum Command {
 )]
 pub enum Report {
     State {
+        service: Service,
         session: String,
         generation: u64,
         sequence: u64,
-        video_id: VideoId,
+        media_id: MediaId,
         status: TabStatus,
         position_ms: u64,
         duration_ms: Option<u64>,
         title: Option<PageText>,
-        channel: Option<PageText>,
+        creator: Option<PageText>,
+        /// Only Spotify names its covers. YouTube derives them from the video.
+        image_id: Option<ImageId>,
         ad: bool,
     },
     /// The tab cannot start until the user acts in it.
     Attention {
+        service: Service,
         session: String,
         generation: u64,
         reason: AttentionReason,
     },
     /// The user closed the tab or took it over.
-    Closed { session: String, generation: u64 },
+    Closed {
+        service: Service,
+        session: String,
+        generation: u64,
+    },
     /// The user started playback in the browser while the app wanted a pause.
-    Resumed { session: String, generation: u64 },
+    Resumed {
+        service: Service,
+        session: String,
+        generation: u64,
+    },
+    /// A long read goes on.
+    ReadProgress {
+        service: Service,
+        request_id: u64,
+        read: u64,
+        total: Option<u64>,
+    },
     Playlist {
+        service: Service,
         request_id: u64,
         title: Option<PageText>,
         total: Option<u64>,
-        videos: Vec<PlaylistVideo>,
+        items: Vec<PageItem>,
     },
-    PlaylistFailed {
+    Song {
+        service: Service,
         request_id: u64,
-        reason: PlaylistFailure,
+        item: PageItem,
     },
+    ReadFailed {
+        service: Service,
+        request_id: u64,
+        reason: ReadFailure,
+    },
+}
+
+impl Report {
+    /// The service whose tab the report is about.
+    pub const fn service(&self) -> Service {
+        match self {
+            Self::State { service, .. }
+            | Self::Attention { service, .. }
+            | Self::Closed { service, .. }
+            | Self::Resumed { service, .. }
+            | Self::ReadProgress { service, .. }
+            | Self::Playlist { service, .. }
+            | Self::Song { service, .. }
+            | Self::ReadFailed { service, .. } => *service,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -391,24 +494,30 @@ pub enum AttentionReason {
     Hidden,
     /// The browser or the page waits for a click.
     Click,
-    /// The user has not turned YouTube on in the extension.
+    /// The user has not turned the service on in the extension.
     Access,
 }
 
+/// A song or video as a page of its service lists it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PlaylistVideo {
-    pub video_id: VideoId,
+pub struct PageItem {
+    pub media_id: MediaId,
     pub title: Option<PageText>,
-    pub channel: Option<PageText>,
+    pub creator: Option<PageText>,
+    pub image_id: Option<ImageId>,
     pub duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum PlaylistFailure {
-    /// The user has not given the extension access to YouTube.
+pub enum ReadFailure {
+    /// The user has not given the extension access to the service.
     Access,
+    /// The service plays music now, and reading would interrupt it.
+    Busy,
+    /// The page asks for a sign-in.
+    SignIn,
     NotFound,
     Timeout,
     Failed,
@@ -443,6 +552,15 @@ fn check_selection(session: &str, generation: u64) -> Result<(), ProtocolError> 
         "session",
     )?;
     check_integer(generation, "generation")
+}
+
+fn check_media(service: Service, media_id: &MediaId) -> Result<(), ProtocolError> {
+    check(service.accepts_media(media_id.as_str()), "mediaId")
+}
+
+fn check_item(service: Service, item: &PageItem) -> Result<(), ProtocolError> {
+    check_media(service, &item.media_id)?;
+    check_integer(item.duration_ms.unwrap_or(0), "durationMs")
 }
 
 fn check_settings(volume: f64, rate: f64) -> Result<(), ProtocolError> {
@@ -486,37 +604,45 @@ impl Message for Command {
     fn validate(&self) -> Result<(), ProtocolError> {
         match self {
             Self::Load {
+                service,
                 session,
                 generation,
+                media_id,
                 position_ms,
                 volume,
                 rate,
                 ..
             } => {
                 check_selection(session, *generation)?;
+                check_media(*service, media_id)?;
                 check_integer(*position_ms, "positionMs")?;
                 check_settings(*volume, *rate)
             }
             Self::Play {
                 session,
                 generation,
+                ..
             }
             | Self::Pause {
                 session,
                 generation,
+                ..
             }
             | Self::Release {
                 session,
                 generation,
+                ..
             }
             | Self::Show {
                 session,
                 generation,
+                ..
             } => check_selection(session, *generation),
             Self::Seek {
                 session,
                 generation,
                 position_ms,
+                ..
             } => {
                 check_selection(session, *generation)?;
                 check_integer(*position_ms, "positionMs")
@@ -531,7 +657,22 @@ impl Message for Command {
                 check_selection(session, *generation)?;
                 check_settings(*volume, *rate)
             }
-            Self::ReadPlaylist { request_id, .. } => check_integer(*request_id, "requestId"),
+            Self::ReadPlaylist {
+                service,
+                request_id,
+                playlist_id,
+            } => {
+                check_integer(*request_id, "requestId")?;
+                check(service.accepts_playlist(playlist_id), "playlistId")
+            }
+            Self::ReadSong {
+                service,
+                request_id,
+                media_id,
+            } => {
+                check_integer(*request_id, "requestId")?;
+                check_media(*service, media_id)
+            }
         }
     }
 }
@@ -542,14 +683,17 @@ impl Message for Report {
     fn validate(&self) -> Result<(), ProtocolError> {
         match self {
             Self::State {
+                service,
                 session,
                 generation,
+                media_id,
                 sequence,
                 position_ms,
                 duration_ms,
                 ..
             } => {
                 check_selection(session, *generation)?;
+                check_media(*service, media_id)?;
                 check_integer(*sequence, "sequence")?;
                 check_integer(*position_ms, "positionMs")?;
                 check_integer(duration_ms.unwrap_or(0), "durationMs")
@@ -562,25 +706,44 @@ impl Message for Report {
             | Self::Closed {
                 session,
                 generation,
+                ..
             }
             | Self::Resumed {
                 session,
                 generation,
+                ..
             } => check_selection(session, *generation),
+            Self::ReadProgress {
+                request_id,
+                read,
+                total,
+                ..
+            } => {
+                check_integer(*request_id, "requestId")?;
+                check_integer(*read, "read")?;
+                check_integer(total.unwrap_or(0), "total")
+            }
             Self::Playlist {
+                service,
                 request_id,
                 total,
-                videos,
+                items,
                 ..
             } => {
                 check_integer(*request_id, "requestId")?;
                 check_integer(total.unwrap_or(0), "total")?;
-                check(videos.len() <= MAX_PLAYLIST_VIDEOS, "videos")?;
-                videos.iter().try_for_each(|video| {
-                    check_integer(video.duration_ms.unwrap_or(0), "durationMs")
-                })
+                check(items.len() <= service.max_playlist_items(), "items")?;
+                items.iter().try_for_each(|item| check_item(*service, item))
             }
-            Self::PlaylistFailed { request_id, .. } => check_integer(*request_id, "requestId"),
+            Self::Song {
+                service,
+                request_id,
+                item,
+            } => {
+                check_integer(*request_id, "requestId")?;
+                check_item(*service, item)
+            }
+            Self::ReadFailed { request_id, .. } => check_integer(*request_id, "requestId"),
         }
     }
 }

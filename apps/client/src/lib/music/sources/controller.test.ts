@@ -646,7 +646,7 @@ describe("MusicSourcesController", () => {
 
   it("tells a playlist that needs YouTube access apart from other failures", async () => {
     const resolveYouTube = vi.fn<MusicSourcesControllerApi["resolveYouTube"]>()
-      .mockRejectedValueOnce(new LocalizedError("Turn it on", { cause: "youtube-access-needed" }))
+      .mockRejectedValueOnce(new LocalizedError("Turn it on", { cause: "access-needed" }))
       .mockRejectedValueOnce(new Error("offline"));
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
     const parsed = controller.parseYouTubeInput("https://youtu.be/abcDEF_1234");

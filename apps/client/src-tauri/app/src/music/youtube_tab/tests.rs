@@ -1,10 +1,10 @@
-use super::link::PlaylistRead;
+use super::link::PageRead;
 use super::*;
 use ganbaru_youtube_tab::{
     endpoint::ENDPOINT_FILE,
     protocol::{
-        Command, ConnectAnswer, Hello, Message, PROTOCOL, PageText, PlaylistFailure, PlaylistVideo,
-        Rejection, Report, Token, VideoId,
+        Command, ConnectAnswer, Hello, Message, PROTOCOL, PageItem, PageText, ReadFailure,
+        Rejection, Report, Token,
     },
 };
 use tokio::{
@@ -132,8 +132,16 @@ impl FakeBrowser {
     }
 }
 
-fn video(id: &str) -> VideoId {
-    VideoId::try_from(id.to_string()).unwrap()
+fn media(id: &str) -> MediaId {
+    MediaId::try_from(id.to_string()).unwrap()
+}
+
+fn limits(connect: Duration, silence: Duration) -> ReadLimits {
+    ReadLimits { connect, silence }
+}
+
+fn playlist_request() -> PageRequest {
+    PageRequest::Playlist(playlist())
 }
 
 fn playlist() -> PlaylistId {
@@ -237,6 +245,7 @@ async fn dropping_the_link_sends_its_queued_commands_and_then_disconnects() {
         panic!("the browser connects");
     };
     let release = Command::Release {
+        service: Service::Youtube,
         session: "session".to_string(),
         generation: 1,
     };
@@ -271,11 +280,18 @@ async fn an_invalid_report_ends_the_connection() {
 async fn a_playlist_read_waits_for_a_browser_and_returns_its_answer() {
     let mut endpoint = TestEndpoint::open();
     let hub = endpoint.hub();
-    let read =
-        tokio::spawn(async move { hub.read_playlist(playlist(), TEST_LIMIT, TEST_LIMIT).await });
+    let read = tokio::spawn(async move {
+        hub.read_page(
+            Service::Youtube,
+            playlist_request(),
+            limits(TEST_LIMIT, TEST_LIMIT),
+        )
+        .await
+    });
     let mut browser = endpoint.connect().await;
     let _link = endpoint.event().await;
     let Some(Command::ReadPlaylist {
+        service: Service::Youtube,
         request_id,
         playlist_id,
     }) = browser.command().await
@@ -283,26 +299,28 @@ async fn a_playlist_read_waits_for_a_browser_and_returns_its_answer() {
         panic!("the browser has to read the playlist");
     };
     assert_eq!(playlist_id, playlist());
-    let videos = vec![PlaylistVideo {
-        video_id: video("aaaaaaaaaaa"),
+    let items = vec![PageItem {
+        media_id: media("aaaaaaaaaaa"),
         title: Some(PageText::try_from("First".to_string()).unwrap()),
-        channel: None,
+        creator: None,
+        image_id: None,
         duration_ms: Some(1_000),
     }];
     browser
         .report(Report::Playlist {
+            service: Service::Youtube,
             request_id,
             title: None,
             total: Some(250),
-            videos: videos.clone(),
+            items: items.clone(),
         })
         .await;
     assert_eq!(
         read.await.unwrap(),
-        Ok(PlaylistRead {
+        Ok(PageRead {
             title: None,
             total: Some(250),
-            videos,
+            items,
         })
     );
 }
@@ -312,49 +330,167 @@ async fn a_playlist_read_says_why_it_failed() {
     let mut endpoint = TestEndpoint::open();
     let hub = endpoint.hub();
     assert_eq!(
-        hub.read_playlist(playlist(), SHORT_WAIT, TEST_LIMIT).await,
-        Err(PlaylistError::Unavailable)
+        hub.read_page(
+            Service::Youtube,
+            playlist_request(),
+            limits(SHORT_WAIT, TEST_LIMIT)
+        )
+        .await,
+        Err(ReadError::Unavailable)
     );
     hub.mark_outdated();
     assert_eq!(
-        hub.read_playlist(playlist(), TEST_LIMIT, TEST_LIMIT).await,
-        Err(PlaylistError::Outdated)
+        hub.read_page(
+            Service::Youtube,
+            playlist_request(),
+            limits(TEST_LIMIT, TEST_LIMIT)
+        )
+        .await,
+        Err(ReadError::Outdated)
     );
     let mut browser = endpoint.connect().await;
     let _link = endpoint.event().await;
     assert_eq!(
-        hub.read_playlist(playlist(), TEST_LIMIT, SHORT_WAIT).await,
-        Err(PlaylistError::Timeout)
+        hub.read_page(
+            Service::Youtube,
+            playlist_request(),
+            limits(TEST_LIMIT, SHORT_WAIT)
+        )
+        .await,
+        Err(ReadError::Timeout)
     );
     assert!(browser.command().await.is_some());
     for (reason, expected) in [
-        (PlaylistFailure::Access, PlaylistError::Access),
-        (PlaylistFailure::NotFound, PlaylistError::NotFound),
-        (PlaylistFailure::Timeout, PlaylistError::Timeout),
-        (PlaylistFailure::Failed, PlaylistError::Failed),
+        (ReadFailure::Access, ReadError::Access),
+        (ReadFailure::Busy, ReadError::Busy),
+        (ReadFailure::SignIn, ReadError::SignIn),
+        (ReadFailure::NotFound, ReadError::NotFound),
+        (ReadFailure::Timeout, ReadError::Timeout),
+        (ReadFailure::Failed, ReadError::Failed),
     ] {
         let answer = async {
             let Some(Command::ReadPlaylist { request_id, .. }) = browser.command().await else {
                 panic!("the browser has to read the playlist");
             };
             browser
-                .report(Report::PlaylistFailed { request_id, reason })
+                .report(Report::ReadFailed {
+                    service: Service::Youtube,
+                    request_id,
+                    reason,
+                })
                 .await;
         };
         let (result, ()) = tokio::join!(
-            hub.read_playlist(playlist(), TEST_LIMIT, TEST_LIMIT),
+            hub.read_page(
+                Service::Youtube,
+                playlist_request(),
+                limits(TEST_LIMIT, TEST_LIMIT)
+            ),
             answer
         );
         assert_eq!(result, Err(expected));
     }
     let (result, ()) = tokio::join!(
-        hub.read_playlist(playlist(), TEST_LIMIT, TEST_LIMIT),
+        hub.read_page(
+            Service::Youtube,
+            playlist_request(),
+            limits(TEST_LIMIT, TEST_LIMIT)
+        ),
         async {
             browser.command().await;
             drop(browser);
         }
     );
-    assert_eq!(result, Err(PlaylistError::Unavailable));
+    assert_eq!(result, Err(ReadError::Unavailable));
+}
+
+#[tokio::test]
+async fn a_long_read_goes_on_while_the_browser_reports_progress() {
+    let mut endpoint = TestEndpoint::open();
+    let hub = endpoint.hub();
+    let mut browser = endpoint.connect().await;
+    let _link = endpoint.event().await;
+    let silence = Duration::from_millis(400);
+    let answer = async {
+        let Some(Command::ReadPlaylist { request_id, .. }) = browser.command().await else {
+            panic!("the browser has to read the playlist");
+        };
+        for read in 1..=4 {
+            tokio::time::sleep(silence / 2).await;
+            browser
+                .report(Report::ReadProgress {
+                    service: Service::Youtube,
+                    request_id,
+                    read,
+                    total: None,
+                })
+                .await;
+        }
+        // An answer about another service is not the answer to this request.
+        browser
+            .report(Report::ReadFailed {
+                service: Service::Spotify,
+                request_id,
+                reason: ReadFailure::Failed,
+            })
+            .await;
+    };
+    let started = std::time::Instant::now();
+    let (result, ()) = tokio::join!(
+        hub.read_page(
+            Service::Youtube,
+            playlist_request(),
+            limits(TEST_LIMIT, silence)
+        ),
+        answer
+    );
+    assert_eq!(result, Err(ReadError::Timeout));
+    assert!(started.elapsed() >= silence * 3);
+}
+
+#[tokio::test]
+async fn a_song_read_returns_its_one_item() {
+    const TRACK: &str = "4PTG3Z6ehGkBFwjybzWkR8";
+    let mut endpoint = TestEndpoint::open();
+    let hub = endpoint.hub();
+    let mut browser = endpoint.connect().await;
+    let _link = endpoint.event().await;
+    let item = PageItem {
+        media_id: media(TRACK),
+        title: Some(PageText::try_from("Song".to_string()).unwrap()),
+        creator: Some(PageText::try_from("Artist".to_string()).unwrap()),
+        image_id: None,
+        duration_ms: Some(213_000),
+    };
+    let answer = async {
+        let Some(Command::ReadSong {
+            service: Service::Spotify,
+            request_id,
+            media_id,
+        }) = browser.command().await
+        else {
+            panic!("the browser has to read the song");
+        };
+        assert_eq!(media_id, media(TRACK));
+        browser
+            .report(Report::Song {
+                service: Service::Spotify,
+                request_id,
+                item: item.clone(),
+            })
+            .await;
+    };
+    let (result, ()) = tokio::join!(
+        hub.read_page(
+            Service::Spotify,
+            PageRequest::Song(media(TRACK)),
+            limits(TEST_LIMIT, TEST_LIMIT)
+        ),
+        answer
+    );
+    let read = result.unwrap();
+    assert_eq!((read.title, read.total), (None, Some(1)));
+    assert_eq!(read.items, [item]);
 }
 
 #[test]

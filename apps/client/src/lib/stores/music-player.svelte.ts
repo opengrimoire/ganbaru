@@ -3,11 +3,11 @@ import type { MusicPlaybackMode, MusicRepeatMode, MusicWeight } from "$lib/music
 import type { MusicActivityPhase, MusicAssignmentBehavior, MusicAssignmentSource } from "$lib/music/context-assignment";
 import { emptyMusicSkipBreakdown, type MusicPlaylistSkipReason, type MusicSavedQueueEntry } from "$lib/music/playlists/playback";
 import { probeLocalMedia } from "$lib/api/media-player";
-import { registerMediaFile, showYouTubeTab } from "$lib/api/music";
+import { registerMediaFile, showMusicTab, type MusicTabService } from "$lib/api/music";
 import { clampRate, clampVolume, formatVolumePercent, MAX_VOLUME, type PlaybackSnapshot } from "$lib/music/playback";
 import { formatSourceKind, sourceDisplayLabel, type MusicSource } from "$lib/music/sources";
 import { NativeMusicSessionClient } from "$lib/music/session/native-session-client";
-import type { NativeMusicEffect, NativeMusicIntent, NativeMusicIssue, NativeMusicQueueEntry, NativeMusicQueueIntent, NativeMusicSnapshot, NativeMusicTabPlayer } from "$lib/music/session/native-session";
+import type { NativeMusicEffect, NativeMusicIntent, NativeMusicIssue, NativeMusicQueueEntry, NativeMusicQueueIntent, NativeMusicSnapshot, NativeMusicTabPlayers } from "$lib/music/session/native-session";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 import { focusMusicWindow } from "$lib/music/session/platform-controls";
 import { getLocalization, translate } from "$lib/i18n/translator.svelte";
@@ -78,6 +78,8 @@ export interface MusicSourceQueueEntry {
 
 export interface MusicReviewPlaybackCheckpoint { checkpointId: string }
 
+/** What the tabs can do before the native session has answered. */
+const NO_TAB_PLAYERS: NativeMusicTabPlayers = { youtube: "waiting", spotify: "waiting" };
 const PROGRESS_MAX_FALLBACK = 1;
 const BROWSER_OBSERVATION_MS = 1_000;
 /** The longest delay a timer keeps; a longer one fires at once. */
@@ -284,24 +286,29 @@ class MusicPlayerStore {
     return `Sound ${formatVolumePercent(this.muted && !this.volumeRequest?.unmutes ? 0 : this.volumeControlValue)}`;
   }
 
-  /** Whether a browser tab plays the current source, so the player shows its thumbnail and controls that tab. */
-  get playsInYouTubeTab(): boolean {
-    return this.currentSource !== null && this.native?.backend === "youtube-tab";
+  /** The service whose browser tab plays the current source, so the player shows its cover and controls that tab. */
+  get tabService(): MusicTabService | null {
+    if (this.currentSource === null) return null;
+    switch (this.native?.backend) {
+      case "youtube-tab": return "youtube";
+      case "spotify-tab": return "spotify";
+      default: return null;
+    }
   }
 
-  /** Whether the YouTube tab plays an advertisement before the current video. */
+  /** Whether the browser tab plays an advertisement before the current source. */
   get isAdPlaying(): boolean {
-    return this.playsInYouTubeTab && this.native?.ad === true;
+    return this.tabService !== null && this.native?.ad === true;
   }
 
-  /** Whether the YouTube tab is still opening the current video. */
-  get youtubeTabLoading(): boolean {
-    return this.playsInYouTubeTab && this.snapshot.status === "loading";
+  /** Whether the browser tab is still opening the current source. */
+  get tabLoading(): boolean {
+    return this.tabService !== null && this.snapshot.status === "loading";
   }
 
-  /** What the browser that plays YouTube can do right now. */
-  get tabPlayer(): NativeMusicTabPlayer {
-    return this.native?.tabPlayer ?? "waiting";
+  /** What the browser that plays each service can do right now. */
+  get tabPlayers(): NativeMusicTabPlayers {
+    return this.native?.tabPlayers ?? NO_TAB_PLAYERS;
   }
 
   /** Why the native session cannot play what was asked, or `null`. */
@@ -433,7 +440,8 @@ class MusicPlayerStore {
   }
 
   private applySnapshot(value: NativeMusicSnapshot): void {
-    const tabPlayerChanged = value.tabPlayer !== this.tabPlayer;
+    const { youtube, spotify } = this.tabPlayers;
+    const tabPlayersChanged = value.tabPlayers.youtube !== youtube || value.tabPlayers.spotify !== spotify;
     this.native = value;
     if (value.queue) {
       this.entries = value.queue;
@@ -454,7 +462,7 @@ class MusicPlayerStore {
     snapshot.status = value.status; snapshot.positionMs = value.positionMs; snapshot.durationMs = value.durationMs;
     snapshot.volume = value.volume; snapshot.rate = value.rate; snapshot.error = value.error;
     const { t } = getLocalization();
-    this.playerError = nativeMusicSnapshotMessage(value.error, value.issue, { decodesBrowserMedia: this.decodesBrowserMedia, tabPlayer: value.tabPlayer });
+    this.playerError = nativeMusicSnapshotMessage(value.error, value.issue, { decodesBrowserMedia: this.decodesBrowserMedia, tabPlayers: value.tabPlayers });
     this.muted = value.muted; this.shuffleEnabled = value.order !== "in-order"; this.mixEnabled = value.order === "mix";
     this.pinSessionVolume(value.volume);
     this.activePlaylistId = value.playlistId; this.activePlaylistName = value.queueName || null; this.activePlaylistRepeatMode = value.repeatMode;
@@ -465,7 +473,7 @@ class MusicPlayerStore {
       this.contextPlayback = { ...value.context, owner: value.owner === "calendar-event" ? "calendar-event" : "pomodoro", playlistName: value.queueName || null,
         displayLabel: t("music.assignment.context.selectedBy", t(phaseKey), value.context.eventTitle) };
     } else if (value.owner === "manual") this.contextPlayback = null;
-    if (value.queue || tabPlayerChanged) this.presentQueue();
+    if (value.queue || tabPlayersChanged) this.presentQueue();
     this.presentArtwork(value);
     this.externalControls.updateBrowser();
     this.syncObservation();
@@ -473,13 +481,13 @@ class MusicPlayerStore {
 
   /**
    * Reads the snoozed items and skip counts of the queue. They change only with the queue, the connection, what the
-   * YouTube tab can do, or a snooze ending, so a position frame does not visit the queue.
+   * browser tabs can do, or a snooze ending, so a position frame does not visit the queue.
    */
   private presentQueue(): void {
     if (this.snoozeEndTimer !== null) clearTimeout(this.snoozeEndTimer);
     this.snoozeEndTimer = null;
     const now = Date.now();
-    const presentation = presentMusicQueue(this.entries, this.online, this.tabPlayer, now);
+    const presentation = presentMusicQueue(this.entries, this.online, this.tabPlayers, now);
     if (!sameIdSet(this.sourceQueueSnoozedItemIds, presentation.snoozedItemIds)) this.sourceQueueSnoozedItemIds = presentation.snoozedItemIds;
     if (!sameSkipBreakdown(this.savedQueueSkipBreakdown, presentation.skipBreakdown)) this.savedQueueSkipBreakdown = presentation.skipBreakdown;
     if (presentation.nextSnoozeEnd !== null) {
@@ -620,10 +628,14 @@ class MusicPlayerStore {
   async togglePlay(origin: MusicPlaybackActionOrigin = "manual"): Promise<void> { await this.command({ kind: "toggle" }, origin); }
   async playPlayback(origin: MusicPlaybackActionOrigin = "manual"): Promise<void> { await this.command({ kind: "play" }, origin); }
   async pausePlayback(origin: MusicPlaybackActionOrigin = "manual"): Promise<void> { await this.command({ kind: "pause" }, origin); }
-  /** Brings the browser tab that plays YouTube to the front. */
-  async showYouTubeTab(): Promise<void> {
-    try { await showYouTubeTab(); }
-    catch (error) { this.playerError = musicErrorMessage(error, translate("music.nativeSession.youtubePlayerUnavailable")); }
+  /** Brings the browser tab that plays a service to the front. */
+  async showTab(service: MusicTabService): Promise<void> {
+    try { await showMusicTab(service); }
+    catch (error) {
+      this.playerError = musicErrorMessage(error, translate(service === "youtube"
+        ? "music.nativeSession.youtubePlayerUnavailable"
+        : "music.nativeSession.spotifyPlayerUnavailable"));
+    }
   }
   async stopPlayback(origin: MusicPlaybackActionOrigin = "manual"): Promise<void> { await this.command({ kind: "stop" }, origin); }
   async resetPlayer(): Promise<void> { await this.stopPlayback(); }

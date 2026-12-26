@@ -1,17 +1,20 @@
+import type { MusicTabService } from "$lib/api/music";
 import type { MusicItemAvailability, MusicPlaybackMode, MusicRepeatMode, MusicWeight } from "$lib/music/library/contracts";
 import type { PlaybackStatus } from "$lib/music/playback";
 import type { MusicSource } from "$lib/music/sources";
 import type { MusicActivityPhase, MusicAssignmentBehavior, MusicAssignmentSource } from "$lib/music/context-assignment";
 
-/** What plays a source: the native decoder, the WebView (local video only), or a YouTube tab in the browser of the user. */
-export type NativeMusicBackend = "native-audio" | "browser" | "youtube-tab";
+/** What plays a source: the native decoder, the WebView (local video only), or a tab in the browser of the user. */
+export type NativeMusicBackend = "native-audio" | "browser" | "youtube-tab" | "spotify-tab";
 export type NativeMusicOwner = "manual" | "review" | "calendar-event" | "pomodoro";
 export type NativeMusicIssue = (typeof ISSUES)[number];
 /**
- * State of the YouTube tab channel: no support on this platform, no browser connected, an old extension, a tab that
+ * State of the tab that plays a service: no support on this platform, no browser connected, an old extension, a tab that
  * waits for the user, a pause after a tab that did not respond, or ready to play.
  */
 export type NativeMusicTabPlayer = (typeof TAB_PLAYERS)[number];
+
+export type NativeMusicTabPlayers = Readonly<Record<MusicTabService, NativeMusicTabPlayer>>;
 
 export interface NativeMusicQueueEntry {
   itemId: string | null;
@@ -39,9 +42,9 @@ export interface NativeMusicSnapshot {
   currentIndex: number | null;
   currentSource: MusicSource | null;
   backend: NativeMusicBackend | null;
-  /** Whether an advertisement plays in the YouTube tab, while position and duration stay at the song. */
+  /** Whether an advertisement plays in the browser tab, while position and duration stay at the song. */
   ad: boolean;
-  tabPlayer: NativeMusicTabPlayer;
+  tabPlayers: NativeMusicTabPlayers;
   status: PlaybackStatus;
   positionMs: number;
   durationMs: number | null;
@@ -147,11 +150,13 @@ export function parseNativeMusicNotice(value: unknown): NativeMusicNotice {
 }
 
 const STATUSES = ["idle", "loading", "ready", "playing", "paused", "ended", "error"] as const;
-const BACKENDS = ["native-audio", "browser", "youtube-tab"] as const;
+const BACKENDS = ["native-audio", "browser", "youtube-tab", "spotify-tab"] as const;
 const ISSUES = [
   "browser-host-unavailable", "no-eligible-items", "source-failure", "persistence-failure", "interrupted", "restored",
   "youtube-player-unavailable", "youtube-extension-outdated", "youtube-access-needed", "youtube-attention",
   "youtube-player-unresponsive",
+  "spotify-player-unavailable", "spotify-extension-outdated", "spotify-access-needed", "spotify-attention",
+  "spotify-player-unresponsive",
 ] as const;
 const TAB_PLAYERS = ["unsupported", "waiting", "outdated", "access-needed", "attention", "cooldown", "connected"] as const;
 const ORDERS = ["in-order", "shuffle", "mix"] as const;
@@ -193,6 +198,11 @@ function choice<const T extends readonly string[]>(value: unknown, values: T): T
   return value as T[number];
 }
 
+function parseTabPlayers(value: unknown): NativeMusicTabPlayers {
+  const raw = record(value);
+  return { youtube: choice(raw.youtube, TAB_PLAYERS), spotify: choice(raw.spotify, TAB_PLAYERS) };
+}
+
 /** Validates the platform source contract without accepting arbitrary response casts. */
 export function parseNativeMusicSource(value: unknown): MusicSource {
   const raw = record(value);
@@ -230,7 +240,7 @@ export function parseNativeMusicSnapshot(value: unknown): NativeMusicSnapshot {
   return {
     sessionId: text(raw.sessionId), revision: integer(raw.revision), generation: integer(raw.generation), queueRevision: integer(raw.queueRevision),
     currentIndex, currentSource: optional(raw.currentSource, parseNativeMusicSource),
-    backend: optional(raw.backend, (value) => choice(value, BACKENDS)), ad: boolean(raw.ad), tabPlayer: choice(raw.tabPlayer, TAB_PLAYERS), status: choice(raw.status, STATUSES),
+    backend: optional(raw.backend, (value) => choice(value, BACKENDS)), ad: boolean(raw.ad), tabPlayers: parseTabPlayers(raw.tabPlayers), status: choice(raw.status, STATUSES),
     positionMs: integer(raw.positionMs), durationMs: optional(raw.durationMs, integer), volume: volume(raw.volume), muted: boolean(raw.muted), rate: rate(raw.rate),
     order: choice(raw.order, ORDERS), repeatMode: choice(raw.repeatMode, ["off", "one", "all"] as const),
     soundscapeVersion: optional(raw.soundscapeVersion, integer),

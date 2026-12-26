@@ -9,9 +9,10 @@ use std::{
 };
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
-const CONNECT: &[u8] = br#"{"type":"player_connect","protocol":1,"extensionVersion":"0.3.0"}"#;
-const PLAY: &str = r#"{"type":"play","session":"session-1","generation":3}"#;
-const CLOSED: &str = r#"{"type":"closed","session":"session-1","generation":3}"#;
+const CONNECT: &[u8] = br#"{"type":"player_connect","protocol":2,"extensionVersion":"0.3.0"}"#;
+const PLAY: &str = r#"{"type":"play","service":"youtube","session":"session-1","generation":3}"#;
+const CLOSED: &str =
+    r#"{"type":"closed","service":"youtube","session":"session-1","generation":3}"#;
 
 /// An app that listens, and a browser that holds both ends of the host's pipes.
 struct Bench {
@@ -98,7 +99,7 @@ fn messages_pass_both_ways_until_the_browser_closes() {
         extension_version,
     } = hello;
     assert!(token == bench.endpoint.token);
-    assert_eq!((protocol, extension_version.as_str()), (1, "0.3.0"));
+    assert_eq!((protocol, extension_version.as_str()), (2, "0.3.0"));
     assert_eq!(bench.receive(), r#"{"type":"welcome"}"#);
 
     app.get_mut()

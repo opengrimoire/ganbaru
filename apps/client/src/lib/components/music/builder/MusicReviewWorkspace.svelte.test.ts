@@ -94,7 +94,7 @@ function idleAudition(): MusicReviewAuditionController {
     currentSource: null,
     localHasVideo: false,
     currentArtworkUrl: null,
-    youtubeTabLoading: false,
+    tabLoading: false,
     progressMax: 0,
     progressValue: 0,
     snapshot: { durationMs: null, positionMs: 0, rate: 1 },

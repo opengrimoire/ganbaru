@@ -1,8 +1,8 @@
 //! The authenticated connection of one browser, from the loopback socket to the Music owner.
 
 use ganbaru_youtube_tab::protocol::{
-    Command, ConnectAnswer, Hello, LineBuffer, Message, PROTOCOL, PlaylistFailure, PlaylistId,
-    PlaylistVideo, Rejection, Report, Token,
+    Command, ConnectAnswer, Hello, LineBuffer, MediaId, Message, PROTOCOL, PageItem, PlaylistId,
+    ReadFailure, Rejection, Report, Service, Token,
 };
 use std::{
     collections::HashMap,
@@ -15,7 +15,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
-    sync::{Semaphore, mpsc, oneshot, watch},
+    sync::{Notify, Semaphore, mpsc, oneshot, watch},
     time::timeout,
 };
 
@@ -87,47 +87,104 @@ pub(crate) enum Presence {
     Linked(LinkHandle),
 }
 
-/// What a playlist page says about its videos.
+/// A page that the browser reads for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PageRequest {
+    Playlist(PlaylistId),
+    Song(MediaId),
+}
+
+impl PageRequest {
+    fn command(self, service: Service, request_id: u64) -> Command {
+        match self {
+            Self::Playlist(playlist_id) => Command::ReadPlaylist {
+                service,
+                request_id,
+                playlist_id,
+            },
+            Self::Song(media_id) => Command::ReadSong {
+                service,
+                request_id,
+                media_id,
+            },
+        }
+    }
+}
+
+/// What a page says. The page of a song has one item.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct PlaylistRead {
+pub(crate) struct PageRead {
     pub title: Option<String>,
     pub total: Option<u64>,
-    pub videos: Vec<PlaylistVideo>,
+    pub items: Vec<PageItem>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PlaylistError {
+pub(crate) enum ReadError {
     Unavailable,
     Outdated,
-    /// The browser has no access to YouTube yet, and now asks the user for it.
+    /// The browser has no access to the service yet, and now asks the user for it.
     Access,
+    /// The service plays music now, and reading would interrupt it.
+    Busy,
+    SignIn,
     NotFound,
     Timeout,
     Failed,
 }
 
-impl PlaylistError {
-    /// Returns the code that the frontend turns into a message.
+impl ReadError {
+    /// Returns the code that the frontend turns into a message about the service.
     pub(crate) fn code(self) -> &'static str {
         match self {
-            Self::Unavailable => "youtube-player-unavailable",
-            Self::Outdated => "youtube-extension-outdated",
-            Self::Access => "youtube-access-needed",
-            Self::NotFound => "youtube-playlist-not-found",
-            Self::Timeout => "youtube-playlist-timeout",
-            Self::Failed => "youtube-playlist-failed",
+            Self::Unavailable => "player-unavailable",
+            Self::Outdated => "extension-outdated",
+            Self::Access => "access-needed",
+            Self::Busy => "busy",
+            Self::SignIn => "sign-in",
+            Self::NotFound => "not-found",
+            Self::Timeout => "timeout",
+            Self::Failed => "failed",
         }
     }
 }
 
-type PlaylistAnswer = Result<PlaylistRead, PlaylistError>;
+impl From<ReadFailure> for ReadError {
+    fn from(failure: ReadFailure) -> Self {
+        match failure {
+            ReadFailure::Access => Self::Access,
+            ReadFailure::Busy => Self::Busy,
+            ReadFailure::SignIn => Self::SignIn,
+            ReadFailure::NotFound => Self::NotFound,
+            ReadFailure::Timeout => Self::Timeout,
+            ReadFailure::Failed => Self::Failed,
+        }
+    }
+}
 
-/// State shared by the listener, the Music owner, and the playlist command.
+/// How long each step of a read may take.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReadLimits {
+    /// The wait for a browser to connect.
+    pub connect: Duration,
+    /// The wait for the next sign of the browser. A long playlist reports its progress.
+    pub silence: Duration,
+}
+
+type ReadAnswer = Result<PageRead, ReadError>;
+
+struct PendingRead {
+    service: Service,
+    reply: oneshot::Sender<ReadAnswer>,
+    progress: Arc<Notify>,
+}
+
+/// State shared by the listener, the Music owner, and the commands that read pages.
 pub(crate) struct Hub {
     presence: watch::Sender<Presence>,
     next_link: AtomicU64,
     next_request: AtomicU64,
-    playlists: Mutex<HashMap<u64, oneshot::Sender<PlaylistAnswer>>>,
+    reads: Mutex<HashMap<u64, PendingRead>>,
     handshakes: Arc<Semaphore>,
 }
 
@@ -137,7 +194,7 @@ impl Default for Hub {
             presence: watch::Sender::new(Presence::Waiting),
             next_link: AtomicU64::new(1),
             next_request: AtomicU64::new(1),
-            playlists: Mutex::default(),
+            reads: Mutex::default(),
             handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
         }
     }
@@ -173,7 +230,7 @@ impl Hub {
             owned
         });
         if released {
-            self.playlists().clear();
+            self.reads().clear();
         }
     }
 
@@ -188,60 +245,83 @@ impl Hub {
         });
     }
 
-    fn playlists(&self) -> MutexGuard<'_, HashMap<u64, oneshot::Sender<PlaylistAnswer>>> {
-        self.playlists
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn reads(&self) -> MutexGuard<'_, HashMap<u64, PendingRead>> {
+        self.reads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn answer_playlist(&self, request_id: u64, answer: PlaylistAnswer) {
-        // A request that gave up has no entry, and one that is gone needs no answer.
-        if let Some(reply) = self.playlists().remove(&request_id) {
-            let _ = reply.send(answer);
+    fn progress(&self, service: Service, request_id: u64) {
+        if let Some(read) = self.reads().get(&request_id)
+            && read.service == service
+        {
+            read.progress.notify_one();
         }
     }
 
-    /// Reads a playlist page through the browser, after waiting for one to connect.
-    pub(crate) async fn read_playlist(
-        &self,
-        playlist_id: PlaylistId,
-        connect_limit: Duration,
-        read_limit: Duration,
-    ) -> PlaylistAnswer {
+    fn answer(&self, service: Service, request_id: u64, answer: ReadAnswer) {
+        let mut reads = self.reads();
+        // A request that gave up has no entry, and one that is gone needs no answer.
+        if reads
+            .get(&request_id)
+            .is_some_and(|read| read.service == service)
+            && let Some(read) = reads.remove(&request_id)
+        {
+            let _ = read.reply.send(answer);
+        }
+    }
+
+    async fn wait_for_link(&self, limit: Duration) -> Result<LinkHandle, ReadError> {
         let mut presence = self.subscribe();
-        let link = timeout(connect_limit, async {
+        timeout(limit, async {
             loop {
                 match &*presence.borrow_and_update() {
                     Presence::Linked(link) => return Ok(link.clone()),
-                    Presence::Outdated => return Err(PlaylistError::Outdated),
+                    Presence::Outdated => return Err(ReadError::Outdated),
                     Presence::Waiting => {}
                 }
                 if presence.changed().await.is_err() {
-                    return Err(PlaylistError::Unavailable);
+                    return Err(ReadError::Unavailable);
                 }
             }
         })
         .await
-        .unwrap_or(Err(PlaylistError::Unavailable))?;
+        .unwrap_or(Err(ReadError::Unavailable))
+    }
+
+    /// Reads a page of a service through the browser, after waiting for one to connect.
+    pub(crate) async fn read_page(
+        &self,
+        service: Service,
+        request: PageRequest,
+        limits: ReadLimits,
+    ) -> ReadAnswer {
+        let link = self.wait_for_link(limits.connect).await?;
         let request_id = self.next_request.fetch_add(1, Ordering::Relaxed);
-        let (reply, answer) = oneshot::channel();
-        self.playlists().insert(request_id, reply);
+        let (reply, mut answer) = oneshot::channel();
+        let progress = Arc::new(Notify::new());
+        self.reads().insert(
+            request_id,
+            PendingRead {
+                service,
+                reply,
+                progress: Arc::clone(&progress),
+            },
+        );
         let still_linked =
             matches!(&*self.presence.borrow(), Presence::Linked(current) if current.id == link.id);
-        let sent = still_linked
-            && link.send(Command::ReadPlaylist {
-                request_id,
-                playlist_id,
-            });
+        let sent = still_linked && link.send(request.command(service, request_id));
         let result = if sent {
-            match timeout(read_limit, answer).await {
-                Ok(answer) => answer.unwrap_or(Err(PlaylistError::Unavailable)),
-                Err(_) => Err(PlaylistError::Timeout),
+            loop {
+                tokio::select! {
+                    biased;
+                    answer = &mut answer => break answer.unwrap_or(Err(ReadError::Unavailable)),
+                    () = progress.notified() => {}
+                    () = tokio::time::sleep(limits.silence) => break Err(ReadError::Timeout),
+                }
             }
         } else {
-            Err(PlaylistError::Unavailable)
+            Err(ReadError::Unavailable)
         };
-        self.playlists().remove(&request_id);
+        self.reads().remove(&request_id);
         result
     }
 }
@@ -257,7 +337,7 @@ pub(super) async fn serve(
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
             Err(error) => {
-                eprintln!("YouTube tab player: accept a connection: {error}");
+                eprintln!("Music tab player: accept a connection: {error}");
                 tokio::time::sleep(ACCEPT_RETRY).await;
                 continue;
             }
@@ -381,33 +461,49 @@ async fn pass_reports(
                 Ok(Some(report)) => report,
                 Ok(None) => break,
                 Err(error) => {
-                    eprintln!("YouTube tab player: refuse a report: {error}");
+                    eprintln!("Music tab player: refuse a report: {error}");
                     return;
                 }
             };
             match report {
+                Report::ReadProgress {
+                    service,
+                    request_id,
+                    ..
+                } => hub.progress(service, request_id),
                 Report::Playlist {
+                    service,
                     request_id,
                     title,
                     total,
-                    videos,
-                } => hub.answer_playlist(
+                    items,
+                } => hub.answer(
+                    service,
                     request_id,
-                    Ok(PlaylistRead {
+                    Ok(PageRead {
                         title: title.map(String::from),
                         total,
-                        videos,
+                        items,
                     }),
                 ),
-                Report::PlaylistFailed { request_id, reason } => {
-                    let error = match reason {
-                        PlaylistFailure::Access => PlaylistError::Access,
-                        PlaylistFailure::NotFound => PlaylistError::NotFound,
-                        PlaylistFailure::Timeout => PlaylistError::Timeout,
-                        PlaylistFailure::Failed => PlaylistError::Failed,
-                    };
-                    hub.answer_playlist(request_id, Err(error));
-                }
+                Report::Song {
+                    service,
+                    request_id,
+                    item,
+                } => hub.answer(
+                    service,
+                    request_id,
+                    Ok(PageRead {
+                        title: None,
+                        total: Some(1),
+                        items: vec![item],
+                    }),
+                ),
+                Report::ReadFailed {
+                    service,
+                    request_id,
+                    reason,
+                } => hub.answer(service, request_id, Err(reason.into())),
                 report => {
                     if events
                         .send(LinkEvent::Report { link, report })
@@ -435,7 +531,7 @@ async fn write_message(writer: &mut (impl AsyncWrite + Unpin), message: &impl Me
     let line = match message.to_line() {
         Ok(line) => line,
         Err(error) => {
-            eprintln!("YouTube tab player: write a message: {error}");
+            eprintln!("Music tab player: write a message: {error}");
             return false;
         }
     };

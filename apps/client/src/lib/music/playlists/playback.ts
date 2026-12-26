@@ -18,6 +18,7 @@ export type MusicPlaylistSkipReason =
   | "offline"
   | "unavailable"
   | "youtube-player-unavailable"
+  | "spotify-player-unavailable"
   | "phase-constraint"
   | "unbound-root"
   | "invalid-source";
@@ -77,6 +78,7 @@ export const emptyMusicSkipBreakdown = (): Record<MusicPlaylistSkipReason, numbe
   offline: 0,
   unavailable: 0,
   "youtube-player-unavailable": 0,
+  "spotify-player-unavailable": 0,
   "phase-constraint": 0,
   "unbound-root": 0,
   "invalid-source": 0,

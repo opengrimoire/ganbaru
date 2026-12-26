@@ -156,9 +156,9 @@ pub fn restore(
     state.random_state = saved.random_state.max(1);
     // No browser is connected yet at launch. Tab entries still count, since restoring only
     // selects them and Play checks the player again.
-    let tab_player = state.tab_player;
-    if tab_player != TabPlayer::Unsupported {
-        state.tab_player = TabPlayer::Connected;
+    let tab_players = state.tab_players;
+    if tab_players != TabPlayers::same(TabPlayer::Unsupported) {
+        state.tab_players = TabPlayers::same(TabPlayer::Connected);
     }
     let transition = match selection {
         RestoreSelection::Next => {
@@ -193,7 +193,7 @@ pub fn restore(
             transition
         }
     };
-    state.tab_player = tab_player;
+    state.tab_players = tab_players;
     state.status = if state.current.is_some() {
         SessionStatus::Paused
     } else {

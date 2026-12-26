@@ -1035,8 +1035,8 @@
 {#snippet headerActions()}
   {#if destination.kind === "playlist"}
     {#if library.undoCount > 0}<button type="button" onclick={() => { void library.undoLast(); }} class="toolbar-icon" aria-label={t("music.builder.undo")}><Undo2 size={14} /></button>{/if}
-    <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.youtubeTabLoading} class="toolbar-icon" aria-label={audition.musicPlayer.youtubeTabLoading ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
-      {#if audition.musicPlayer.youtubeTabLoading}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
+    <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.tabLoading} class="toolbar-icon" aria-label={audition.musicPlayer.tabLoading ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
+      {#if audition.musicPlayer.tabLoading}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
     </button>
     <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
   {:else if destination.kind === "sources"}
@@ -1221,7 +1221,7 @@
             bindings={sources.bindings}
             playlistName={activePlaylistName}
             playingItemId={activePlaylistInPlayer ? playingItemId : null}
-            startingItemId={pendingPlaylistItemId ?? (activePlaylistInPlayer && audition.musicPlayer.youtubeTabLoading ? playingItemId : null)}
+            startingItemId={pendingPlaylistItemId ?? (activePlaylistInPlayer && audition.musicPlayer.tabLoading ? playingItemId : null)}
             playbackActive={activePlaylistPlaying}
             initialScrollTop={library.currentState.scrollTop}
             onScrollTop={(scrollTop) => library.setScrollTop(scrollTop)}
@@ -1249,7 +1249,7 @@
           onRemoveSource={(collectionId) => { void openRemoval(collectionId); }}
           onRepairSource={(collectionId) => { void openRelink(collectionId); }}
           playingItemId={activeSourceQueueInPlayer ? playingItemId : null}
-          startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.youtubeTabLoading ? playingItemId : null)}
+          startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.tabLoading ? playingItemId : null)}
           playbackActive={activeSourceQueuePlaying}
           showLocationAction={supportsLocalFileReveal}
           onSelect={(nodeId) => contextViewState.selectedSourceId = nodeId}

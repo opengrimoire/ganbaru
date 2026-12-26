@@ -43,7 +43,7 @@
   ));
   const hasFullscreenAudioArtwork = $derived(Boolean(
     hostIsFullscreen
-      && (player.playsInYouTubeTab || player.currentSource?.kind === "local-file")
+      && (player.tabService !== null || player.currentSource?.kind === "local-file")
       && !player.localHasVideo
       && player.currentArtworkUrl
       && !player.snapshot.error,

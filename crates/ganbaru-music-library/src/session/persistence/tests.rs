@@ -375,6 +375,8 @@ fn queued(count: usize, order: PlaybackOrder) -> SessionPolicy {
                     path: Some(format!("/music/{index}.flac")),
                     artwork_path: None,
                     video_id: None,
+                    track_id: None,
+                    image_id: None,
                     start_ms: None,
                     end_ms: None,
                 },
@@ -552,14 +554,14 @@ fn native_music_restored_tab_selection_waits_for_a_browser_and_then_plays() {
             entry.source.kind = SourceKind::YoutubeVideo;
             entry.source.video_id = Some(format!("video-{index:05}"));
         }
-        state.tab_player = TabPlayer::Connected;
+        state.tab_players = TabPlayers::same(TabPlayer::Connected);
         state.initial(Some("item-0"), None, true, 100);
         let (mut restored, transition) = relaunch(&state, selection);
         assert!(
             loaded_index(&restored, &transition).is_some(),
             "{selection:?}"
         );
-        assert_eq!(restored.tab_player, TabPlayer::Waiting);
+        assert_eq!(restored.tab_players.youtube, TabPlayer::Waiting);
         assert_eq!(restored.status, SessionStatus::Paused);
         assert_eq!(restored.issue, Some(SessionIssue::Restored));
 
@@ -569,6 +571,7 @@ fn native_music_restored_tab_selection_waits_for_a_browser_and_then_plays() {
 
         restored.apply(
             SessionIntent::TabPlayer {
+                service: TabService::Youtube,
                 player: TabPlayer::Connected,
             },
             700,

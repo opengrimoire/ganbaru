@@ -1,7 +1,7 @@
 import {
   getYouTubeMetadata,
-  readYouTubePlaylist,
-  type YouTubePlaylistRead,
+  readMusicTabPlaylist,
+  type MusicTabPage,
   type YouTubeVideoMetadata,
 } from "$lib/api/music";
 import type { YouTubePlaylistSource, YouTubeVideoSource } from "$lib/music/sources";
@@ -34,22 +34,22 @@ export interface MusicYouTubeSourcePreview {
 
 export interface MusicYouTubeResolverDependencies {
   metadata(videoId: string): Promise<YouTubeVideoMetadata>;
-  readPlaylist(playlistId: string): Promise<YouTubePlaylistRead>;
+  readPlaylist(playlistId: string): Promise<MusicTabPage>;
 }
 
 const defaultDependencies: MusicYouTubeResolverDependencies = {
   metadata: getYouTubeMetadata,
-  readPlaylist: readYouTubePlaylist,
+  readPlaylist: (playlistId) => readMusicTabPlaylist("youtube", playlistId),
 };
 
 /** Message for every code that a failed playlist read reports. */
 const PLAYLIST_READ_ERROR_MESSAGE_KEYS = {
-  "youtube-player-unavailable": "music.errors.youtubePlaylistNeedsBrowser",
-  "youtube-extension-outdated": "music.nativeSession.youtubeExtensionOutdated",
-  "youtube-access-needed": "music.errors.youtubeAccessNeeded",
-  "youtube-playlist-not-found": "music.errors.youtubePlaylistUnavailable",
-  "youtube-playlist-timeout": "music.errors.youtubeTimedOut",
-  "youtube-playlist-failed": "music.errors.youtubeResolveFailed",
+  "player-unavailable": "music.errors.youtubePlaylistNeedsBrowser",
+  "extension-outdated": "music.nativeSession.youtubeExtensionOutdated",
+  "access-needed": "music.errors.youtubeAccessNeeded",
+  "not-found": "music.errors.youtubePlaylistUnavailable",
+  timeout: "music.errors.youtubeTimedOut",
+  failed: "music.errors.youtubeResolveFailed",
 } as const satisfies Readonly<Record<string, TranslationKey>>;
 
 function isPlaylistReadError(value: unknown): value is keyof typeof PLAYLIST_READ_ERROR_MESSAGE_KEYS {
@@ -58,7 +58,7 @@ function isPlaylistReadError(value: unknown): value is keyof typeof PLAYLIST_REA
 
 /** Whether a resolution failed because the browser extension may not use YouTube yet. */
 export function isYouTubeAccessNeeded(error: unknown): boolean {
-  const code: keyof typeof PLAYLIST_READ_ERROR_MESSAGE_KEYS = "youtube-access-needed";
+  const code: keyof typeof PLAYLIST_READ_ERROR_MESSAGE_KEYS = "access-needed";
   return error instanceof LocalizedError && error.cause === code;
 }
 
@@ -121,15 +121,15 @@ async function resolvePlaylist(
       const key = isPlaylistReadError(error) ? PLAYLIST_READ_ERROR_MESSAGE_KEYS[error] : "music.errors.youtubeResolveFailed";
       throw new LocalizedError(translate(key), { cause: error });
     });
-  if (playlist.videos.length === 0) throw new LocalizedError(translate("music.errors.youtubePlaylistUnavailable"));
+  if (playlist.items.length === 0) throw new LocalizedError(translate("music.errors.youtubePlaylistUnavailable"));
   const videos = new Map<string, MusicYouTubePreviewVideo>();
-  for (const video of playlist.videos) {
-    if (videos.has(video.videoId)) continue;
+  for (const video of playlist.items) {
+    if (videos.has(video.mediaId)) continue;
     const title = video.title?.trim() ?? "";
-    videos.set(video.videoId, {
-      videoId: video.videoId,
-      title: title || video.videoId,
-      channel: video.channel?.trim() ?? "",
+    videos.set(video.mediaId, {
+      videoId: video.mediaId,
+      title: title || video.mediaId,
+      channel: video.creator?.trim() ?? "",
       durationMs: video.durationMs,
       metadataResolved: title !== "",
     });
@@ -143,7 +143,7 @@ async function resolvePlaylist(
     durationMs: null,
     videoIds: [...videos.keys()],
     videos: [...videos.values()],
-    partial: playlist.total === null || playlist.total > playlist.videos.length,
+    partial: playlist.total === null || playlist.total > playlist.items.length,
     duplicateCount: 0,
   };
 }

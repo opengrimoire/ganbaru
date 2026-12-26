@@ -2,9 +2,10 @@
 
 use super::{models::*, policy::SessionPolicy};
 use crate::{
-    MusicItemAvailability, MusicLibraryError, MusicLibraryResult, MusicRepeatMode, MusicWeight,
-    from_thousandths,
+    MusicItemAvailability, MusicLibraryError, MusicLibraryResult, MusicLibrarySourceKind,
+    MusicRepeatMode, MusicWeight, from_thousandths,
 };
+use ganbaru_sync::domains::music::spotify_track_id;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,6 +20,7 @@ struct QueueRow {
     source_kind: String,
     media_kind: String,
     youtube_video_id: Option<String>,
+    spotify_image_id: Option<String>,
     youtube_resolution_state: Option<String>,
     title: String,
     artist: Option<String>,
@@ -168,6 +170,14 @@ fn row_availability(
     })
 }
 
+fn source_kind(stored: &str) -> MusicLibraryResult<SourceKind> {
+    match MusicLibrarySourceKind::try_from(stored).map_err(validation)? {
+        MusicLibrarySourceKind::LocalFile => Ok(SourceKind::LocalFile),
+        MusicLibrarySourceKind::YouTubeVideo => Ok(SourceKind::YoutubeVideo),
+        MusicLibrarySourceKind::SpotifyTrack => Ok(SourceKind::SpotifyTrack),
+    }
+}
+
 /// Where the cover of an item is stored, or `None` when only the media file itself can hold it.
 ///
 /// The managed cover the user chose wins over the image the library scan found near the track. A
@@ -193,19 +203,28 @@ fn row_entry(
         row.artwork_override,
         row.original_artwork_identity.as_deref(),
     );
-    let local = row.source_kind == "local-file";
-    let input = if local {
-        path.clone().unwrap_or_default()
-    } else {
-        format!(
-            "https://www.youtube.com/watch?v={}",
-            row.youtube_video_id.as_deref().unwrap_or_default()
-        )
-    };
-    let backend = if local {
-        local_backend(path.as_deref().unwrap_or_default(), Some(&row.media_kind))
-    } else {
-        SessionBackend::YoutubeTab
+    let kind = source_kind(&row.source_kind)?;
+    let local = kind == SourceKind::LocalFile;
+    let track_id = spotify_track_id(&row.identity_key).map(str::to_string);
+    let (input, backend) = match kind {
+        SourceKind::LocalFile => (
+            path.clone().unwrap_or_default(),
+            local_backend(path.as_deref().unwrap_or_default(), Some(&row.media_kind)),
+        ),
+        SourceKind::YoutubeVideo => (
+            format!(
+                "https://www.youtube.com/watch?v={}",
+                row.youtube_video_id.as_deref().unwrap_or_default()
+            ),
+            SessionBackend::YoutubeTab,
+        ),
+        SourceKind::SpotifyTrack => (
+            format!(
+                "https://open.spotify.com/track/{}",
+                track_id.as_deref().unwrap_or_default()
+            ),
+            SessionBackend::SpotifyTab,
+        ),
     };
     let availability = row_availability(
         local,
@@ -214,21 +233,12 @@ fn row_entry(
     )?;
     let weight =
         MusicWeight::try_from(row.weight.as_deref().unwrap_or("normal")).map_err(validation)?;
-    // Only local files and YouTube videos have a player.
-    let bound = if local {
-        path.is_some()
-    } else {
-        row.youtube_video_id.is_some()
-    };
+    let bound = !local || path.is_some();
     Ok(SessionQueueEntry {
         item_id: Some(row.item_id),
         membership_id: row.membership_id,
         source: SessionSource {
-            kind: if local {
-                SourceKind::LocalFile
-            } else {
-                SourceKind::YoutubeVideo
-            },
+            kind,
             identity: row.identity_key,
             original_input: input,
             title: row.title,
@@ -237,6 +247,8 @@ fn row_entry(
             path,
             artwork_path,
             video_id: row.youtube_video_id,
+            track_id,
+            image_id: row.spotify_image_id,
             start_ms: row.start_ms.and_then(|value| u64::try_from(value).ok()),
             end_ms: row.end_ms.and_then(|value| u64::try_from(value).ok()),
         },
@@ -257,7 +269,7 @@ fn row_entry(
 fn row_query(playlist_id: Option<&str>, now_ms: i64) -> QueryBuilder<Sqlite> {
     let mut query = QueryBuilder::new(
         "SELECT item.id AS item_id, item.identity_key, item.source_kind, item.media_kind,
-         item.youtube_video_id, item.youtube_resolution_state,
+         item.youtube_video_id, item.spotify_image_id, item.youtube_resolution_state,
          COALESCE(NULLIF(item.title_override, ''), item.original_title) AS title,
          COALESCE(NULLIF(item.artist_override, ''), NULLIF(item.original_artist, '')) AS artist,
          COALESCE(NULLIF(item.album_override, ''), NULLIF(item.original_album, '')) AS album,
@@ -446,7 +458,7 @@ mod availability_tests {
     use super::*;
 
     #[test]
-    fn youtube_availability_follows_the_replicated_resolution_state() {
+    fn online_availability_follows_the_replicated_resolution_state() {
         for (state, expected) in [
             (None, MusicItemAvailability::Available),
             (Some("resolving"), MusicItemAvailability::Available),

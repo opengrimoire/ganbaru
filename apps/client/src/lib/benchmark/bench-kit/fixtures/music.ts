@@ -111,7 +111,7 @@ export function createMusicSessionFixture(options: MusicSessionFixtureOptions): 
       playlistId,
       queueName: "Bench playlist",
       ad: false,
-      tabPlayer: "waiting",
+      tabPlayers: { youtube: "waiting", spotify: "waiting" },
       canPrevious: currentIndex > 0,
       canNext: currentIndex < options.entryCount - 1,
       issue: null,

@@ -1,16 +1,15 @@
 use super::*;
-use crate::protocol::AttentionReason;
 
 const SESSION: &str = "session-1";
 
-fn video(id: &str) -> VideoId {
-    VideoId::try_from(id.to_string()).unwrap()
+fn video(id: &str) -> MediaId {
+    MediaId::try_from(id.to_string()).unwrap()
 }
 
 fn selection(id: &str, position_ms: u64) -> Selection {
     Selection {
         session: SESSION.to_string(),
-        video_id: video(id),
+        media_id: video(id),
         position_ms,
         settings: Settings {
             volume: 0.5,
@@ -26,20 +25,20 @@ struct Bench {
     now: Instant,
     generation: u64,
     sequence: u64,
-    video_id: VideoId,
+    media_id: MediaId,
 }
 
 impl Bench {
     fn connected() -> Self {
         let now = Instant::now();
-        let mut machine = TabMachine::default();
+        let mut machine = TabMachine::new(Service::Youtube);
         assert_eq!(machine.connect(now), Output::default());
         Self {
             machine,
             now,
             generation: 0,
             sequence: 0,
-            video_id: video("aaaaaaaaaaa"),
+            media_id: video("aaaaaaaaaaa"),
         }
     }
 
@@ -58,7 +57,7 @@ impl Bench {
         if let Some(Command::Load { generation, .. }) = output.commands.last() {
             self.generation = *generation;
             self.sequence = 0;
-            self.video_id = video(id);
+            self.media_id = video(id);
         }
         output
     }
@@ -76,15 +75,17 @@ impl Bench {
     ) -> Output {
         self.sequence += 1;
         let report = Report::State {
+            service: Service::Youtube,
             session: SESSION.to_string(),
             generation: self.generation,
             sequence: self.sequence,
-            video_id: self.video_id.clone(),
+            media_id: self.media_id.clone(),
             status,
             position_ms,
             duration_ms: Some(200_000),
             title: title.map(|title| PageText::try_from(title.to_string()).unwrap()),
-            channel: None,
+            creator: None,
+            image_id: None,
             ad,
         };
         self.machine.report(report, self.now)
@@ -97,6 +98,7 @@ impl Bench {
     fn attention_for(&mut self, reason: AttentionReason) -> Output {
         self.machine.report(
             Report::Attention {
+                service: Service::Youtube,
                 session: SESSION.to_string(),
                 generation: self.generation,
                 reason,
@@ -108,6 +110,7 @@ impl Bench {
     fn closed(&mut self) -> Output {
         self.machine.report(
             Report::Closed {
+                service: Service::Youtube,
                 session: SESSION.to_string(),
                 generation: self.generation,
             },
@@ -118,6 +121,7 @@ impl Bench {
     fn resumed(&mut self) -> Output {
         self.machine.report(
             Report::Resumed {
+                service: Service::Youtube,
                 session: SESSION.to_string(),
                 generation: self.generation,
             },
@@ -127,14 +131,15 @@ impl Bench {
 
     fn wait(&mut self, duration: Duration) -> Output {
         self.now += duration;
-        self.machine.tick(self.now)
+        self.machine.tick(self.now, false)
     }
 
     fn command(&self, action: Action) -> Vec<Command> {
         let tab = Loaded {
+            service: Service::Youtube,
             session: SESSION.to_string(),
             generation: self.generation,
-            video_id: self.video_id.clone(),
+            media_id: self.media_id.clone(),
             last_sequence: None,
             phase: Phase::Playing,
         };
@@ -156,7 +161,7 @@ fn statuses(output: &Output) -> Vec<TabStatus> {
 #[test]
 fn nothing_is_sent_without_a_browser() {
     let now = Instant::now();
-    let mut machine = TabMachine::default();
+    let mut machine = TabMachine::new(Service::Youtube);
     assert_eq!(machine.level(), TabLevel::Disconnected);
     assert_eq!(
         machine.load(selection("aaaaaaaaaaa", 0), true, now),
@@ -192,15 +197,17 @@ fn reports_of_another_selection_change_nothing() {
     let mut bench = Bench::playing();
     let (session, generation) = (SESSION.to_string(), bench.generation);
     let state = |session: &str, generation, sequence, id: &str| Report::State {
+        service: Service::Youtube,
         session: session.to_string(),
         generation,
         sequence,
-        video_id: video(id),
+        media_id: video(id),
         status: TabStatus::Ended,
         position_ms: 1,
         duration_ms: None,
         title: None,
-        channel: None,
+        creator: None,
+        image_id: None,
         ad: false,
     };
     for report in [
@@ -209,10 +216,12 @@ fn reports_of_another_selection_change_nothing() {
         state(&session, generation, 9, "bbbbbbbbbbb"),
         state(&session, generation, bench.sequence, "aaaaaaaaaaa"),
         Report::Closed {
+            service: Service::Youtube,
             session: session.clone(),
             generation: generation - 1,
         },
         Report::Resumed {
+            service: Service::Youtube,
             session,
             generation: generation - 1,
         },
@@ -497,4 +506,29 @@ fn seek_and_settings_reach_the_tab_and_the_next_load() {
             ..
         }]
     ));
+}
+
+#[test]
+fn an_unused_tab_stays_while_the_session_plays_elsewhere() {
+    let mut bench = Bench::playing();
+    bench.machine.leave(bench.now);
+    bench.now += RELEASE_AFTER * 3;
+    assert_eq!(bench.machine.tick(bench.now, true), Output::default());
+    assert_eq!(bench.wait(RELEASE_AFTER / 2), Output::default());
+    assert!(matches!(
+        bench.wait(RELEASE_AFTER).commands.as_slice(),
+        [Command::Release { .. }]
+    ));
+}
+
+#[test]
+fn reports_of_the_other_service_change_nothing() {
+    let mut bench = Bench::playing();
+    let closed = Report::Closed {
+        service: Service::Spotify,
+        session: SESSION.to_string(),
+        generation: bench.generation,
+    };
+    assert_eq!(bench.machine.report(closed, bench.now), Output::default());
+    assert_eq!(bench.closed().events, [Event::Paused]);
 }

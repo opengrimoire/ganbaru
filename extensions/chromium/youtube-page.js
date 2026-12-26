@@ -103,30 +103,31 @@ export function firstPlaylistVideo(data) {
  * Reads the playlist that a watch page shows beside its video.
  *
  * @param {unknown} data Page data of a watch page opened with a playlist.
- * @returns {{ title: string | null, total: number | null, videos: Array<{ videoId: string, title: string | null, channel: string | null, durationMs: number | null }> } | null}
+ * @returns {{ title: string | null, total: number | null, items: Array<{ mediaId: string, title: string | null, creator: string | null, imageId: null, durationMs: number | null }> } | null}
  *   The playlist, or null when the page shows none.
  */
 export function readPlaylistPanel(data) {
   const panel = data?.contents?.twoColumnWatchNextResults?.playlist?.playlist;
   if (!panel || !Array.isArray(panel.contents)) return null;
-  const videos = [];
+  const items = [];
   for (const entry of panel.contents) {
     const video = entry?.playlistPanelVideoRenderer;
     if (!isVideoId(video?.videoId)) continue;
-    videos.push({
-      videoId: video.videoId,
+    items.push({
+      mediaId: video.videoId,
       title: rendererText(video.title),
-      channel: rendererText(video.shortBylineText),
+      creator: rendererText(video.shortBylineText),
+      imageId: null,
       durationMs: clockMs(rendererText(video.lengthText)),
     });
-    if (videos.length === MAX_PLAYLIST_VIDEOS) break;
+    if (items.length === MAX_PLAYLIST_VIDEOS) break;
   }
   return {
     title: rendererText(panel.title) ?? pageText(panel.title),
     total: Number.isSafeInteger(panel.totalVideos) && panel.totalVideos >= 0
       ? panel.totalVideos
       : null,
-    videos,
+    items,
   };
 }
 

@@ -52,7 +52,7 @@ class SlowSession {
     return { soundscapeVersion: null, sessionId: "session", revision: ++this.revision, generation: 1, queueRevision: 1, currentIndex: null,
       currentSource: null, backend: "browser", status: "idle", positionMs: 0, durationMs: null, volume: this.volume, muted: this.muted,
       rate: 1, order: "in-order", repeatMode: "off", owner: "manual", context: null, playlistId: null, queueName: "",
-      ad: false, tabPlayer: "waiting", canPrevious: false, canNext: false, issue: null, error: null, reviewCheckpointId: null, queue: [] };
+      ad: false, tabPlayers: { youtube: "waiting", spotify: "waiting" }, canPrevious: false, canNext: false, issue: null, error: null, reviewCheckpointId: null, queue: [] };
   }
 }
 

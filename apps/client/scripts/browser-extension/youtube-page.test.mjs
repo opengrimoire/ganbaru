@@ -84,9 +84,9 @@ describe("YouTube page data", () => {
     expect(readPlaylistPanel(page)).toEqual({
       title: "Mix",
       total: 300,
-      videos: [
-        { videoId: VIDEO, title: "Song", channel: "Artist Music", durationMs: 178_000 },
-        { videoId: OTHER_VIDEO, title: "Song", channel: "Artist Music", durationMs: 3_723_000 },
+      items: [
+        { mediaId: VIDEO, title: "Song", creator: "Artist Music", imageId: null, durationMs: 178_000 },
+        { mediaId: OTHER_VIDEO, title: "Song", creator: "Artist Music", imageId: null, durationMs: 3_723_000 },
       ],
     });
   });
@@ -103,13 +103,13 @@ describe("YouTube page data", () => {
     expect(readPlaylistPanel(page)).toEqual({
       title: "Mix",
       total: null,
-      videos: [{ videoId: VIDEO, title: null, channel: null, durationMs: null }],
+      items: [{ mediaId: VIDEO, title: null, creator: null, imageId: null, durationMs: null }],
     });
   });
 
   it("bounds the number of videos and the length of text", () => {
     const page = watchPage({ contents: Array.from({ length: 250 }, () => panelVideo(VIDEO)) });
-    expect(readPlaylistPanel(page).videos).toHaveLength(200);
+    expect(readPlaylistPanel(page).items).toHaveLength(200);
     expect(pageText("x".repeat(600))).toHaveLength(500);
     expect(pageText("   ")).toBeNull();
     expect(pageText(12)).toBeNull();

@@ -11,7 +11,8 @@ import {
   watchUrl,
 } from "./youtube-page.js";
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
+const SERVICE = "youtube";
 const MANAGED_TAB_STORAGE_KEY = "youtubeTab";
 const PLAYLIST_READ_TIMEOUT_MS = 20_000;
 const TAB_STATUSES = new Set(["loading", "ready", "playing", "paused", "ended", "refused", "unavailable"]);
@@ -58,7 +59,7 @@ export function createYouTubePlayer({
   }
 
   function send(message) {
-    if (connection.kind === "open") connection.port.postMessage(message);
+    if (connection.kind === "open") connection.port.postMessage({ service: SERVICE, ...message });
   }
 
   function sendForLoad(message) {
@@ -71,12 +72,13 @@ export function createYouTubePlayer({
     sendForLoad({
       type: "state",
       sequence: load.sequence,
-      videoId: load.videoId,
+      mediaId: load.videoId,
       status,
       positionMs: load.positionMs,
       durationMs: null,
       title: null,
-      channel: null,
+      creator: null,
+      imageId: null,
       ad: false,
       ...details,
     });
@@ -252,7 +254,7 @@ export function createYouTubePlayer({
     load = {
       session: message.session,
       generation: message.generation,
-      videoId: message.videoId,
+      videoId: message.mediaId,
       positionMs: message.positionMs,
       playing: message.autoplay,
       volume: message.volume,
@@ -266,8 +268,9 @@ export function createYouTubePlayer({
   }
 
   function handleCommand(message) {
+    if (message.service !== SERVICE) return;
     if (message.type === "load") {
-      if (isVideoId(message.videoId)) handleLoad(message);
+      if (isVideoId(message.mediaId)) handleLoad(message);
       return;
     }
     if (message.type === "read_playlist") {
@@ -381,7 +384,7 @@ export function createYouTubePlayer({
     sendState(message.status, {
       durationMs: milliseconds(message.durationMs),
       title: pageText(message.title),
-      channel: pageText(message.channel),
+      creator: pageText(message.channel),
       ad: message.ad === true,
     });
     if (message.status !== "loading") void enqueue(returnFocus);
@@ -409,11 +412,11 @@ export function createYouTubePlayer({
 
   async function readPlaylist(requestId, playlistId) {
     if (!(await hasAccess())) {
-      send({ type: "playlist_failed", requestId, reason: "access" });
+      send({ type: "read_failed", requestId, reason: "access" });
       return;
     }
     if (readings.has(playlistId)) {
-      send({ type: "playlist_failed", requestId, reason: "failed" });
+      send({ type: "read_failed", requestId, reason: "failed" });
       return;
     }
     const reading = { tabId: null, loaded: null };
@@ -430,7 +433,7 @@ export function createYouTubePlayer({
     if (reading.tabId !== null) await browser.tabs.remove(reading.tabId).catch(() => undefined);
     readings.delete(playlistId);
     if (result.playlist) send({ type: "playlist", requestId, ...result.playlist });
-    else send({ type: "playlist_failed", requestId, reason: result.reason });
+    else send({ type: "read_failed", requestId, reason: result.reason });
   }
 
   /** Reads a playlist from two pages of a tab that stays in the background, so nothing plays. */
@@ -445,7 +448,7 @@ export function createYouTubePlayer({
     await browser.tabs.update(created.id, { url: watchUrl(firstVideo, playlistId) });
     await loaded;
     const playlist = readPlaylistPanel(await readPageData(created.id));
-    return playlist?.videos.length ? { playlist } : { reason: "not_found" };
+    return playlist?.items.length ? { playlist } : { reason: "not_found" };
   }
 
   function pageLoaded(reading) {

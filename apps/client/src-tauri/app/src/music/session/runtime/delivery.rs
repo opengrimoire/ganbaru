@@ -29,7 +29,7 @@ impl Owner {
                 let source_failure = error.is_source_failure();
                 self.state.error = Some(error.to_string());
                 #[cfg(desktop)]
-                self.tab.leave(std::time::Instant::now());
+                self.tab.leave_all(std::time::Instant::now());
                 if self
                     .state
                     .current_entry()
@@ -117,40 +117,40 @@ impl Owner {
             return Err("Music playback delivery is revoked while the vault is changing".into());
         }
         let target = self.state.current_entry().map(|entry| entry.backend);
+        let target_tab = target.and_then(SessionBackend::tab_service);
         let browser = target == Some(SessionBackend::Browser);
         #[cfg(desktop)]
         let silences = matches!(
             effect,
             SessionEffect::Pause { .. } | SessionEffect::Stop { .. }
         );
-        // The tab falls silent before anything that can fail, and before anything else starts.
+        // The tabs fall silent before anything that can fail, and before anything else starts.
         #[cfg(desktop)]
-        if target == Some(SessionBackend::YoutubeTab) {
-            if silences {
-                self.tab
-                    .apply(&effect, std::time::Instant::now())
-                    .map_err(backend::Failure::Source)?;
+        for service in TabService::ALL {
+            if target_tab == Some(service) {
+                if silences {
+                    self.tab
+                        .apply(service, &effect, std::time::Instant::now())
+                        .map_err(backend::Failure::Source)?;
+                }
+            } else if matches!(
+                effect,
+                SessionEffect::Load { .. } | SessionEffect::Stop { .. }
+            ) {
+                self.tab.leave(service, std::time::Instant::now());
             }
-        } else if matches!(
-            effect,
-            SessionEffect::Load { .. } | SessionEffect::Stop { .. }
-        ) {
-            self.tab.leave(std::time::Instant::now());
         }
         #[cfg(not(target_os = "ios"))]
         self.drain_native_delivery().await?;
         #[cfg(not(target_os = "ios"))]
-        let authority = if matches!(
-            target,
-            Some(SessionBackend::Browser | SessionBackend::YoutubeTab)
-        ) && matches!(effect, SessionEffect::Load { .. })
-        {
-            self.native_delivery_authority(&SessionEffect::Stop {
-                generation: backend::effect_generation(&effect),
-            })?
-        } else {
-            self.native_delivery_authority(&effect)?
-        };
+        let authority =
+            if (browser || target_tab.is_some()) && matches!(effect, SessionEffect::Load { .. }) {
+                self.native_delivery_authority(&SessionEffect::Stop {
+                    generation: backend::effect_generation(&effect),
+                })?
+            } else {
+                self.native_delivery_authority(&effect)?
+            };
         if browser {
             backend::apply(
                 &self.app,
@@ -187,10 +187,13 @@ impl Owner {
                     .map_err(|error| error.to_string())?;
             }
             #[cfg(desktop)]
-            let tab = if target == Some(SessionBackend::YoutubeTab) && !silences {
-                Some((self.native_delivery_authority(&effect)?, effect.clone()))
-            } else {
-                None
+            let tab = match target_tab.filter(|_| !silences) {
+                Some(service) => Some((
+                    service,
+                    self.native_delivery_authority(&effect)?,
+                    effect.clone(),
+                )),
+                None => None,
             };
             backend::apply(
                 &self.app,
@@ -201,12 +204,12 @@ impl Owner {
             )
             .await?;
             #[cfg(desktop)]
-            if let Some((admitted, effect)) = tab {
+            if let Some((service, admitted, effect)) = tab {
                 if !admitted() {
                     return Err("Music playback authority ended before the tab got it".into());
                 }
                 self.tab
-                    .apply(&effect, std::time::Instant::now())
+                    .apply(service, &effect, std::time::Instant::now())
                     .map_err(backend::Failure::Source)?;
             }
             Ok(())

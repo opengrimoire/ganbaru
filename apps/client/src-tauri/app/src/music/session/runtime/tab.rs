@@ -1,31 +1,45 @@
-//! Connects the Music owner to the browser tab that plays YouTube.
+//! Connects the Music owner to the browser tabs that play YouTube and Spotify.
 
 use super::*;
-use crate::music::youtube_tab::{self, Hub, Link, LinkEvent, Presence};
-use ganbaru_music_library::{MusicYouTubeResolutionState, MusicYouTubeVideoWrite};
+use crate::music::youtube_tab::{self, Hub, Link, LinkEvent, Presence, protocol_service};
+use ganbaru_music_library::{
+    MusicSpotifyTrackWrite, MusicYouTubeResolutionState, MusicYouTubeVideoWrite,
+};
 use ganbaru_sync::manifest::vault::music;
 use ganbaru_youtube_tab::{
-    player::{Event, Observation, Output, Selection, Settings, TabLevel, TabMachine, VideoDetails},
-    protocol::{TabStatus, VideoId},
+    player::{Event, Observation, Output, Selection, Settings, SongDetails, TabLevel, TabMachine},
+    protocol::{MediaId, Service, TabStatus},
 };
 use std::{sync::Arc, time::Instant};
 
 #[cfg(test)]
 mod tests;
 
-/// Error text that the frontend turns into a message about the video.
-const VIDEO_UNAVAILABLE: &str = "youtube-unavailable";
-const MAX_CHANNEL_CHARS: usize = 300;
+const MAX_CREATOR_CHARS: usize = 300;
 const VOLUMES: std::ops::RangeInclusive<f64> = 0.0..=1.0;
 const RATES: std::ops::RangeInclusive<f64> = 0.25..=2.0;
 
-/// The player state, and the connection that its commands use.
-#[derive(Default)]
+/// The player state of each service, and the one connection that their commands use.
 pub(super) struct TabDriver {
     /// Missing when the tab player is not installed or the app exits.
     hub: Option<Arc<Hub>>,
     link: Option<Link>,
-    machine: TabMachine,
+    youtube: TabMachine,
+    spotify: TabMachine,
+}
+
+/// What happened in the tab of one service.
+#[derive(Debug)]
+pub(super) struct TabEvent {
+    service: TabService,
+    event: Event,
+}
+
+/// What the library learns from a tab.
+#[derive(Debug, PartialEq)]
+enum MediaWrite {
+    Youtube(MusicYouTubeVideoWrite),
+    Spotify(MusicSpotifyTrackWrite),
 }
 
 /// What the session does about one event of the tab.
@@ -33,44 +47,98 @@ pub(super) struct TabDriver {
 enum Step {
     Intent(SessionIntent),
     Observe(SessionObservation),
-    Save(MusicYouTubeVideoWrite),
+    Save(MediaWrite),
+}
+
+const fn session_service(service: Service) -> TabService {
+    match service {
+        Service::Youtube => TabService::Youtube,
+        Service::Spotify => TabService::Spotify,
+    }
+}
+
+/// Error text that the frontend turns into a message about the song or video.
+const fn unavailable_code(service: TabService) -> &'static str {
+    match service {
+        TabService::Youtube => "youtube-unavailable",
+        TabService::Spotify => "spotify-unavailable",
+    }
+}
+
+fn source_media_id(source: &SessionSource, service: TabService) -> Option<&String> {
+    match service {
+        TabService::Youtube => source.video_id.as_ref(),
+        TabService::Spotify => source.track_id.as_ref(),
+    }
 }
 
 impl TabDriver {
     pub(super) fn new(hub: Option<Arc<Hub>>) -> Self {
         Self {
             hub,
-            ..Self::default()
+            link: None,
+            youtube: TabMachine::new(Service::Youtube),
+            spotify: TabMachine::new(Service::Spotify),
+        }
+    }
+
+    const fn machine(&self, service: TabService) -> &TabMachine {
+        match service {
+            TabService::Youtube => &self.youtube,
+            TabService::Spotify => &self.spotify,
+        }
+    }
+
+    const fn machine_mut(&mut self, service: TabService) -> &mut TabMachine {
+        match service {
+            TabService::Youtube => &mut self.youtube,
+            TabService::Spotify => &mut self.spotify,
         }
     }
 
     /// Sends the commands in order. A connection that cannot take them is given up.
-    fn send(&mut self, output: Output) -> Vec<Event> {
+    fn send(&mut self, service: TabService, output: Output) -> Vec<TabEvent> {
         for command in output.commands {
             if !self.link.as_ref().is_some_and(|link| link.send(command)) {
                 self.disconnect();
                 break;
             }
         }
-        output.events
+        output
+            .events
+            .into_iter()
+            .map(|event| TabEvent { service, event })
+            .collect()
+    }
+
+    /// Runs one step of every machine and sends what each of them asks for.
+    fn send_each(&mut self, mut step: impl FnMut(&mut TabMachine) -> Output) -> Vec<TabEvent> {
+        let mut events = Vec::new();
+        for service in TabService::ALL {
+            let output = step(self.machine_mut(service));
+            events.extend(self.send(service, output));
+        }
+        events
     }
 
     fn disconnect(&mut self) {
         self.link = None;
-        self.machine.disconnect();
+        for service in TabService::ALL {
+            self.machine_mut(service).disconnect();
+        }
     }
 
-    fn receive(&mut self, event: LinkEvent, now: Instant) -> Vec<Event> {
+    fn receive(&mut self, event: LinkEvent, now: Instant) -> Vec<TabEvent> {
         let current = self.link.as_ref().map(Link::id);
         match event {
             LinkEvent::Connected(link) => {
                 self.link = Some(link);
-                let output = self.machine.connect(now);
-                self.send(output)
+                self.send_each(|machine| machine.connect(now))
             }
             LinkEvent::Report { link, report } if current == Some(link) => {
-                let output = self.machine.report(report, now);
-                self.send(output)
+                let service = session_service(report.service());
+                let output = self.machine_mut(service).report(report, now);
+                self.send(service, output)
             }
             LinkEvent::Disconnected { link } if current == Some(link) => {
                 self.disconnect();
@@ -80,28 +148,40 @@ impl TabDriver {
         }
     }
 
-    pub(super) fn tick(&mut self, now: Instant) -> Vec<Event> {
-        let output = self.machine.tick(now);
-        self.send(output)
+    pub(super) fn tick(&mut self, now: Instant, session_plays: bool) -> Vec<TabEvent> {
+        self.send_each(|machine| machine.tick(now, session_plays))
     }
 
-    /// Returns what the session has to know about the tab, or `None` without a tab player.
-    pub(super) fn player(&self) -> Option<TabPlayer> {
+    /// Returns what the session has to know about the tabs, or `None` without a tab player.
+    pub(super) fn players(&self) -> Option<TabPlayers> {
         let hub = self.hub.as_ref()?;
-        Some(match self.machine.level() {
-            TabLevel::Connected => TabPlayer::Connected,
-            TabLevel::Attention => TabPlayer::Attention,
-            TabLevel::AccessNeeded => TabPlayer::AccessNeeded,
-            TabLevel::Cooldown => TabPlayer::Cooldown,
-            TabLevel::Disconnected if matches!(hub.presence(), Presence::Outdated) => {
-                TabPlayer::Outdated
-            }
-            TabLevel::Disconnected => TabPlayer::Waiting,
-        })
+        let mut players = TabPlayers::initial();
+        for service in TabService::ALL {
+            players.set(
+                service,
+                match self.machine(service).level() {
+                    TabLevel::Connected => TabPlayer::Connected,
+                    TabLevel::Attention => TabPlayer::Attention,
+                    TabLevel::AccessNeeded => TabPlayer::AccessNeeded,
+                    TabLevel::Cooldown => TabPlayer::Cooldown,
+                    TabLevel::Disconnected if matches!(hub.presence(), Presence::Outdated) => {
+                        TabPlayer::Outdated
+                    }
+                    TabLevel::Disconnected => TabPlayer::Waiting,
+                },
+            );
+        }
+        Some(players)
     }
 
     /// Applies an effect of the selected tab entry.
-    pub(super) fn apply(&mut self, effect: &SessionEffect, now: Instant) -> Result<(), String> {
+    pub(super) fn apply(
+        &mut self,
+        service: TabService,
+        effect: &SessionEffect,
+        now: Instant,
+    ) -> Result<(), String> {
+        let machine = self.machine_mut(service);
         let output = match effect {
             SessionEffect::Load {
                 session_id,
@@ -113,54 +193,57 @@ impl TabDriver {
                 rate,
                 ..
             } => {
-                let video_id = source
-                    .video_id
-                    .clone()
-                    .and_then(|id| VideoId::try_from(id).ok())
-                    .ok_or("the YouTube source has no valid video ID")?;
+                let media_id = source_media_id(source, service)
+                    .filter(|id| protocol_service(service).accepts_media(id))
+                    .and_then(|id| MediaId::try_from(id.clone()).ok())
+                    .ok_or("the source has no valid ID of its service")?;
                 let selection = Selection {
                     session: session_id.clone(),
-                    video_id,
+                    media_id,
                     position_ms: *position_ms,
                     settings: settings(*volume, *muted, *rate),
                 };
-                self.machine.load(selection, *autoplay, now)
+                machine.load(selection, *autoplay, now)
             }
-            SessionEffect::Play { .. } => self.machine.play(now),
-            SessionEffect::Pause { .. } => self.machine.pause(now),
-            SessionEffect::Stop { .. } => self.machine.leave(now),
-            SessionEffect::Seek { position_ms, .. } => self.machine.seek(*position_ms),
+            SessionEffect::Play { .. } => machine.play(now),
+            SessionEffect::Pause { .. } => machine.pause(now),
+            SessionEffect::Stop { .. } => machine.leave(now),
+            SessionEffect::Seek { position_ms, .. } => machine.seek(*position_ms),
             SessionEffect::Settings {
                 volume,
                 muted,
                 rate,
                 ..
-            } => self.machine.settings(settings(*volume, *muted, *rate)),
+            } => machine.settings(settings(*volume, *muted, *rate)),
         };
         // An effect never makes events, since the session already knows what it wants.
-        self.send(output);
+        self.send(service, output);
         Ok(())
     }
 
-    /// Silences the tab because the session plays elsewhere or not at all.
-    pub(super) fn leave(&mut self, now: Instant) {
-        let output = self.machine.leave(now);
-        self.send(output);
+    /// Silences the tab of a service because the session plays elsewhere or not at all.
+    pub(super) fn leave(&mut self, service: TabService, now: Instant) {
+        let output = self.machine_mut(service).leave(now);
+        self.send(service, output);
     }
 
-    /// Brings the tab to the front and returns whether there is one.
-    fn show(&mut self) -> bool {
-        let output = self.machine.show();
+    /// Silences every tab.
+    pub(super) fn leave_all(&mut self, now: Instant) {
+        self.send_each(|machine| machine.leave(now));
+    }
+
+    /// Brings the tab of a service to the front and returns whether there is one.
+    fn show(&mut self, service: TabService) -> bool {
+        let output = self.machine(service).show();
         let shown = !output.commands.is_empty();
-        self.send(output);
+        self.send(service, output);
         shown && self.link.is_some()
     }
 
-    /// Closes the tab and then the connection, before the app exits.
+    /// Closes the tabs and then the connection, before the app exits.
     fn close(&mut self) {
-        let output = self.machine.release();
-        self.send(output);
-        *self = Self::default();
+        self.send_each(TabMachine::release);
+        *self = Self::new(None);
     }
 }
 
@@ -172,11 +255,12 @@ fn settings(volume: f64, muted: bool, rate: f64) -> Settings {
     }
 }
 
-/// Returns what one event means for the selected entry, which has to be a tab entry.
-fn steps(state: &SessionPolicy, event: Event, now_ms: i64) -> Vec<Step> {
+/// Returns what one event means for the selected entry, which has to be of the same service.
+fn steps(state: &SessionPolicy, event: TabEvent, now_ms: i64) -> Vec<Step> {
+    let TabEvent { service, event } = event;
     let Some(entry) = state
         .current_entry()
-        .filter(|entry| entry.backend == SessionBackend::YoutubeTab)
+        .filter(|entry| entry.backend.tab_service() == Some(service))
     else {
         return Vec::new();
     };
@@ -188,20 +272,24 @@ fn steps(state: &SessionPolicy, event: Event, now_ms: i64) -> Vec<Step> {
             let mut steps = vec![Step::Observe(session_observation(
                 state,
                 entry,
+                service,
                 observation,
             ))];
             if unavailable {
-                steps.extend(save(entry, None, now_ms));
+                steps.extend(save(entry, service, None, now_ms));
             }
             steps
         }
-        Event::Described(details) => save(entry, Some(details), now_ms).into_iter().collect(),
+        Event::Described(details) => save(entry, service, Some(details), now_ms)
+            .into_iter()
+            .collect(),
     }
 }
 
 fn session_observation(
     state: &SessionPolicy,
     entry: &SessionQueueEntry,
+    service: TabService,
     observation: Observation,
 ) -> SessionObservation {
     let status = match observation.status {
@@ -220,41 +308,60 @@ fn session_observation(
         status,
         position_ms: observation.position_ms,
         duration_ms: observation.duration_ms,
-        error: (status == SessionStatus::Error).then(|| VIDEO_UNAVAILABLE.to_string()),
+        error: (status == SessionStatus::Error).then(|| unavailable_code(service).to_string()),
         ad: observation.ad,
     }
 }
 
-/// Returns what the library learns about the video, where no details mean that the page cannot
-/// play it. A preview of a video that is not in the library must not add it.
-fn save(entry: &SessionQueueEntry, details: Option<VideoDetails>, now_ms: i64) -> Option<Step> {
+/// Returns what the library learns about the song or video, where no details mean that the page
+/// cannot play it. A preview of a source that is not in the library must not add it.
+fn save(
+    entry: &SessionQueueEntry,
+    service: TabService,
+    details: Option<SongDetails>,
+    now_ms: i64,
+) -> Option<Step> {
     entry.item_id.as_ref()?;
-    let video_id = entry.source.video_id.clone()?;
-    let write = match details {
-        Some(details) if details.video_id.as_str() == video_id => MusicYouTubeVideoWrite {
-            video_id,
-            title: details.title.map(String::from).unwrap_or_default(),
-            channel: details
-                .channel
-                .map(|channel| channel.as_str().chars().take(MAX_CHANNEL_CHARS).collect())
+    let media_id = source_media_id(&entry.source, service)?.clone();
+    let resolution_state = if details.is_some() {
+        MusicYouTubeResolutionState::Ready
+    } else {
+        MusicYouTubeResolutionState::Unavailable
+    };
+    let (title, creator, image_id, duration_ms) = match details {
+        Some(details) if details.media_id.as_str() == media_id => (
+            details.title.map(String::from).unwrap_or_default(),
+            details
+                .creator
+                .map(|creator| creator.as_str().chars().take(MAX_CREATOR_CHARS).collect())
                 .unwrap_or_default(),
-            duration_ms: details
+            details.image_id.map(String::from),
+            details
                 .duration_ms
                 .and_then(|duration| i64::try_from(duration).ok()),
-            resolution_state: MusicYouTubeResolutionState::Ready,
-            resolved_at_ms: now_ms,
-        },
+        ),
         Some(_) => return None,
-        None => MusicYouTubeVideoWrite {
-            video_id,
-            title: String::new(),
-            channel: String::new(),
-            duration_ms: None,
-            resolution_state: MusicYouTubeResolutionState::Unavailable,
-            resolved_at_ms: now_ms,
-        },
+        None => (String::new(), String::new(), None, None),
     };
-    Some(Step::Save(write))
+    Some(Step::Save(match service {
+        TabService::Youtube => MediaWrite::Youtube(MusicYouTubeVideoWrite {
+            video_id: media_id,
+            title,
+            channel: creator,
+            duration_ms,
+            resolution_state,
+            resolved_at_ms: now_ms,
+        }),
+        TabService::Spotify => MediaWrite::Spotify(MusicSpotifyTrackWrite {
+            track_id: media_id,
+            title,
+            artist: creator,
+            image_id,
+            duration_ms,
+            resolution_state,
+            resolved_at_ms: now_ms,
+        }),
+    }))
 }
 
 impl Owner {
@@ -264,47 +371,65 @@ impl Owner {
     }
 
     /// Brings the session up to date with the tab. A vault that changes hands learns nothing.
-    pub(super) async fn follow_tab(&mut self, events: Vec<Event>) -> MusicLibraryResult<()> {
+    pub(super) async fn follow_tab(&mut self, events: Vec<TabEvent>) -> MusicLibraryResult<()> {
         if self.frozen || self.lifecycle.is_revoked() || self.pool.is_none() {
             return Ok(());
         }
-        self.sync_tab_player().await?;
+        self.sync_tab_players().await?;
         for event in events {
             for step in steps(&self.state, event, now_ms()) {
                 match step {
                     Step::Intent(intent) => self.intent(intent, None).await?,
                     Step::Observe(observation) => self.observation(observation).await?,
                     Step::Save(write) => {
-                        if let Err(error) = self.save_tab_video(write).await {
-                            eprintln!("music session: save what the YouTube tab reports: {error}");
+                        if let Err(error) = self.save_tab_media(write).await {
+                            eprintln!("music session: save what the tab reports: {error}");
                         }
                     }
                 }
             }
         }
-        self.sync_tab_player().await
+        self.sync_tab_players().await
     }
 
-    async fn sync_tab_player(&mut self) -> MusicLibraryResult<()> {
-        match self.tab.player() {
-            Some(player) if player != self.state.tab_player => {
-                self.intent(SessionIntent::TabPlayer { player }, None).await
+    async fn sync_tab_players(&mut self) -> MusicLibraryResult<()> {
+        let Some(players) = self.tab.players() else {
+            return Ok(());
+        };
+        for service in TabService::ALL {
+            let player = players.get(service);
+            if player != self.state.tab_players.get(service) {
+                self.intent(SessionIntent::TabPlayer { service, player }, None)
+                    .await?;
             }
-            _ => Ok(()),
         }
+        Ok(())
     }
 
     /// Saves what the tab reports. The open library and the queue then show a name that only the
     /// page knows, such as that of a video whose owner blocks embedding.
-    async fn save_tab_video(&mut self, write: MusicYouTubeVideoWrite) -> MusicLibraryResult<()> {
-        let described = write.resolution_state == MusicYouTubeResolutionState::Ready;
+    async fn save_tab_media(&mut self, write: MediaWrite) -> MusicLibraryResult<()> {
+        let (MediaWrite::Youtube(MusicYouTubeVideoWrite {
+            resolution_state, ..
+        })
+        | MediaWrite::Spotify(MusicSpotifyTrackWrite {
+            resolution_state, ..
+        })) = &write;
+        let described = *resolution_state == MusicYouTubeResolutionState::Ready;
         let changed = {
             let _permit = self.write_permit().await?;
             let pool = self
                 .pool
                 .as_ref()
                 .ok_or_else(|| MusicLibraryError::conflict("Music vault is not active"))?;
-            ganbaru_music_library::youtube::update_video(pool, write).await?
+            match write {
+                MediaWrite::Youtube(write) => {
+                    ganbaru_music_library::youtube::update_video(pool, write).await?
+                }
+                MediaWrite::Spotify(write) => {
+                    ganbaru_music_library::spotify::update_track(pool, write).await?
+                }
+            }
         };
         if !changed {
             return Ok(());
@@ -322,35 +447,47 @@ impl Owner {
             .state
             .queue
             .iter()
-            .any(|entry| entry.backend == SessionBackend::YoutubeTab)
+            .any(|entry| entry.backend.tab_service().is_some())
         {
             youtube_tab::open_or_log(&self.app).await;
         }
     }
 
-    /// Listens for a browser when the library has YouTube videos.
+    /// Listens for a browser when the library has songs or videos that only a browser plays.
     pub(super) async fn open_tab_for_library(&self) {
         let Some(pool) = &self.pool else {
             return;
         };
-        match ganbaru_music_library::youtube::has_videos(pool).await {
+        let needed = match ganbaru_music_library::youtube::has_videos(pool).await {
+            Ok(false) => ganbaru_music_library::spotify::has_tracks(pool).await,
+            result => result,
+        };
+        match needed {
             Ok(true) => youtube_tab::open_or_log(&self.app).await,
             Ok(false) => {}
-            Err(error) => eprintln!("music session: look for YouTube videos: {error}"),
+            Err(error) => eprintln!("music session: look for browser music: {error}"),
         }
     }
 
-    pub(super) fn show_tab(&mut self) -> MusicLibraryResult<()> {
-        if self.tab.show() {
+    /// Whether music sounds or is about to, in whatever player.
+    pub(super) fn session_plays(&self) -> bool {
+        matches!(
+            self.state.status,
+            SessionStatus::Playing | SessionStatus::Loading
+        )
+    }
+
+    pub(super) fn show_tab(&mut self, service: TabService) -> MusicLibraryResult<()> {
+        if self.tab.show(service) {
             Ok(())
         } else {
             Err(MusicLibraryError::conflict(
-                "No browser tab plays YouTube for Music now",
+                "No browser tab plays this service for Music now",
             ))
         }
     }
 
-    pub(super) fn close_tab(&mut self) {
+    pub(super) fn close_tabs(&mut self) {
         self.tab.close();
     }
 }
@@ -361,8 +498,8 @@ pub(super) fn setup(app: &tauri::AppHandle, sender: mpsc::Sender<Message>) -> Ta
     let mut events = match youtube_tab::setup(app) {
         Ok(events) => events,
         Err(error) => {
-            eprintln!("music session: install the YouTube tab player: {error}");
-            return TabDriver::default();
+            eprintln!("music session: install the Music tab player: {error}");
+            return TabDriver::new(None);
         }
     };
     tauri::async_runtime::spawn(async move {
@@ -377,26 +514,29 @@ pub(super) fn setup(app: &tauri::AppHandle, sender: mpsc::Sender<Message>) -> Ta
                 return;
             }
             if let Ok(Err(error)) = response.await {
-                eprintln!("music session: follow the YouTube tab: {error}");
+                eprintln!("music session: follow a browser tab: {error}");
             }
         }
     });
     TabDriver::new(youtube_tab::hub(app))
 }
 
-/// Brings the managed browser tab to the front.
-pub(crate) async fn show_youtube_tab(app: &tauri::AppHandle) -> MusicLibraryResult<()> {
-    request(app, Request::ShowTab).await.map(|_| ())
+/// Brings the managed browser tab of a service to the front.
+pub(crate) async fn show_tab(
+    app: &tauri::AppHandle,
+    service: TabService,
+) -> MusicLibraryResult<()> {
+    request(app, Request::ShowTab(service)).await.map(|_| ())
 }
 
-/// Closes the managed browser tab because the app exits.
-pub(crate) async fn release_youtube_tab(app: &tauri::AppHandle) {
+/// Closes the managed browser tabs because the app exits.
+pub(crate) async fn release_tabs(app: &tauri::AppHandle) {
     let Some(runtime) = app.try_state::<MusicSessionState>() else {
         return;
     };
     let (reply, response) = oneshot::channel();
     let message = Message {
-        request: Request::CloseTab,
+        request: Request::CloseTabs,
         expected_vault: None,
         reply: Some(reply),
     };

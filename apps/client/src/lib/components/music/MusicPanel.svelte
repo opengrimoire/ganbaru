@@ -50,6 +50,7 @@
     type MusicBuilderInitialAction,
   } from "$lib/music/builder/loader";
   import { getMusicSourcesController } from "$lib/music/sources/controller.svelte";
+  import type { MusicTabService } from "$lib/api/music";
   import { musicPlaybackErrorMessage, nativeMusicIssueAction } from "$lib/music/playback-errors";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import { technicalErrorDetail } from "$lib/i18n/user-errors";
@@ -67,16 +68,20 @@
   const player = getMusicPlayer();
   const settingsLauncher = getSettingsLauncher();
   const sources = getMusicSourcesController();
-  const issueAction = $derived(player.snapshot.error ? null : nativeMusicIssueAction(player.issue, player.tabPlayer));
+  const issueAction = $derived(player.snapshot.error ? null : nativeMusicIssueAction(player.issue, player.tabPlayers));
   const { t } = getLocalization();
   const supportsLocalFileReveal = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-file-reveal");
   const supportsSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
+  function showTabLabel(service: MusicTabService): string {
+    return service === "youtube" ? t("music.nativeSession.showYouTubeTab") : t("music.nativeSession.showSpotifyTab");
+  }
+
   const issueActionLabel = $derived(
-    issueAction === "show-youtube-tab"
-      ? t("music.nativeSession.showYouTubeTab")
-      : issueAction === "turn-on-youtube"
-        ? t("music.nativeSession.turnOnYouTube")
+    issueAction?.kind === "show-tab"
+      ? showTabLabel(issueAction.service)
+      : issueAction?.kind === "turn-on"
+        ? t("music.nativeSession.turnOn")
         : t("music.nativeSession.setUpExtension"),
   );
   /** Whether the dialog that turns on YouTube music is open over the player. */
@@ -666,8 +671,8 @@
   }
 
   function runIssueAction(): void {
-    if (issueAction === "show-youtube-tab") void player.showYouTubeTab();
-    else if (issueAction === "turn-on-youtube") youtubeAccessOpen = true;
+    if (issueAction?.kind === "show-tab") void player.showTab(issueAction.service);
+    else if (issueAction?.kind === "turn-on") youtubeAccessOpen = true;
     else openExtensionSettings();
   }
 
@@ -1005,17 +1010,18 @@
               </div>
             {/if}
             {#if player.isAdPlaying}
-              <span class="absolute bottom-2 left-2 rounded-md bg-background/80 px-1.5 py-0.5 text-[0.733333rem] font-medium text-foreground" role="status">{t("music.nativeSession.youtubeAd")}</span>
+              <span class="absolute bottom-2 left-2 rounded-md bg-background/80 px-1.5 py-0.5 text-[0.733333rem] font-medium text-foreground" role="status">{t("music.nativeSession.ad")}</span>
             {/if}
-            {#if player.playsInYouTubeTab && !mediaSurfaceFullscreen}
+            {#if player.tabService && !mediaSurfaceFullscreen}
+              {@const service = player.tabService}
               <button
                 type="button"
-                onclick={(event) => { event.stopPropagation(); void player.showYouTubeTab(); }}
+                onclick={(event) => { event.stopPropagation(); void player.showTab(service); }}
                 onmousedown={(event) => event.stopPropagation()}
                 onkeydown={(event) => event.stopPropagation()}
                 class="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md bg-background/80 text-foreground transition-colors hover:bg-background"
-                title={t("music.nativeSession.showYouTubeTab")}
-                aria-label={t("music.nativeSession.showYouTubeTab")}
+                title={showTabLabel(service)}
+                aria-label={showTabLabel(service)}
               ><SquareArrowOutUpRight size={14} strokeWidth={musicIconStrokeWidth} /></button>
             {/if}
           </div>
@@ -1125,12 +1131,12 @@
           <button
             type="button"
             onclick={() => { void player.togglePlay(); }}
-            disabled={!player.currentSource || player.youtubeTabLoading}
+            disabled={!player.currentSource || player.tabLoading}
             class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
-            title={player.youtubeTabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pauseShortcut") : t("music.playShortcut")}
-            aria-label={player.youtubeTabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
+            title={player.tabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pauseShortcut") : t("music.playShortcut")}
+            aria-label={player.tabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
           >
-            {#if player.youtubeTabLoading}
+            {#if player.tabLoading}
               <LoaderCircle size={musicIconSize} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />
             {:else if player.isPlaying}
               <Pause size={musicIconSize} strokeWidth={musicIconStrokeWidth} />

@@ -30,7 +30,7 @@ mod focus;
 #[cfg(desktop)]
 mod tab;
 #[cfg(desktop)]
-pub(crate) use tab::{release_youtube_tab, show_youtube_tab};
+pub(crate) use tab::{release_tabs, show_tab};
 #[cfg(test)]
 mod tests;
 
@@ -91,9 +91,9 @@ enum Request {
     #[cfg(desktop)]
     Tab(crate::music::youtube_tab::LinkEvent),
     #[cfg(desktop)]
-    ShowTab,
+    ShowTab(TabService),
     #[cfg(desktop)]
-    CloseTab,
+    CloseTabs,
     #[cfg(target_os = "android")]
     BackendUnavailable {
         session_id: String,
@@ -721,12 +721,12 @@ impl Owner {
         self.device_id = device_id;
         self.frozen = false;
         let generation = self.state.generation.saturating_add(1);
-        let tab_player = self.state.tab_player;
+        let tab_players = self.state.tab_players;
         #[cfg(desktop)]
-        let tab_player = self.tab.player().unwrap_or(tab_player);
+        let tab_players = self.tab.players().unwrap_or(tab_players);
         self.state = new_policy();
         self.state.generation = generation;
-        self.state.tab_player = tab_player;
+        self.state.tab_players = tab_players;
         self.focus = None;
         #[cfg(desktop)]
         {
@@ -841,13 +841,13 @@ impl Owner {
                 return Ok(self.state.projection(false, now_ms()));
             }
             #[cfg(desktop)]
-            Request::ShowTab => {
-                self.show_tab()?;
+            Request::ShowTab(service) => {
+                self.show_tab(service)?;
                 return Ok(self.state.projection(false, now_ms()));
             }
             #[cfg(desktop)]
-            Request::CloseTab => {
-                self.close_tab();
+            Request::CloseTabs => {
+                self.close_tabs();
                 return Ok(self.state.projection(false, now_ms()));
             }
             request => request,
@@ -1028,7 +1028,10 @@ impl Owner {
             #[cfg(desktop)]
             Request::ReleaseWindow { .. } => (),
             #[cfg(desktop)]
-            Request::CalendarChanged | Request::Tab(_) | Request::ShowTab | Request::CloseTab => (),
+            Request::CalendarChanged
+            | Request::Tab(_)
+            | Request::ShowTab(_)
+            | Request::CloseTabs => (),
         }
         Ok(self.state.projection(include_queue, now_ms()))
     }
@@ -1059,7 +1062,7 @@ impl Owner {
         next.revision = self.state.revision;
         next.queue_revision = self.state.queue_revision;
         next.browser_host = self.state.browser_host;
-        next.tab_player = self.state.tab_player;
+        next.tab_players = self.state.tab_players;
         next.online = self.state.online;
         next.order = start.order;
         next.volume = start.volume;
@@ -1095,11 +1098,11 @@ impl Owner {
         let mut transition = next.initial(selected.as_deref(), avoid, start.autoplay, now_ms());
         #[cfg(desktop)]
         if self.state.current.is_some()
-            && next.start_waits_for_tab_player(selected.as_deref(), now_ms())
+            && let Some(issue) = next.start_waits_for_tab_player(selected.as_deref(), now_ms())
         {
             // What plays now is worth more than a queue that cannot start.
             let mut kept = self.state.clone();
-            let transition = kept.refuse_start();
+            let transition = kept.refuse_start(issue);
             persistence::commit_in_transaction(
                 &mut transaction,
                 &self.device_id,
@@ -1218,7 +1221,7 @@ impl Owner {
                             self.state.issue,
                             Some(SessionIssue::Interrupted | SessionIssue::Restored)
                         ),
-                        SessionBackend::YoutubeTab => {
+                        SessionBackend::YoutubeTab | SessionBackend::SpotifyTab => {
                             self.state.issue == Some(SessionIssue::Interrupted)
                         }
                         SessionBackend::Browser => false,
@@ -1487,9 +1490,10 @@ impl Owner {
         self.subscriptions.expire(now_ms());
         self.subscriptions.flush(now_ms());
         if self.frozen || self.lifecycle.is_revoked() {
-            // The tab still closes on time. What it reports belongs to a vault that is leaving.
+            // An unused tab still closes on time. What it reports belongs to a vault that is leaving.
             #[cfg(desktop)]
-            self.tab.tick(std::time::Instant::now());
+            self.tab
+                .tick(std::time::Instant::now(), self.session_plays());
             return Ok(());
         }
         #[cfg(not(target_os = "ios"))]
@@ -1511,7 +1515,9 @@ impl Owner {
             }
         }
         #[cfg(desktop)]
-        let tab_events = self.tab.tick(std::time::Instant::now());
+        let tab_events = self
+            .tab
+            .tick(std::time::Instant::now(), self.session_plays());
         #[cfg(desktop)]
         self.follow_tab(tab_events).await?;
         #[cfg(desktop)]

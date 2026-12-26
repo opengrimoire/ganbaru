@@ -47,7 +47,7 @@ describe("music playback error messages", () => {
 });
 
 describe("native music snapshot messages", () => {
-  const mainWindow = { decodesBrowserMedia: true, tabPlayer: "waiting" } as const;
+  const mainWindow = { decodesBrowserMedia: true, tabPlayers: { youtube: "waiting", spotify: "waiting" } } as const;
 
   it("explains issues a person can act on and stays quiet for the rest", () => {
     expect(nativeMusicIssueMessage("browser-host-unavailable", mainWindow)).toBe(en.music.nativeSession.browserUnavailable);
@@ -71,19 +71,32 @@ describe("native music snapshot messages", () => {
     expect(nativeMusicIssueMessage("youtube-player-unresponsive", mainWindow)).toBe(session.youtubePlayerUnresponsive);
   });
 
-  it("offers a step only where one solves the issue", () => {
-    expect(nativeMusicIssueAction("youtube-player-unavailable", "waiting")).toBe("open-extension-settings");
-    expect(nativeMusicIssueAction("youtube-extension-outdated", "outdated")).toBe("open-extension-settings");
-    expect(nativeMusicIssueAction("youtube-access-needed", "access-needed")).toBe("turn-on-youtube");
-    expect(nativeMusicIssueAction("youtube-attention", "attention")).toBe("show-youtube-tab");
-    expect(nativeMusicIssueAction("youtube-player-unresponsive", "cooldown")).toBeNull();
-    expect(nativeMusicIssueAction("interrupted", "connected")).toBeNull();
-    expect(nativeMusicIssueAction(null, "connected")).toBeNull();
+  it("says how to get Spotify playing in the browser", () => {
+    const session = en.music.nativeSession;
+    expect(nativeMusicIssueMessage("spotify-player-unavailable", mainWindow)).toBe(session.spotifyPlayerUnavailable);
+    expect(nativeMusicIssueMessage("spotify-extension-outdated", mainWindow)).toBe(session.spotifyExtensionOutdated);
+    expect(nativeMusicIssueMessage("spotify-access-needed", mainWindow)).toBe(session.spotifyAccessNeeded);
+    expect(nativeMusicIssueMessage("spotify-attention", mainWindow)).toBe(session.spotifyAttention);
+    expect(nativeMusicIssueMessage("spotify-player-unresponsive", mainWindow)).toBe(session.spotifyPlayerUnresponsive);
+    expect(musicPlaybackErrorMessage("spotify-unavailable")).toBe(en.music.errors.spotifyUnavailable);
   });
 
-  it("points a platform without a YouTube tab to the computer and offers no browser step", () => {
-    const phone = { decodesBrowserMedia: true, tabPlayer: "unsupported" } as const;
+  it.each(["youtube", "spotify"] as const)("offers a step only where one solves an issue with %s", (service) => {
+    const { tabPlayers } = mainWindow;
+    expect(nativeMusicIssueAction(`${service}-player-unavailable`, tabPlayers)).toEqual({ kind: "open-extension-settings", service });
+    expect(nativeMusicIssueAction(`${service}-extension-outdated`, tabPlayers)).toEqual({ kind: "open-extension-settings", service });
+    expect(nativeMusicIssueAction(`${service}-access-needed`, tabPlayers)).toEqual({ kind: "turn-on", service });
+    expect(nativeMusicIssueAction(`${service}-attention`, tabPlayers)).toEqual({ kind: "show-tab", service });
+    expect(nativeMusicIssueAction(`${service}-player-unresponsive`, tabPlayers)).toBeNull();
+    expect(nativeMusicIssueAction("interrupted", tabPlayers)).toBeNull();
+    expect(nativeMusicIssueAction(null, tabPlayers)).toBeNull();
+  });
+
+  it("points a platform without browser tabs to the computer and offers no browser step", () => {
+    const phone = { decodesBrowserMedia: true, tabPlayers: { youtube: "unsupported", spotify: "unsupported" } } as const;
     expect(nativeMusicIssueMessage("youtube-player-unavailable", phone)).toBe(en.music.nativeSession.youtubeUnsupported);
-    expect(nativeMusicIssueAction("youtube-player-unavailable", "unsupported")).toBeNull();
+    expect(nativeMusicIssueAction("youtube-player-unavailable", phone.tabPlayers)).toBeNull();
+    expect(nativeMusicIssueMessage("spotify-player-unavailable", phone)).toBe(en.music.nativeSession.spotifyUnsupported);
+    expect(nativeMusicIssueAction("spotify-player-unavailable", phone.tabPlayers)).toBeNull();
   });
 });

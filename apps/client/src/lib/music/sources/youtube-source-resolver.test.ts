@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { YouTubePlaylistRead, YouTubeVideoMetadata } from "$lib/api/music";
+import type { MusicTabPage, YouTubeVideoMetadata } from "$lib/api/music";
 import { parseMusicSourceInput, youtubeVideoSourceFromId, type YouTubePlaylistSource } from "$lib/music/sources";
 import { resolveMusicYouTubeSource, type MusicYouTubeResolverDependencies } from "./youtube-source-resolver";
 
@@ -19,7 +19,7 @@ function resolveVideo(overrides: Partial<MusicYouTubeResolverDependencies>) {
   return resolveMusicYouTubeSource(VIDEO, new AbortController().signal, overrides);
 }
 
-function resolvePlaylist(read: YouTubePlaylistRead) {
+function resolvePlaylist(read: MusicTabPage) {
   return resolveMusicYouTubeSource(playlistSource(), new AbortController().signal, { readPlaylist: async () => read });
 }
 
@@ -50,9 +50,9 @@ describe("YouTube playlist resolver", () => {
     const preview = await resolvePlaylist({
       title: "Made in Abyss complete OST",
       total: 2,
-      videos: [
-        { videoId: "01L4CFQdrWA", title: "Endless Embrace", channel: "MYTH & ROID - Topic", durationMs: 95_000 },
-        { videoId: "O4iot2Jy_D0", title: null, channel: null, durationMs: null },
+      items: [
+        { mediaId: "01L4CFQdrWA", title: "Endless Embrace", creator: "MYTH & ROID - Topic", imageId: null, durationMs: 95_000 },
+        { mediaId: "O4iot2Jy_D0", title: null, creator: null, imageId: null, durationMs: null },
       ],
     });
     expect(preview.title).toBe("Made in Abyss complete OST");
@@ -64,30 +64,30 @@ describe("YouTube playlist resolver", () => {
   });
 
   it("lists a repeated video once without calling the playlist partial", async () => {
-    const video = { videoId: "01L4CFQdrWA", title: "Endless Embrace", channel: null, durationMs: null };
-    const preview = await resolvePlaylist({ title: null, total: 2, videos: [video, video] });
+    const video = { mediaId: "01L4CFQdrWA", title: "Endless Embrace", creator: null, imageId: null, durationMs: null };
+    const preview = await resolvePlaylist({ title: null, total: 2, items: [video, video] });
     expect(preview.videoIds).toEqual(["01L4CFQdrWA"]);
     expect(preview.partial).toBe(false);
   });
 
   it.each([5, null])("marks a read as partial when YouTube states a total of %s", async (total) => {
     const preview = await resolvePlaylist({
-      title: null, total, videos: [{ videoId: "01L4CFQdrWA", title: "One", channel: null, durationMs: null }],
+      title: null, total, items: [{ mediaId: "01L4CFQdrWA", title: "One", creator: null, imageId: null, durationMs: null }],
     });
     expect(preview.partial).toBe(true);
   });
 
   it("treats a playlist without videos as unavailable", async () => {
-    await expect(resolvePlaylist({ title: null, total: 0, videos: [] })).rejects.toThrow("unavailable, private, or empty");
+    await expect(resolvePlaylist({ title: null, total: 0, items: [] })).rejects.toThrow("unavailable, private, or empty");
   });
 
   it.each([
-    ["youtube-player-unavailable", "Ganbaru extension"],
-    ["youtube-extension-outdated", "too old"],
-    ["youtube-access-needed", "Turn on YouTube music"],
-    ["youtube-playlist-not-found", "unavailable, private, or empty"],
-    ["youtube-playlist-timeout", "did not respond in time"],
-    ["youtube-playlist-failed", "could not be checked"],
+    ["player-unavailable", "Ganbaru extension"],
+    ["extension-outdated", "too old"],
+    ["access-needed", "Turn on YouTube music"],
+    ["not-found", "unavailable, private, or empty"],
+    ["timeout", "did not respond in time"],
+    ["failed", "could not be checked"],
     ["something else", "could not be checked"],
   ])("explains the failure %s", async (code, text) => {
     await expect(resolveMusicYouTubeSource(playlistSource(), new AbortController().signal, {
@@ -97,7 +97,7 @@ describe("YouTube playlist resolver", () => {
 
   it("starts nothing when already cancelled and stops waiting when cancelled later", async () => {
     const controller = new AbortController();
-    const readPlaylist = vi.fn(() => new Promise<YouTubePlaylistRead>(() => undefined));
+    const readPlaylist = vi.fn(() => new Promise<MusicTabPage>(() => undefined));
     const pending = resolveMusicYouTubeSource(playlistSource(), controller.signal, { readPlaylist });
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });

@@ -171,9 +171,10 @@ function setup() {
 function loadCommand(overrides = {}) {
   return {
     type: "load",
+    service: "youtube",
     session: "session",
     generation: 1,
-    videoId: VIDEO,
+    mediaId: VIDEO,
     positionMs: 0,
     autoplay: true,
     volume: 0.5,
@@ -184,7 +185,7 @@ function loadCommand(overrides = {}) {
 }
 
 function command(type, overrides = {}) {
-  return { type, session: "session", generation: 1, ...overrides };
+  return { type, service: "youtube", session: "session", generation: 1, ...overrides };
 }
 
 function pageState(status, overrides = {}) {
@@ -225,7 +226,7 @@ describe("YouTube player connection", () => {
     player.connect();
     expect(nativePorts).toHaveLength(1);
     expect(nativePorts[0].sent).toEqual([
-      { type: "player_connect", protocol: 1, extensionVersion: "9.9.9" },
+      { type: "player_connect", protocol: 2, extensionVersion: "9.9.9" },
     ]);
     nativePorts[0].onMessage.fire(loadCommand());
     await settle();
@@ -293,7 +294,7 @@ describe("YouTube player tab", () => {
 
   it("reuses the tab for the next song without showing it", async () => {
     const { app, tabs, tab } = await playing();
-    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    app.onMessage.fire(loadCommand({ generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     expect(tabs.size).toBe(2);
     expect(tab).toMatchObject({ url: watchUrl(NEXT_VIDEO), active: false });
@@ -308,7 +309,7 @@ describe("YouTube player tab", () => {
     context.connectPage(tab.id).onMessage.fire(pageState("unavailable"));
     await settle();
     expect(context.tabs.get(HOME_TAB).active).toBe(true);
-    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    app.onMessage.fire(loadCommand({ generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     expect(tab).toMatchObject({ url: watchUrl(NEXT_VIDEO), active: true });
     const page = context.connectPage(tab.id);
@@ -329,7 +330,7 @@ describe("YouTube player tab", () => {
       await context.browser.tabs.remove(tab.id);
       return [{ id: HOME_TAB }];
     });
-    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    app.onMessage.fire(loadCommand({ generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     expect(context.tabs.get(HOME_TAB).url).toBe("https://example.com/");
     expect(context.browser.tabs.update.mock.calls.every(([tabId]) => Number.isInteger(tabId))).toBe(true);
@@ -349,7 +350,7 @@ describe("YouTube player tab", () => {
 
   it("ignores reports of the song before the current one", async () => {
     const { app, page } = await playing();
-    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    app.onMessage.fire(loadCommand({ generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     app.sent.length = 0;
     page.onMessage.fire(pageState("ended"));
@@ -370,7 +371,7 @@ describe("YouTube player tab", () => {
 
   it("pauses the song before a paused load", async () => {
     const { app, page } = await playing();
-    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO, autoplay: false }));
+    app.onMessage.fire(loadCommand({ generation: 2, mediaId: NEXT_VIDEO, autoplay: false }));
     await settle();
     expect(page.sent.at(-1)).toEqual({ type: "detach", pause: true });
   });
@@ -392,7 +393,7 @@ describe("YouTube player tab", () => {
     app.sent.length = 0;
     await browser.tabs.remove(tab.id);
     await settle();
-    expect(app.sent).toEqual([{ type: "closed", session: "session", generation: 1 }]);
+    expect(app.sent).toEqual([{ type: "closed", service: "youtube", session: "session", generation: 1 }]);
     app.onMessage.fire(command("play"));
     await settle();
     const reopened = managedTab(tabs);
@@ -404,7 +405,7 @@ describe("YouTube player tab", () => {
     app.sent.length = 0;
     await browser.tabs.update(tab.id, { url: watchUrl(NEXT_VIDEO) });
     await settle();
-    expect(app.sent).toEqual([{ type: "closed", session: "session", generation: 1 }]);
+    expect(app.sent).toEqual([{ type: "closed", service: "youtube", session: "session", generation: 1 }]);
     expect(tabs.has(tab.id)).toBe(true);
     expect(page.sent.some((message) => message.type === "pause")).toBe(false);
   });
@@ -422,7 +423,7 @@ describe("YouTube player tab", () => {
     const context = setup();
     const tab = await context.browser.tabs.create({ url: watchUrl(VIDEO), pinned: true });
     context.stored.youtubeTab = { tabId: tab.id, videoId: VIDEO, played: true };
-    context.connectApp().onMessage.fire(loadCommand({ videoId: NEXT_VIDEO }));
+    context.connectApp().onMessage.fire(loadCommand({ mediaId: NEXT_VIDEO }));
     await settle();
     expect(context.tabs.size).toBe(2);
     expect(context.tabs.get(tab.id).url).toBe(watchUrl(NEXT_VIDEO));
@@ -433,11 +434,12 @@ describe("YouTube player tab", () => {
     app.sent.length = 0;
     page.onMessage.fire({ type: "sign_in", generation: 1 });
     expect(app.sent.at(-1)).toMatchObject({ type: "state", status: "refused" });
-    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    app.onMessage.fire(loadCommand({ generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     connectPage(tab.id).onMessage.fire({ type: "sign_in", generation: 2 });
     expect(app.sent.at(-1)).toEqual({
       type: "attention",
+      service: "youtube",
       reason: "click",
       session: "session",
       generation: 2,
@@ -476,8 +478,8 @@ describe("YouTube pages the blocker leaves alone", () => {
 });
 
 describe("YouTube access", () => {
-  const attention = { type: "attention", reason: "access", session: "session", generation: 1 };
-  const closed = { type: "closed", session: "session", generation: 1 };
+  const attention = { type: "attention", service: "youtube", reason: "access", session: "session", generation: 1 };
+  const closed = { type: "closed", service: "youtube", session: "session", generation: 1 };
 
   function openUrls(tabs) {
     return [...tabs.values()].map((tab) => tab.url);
@@ -507,7 +509,7 @@ describe("YouTube access", () => {
   it("is asked for in the app, so nothing opens in the browser", async () => {
     const { app, tabs } = await waiting();
     expect(app.sent).toEqual([attention]);
-    app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    app.onMessage.fire(loadCommand({ generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     expect(app.sent.at(-1)).toEqual({ ...attention, generation: 2 });
     expect(openUrls(tabs)).toEqual(["https://example.com/"]);
@@ -523,7 +525,7 @@ describe("YouTube access", () => {
 
   it("starts the current song once granted, and still returns to the tab the user had", async () => {
     const context = await waiting();
-    context.app.onMessage.fire(loadCommand({ generation: 2, videoId: NEXT_VIDEO }));
+    context.app.onMessage.fire(loadCommand({ generation: 2, mediaId: NEXT_VIDEO }));
     await settle();
     await grant(context);
     expect(openUrls(context.tabs)).toEqual(["https://example.com/", watchUrl(NEXT_VIDEO)]);
@@ -566,9 +568,9 @@ describe("YouTube access", () => {
     const { access, connectApp, tabs } = setup();
     access.granted = false;
     const app = connectApp();
-    app.onMessage.fire({ type: "read_playlist", requestId: "read", playlistId: "PL12" });
+    app.onMessage.fire({ type: "read_playlist", service: "youtube", requestId: "read", playlistId: "PL12" });
     await settle();
-    expect(app.sent).toEqual([{ type: "playlist_failed", requestId: "read", reason: "access" }]);
+    expect(app.sent).toEqual([{ type: "read_failed", service: "youtube", requestId: "read", reason: "access" }]);
     expect(openUrls(tabs)).toEqual(["https://example.com/"]);
   });
 
@@ -583,7 +585,7 @@ describe("YouTube access", () => {
 });
 
 describe("YouTube playlist reading", () => {
-  const request = { type: "read_playlist", requestId: "read", playlistId: "PL12" };
+  const request = { type: "read_playlist", service: "youtube", requestId: "read", playlistId: "PL12" };
 
   it("reads the list in a background tab and closes it", async () => {
     const { connectApp, pageData, tabs, browser } = setup();
@@ -607,10 +609,11 @@ describe("YouTube playlist reading", () => {
     expect(app.sent).toEqual([
       {
         type: "playlist",
+        service: "youtube",
         requestId: "read",
         title: "Mix",
         total: 1,
-        videos: [{ videoId: VIDEO, title: null, channel: null, durationMs: null }],
+        items: [{ mediaId: VIDEO, title: null, creator: null, imageId: null, durationMs: null }],
       },
     ]);
     expect(browser.tabs.create).toHaveBeenCalledWith({ url: playlistUrl("PL12"), active: false });
@@ -623,7 +626,7 @@ describe("YouTube playlist reading", () => {
     const app = connectApp();
     app.onMessage.fire(request);
     await settle();
-    expect(app.sent).toEqual([{ type: "playlist_failed", requestId: "read", reason: "not_found" }]);
+    expect(app.sent).toEqual([{ type: "read_failed", service: "youtube", requestId: "read", reason: "not_found" }]);
     expect(tabs.size).toBe(1);
   });
 
@@ -638,7 +641,7 @@ describe("YouTube playlist reading", () => {
     await settle();
     timers[0]();
     await settle();
-    expect(app.sent).toEqual([{ type: "playlist_failed", requestId: "read", reason: "timeout" }]);
+    expect(app.sent).toEqual([{ type: "read_failed", service: "youtube", requestId: "read", reason: "timeout" }]);
     expect(tabs.has(99)).toBe(false);
   });
 });

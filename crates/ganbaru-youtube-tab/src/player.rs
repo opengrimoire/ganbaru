@@ -2,9 +2,12 @@
 //!
 //! [`TabMachine`] turns what the session wants into commands for the extension, and what the
 //! extension reports into events for the session. It reads no clock and has no input or output of
-//! its own. A tab that fails to start is a problem of this device and never one of the video.
+//! its own. A tab that fails to start is a problem of this device and never one of the song. Each
+//! music service has a machine and a tab of its own.
 
-use crate::protocol::{AttentionReason, Command, PageText, Report, TabStatus, VideoId};
+use crate::protocol::{
+    AttentionReason, Command, ImageId, MediaId, PageText, Report, Service, TabStatus,
+};
 use std::{
     mem,
     time::{Duration, Instant},
@@ -13,7 +16,7 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-/// Longest wait for a video to start, without the time that ads take.
+/// Longest wait for a song to start, without the time that ads take.
 pub const START_LIMIT: Duration = Duration::from_secs(25);
 /// Rest after a tab failed to start.
 pub const COOLDOWN: Duration = Duration::from_secs(60);
@@ -28,7 +31,7 @@ pub enum TabLevel {
     Connected,
     /// The tab cannot start until the user acts in it.
     Attention,
-    /// The tab cannot open until the user turns YouTube on in the extension.
+    /// The tab cannot open until the user turns the service on in the extension.
     AccessNeeded,
     /// The tab failed to start and rests.
     Cooldown,
@@ -38,7 +41,7 @@ pub enum TabLevel {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Selection {
     pub session: String,
-    pub video_id: VideoId,
+    pub media_id: MediaId,
     pub position_ms: u64,
     pub settings: Settings,
 }
@@ -50,7 +53,7 @@ pub struct Settings {
     pub rate: f64,
 }
 
-/// Media state of the selected video.
+/// Media state of the selected song.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Observation {
     pub status: TabStatus,
@@ -60,28 +63,31 @@ pub struct Observation {
     pub ad: bool,
 }
 
-/// What the page says about the video that it plays.
+/// What the page says about the song that it plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VideoDetails {
-    pub video_id: VideoId,
+pub struct SongDetails {
+    pub service: Service,
+    pub media_id: MediaId,
     pub title: Option<PageText>,
-    pub channel: Option<PageText>,
+    pub creator: Option<PageText>,
+    pub image_id: Option<ImageId>,
     pub duration_ms: Option<u64>,
 }
 
-impl VideoDetails {
+impl SongDetails {
     /// Takes the fields that were still unknown, and returns whether there were any. Known fields
     /// stay, since the duration of a live stream grows with every report.
     fn complete(&mut self, reported: Self) -> bool {
         let before = self.clone();
         self.title = self.title.take().or(reported.title);
-        self.channel = self.channel.take().or(reported.channel);
+        self.creator = self.creator.take().or(reported.creator);
+        self.image_id = self.image_id.take().or(reported.image_id);
         self.duration_ms = self.duration_ms.or(reported.duration_ms);
         *self != before
     }
 }
 
-/// What happened in the tab for the selected video.
+/// What happened in the tab for the selected song.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Observed(Observation),
@@ -89,8 +95,8 @@ pub enum Event {
     Paused,
     /// The user started playback in the browser.
     Resumed,
-    /// The page names the video. Repeated only when it names more than before.
-    Described(VideoDetails),
+    /// The page names the song. Repeated only when it names more than before.
+    Described(SongDetails),
 }
 
 /// What follows from one input. The commands go out in order.
@@ -122,9 +128,10 @@ enum Tab {
 
 #[derive(Debug)]
 struct Loaded {
+    service: Service,
     session: String,
     generation: u64,
-    video_id: VideoId,
+    media_id: MediaId,
     last_sequence: Option<u64>,
     phase: Phase,
 }
@@ -158,22 +165,27 @@ enum Action {
 
 impl Loaded {
     fn command(&self, action: Action) -> Command {
+        let service = self.service;
         let session = self.session.clone();
         let generation = self.generation;
         match action {
             Action::Play => Command::Play {
+                service,
                 session,
                 generation,
             },
             Action::Pause => Command::Pause {
+                service,
                 session,
                 generation,
             },
             Action::Release => Command::Release {
+                service,
                 session,
                 generation,
             },
             Action::Show => Command::Show {
+                service,
                 session,
                 generation,
             },
@@ -198,17 +210,20 @@ impl Loaded {
 /// Owner of the managed tab and of every transition that it makes.
 #[derive(Debug)]
 pub struct TabMachine {
+    service: Service,
     availability: Availability,
     wanted: Option<Wanted>,
     tab: Tab,
     /// Generation of the last `load`. It is separate from the generation of the session.
     generation: u64,
-    described: Option<VideoDetails>,
+    described: Option<SongDetails>,
 }
 
-impl Default for TabMachine {
-    fn default() -> Self {
+impl TabMachine {
+    /// Creates the owner of the tab of one service.
+    pub const fn new(service: Service) -> Self {
         Self {
+            service,
             availability: Availability::Disconnected,
             wanted: None,
             tab: Tab::Unloaded,
@@ -216,9 +231,7 @@ impl Default for TabMachine {
             described: None,
         }
     }
-}
 
-impl TabMachine {
     /// Returns what the tab can do now.
     pub fn level(&self) -> TabLevel {
         match (&self.availability, &self.tab) {
@@ -256,7 +269,7 @@ impl TabMachine {
         }
     }
 
-    /// Selects a video for the tab.
+    /// Selects a song for the tab.
     pub fn load(&mut self, selection: Selection, autoplay: bool, now: Instant) -> Output {
         self.wanted = Some(Wanted {
             selection,
@@ -281,14 +294,15 @@ impl TabMachine {
         self.generation += 1;
         let Selection {
             session,
-            video_id,
+            media_id,
             position_ms,
             settings,
         } = &wanted.selection;
         output.commands.push(Command::Load {
+            service: self.service,
             session: session.clone(),
             generation: self.generation,
-            video_id: video_id.clone(),
+            media_id: media_id.clone(),
             position_ms: *position_ms,
             autoplay,
             volume: settings.volume,
@@ -296,9 +310,10 @@ impl TabMachine {
             rate: settings.rate,
         });
         self.tab = Tab::Loaded(Loaded {
+            service: self.service,
             session: session.clone(),
             generation: self.generation,
-            video_id: video_id.clone(),
+            media_id: media_id.clone(),
             last_sequence: None,
             phase: if autoplay {
                 Phase::Starting {
@@ -310,7 +325,7 @@ impl TabMachine {
         });
     }
 
-    /// Plays the selected video. A released tab opens again at the kept position.
+    /// Plays the selected song. A released tab opens again at the kept position.
     pub fn play(&mut self, now: Instant) -> Output {
         let mut output = Output::default();
         let Some(wanted) = &mut self.wanted else {
@@ -341,7 +356,7 @@ impl TabMachine {
         output
     }
 
-    /// Pauses the selected video and keeps it selected.
+    /// Pauses the selected song and keeps it selected.
     pub fn pause(&mut self, now: Instant) -> Output {
         let mut output = Output::default();
         if let Some(wanted) = &mut self.wanted {
@@ -363,7 +378,7 @@ impl TabMachine {
         output
     }
 
-    /// Moves the selected video to a position.
+    /// Moves the selected song to a position.
     pub fn seek(&mut self, position_ms: u64) -> Output {
         let mut output = Output::default();
         let Some(wanted) = &mut self.wanted else {
@@ -372,6 +387,7 @@ impl TabMachine {
         wanted.selection.position_ms = position_ms;
         if let Tab::Loaded(tab) = &self.tab {
             output.commands.push(Command::Seek {
+                service: tab.service,
                 session: tab.session.clone(),
                 generation: tab.generation,
                 position_ms,
@@ -380,7 +396,7 @@ impl TabMachine {
         output
     }
 
-    /// Applies volume, mute, and rate to the selected video.
+    /// Applies volume, mute, and rate to the selected song.
     pub fn settings(&mut self, settings: Settings) -> Output {
         let mut output = Output::default();
         let Some(wanted) = &mut self.wanted else {
@@ -389,6 +405,7 @@ impl TabMachine {
         wanted.selection.settings = settings;
         if let Tab::Loaded(tab) = &self.tab {
             output.commands.push(Command::Settings {
+                service: tab.service,
                 session: tab.session.clone(),
                 generation: tab.generation,
                 volume: settings.volume,
@@ -420,26 +437,32 @@ impl TabMachine {
         output
     }
 
-    /// Applies one report. Reports of an earlier selection and playlist answers change nothing.
+    /// Applies one report. Reports of an earlier selection or another service change nothing, and
+    /// neither do the answers to reads.
     pub fn report(&mut self, report: Report, now: Instant) -> Output {
+        if report.service() != self.service {
+            return Output::default();
+        }
         match report {
             Report::State {
                 session,
                 generation,
                 sequence,
-                video_id,
+                media_id,
                 status,
                 position_ms,
                 duration_ms,
                 title,
-                channel,
+                creator,
+                image_id,
                 ad,
+                ..
             } => {
                 let Tab::Loaded(tab) = &mut self.tab else {
                     return Output::default();
                 };
                 if !tab.matches(&session, generation)
-                    || tab.video_id != video_id
+                    || tab.media_id != media_id
                     || tab.last_sequence.is_some_and(|last| sequence <= last)
                 {
                     return Output::default();
@@ -451,10 +474,12 @@ impl TabMachine {
                     .iter()
                     .any(|event| matches!(event, Event::Observed(_)));
                 if accepted && !ad && matches!(status, TabStatus::Playing | TabStatus::Paused) {
-                    let details = VideoDetails {
-                        video_id,
+                    let details = SongDetails {
+                        service: self.service,
+                        media_id,
                         title,
-                        channel,
+                        creator,
+                        image_id,
                         duration_ms,
                     };
                     output.events.extend(self.describe(details));
@@ -465,6 +490,7 @@ impl TabMachine {
                 session,
                 generation,
                 reason,
+                ..
             } => {
                 if let Some((tab, wanted)) = self.loaded(&session, generation)
                     && wanted.is_some_and(|wanted| wanted.play)
@@ -476,12 +502,17 @@ impl TabMachine {
             Report::Closed {
                 session,
                 generation,
+                ..
             } => self.closed(&session, generation, now),
             Report::Resumed {
                 session,
                 generation,
+                ..
             } => self.resumed(&session, generation, now),
-            Report::Playlist { .. } | Report::PlaylistFailed { .. } => Output::default(),
+            Report::ReadProgress { .. }
+            | Report::Playlist { .. }
+            | Report::Song { .. }
+            | Report::ReadFailed { .. } => Output::default(),
         }
     }
 
@@ -498,10 +529,10 @@ impl TabMachine {
         }
     }
 
-    /// Keeps what the page says about the video, and returns it when it says something new.
-    fn describe(&mut self, details: VideoDetails) -> Option<Event> {
+    /// Keeps what the page says about the song, and returns it when it says something new.
+    fn describe(&mut self, details: SongDetails) -> Option<Event> {
         let changed = match &mut self.described {
-            Some(known) if known.video_id == details.video_id => known.complete(details),
+            Some(known) if known.media_id == details.media_id => known.complete(details),
             known => {
                 *known = Some(details);
                 true
@@ -619,7 +650,10 @@ impl TabMachine {
     }
 
     /// Applies the time limits. Call it often enough for limits of a few seconds.
-    pub fn tick(&mut self, now: Instant) -> Output {
+    ///
+    /// An unused tab keeps its page while the session plays, since a new Spotify tab has to come to
+    /// the front once before it can play.
+    pub fn tick(&mut self, now: Instant, session_plays: bool) -> Output {
         let mut output = Output::default();
         if let Availability::CoolingDown { until } = self.availability
             && now >= until
@@ -638,6 +672,9 @@ impl TabMachine {
                 if let Some(wanted) = &mut self.wanted {
                     wanted.play = false;
                 }
+            }
+            Phase::Resting { .. } if session_plays => {
+                tab.phase = Phase::Resting { since: now };
             }
             Phase::Resting { since } if now.duration_since(since) >= RELEASE_AFTER => {
                 output = self.release();
@@ -666,7 +703,7 @@ fn refuse(tab: &mut Loaded, status: TabStatus, now: Instant, output: &mut Output
     }
 }
 
-/// Returns the phase after a report that the wanted video loads or plays.
+/// Returns the phase after a report that the wanted song loads or plays.
 fn started_phase(status: TabStatus, ad: bool, phase: Phase, now: Instant) -> Phase {
     let remaining = match phase {
         Phase::Starting { deadline } => deadline.saturating_duration_since(now),
@@ -677,7 +714,7 @@ fn started_phase(status: TabStatus, ad: bool, phase: Phase, now: Instant) -> Pha
         _ if ad => Phase::Advert { remaining },
         (TabStatus::Playing, _) => Phase::Playing,
         (TabStatus::Loading, Phase::NeedsUser { .. }) => phase,
-        // A video that already started may load more without a limit.
+        // A song that already started may load more without a limit.
         (_, Phase::Starting { .. } | Phase::Playing) => phase,
         _ => Phase::Starting {
             deadline: now + remaining,

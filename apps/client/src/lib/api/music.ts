@@ -21,19 +21,23 @@ export type YouTubeVideoMetadata =
   | { status: "found"; title: string; channel: string }
   | { status: "missing" | "restricted" | "unknown" };
 
-/** One video of a playlist that the browser tab read. */
-export interface YouTubePlaylistReadVideo {
-  videoId: string;
+/** A streaming service that plays in a tab of the user's own browser. */
+export type MusicTabService = "youtube" | "spotify";
+
+/** One video or song that the browser tab read from a page. */
+export interface MusicTabPageItem {
+  mediaId: string;
   title: string | null;
-  channel: string | null;
+  creator: string | null;
+  imageId: string | null;
   durationMs: number | null;
 }
 
-/** What the browser tab read of a playlist; `total` is the count that YouTube states. */
-export interface YouTubePlaylistRead {
+/** What the browser tab read of a page; `total` is the count that the page states. */
+export interface MusicTabPage {
   title: string | null;
   total: number | null;
-  videos: YouTubePlaylistReadVideo[];
+  items: MusicTabPageItem[];
 }
 
 export async function pickMediaFolder(): Promise<MediaFolderSelection | null> {
@@ -118,36 +122,48 @@ function optionalCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-/** Validates a playlist read, since its texts and counts come from a web page. */
-export function parseYouTubePlaylistRead(value: unknown): YouTubePlaylistRead {
-  if (!isRecord(value) || !Array.isArray(value.videos)) throw new Error("Invalid YouTube playlist response");
+/** Validates what the tab read, since its texts and counts come from a web page. */
+export function parseMusicTabPage(value: unknown): MusicTabPage {
+  if (!isRecord(value) || !Array.isArray(value.items)) throw new Error("Invalid music tab page");
   return {
     title: optionalText(value.title),
     total: optionalCount(value.total),
-    videos: value.videos.map((video: unknown) => {
-      if (!isRecord(video) || typeof video.videoId !== "string") throw new Error("Invalid YouTube playlist video");
+    items: value.items.map((item: unknown) => {
+      if (!isRecord(item) || typeof item.mediaId !== "string") throw new Error("Invalid music tab page item");
       return {
-        videoId: video.videoId,
-        title: optionalText(video.title),
-        channel: optionalText(video.channel),
-        durationMs: optionalCount(video.durationMs),
+        mediaId: item.mediaId,
+        title: optionalText(item.title),
+        creator: optionalText(item.creator),
+        imageId: optionalText(item.imageId),
+        durationMs: optionalCount(item.durationMs),
       };
     }),
   };
 }
 
-/** Brings the browser tab that plays YouTube to the front. */
-export async function showYouTubeTab(): Promise<void> {
-  await invoke("music_youtube_tab_show");
+/** Brings the browser tab that plays a service to the front. */
+export async function showMusicTab(service: MusicTabService): Promise<void> {
+  await invoke("music_tab_show", { service });
 }
 
 /**
- * Reads the videos of a YouTube playlist in a temporary browser tab. It can hold fewer videos than its total.
+ * Reads a playlist in a temporary browser tab. The page can hold fewer items than its total.
  *
- * @throws A stable code such as `youtube-player-unavailable` or `youtube-playlist-not-found`.
+ * @throws A stable code such as `player-unavailable` or `not-found`.
  */
-export async function readYouTubePlaylist(playlistId: string): Promise<YouTubePlaylistRead> {
-  return parseYouTubePlaylistRead(await invoke("music_youtube_tab_read_playlist", { playlistId }));
+export async function readMusicTabPlaylist(service: MusicTabService, playlistId: string): Promise<MusicTabPage> {
+  return parseMusicTabPage(await invoke("music_tab_read_playlist", { service, playlistId }));
+}
+
+/**
+ * Reads the texts of one song in a temporary browser tab.
+ *
+ * @throws A stable code such as `player-unavailable`, `busy`, or `not-found`.
+ */
+export async function readMusicTabSong(service: MusicTabService, mediaId: string): Promise<MusicTabPageItem> {
+  const [item] = parseMusicTabPage(await invoke("music_tab_read_song", { service, mediaId })).items;
+  if (!item) throw new Error("Invalid music tab page");
+  return item;
 }
 
 /** Validates the public metadata of a video. */

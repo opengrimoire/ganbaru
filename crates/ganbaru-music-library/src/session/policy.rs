@@ -5,6 +5,7 @@ use crate::{
     MusicItemAvailability, MusicListeningOutcome, MusicListeningUpdate, MusicRepeatMode,
     MusicSelectionKind, MusicWeight,
 };
+use ganbaru_sync::domains::music::is_spotify_id;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -48,7 +49,7 @@ pub struct SessionPolicy {
     pub repeat_mode: MusicRepeatMode,
     pub online: bool,
     pub browser_host: bool,
-    pub tab_player: TabPlayer,
+    pub tab_players: TabPlayers,
     /// Whether the last observation came from an advertisement instead of the selected source.
     pub ad: bool,
     pub issue: Option<SessionIssue>,
@@ -111,7 +112,7 @@ impl SessionPolicy {
             repeat_mode: MusicRepeatMode::Off,
             online: true,
             browser_host: false,
-            tab_player: TabPlayer::initial(),
+            tab_players: TabPlayers::initial(),
             ad: false,
             issue: None,
             error: None,
@@ -158,9 +159,14 @@ impl SessionPolicy {
         if !entry.bound {
             return Some(SkipReason::UnboundRoot);
         }
-        if entry.backend == SessionBackend::YoutubeTab
-            && !entry.source.video_id.as_deref().is_some_and(is_video_id)
-        {
+        let playable = match entry.backend.tab_service() {
+            None => true,
+            Some(TabService::Youtube) => entry.source.video_id.as_deref().is_some_and(is_video_id),
+            Some(TabService::Spotify) => {
+                entry.source.track_id.as_deref().is_some_and(is_spotify_id)
+            }
+        };
+        if !playable {
             return Some(SkipReason::InvalidSource);
         }
         if entry.source.kind != SourceKind::LocalFile && !self.online {
@@ -170,10 +176,15 @@ impl SessionPolicy {
             return Some(SkipReason::Unavailable);
         }
         // Checked last, so this reason alone means that a connected browser would play the entry.
-        if entry.backend == SessionBackend::YoutubeTab && self.tab_player != TabPlayer::Connected {
-            return Some(SkipReason::YoutubePlayerUnavailable);
+        match entry.backend.tab_service() {
+            Some(service) if self.tab_players.get(service) != TabPlayer::Connected => {
+                Some(match service {
+                    TabService::Youtube => SkipReason::YoutubePlayerUnavailable,
+                    TabService::Spotify => SkipReason::SpotifyPlayerUnavailable,
+                })
+            }
+            _ => None,
         }
-        None
     }
 
     pub fn eligible(&self, now_ms: i64) -> Vec<usize> {
@@ -213,10 +224,10 @@ impl SessionPolicy {
             position_ms: self.position_ms,
             duration_ms: self.duration_ms,
             ad: self.ad,
-            tab_player: self.tab_player,
+            tab_players: self.tab_players,
             volume: self.selection_volume.unwrap_or(self.volume),
             muted: self.muted,
-            rate: self.selection_rate.unwrap_or(self.rate),
+            rate: self.effective_rate(),
             order: self.order,
             repeat_mode: self.repeat_mode,
             owner: self.owner,
@@ -251,7 +262,9 @@ impl SessionPolicy {
     fn in_shuffle_pass(&self, index: usize, now_ms: i64) -> bool {
         matches!(
             self.skip_reason(index, false, now_ms),
-            None | Some(SkipReason::YoutubePlayerUnavailable)
+            None | Some(
+                SkipReason::YoutubePlayerUnavailable | SkipReason::SpotifyPlayerUnavailable
+            )
         )
     }
 
@@ -278,18 +291,25 @@ impl SessionPolicy {
             .position(|entry| entry.item_id.as_deref().unwrap_or(&entry.source.identity) == item)
     }
 
-    /// Returns whether a queue that went through [`Self::initial`] cannot start as asked, only
-    /// because no browser can play.
-    pub fn start_waits_for_tab_player(&self, explicit_item: Option<&str>, now_ms: i64) -> bool {
+    /// Returns what a queue that went through [`Self::initial`] waits for when it cannot start as
+    /// asked, only because its browser tab cannot play.
+    pub fn start_waits_for_tab_player(
+        &self,
+        explicit_item: Option<&str>,
+        now_ms: i64,
+    ) -> Option<SessionIssue> {
         explicit_item
             .and_then(|id| self.explicit_index(id))
-            .is_some_and(|index| self.waits_for_tab_player(index, true, now_ms))
-            || (self.current.is_none() && self.issue.is_some_and(SessionIssue::is_tab_player))
+            .and_then(|index| self.tab_player_issue(index, true, now_ms))
+            .or_else(|| {
+                self.issue
+                    .filter(|issue| self.current.is_none() && issue.is_tab_player())
+            })
     }
 
     /// Keeps the current playback and names what the refused start needs.
-    pub fn refuse_start(&mut self) -> Transition {
-        self.issue = self.tab_player.issue();
+    pub fn refuse_start(&mut self, issue: SessionIssue) -> Transition {
+        self.issue = Some(issue);
         self.finish(Transition {
             changed: true,
             ..Transition::default()
@@ -400,6 +420,18 @@ impl SessionPolicy {
         self.load_effect(autoplay, transition);
     }
 
+    /// Returns the speed of the current entry. Spotify plays music only at its own speed.
+    fn effective_rate(&self) -> f64 {
+        if self
+            .current_entry()
+            .is_some_and(|entry| entry.backend == SessionBackend::SpotifyTab)
+        {
+            1.0
+        } else {
+            self.selection_rate.unwrap_or(self.rate)
+        }
+    }
+
     fn load_effect(&mut self, autoplay: bool, transition: &mut Transition) {
         let Some(entry) = self.current_entry() else {
             return;
@@ -407,13 +439,15 @@ impl SessionPolicy {
         let source = entry.source.clone();
         let backend = entry.backend;
         let volume = self.selection_volume.unwrap_or(self.volume);
-        let rate = self.selection_rate.unwrap_or(self.rate);
+        let rate = self.effective_rate();
         let blocked = match backend {
             SessionBackend::NativeAudio => None,
             SessionBackend::Browser => {
                 (!self.browser_host).then_some(SessionIssue::BrowserHostUnavailable)
             }
-            SessionBackend::YoutubeTab => self.tab_player.issue(),
+            SessionBackend::YoutubeTab | SessionBackend::SpotifyTab => backend
+                .tab_service()
+                .and_then(|service| self.tab_players.issue(service)),
         };
         let autoplay = autoplay && blocked.is_none();
         self.autoplay_requested = autoplay;
@@ -448,17 +482,24 @@ impl SessionPolicy {
     /// Names why nothing in the queue can play. An entry that only waits for the tab player makes
     /// that player the reason, since the user can bring it back.
     fn nothing_to_play(&self, now_ms: i64) -> SessionIssue {
-        self.tab_player
-            .issue()
-            .filter(|_| {
-                (0..self.queue.len()).any(|index| self.waits_for_tab_player(index, false, now_ms))
-            })
+        (0..self.queue.len())
+            .find_map(|index| self.tab_player_issue(index, false, now_ms))
             .unwrap_or(SessionIssue::NoEligibleItems)
     }
 
-    /// Returns whether a connected browser would be enough to play the entry.
-    pub fn waits_for_tab_player(&self, index: usize, explicit: bool, now_ms: i64) -> bool {
-        self.skip_reason(index, explicit, now_ms) == Some(SkipReason::YoutubePlayerUnavailable)
+    /// Returns what the browser tab of the entry needs, when that is all the entry waits for.
+    pub fn tab_player_issue(
+        &self,
+        index: usize,
+        explicit: bool,
+        now_ms: i64,
+    ) -> Option<SessionIssue> {
+        let service = match self.skip_reason(index, explicit, now_ms)? {
+            SkipReason::YoutubePlayerUnavailable => TabService::Youtube,
+            SkipReason::SpotifyPlayerUnavailable => TabService::Spotify,
+            _ => return None,
+        };
+        self.tab_players.issue(service)
     }
 
     fn no_eligible(&mut self, now_ms: i64, transition: &mut Transition) {
@@ -578,8 +619,8 @@ impl SessionPolicy {
             };
             if eligible.is_empty() {
                 self.issue = Some(self.nothing_to_play(now_ms));
-            } else if self.passes_over_tab_entries(now_ms) {
-                self.issue = self.tab_player.issue();
+            } else if let Some(issue) = self.passed_over_tab_issue(now_ms) {
+                self.issue = Some(issue);
             }
             transition.effects.push(SessionEffect::Pause {
                 generation: self.generation,
@@ -588,39 +629,46 @@ impl SessionPolicy {
         }
     }
 
-    /// Returns whether the queue stops here only because the entries ahead need the tab player.
-    fn passes_over_tab_entries(&self, now_ms: i64) -> bool {
+    /// Returns what the first entry ahead needs when the queue stops here only because of it.
+    fn passed_over_tab_issue(&self, now_ms: i64) -> Option<SessionIssue> {
+        let issue = |index| self.tab_player_issue(index, false, now_ms);
         match self.order {
-            PlaybackOrder::Mix => false,
-            PlaybackOrder::Shuffle => self
-                .shuffle
-                .iter()
-                .any(|index| self.waits_for_tab_player(*index, false, now_ms)),
-            PlaybackOrder::InOrder => (self.current.map_or(0, |current| current + 1)
-                ..self.queue.len())
-                .any(|index| self.waits_for_tab_player(index, false, now_ms)),
+            PlaybackOrder::Mix => None,
+            PlaybackOrder::Shuffle => self.shuffle.iter().copied().find_map(issue),
+            PlaybackOrder::InOrder => {
+                (self.current.map_or(0, |current| current + 1)..self.queue.len()).find_map(issue)
+            }
         }
     }
 
-    /// Records what the tab player can do. A tab entry that was playing gives way to the next
+    /// Records what the tab player of a service can do. A tab entry that was playing gives way to the next
     /// entry that can play, and a paused one stays selected and shows the reason.
-    fn set_tab_player(&mut self, player: TabPlayer, now_ms: i64, transition: &mut Transition) {
-        if self.tab_player == player {
+    fn set_tab_player(
+        &mut self,
+        service: TabService,
+        player: TabPlayer,
+        now_ms: i64,
+        transition: &mut Transition,
+    ) {
+        let explains_issue = self
+            .issue
+            .is_some_and(|issue| issue.tab_service() == Some(service));
+        if self.tab_players.get(service) == player {
             return;
         }
-        self.tab_player = player;
+        self.tab_players.set(service, player);
         transition.changed = true;
-        let Some(issue) = player.issue() else {
-            if self.issue.is_some_and(SessionIssue::is_tab_player) {
+        let Some(issue) = player.issue(service) else {
+            if explains_issue {
                 self.issue = None;
             }
             return;
         };
         if self
             .current_entry()
-            .is_none_or(|entry| entry.backend != SessionBackend::YoutubeTab)
+            .is_none_or(|entry| entry.backend.tab_service() != Some(service))
         {
-            if self.issue.is_some_and(SessionIssue::is_tab_player) {
+            if explains_issue {
                 self.issue = Some(issue);
             }
             return;
@@ -750,8 +798,8 @@ impl SessionPolicy {
                 if self.skip_reason(index, true, now_ms).is_none() {
                     self.outcome(MusicListeningOutcome::Skipped, now_ms, &mut transition);
                     self.select(index, true, true, true, now_ms, &mut transition);
-                } else if self.waits_for_tab_player(index, true, now_ms) {
-                    self.issue = self.tab_player.issue();
+                } else if let Some(issue) = self.tab_player_issue(index, true, now_ms) {
+                    self.issue = Some(issue);
                     transition.changed = true;
                 }
             }
@@ -859,8 +907,8 @@ impl SessionPolicy {
                 }
                 transition.changed = true;
             }
-            SessionIntent::TabPlayer { player } => {
-                self.set_tab_player(player, now_ms, &mut transition);
+            SessionIntent::TabPlayer { service, player } => {
+                self.set_tab_player(service, player, now_ms, &mut transition);
             }
             SessionIntent::SuspendReview => {
                 if self.owner != SessionOwner::Review {
@@ -880,7 +928,7 @@ impl SessionPolicy {
                     let revision = self.revision;
                     let manual_revision = self.manual_revision;
                     let browser_host = self.browser_host;
-                    let tab_player = self.tab_player;
+                    let tab_players = self.tab_players;
                     let online = self.online;
                     let autoplay = prior.status == SessionStatus::Playing;
                     *self = *prior;
@@ -888,7 +936,7 @@ impl SessionPolicy {
                     self.revision = revision;
                     self.manual_revision = manual_revision;
                     self.browser_host = browser_host;
-                    self.tab_player = tab_player;
+                    self.tab_players = tab_players;
                     self.online = online;
                     self.last_sequence = 0;
                     self.queue_revision += 1;
@@ -1001,7 +1049,7 @@ impl SessionPolicy {
             } else {
                 let current = &self.queue[self.current.expect("a selection was matched")];
                 // A seek to the same place is audible in a browser tab.
-                if current.backend != SessionBackend::YoutubeTab
+                if current.backend.tab_service().is_none()
                     || self.position_in_source(self.position_ms) != Some(self.position_ms)
                 {
                     self.seek(self.position_ms, &mut transition);
@@ -1026,12 +1074,12 @@ impl SessionPolicy {
 
     fn play(&mut self, now_ms: i64, transition: &mut Transition) {
         self.autoplay_requested = true;
-        if let Some(issue) = self.tab_player.issue()
-            && self
-                .current_entry()
-                .is_some_and(|entry| entry.backend == SessionBackend::YoutubeTab)
+        if let Some(service) = self
+            .current_entry()
+            .and_then(|entry| entry.backend.tab_service())
+            && let Some(issue) = self.tab_players.issue(service)
         {
-            if self.tab_player.waits_for_user() {
+            if self.tab_players.get(service).waits_for_user() {
                 // The tab tries again. The entry counts as playing once the tab says so.
                 transition.effects.push(SessionEffect::Play {
                     generation: self.generation,
@@ -1103,7 +1151,7 @@ impl SessionPolicy {
             generation: self.generation,
             volume: self.selection_volume.unwrap_or(self.volume),
             muted: self.muted,
-            rate: self.selection_rate.unwrap_or(self.rate),
+            rate: self.effective_rate(),
         }
     }
 }

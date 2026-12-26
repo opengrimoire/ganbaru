@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { NativeMusicQueueEntry } from "$lib/music/session/native-session";
+import type { NativeMusicQueueEntry, NativeMusicTabPlayer, NativeMusicTabPlayers } from "$lib/music/session/native-session";
 import type { MusicSource } from "$lib/music/sources";
 import { presentMusicQueue, sameIdSet, sameMusicSource, sameSkipBreakdown } from "./queue-presentation";
 import { emptyMusicSkipBreakdown } from "$lib/music/playlists/playback";
@@ -23,6 +23,10 @@ function entry(itemId: string, change: Partial<NativeMusicQueueEntry> = {}): Nat
   };
 }
 
+function tabs(youtube: NativeMusicTabPlayer, spotify: NativeMusicTabPlayer = "waiting"): NativeMusicTabPlayers {
+  return { youtube, spotify };
+}
+
 describe("presentMusicQueue", () => {
   it("counts each skipped entry under its first reason", () => {
     const presentation = presentMusicQueue([
@@ -34,7 +38,7 @@ describe("presentMusicQueue", () => {
       entry("no-browser", { backend: "youtube-tab" }),
       entry("missing", { availability: "missing" }),
       entry("playable"),
-    ], false, "waiting", NOW);
+    ], false, tabs("waiting"), NOW);
 
     expect(presentation.skipBreakdown).toEqual({
       ...emptyMusicSkipBreakdown(),
@@ -43,24 +47,32 @@ describe("presentMusicQueue", () => {
     expect([...presentation.snoozedItemIds]).toEqual(["disabled", "snoozed"]);
   });
 
+  it("skips the entries of each service by the tab of that service", () => {
+    const queue = [entry("video", { backend: "youtube-tab" }), entry("song", { backend: "spotify-tab" })];
+    expect(presentMusicQueue(queue, true, tabs("waiting", "connected"), NOW).skipBreakdown)
+      .toEqual({ ...emptyMusicSkipBreakdown(), "youtube-player-unavailable": 1 });
+    expect(presentMusicQueue(queue, true, tabs("connected", "attention"), NOW).skipBreakdown)
+      .toEqual({ ...emptyMusicSkipBreakdown(), "spotify-player-unavailable": 1 });
+  });
+
   it("reports the earliest snooze end, ignoring snoozes without an end and ended ones", () => {
     const presentation = presentMusicQueue([
       entry("forever", { snoozedIndefinitely: true }),
       entry("later", { snoozedUntil: NOW + 500 }),
       entry("sooner", { snoozedUntil: NOW + 100 }),
       entry("ended", { snoozedUntil: NOW }),
-    ], true, "connected", NOW);
+    ], true, tabs("connected"), NOW);
 
     expect(presentation.nextSnoozeEnd).toBe(NOW + 100);
     expect(presentation.snoozedItemIds).toEqual(new Set(["forever", "later", "sooner"]));
-    expect(presentMusicQueue([entry("forever", { snoozedIndefinitely: true })], true, "connected", NOW).nextSnoozeEnd).toBeNull();
+    expect(presentMusicQueue([entry("forever", { snoozedIndefinitely: true })], true, tabs("connected"), NOW).nextSnoozeEnd).toBeNull();
   });
 
   it("does not skip a YouTube entry while the device is online and a browser is connected", () => {
     const queue = [entry("online", { source: streamedSource, backend: "youtube-tab" })];
-    expect(presentMusicQueue(queue, true, "connected", NOW).skipBreakdown).toEqual(emptyMusicSkipBreakdown());
-    expect(presentMusicQueue(queue, true, "attention", NOW).skipBreakdown["youtube-player-unavailable"]).toBe(1);
-    expect(presentMusicQueue(queue, false, "waiting", NOW).skipBreakdown).toMatchObject({ offline: 1, "youtube-player-unavailable": 0 });
+    expect(presentMusicQueue(queue, true, tabs("connected"), NOW).skipBreakdown).toEqual(emptyMusicSkipBreakdown());
+    expect(presentMusicQueue(queue, true, tabs("attention"), NOW).skipBreakdown["youtube-player-unavailable"]).toBe(1);
+    expect(presentMusicQueue(queue, false, tabs("waiting"), NOW).skipBreakdown).toMatchObject({ offline: 1, "youtube-player-unavailable": 0 });
   });
 });
 

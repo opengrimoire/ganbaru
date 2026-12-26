@@ -197,7 +197,7 @@
   const previewError = $derived(audition.errorFor(item?.id ?? null));
   const reviewPlaybackStarting = $derived(Boolean(item && (
     (reviewStartItemId === item.id && !reviewPlayerReady)
-    || (reviewPlayerReady && player.youtubeTabLoading)
+    || (reviewPlayerReady && player.tabLoading)
   )));
   const prefetchedArtworkUrl = $derived(item ? prefetchedArtworkUrls[item.id] ?? null : null);
   const previewDurationMs = $derived(musicReviewDurationMs(
@@ -493,7 +493,7 @@
 
   /** Toggle review playback, marking YouTube items as starting so the preview gives feedback while the review queue is prepared. */
   async function toggleReviewPlayback(): Promise<void> {
-    if (!detail || reviewStartItemId === detail.item.id || (reviewPlayerReady && player.youtubeTabLoading)) return;
+    if (!detail || reviewStartItemId === detail.item.id || (reviewPlayerReady && player.tabLoading)) return;
     if (reviewPlayerReady) {
       await player.togglePlay();
       return;

@@ -178,7 +178,7 @@
 </script>
 
 {#snippet playPauseIcon(size: number)}
-  {#if player.youtubeTabLoading}<LoaderCircle {size} strokeWidth={2.5} class="animate-spin motion-reduce:animate-none" />
+  {#if player.tabLoading}<LoaderCircle {size} strokeWidth={2.5} class="animate-spin motion-reduce:animate-none" />
   {:else if player.isPlaying}<Pause {size} strokeWidth={0} fill="currentColor" />
   {:else}<Play {size} strokeWidth={0} fill="currentColor" class="translate-x-[6%]" />{/if}
 {/snippet}
@@ -242,8 +242,8 @@
           type="button"
           class={MUSIC_MOBILE_ICON_BUTTON}
           onclick={() => { void player.togglePlay(); }}
-          disabled={!source || player.youtubeTabLoading}
-          aria-label={player.youtubeTabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
+          disabled={!source || player.tabLoading}
+          aria-label={player.tabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
         >{@render playPauseIcon(22)}</button>
       </div>
 
@@ -386,8 +386,8 @@
               type="button"
               class="inline-flex size-16 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-transform active:scale-95 disabled:opacity-50 motion-reduce:transform-none"
               onclick={() => { void player.togglePlay(); }}
-              disabled={!source || player.youtubeTabLoading}
-              aria-label={player.youtubeTabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
+              disabled={!source || player.tabLoading}
+              aria-label={player.tabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
               data-music-play-toggle
             >{@render playPauseIcon(28)}</button>
             <button type="button" class={cn(MUSIC_MOBILE_ICON_BUTTON, "size-14")} onclick={() => { void player.playNextTrack(); }} disabled={!player.canPlayNextTrack} aria-label={t("music.nextTrack")}><SkipForward size={28} strokeWidth={0} fill="currentColor" /></button>

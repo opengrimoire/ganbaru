@@ -1,6 +1,7 @@
 <script lang="ts">
   import Music2 from "@lucide/svelte/icons/eighth-note";
   import SquarePlay from "@lucide/svelte/icons/square-play";
+  import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { musicSpotifyCoverDataUrl, musicYouTubeThumbnailDataUrl } from "$lib/music/library/artwork-cache";
   import { isYouTubeSourcePreview, type MusicOnlineSourcePreview } from "$lib/music/sources/online-resolution-state";
@@ -15,7 +16,11 @@
     items: readonly { id: string; title: string; creator: string }[];
   }
 
-  let { preview }: { preview: MusicOnlineSourcePreview } = $props();
+  let { preview, onReadAgain }: {
+    preview: MusicOnlineSourcePreview;
+    /** Reads a playlist again after its read stopped early. */
+    onReadAgain: () => void;
+  } = $props();
 
   const { t } = getLocalization();
   const content = $derived.by((): PreviewContent => {
@@ -37,6 +42,13 @@
       itemCount: preview.tracks.length,
       items: preview.tracks.map((track) => ({ id: track.trackId, title: track.title, creator: track.artist })),
     };
+  });
+  /** Why the read of a playlist stopped before its last song, when reading it again can help. */
+  const stoppedEarly = $derived.by((): string | null => {
+    if (isYouTubeSourcePreview(preview) || preview.total === null) return null;
+    const { readEnd, total } = preview;
+    if (readEnd !== "hidden" && readEnd !== "closed" && readEnd !== "stalled") return null;
+    return t(`music.builder.playlistReadStopped.${readEnd}`, content.itemCount, total);
   });
   let pictureUrl = $state<string | null>(null);
 
@@ -80,7 +92,9 @@
     </ol>
   {/if}
 </section>
-{#if preview.partial}<p class="mt-2 text-xs text-muted-foreground">{t("music.builder.playlistReadPartly", content.itemCount)}</p>{/if}
+{#if stoppedEarly}
+  <Notice class="mt-2 text-sm" role="status" message={stoppedEarly} copy={false} onRetry={onReadAgain} />
+{:else if preview.partial}<p class="mt-2 text-xs text-muted-foreground">{t("music.builder.playlistReadPartly", content.itemCount)}</p>{/if}
 
 <style>
   .online-preview { overflow: hidden; border: 1px solid var(--border); border-radius: 0.5rem; }

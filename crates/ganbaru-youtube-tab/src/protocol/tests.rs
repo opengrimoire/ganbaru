@@ -53,6 +53,14 @@ fn messages_keep_their_exact_wire_shape() {
         serde_json::from_slice::<Value>(&read.to_json().unwrap()).unwrap(),
         json!({"type": "read_playlist", "service": "youtube", "requestId": 4, "playlistId": "PL_a-1"})
     );
+    let cancel = Command::CancelRead {
+        service: Service::Spotify,
+        request_id: 4,
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(&cancel.to_json().unwrap()).unwrap(),
+        json!({"type": "cancel_read", "service": "spotify", "requestId": 4})
+    );
     for (answer, wire) in [
         (ConnectAnswer::Welcome, json!({"type": "welcome"})),
         (
@@ -71,9 +79,9 @@ fn messages_keep_their_exact_wire_shape() {
     let ConnectRequest::PlayerConnect {
         protocol,
         extension_version,
-    } = parse(json!({"type": "player_connect", "protocol": 2, "extensionVersion": "0.1.5"}))
+    } = parse(json!({"type": "player_connect", "protocol": 3, "extensionVersion": "0.1.5"}))
         .unwrap();
-    assert_eq!((protocol, extension_version.as_str()), (2, "0.1.5"));
+    assert_eq!((protocol, extension_version.as_str()), (3, "0.1.5"));
 }
 
 #[test]
@@ -94,10 +102,13 @@ fn every_report_of_the_contract_parses() {
         json!({"type": "read_failed", "service": "youtube", "requestId": 1, "reason": "not_found"}),
         json!({"type": "read_failed", "service": "spotify", "requestId": 1, "reason": "busy"}),
         json!({"type": "read_failed", "service": "spotify", "requestId": 1, "reason": "sign_in"}),
-        json!({"type": "read_progress", "service": "spotify", "requestId": 1, "read": 30, "total": 47}),
+        json!({"type": "read_progress", "service": "spotify", "requestId": 1, "read": 30, "total": 47, "hidden": false}),
+        json!({"type": "read_progress", "service": "spotify", "requestId": 1, "read": 0, "total": null, "hidden": true}),
+        json!({"type": "read_failed", "service": "spotify", "requestId": 1, "reason": "hidden"}),
+        json!({"type": "read_failed", "service": "spotify", "requestId": 1, "reason": "closed"}),
         json!({"type": "song", "service": "spotify", "requestId": 1, "item": spotify_item()}),
         json!({"type": "playlist", "service": "spotify", "requestId": 1, "title": "Mix", "total": 201,
-            "items": vec![spotify_item(); 201]}),
+            "items": vec![spotify_item(); 201], "end": "complete"}),
         state(
             json!({"service": "spotify", "mediaId": "4PTG3Z6ehGkBFwjybzWkR8",
             "imageId": "ab67616d0000b2735755e164993798e0c9ef7d7a"}),
@@ -120,6 +131,8 @@ fn unknown_shapes_and_fields_out_of_range_are_refused() {
         state(json!({"imageId": "https://i.scdn.co/x"})),
         state(json!({"service": "other"})),
         json!({"type": "song", "service": "youtube", "requestId": 1, "item": spotify_item()}),
+        json!({"type": "playlist", "service": "spotify", "requestId": 1, "title": null, "total": 1,
+            "items": [spotify_item()], "end": "covered"}),
         state(json!({"positionMs": -1})),
         state(json!({"positionMs": 1.5})),
         state(json!({"sequence": 1_u64 << 53})),

@@ -10,7 +10,9 @@ import type { MusicYouTubeSourcePreview } from "$lib/music/sources/youtube-sourc
 import { getDistractionsExtensionConnection } from "$lib/stores/distractions-extension-status.svelte";
 import MusicAddSourceDialog from "./MusicAddSourceDialog.svelte";
 
-const native = vi.hoisted(() => ({ youtubeAccess: true, spotifyAccess: true }));
+const native = vi.hoisted(() => ({ youtubeAccess: true, spotifyAccess: true, focusMusicWindow: vi.fn() }));
+
+vi.mock("$lib/music/session/platform-controls", () => ({ focusMusicWindow: native.focusMusicWindow }));
 
 vi.mock("$lib/api/distractions", async (importOriginal) => ({
   ...await importOriginal<typeof import("$lib/api/distractions")>(),
@@ -49,11 +51,43 @@ function videoPreview(videoId: string, title: string): MusicYouTubeSourcePreview
   };
 }
 
+const PLAYLIST_LINK = "https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65";
+
+/** Build a preview of a Spotify playlist with one song. */
+function playlistPreview(overrides: Partial<MusicSpotifySourcePreview> = {}): MusicSpotifySourcePreview {
+  return {
+    kind: "spotify-playlist",
+    playlistId: "43iW54xalkXoK8jBjTJj65",
+    title: "Quiet songs",
+    artist: "",
+    tracks: [{
+      trackId: "4PTG3Z6ehGkBFwjybzWkR8",
+      title: "First song",
+      artist: "Some artist",
+      imageId: null,
+      durationMs: 1_000,
+      metadataResolved: true,
+    }],
+    partial: false,
+    total: 1,
+    readEnd: "complete",
+    duplicateCount: 0,
+    ...overrides,
+  };
+}
+
+/** Parse every link as the same Spotify playlist. */
+const parsesPlaylist = (): Partial<MusicSourcesController> => ({
+  parseOnlineInput: vi.fn(() => ({ source: { kind: "spotify-playlist", playlistId: "p" }, error: null })) as unknown as
+    MusicSourcesController["parseOnlineInput"],
+});
+
 /** Build the parts of the sources controller that adding online music reads. */
 function sourcesController(overrides: Partial<MusicSourcesController> = {}): MusicSourcesController {
   return {
     busy: false,
     resolving: false,
+    resolutionProgress: null,
     resolutionError: null,
     resolutionNeedsAccess: false,
     cancelResolution: vi.fn(),
@@ -66,10 +100,13 @@ function sourcesController(overrides: Partial<MusicSourcesController> = {}): Mus
 describe("MusicAddSourceDialog", () => {
   let target: HTMLDivElement | undefined;
   let component: ReturnType<typeof mount> | undefined;
+  const onClose = vi.fn();
 
   beforeEach(() => {
+    onClose.mockClear();
     native.youtubeAccess = true;
     native.spotifyAccess = true;
+    native.focusMusicWindow.mockClear();
     vi.stubGlobal("ResizeObserver", InertObserver);
     vi.stubGlobal("IntersectionObserver", InertObserver);
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
@@ -90,7 +127,7 @@ describe("MusicAddSourceDialog", () => {
     document.body.append(target);
     component = mount(MusicAddSourceDialog, {
       target,
-      props: { controller, kind, onClose: vi.fn(), onSaved: vi.fn() },
+      props: { controller, kind, onClose, onSaved: vi.fn() },
     });
     await tick();
     const dialog = document.body.querySelector<HTMLElement>("[role='dialog']");
@@ -204,32 +241,68 @@ describe("MusicAddSourceDialog", () => {
   });
 
   it("previews a Spotify playlist with its songs and artists", async () => {
-    const preview: MusicSpotifySourcePreview = {
-      kind: "spotify-playlist",
-      playlistId: "43iW54xalkXoK8jBjTJj65",
-      title: "Quiet songs",
-      artist: "",
-      tracks: [{
-        trackId: "4PTG3Z6ehGkBFwjybzWkR8",
-        title: "First song",
-        artist: "Some artist",
-        imageId: null,
-        durationMs: 1_000,
-        metadataResolved: true,
-      }],
-      partial: false,
-      duplicateCount: 0,
-    };
-    const controller = sourcesController({ resolveOnline: vi.fn(async () => preview) });
+    const controller = sourcesController({ resolveOnline: vi.fn(async () => playlistPreview()) });
     const dialog = await openDialog(controller, "spotify");
     expect(linkInput(dialog)?.placeholder).toContain("open.spotify.com");
 
-    typeLink(dialog, "https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65");
+    typeLink(dialog, PLAYLIST_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.textContent).toContain("First song"));
+    expect(native.focusMusicWindow).toHaveBeenCalledOnce();
 
     expect(controller.parseOnlineInput).toHaveBeenCalledWith("spotify", expect.any(String));
     expect(dialog.textContent).toContain("Some artist");
     expect(dialog.textContent).toContain("Add to library");
+  });
+
+  it("explains that a Spotify playlist opens in the browser before it is read", async () => {
+    const dialog = await openDialog(sourcesController(parsesPlaylist()), "spotify");
+    expect(dialog.querySelector("[data-playlist-read]")).toBeNull();
+
+    typeLink(dialog, PLAYLIST_LINK);
+    expect(dialog.querySelector<HTMLElement>("[data-playlist-read]")?.dataset.playlistRead).toBe("explained");
+    expect(dialog.textContent).toContain("then closes it by itself");
+    expect(dialog.querySelector("[role='progressbar']")).toBeNull();
+  });
+
+  it("explains nothing for a single song", async () => {
+    const dialog = await openDialog(sourcesController(), "spotify");
+    typeLink(dialog, "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8");
+    expect(dialog.querySelector("[data-playlist-read]")).toBeNull();
+  });
+
+  it.each([
+    [{ phase: "connecting" }, "Waiting for a browser", null],
+    [{ phase: "reading", read: 0, total: null, hidden: false }, "Opening the playlist", null],
+    [{ phase: "reading", read: 30, total: 60, hidden: false }, "30 of 60 songs read", "50"],
+    [{ phase: "reading", read: 30, total: 60, hidden: true }, "Keep the Spotify page in view", "50"],
+  ] as const)("follows the read at %j", async (resolutionProgress, text, value) => {
+    const controller = sourcesController({ ...parsesPlaylist(), resolving: true, resolutionProgress });
+    const dialog = await openDialog(controller, "spotify");
+    typeLink(dialog, PLAYLIST_LINK);
+    expect(dialog.querySelector("[data-playlist-read] [role='status']")?.textContent).toContain(text);
+    expect(dialog.querySelector("[role='progressbar']")?.getAttribute("aria-valuenow")).toBe(value);
+  });
+
+  it("stops a running read and closes when it is cancelled", async () => {
+    const controller = sourcesController({ ...parsesPlaylist(), resolving: true });
+    const dialog = await openDialog(controller, "spotify");
+    clickButton(dialog, "Cancel");
+    expect(controller.cancelResolution).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("says why a read stopped early and reads again on request", async () => {
+    const partial = playlistPreview({ partial: true, total: 47, readEnd: "hidden" });
+    const resolveOnline = vi.fn(async () => partial).mockResolvedValueOnce(partial).mockResolvedValueOnce(playlistPreview());
+    const dialog = await openDialog(sourcesController({ ...parsesPlaylist(), resolveOnline }), "spotify");
+    typeLink(dialog, PLAYLIST_LINK);
+    clickButton(dialog, "Preview");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Only 1 of 47 songs were read"));
+    expect(native.focusMusicWindow).not.toHaveBeenCalled();
+
+    dialog.querySelector<HTMLButtonElement>("[data-notice-retry]")?.click();
+    await vi.waitFor(() => expect(dialog.textContent).not.toContain("Only 1 of 47"));
+    expect(resolveOnline).toHaveBeenCalledTimes(2);
   });
 });

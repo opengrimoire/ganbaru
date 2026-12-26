@@ -3,6 +3,8 @@ import {
   readMusicTabSong,
   type MusicTabPage,
   type MusicTabPageItem,
+  type MusicTabReadEnd,
+  type MusicTabReadProgress,
 } from "$lib/api/music";
 import type { SpotifyPlaylistSource, SpotifyTrackSource } from "$lib/music/sources";
 import { LocalizedError } from "$lib/i18n/user-errors";
@@ -29,17 +31,25 @@ export interface MusicSpotifySourcePreview {
   tracks: MusicSpotifyPreviewTrack[];
   /** Whether the playlist holds more songs than were read, or may do so. */
   partial: boolean;
+  /** How many songs the page of a playlist states, or `null` when it states none. */
+  total: number | null;
+  /** Why the read of a playlist stopped, or `null` when unknown. */
+  readEnd: MusicTabReadEnd | null;
   duplicateCount: number;
 }
 
 export interface MusicSpotifyResolverDependencies {
-  readSong(trackId: string): Promise<MusicTabPageItem>;
-  readPlaylist(playlistId: string): Promise<MusicTabPage>;
+  readSong(trackId: string, signal: AbortSignal): Promise<MusicTabPageItem>;
+  readPlaylist(
+    playlistId: string,
+    signal: AbortSignal,
+    onProgress?: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicTabPage>;
 }
 
 const defaultDependencies: MusicSpotifyResolverDependencies = {
-  readSong: (trackId) => readMusicTabSong("spotify", trackId),
-  readPlaylist: (playlistId) => readMusicTabPlaylist("spotify", playlistId),
+  readSong: (trackId, signal) => readMusicTabSong("spotify", trackId, signal),
+  readPlaylist: (playlistId, signal, onProgress) => readMusicTabPlaylist("spotify", playlistId, signal, onProgress),
 };
 
 function previewTrack(trackId: string, item: MusicTabPageItem | null): MusicSpotifyPreviewTrack {
@@ -59,7 +69,7 @@ async function resolveTrack(
   signal: AbortSignal,
   dependencies: MusicSpotifyResolverDependencies,
 ): Promise<MusicSpotifySourcePreview> {
-  const item = await untilAborted(dependencies.readSong(source.trackId), signal)
+  const item = await untilAborted(dependencies.readSong(source.trackId, signal), signal)
     .catch((error: unknown) => {
       if (signal.aborted) throw error;
       // The tab stays with the music it plays, and the song reports its own texts once it plays there.
@@ -74,6 +84,8 @@ async function resolveTrack(
     artist: track.artist,
     tracks: [track],
     partial: false,
+    total: null,
+    readEnd: null,
     duplicateCount: 0,
   };
 }
@@ -81,9 +93,10 @@ async function resolveTrack(
 async function resolvePlaylist(
   source: SpotifyPlaylistSource,
   signal: AbortSignal,
+  onProgress: ((progress: MusicTabReadProgress) => void) | undefined,
   dependencies: MusicSpotifyResolverDependencies,
 ): Promise<MusicSpotifySourcePreview> {
-  const playlist = await untilAborted(dependencies.readPlaylist(source.playlistId), signal)
+  const playlist = await untilAborted(dependencies.readPlaylist(source.playlistId, signal, onProgress), signal)
     .catch((error: unknown) => {
       if (signal.aborted) throw error;
       throw tabReadError("spotify", error);
@@ -99,24 +112,30 @@ async function resolvePlaylist(
     title: playlist.title?.trim() || source.title,
     artist: "",
     tracks: [...tracks.values()],
-    partial: playlist.total === null || playlist.total > playlist.items.length,
+    partial: playlist.end === null
+      ? playlist.total === null || playlist.total > playlist.items.length
+      : playlist.end !== "complete",
+    total: playlist.total,
+    readEnd: playlist.end,
     duplicateCount: 0,
   };
 }
 
 /**
- * Resolves one Spotify source by reading its page in the browser that plays Spotify.
+ * Resolves one Spotify source by reading its page in the browser that plays Spotify. The read of a playlist reports
+ * how far it is.
  *
  * @throws A `LocalizedError` when the browser cannot supply the source, or an `AbortError` when the signal aborts.
  */
 export async function resolveMusicSpotifySource(
   source: MusicSpotifyResolutionSource,
   signal: AbortSignal,
+  onProgress?: (progress: MusicTabReadProgress) => void,
   overrides: Partial<MusicSpotifyResolverDependencies> = {},
 ): Promise<MusicSpotifySourcePreview> {
   if (signal.aborted) throw resolutionCancelled();
   const dependencies = { ...defaultDependencies, ...overrides };
   return source.kind === "spotify-track"
     ? resolveTrack(source, signal, dependencies)
-    : resolvePlaylist(source, signal, dependencies);
+    : resolvePlaylist(source, signal, onProgress, dependencies);
 }

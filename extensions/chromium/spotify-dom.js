@@ -12,7 +12,8 @@
   const COVER_SIZE = /^ab67616d0000(?:4851|1e02|b273)/;
   const MEDIUM_COVER = "ab67616d00001e02";
   const CLOCK = /^\d{1,3}(?::[0-5]\d){1,2}$/;
-  const SCROLL_SHARE = 0.9;
+  /** A page that is on screen draws many times in this period. */
+  const FRAME_WAIT_MS = 1000;
 
   function byId(root, id) {
     return root?.querySelector(`[data-testid="${id}"]`) ?? null;
@@ -117,7 +118,7 @@
       .map((element) => clockMs(text(element)))
       .filter((value) => value !== null);
     return {
-      index: Number(row.closest('[role="row"]')?.getAttribute("aria-rowindex")) - 1,
+      index: rowIndex(row.closest('[role="row"]')),
       item: mediaId && {
         mediaId,
         title: text(link),
@@ -128,10 +129,21 @@
     };
   }
 
-  function inView(element, box) {
-    const area = element.getBoundingClientRect();
-    const view = box.getBoundingClientRect();
-    return area.bottom > view.top && area.top < view.bottom;
+  function rowIndex(row) {
+    return Number(row.getAttribute("aria-rowindex")) - 1;
+  }
+
+  /** The list of the playlist. A second list on the page holds Spotify's suggestions. */
+  function playlistGrid() {
+    return document.querySelector('main [data-testid="playlist-page"]')?.querySelector('[role="grid"]') ?? null;
+  }
+
+  /** Whether the browser draws the page. It stops for a covered window, also when the tab is in front. */
+  function isDrawn() {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => resolve(true));
+      setTimeout(() => resolve(false), FRAME_WAIT_MS);
+    });
   }
 
   globalThis.ganbaruSpotify = {
@@ -190,29 +202,34 @@
       };
     },
 
-    /**
-     * Reads the rows that a playlist page has drawn, then scrolls to the next ones. The page draws
-     * only the rows near its view.
-     */
-    readPlaylist() {
-      const page = document.querySelector('main [data-testid="playlist-page"]');
-      // A second list on the page holds Spotify's suggestions.
-      const grid = page?.querySelector('[role="grid"]');
+    /** Reads the rows that a playlist page has drawn, which are only those near its view. */
+    async readPlaylist() {
+      const drawn = await isDrawn();
+      const grid = playlistGrid();
       const count = Number(grid?.getAttribute("aria-rowcount")) - 1;
-      const answer = { signedOut: byId(document, "login-button") !== null, title: null, total: null, rows: [], atEnd: false };
+      const answer = { drawn, signedOut: byId(document, "login-button") !== null, title: null, total: null, rows: [] };
       if (!grid || !(count >= 0)) return answer;
-      answer.title = text(page.querySelector("h1"));
+      answer.title = text(document.querySelector('main [data-testid="playlist-page"] h1'));
       answer.total = count;
-      answer.rows = [...grid.querySelectorAll('[data-testid="tracklist-row"]')].map(readRow)
+      answer.rows = [...grid.querySelectorAll('[role="row"] [data-testid="tracklist-row"]')].map(readRow)
         .filter((row) => row.index > 0);
-      const box = grid.closest("[data-overlayscrollbars-viewport]");
-      if (!box) return answer;
-      const waiting = [...grid.querySelectorAll('[data-testid="tracklist-row-placeholder"]')]
-        .some((row) => inView(row, box));
-      if (waiting) return answer;
-      answer.atEnd = grid.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom + 1;
-      if (!answer.atEnd) box.scrollTop += box.clientHeight * SCROLL_SHARE;
       return answer;
+    },
+
+    /**
+     * Scrolls a row of the playlist to the top of the view, so the page draws it and the next ones.
+     * Its place follows from the nearest row that the page has, since all rows have one height.
+     */
+    showPlaylistRow(index) {
+      const grid = playlistGrid();
+      const box = grid?.closest("[data-overlayscrollbars-viewport]");
+      if (!box) return;
+      const nearest = [...grid.querySelectorAll('[role="row"]')]
+        .filter((row) => rowIndex(row) > 0)
+        .sort((left, right) => Math.abs(rowIndex(left) - index) - Math.abs(rowIndex(right) - index))[0];
+      const area = (nearest ?? grid).getBoundingClientRect();
+      const top = nearest ? area.top + (index - rowIndex(nearest)) * (area.bottom - area.top) : area.top;
+      box.scrollTop += top - box.getBoundingClientRect().top;
     },
   };
 })();

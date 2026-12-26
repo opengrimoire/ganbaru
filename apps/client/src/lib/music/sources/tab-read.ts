@@ -11,6 +11,8 @@ type TabReadError =
   | "sign-in"
   | "not-found"
   | "timeout"
+  | "hidden"
+  | "closed"
   | "failed";
 
 const TAB_READ_ERROR_MESSAGE_KEYS = {
@@ -22,6 +24,8 @@ const TAB_READ_ERROR_MESSAGE_KEYS = {
     "sign-in": "music.errors.youtubePlaylistUnavailable",
     "not-found": "music.errors.youtubePlaylistUnavailable",
     timeout: "music.errors.youtubeTimedOut",
+    hidden: "music.errors.youtubeResolveFailed",
+    closed: "music.errors.youtubeResolveFailed",
     failed: "music.errors.youtubeResolveFailed",
   },
   spotify: {
@@ -32,6 +36,8 @@ const TAB_READ_ERROR_MESSAGE_KEYS = {
     "sign-in": "music.errors.spotifySignIn",
     "not-found": "music.errors.spotifyLinkUnavailable",
     timeout: "music.errors.spotifyTimedOut",
+    hidden: "music.errors.spotifyReadHidden",
+    closed: "music.errors.spotifyReadClosed",
     failed: "music.errors.spotifyResolveFailed",
   },
 } as const satisfies Readonly<Record<MusicTabService, Readonly<Record<TabReadError, TranslationKey>>>>;

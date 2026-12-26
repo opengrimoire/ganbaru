@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export interface MediaFolderTrack {
   path: string;
@@ -33,10 +33,24 @@ export interface MusicTabPageItem {
   durationMs: number | null;
 }
 
-/** What the browser tab read of a page; `total` is the count that the page states. */
+const MUSIC_TAB_READ_ENDS = ["complete", "limit", "stalled", "hidden", "closed"] as const;
+
+/**
+ * Why the read of a playlist stopped: every item was read, Ganbaru's own limit, a page that showed no more, a page
+ * that stayed out of view, or a tab that was closed.
+ */
+export type MusicTabReadEnd = (typeof MUSIC_TAB_READ_ENDS)[number];
+
+/** How far the read of a playlist is; `hidden` means that the page has to come into view to go on. */
+export type MusicTabReadProgress =
+  | { phase: "connecting" }
+  | { phase: "reading"; read: number; total: number | null; hidden: boolean };
+
+/** What the browser tab read of a page; `total` is the count that the page states, and `end` is null when unknown. */
 export interface MusicTabPage {
   title: string | null;
   total: number | null;
+  end: MusicTabReadEnd | null;
   items: MusicTabPageItem[];
 }
 
@@ -128,6 +142,7 @@ export function parseMusicTabPage(value: unknown): MusicTabPage {
   return {
     title: optionalText(value.title),
     total: optionalCount(value.total),
+    end: MUSIC_TAB_READ_ENDS.find((end) => end === value.end) ?? null,
     items: value.items.map((item: unknown) => {
       if (!isRecord(item) || typeof item.mediaId !== "string") throw new Error("Invalid music tab page item");
       return {
@@ -141,6 +156,33 @@ export function parseMusicTabPage(value: unknown): MusicTabPage {
   };
 }
 
+/** Validates one progress event of a read, or returns null for an event of another shape. */
+export function parseMusicTabReadProgress(value: unknown): MusicTabReadProgress | null {
+  if (!isRecord(value)) return null;
+  if (value.phase === "connecting") return { phase: "connecting" };
+  const read = optionalCount(value.read);
+  if (value.phase !== "reading" || read === null) return null;
+  return { phase: "reading", read, total: optionalCount(value.total), hidden: value.hidden === true };
+}
+
+/** Runs one read under its own id, and stops it in the browser when the signal aborts. */
+async function runMusicTabRead<T>(signal: AbortSignal, read: (readId: string) => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  const readId = crypto.randomUUID();
+  const cancel = (): void => {
+    // The read ends by its own time limit when the request to stop it fails.
+    invoke("music_tab_cancel_read", { readId }).catch((error: unknown) => {
+      console.warn("Failed to stop reading a music tab:", error);
+    });
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return await read(readId);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 /** Brings the browser tab that plays a service to the front. */
 export async function showMusicTab(service: MusicTabService): Promise<void> {
   await invoke("music_tab_show", { service });
@@ -151,8 +193,19 @@ export async function showMusicTab(service: MusicTabService): Promise<void> {
  *
  * @throws A stable code such as `player-unavailable` or `not-found`.
  */
-export async function readMusicTabPlaylist(service: MusicTabService, playlistId: string): Promise<MusicTabPage> {
-  return parseMusicTabPage(await invoke("music_tab_read_playlist", { service, playlistId }));
+export async function readMusicTabPlaylist(
+  service: MusicTabService,
+  playlistId: string,
+  signal: AbortSignal,
+  onProgress?: (progress: MusicTabReadProgress) => void,
+): Promise<MusicTabPage> {
+  const channel = new Channel<unknown>();
+  channel.onmessage = (value) => {
+    const progress = parseMusicTabReadProgress(value);
+    if (progress) onProgress?.(progress);
+  };
+  return runMusicTabRead(signal, async (readId) =>
+    parseMusicTabPage(await invoke("music_tab_read_playlist", { service, playlistId, readId, onProgress: channel })));
 }
 
 /**
@@ -160,10 +213,16 @@ export async function readMusicTabPlaylist(service: MusicTabService, playlistId:
  *
  * @throws A stable code such as `player-unavailable`, `busy`, or `not-found`.
  */
-export async function readMusicTabSong(service: MusicTabService, mediaId: string): Promise<MusicTabPageItem> {
-  const [item] = parseMusicTabPage(await invoke("music_tab_read_song", { service, mediaId })).items;
-  if (!item) throw new Error("Invalid music tab page");
-  return item;
+export async function readMusicTabSong(
+  service: MusicTabService,
+  mediaId: string,
+  signal: AbortSignal,
+): Promise<MusicTabPageItem> {
+  return runMusicTabRead(signal, async (readId) => {
+    const [item] = parseMusicTabPage(await invoke("music_tab_read_song", { service, mediaId, readId })).items;
+    if (!item) throw new Error("Invalid music tab page");
+    return item;
+  });
 }
 
 /** Validates the public metadata of a video. */

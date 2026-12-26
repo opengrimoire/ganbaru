@@ -1,4 +1,4 @@
-use super::link::PageRead;
+use super::link::{PageRead, ReadProgress};
 use super::*;
 use ganbaru_youtube_tab::{
     endpoint::ENDPOINT_FILE,
@@ -285,6 +285,7 @@ async fn a_playlist_read_waits_for_a_browser_and_returns_its_answer() {
             Service::Youtube,
             playlist_request(),
             limits(TEST_LIMIT, TEST_LIMIT),
+            |_| {},
         )
         .await
     });
@@ -313,6 +314,7 @@ async fn a_playlist_read_waits_for_a_browser_and_returns_its_answer() {
             title: None,
             total: Some(250),
             items: items.clone(),
+            end: Some(ReadEnd::Limit),
         })
         .await;
     assert_eq!(
@@ -321,6 +323,7 @@ async fn a_playlist_read_waits_for_a_browser_and_returns_its_answer() {
             title: None,
             total: Some(250),
             items,
+            end: Some(ReadEnd::Limit),
         })
     );
 }
@@ -333,7 +336,8 @@ async fn a_playlist_read_says_why_it_failed() {
         hub.read_page(
             Service::Youtube,
             playlist_request(),
-            limits(SHORT_WAIT, TEST_LIMIT)
+            limits(SHORT_WAIT, TEST_LIMIT),
+            |_| {}
         )
         .await,
         Err(ReadError::Unavailable)
@@ -343,7 +347,8 @@ async fn a_playlist_read_says_why_it_failed() {
         hub.read_page(
             Service::Youtube,
             playlist_request(),
-            limits(TEST_LIMIT, TEST_LIMIT)
+            limits(TEST_LIMIT, TEST_LIMIT),
+            |_| {}
         )
         .await,
         Err(ReadError::Outdated)
@@ -354,18 +359,25 @@ async fn a_playlist_read_says_why_it_failed() {
         hub.read_page(
             Service::Youtube,
             playlist_request(),
-            limits(TEST_LIMIT, SHORT_WAIT)
+            limits(TEST_LIMIT, SHORT_WAIT),
+            |_| {}
         )
         .await,
         Err(ReadError::Timeout)
     );
     assert!(browser.command().await.is_some());
+    assert!(matches!(
+        browser.command().await,
+        Some(Command::CancelRead { .. })
+    ));
     for (reason, expected) in [
         (ReadFailure::Access, ReadError::Access),
         (ReadFailure::Busy, ReadError::Busy),
         (ReadFailure::SignIn, ReadError::SignIn),
         (ReadFailure::NotFound, ReadError::NotFound),
         (ReadFailure::Timeout, ReadError::Timeout),
+        (ReadFailure::Hidden, ReadError::Hidden),
+        (ReadFailure::Closed, ReadError::Closed),
         (ReadFailure::Failed, ReadError::Failed),
     ] {
         let answer = async {
@@ -384,7 +396,8 @@ async fn a_playlist_read_says_why_it_failed() {
             hub.read_page(
                 Service::Youtube,
                 playlist_request(),
-                limits(TEST_LIMIT, TEST_LIMIT)
+                limits(TEST_LIMIT, TEST_LIMIT),
+                |_| {}
             ),
             answer
         );
@@ -394,7 +407,8 @@ async fn a_playlist_read_says_why_it_failed() {
         hub.read_page(
             Service::Youtube,
             playlist_request(),
-            limits(TEST_LIMIT, TEST_LIMIT)
+            limits(TEST_LIMIT, TEST_LIMIT),
+            |_| {}
         ),
         async {
             browser.command().await;
@@ -423,6 +437,7 @@ async fn a_long_read_goes_on_while_the_browser_reports_progress() {
                     request_id,
                     read,
                     total: None,
+                    hidden: read == 2,
                 })
                 .await;
         }
@@ -435,17 +450,85 @@ async fn a_long_read_goes_on_while_the_browser_reports_progress() {
             })
             .await;
     };
+    let mut progress = Vec::new();
     let started = std::time::Instant::now();
     let (result, ()) = tokio::join!(
         hub.read_page(
             Service::Youtube,
             playlist_request(),
-            limits(TEST_LIMIT, silence)
+            limits(TEST_LIMIT, silence),
+            |step| progress.push(step)
         ),
         answer
     );
     assert_eq!(result, Err(ReadError::Timeout));
     assert!(started.elapsed() >= silence * 3);
+    let steps = [(0, false), (1, false), (2, true), (3, false), (4, false)];
+    assert_eq!(
+        progress,
+        steps.map(|(read, hidden)| ReadProgress::Reading {
+            read,
+            total: None,
+            hidden
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_read_stops_the_browser_and_frees_its_id() {
+    let mut endpoint = TestEndpoint::open();
+    let hub = endpoint.hub();
+    let mut progress = Vec::new();
+    let reads = RunningReads::default();
+    let connect = async {
+        let mut browser = endpoint.connect().await;
+        let link = endpoint.event().await;
+        let Some(Command::ReadPlaylist { request_id, .. }) = browser.command().await else {
+            panic!("the browser has to read the playlist");
+        };
+        reads.cancel("other");
+        reads.cancel("read");
+        (browser, link, request_id)
+    };
+    let (result, (mut browser, _link, request_id)) = tokio::join!(
+        reads.run(
+            "read",
+            hub.read_page(
+                Service::Youtube,
+                playlist_request(),
+                limits(TEST_LIMIT, TEST_LIMIT),
+                |step| progress.push(step)
+            )
+        ),
+        connect
+    );
+    assert_eq!(result, Err(ReadError::Cancelled));
+    assert_eq!(
+        browser.command().await,
+        Some(Command::CancelRead {
+            service: Service::Youtube,
+            request_id
+        })
+    );
+    assert_eq!(progress[0], ReadProgress::Connecting);
+    assert_eq!(reads.run("read", async { Ok(1) }).await, Ok(1));
+    assert!(reads.entries().is_empty());
+}
+
+#[test]
+fn progress_keeps_its_exact_shape_for_the_frontend() {
+    let reading = ReadProgress::Reading {
+        read: 30,
+        total: Some(47),
+        hidden: false,
+    };
+    assert_eq!(
+        serde_json::to_value([ReadProgress::Connecting, reading]).unwrap(),
+        serde_json::json!([
+            {"phase": "connecting"},
+            {"phase": "reading", "read": 30, "total": 47, "hidden": false},
+        ])
+    );
 }
 
 #[tokio::test]
@@ -484,7 +567,8 @@ async fn a_song_read_returns_its_one_item() {
         hub.read_page(
             Service::Spotify,
             PageRequest::Song(media(TRACK)),
-            limits(TEST_LIMIT, TEST_LIMIT)
+            limits(TEST_LIMIT, TEST_LIMIT),
+            |_| {}
         ),
         answer
     );

@@ -711,6 +711,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::spotify::music_spotify_cover,
             music::youtube_tab::music_tab_read_playlist,
             music::youtube_tab::music_tab_read_song,
+            music::youtube_tab::music_tab_cancel_read,
             music::youtube_tab::music_tab_show,
             music::player::media_player_probe,
             music::soundscape::music_soundscape_start,

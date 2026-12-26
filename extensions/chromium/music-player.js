@@ -1,7 +1,7 @@
 import { createSpotifyPlayer } from "./spotify-player.js";
 import { createYouTubePlayer } from "./youtube-player.js";
 
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 
 /**
  * Runs the browser music of the Ganbaru app. The app sends commands over one native messaging

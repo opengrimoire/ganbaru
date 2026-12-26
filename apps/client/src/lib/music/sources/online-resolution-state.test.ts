@@ -13,7 +13,7 @@ const preview: MusicYouTubeSourcePreview = {
 };
 
 function resolving(controller = new AbortController()): Extract<OnlineResolutionState, { phase: "resolving" }> {
-  return { phase: "resolving", controller };
+  return { phase: "resolving", controller, progress: null };
 }
 
 describe("transitionOnlineResolution", () => {
@@ -26,8 +26,19 @@ describe("transitionOnlineResolution", () => {
       { phase: "failed", error: "offline", needsAccess: false },
     ];
     for (const state of states) {
-      expect(transitionOnlineResolution(state, { type: "started", controller })).toEqual({ phase: "resolving", controller });
+      expect(transitionOnlineResolution(state, { type: "started", controller })).toEqual(resolving(controller));
     }
+  });
+
+  it("keeps the latest progress of the running request only", () => {
+    const current = resolving();
+    const progress = { phase: "reading", read: 30, total: 47, hidden: false } as const;
+    const progressed = transitionOnlineResolution(current, { type: "progressed", controller: current.controller, progress });
+    expect(progressed).toEqual({ ...current, progress });
+    expect(transitionOnlineResolution(progressed, { type: "progressed", controller: new AbortController(), progress: { phase: "connecting" } }))
+      .toBe(progressed);
+    const resolved: OnlineResolutionState = { phase: "resolved", preview };
+    expect(transitionOnlineResolution(resolved, { type: "progressed", controller: current.controller, progress })).toBe(resolved);
   });
 
   it("settles only the running request", () => {

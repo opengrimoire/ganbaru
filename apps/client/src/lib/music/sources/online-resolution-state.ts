@@ -1,3 +1,4 @@
+import type { MusicTabReadProgress } from "$lib/api/music";
 import type { MusicSpotifySourcePreview } from "./spotify-source-resolver";
 import type { MusicYouTubeSourcePreview } from "./youtube-source-resolver";
 
@@ -11,16 +12,17 @@ export function isYouTubeSourcePreview(preview: MusicOnlineSourcePreview): previ
 
 /**
  * Where resolving an online link stands. Only the running request's `controller` may settle it, so a superseded or
- * cancelled request never exposes its result.
+ * cancelled request never exposes its result. `progress` is null until a playlist read reports one.
  */
 export type OnlineResolutionState =
   | { phase: "idle" }
-  | { phase: "resolving"; controller: AbortController }
+  | { phase: "resolving"; controller: AbortController; progress: MusicTabReadProgress | null }
   | { phase: "resolved"; preview: MusicOnlineSourcePreview }
   | { phase: "failed"; error: string; needsAccess: boolean };
 
 export type OnlineResolutionEvent =
   | { type: "started"; controller: AbortController }
+  | { type: "progressed"; controller: AbortController; progress: MusicTabReadProgress }
   | { type: "resolved"; controller: AbortController; preview: MusicOnlineSourcePreview }
   | { type: "failed"; controller: AbortController; error: string; needsAccess: boolean }
   | { type: "settled"; controller: AbortController }
@@ -40,7 +42,11 @@ export function transitionOnlineResolution(
 ): OnlineResolutionState {
   switch (event.type) {
     case "started":
-      return { phase: "resolving", controller: event.controller };
+      return { phase: "resolving", controller: event.controller, progress: null };
+    case "progressed":
+      return isCurrentOnlineResolution(state, event.controller)
+        ? { phase: "resolving", controller: event.controller, progress: event.progress }
+        : state;
     case "resolved":
       return isCurrentOnlineResolution(state, event.controller) ? { phase: "resolved", preview: event.preview } : state;
     case "failed":

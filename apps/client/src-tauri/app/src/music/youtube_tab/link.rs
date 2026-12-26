@@ -2,8 +2,9 @@
 
 use ganbaru_youtube_tab::protocol::{
     Command, ConnectAnswer, Hello, LineBuffer, MediaId, Message, PROTOCOL, PageItem, PlaylistId,
-    ReadFailure, Rejection, Report, Service, Token,
+    ReadEnd, ReadFailure, Rejection, Report, Service, Token,
 };
+use serde::Serialize;
 use std::{
     collections::HashMap,
     sync::{
@@ -15,7 +16,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
-    sync::{Notify, Semaphore, mpsc, oneshot, watch},
+    sync::{Semaphore, mpsc, oneshot, watch},
     time::timeout,
 };
 
@@ -117,6 +118,31 @@ pub(crate) struct PageRead {
     pub title: Option<String>,
     pub total: Option<u64>,
     pub items: Vec<PageItem>,
+    /// Why the read ended, from a service whose page is read in steps.
+    pub end: Option<ReadEnd>,
+}
+
+/// How far a read is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub(crate) enum ReadProgress {
+    /// No browser is connected yet.
+    Connecting,
+    Reading {
+        read: u64,
+        /// Unknown until the page has loaded.
+        total: Option<u64>,
+        /// The page is out of sight, so the read waits.
+        hidden: bool,
+    },
+}
+
+impl ReadProgress {
+    const OPENING: Self = Self::Reading {
+        read: 0,
+        total: None,
+        hidden: false,
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +156,13 @@ pub(crate) enum ReadError {
     SignIn,
     NotFound,
     Timeout,
+    /// The page stayed out of sight until the read gave up.
+    Hidden,
+    /// The user closed the page before it showed any item.
+    Closed,
     Failed,
+    /// The user stopped the read in the app.
+    Cancelled,
 }
 
 impl ReadError {
@@ -144,7 +176,10 @@ impl ReadError {
             Self::SignIn => "sign-in",
             Self::NotFound => "not-found",
             Self::Timeout => "timeout",
+            Self::Hidden => "hidden",
+            Self::Closed => "closed",
             Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -157,6 +192,8 @@ impl From<ReadFailure> for ReadError {
             ReadFailure::SignIn => Self::SignIn,
             ReadFailure::NotFound => Self::NotFound,
             ReadFailure::Timeout => Self::Timeout,
+            ReadFailure::Hidden => Self::Hidden,
+            ReadFailure::Closed => Self::Closed,
             ReadFailure::Failed => Self::Failed,
         }
     }
@@ -176,7 +213,26 @@ type ReadAnswer = Result<PageRead, ReadError>;
 struct PendingRead {
     service: Service,
     reply: oneshot::Sender<ReadAnswer>,
-    progress: Arc<Notify>,
+    progress: watch::Sender<ReadProgress>,
+}
+
+/// The entry of a running read. A read that ends without an answer stops the browser too.
+struct ReadEntry<'a> {
+    hub: &'a Hub,
+    link: LinkHandle,
+    service: Service,
+    request_id: u64,
+}
+
+impl Drop for ReadEntry<'_> {
+    fn drop(&mut self) {
+        if self.hub.reads().remove(&self.request_id).is_some() {
+            self.link.send(Command::CancelRead {
+                service: self.service,
+                request_id: self.request_id,
+            });
+        }
+    }
 }
 
 /// State shared by the listener, the Music owner, and the commands that read pages.
@@ -249,11 +305,11 @@ impl Hub {
         self.reads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn progress(&self, service: Service, request_id: u64) {
+    fn progress(&self, service: Service, request_id: u64, progress: ReadProgress) {
         if let Some(read) = self.reads().get(&request_id)
             && read.service == service
         {
-            read.progress.notify_one();
+            read.progress.send_replace(progress);
         }
     }
 
@@ -287,42 +343,49 @@ impl Hub {
         .unwrap_or(Err(ReadError::Unavailable))
     }
 
-    /// Reads a page of a service through the browser, after waiting for one to connect.
+    /// Reads a page of a service through the browser, after waiting for one to connect. Dropping the
+    /// future stops the browser.
     pub(crate) async fn read_page(
         &self,
         service: Service,
         request: PageRequest,
         limits: ReadLimits,
+        mut on_progress: impl FnMut(ReadProgress) + Send,
     ) -> ReadAnswer {
+        if !matches!(&*self.presence.borrow(), Presence::Linked(_)) {
+            on_progress(ReadProgress::Connecting);
+        }
         let link = self.wait_for_link(limits.connect).await?;
         let request_id = self.next_request.fetch_add(1, Ordering::Relaxed);
         let (reply, mut answer) = oneshot::channel();
-        let progress = Arc::new(Notify::new());
+        let (progress, mut latest) = watch::channel(ReadProgress::OPENING);
         self.reads().insert(
             request_id,
             PendingRead {
                 service,
                 reply,
-                progress: Arc::clone(&progress),
+                progress,
             },
         );
-        let still_linked =
-            matches!(&*self.presence.borrow(), Presence::Linked(current) if current.id == link.id);
-        let sent = still_linked && link.send(request.command(service, request_id));
-        let result = if sent {
-            loop {
-                tokio::select! {
-                    biased;
-                    answer = &mut answer => break answer.unwrap_or(Err(ReadError::Unavailable)),
-                    () = progress.notified() => {}
-                    () = tokio::time::sleep(limits.silence) => break Err(ReadError::Timeout),
-                }
-            }
-        } else {
-            Err(ReadError::Unavailable)
+        let entry = ReadEntry {
+            hub: self,
+            link,
+            service,
+            request_id,
         };
-        self.reads().remove(&request_id);
-        result
+        let still_linked = matches!(&*self.presence.borrow(), Presence::Linked(current) if current.id == entry.link.id);
+        if !still_linked || !entry.link.send(request.command(service, request_id)) {
+            return Err(ReadError::Unavailable);
+        }
+        on_progress(ReadProgress::OPENING);
+        loop {
+            tokio::select! {
+                biased;
+                answer = &mut answer => return answer.unwrap_or(Err(ReadError::Unavailable)),
+                Ok(()) = latest.changed() => on_progress(*latest.borrow_and_update()),
+                () = tokio::time::sleep(limits.silence) => return Err(ReadError::Timeout),
+            }
+        }
     }
 }
 
@@ -469,14 +532,25 @@ async fn pass_reports(
                 Report::ReadProgress {
                     service,
                     request_id,
-                    ..
-                } => hub.progress(service, request_id),
+                    read,
+                    total,
+                    hidden,
+                } => hub.progress(
+                    service,
+                    request_id,
+                    ReadProgress::Reading {
+                        read,
+                        total,
+                        hidden,
+                    },
+                ),
                 Report::Playlist {
                     service,
                     request_id,
                     title,
                     total,
                     items,
+                    end,
                 } => hub.answer(
                     service,
                     request_id,
@@ -484,6 +558,7 @@ async fn pass_reports(
                         title: title.map(String::from),
                         total,
                         items,
+                        end,
                     }),
                 ),
                 Report::Song {
@@ -497,6 +572,7 @@ async fn pass_reports(
                         title: None,
                         total: Some(1),
                         items: vec![item],
+                        end: None,
                     }),
                 ),
                 Report::ReadFailed {

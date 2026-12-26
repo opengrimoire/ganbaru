@@ -3,6 +3,7 @@ import {
   pickMediaFile,
   pickMediaFolder,
   type MediaFolderSelection,
+  type MusicTabReadProgress,
   type MusicTabService,
 } from "$lib/api/music";
 import {
@@ -118,11 +119,19 @@ export interface MusicSourcesControllerApi {
   previewItemRepair(itemId: string, filePath: string): ReturnType<typeof previewMusicItemRepair>;
   applyItemRepair(request: Parameters<typeof applyMusicItemRepair>[0]): ReturnType<typeof applyMusicItemRepair>;
   undoItemRepair(locationId: string, rootId: string): ReturnType<typeof undoMusicItemRepair>;
-  resolveYouTube(source: YouTubeVideoSource | YouTubePlaylistSource, signal: AbortSignal): Promise<MusicYouTubeSourcePreview>;
+  resolveYouTube(
+    source: YouTubeVideoSource | YouTubePlaylistSource,
+    signal: AbortSignal,
+    onProgress?: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicYouTubeSourcePreview>;
   youtubeDuplicateCount(videoIds: string[]): Promise<number>;
   saveYouTubeVideo(request: Parameters<typeof upsertMusicYouTubeVideo>[0]): ReturnType<typeof upsertMusicYouTubeVideo>;
   saveYouTubePlaylist(request: Parameters<typeof applyMusicYouTubePlaylistSnapshot>[0]): ReturnType<typeof applyMusicYouTubePlaylistSnapshot>;
-  resolveSpotify(source: MusicSpotifyResolutionSource, signal: AbortSignal): Promise<MusicSpotifySourcePreview>;
+  resolveSpotify(
+    source: MusicSpotifyResolutionSource,
+    signal: AbortSignal,
+    onProgress?: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicSpotifySourcePreview>;
   spotifyDuplicateCount(trackIds: string[]): Promise<number>;
   saveSpotifyTrack(request: Parameters<typeof upsertMusicSpotifyTrack>[0]): ReturnType<typeof upsertMusicSpotifyTrack>;
   saveSpotifyPlaylist(request: Parameters<typeof applyMusicSpotifyPlaylistSnapshot>[0]): ReturnType<typeof applyMusicSpotifyPlaylistSnapshot>;
@@ -229,6 +238,11 @@ export class MusicSourcesController {
   /** Whether an online link is being resolved. */
   get resolving(): boolean {
     return this.resolution.phase === "resolving";
+  }
+
+  /** How far the read of a playlist in the browser is, or `null` before it reports anything. */
+  get resolutionProgress(): MusicTabReadProgress | null {
+    return this.resolution.phase === "resolving" ? this.resolution.progress : null;
   }
 
   /** Why the last resolution failed, or `null`. */
@@ -513,7 +527,9 @@ export class MusicSourcesController {
     const controller = new AbortController();
     this.resolution = transitionOnlineResolution(this.resolution, { type: "started", controller });
     try {
-      const preview = await this.resolvePreview(source, controller.signal);
+      const preview = await this.resolvePreview(source, controller.signal, (progress) => {
+        this.resolution = transitionOnlineResolution(this.resolution, { type: "progressed", controller, progress });
+      });
       if (!isCurrentOnlineResolution(this.resolution, controller)) return null;
       this.resolution = transitionOnlineResolution(this.resolution, { type: "resolved", controller, preview });
       return preview;
@@ -533,12 +549,16 @@ export class MusicSourcesController {
     }
   }
 
-  private async resolvePreview(source: OnlineMusicSource, signal: AbortSignal): Promise<MusicOnlineSourcePreview> {
+  private async resolvePreview(
+    source: OnlineMusicSource,
+    signal: AbortSignal,
+    onProgress: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicOnlineSourcePreview> {
     if (source.kind === "youtube-video" || source.kind === "youtube-playlist") {
-      const resolved = await this.api.resolveYouTube(source, signal);
+      const resolved = await this.api.resolveYouTube(source, signal, onProgress);
       return { ...resolved, duplicateCount: signal.aborted ? 0 : await this.api.youtubeDuplicateCount(resolved.videoIds) };
     }
-    const resolved = await this.api.resolveSpotify(source, signal);
+    const resolved = await this.api.resolveSpotify(source, signal, onProgress);
     const trackIds = resolved.tracks.map((track) => track.trackId);
     return { ...resolved, duplicateCount: signal.aborted ? 0 : await this.api.spotifyDuplicateCount(trackIds) };
   }

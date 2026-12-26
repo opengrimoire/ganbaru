@@ -53,6 +53,8 @@ On desktop, users can add Spotify song and playlist links. Every Spotify name co
 
 - The extension reads a page only when the user adds or refreshes that link. It never reads on a schedule, and it reads one page at a time.
 - Spotify draws the rows of a playlist only in a visible tab. The playlist therefore comes to the front while the extension reads it, and then the user's tab returns.
+- The add dialog explains this before the read, and shows how many songs are read during it. Cancel stops the read and closes the tab.
+- A read waits while its page is out of view. When a read stops before the last song, the preview says why and offers to read again.
 - One read returns at most 5,000 songs. An incomplete read adds and updates songs but never removes one.
 - A playlist cannot be read while Spotify plays, because a second page would stop the music. A single song is then added without its name, and gets it when it first plays.
 - Podcast episodes are not songs, so a playlist read leaves them out.

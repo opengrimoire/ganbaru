@@ -24,7 +24,7 @@
   maxHeight={MUSIC_TAB_SCENE_MAX_HEIGHT}
   duration={MUSIC_TAB_BEATS.end}
   ownZoom
-  description={t(`music.tabAccess.${service}.sceneDescription`)}
+  description={t(`musicTabScene.${service}.description`)}
 >
   {#snippet frame(elapsed, width, height)}<WelcomeMusicTabScene {service} {elapsed} {width} {height} />{/snippet}
 </WelcomeScene>

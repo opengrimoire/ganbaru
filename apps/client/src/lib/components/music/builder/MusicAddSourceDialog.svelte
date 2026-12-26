@@ -1,13 +1,15 @@
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import MusicTabAccessGuide, { startsWithMusicTabAccess } from "$lib/components/music/MusicTabAccessGuide.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import MusicPlaylistReadGuide from "$lib/components/music/builder/MusicPlaylistReadGuide.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import type { MusicAddSourceKind, MusicLocalSourceSelection } from "$lib/music/sources/drafts";
   import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
   import type { MusicOnlineSourcePreview } from "$lib/music/sources/online-resolution-state";
+  import { focusMusicWindow } from "$lib/music/session/platform-controls";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
   import MusicOnlineSourcePreviewPanel from "./MusicOnlineSourcePreview.svelte";
 
@@ -43,6 +45,11 @@
   let cancelButton = $state<HTMLButtonElement | null>(null);
   /** Whether the dialog shows how to turn on the service, before the link or after a read needed it. */
   let turningOnAccess = $state(untrack(() => kind !== "local-root" && startsWithMusicTabAccess(kind)));
+  /** The kind of the typed link, or null while it is not a link of the service. */
+  const linkKind = $derived(service && link.trim() ? controller.parseOnlineInput(service, link).source?.kind ?? null : null);
+  const readsPlaylist = $derived(linkKind === "youtube-playlist" || linkKind === "spotify-playlist");
+  /** Spotify needs the room of its guides from the start, so the dialog does not change its width between them. */
+  const large = $derived(preview !== null || turningOnAccess || service === "spotify");
   const isPlaylist = $derived(preview?.kind === "youtube-playlist" || preview?.kind === "spotify-playlist");
 
   function dialogTitle(): string {
@@ -83,22 +90,39 @@
     }
     const request = ++resolveRequest;
     error = null;
+    preview = null;
     const resolved = await controller.resolveOnline(parsed.source);
     if (request !== resolveRequest) return;
     preview = resolved;
     if (!resolved && controller.resolutionNeedsAccess) await showAccessGuide();
     else if (!resolved) error = controller.resolutionError;
-    else if (!name.trim()) name = resolved.title;
+    else {
+      if (!name.trim()) name = resolved.title;
+      // The browser came to the front to read the playlist, unless the person left it for something else.
+      if (resolved.kind === "spotify-playlist" && resolved.readEnd !== "hidden") focusMusicWindow();
+    }
+  }
+
+  /** Close the dialog, which also stops a read that is still running in the browser. */
+  function cancel(): void {
+    stopResolving();
+    onClose();
+  }
+
+  function stopResolving(): void {
+    resolveRequest += 1;
+    controller.cancelResolution();
   }
 
   /** Drop the preview and any resolution still running for the previous link. */
   function editLink(): void {
-    resolveRequest += 1;
-    controller.cancelResolution();
+    stopResolving();
     if (preview) name = "";
     preview = null;
     error = null;
   }
+
+  onDestroy(stopResolving);
 
   async function saveLocal(): Promise<void> {
     if (!localSelection || localRelationship === "duplicate") return;
@@ -132,7 +156,7 @@
 <MusicBuilderDialog
   title={dialogTitle()}
   titleId="music-add-source-title"
-  size={preview || turningOnAccess ? "large" : "small"}
+  size={large ? "large" : "small"}
   dismissDisabled={controller.busy || controller.resolving || saving}
   onDismiss={onClose}
 >
@@ -158,16 +182,18 @@
         </span>
       </label>
       {#if preview}
-        <div class="mt-4"><MusicOnlineSourcePreviewPanel {preview} /></div>
+        <div class="mt-4"><MusicOnlineSourcePreviewPanel {preview} onReadAgain={() => { void resolveLink(); }} /></div>
         {#if isPlaylist}<label class="mt-4 block"><span class="mb-1.5 block text-xs font-medium">{t("music.builder.sourceName")}</span><input bind:value={name} class="source-input field" maxlength="200" /></label>{/if}
         {#if isPlaylist && preview.duplicateCount > 0}<p class="mt-2 text-xs text-muted-foreground">{t("music.builder.knownDuplicates", preview.duplicateCount)}</p>{/if}
+      {:else if readsPlaylist}
+        <MusicPlaylistReadGuide opensPage={linkKind === "spotify-playlist"} reading={controller.resolving} progress={controller.resolutionProgress} />
       {/if}
     {/if}
     {#if error}<Notice class="mt-3 text-sm" message={error} />{/if}
   </div>
 
   {#snippet footer()}
-    <button bind:this={cancelButton} type="button" onclick={onClose} disabled={controller.busy || controller.resolving || saving} class="source-cancel">{t("music.builder.cancel")}</button>
+    <button bind:this={cancelButton} type="button" onclick={cancel} disabled={controller.busy || saving} class="source-cancel">{t("music.builder.cancel")}</button>
     {#if kind === "local-root"}
       <button type="button" onclick={() => { void saveLocal(); }} disabled={!localSelection || !name.trim() || localRelationship === "duplicate" || saving} class="source-save">{t("music.builder.saveAndScan")}</button>
     {:else if turningOnAccess}

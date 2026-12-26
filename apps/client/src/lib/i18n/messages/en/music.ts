@@ -31,20 +31,12 @@ export const music = {
   tabAccess: {
     skip: "Continue without it",
     reload: "Reload Ganbaru on your browser's extensions page to update it.",
-    scene: {
-      question: (name: string) => `"${name}" has requested additional permissions`,
-      deny: "Deny",
-      allow: "Allow",
-    },
     youtube: {
       title: "Turn on YouTube music",
       switchLabel: "YouTube music",
       on: "YouTube music is on.",
       turnOn: "Turn on YouTube music in the Ganbaru extension.",
       install: "YouTube music plays in your browser through the Ganbaru extension, so install it first.",
-      sceneDescription:
-        "A short animation of a browser, where the extensions menu is opened, Ganbaru is chosen in it, YouTube music is turned on in its popup, and the access to YouTube that the browser asks for is allowed.",
-      permission: "Read and change your data on www.youtube.com",
     },
     spotify: {
       title: "Turn on Spotify music",
@@ -52,9 +44,6 @@ export const music = {
       on: "Spotify music is on.",
       turnOn: "Turn on Spotify music in the Ganbaru extension.",
       install: "Spotify music plays in your browser through the Ganbaru extension, so install it first.",
-      sceneDescription:
-        "A short animation of a browser, where the extensions menu is opened, Ganbaru is chosen in it, Spotify music is turned on in its popup, and the access to Spotify that the browser asks for is allowed.",
-      permission: "Read and change your data on open.spotify.com",
     },
   },
   mobile: {
@@ -357,13 +346,18 @@ export const music = {
     resolveLink: "Preview",
     addToLibrary: "Add to library",
     knownDuplicates: (count: number) => `${count} already ${count === 1 ? "exists" : "exist"} in your library and will be linked, not duplicated`,
+    playlistReadStopped: {
+      hidden: (read: number, total: number) => `Only ${read} of ${total} songs were read because the Spotify page was out of view.`,
+      closed: (read: number, total: number) => `Only ${read} of ${total} songs were read because the Spotify page was closed.`,
+      stalled: (read: number, total: number) => `Only ${read} of ${total} songs were read because Spotify showed no more.`,
+    },
     playlistReadPartly: (count: number) => `Only the first ${count} ${count === 1 ? "item" : "items"} of this playlist will be added`,
     cancel: "Cancel",
     save: "Save",
     close: "Close",
     sourceIssues: "Needs attention",
     refreshRequiresNetworkTitle: "Refresh online sources?",
-    refreshRequiresNetworkDescription: (count: number) => `${count} online ${count === 1 ? "source" : "sources"} will be read in your browser. Local folders can refresh without it.`,
+    refreshRequiresNetworkDescription: (count: number) => `${count} online ${count === 1 ? "source" : "sources"} will be read in your browser, where playlists can open for a few seconds. Local folders can refresh without it.`,
     localOnly: "Refresh local only",
     continueOnline: "Refresh all sources",
     missingFiles: "Missing local files",
@@ -627,6 +621,8 @@ export const music = {
     spotifySignIn: "Sign in to Spotify in your browser, then try again.",
     spotifyBusy: "Playlists cannot be read while Spotify plays, so pause it and try again.",
     spotifyTimedOut: "Spotify did not respond in time, so check your connection and try again.",
+    spotifyReadHidden: "The Spotify page was out of view, so try again and keep it in view until it closes.",
+    spotifyReadClosed: "The Spotify page was closed before it was read, so try again and let it close by itself.",
     spotifyResolveFailed: "The Spotify link could not be checked, so try again in a minute.",
     sourceNameRequired: "Enter a source name.",
     sourceUnavailable: "This music source is unavailable, so refresh the source list and try again.",

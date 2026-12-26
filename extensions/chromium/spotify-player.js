@@ -9,14 +9,16 @@ import {
   trackIdFromUrl,
   trackUrl,
 } from "./spotify-page.js";
-import { returnToTab, userWindowId } from "./tab-focus.js";
+import { raiseWindow, returnToTab, userWindowId } from "./tab-focus.js";
 
 const MAX_PLAYLIST_SONGS = 5000;
 const SONG_READ_LIMIT_MS = 20_000;
 const PLAYLIST_OPEN_LIMIT_MS = 15_000;
 const PLAYLIST_STALL_LIMIT_MS = 20_000;
-/** Steps at the end of a list without new songs, since the last rows may still be on their way. */
-const QUIET_STEPS_AT_END = 2;
+/** How long a page may stay out of sight before the reading ends with what it has. */
+const PLAYLIST_HIDDEN_LIMIT_MS = 180_000;
+/** Steps that wait for one row before the reading goes on to the next missing one. */
+const ROW_STEPS = 3;
 /** The page may show its login button for a moment while it still loads the account. */
 const SIGNED_OUT_STEPS = 3;
 
@@ -47,25 +49,34 @@ const SPOTIFY = {
 export function createSpotifyPlayer({ browser, send, setTimer, random }) {
   const music = createMusicTab({ browser, site: SPOTIFY, send, setTimer });
   /**
-   * The page that is open for reading. `stopped` is set when the app that asked is gone.
-   * @type {null | { url: string, tabId: number | null, returnTo: number | null, stopped: boolean }}
+   * The page that is open for reading. `stopped` is set when the app no longer wants the answer, and
+   * `wake` ends the current wait.
+   * @type {null | { requestId: unknown, url: string, tabId: number | null, returnTo: number | null, stopped: boolean, wake: () => void, finished: Promise<void> }}
    */
   let reading = null;
 
-  /** Waits a random time within the bounds and returns how long that was. */
-  async function pause(fromMs, toMs) {
+  /** Waits a random time within the bounds and returns how long that was. A stop ends the wait. */
+  async function pause(current, fromMs, toMs) {
     const delay = Math.round(fromMs + random() * (toMs - fromMs));
+    if (current.stopped) return delay;
     await new Promise((resolve) => {
+      current.wake = resolve;
       setTimer(resolve, delay);
     });
     return delay;
   }
 
+  function stopReading() {
+    if (!reading) return;
+    reading.stopped = true;
+    reading.wake();
+  }
+
   /** Runs one step of the page reader. Returns null while the page is not there yet. */
-  async function runStep(tabId, func) {
+  async function runStep(tabId, func, args = []) {
     const target = { tabId };
     await browser.scripting.executeScript({ target, files: ["spotify-dom.js"], injectImmediately: true });
-    const [result] = await browser.scripting.executeScript({ target, func, injectImmediately: true });
+    const [result] = await browser.scripting.executeScript({ target, func, args, injectImmediately: true });
     return result?.result ?? null;
   }
 
@@ -78,11 +89,17 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
       send({ type: "read_failed", requestId, reason: "access" });
       return;
     }
+    // A reading that was stopped is about to close its page.
+    while (reading?.stopped) await reading.finished;
     if (reading) {
       send({ type: "read_failed", requestId, reason: "busy" });
       return;
     }
-    const current = { url, tabId: null, returnTo: null, stopped: false };
+    let finish = () => undefined;
+    const finished = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const current = { requestId, url, tabId: null, returnTo: null, stopped: false, wake: () => undefined, finished };
     reading = current;
     const result = await task(current).catch((error) => {
       console.warn("Ganbaru Spotify reading:", error);
@@ -93,7 +110,8 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
       await browser.tabs.remove(current.tabId).catch(() => undefined);
     }
     reading = null;
-    if (!current.stopped) send({ ...result, requestId });
+    finish();
+    if (!current.stopped && result) send({ ...result, requestId });
   }
 
   /** Reads one song in a hidden, muted tab, which never gets far enough to play. */
@@ -107,8 +125,9 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
     let waited = 0;
     let signedOutSteps = 0;
     let song = null;
-    while (waited < SONG_READ_LIMIT_MS && !current.stopped) {
-      waited += await pause(800, 1500);
+    while (waited < SONG_READ_LIMIT_MS) {
+      waited += await pause(current, 800, 1500);
+      if (current.stopped) return null;
       const step = await readStep(created.id, () => globalThis.ganbaruSpotify.readSong());
       if (!step) continue;
       song = step.song ?? song;
@@ -121,61 +140,87 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
   }
 
   /**
-   * Reads a playlist in a tab in front, since the page draws its rows only there. The user gets
-   * what was read so far when they leave the tab.
+   * Reads a playlist in a tab in front, since the page draws its rows only while it is on screen.
+   * Reading waits while the page is out of sight. The user gets what was read when it ends early.
    */
-  async function readPlaylist(requestId, current) {
+  async function readPlaylist(requestId, playlistId, current) {
     await openInFront(current);
     const songs = new Map();
     const seen = new Set();
     let title = null;
     let total = null;
+    let end = null;
+    let wanted = 0;
+    let wantedSteps = 0;
     let openingMs = 0;
+    let hiddenMs = 0;
     let stalledMs = 0;
-    let quietSteps = 0;
     let signedOutSteps = 0;
-    while (!current.stopped) {
-      const waited = await pause(1000, 2500);
+    const lastRow = () => Math.min(total ?? 0, MAX_PLAYLIST_SONGS);
+    while (end === null) {
+      const waited = await pause(current, 1000, 2500);
+      if (current.stopped) return null;
       const page = await browser.tabs.get(current.tabId).catch(() => null);
-      if (!page?.active) break;
-      const step = await readStep(current.tabId, () => globalThis.ganbaruSpotify.readPlaylist());
+      if (page && total !== null && page.url && spotifyPlaylistIdFromUrl(page.url) !== playlistId) {
+        // The user went on to another page here, so the tab is theirs now.
+        current.tabId = null;
+      }
+      if (!page || current.tabId === null) {
+        end = "closed";
+        break;
+      }
+      const step = page.active
+        ? await readStep(current.tabId, () => globalThis.ganbaruSpotify.readPlaylist())
+        : null;
+      if (current.stopped) return null;
       signedOutSteps = step?.signedOut ? signedOutSteps + 1 : 0;
       if (signedOutSteps >= SIGNED_OUT_STEPS) return { type: "read_failed", reason: "sign_in" };
-      if (step?.total == null) {
-        openingMs += waited;
-        if (openingMs >= PLAYLIST_OPEN_LIMIT_MS) break;
-        continue;
-      }
-      title = pageText(step.title) ?? title;
-      total = step.total;
       const before = seen.size;
-      for (const row of step.rows) {
-        if (seen.has(row.index)) continue;
-        seen.add(row.index);
-        const item = pageItem(row.item);
-        if (item) songs.set(row.index, item);
+      if (step && step.total !== null) {
+        title = pageText(step.title) ?? title;
+        total = step.total;
+        for (const row of step.rows) {
+          if (seen.has(row.index) || row.index > lastRow()) continue;
+          seen.add(row.index);
+          const item = pageItem(row.item);
+          if (item) songs.set(row.index, item);
+        }
       }
       const grew = seen.size > before;
-      stalledMs = grew ? 0 : stalledMs + waited;
-      quietSteps = !grew && step.atEnd ? quietSteps + 1 : 0;
-      send({ type: "read_progress", requestId, read: songs.size, total: Math.min(total, MAX_PLAYLIST_SONGS) });
-      if (seen.size >= Math.min(total, MAX_PLAYLIST_SONGS)) break;
-      if (quietSteps >= QUIET_STEPS_AT_END || stalledMs >= PLAYLIST_STALL_LIMIT_MS) break;
+      const hidden = !grew && (!page.active || step?.drawn === false);
+      hiddenMs = hidden ? hiddenMs + waited : 0;
+      if (!hidden && total === null) openingMs += waited;
+      if (!hidden && total !== null) stalledMs = grew ? 0 : stalledMs + waited;
+      send({ type: "read_progress", requestId, read: songs.size, total: total === null ? null : lastRow(), hidden });
+      if (total !== null && seen.size >= lastRow()) end = total > MAX_PLAYLIST_SONGS ? "limit" : "complete";
+      else if (hiddenMs >= PLAYLIST_HIDDEN_LIMIT_MS) end = "hidden";
+      else if (stalledMs >= PLAYLIST_STALL_LIMIT_MS || openingMs >= PLAYLIST_OPEN_LIMIT_MS) end = "stalled";
+      else if (!hidden && total !== null) {
+        wantedSteps += 1;
+        if (seen.has(wanted) || wantedSteps > ROW_STEPS || wanted === 0) {
+          // A row that does not arrive waits until the rows after it are read.
+          wanted = missingRow(seen, wanted, lastRow()) ?? missingRow(seen, 0, lastRow());
+          wantedSteps = 0;
+        }
+        await runStep(current.tabId, (index) => globalThis.ganbaruSpotify.showPlaylistRow(index), [wanted])
+          .catch(() => null);
+      }
     }
     const items = [...songs].sort(([left], [right]) => left - right)
       .map(([, item]) => item)
       .slice(0, MAX_PLAYLIST_SONGS);
-    if (items.length === 0) {
-      return { type: "read_failed", reason: stalledMs >= PLAYLIST_STALL_LIMIT_MS ? "timeout" : "not_found" };
+    if (items.length > 0) {
+      // Rows without a song, such as podcast episodes, are not missing.
+      return { type: "playlist", title, total: total - (seen.size - songs.size), items, end };
     }
-    // Rows without a song, such as podcast episodes, are not missing.
-    return { type: "playlist", title, total: total - (seen.size - songs.size), items };
+    if (end === "hidden" || end === "closed") return { type: "read_failed", reason: end };
+    return { type: "read_failed", reason: stalledMs >= PLAYLIST_STALL_LIMIT_MS ? "timeout" : "not_found" };
   }
 
   async function openInFront(current) {
     const windowId = await userWindowId(browser);
     if (windowId === null) {
-      const opened = await browser.windows.create({ url: current.url, focused: false });
+      const opened = await browser.windows.create({ url: current.url, focused: true });
       current.tabId = opened.tabs[0].id;
       return;
     }
@@ -183,6 +228,8 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
     const created = await browser.tabs.create({ windowId, url: current.url, active: true });
     current.tabId = created.id;
     current.returnTo = previous?.id ?? null;
+    // Some desktops refuse this, and then the app asks the user to bring the page into view.
+    await raiseWindow(browser, windowId).catch(() => undefined);
   }
 
   return {
@@ -197,7 +244,10 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
         case "read_playlist":
           if (!isSpotifyId(message.playlistId)) return;
           void read(message.requestId, spotifyPlaylistUrl(message.playlistId), (current) =>
-            readPlaylist(message.requestId, current));
+            readPlaylist(message.requestId, message.playlistId, current));
+          break;
+        case "cancel_read":
+          if (reading?.requestId === message.requestId) stopReading();
           break;
         default:
           music.handleCommand(message);
@@ -205,7 +255,7 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
     },
 
     appClosed() {
-      if (reading) reading.stopped = true;
+      stopReading();
       music.appClosed();
     },
 
@@ -221,6 +271,14 @@ function samePage(url, expected) {
   const trackId = trackIdFromUrl(expected);
   if (trackId) return trackIdFromUrl(url) === trackId;
   return spotifyPlaylistIdFromUrl(url) === spotifyPlaylistIdFromUrl(expected);
+}
+
+/** Returns the first row after the given one that is not read yet, or null. */
+function missingRow(seen, after, last) {
+  for (let index = after + 1; index <= last; index += 1) {
+    if (!seen.has(index)) return index;
+  }
+  return null;
 }
 
 /** Validates a song read from a page. Returns null for a row that is not a song. */

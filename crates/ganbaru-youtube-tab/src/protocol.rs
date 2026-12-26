@@ -1,4 +1,4 @@
-//! Closed, bounded messages of protocol 2.
+//! Closed, bounded messages of protocol 3.
 //!
 //! Every message is a JSON object with a `type`. A parsed message is always valid, so its readers
 //! need no checks of their own. The host and the app exchange one object per line.
@@ -11,7 +11,7 @@ use std::fmt;
 mod tests;
 
 /// The protocol that this build speaks.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 /// Largest message that travels towards the app.
 pub const MAX_APP_MESSAGE_BYTES: usize = 4 * 1_024 * 1_024;
 /// Largest message that travels towards the extension.
@@ -386,6 +386,8 @@ pub enum Command {
         request_id: u64,
         media_id: MediaId,
     },
+    /// Stops a read and closes its page. The extension sends no answer.
+    CancelRead { service: Service, request_id: u64 },
 }
 
 /// What the extension tells the app.
@@ -436,7 +438,10 @@ pub enum Report {
         service: Service,
         request_id: u64,
         read: u64,
+        /// Unknown until the page has loaded.
         total: Option<u64>,
+        /// The page is out of sight, so the read waits.
+        hidden: bool,
     },
     Playlist {
         service: Service,
@@ -444,6 +449,8 @@ pub enum Report {
         title: Option<PageText>,
         total: Option<u64>,
         items: Vec<PageItem>,
+        /// Why the read ended, from a service whose page is read in steps.
+        end: Option<ReadEnd>,
     },
     Song {
         service: Service,
@@ -509,6 +516,21 @@ pub struct PageItem {
     pub duration_ms: Option<u64>,
 }
 
+/// Why a read in steps ended. Every reason but the first one leaves items out.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadEnd {
+    Complete,
+    /// The playlist holds more items than one read returns.
+    Limit,
+    /// The page showed no further items.
+    Stalled,
+    /// The page stayed out of sight for too long.
+    Hidden,
+    /// The user closed the page or went on to another one.
+    Closed,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadFailure {
@@ -520,6 +542,10 @@ pub enum ReadFailure {
     SignIn,
     NotFound,
     Timeout,
+    /// The page stayed out of sight until the read gave up.
+    Hidden,
+    /// The user closed the page before it showed any item.
+    Closed,
     Failed,
 }
 
@@ -673,6 +699,7 @@ impl Message for Command {
                 check_integer(*request_id, "requestId")?;
                 check_media(*service, media_id)
             }
+            Self::CancelRead { request_id, .. } => check_integer(*request_id, "requestId"),
         }
     }
 }

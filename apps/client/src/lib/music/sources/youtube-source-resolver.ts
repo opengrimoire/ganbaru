@@ -2,6 +2,7 @@ import {
   getYouTubeMetadata,
   readMusicTabPlaylist,
   type MusicTabPage,
+  type MusicTabReadProgress,
   type YouTubeVideoMetadata,
 } from "$lib/api/music";
 import type { YouTubePlaylistSource, YouTubeVideoSource } from "$lib/music/sources";
@@ -35,12 +36,16 @@ export interface MusicYouTubeSourcePreview {
 
 export interface MusicYouTubeResolverDependencies {
   metadata(videoId: string): Promise<YouTubeVideoMetadata>;
-  readPlaylist(playlistId: string): Promise<MusicTabPage>;
+  readPlaylist(
+    playlistId: string,
+    signal: AbortSignal,
+    onProgress?: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicTabPage>;
 }
 
 const defaultDependencies: MusicYouTubeResolverDependencies = {
   metadata: getYouTubeMetadata,
-  readPlaylist: (playlistId) => readMusicTabPlaylist("youtube", playlistId),
+  readPlaylist: (playlistId, signal, onProgress) => readMusicTabPlaylist("youtube", playlistId, signal, onProgress),
 };
 
 async function resolveVideo(
@@ -81,9 +86,10 @@ async function resolveVideo(
 async function resolvePlaylist(
   source: YouTubePlaylistSource,
   signal: AbortSignal,
+  onProgress: ((progress: MusicTabReadProgress) => void) | undefined,
   dependencies: MusicYouTubeResolverDependencies,
 ): Promise<MusicYouTubeSourcePreview> {
-  const playlist = await untilAborted(dependencies.readPlaylist(source.playlistId), signal)
+  const playlist = await untilAborted(dependencies.readPlaylist(source.playlistId, signal, onProgress), signal)
     .catch((error: unknown) => {
       if (signal.aborted) throw error;
       throw tabReadError("youtube", error);
@@ -123,11 +129,12 @@ async function resolvePlaylist(
 export async function resolveMusicYouTubeSource(
   source: MusicYouTubeResolutionSource,
   signal: AbortSignal,
+  onProgress?: (progress: MusicTabReadProgress) => void,
   overrides: Partial<MusicYouTubeResolverDependencies> = {},
 ): Promise<MusicYouTubeSourcePreview> {
   if (signal.aborted) throw resolutionCancelled();
   const dependencies = { ...defaultDependencies, ...overrides };
   return source.kind === "youtube-video"
     ? resolveVideo(source, signal, dependencies)
-    : resolvePlaylist(source, signal, dependencies);
+    : resolvePlaylist(source, signal, onProgress, dependencies);
 }

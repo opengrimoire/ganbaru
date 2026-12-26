@@ -50,8 +50,11 @@ export function createYouTubePlayer({ browser, send, setTimer, clearTimer }) {
       send({ type: "read_failed", requestId, reason: "failed" });
       return;
     }
-    const reading = { tabId: null, loaded: null };
+    const reading = { requestId, tabId: null, loaded: null, stop: () => undefined, stopped: false };
     readings.set(playlistId, reading);
+    const cancelled = new Promise((resolve) => {
+      reading.stop = () => resolve(null);
+    });
     let timer;
     const timeout = new Promise((resolve) => {
       timer = setTimer(() => resolve({ reason: "timeout" }), PLAYLIST_READ_TIMEOUT_MS);
@@ -59,10 +62,13 @@ export function createYouTubePlayer({ browser, send, setTimer, clearTimer }) {
     const result = await Promise.race([
       readPlaylistPages(playlistId, reading).catch(() => ({ reason: "failed" })),
       timeout,
+      cancelled,
     ]);
     clearTimer(timer);
-    if (reading.tabId !== null) await browser.tabs.remove(reading.tabId).catch(() => undefined);
+    reading.stopped = true;
     readings.delete(playlistId);
+    if (reading.tabId !== null) await browser.tabs.remove(reading.tabId).catch(() => undefined);
+    if (!result) return;
     if (result.playlist) send({ type: "playlist", requestId, ...result.playlist });
     else send({ type: "read_failed", requestId, reason: result.reason });
   }
@@ -71,6 +77,10 @@ export function createYouTubePlayer({ browser, send, setTimer, clearTimer }) {
   async function readPlaylistPages(playlistId, reading) {
     let loaded = pageLoaded(reading);
     const created = await browser.tabs.create({ url: playlistUrl(playlistId), active: false });
+    if (reading.stopped) {
+      await browser.tabs.remove(created.id).catch(() => undefined);
+      return { reason: "failed" };
+    }
     reading.tabId = created.id;
     await loaded;
     const firstVideo = firstPlaylistVideo(await readPageData(created.id));
@@ -106,8 +116,18 @@ export function createYouTubePlayer({ browser, send, setTimer, clearTimer }) {
   return {
     /** @param {Record<string, unknown>} message Command of the app for YouTube. */
     handleCommand(message) {
-      if (message.type !== "read_playlist") music.handleCommand(message);
-      else if (isPlaylistId(message.playlistId)) void readPlaylist(message.requestId, message.playlistId);
+      switch (message.type) {
+        case "read_playlist":
+          if (isPlaylistId(message.playlistId)) void readPlaylist(message.requestId, message.playlistId);
+          break;
+        case "cancel_read":
+          for (const reading of readings.values()) {
+            if (reading.requestId === message.requestId) reading.stop();
+          }
+          break;
+        default:
+          music.handleCommand(message);
+      }
     },
 
     appClosed: music.appClosed,

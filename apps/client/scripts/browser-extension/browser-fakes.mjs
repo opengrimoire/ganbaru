@@ -39,6 +39,8 @@ export function fakeBrowser() {
   let nextTabId = 10;
   const nativePorts = [];
   const pageData = new Map();
+  /** Arguments of the scripts that act on a page instead of reading it. */
+  const scriptArgs = [];
   const onCommitted = eventSource();
   const onDOMContentLoaded = eventSource();
   const onRemoved = eventSource();
@@ -125,8 +127,12 @@ export function fakeBrowser() {
       }),
     },
     scripting: {
-      executeScript: vi.fn(async ({ target, func }) => {
+      executeScript: vi.fn(async ({ target, func, args = [] }) => {
         if (!func) return [{}];
+        if (args.length > 0) {
+          scriptArgs.push(args);
+          return [{ result: null }];
+        }
         const data = pageData.get(tabs.get(target.tabId).url);
         if (data === undefined) return [{ result: null }];
         // The YouTube reader takes page data as text, and the Spotify reader takes read values.
@@ -135,7 +141,7 @@ export function fakeBrowser() {
     },
     webNavigation: { onCommitted, onDOMContentLoaded, onHistoryStateUpdated: eventSource() },
   };
-  return { browser, tabs, stored, nativePorts, pageData, access };
+  return { browser, tabs, stored, nativePorts, pageData, scriptArgs, access };
 }
 
 export function setup() {

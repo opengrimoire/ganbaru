@@ -65,7 +65,7 @@ describe("YouTube player connection", () => {
     player.connect();
     expect(nativePorts).toHaveLength(1);
     expect(nativePorts[0].sent).toEqual([
-      { type: "player_connect", protocol: 2, extensionVersion: "9.9.9" },
+      { type: "player_connect", protocol: 3, extensionVersion: "9.9.9" },
     ]);
     nativePorts[0].onMessage.fire(loadCommand());
     await settle();
@@ -481,6 +481,21 @@ describe("YouTube playlist reading", () => {
     timers[0]();
     await settle();
     expect(app.sent).toEqual([{ type: "read_failed", service: "youtube", requestId: "read", reason: "timeout" }]);
+    expect(tabs.has(99)).toBe(false);
+  });
+
+  it("closes the tab of a cancelled read without an answer", async () => {
+    const { connectApp, browser, tabs } = setup();
+    browser.tabs.create.mockImplementationOnce(async () => {
+      tabs.set(99, { id: 99, windowId: 1, url: "", active: false, pinned: false });
+      return { id: 99 };
+    });
+    const app = connectApp();
+    app.onMessage.fire(request);
+    await settle();
+    app.onMessage.fire({ type: "cancel_read", service: "youtube", requestId: "read" });
+    await settle();
+    expect(app.sent).toEqual([]);
     expect(tabs.has(99)).toBe(false);
   });
 });

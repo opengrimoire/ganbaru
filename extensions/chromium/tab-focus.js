@@ -10,6 +10,21 @@ export async function userWindowId(browser) {
 }
 
 /**
+ * Brings a window to the front.
+ *
+ * @param {typeof chrome} browser Browser API.
+ * @param {number} windowId Window to show.
+ */
+export async function raiseWindow(browser, windowId) {
+  const window = await browser.windows.get(windowId);
+  // Focus alone leaves a minimized window minimized, and its tabs hidden.
+  await browser.windows.update(windowId, {
+    focused: true,
+    ...(window.state === "minimized" ? { state: "normal" } : {}),
+  });
+}
+
+/**
  * Gives a window back to the tab the user had in front, unless they moved on already.
  *
  * @param {typeof chrome} browser Browser API.

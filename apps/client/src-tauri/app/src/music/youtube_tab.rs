@@ -15,20 +15,25 @@ use chrono::{DateTime, TimeDelta, Utc};
 use ganbaru_music_library::session::models::TabService;
 use ganbaru_youtube_tab::{
     endpoint::{self, Endpoint},
-    protocol::{MediaId, PlaylistId, Service},
+    protocol::{MediaId, PlaylistId, ReadEnd, Service},
 };
-use link::{PageRequest, ReadError, ReadLimits};
+use link::{PageRequest, ReadError, ReadLimits, ReadProgress};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     io,
     net::{Ipv4Addr, TcpListener},
     num::NonZeroU16,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use tauri::Manager;
-use tokio::{sync::mpsc, task::AbortHandle, time::timeout};
+use tauri::{Manager, ipc::Channel};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::AbortHandle,
+    time::timeout,
+};
 
 /// The extension looks for the endpoint every 30 seconds.
 const CONNECT_LIMIT: Duration = Duration::from_secs(40);
@@ -59,6 +64,40 @@ pub(crate) struct YoutubeTab {
     events: mpsc::Sender<LinkEvent>,
     config_dir: PathBuf,
     endpoint: Mutex<EndpointState>,
+    reads: RunningReads,
+}
+
+/// The reads that the frontend can stop, by the ID that it gave each one.
+#[derive(Default)]
+struct RunningReads(Mutex<HashMap<String, oneshot::Sender<()>>>);
+
+impl RunningReads {
+    fn entries(&self) -> MutexGuard<'_, HashMap<String, oneshot::Sender<()>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs a read until it ends or [`Self::cancel`] stops it.
+    async fn run<T>(
+        &self,
+        read_id: &str,
+        read: impl Future<Output = Result<T, ReadError>>,
+    ) -> Result<T, ReadError> {
+        let (stop, stopped) = oneshot::channel();
+        self.entries().insert(read_id.to_string(), stop);
+        tokio::select! {
+            result = read => {
+                self.entries().remove(read_id);
+                result
+            }
+            _ = stopped => Err(ReadError::Cancelled),
+        }
+    }
+
+    fn cancel(&self, read_id: &str) {
+        if let Some(stop) = self.entries().remove(read_id) {
+            let _ = stop.send(());
+        }
+    }
 }
 
 impl YoutubeTab {
@@ -70,6 +109,7 @@ impl YoutubeTab {
                 events,
                 config_dir,
                 endpoint: Mutex::new(EndpointState::Closed),
+                reads: RunningReads::default(),
             },
             receiver,
         )
@@ -251,6 +291,7 @@ pub(crate) struct TabPage {
     title: Option<String>,
     total: Option<u64>,
     items: Vec<TabPageItem>,
+    end: Option<ReadEnd>,
 }
 
 #[derive(Debug, Serialize)]
@@ -279,6 +320,7 @@ impl From<link::PageRead> for TabPage {
                     duration_ms: item.duration_ms,
                 })
                 .collect(),
+            end: read.end,
         }
     }
 }
@@ -295,23 +337,30 @@ async fn read_page(
     app: &tauri::AppHandle,
     service: TabService,
     request: PageRequest,
+    read_id: &str,
+    on_progress: impl FnMut(ReadProgress) + Send,
 ) -> Result<TabPage, ReadError> {
-    if let Err(error) = open(app).await {
-        eprintln!("Music tab player: open the endpoint: {error}");
-        return Err(ReadError::Unavailable);
-    }
-    let limits = ReadLimits {
-        connect: CONNECT_LIMIT,
-        silence: READ_SILENCE_LIMIT,
+    let tab = app
+        .try_state::<YoutubeTab>()
+        .ok_or(ReadError::Unavailable)?;
+    let read = async {
+        if let Err(error) = open(app).await {
+            eprintln!("Music tab player: open the endpoint: {error}");
+            return Err(ReadError::Unavailable);
+        }
+        let limits = ReadLimits {
+            connect: CONNECT_LIMIT,
+            silence: READ_SILENCE_LIMIT,
+        };
+        tab.hub
+            .read_page(protocol_service(service), request, limits, on_progress)
+            .await
     };
-    hub(app)
-        .ok_or(ReadError::Unavailable)?
-        .read_page(protocol_service(service), request, limits)
-        .await
-        .map(TabPage::from)
+    tab.reads.run(read_id, read).await.map(TabPage::from)
 }
 
-/// Reads the songs or videos of a playlist page through the browser extension.
+/// Reads the songs or videos of a playlist page through the browser extension. The channel tells how
+/// far the read is, and [`music_tab_cancel_read`] stops it.
 ///
 /// # Errors
 ///
@@ -321,11 +370,17 @@ pub(crate) async fn music_tab_read_playlist(
     app: tauri::AppHandle,
     service: TabService,
     playlist_id: String,
+    read_id: String,
+    on_progress: Channel<ReadProgress>,
 ) -> Result<TabPage, &'static str> {
     let playlist_id = PlaylistId::try_from(playlist_id).map_err(|_| ReadError::NotFound.code())?;
-    read_page(&app, service, PageRequest::Playlist(playlist_id))
-        .await
-        .map_err(ReadError::code)
+    let request = PageRequest::Playlist(playlist_id);
+    read_page(&app, service, request, &read_id, |progress| {
+        // A window that closed no longer listens.
+        let _ = on_progress.send(progress);
+    })
+    .await
+    .map_err(ReadError::code)
 }
 
 /// Reads the name of one song or video through the browser extension, without playing it.
@@ -338,11 +393,18 @@ pub(crate) async fn music_tab_read_song(
     app: tauri::AppHandle,
     service: TabService,
     media_id: String,
+    read_id: String,
 ) -> Result<TabPage, &'static str> {
     let media_id = MediaId::try_from(media_id).map_err(|_| ReadError::NotFound.code())?;
-    read_page(&app, service, PageRequest::Song(media_id))
+    read_page(&app, service, PageRequest::Song(media_id), &read_id, |_| {})
         .await
         .map_err(ReadError::code)
+}
+
+/// Stops a read and closes its page. A read that already ended stays as it is.
+#[tauri::command]
+pub(crate) fn music_tab_cancel_read(tab: tauri::State<'_, YoutubeTab>, read_id: String) {
+    tab.reads.cancel(&read_id);
 }
 
 /// Brings the managed tab of a service to the front, for a click that only the user can make.

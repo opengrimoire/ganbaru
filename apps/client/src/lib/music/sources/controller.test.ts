@@ -76,6 +76,8 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
           trackId, title: trackId, artist: "Artist", imageId: "cover", durationMs: 120_000, metadataResolved: true,
         })),
         partial: false,
+        total: trackIds.length,
+        readEnd: "complete" as const,
         duplicateCount: 0,
       };
     }),
@@ -638,6 +640,23 @@ describe("MusicSourcesController", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ playlistId: "43iW54xalkXoK8jBjTJj65", name: "Quiet songs", partial: false });
     expect(calls[0]!.tracks.map((track) => track.trackId)).toEqual(["track-1", "track-2"]);
+  });
+
+  it("shows how far a playlist is read only while it is read", async () => {
+    const seen: unknown[] = [];
+    const base = api();
+    const resolveSpotify = vi.fn<MusicSourcesControllerApi["resolveSpotify"]>(async (source, signal, onProgress) => {
+      seen.push(controller.resolutionProgress);
+      onProgress?.({ phase: "reading", read: 30, total: 47, hidden: false });
+      seen.push(controller.resolutionProgress);
+      return base.resolveSpotify(source, signal);
+    });
+    const controller = createMusicSourcesController(api({ resolveSpotify }), () => 20, () => "id", refreshStub());
+    const parsed = controller.parseOnlineInput("spotify", "https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65");
+    await controller.resolveOnline(parsed.source!);
+
+    expect(seen).toEqual([null, { phase: "reading", read: 30, total: 47, hidden: false }]);
+    expect(controller.resolutionProgress).toBeNull();
   });
 
   it("takes only the links of the service that is being added", () => {

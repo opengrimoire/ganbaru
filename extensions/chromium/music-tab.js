@@ -1,5 +1,5 @@
 import { pageCoverId, pageMilliseconds, pageText } from "./page-values.js";
-import { returnToTab, userWindowId } from "./tab-focus.js";
+import { raiseWindow, returnToTab, userWindowId } from "./tab-focus.js";
 
 const TAB_STATUSES = new Set(["loading", "ready", "playing", "paused", "ended", "refused", "unavailable"]);
 
@@ -289,12 +289,7 @@ export function createMusicTab({ browser, site, send, setTimer }) {
     if (tab.kind !== "managed") return;
     tab.returnTo = null;
     const shown = await browser.tabs.update(tab.tabId, { active: true });
-    const window = await browser.windows.get(shown.windowId);
-    // Focus alone leaves a minimized window minimized, and its tabs hidden.
-    await browser.windows.update(window.id, {
-      focused: true,
-      ...(window.state === "minimized" ? { state: "normal" } : {}),
-    });
+    await raiseWindow(browser, shown.windowId);
   }
 
   /** Gives a page that is about to go away the time to put its own settings back. */

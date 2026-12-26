@@ -18,8 +18,7 @@ function trackId(number) {
   return String(number).padStart(22, "0");
 }
 
-function rowHtml(number, { track = true, waiting = false } = {}) {
-  if (waiting) return `<div role="row" aria-rowindex="${number + 1}"><div data-testid="tracklist-row-placeholder"></div></div>`;
+function rowHtml(number, { track = true } = {}) {
   const link = track
     ? `<a href="/intl-es/track/${trackId(number)}"><div>Song ${number}</div></a>`
     : `<a href="/episode/${trackId(number)}"><div>Episode ${number}</div></a>`;
@@ -41,6 +40,9 @@ function openPlaylist(count, rowOptions = () => ({})) {
       </div></section></main></body>`,
     { url: `https://open.spotify.com/playlist/${trackId(1)}`, runScripts: "outside-only" },
   );
+  let drawing = true;
+  window.requestAnimationFrame = (callback) => (drawing ? setTimeout(callback, 16) : 0);
+  window.setTimeout = setTimeout;
   const box = window.document.querySelector("[data-overlayscrollbars-viewport]");
   const grid = window.document.querySelector("[role=grid]");
   let scrollTop = 0;
@@ -50,38 +52,52 @@ function openPlaylist(count, rowOptions = () => ({})) {
     const last = Math.min(count, first + VIEW_HEIGHT / ROW_HEIGHT + 1);
     grid.innerHTML = "";
     for (let number = first; number <= last; number += 1) grid.innerHTML += rowHtml(number, rowOptions(number));
-    for (const placeholder of grid.querySelectorAll('[data-testid="tracklist-row-placeholder"]')) {
-      const number = Number(placeholder.parentElement.getAttribute("aria-rowindex")) - 1;
-      placeholder.getBoundingClientRect = () => rect((number - 1) * ROW_HEIGHT - scrollTop, ROW_HEIGHT);
+    for (const row of grid.querySelectorAll('[role="row"]')) {
+      const number = Number(row.getAttribute("aria-rowindex")) - 1;
+      row.getBoundingClientRect = () => rect((number - 1) * ROW_HEIGHT - scrollTop, ROW_HEIGHT);
     }
   }
   Object.defineProperty(box, "clientHeight", { value: VIEW_HEIGHT });
   Object.defineProperty(box, "scrollTop", {
     get: () => scrollTop,
     set: (value) => {
-      scrollTop = value;
-      draw();
+      scrollTop = Math.min(Math.max(0, value), Math.max(0, count * ROW_HEIGHT - VIEW_HEIGHT));
+      if (drawing) draw();
     },
   });
   box.getBoundingClientRect = () => rect(0, VIEW_HEIGHT);
   grid.getBoundingClientRect = () => rect(-scrollTop, count * ROW_HEIGHT);
   draw();
   runScript(window, "spotify-dom.js");
-  return { read: () => window.ganbaruSpotify.readPlaylist(), draw, position: () => scrollTop };
+  return {
+    async read() {
+      const step = window.ganbaruSpotify.readPlaylist();
+      await vi.advanceTimersByTimeAsync(1000);
+      return step;
+    },
+    show: (index) => window.ganbaruSpotify.showPlaylistRow(index),
+    setDrawing(value) {
+      drawing = value;
+      if (value) draw();
+    },
+    clear: () => {
+      grid.innerHTML = "";
+    },
+  };
 }
 
 describe("Spotify playlist page", () => {
-  it("reads every song once it scrolled to the end, and none of the suggestions", () => {
+  it("reads every song as it shows the next rows, and none of the suggestions", async () => {
     const page = openPlaylist(47);
     const songs = new Map();
     let step;
-    let steps = 0;
-    do {
-      step = page.read();
+    for (let next = 1; next <= 47; next = Math.max(...songs.keys()) + 1) {
+      page.show(next);
+      step = await page.read();
+      expect(step.rows.map((row) => row.index)).toContain(next);
       for (const row of step.rows) songs.set(row.index, row.item);
-      steps += 1;
-    } while (!step.atEnd && steps < 40);
-    expect(step).toMatchObject({ title: "My mix", total: 47, signedOut: false });
+    }
+    expect(step).toMatchObject({ drawn: true, title: "My mix", total: 47, signedOut: false });
     expect([...songs.keys()].sort((a, b) => a - b)).toEqual(Array.from({ length: 47 }, (_, index) => index + 1));
     expect(songs.get(12)).toEqual({
       mediaId: trackId(12),
@@ -92,20 +108,32 @@ describe("Spotify playlist page", () => {
     });
   });
 
-  it("waits for rows that are still empty before it scrolls", () => {
-    let waiting = true;
-    const page = openPlaylist(20, (number) => ({ waiting: waiting && number === 2 }));
-    page.read();
-    expect(page.position()).toBe(0);
-    waiting = false;
-    page.draw();
-    page.read();
-    expect(page.position()).toBeGreaterThan(0);
+  it("finds a row far away in either direction, also while the list has no rows", async () => {
+    const page = openPlaylist(300);
+    const shown = async () => (await page.read()).rows.map((row) => row.index);
+    page.show(250);
+    expect(await shown()).toContain(250);
+    page.show(20);
+    expect(await shown()).toContain(20);
+    page.clear();
+    page.show(120);
+    expect(await shown()).toContain(1);
   });
 
-  it("names a row that is not a song without an item", () => {
+  it("tells when the browser does not draw the page, which then keeps its old rows", async () => {
+    const page = openPlaylist(47);
+    page.setDrawing(false);
+    page.show(30);
+    const step = await page.read();
+    expect(step).toMatchObject({ drawn: false, total: 47 });
+    expect(step.rows.map((row) => row.index)).not.toContain(30);
+    page.setDrawing(true);
+    expect((await page.read()).rows.map((row) => row.index)).toContain(30);
+  });
+
+  it("names a row that is not a song without an item", async () => {
     const page = openPlaylist(3, (number) => ({ track: number !== 2 }));
-    expect(page.read().rows.map((row) => row.item?.mediaId ?? null)).toEqual([trackId(1), null, trackId(3)]);
+    expect((await page.read()).rows.map((row) => row.item?.mediaId ?? null)).toEqual([trackId(1), null, trackId(3)]);
   });
 });
 

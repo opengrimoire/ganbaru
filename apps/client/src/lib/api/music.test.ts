@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseMusicTabPage, parseYouTubeVideoMetadata } from "./music";
+import { parseMusicTabPage, parseMusicTabReadProgress, parseYouTubeVideoMetadata } from "./music";
 
 describe("YouTube video metadata", () => {
   it("keeps the texts of a found video and the plain statuses", () => {
@@ -16,9 +16,10 @@ describe("YouTube video metadata", () => {
 describe("music tab page", () => {
   it("keeps the texts and counts of a complete answer", () => {
     const item = { mediaId: "dQw4w9WgXcQ", title: "Song", creator: "Artist", imageId: null, durationMs: 213_000 };
-    expect(parseMusicTabPage({ title: "Mix", total: 12, items: [item] })).toEqual({
+    expect(parseMusicTabPage({ title: "Mix", total: 12, end: "stalled", items: [item] })).toEqual({
       title: "Mix",
       total: 12,
+      end: "stalled",
       items: [item],
     });
   });
@@ -27,11 +28,13 @@ describe("music tab page", () => {
     const read = parseMusicTabPage({
       title: 7,
       total: -1,
+      end: "bored",
       items: [{ mediaId: "dQw4w9WgXcQ", title: {}, creator: undefined, imageId: 3, durationMs: 1.5 }],
     });
     expect(read).toEqual({
       title: null,
       total: null,
+      end: null,
       items: [{ mediaId: "dQw4w9WgXcQ", title: null, creator: null, imageId: null, durationMs: null }],
     });
   });
@@ -43,5 +46,22 @@ describe("music tab page", () => {
     ["an item that is no object", { items: ["dQw4w9WgXcQ"] }],
   ])("refuses an answer with %s", (_, value) => {
     expect(() => parseMusicTabPage(value)).toThrow("Invalid music tab page");
+  });
+});
+
+describe("music tab read progress", () => {
+  it("keeps both phases of a read", () => {
+    expect(parseMusicTabReadProgress({ phase: "connecting" })).toEqual({ phase: "connecting" });
+    const reading = { phase: "reading", read: 30, total: 47, hidden: true };
+    expect(parseMusicTabReadProgress(reading)).toEqual(reading);
+  });
+
+  it("reads a total that the page did not state as unknown", () => {
+    expect(parseMusicTabReadProgress({ phase: "reading", read: 0, total: null, hidden: false }))
+      .toEqual({ phase: "reading", read: 0, total: null, hidden: false });
+  });
+
+  it.each([null, "reading", { phase: "done" }, { phase: "reading", read: -1 }, { phase: "reading" }])("ignores %j", (value) => {
+    expect(parseMusicTabReadProgress(value)).toBeNull();
   });
 });

@@ -8,6 +8,7 @@
     isLanguagePreference,
   } from "$lib/stores/preference-options";
   import { languageOptions } from "$lib/i18n/language-options";
+  import { browserLocaleCandidates } from "$lib/i18n/pre-vault-language";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import ThemeList from "$lib/components/themes/ThemeList.svelte";
@@ -41,7 +42,7 @@
     return { value: percentString(percent), label: `${percent}%` };
   });
 
-  const languages = $derived(languageOptions(t("language.systemOption")));
+  const languages = $derived(languageOptions(browserLocaleCandidates(navigator), t("language.systemOption")));
 
   const baseFontScaleOptions: readonly SelectOption[] = FONT_SCALE_LEVELS.map((level) => {
     const percent = Math.round(level * 100);
@@ -128,6 +129,7 @@
         value={preferences.languagePreference}
         options={languages}
         alignOptionSummaryEnd
+        showSelectedSummary={false}
         onChange={(value) => {
           if (isLanguagePreference(value)) void preferences.setLanguagePreference(value);
         }}

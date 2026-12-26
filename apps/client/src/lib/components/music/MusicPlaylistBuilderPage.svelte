@@ -186,8 +186,6 @@
   const isPlaylistDestination = $derived(destination.kind === "playlist");
   const reviewItems = $derived(library.currentWindow.items.filter((item) =>
     showIgnoredReviewItems || item.reviewState !== "ignored"));
-  /** Built once per item change and shared by the Review tree and workspace. */
-  const reviewTree = $derived(buildMusicReviewTree(reviewItems));
   const issueCount = $derived(library.issues.length);
   const allLibraryItems = $derived(library.windows.review?.items ?? []);
   const reviewCount = $derived(musicUnreviewedItemCount(allLibraryItems));
@@ -197,6 +195,7 @@
     spotify: t("music.builder.spotify"),
     savedSongs: t("music.builder.savedSongs"),
     unlinkedFiles: t("music.builder.unlinkedFiles"),
+    online: t("music.builder.online"),
   });
   const sourceLocalGroups = $derived(musicSourceLocalGroups(
     sources.bindings,
@@ -210,6 +209,13 @@
     },
     deviceNames(),
   ));
+  /** Built once per change and shared by the Review tree and workspace. */
+  const reviewTree = $derived(buildMusicReviewTree(reviewItems, {
+    collections: sources.collections,
+    localGroups: sourceLocalGroups,
+    names: sourceBrowserNames,
+    emptyServices: supportsOnlineMusic,
+  }));
   // A phone lists an online service only for the items that other devices added.
   const sourceBrowserNodes = $derived(buildMusicSourceBrowser(
     allLibraryItems,
@@ -1091,6 +1097,7 @@
       canRefresh={localSourceCollectionIds.length > 0}
       refreshing={localSourceRefreshActive}
       onRefresh={refreshReviewFolders}
+      onAddOnline={supportsOnlineMusic ? openOnlineSource : undefined}
       showIgnored={showIgnoredReviewItems}
       onShowIgnoredChange={setIgnoredTracksVisible}
       viewState={reviewTreeViewState}

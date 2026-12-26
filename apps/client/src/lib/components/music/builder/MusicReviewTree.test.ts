@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 
-import { mount, tick, unmount } from "svelte";
+import { mount, tick, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
+import { reviewTreeOf } from "$lib/music/review/tree.fixtures";
 import MusicReviewTree from "./MusicReviewTree.svelte";
+
+type TreeProps = ComponentProps<typeof MusicReviewTree>;
+
+function mountTree(target: HTMLElement, props: Omit<TreeProps, "tree"> & { tree?: TreeProps["tree"] }): ReturnType<typeof mount> {
+  return mount(MusicReviewTree, { target, props: { ...props, tree: props.tree ?? reviewTreeOf(props.items) } });
+}
 
 function item(id: string, title: string, relativePath: string): MusicItemListEntry {
   return {
@@ -38,15 +45,12 @@ describe("MusicReviewTree", () => {
     const onViewStateChange = vi.fn();
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [item("one", "One", "Album/one.flac"), item("two", "Two", "Album/two.flac")],
-        totalCount: 2,
-        activeItemId: "one",
-        onActivate: vi.fn(),
-        onViewStateChange,
-      },
+    component = mountTree(target, {
+      items: [item("one", "One", "Album/one.flac"), item("two", "Two", "Album/two.flac")],
+      totalCount: 2,
+      activeItemId: "one",
+      onActivate: vi.fn(),
+      onViewStateChange,
     });
     await tick();
 
@@ -66,16 +70,13 @@ describe("MusicReviewTree", () => {
     ignored.reviewState = "ignored";
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [ignored],
-        totalCount: 1,
-        activeItemId: null,
-        onActivate: vi.fn(),
-        showIgnored: true,
-        onShowIgnoredChange,
-      },
+    component = mountTree(target, {
+      items: [ignored],
+      totalCount: 1,
+      activeItemId: null,
+      onActivate: vi.fn(),
+      showIgnored: true,
+      onShowIgnoredChange,
     });
     await tick();
 
@@ -93,14 +94,11 @@ describe("MusicReviewTree", () => {
   it("propagates folder selection downward without marking ancestors", async () => {
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [item("one", "One", "Album/one.flac"), item("two", "Two", "Album/two.flac")],
-        totalCount: 2,
-        activeItemId: null,
-        onActivate: vi.fn(),
-      },
+    component = mountTree(target, {
+      items: [item("one", "One", "Album/one.flac"), item("two", "Two", "Album/two.flac")],
+      totalCount: 2,
+      activeItemId: null,
+      onActivate: vi.fn(),
     });
     await tick();
 
@@ -129,17 +127,14 @@ describe("MusicReviewTree", () => {
   it("opens every nested folder when Review first appears", async () => {
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [
-          item("theme", "Theme", "Games/Nier/Disc 1/theme.flac"),
-          item("ending", "Ending", "Games/Nier/ending.flac"),
-        ],
-        totalCount: 2,
-        activeItemId: null,
-        onActivate: vi.fn(),
-      },
+    component = mountTree(target, {
+      items: [
+        item("theme", "Theme", "Games/Nier/Disc 1/theme.flac"),
+        item("ending", "Ending", "Games/Nier/ending.flac"),
+      ],
+      totalCount: 2,
+      activeItemId: null,
+      onActivate: vi.fn(),
     });
     expect(target.textContent).toContain("Theme");
     expect(target.textContent).toContain("Ending");
@@ -149,6 +144,7 @@ describe("MusicReviewTree", () => {
       [...target.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")]
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual([
+      "Collapse Local (Laptop) (this device)",
       "Collapse Music",
       "Collapse Games",
       "Collapse Nier",
@@ -159,18 +155,15 @@ describe("MusicReviewTree", () => {
   it("shows every search match with folder context and clears with Escape", async () => {
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [
-          item("morning", "Morning Theme", "Albums/Morning/theme.flac"),
-          item("night", "Night Theme", "Albums/Night/theme.flac"),
-          item("ending", "Ending", "Albums/Ending/ending.flac"),
-        ],
-        totalCount: 3,
-        activeItemId: null,
-        onActivate: vi.fn(),
-      },
+    component = mountTree(target, {
+      items: [
+        item("morning", "Morning Theme", "Albums/Morning/theme.flac"),
+        item("night", "Night Theme", "Albums/Night/theme.flac"),
+        item("ending", "Ending", "Albums/Ending/ending.flac"),
+      ],
+      totalCount: 3,
+      activeItemId: null,
+      onActivate: vi.fn(),
     });
     await tick();
 
@@ -196,20 +189,17 @@ describe("MusicReviewTree", () => {
     const onViewStateChange = vi.fn();
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [
-          item("op1", "Opening 1", "Anime/op1.flac"),
-          item("op2", "Opening 2", "Anime/op2.flac"),
-          item("ed1", "Ending 1", "Anime/ed1.flac"),
-          item("op3", "Opening 3", "Anime/Openings/op3.flac"),
-        ],
-        totalCount: 4,
-        activeItemId: null,
-        onActivate: vi.fn(),
-        onViewStateChange,
-      },
+    component = mountTree(target, {
+      items: [
+        item("op1", "Opening 1", "Anime/op1.flac"),
+        item("op2", "Opening 2", "Anime/op2.flac"),
+        item("ed1", "Ending 1", "Anime/ed1.flac"),
+        item("op3", "Opening 3", "Anime/Openings/op3.flac"),
+      ],
+      totalCount: 4,
+      activeItemId: null,
+      onActivate: vi.fn(),
+      onViewStateChange,
     });
     await tick();
 
@@ -227,7 +217,7 @@ describe("MusicReviewTree", () => {
     await tick();
     expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
       selectedItemIds: ["op1", "op2", "op3"],
-      selectedFolderIds: ["review-folder:Anime/Openings"],
+      selectedFolderIds: ["review-folder:root-1/Anime/Openings"],
     }));
     expect(anime.checked).toBe(true);
     expect(target.querySelector<HTMLInputElement>('input[aria-label="Select all 1 tracks in Openings"]')?.checked).toBe(true);
@@ -240,14 +230,11 @@ describe("MusicReviewTree", () => {
   it("collapses folders inside search results until the query changes", async () => {
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [item("op1", "Opening 1", "Anime/op1.flac"), item("op2", "Opening 2", "Games/op2.flac")],
-        totalCount: 2,
-        activeItemId: null,
-        onActivate: vi.fn(),
-      },
+    component = mountTree(target, {
+      items: [item("op1", "Opening 1", "Anime/op1.flac"), item("op2", "Opening 2", "Games/op2.flac")],
+      totalCount: 2,
+      activeItemId: null,
+      onActivate: vi.fn(),
     });
     await tick();
 
@@ -281,10 +268,7 @@ describe("MusicReviewTree", () => {
     });
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: { items, totalCount: items.length, activeItemId: null, onActivate: vi.fn() },
-    });
+    component = mountTree(target, { items, totalCount: items.length, activeItemId: null, onActivate: vi.fn() });
     await tick();
 
     const renderedTracks = target.querySelectorAll("[data-review-item-id]");
@@ -297,19 +281,87 @@ describe("MusicReviewTree", () => {
     expect(Number.parseFloat(bottomSpacer?.style.height ?? "0")).toBeGreaterThan(0);
   });
 
+  it("shows device and online headings without a checkbox or a selected look", async () => {
+    const items = [item("one", "One", "Album/one.flac"), item("two", "Two", "Album/two.flac")];
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mountTree(target, {
+      items,
+      tree: reviewTreeOf(items, { emptyServices: true }),
+      totalCount: 2,
+      activeItemId: null,
+      onActivate: vi.fn(),
+    });
+    await tick();
+
+    const folderCheckboxes = [...target.querySelectorAll<HTMLInputElement>('input[aria-label^="Select all"]')];
+    expect(folderCheckboxes.map((input) => [input.getAttribute("aria-label"), input.disabled])).toEqual([
+      ["Select all 2 tracks in Music", false],
+      ["Select all 2 tracks in Album", false],
+      ["Select all 0 tracks in YouTube", true],
+      ["Select all 0 tracks in Spotify", true],
+    ]);
+
+    expect(target.querySelector('button[aria-label="Collapse YouTube"]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Collapse Online"]')?.click();
+    await tick();
+    expect(target.textContent).not.toContain("YouTube");
+
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
+    if (!search) throw new Error("Missing search field");
+    search.value = "one";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+    target.querySelector<HTMLInputElement>('input[aria-label="Select One"]')?.click();
+    await tick();
+    const row = (name: string) => target?.querySelector(`button[aria-label="Collapse ${name}"]`)?.parentElement;
+    expect(row("Album")?.className).toContain("bg-primary/10");
+    expect(row("Local (Laptop) (this device)")?.className).not.toContain("bg-primary/10");
+  });
+
+  it("adds online music from the row of its service without folding it", async () => {
+    const onAddOnline = vi.fn();
+    const items = [{ ...item("song", "Song", ""), sourceKind: "spotify-track" as const, localRootId: null, relativePath: null }];
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mountTree(target, {
+      items,
+      tree: reviewTreeOf(items, { emptyServices: true }),
+      totalCount: 1,
+      activeItemId: null,
+      onActivate: vi.fn(),
+      onAddOnline,
+    });
+    await tick();
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Add YouTube link"]')?.click();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Add Spotify link"]')?.click();
+    await tick();
+    expect(onAddOnline.mock.calls).toEqual([["youtube"], ["spotify"]]);
+    expect(target.textContent).toContain("Song");
+  });
+
+  it("offers no way to add online music where it cannot be added", async () => {
+    const items = [{ ...item("song", "Song", ""), sourceKind: "spotify-track" as const, localRootId: null, relativePath: null }];
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mountTree(target, { items, totalCount: 1, activeItemId: null, onActivate: vi.fn() });
+    await tick();
+
+    expect(target.textContent).toContain("Spotify");
+    expect(target.querySelector('button[aria-label="Add Spotify link"]')).toBeNull();
+  });
+
   it("requests a local-folder refresh from the search toolbar", async () => {
     const onRefresh = vi.fn();
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [item("one", "One", "Album/one.flac")],
-        totalCount: 1,
-        activeItemId: null,
-        onActivate: vi.fn(),
-        onRefresh,
-      },
+    component = mountTree(target, {
+      items: [item("one", "One", "Album/one.flac")],
+      totalCount: 1,
+      activeItemId: null,
+      onActivate: vi.fn(),
+      onRefresh,
     });
     await tick();
 
@@ -321,17 +373,14 @@ describe("MusicReviewTree", () => {
     const onOpenIssues = vi.fn();
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(MusicReviewTree, {
-      target,
-      props: {
-        items: [item("one", "One", "Album/one.flac"), item("two", "Two", "Album/two.flac")],
-        totalCount: 2,
-        activeItemId: "one",
-        onActivate: vi.fn(),
-        issueCount: 1,
-        issueItemIds: new Set(["two"]),
-        onOpenIssues,
-      },
+    component = mountTree(target, {
+      items: [item("one", "One", "Album/one.flac"), item("two", "Two", "Album/two.flac")],
+      totalCount: 2,
+      activeItemId: "one",
+      onActivate: vi.fn(),
+      issueCount: 1,
+      issueItemIds: new Set(["two"]),
+      onOpenIssues,
     });
     await tick();
 

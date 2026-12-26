@@ -3,6 +3,7 @@
   import Check from "@lucide/svelte/icons/check";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
+  import Plus from "@lucide/svelte/icons/plus";
   import MusicBuilderSearchField from "./MusicBuilderSearchField.svelte";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -10,14 +11,15 @@
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { MusicTabService } from "$lib/api/music";
   import type { MusicItemListEntry } from "$lib/music/library/contracts";
   import { createMusicReviewTreeViewState, type MusicReviewTreeViewState } from "$lib/music/builder/view-state";
   import {
-    buildMusicReviewTree,
     collapseMusicReviewTreeRows,
     flattenMusicReviewTree,
     musicReviewTreeAncestorFolderIds,
     musicReviewTreeFolderIds,
+    musicReviewTreeFullySelectedFolderIds,
     musicReviewTreeQuery,
     musicReviewTreeRevealScrollTop,
     searchMusicReviewTree,
@@ -28,7 +30,7 @@
 
   let {
     items,
-    tree: sharedTree,
+    tree,
     totalCount,
     activeItemId,
     onActivate,
@@ -40,14 +42,15 @@
     canRefresh = true,
     refreshing = false,
     onRefresh = () => undefined,
+    onAddOnline,
     showIgnored = false,
     onShowIgnoredChange = () => undefined,
     viewState = createMusicReviewTreeViewState(),
     onViewStateChange = () => undefined,
   }: {
     items: MusicItemListEntry[];
-    /** Review tree of `items` when the parent already built it, so large libraries are projected once. */
-    tree?: MusicReviewTreeNode[];
+    /** Review tree of `items`, built once by the parent for the tree and the workspace. */
+    tree: MusicReviewTreeNode[];
     totalCount: number;
     activeItemId: string | null;
     onActivate: (itemId: string) => void;
@@ -59,6 +62,8 @@
     canRefresh?: boolean;
     refreshing?: boolean;
     onRefresh?: () => void;
+    /** Adds music from an online service, or undefined where online music cannot be added. */
+    onAddOnline?: (service: MusicTabService) => void;
     showIgnored?: boolean;
     onShowIgnoredChange?: (showIgnored: boolean) => void;
     viewState?: MusicReviewTreeViewState;
@@ -76,7 +81,6 @@
   let scrollTop = $state(untrack(() => viewState.scrollTop));
   let scrollNode = $state<HTMLElement | null>(null);
   let revealGeneration = 0;
-  const tree = $derived(sharedTree ?? buildMusicReviewTree(items));
   const expandedIds = $derived(new Set([...musicReviewTreeFolderIds(tree)]
     .filter((folderId) => !explicitlyCollapsedIds.has(folderId))));
   const searching = $derived(search.trim().length > 0);
@@ -102,9 +106,12 @@
   });
 
   $effect(() => {
+    const retained = musicReviewTreeFullySelectedFolderIds(tree, selectedFolderIds, selectedIds);
+    if (retained.size !== selectedFolderIds.size) selectedFolderIds = retained;
+  });
+
+  $effect(() => {
     const validFolderIds = musicReviewTreeFolderIds(tree);
-    const retainedSelected = [...selectedFolderIds].filter((folderId) => validFolderIds.has(folderId));
-    if (retainedSelected.length !== selectedFolderIds.size) selectedFolderIds = new Set(retainedSelected);
     const retainedCollapsed = new Set([...explicitlyCollapsedIds]
       .filter((folderId) => validFolderIds.has(folderId)));
     if (retainedCollapsed.size !== explicitlyCollapsedIds.size) {
@@ -305,21 +312,27 @@
     <div style={`height: ${windowed.topSpacer}px`} aria-hidden="true"></div>
     {#each visibleRows as row (row.kind === "folder" ? row.node.id : row.item.id)}
       {#if row.kind === "folder"}
-        {@const checked = isFolderChecked(row.node)}
+        {@const heading = row.node.kind === "heading"}
+        {@const empty = row.node.directItems.length + row.node.children.length === 0}
+        {@const service = row.node.service}
+        {@const checked = !heading && isFolderChecked(row.node)}
         {@const visibleItemIds = visibleFolderItemIds(row.node)}
         {@const partialMatch = visibleItemIds.length !== row.node.itemIds.length}
         <div class={cn("group relative flex h-8 min-w-0 items-center rounded-lg", checked ? "bg-primary/10" : "hover:bg-accent/60")} style={`padding-left: ${row.depth * 0.75}rem`}>
-          <button type="button" onclick={() => toggleExpanded(row.node.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-label={isExpanded(row.node.id) ? t("music.builder.collapseFolder", row.node.name) : t("music.builder.expandFolder", row.node.name)} aria-expanded={isExpanded(row.node.id)}></button>
+          {#if !empty}<button type="button" onclick={() => toggleExpanded(row.node.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-label={isExpanded(row.node.id) ? t("music.builder.collapseFolder", row.node.name) : t("music.builder.expandFolder", row.node.name)} aria-expanded={isExpanded(row.node.id)}></button>{/if}
           <span class="pointer-events-none grid h-8 w-7 shrink-0 place-items-center text-muted-foreground">
-            <ChevronRight size={13} class={cn("transition-transform motion-reduce:transition-none", isExpanded(row.node.id) && "rotate-90")} />
+            {#if !empty}<ChevronRight size={13} class={cn("transition-transform motion-reduce:transition-none", isExpanded(row.node.id) && "rotate-90")} />{/if}
           </span>
-          <label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
-            <Checkbox {checked} disabled={!folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(row.node)} label={partialMatch ? t("music.builder.selectFolderMatches", row.node.name, visibleItemIds.length) : t("music.builder.selectFolder", row.node.name, row.node.itemIds.length)} />
-          </label>
+          {#if !heading}<label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
+            <Checkbox {checked} disabled={empty || !folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(row.node)} label={partialMatch ? t("music.builder.selectFolderMatches", row.node.name, visibleItemIds.length) : t("music.builder.selectFolder", row.node.name, row.node.itemIds.length)} />
+          </label>{/if}
           <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
             <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal font-medium">{row.node.name}</span>
             <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{partialMatch ? t("music.builder.folderMatchCount", formatNumber(localization.locale, visibleItemIds.length), formatNumber(localization.locale, row.node.itemIds.length)) : formatNumber(localization.locale, row.node.itemIds.length)}</span>
           </span>
+          {#if service && onAddOnline}
+            <button type="button" onclick={() => onAddOnline(service)} class="relative z-10 mr-1 grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.addServiceLink", row.node.name)} title={t("music.builder.addServiceLink", row.node.name)}><Plus size={13} /></button>
+          {/if}
         </div>
       {:else}
         <div data-review-item-id={row.item.id} class={cn("relative flex h-8 min-w-0 items-center rounded-lg", selectedIds.has(row.item.id) || activeItemId === row.item.id ? "bg-primary/10 text-foreground" : "hover:bg-accent/50")} style={`padding-left: ${row.depth * 0.75 + 1.75}rem`}>

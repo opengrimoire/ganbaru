@@ -119,7 +119,8 @@ function mutableNode(
   };
 }
 
-function normalizedSegments(relativePath: string | null): string[] {
+/** Splits a library path, which may come from Windows, into its folder and file names. */
+export function musicPathSegments(relativePath: string | null): string[] {
   if (!relativePath) return [];
   return relativePath.replaceAll("\\", "/").split("/").map((part) => part.trim()).filter(Boolean);
 }
@@ -146,7 +147,7 @@ function addLocalFolders(
   deviceId: string | null,
 ): void {
   for (const item of items) {
-    const segments = normalizedSegments(item.relativePath);
+    const segments = musicPathSegments(item.relativePath);
     segments.pop();
     let parent = collectionNode;
     let path = "";
@@ -176,20 +177,58 @@ function summaryIssues(summaryById: ReadonlyMap<string, MusicSourceSummary>, col
   return summaryById.get(collectionId)?.openIssueCount ?? 0;
 }
 
+/** A collection that stands for a local root. */
+export type MusicLocalRootCollection = MusicSourceCollection & { localRootId: string };
+
+/** One device's local music with the root collections it lists. */
+export interface MusicDeviceRootGroup {
+  /** Another device, or null for this device. */
+  deviceId: string | null;
+  name: string;
+  pathName: string;
+  roots: MusicLocalRootCollection[];
+}
+
+/**
+ * Assigns the local roots to the devices that link them: this device first, then the others by name. This device also
+ * takes the roots no device links, and a root linked on several devices is listed under each of them.
+ */
+export function musicDeviceRootGroups(
+  collections: readonly MusicSourceCollection[],
+  localGroups: MusicSourceLocalGroups,
+): MusicDeviceRootGroup[] {
+  const roots = collections.filter((entry): entry is MusicLocalRootCollection =>
+    entry.kind === "local-root" && Boolean(entry.localRootId));
+  const { thisDevice } = localGroups;
+  const otherDevices = localGroups.otherDevices
+    .toSorted((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
+  const linkedElsewhere = new Set(otherDevices.flatMap((device) => [...device.rootIds]));
+  return [
+    {
+      deviceId: null,
+      name: thisDevice.name,
+      pathName: thisDevice.pathName,
+      roots: roots.filter(({ localRootId }) => thisDevice.rootIds.has(localRootId) || !linkedElsewhere.has(localRootId)),
+    },
+    ...otherDevices.map(({ deviceId, name, rootIds }) => ({
+      deviceId,
+      name,
+      pathName: name,
+      roots: roots.filter(({ localRootId }) => rootIds.has(localRootId)),
+    })),
+  ];
+}
+
 /** Builds the local music group of one device from the root collections it lists. */
 function localDeviceGroup(
-  deviceId: string | null,
-  name: string,
-  pathName: string,
-  rootCollections: readonly MusicSourceCollection[],
+  { deviceId, name, pathName, roots }: MusicDeviceRootGroup,
   localItems: readonly MusicItemListEntry[],
   summaryById: ReadonlyMap<string, MusicSourceSummary>,
 ): MutableNode {
   const group = mutableNode(localMusicSourceGroupId(deviceId), "group", "local", name, null, null, "", deviceId);
   group.pathName = pathName;
-  for (const collection of rootCollections) {
+  for (const collection of roots) {
     const rootId = collection.localRootId;
-    if (!rootId) continue;
     const node = mutableNode(
       scopedNodeId(`source-collection:${collection.id}`, deviceId),
       "collection",
@@ -209,7 +248,7 @@ function localDeviceGroup(
 }
 
 /** Where Sources lists the items of an online service. */
-interface OnlineSourceService {
+export interface OnlineSourceService {
   sourceType: MusicTabService;
   groupId: string;
   itemKind: MusicLibrarySourceKind;
@@ -219,7 +258,7 @@ interface OnlineSourceService {
   savedName: "savedVideos" | "savedSongs";
 }
 
-const ONLINE_SOURCE_SERVICES: readonly OnlineSourceService[] = [
+export const ONLINE_SOURCE_SERVICES: readonly OnlineSourceService[] = [
   {
     sourceType: "youtube",
     groupId: YOUTUBE_MUSIC_SOURCE_ID,
@@ -283,31 +322,10 @@ export function buildMusicSourceBrowser(
 ): MusicSourceBrowserNode[] {
   const summaryById = new Map(summaries.map((summary) => [summary.id, summary]));
   const localItems = items.filter((item) => item.sourceKind === "local-file");
-  const rootCollections = collections.filter((entry) => entry.kind === "local-root" && entry.localRootId);
-  const otherDevices = localGroups.otherDevices
-    .toSorted((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
-  const linkedElsewhere = new Set(otherDevices.flatMap((device) => [...device.rootIds]));
-  const thisDeviceRoot = localDeviceGroup(
-    null,
-    localGroups.thisDevice.name,
-    localGroups.thisDevice.pathName,
-    rootCollections.filter((collection) => {
-      const rootId = collection.localRootId ?? "";
-      return localGroups.thisDevice.rootIds.has(rootId) || !linkedElsewhere.has(rootId);
-    }),
-    localItems,
-    summaryById,
-  );
-  const otherDeviceRoots = otherDevices.map((device) => localDeviceGroup(
-    device.deviceId,
-    device.name,
-    device.name,
-    rootCollections.filter((collection) => device.rootIds.has(collection.localRootId ?? "")),
-    localItems,
-    summaryById,
-  ));
+  const deviceGroups = musicDeviceRootGroups(collections, localGroups);
+  const deviceRoots = deviceGroups.map((group) => localDeviceGroup(group, localItems, summaryById));
 
-  const knownLocalRootIds = new Set(rootCollections.map((collection) => collection.localRootId));
+  const knownLocalRootIds = new Set(deviceGroups.flatMap((group) => group.roots.map((root) => root.localRootId)));
   const unlinkedLocalItems = localItems.filter((item) => !item.localRootId || !knownLocalRootIds.has(item.localRootId));
   const unlinkedRoots: MutableNode[] = [];
   if (unlinkedLocalItems.length > 0) {
@@ -317,7 +335,7 @@ export function buildMusicSourceBrowser(
   }
 
   const onlineRoots = ONLINE_SOURCE_SERVICES.map((service) => onlineServiceGroup(service, items, collections, summaryById, names));
-  return [thisDeviceRoot, ...otherDeviceRoots, ...unlinkedRoots, ...onlineRoots].map(freezeTree);
+  return [...deviceRoots, ...unlinkedRoots, ...onlineRoots].map(freezeTree);
 }
 
 /** Finds one node in the source tree. */

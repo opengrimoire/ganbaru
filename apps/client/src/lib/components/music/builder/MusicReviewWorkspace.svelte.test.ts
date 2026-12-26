@@ -37,7 +37,7 @@ import type { MusicInspectorDetail, MusicItemListEntry, MusicReviewState } from 
 import { MusicLibraryController, type MusicLibraryControllerApi } from "$lib/music/library/controller.svelte";
 import type { MusicReviewAuditionController } from "$lib/music/review/audition.svelte";
 import { MusicReviewController } from "$lib/music/review/controller.svelte";
-import { buildMusicReviewTree } from "$lib/music/review/tree";
+import { reviewTreeOf } from "$lib/music/review/tree.fixtures";
 import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
 import MusicReviewWorkspace from "./MusicReviewWorkspace.svelte";
 
@@ -127,7 +127,7 @@ describe("MusicReviewWorkspace preparing the next item", () => {
   /** Mounts Review on the middle of three tracks with the last track's artwork load held open. */
   async function mountOnMiddleItem(middleState: MusicReviewState, compact = false) {
     const unordered = [listItem("a", "unreviewed"), listItem("b", middleState), listItem("c", "unreviewed")];
-    const order = buildMusicReviewTree(unordered).flatMap((node) => node.itemIds);
+    const order = reviewTreeOf(unordered).flatMap((node) => node.itemIds);
     const items = order.map((itemId) => unordered.find((entry) => entry.id === itemId)!);
     const [previousId, currentId, nextId] = order as [string, string, string];
     const nextArtwork = deferred<string | null>();
@@ -149,6 +149,7 @@ describe("MusicReviewWorkspace preparing the next item", () => {
       target,
       props: {
         items,
+        tree: reviewTreeOf(items),
         totalCount: items.length,
         library,
         inspector,

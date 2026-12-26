@@ -26,7 +26,7 @@ The folder chosen for a root is device-local state, not vault data. A root witho
 ### Across devices
 
 - Every device records which roots it has a folder linked for, and that record replicates.
-- Sources lists local music in one group per desktop and phone of the vault, even one that links no folder yet. Each group uses the device name from Settings > Sync ("Local music on Laptop", with "(this device)" on this one) and cannot be renamed. Only this device's group adds folders.
+- Sources lists local music in one group per desktop and phone of the vault, even one that links no folder yet. Each group uses the device name from Settings > Sync ("Local (Laptop)", with "(this device)" on this one) and cannot be renamed. Only this device's group adds folders.
 - A root linked on several devices shows under each of them. A root that no device links stays under this device. Tracks whose folder the library no longer has list under Unlinked files.
 - A root linked only on another device shows as Not on this device with a Choose folder action. Its tracks are listed but do not play here.
 - When synced changes bring new or changed locations for a root bound on this desktop, the app refreshes that root shortly after. On Android, availability catches up at the next refresh of that source.

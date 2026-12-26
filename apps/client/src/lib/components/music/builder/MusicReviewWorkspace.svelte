@@ -37,7 +37,6 @@
     musicReviewDurationMs,
   } from "$lib/music/review";
   import {
-    buildMusicReviewTree,
     firstMusicReviewTreeItemId,
     nextPendingMusicReviewSelectionItemId,
     nextPendingMusicReviewTreeItemId,
@@ -52,7 +51,7 @@
 
   let {
     items,
-    tree,
+    tree: reviewTree,
     totalCount,
     library,
     inspector,
@@ -79,7 +78,7 @@
   }: {
     items: MusicItemListEntry[];
     /** Review tree of `items` when the parent already built it, so large libraries are projected once. */
-    tree?: MusicReviewTreeNode[];
+    tree: MusicReviewTreeNode[];
     totalCount: number;
     library: MusicLibraryController;
     inspector: MusicBuilderInspectorController;
@@ -129,7 +128,6 @@
   const selectedIdSet = $derived(new Set(selectedItemIds));
   const selectedFolderIdSet = $derived(new Set(selectedFolderIds));
   const selectionMode = $derived(selectedItemIds.length > 0);
-  const reviewTree = $derived(tree ?? buildMusicReviewTree(items));
   const selectionSummary = $derived(summarizeMusicReviewTreeSelection(
     reviewTree,
     items,

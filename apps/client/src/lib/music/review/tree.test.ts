@@ -1,24 +1,27 @@
 import { describe, expect, it } from "vitest";
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
 import {
-  buildMusicReviewTree,
   collapseMusicReviewTreeRows,
   firstMusicReviewTreeItemId,
   flattenMusicReviewTree,
   musicReviewTreeAncestorFolderIds,
   musicReviewTreeItemIds,
   musicReviewTreeFolderIds,
+  musicReviewTreeFullySelectedFolderIds,
   musicReviewTreeRevealScrollTop,
   musicUnreviewedItemCount,
   nextPendingMusicReviewSelectionItemId,
   nextPendingMusicReviewTreeItemId,
   musicReviewTreeQuery,
   searchMusicReviewTree,
-  summarizeMusicReviewSelection,
+  summarizeMusicReviewTreeSelection,
   toggleMusicReviewTreeSelection,
+  type MusicReviewTreeNode,
+  type MusicReviewTreeRow,
 } from "./tree";
+import { localRootCollection, reviewTreeOf } from "./tree.fixtures";
 
-function item(id: string, relativePath: string | null, sourceKind: "local-file" | "youtube-video" = "local-file"): MusicItemListEntry {
+function item(id: string, relativePath: string | null, sourceKind: MusicItemListEntry["sourceKind"] = "local-file"): MusicItemListEntry {
   return {
     id, identityKey: id, sourceKind, mediaKind: "audio", title: id, artist: "", album: "",
     localRootId: sourceKind === "local-file" ? "root-1" : null, relativePath, sourceCollectionIds: [], originalArtworkIdentity: null, artworkOverride: null, youtubeResolutionState: null, spotifyImageId: null, durationMs: null, availability: "available", reviewState: "unreviewed",
@@ -26,6 +29,16 @@ function item(id: string, relativePath: string | null, sourceKind: "local-file" 
     lastPlayedAtMs: null, playCount: 0, membershipId: null, membershipOrderKey: null,
     membershipWeight: null, membershipEnabled: null, membershipVersion: null,
   };
+}
+
+const LAPTOP = "Local (Laptop) (this device)";
+
+function names(rows: readonly MusicReviewTreeRow[]): string[] {
+  return rows.map((row) => row.kind === "folder" ? row.node.name : row.item.id);
+}
+
+function openRows(tree: readonly MusicReviewTreeNode[]): string[] {
+  return names(flattenMusicReviewTree(tree, musicReviewTreeFolderIds(tree)));
 }
 
 describe("music review tree", () => {
@@ -37,17 +50,84 @@ describe("music review tree", () => {
   });
 
   it("preserves nested folders and keeps online items visible", () => {
-    const tree = buildMusicReviewTree([
+    const tree = reviewTreeOf([
       item("theme", "Games/Nier/Disc 1/theme.flac"),
       item("ending", "Games/Nier/ending.flac"),
       item("root", "loose.mp3"),
       item("video", null, "youtube-video"),
     ]);
 
-    expect(tree.map((node) => node.name)).toEqual(["Music", "Online"]);
+    expect(tree.map((node) => [node.kind, node.name])).toEqual([["heading", LAPTOP], ["heading", "Online"]]);
     expect(tree[0]?.itemIds).toEqual(["root", "ending", "theme"]);
-    expect(tree[0]?.children[0]?.children[0]?.children[0]?.path).toBe("Games/Nier/Disc 1");
+    expect(openRows(tree)).toEqual([LAPTOP, "Music", "root", "Games", "Nier", "ending", "Disc 1", "theme", "Online", "YouTube", "video"]);
     expect(tree[1]?.itemIds).toEqual(["video"]);
+  });
+
+  it("keeps folders of the same name in different local roots apart", () => {
+    const tree = reviewTreeOf(
+      [item("one", "Album/one.flac"), { ...item("two", "Album/two.flac"), localRootId: "root-2" }],
+      { collections: [localRootCollection("root-1", "Music"), localRootCollection("root-2", "Music")] },
+    );
+
+    expect(tree[0]?.children.map((node) => [node.name, node.itemIds])).toEqual([["Music", ["one"]], ["Music", ["two"]]]);
+    expect(musicReviewTreeFolderIds(tree).size).toBe(5);
+  });
+
+  it("lists this device first and a folder of several devices only once", () => {
+    const tree = reviewTreeOf([
+      item("here", "here.flac"),
+      { ...item("both", "both.flac"), localRootId: "root-2" },
+      { ...item("phones", "phones.flac"), localRootId: "root-3" },
+      { ...item("nowhere", "nowhere.flac"), localRootId: "root-4" },
+      { ...item("lost", "Old/lost.flac"), localRootId: "root-5" },
+    ], {
+      collections: [
+        localRootCollection("root-1", "Here"),
+        localRootCollection("root-2", "Both"),
+        localRootCollection("root-3", "Phones"),
+        localRootCollection("root-4", "Nowhere"),
+      ],
+      localGroups: {
+        thisDevice: { name: LAPTOP, pathName: "Local (Laptop)", rootIds: new Set(["root-1", "root-2"]) },
+        otherDevices: [
+          { deviceId: "tablet", name: "Local (Tablet)", rootIds: new Set(["root-3"]) },
+          { deviceId: "phone", name: "Local (Phone)", rootIds: new Set(["root-2", "root-3"]) },
+        ],
+      },
+    });
+
+    expect(openRows(tree)).toEqual([
+      LAPTOP, "Both", "both", "Here", "here", "Nowhere", "nowhere",
+      "Local (Phone)", "Phones", "phones",
+      "Unlinked files", "Old", "lost",
+    ]);
+  });
+
+  it("shows YouTube before Spotify and empty services only where music can be added", () => {
+    const song = item("song", null, "spotify-track");
+
+    expect(openRows(reviewTreeOf([song]))).toEqual(["Online", "Spotify", "song"]);
+    expect(openRows(reviewTreeOf([song], { emptyServices: true }))).toEqual(["Online", "YouTube", "Spotify", "song"]);
+    expect(reviewTreeOf([])).toEqual([]);
+  });
+
+  it("does not match headings in a search", () => {
+    const tree = reviewTreeOf([item("one", "one.flac"), item("video", null, "youtube-video")]);
+
+    expect(searchMusicReviewTree(tree, "laptop").rows).toEqual([]);
+    expect(searchMusicReviewTree(tree, "online").rows).toEqual([]);
+    expect(names(searchMusicReviewTree(tree, "youtube").rows)).toEqual(["Online", "YouTube", "video"]);
+  });
+
+  it("unmarks a selected folder that is empty or gained a track that is not selected", () => {
+    const youtube = new Set(["review-service:youtube"]);
+    const first = item("first", null, "youtube-video");
+    const marked = (items: MusicItemListEntry[]): Set<string> =>
+      musicReviewTreeFullySelectedFolderIds(reviewTreeOf(items, { emptyServices: true }), youtube, new Set(["first"]));
+
+    expect(marked([first])).toEqual(youtube);
+    expect(marked([first, item("second", null, "youtube-video")])).toEqual(new Set());
+    expect(marked([])).toEqual(new Set());
   });
 
   it("chooses the first pending item in visible tree order instead of input order", () => {
@@ -57,12 +137,12 @@ describe("music review tree", () => {
     reviewedRootItem.reviewState = "reviewed";
     const items = [deepItem, rootItem, reviewedRootItem];
 
-    expect(musicReviewTreeItemIds(buildMusicReviewTree(items))).toEqual([
+    expect(musicReviewTreeItemIds(reviewTreeOf(items))).toEqual([
       "alpha-reviewed",
       "brown-noise",
       "dogfight",
     ]);
-    expect(firstMusicReviewTreeItemId(buildMusicReviewTree(items))).toBe("brown-noise");
+    expect(firstMusicReviewTreeItemId(reviewTreeOf(items))).toBe("brown-noise");
   });
 
   it("finds the next pending item while wrapping around reviewed and session-skipped tracks", () => {
@@ -71,9 +151,9 @@ describe("music review tree", () => {
     const third = item("third", "third.flac");
     second.reviewState = "reviewed";
 
-    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "first", new Set(["third"]))).toBe("first");
-    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "first", new Set(["first", "third"]))).toBeNull();
-    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "third", new Set())).toBe("first");
+    expect(nextPendingMusicReviewTreeItemId(reviewTreeOf([first, second, third]), "first", new Set(["third"]))).toBe("first");
+    expect(nextPendingMusicReviewTreeItemId(reviewTreeOf([first, second, third]), "first", new Set(["first", "third"]))).toBeNull();
+    expect(nextPendingMusicReviewTreeItemId(reviewTreeOf([first, second, third]), "third", new Set())).toBe("first");
   });
 
   it("continues after a grouped selection without returning to one of its tracks", () => {
@@ -82,8 +162,8 @@ describe("music review tree", () => {
       item("two", "Album/two.flac"),
       item("three", "Other/three.flac"),
     ];
-    expect(nextPendingMusicReviewSelectionItemId(buildMusicReviewTree(items), new Set(["one", "two"]))).toBe("three");
-    expect(nextPendingMusicReviewSelectionItemId(buildMusicReviewTree(items), new Set(["one", "two", "three"]))).toBeNull();
+    expect(nextPendingMusicReviewSelectionItemId(reviewTreeOf(items), new Set(["one", "two"]))).toBe("three");
+    expect(nextPendingMusicReviewSelectionItemId(reviewTreeOf(items), new Set(["one", "two", "three"]))).toBeNull();
   });
 
   it("keeps visible active rows still and centers rows outside the tree viewport", () => {
@@ -97,13 +177,14 @@ describe("music review tree", () => {
     const reviewed = item("one", "Album/Disc 1/one.flac");
     reviewed.reviewState = "reviewed";
     const items = [reviewed, item("two", "Album/Disc 1/two.flac"), item("three", "Other/three.flac")];
-    const tree = buildMusicReviewTree(items);
-    const album = tree[0]?.children.find((node) => node.name === "Album");
+    const tree = reviewTreeOf(items);
+    const album = tree[0]?.children[0]?.children.find((node) => node.name === "Album");
     const disc = album?.children.find((node) => node.name === "Disc 1");
     expect(album).toBeDefined();
     expect(disc).toBeDefined();
 
-    expect(summarizeMusicReviewSelection(
+    expect(summarizeMusicReviewTreeSelection(
+      tree,
       items,
       new Set(["one", "two", "three"]),
       new Set([album!.id, disc!.id]),
@@ -115,51 +196,55 @@ describe("music review tree", () => {
   });
 
   it("flattens only expanded branches and toggles complete descendants", () => {
-    const tree = buildMusicReviewTree([item("one", "Album/one.flac"), item("two", "Album/two.flac")]);
-    const root = tree[0]!;
+    const tree = reviewTreeOf([item("one", "Album/one.flac"), item("two", "Album/two.flac")]);
+    const [device] = tree;
+    const root = device!.children[0]!;
     const album = root.children[0]!;
-    const rows = flattenMusicReviewTree(tree, new Set([root.id, album.id]));
-    expect(rows.map((row) => row.kind === "folder" ? row.node.name : row.item.id)).toEqual(["Music", "Album", "one", "two"]);
+    const rows = flattenMusicReviewTree(tree, new Set([device!.id, root.id, album.id]));
+    expect(rows.map((row) => row.kind === "folder" ? row.node.name : row.item.id)).toEqual([LAPTOP, "Music", "Album", "one", "two"]);
     expect([...toggleMusicReviewTreeSelection(new Set(["other"]), album.itemIds)]).toEqual(["other", "one", "two"]);
     expect([...toggleMusicReviewTreeSelection(new Set(["one", "two", "other"]), album.itemIds)]).toEqual(["other"]);
   });
 
   it("collects every nested folder for the initial expanded state", () => {
-    const tree = buildMusicReviewTree([
+    const tree = reviewTreeOf([
       item("theme", "Games/Nier/Disc 1/theme.flac"),
       item("video", null, "youtube-video"),
     ]);
 
     expect([...musicReviewTreeFolderIds(tree)]).toEqual([
-      "review-root:local",
-      "review-folder:Games",
-      "review-folder:Games/Nier",
-      "review-folder:Games/Nier/Disc 1",
-      "review-root:online",
+      "review-device:",
+      "review-folder:root-1",
+      "review-folder:root-1/Games",
+      "review-folder:root-1/Games/Nier",
+      "review-folder:root-1/Games/Nier/Disc 1",
+      "review-online",
+      "review-service:youtube",
     ]);
     expect(
       flattenMusicReviewTree(tree, musicReviewTreeFolderIds(tree))
         .map((row) => row.kind === "folder" ? row.node.name : row.item.id),
-    ).toEqual(["Music", "Games", "Nier", "Disc 1", "theme", "Online", "video"]);
+    ).toEqual([LAPTOP, "Music", "Games", "Nier", "Disc 1", "theme", "Online", "YouTube", "video"]);
   });
 
   it("returns every ancestor needed to reveal an active track", () => {
-    const tree = buildMusicReviewTree([
+    const tree = reviewTreeOf([
       item("theme", "Games/Nier/Disc 1/theme.flac"),
       item("root", "loose.mp3"),
     ]);
 
     expect(musicReviewTreeAncestorFolderIds(tree, "theme")).toEqual([
-      "review-root:local",
-      "review-folder:Games",
-      "review-folder:Games/Nier",
-      "review-folder:Games/Nier/Disc 1",
+      "review-device:",
+      "review-folder:root-1",
+      "review-folder:root-1/Games",
+      "review-folder:root-1/Games/Nier",
+      "review-folder:root-1/Games/Nier/Disc 1",
     ]);
-    expect(musicReviewTreeAncestorFolderIds(tree, "root")).toEqual(["review-root:local"]);
+    expect(musicReviewTreeAncestorFolderIds(tree, "root")).toEqual(["review-device:", "review-folder:root-1"]);
   });
 
   it("returns every match with ancestor folders while expanding matching folders", () => {
-    const tree = buildMusicReviewTree([
+    const tree = reviewTreeOf([
       item("theme", "Games/Nier/Disc 1/theme.flac"),
       item("ending", "Games/Nier/ending.flac"),
       item("other", "Games/Other/other.flac"),
@@ -168,13 +253,13 @@ describe("music review tree", () => {
     const trackResult = searchMusicReviewTree(tree, "theme");
     expect(trackResult.matchCount).toBe(1);
     expect(trackResult.rows.map((row) => row.kind === "folder" ? row.node.name : row.item.id))
-      .toEqual(["Music", "Games", "Nier", "Disc 1", "theme"]);
+      .toEqual([LAPTOP, "Music", "Games", "Nier", "Disc 1", "theme"]);
 
     const folderResult = searchMusicReviewTree(tree, "nier");
     expect(folderResult.matchCount).toBe(3);
     expect(folderResult.rows.map((row) => row.kind === "folder" ? row.node.name : row.item.id))
-      .toEqual(["Music", "Games", "Nier", "ending", "Disc 1", "theme"]);
-    expect(folderResult.matchingItemIds.get("review-folder:Games")).toEqual(["ending", "theme"]);
+      .toEqual([LAPTOP, "Music", "Games", "Nier", "ending", "Disc 1", "theme"]);
+    expect(folderResult.matchingItemIds.get("review-folder:root-1/Games")).toEqual(["ending", "theme"]);
     const missing = searchMusicReviewTree(tree, "missing");
     expect(missing.rows).toEqual([]);
     expect(missing.matchCount).toBe(0);
@@ -182,7 +267,7 @@ describe("music review tree", () => {
   });
 
   it("collects only matching tracks for folders shown as search context", () => {
-    const tree = buildMusicReviewTree([
+    const tree = reviewTreeOf([
       item("opening-1", "Anime/Opening 1.flac"),
       item("ending-1", "Anime/Ending 1.flac"),
       item("opening-2", "Anime/Season 2/Opening 2.flac"),
@@ -191,14 +276,14 @@ describe("music review tree", () => {
 
     const result = searchMusicReviewTree(tree, "opening");
 
-    expect(result.matchingItemIds.get("review-root:local")).toEqual(["opening-1", "opening-2"]);
-    expect(result.matchingItemIds.get("review-folder:Anime")).toEqual(["opening-1", "opening-2"]);
-    expect(result.matchingItemIds.get("review-folder:Anime/Season 2")).toEqual(["opening-2"]);
+    expect(result.matchingItemIds.get("review-folder:root-1")).toEqual(["opening-1", "opening-2"]);
+    expect(result.matchingItemIds.get("review-folder:root-1/Anime")).toEqual(["opening-1", "opening-2"]);
+    expect(result.matchingItemIds.get("review-folder:root-1/Anime/Season 2")).toEqual(["opening-2"]);
     expect(tree[0]?.itemIds).toHaveLength(4);
   });
 
   it("hides only the rows nested under collapsed folders in search results", () => {
-    const tree = buildMusicReviewTree([
+    const tree = reviewTreeOf([
       item("opening-1", "Anime/Opening 1.flac"),
       item("opening-2", "Anime/Season 2/Opening 2.flac"),
       item("opening-3", "Games/Opening 3.flac"),
@@ -207,21 +292,21 @@ describe("music review tree", () => {
     const names = (visible: ReturnType<typeof collapseMusicReviewTreeRows>): string[] =>
       visible.map((row) => row.kind === "folder" ? row.node.name : row.item.id);
 
-    expect(names(collapseMusicReviewTreeRows(rows, new Set(["review-folder:Anime"]))))
-      .toEqual(["Music", "Anime", "Games", "opening-3"]);
-    expect(names(collapseMusicReviewTreeRows(rows, new Set(["review-folder:Anime/Season 2"]))))
-      .toEqual(["Music", "Anime", "opening-1", "Season 2", "Games", "opening-3"]);
+    expect(names(collapseMusicReviewTreeRows(rows, new Set(["review-folder:root-1/Anime"]))))
+      .toEqual([LAPTOP, "Music", "Anime", "Games", "opening-3"]);
+    expect(names(collapseMusicReviewTreeRows(rows, new Set(["review-folder:root-1/Anime/Season 2"]))))
+      .toEqual([LAPTOP, "Music", "Anime", "opening-1", "Season 2", "Games", "opening-3"]);
     expect(collapseMusicReviewTreeRows(rows, new Set())).toEqual(rows);
   });
 
   it("keeps spaces in the search so they must match literally", () => {
-    const tree = buildMusicReviewTree([
+    const tree = reviewTreeOf([
       item("Black Clover S1 OP1", "Anime/Black Clover S1 OP1.flac"),
       item("OP2", "Anime/OP2.flac"),
       item("Hope", "Anime/Hope.flac"),
     ]);
     expect(searchMusicReviewTree(tree, "op").matchCount).toBe(3);
-    expect(searchMusicReviewTree(tree, " op").matchingItemIds.get("review-folder:Anime")).toEqual(["Black Clover S1 OP1"]);
+    expect(searchMusicReviewTree(tree, " op").matchingItemIds.get("review-folder:root-1/Anime")).toEqual(["Black Clover S1 OP1"]);
     expect(searchMusicReviewTree(tree, "op ").matchCount).toBe(0);
     expect(musicReviewTreeQuery(" OP")).toBe(" op");
     expect(musicReviewTreeQuery("   ")).toBe("");

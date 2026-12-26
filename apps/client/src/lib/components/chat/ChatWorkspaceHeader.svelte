@@ -31,7 +31,7 @@
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { cn } from "$lib/utils";
-  import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import { openedInNewTab, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectSidebarPanel from "$lib/components/projects/ProjectSidebarPanel.svelte";
@@ -230,6 +230,20 @@
     if (!intent.background) navigatorOpen = false;
   }
 
+  /** Opens what the project crumb names: the project where its views show Chat, or the project's own Chat elsewhere. */
+  function openProjectInNewTab(projectId: string, intent: OpenInNewTabIntent): void {
+    if (onSelectProjectView) tabs.openLocation({ kind: "projects", projectId, item: null }, intent);
+    else openPlaceInTab("chat", projectId, null, intent);
+    if (!intent.background) navigatorOpen = false;
+  }
+
+  const openProjectTab = $derived(selectedProject && tabs.canOpenTabs
+    ? (intent: OpenInNewTabIntent) => openProjectInNewTab(selectedProject.id, intent)
+    : null);
+  const openChannelTab = $derived(selectedChannel && tabs.canOpenTabs
+    ? (intent: OpenInNewTabIntent) => openChannelInNewTab(selectedChannel, intent)
+    : null);
+
   function createChannel(): void {
     navigatorOpen = false;
     paneEvents.dispatchEvent(new Event("ganbaru:chat-new-channel"));
@@ -409,7 +423,7 @@
           <button bind:this={groupTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "groups" && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === "groups"} data-chat-group-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("groups")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("groups")}><ProjectAvatar place={selectedGroup} size={COMPACT_IDENTITY_AVATAR_SIZE} /><span class="truncate">{selectedGroup.name}</span></button>
           <span class="chat-context-divider">/</span>
         {/if}
-        <button bind:this={projectTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === projectCrumbMode && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === projectCrumbMode} data-chat-project-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator(projectCrumbMode)); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator(projectCrumbMode)}><ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} /><span class="truncate">{selectedProject.name}</span>{#if !selectedChannel && !directConversation && !onSelectProjectView}<WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />{/if}</button>
+        <button bind:this={projectTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === projectCrumbMode && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === projectCrumbMode} data-chat-project-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator(projectCrumbMode)); }} onpointerleave={navigatorHover.leave} onmousedown={preventMiddleClickAutoscroll} onclick={(event) => { if (!openedInNewTab(event, openProjectTab)) toggleNavigator(projectCrumbMode); }} onauxclick={(event) => { openedInNewTab(event, openProjectTab); }}><ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} /><span class="truncate">{selectedProject.name}</span>{#if !selectedChannel && !directConversation && !onSelectProjectView}<WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />{/if}</button>
         {#if onSelectProjectView}
           <span class="chat-context-divider">/</span>
           <ProjectViewCrumb
@@ -419,6 +433,7 @@
             hover={navigatorHover}
             onOpen={(anchor) => openNavigator("views", anchor)}
             onToggle={(anchor) => toggleNavigator("views", anchor)}
+            onOpenedInFront={() => { navigatorOpen = false; }}
           />
         {/if}
         {#if selectedChannel}
@@ -426,7 +441,7 @@
           {#if editingTitle && !selectedChannel.isDefault}
             <div class="min-w-36 max-w-64 px-1"><ChatTitleEditor title={selectedChannel.name} onCommit={commitTitle} onCancel={() => { editingTitle = false; }} /></div>
           {:else}
-            <button bind:this={channelTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "channels" && "bg-accent")} aria-label={t("chat.channels.navigatorLabel")} aria-expanded={navigatorOpen && navigatorMode === "channels"} data-chat-channel-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("channels")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("channels")}><Hash size={identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" /><span class="truncate">{selectedChannel.name}</span><WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" /></button>
+            <button bind:this={channelTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "channels" && "bg-accent")} aria-label={t("chat.channels.navigatorLabel")} aria-expanded={navigatorOpen && navigatorMode === "channels"} data-chat-channel-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("channels")); }} onpointerleave={navigatorHover.leave} onmousedown={preventMiddleClickAutoscroll} onclick={(event) => { if (!openedInNewTab(event, openChannelTab)) toggleNavigator("channels"); }} onauxclick={(event) => { openedInNewTab(event, openChannelTab); }}><Hash size={identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" /><span class="truncate">{selectedChannel.name}</span><WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" /></button>
           {/if}
           {@render audienceBadge()}
           {#if selectedChannel.topic && !explorerExpanded}<span class="hidden max-w-80 truncate px-1 text-xs text-muted-foreground @min-[760px]:inline" data-chat-channel-topic>{selectedChannel.topic}</span>{/if}

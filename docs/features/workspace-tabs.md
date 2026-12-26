@@ -18,7 +18,7 @@ Any other page or channel of a project opens inside that project's Notes or Chat
 
 Tabs follow navigation. The address field and every link take the current tab to the new place. Tabs keep no history yet, so there is no Back to the earlier place.
 
-A new tab opens only on explicit intent: the +, Ctrl+T, or an "Open in new tab" gesture. Ordinary navigation never multiplies tabs. On a project, project view, note, or Chat channel row:
+A new tab opens only on explicit intent: the +, Ctrl+T, or an "Open in new tab" gesture. Ordinary navigation never multiplies tabs. On the row or header breadcrumb of a project, project view, note, or Chat channel:
 
 - A middle click or Ctrl+click opens it in a new tab behind the current one.
 - Adding Shift brings the new tab to the front.

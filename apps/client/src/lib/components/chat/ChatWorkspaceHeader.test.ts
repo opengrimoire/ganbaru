@@ -71,6 +71,22 @@ const projectState = vi.hoisted(() => {
   return { store, group };
 });
 
+const placeOpener = vi.hoisted(() => ({ openPlaceInTab: vi.fn() }));
+const workspaceTabs = vi.hoisted(() => ({ canOpenTabs: false }));
+
+vi.mock("$lib/stores/workspace-tabs.svelte", async (importOriginal) => {
+  const original = await importOriginal<typeof import("$lib/stores/workspace-tabs.svelte")>();
+  return {
+    ...original,
+    getWorkspaceTabs: () => Object.defineProperty(original.getWorkspaceTabs(), "canOpenTabs", { get: () => workspaceTabs.canOpenTabs }),
+  };
+});
+
+vi.mock("$lib/stores/place-opener", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/stores/place-opener")>()),
+  openPlaceInTab: placeOpener.openPlaceInTab,
+}));
+
 vi.mock("$lib/stores/projects.svelte", () => ({
   getProjects: () => projectState.store,
   useProjects: () => projectState.store,
@@ -245,6 +261,7 @@ describe("ChatWorkspaceHeader", () => {
       await unmount(entry.component);
       entry.target.remove();
     }
+    workspaceTabs.canOpenTabs = false;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -301,6 +318,22 @@ describe("ChatWorkspaceHeader", () => {
     await tick();
     expect(document.querySelector(".project-picker-panel")).not.toBeNull();
     expect(document.querySelector(".project-picker-panel")?.textContent).toContain("Ganbaru");
+  });
+
+  it("opens the project and channel crumbs in a new tab on a middle click, without their panels", async () => {
+    workspaceTabs.canOpenTabs = true;
+    const target = setup(true);
+    flushSync();
+    for (const [crumb, place] of [
+      ["[data-chat-project-trigger]", null],
+      ["[data-chat-channel-trigger]", { type: "chat-channel", id: "channel-general" }],
+    ] as const) {
+      placeOpener.openPlaceInTab.mockClear();
+      target.querySelector(crumb)?.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+      await tick();
+      expect(placeOpener.openPlaceInTab).toHaveBeenCalledExactlyOnceWith("chat", "project-1", place, { background: true });
+      expect(document.querySelector(".project-picker-panel")).toBeNull();
+    }
   });
 
   it("drops the group crumb for a project outside every group and opens the groups panel from the project crumb", async () => {

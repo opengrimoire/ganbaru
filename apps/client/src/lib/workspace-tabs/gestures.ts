@@ -30,3 +30,19 @@ export function openInNewTabIntent(
 export function preventMiddleClickAutoscroll(event: Pick<MouseEvent, "button" | "preventDefault">): void {
   if (event.button === 1) event.preventDefault();
 }
+
+/**
+ * Open a new tab from a press on something whose plain click does something else, such as a breadcrumb that shows a
+ * panel. `open` is null where tabs cannot open. Returns whether the press asked for a tab, so the caller leaves its
+ * plain click out.
+ */
+export function openedInNewTab(
+  event: OpenInNewTabEvent & Pick<MouseEvent, "preventDefault">,
+  open: ((intent: OpenInNewTabIntent) => void) | null,
+): boolean {
+  const intent = open ? openInNewTabIntent(event) : null;
+  if (!open || !intent) return false;
+  event.preventDefault();
+  open(intent);
+  return true;
+}

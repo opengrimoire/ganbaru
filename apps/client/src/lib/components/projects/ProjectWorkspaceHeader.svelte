@@ -27,8 +27,10 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
+  import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
+  import { openedInNewTab, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ProjectNavigator from "./ProjectNavigator.svelte";
@@ -87,6 +89,7 @@
   const projects = useProjects();
   const mobileBackStack = getMobileBackStack();
   const viewport = getViewport();
+  const tabs = getWorkspaceTabs();
   const { t } = getLocalization();
 
   let projectNavigatorOpen = $state(false);
@@ -252,6 +255,13 @@
 
   function closeProjectNavigator(): void {
     projectNavigatorOpen = false;
+  }
+
+  const openProjectTab = $derived(tabs.canOpenTabs ? openProjectInNewTab : null);
+
+  function openProjectInNewTab(intent: OpenInNewTabIntent): void {
+    tabs.openLocation({ kind: "projects", projectId: selectedProject.id, item: null }, intent);
+    if (!intent.background) closeProjectNavigator();
   }
 
   $effect(() => {
@@ -429,7 +439,9 @@
           projectNavigatorHover.enterTrigger(event, () => openProjectNavigator(projectCrumbMode, projectTriggerElement));
         }}
         onpointerleave={projectNavigatorHover.leave}
-        onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
+        onmousedown={preventMiddleClickAutoscroll}
+        onclick={(event) => { if (!openedInNewTab(event, openProjectTab)) toggleProjectNavigator(projectCrumbMode, projectTriggerElement); }}
+        onauxclick={(event) => { openedInNewTab(event, openProjectTab); }}
       >
         <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
         <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
@@ -442,6 +454,7 @@
         hover={projectNavigatorHover}
         onOpen={(anchor) => openProjectNavigator("views", anchor)}
         onToggle={(anchor) => toggleProjectNavigator("views", anchor)}
+        onOpenedInFront={closeProjectNavigator}
       />
       {#if onCreateTask}
       <button

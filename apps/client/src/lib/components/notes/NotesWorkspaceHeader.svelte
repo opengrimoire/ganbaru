@@ -37,7 +37,7 @@
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
-  import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import { openedInNewTab, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectContentSettingsButton from "$lib/components/projects/ProjectContentSettingsButton.svelte";
@@ -183,6 +183,17 @@
     openPlaceInTab("notes", selectedProjectId, { type: "notes-page", id: pageId }, intent);
     if (!intent.background) navigatorOpen = false;
   }
+
+  /** Opens what the project crumb names: the project where its views show Notes, or the project's own Notes elsewhere. */
+  function openProjectInNewTab(projectId: string, intent: OpenInNewTabIntent): void {
+    if (onSelectProjectView) tabs.openLocation({ kind: "projects", projectId, item: null }, intent);
+    else openPlaceInTab("notes", projectId, null, intent);
+    if (!intent.background) navigatorOpen = false;
+  }
+
+  const openProjectTab = $derived(selectedProject && tabs.canOpenTabs
+    ? (intent: OpenInNewTabIntent) => openProjectInNewTab(selectedProject.id, intent)
+    : null);
 
   function toolbarIconButtonClass(active = false, open = false, primary = false): string {
     return cn(
@@ -521,6 +532,9 @@
       : node.page.id === selectedPageId && selectedPageTitle
         ? selectedPageTitle
         : notesPageTitle(node.page, t("notes.untitled"))}
+    {@const openNodeTab = node.kind === "page" && tabs.canOpenTabs
+      ? (intent: OpenInNewTabIntent) => openPageInNewTab(node.page.id, intent)
+      : null}
     <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
     <button
       type="button"
@@ -540,7 +554,9 @@
         navigatorHover.enterTrigger(event, () => openHierarchyNavigator(node, anchor));
       }}
       onpointerleave={navigatorHover.leave}
-      onclick={(event) => openNoteAncestor(node, event.currentTarget)}
+      onmousedown={preventMiddleClickAutoscroll}
+      onclick={(event) => { if (!openedInNewTab(event, openNodeTab)) openNoteAncestor(node, event.currentTarget); }}
+      onauxclick={(event) => { openedInNewTab(event, openNodeTab); }}
     >
       {#if node.kind === "folder"}
         <Folder
@@ -653,7 +669,9 @@
             navigatorHover.enterTrigger(event, () => openNavigator(projectCrumbMode));
           }}
           onpointerleave={navigatorHover.leave}
-          onclick={handleProjectTriggerClick}
+          onmousedown={preventMiddleClickAutoscroll}
+          onclick={(event) => { if (!openedInNewTab(event, openProjectTab)) handleProjectTriggerClick(); }}
+          onauxclick={(event) => { openedInNewTab(event, openProjectTab); }}
         >
           <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
           <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
@@ -671,6 +689,7 @@
             hover={navigatorHover}
             onOpen={(anchor) => openNavigator("views", anchor)}
             onToggle={(anchor) => toggleNavigator("views", anchor)}
+            onOpenedInFront={() => { navigatorOpen = false; }}
           />
         {/if}
         {#if !showSelectedPagePath}

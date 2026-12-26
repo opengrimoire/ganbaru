@@ -324,7 +324,7 @@
     </button>
   {/if}
 
-  <!-- The headers hold their place and the open list takes the room left, unless that is too little to read it. Padding lines the headers up with the list beside its scrollbar: clipping them for a gutter makes WebKitGTK leave a line of the hover color behind at fractional scales. -->
+  <!-- The headers hold their place and the open list takes the room left, unless that is too little to read it. Padding lines the headers up with the list beside its scrollbar: the list always keeps its room, since WebKitGTK reserves no stable gutter before the rows overflow, and clipping the headers instead makes WebKitGTK leave a line of the hover color behind at fractional scales. -->
   <div class="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2" data-music-scrollable="true">
     {#if searching}
       {@render list()}
@@ -338,7 +338,7 @@
 </section>
 
 {#snippet list()}
-  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => { scroll = { listId, top: event.currentTarget.scrollTop }; }} class="overflow-y-auto px-1.5 [scrollbar-gutter:stable]" style:min-height={`min(${rows.length * rowHeight}px, 6rem)`} data-music-scrollable="true">
+  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => { scroll = { listId, top: event.currentTarget.scrollTop }; }} class="overflow-y-scroll px-1.5" style:min-height={`min(${rows.length * rowHeight}px, 6rem)`} data-music-scrollable="true">
     {#if searching && rows.length === 0}
       <p class="px-3 py-6 text-center text-panel-detail text-muted-foreground">{t("music.builder.noReviewSearchMatches")}</p>
     {/if}

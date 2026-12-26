@@ -29,6 +29,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - Exception: the title bar's right-click menus and their submenus use `surface-floating-square`. They are rectangular like a native window frame menu, which sets them apart from app panels.
 - Rows and fields use the concentric item radius (`rounded-floating-item`), so inner corners follow the panel corner.
 - Floating surfaces use the `popover` color, and dialogs use the `card` color. Do not add `dark:` background overrides, because themes own those colors.
+- A dialog that asks a question is answered by the buttons of its footer. Every other dialog closes with a small button in its top corner, and has a footer only when it holds an action. A footer has no divider above it.
 
 ### Sheets
 

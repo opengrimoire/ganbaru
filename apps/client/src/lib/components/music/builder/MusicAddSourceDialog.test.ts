@@ -143,6 +143,12 @@ describe("MusicAddSourceDialog", () => {
     return dialog.querySelector<HTMLElement>("[data-music-tab-access]");
   }
 
+  function closeButton(dialog: HTMLElement): HTMLButtonElement {
+    const button = dialog.querySelector<HTMLButtonElement>("[data-dialog-close]");
+    if (!button) throw new Error("missing close button");
+    return button;
+  }
+
   function clickButton(dialog: HTMLElement, text: string): void {
     const button = [...dialog.querySelectorAll<HTMLButtonElement>("button")]
       .find((candidate) => candidate.textContent?.includes(text));
@@ -238,6 +244,19 @@ describe("MusicAddSourceDialog", () => {
     expect(dialog.textContent).toContain("Turn on Spotify music");
     expect(dialog.textContent).not.toContain("Continue without it");
     expect(linkInput(dialog)).toBeNull();
+    expect(dialog.querySelector("footer")).toBeNull();
+    closeButton(dialog).click();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the focus inside when a Spotify read needs the access again", async () => {
+    const controller = sourcesController({ ...parsesPlaylist(), resolutionNeedsAccess: true });
+    const dialog = await openDialog(controller, "spotify");
+    native.spotifyAccess = false;
+    typeLink(dialog, PLAYLIST_LINK);
+    clickButton(dialog, "Preview");
+    await vi.waitFor(() => expect(guide(dialog)).not.toBeNull());
+    await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
   });
 
   it("previews a Spotify playlist with its songs and artists", async () => {
@@ -255,19 +274,27 @@ describe("MusicAddSourceDialog", () => {
     expect(dialog.textContent).toContain("Add to library");
   });
 
-  it("explains that a Spotify playlist opens in the browser before it is read", async () => {
+  it("explains that a Spotify playlist opens in the browser before a link is typed, with the link focused", async () => {
     const dialog = await openDialog(sourcesController(parsesPlaylist()), "spotify");
-    expect(dialog.querySelector("[data-playlist-read]")).toBeNull();
-
-    typeLink(dialog, PLAYLIST_LINK);
-    expect(dialog.querySelector<HTMLElement>("[data-playlist-read]")?.dataset.playlistRead).toBe("explained");
+    const explained = dialog.querySelector<HTMLElement>("[data-playlist-read]");
+    expect(explained?.dataset.playlistRead).toBe("explained");
     expect(dialog.textContent).toContain("then closes it by itself");
     expect(dialog.querySelector("[role='progressbar']")).toBeNull();
+    expect(document.activeElement).toBe(linkInput(dialog));
+
+    typeLink(dialog, PLAYLIST_LINK);
+    expect(dialog.querySelector("[data-playlist-read]")).toBe(explained);
   });
 
-  it("explains nothing for a single song", async () => {
-    const dialog = await openDialog(sourcesController(), "spotify");
+  it("follows no playlist while it reads a single song", async () => {
+    const dialog = await openDialog(sourcesController({ resolving: true }), "spotify");
     typeLink(dialog, "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8");
+    expect(dialog.querySelector<HTMLElement>("[data-playlist-read]")?.dataset.playlistRead).toBe("explained");
+  });
+
+  it("explains nothing for YouTube, whose playlists open nothing in front", async () => {
+    const dialog = await openDialog(sourcesController(parsesPlaylist()));
+    typeLink(dialog, "https://www.youtube.com/playlist?list=PL1");
     expect(dialog.querySelector("[data-playlist-read]")).toBeNull();
   });
 
@@ -284,10 +311,10 @@ describe("MusicAddSourceDialog", () => {
     expect(dialog.querySelector("[role='progressbar']")?.getAttribute("aria-valuenow")).toBe(value);
   });
 
-  it("stops a running read and closes when it is cancelled", async () => {
+  it("stops a running read when it is closed", async () => {
     const controller = sourcesController({ ...parsesPlaylist(), resolving: true });
     const dialog = await openDialog(controller, "spotify");
-    clickButton(dialog, "Cancel");
+    closeButton(dialog).click();
     expect(controller.cancelResolution).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -303,6 +330,7 @@ describe("MusicAddSourceDialog", () => {
     typeLink(dialog, PLAYLIST_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Not read"));
+    expect(dialog.textContent?.indexOf("Not read")).toBeLessThan(dialog.textContent?.indexOf("then closes it by itself") ?? 0);
     expect(native.focusMusicWindow).toHaveBeenCalledTimes(times);
   });
 

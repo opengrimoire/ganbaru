@@ -49,6 +49,8 @@
   size="large"
   dismissDisabled={controller.busy}
   onDismiss={onClose}
+  onClose={onClose}
+  footer={controller.mode === "export" || ((preview || m3u) && !controller.importResult) ? actions : undefined}
 >
     <div>
       {#if controller.importResult}
@@ -74,11 +76,11 @@
       {/if}
       {#if controller.error}<Notice class="mt-3 text-sm" message={controller.error} />{/if}
     </div>
-    {#snippet footer()}
-      <button type="button" onclick={onClose} disabled={controller.busy} class="min-h-10 rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">{controller.importResult ? t("music.builder.close") : t("music.builder.cancel")}</button>
-      {#if controller.mode === "export"}<button type="button" onclick={() => { void controller.exportSelected(); }} disabled={controller.busy || controller.selectedPlaylistIds.size === 0} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{controller.busy ? t("music.builder.exporting") : t("music.builder.exportPlaylists")}</button>{:else if (preview || m3u) && !controller.importResult}<button type="button" onclick={() => { void commit(); }} disabled={controller.busy || (Boolean(m3u) && !controller.importPlaylistName.trim())} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{controller.busy ? t("music.builder.importing") : t("music.builder.importPlaylists")}</button>{/if}
-    {/snippet}
 </MusicBuilderDialog>
+
+{#snippet actions()}
+  {#if controller.mode === "export"}<button type="button" onclick={() => { void controller.exportSelected(); }} disabled={controller.busy || controller.selectedPlaylistIds.size === 0} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{controller.busy ? t("music.builder.exporting") : t("music.builder.exportPlaylists")}</button>{:else if (preview || m3u) && !controller.importResult}<button type="button" onclick={() => { void commit(); }} disabled={controller.busy || (Boolean(m3u) && !controller.importPlaylistName.trim())} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{controller.busy ? t("music.builder.importing") : t("music.builder.importPlaylists")}</button>{/if}
+{/snippet}
 
 <style>
   .format-choice { display: flex; align-items: flex-start; gap: 0.65rem; padding: 0.75rem 0; }

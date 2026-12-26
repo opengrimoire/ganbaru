@@ -37,9 +37,9 @@ Use the same setup, signed in to Spotify in the browser. Test slowly, with one a
 - Turn on only Spotify music in the extension. The browser asks only for access to Spotify, and the welcome tour confirms Spotify and still offers YouTube.
 - Add a song link. The preview shows its title, artist, and cover.
 - Add a playlist link. The page comes to the front while the extension reads it, and then the previous tab returns. The songs keep the order of Spotify, and their count matches the page.
-- Paste a playlist link. The dialog explains the read with a scene, and shows the progress during it.
+- Open the dialog that adds Spotify music. It explains the playlist read with a scene before any link is typed, and shows the progress during a read.
 - Go to another tab during a playlist read. The dialog asks to keep the page in view, and the read goes on when the page is back.
-- Cancel during a playlist read. The dialog and the playlist tab close.
+- Close the dialog during a playlist read. The playlist tab closes too.
 - Add a playlist while a Spotify song plays. The app asks to pause Spotify first.
 - Play three Spotify songs in a row. They play in the same tab, and no song that Spotify picked is heard between them.
 - Play a playlist that mixes Spotify, YouTube, and local tracks. Only one of them sounds at a time.

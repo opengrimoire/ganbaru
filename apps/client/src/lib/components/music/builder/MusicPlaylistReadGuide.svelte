@@ -2,9 +2,8 @@
   import type { MusicTabReadProgress } from "$lib/api/music";
   import ProgressBar from "$lib/components/ui/ProgressBar.svelte";
   import WelcomePlaylistReadScene, {
-    PLAYLIST_READ_SCENE_MAX_HEIGHT,
+    PLAYLIST_READ_SCENE_HEIGHT,
     PLAYLIST_READ_SCENE_MAX_WIDTH,
-    PLAYLIST_READ_SCENE_MIN_HEIGHT,
     PLAYLIST_READ_SCENE_MIN_WIDTH,
   } from "$lib/components/vault/welcome/WelcomePlaylistReadScene.svelte";
   import WelcomeScene from "$lib/components/vault/welcome/WelcomeScene.svelte";
@@ -23,6 +22,9 @@
     class?: string;
   } = $props();
 
+  /** The scene ends on an ordinary page, which needs no time to be looked at. */
+  const SCENE_HOLD_MS = 900;
+
   const { t } = getLocalization();
   /** The share of the songs that is read, or null while the page has not stated how many it holds. */
   const share = $derived(progress?.phase === "reading" && progress.total ? progress.read / progress.total : null);
@@ -37,23 +39,24 @@
 
 {#if reading || opensPage}
   <div class={["flex min-w-0 flex-col gap-3 leading-relaxed text-foreground", className]} data-playlist-read={reading ? "reading" : "explained"}>
-    {#if reading}
-      <div class="flex flex-col gap-2">
+    <!-- Beside the scene, the explanation and the progress take the same room, so the scene stays in place as a read starts. -->
+    <div class={["flex flex-col gap-2", opensPage && "min-h-12"]}>
+      {#if reading}
         <p role="status" class="tabular-nums">{status}</p>
         <ProgressBar value={share} label={t("musicPlaylistRead.opening")} />
-      </div>
-    {:else}
-      <p>{t("musicPlaylistRead.explanation")}</p>
-    {/if}
+      {:else}
+        <p>{t("musicPlaylistRead.explanation")}</p>
+      {/if}
+    </div>
     {#if opensPage}
       <WelcomeScene
-        class="h-80 w-full"
+        class="h-96 w-full"
         minWidth={PLAYLIST_READ_SCENE_MIN_WIDTH}
         maxWidth={PLAYLIST_READ_SCENE_MAX_WIDTH}
-        minHeight={PLAYLIST_READ_SCENE_MIN_HEIGHT}
-        maxHeight={PLAYLIST_READ_SCENE_MAX_HEIGHT}
+        minHeight={PLAYLIST_READ_SCENE_HEIGHT}
         duration={PLAYLIST_READ_BEATS.end}
-        still={PLAYLIST_READ_BEATS.readEnd}
+        hold={SCENE_HOLD_MS}
+        still={PLAYLIST_READ_BEATS.readStart}
         ownZoom
         description={t("musicPlaylistRead.sceneDescription")}
       >

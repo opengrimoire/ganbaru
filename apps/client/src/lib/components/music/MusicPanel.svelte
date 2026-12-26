@@ -1342,15 +1342,9 @@
     titleId="music-tab-access-title"
     size="large"
     onDismiss={() => { accessService = null; }}
+    onClose={() => { accessService = null; }}
   >
     <MusicTabAccessGuide service={accessService} onGranted={() => { accessService = null; }} />
-    {#snippet footer()}
-      <button
-        type="button"
-        class="inline-flex min-h-12 items-center rounded-md border border-border bg-card px-4 text-sm font-medium text-foreground hover:bg-accent"
-        onclick={() => { accessService = null; }}
-      >{t("common.close")}</button>
-    {/snippet}
   </MusicBuilderDialog>
 {/if}
 

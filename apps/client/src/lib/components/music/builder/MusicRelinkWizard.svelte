@@ -51,6 +51,8 @@
   size="large"
   dismissDisabled={step === "applying"}
   onDismiss={() => { void close(); }}
+  onClose={() => { void close(); }}
+  footer={step === "review" || step === "applying" ? actions : undefined}
 >
     <div class="relink-scroll">
       {#if step === "choose"}
@@ -72,11 +74,11 @@
       {/if}
       {#if error}<Notice class="mt-3 text-sm" message={error} />{/if}
     </div>
-    {#snippet footer()}
-      <button type="button" onclick={() => { void close(); }} disabled={step === "applying"} class="min-h-10 rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">{t("music.builder.cancel")}</button>
-      {#if step === "review" || step === "applying"}<button type="button" onclick={() => { void apply(); }} disabled={!everyAmbiguityResolved || step === "applying"} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{t("music.builder.applyRelink")}</button>{/if}
-    {/snippet}
 </MusicBuilderDialog>
+
+{#snippet actions()}
+  <button type="button" onclick={() => { void apply(); }} disabled={!everyAmbiguityResolved || step === "applying"} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{t("music.builder.applyRelink")}</button>
+{/snippet}
 
 <style>
   .relink-scroll { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent; }

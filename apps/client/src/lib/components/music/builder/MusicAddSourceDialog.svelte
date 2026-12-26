@@ -43,15 +43,20 @@
   let resolveRequest = 0;
   let linkInput = $state<HTMLInputElement | null>(null);
   let skipButton = $state<HTMLButtonElement | null>(null);
-  let cancelButton = $state<HTMLButtonElement | null>(null);
+  let content = $state<HTMLElement | null>(null);
   /** Whether the dialog shows how to turn on the service, before the link or after a read needed it. */
   let turningOnAccess = $state(untrack(() => kind !== "local-root" && startsWithMusicTabAccess(kind)));
   /** The kind of the typed link, or null while it is not a link of the service. */
   const linkKind = $derived(service && link.trim() ? controller.parseOnlineInput(service, link).source?.kind ?? null : null);
   const readsPlaylist = $derived(linkKind === "youtube-playlist" || linkKind === "spotify-playlist");
+  /** Every Spotify link explains the read at once, and a YouTube playlist, which opens nothing in front, only follows it. */
+  const showsPlaylistRead = $derived(!turningOnAccess && !preview && (service === "spotify" || readsPlaylist));
   /** Spotify needs the room of its guides from the start, so the dialog does not change its width between them. */
   const large = $derived(preview !== null || turningOnAccess || service === "spotify");
   const isPlaylist = $derived(preview?.kind === "youtube-playlist" || preview?.kind === "spotify-playlist");
+
+  /** Every Spotify link is read in the browser, so only YouTube can go on without its access. */
+  const hasActions = $derived(!service || (turningOnAccess ? service === "youtube" : preview !== null));
 
   function dialogTitle(): string {
     if (!service) return t("music.builder.localFolder");
@@ -69,7 +74,7 @@
   async function showAccessGuide(): Promise<void> {
     turningOnAccess = true;
     await tick();
-    (skipButton ?? cancelButton)?.focus();
+    (skipButton ?? content)?.focus();
   }
 
   async function chooseLocal(): Promise<void> {
@@ -161,8 +166,11 @@
   size={large ? "large" : "small"}
   dismissDisabled={controller.busy || controller.resolving || saving}
   onDismiss={onClose}
+  onClose={cancel}
+  closeDisabled={controller.busy || saving}
+  footer={hasActions ? actions : undefined}
 >
-  <div class="source-dialog-scroll" data-add-source-kind={kind}>
+  <div bind:this={content} class="source-dialog-scroll outline-none" tabindex="-1" data-add-source-kind={kind}>
     {#if !service}
       {#if localSelection}
         <div class="rounded-md bg-secondary/55 p-3">
@@ -187,35 +195,34 @@
         <div class="mt-4"><MusicOnlineSourcePreviewPanel {preview} onReadAgain={() => { void resolveLink(); }} /></div>
         {#if isPlaylist}<label class="mt-4 block"><span class="mb-1.5 block text-xs font-medium">{t("music.builder.sourceName")}</span><input bind:value={name} class="source-input field" maxlength="200" /></label>{/if}
         {#if isPlaylist && preview.duplicateCount > 0}<p class="mt-2 text-xs text-muted-foreground">{t("music.builder.knownDuplicates", preview.duplicateCount)}</p>{/if}
-      {:else if readsPlaylist}
-        <MusicPlaylistReadGuide opensPage={linkKind === "spotify-playlist"} reading={controller.resolving} progress={controller.resolutionProgress} />
       {/if}
     {/if}
     {#if error}<Notice class="mt-3 text-sm" message={error} />{/if}
-  </div>
-
-  {#snippet footer()}
-    <button bind:this={cancelButton} type="button" onclick={cancel} disabled={controller.busy || saving} class="source-cancel">{t("music.builder.cancel")}</button>
-    {#if kind === "local-root"}
-      <button type="button" onclick={() => { void saveLocal(); }} disabled={!localSelection || !name.trim() || localRelationship === "duplicate" || saving} class="source-save">{t("music.builder.saveAndScan")}</button>
-    {:else if turningOnAccess}
-      <!-- Every Spotify link is read in the browser, so nothing can go on without the access. -->
-      {#if service === "youtube"}<button bind:this={skipButton} type="button" onclick={() => { void showLink(); }} class="source-cancel">{t("music.tabAccess.skip")}</button>{/if}
-    {:else if preview}
-      <button type="button" onclick={() => { void saveOnline(); }} disabled={saving} class="source-save">{t("music.builder.addToLibrary")}</button>
+    {#if showsPlaylistRead}
+      <MusicPlaylistReadGuide opensPage={service === "spotify"} reading={controller.resolving && readsPlaylist} progress={controller.resolutionProgress} />
     {/if}
-  {/snippet}
+  </div>
 </MusicBuilderDialog>
+
+{#snippet actions()}
+  {#if kind === "local-root"}
+    <button type="button" onclick={() => { void saveLocal(); }} disabled={!localSelection || !name.trim() || localRelationship === "duplicate" || saving} class="source-save">{t("music.builder.saveAndScan")}</button>
+  {:else if turningOnAccess}
+    <button bind:this={skipButton} type="button" onclick={() => { void showLink(); }} class="source-skip">{t("music.tabAccess.skip")}</button>
+  {:else}
+    <button type="button" onclick={() => { void saveOnline(); }} disabled={saving} class="source-save">{t("music.builder.addToLibrary")}</button>
+  {/if}
+{/snippet}
 
 <style>
   .source-dialog-scroll { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent; }
   .source-action { border-radius: var(--floating-item-radius); }
   .source-input { width: 100%; padding-inline: 0.75rem; color: var(--foreground); font-size: calc(0.875rem * var(--type-scale)); }
-  .source-action, .source-save, .source-cancel { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; border: 1px solid var(--border); padding-inline: 0.95rem; font-size: calc(0.875rem * var(--type-scale)); font-weight: 500; white-space: nowrap; }
+  .source-action, .source-save, .source-skip { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; border: 1px solid var(--border); padding-inline: 0.95rem; font-size: calc(0.875rem * var(--type-scale)); font-weight: 500; white-space: nowrap; }
   .source-action { background: var(--primary); color: var(--primary-foreground); }
-  .source-save, .source-cancel { min-height: 3rem; border-radius: 0.375rem; padding-block: 0.5rem; }
+  .source-save, .source-skip { min-height: var(--control-height); border-radius: 0.375rem; }
   .source-save { background: var(--primary); color: var(--primary-foreground); }
-  .source-cancel { background: var(--card); color: var(--foreground); }
-  .source-cancel:hover { background: var(--accent); }
+  .source-skip { background: var(--card); color: var(--foreground); }
+  .source-skip:hover { background: var(--accent); }
   .source-action:disabled, .source-save:disabled { opacity: 0.45; }
 </style>

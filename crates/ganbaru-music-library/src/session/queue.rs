@@ -152,7 +152,7 @@ fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String>
 }
 
 /// Availability used by the queue policy: the device observation for local files, and the replicated
-/// resolution state for YouTube videos, so a video resolved on one device plays on every online device.
+/// resolution state for online media, so media resolved on one device plays on every online device.
 fn row_availability(
     local: bool,
     observed: &str,
@@ -214,7 +214,12 @@ fn row_entry(
     )?;
     let weight =
         MusicWeight::try_from(row.weight.as_deref().unwrap_or("normal")).map_err(validation)?;
-    let bound = !local || path.is_some();
+    // Only local files and YouTube videos have a player.
+    let bound = if local {
+        path.is_some()
+    } else {
+        row.youtube_video_id.is_some()
+    };
     Ok(SessionQueueEntry {
         item_id: Some(row.item_id),
         membership_id: row.membership_id,

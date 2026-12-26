@@ -1,5 +1,10 @@
-use crate::identity::{collection_id, youtube_item_id, youtube_playlist_identity_key};
-use sqlx::{Sqlite, SqlitePool, Transaction};
+//! Checks and saves the YouTube videos and playlists that the user adds.
+
+use crate::online::{
+    self, OnlineMedia, OnlineService, OnlineSnapshot, validate_duration, validate_playlist_name,
+    validate_text, validate_time,
+};
+use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 
 use super::*;
@@ -22,16 +27,7 @@ pub async fn duplicate_video_count(
     for (index, video_id) in unique.iter().enumerate() {
         validate_video_id(video_id, &format!("videoIds[{index}]"))?;
     }
-    let encoded = serde_json::to_string(&unique)
-        .map_err(|error| MusicLibraryError::runtime("encode YouTube ids", error))?;
-    sqlx::query_scalar(
-        "SELECT COUNT(*) FROM music_library_items
-         WHERE youtube_video_id IN (SELECT value FROM json_each(?))",
-    )
-    .bind(encoded)
-    .fetch_one(pool)
-    .await
-    .map_err(|error| MusicLibraryError::database("count known YouTube videos", error))
+    online::duplicate_count(pool, OnlineService::YouTube, &unique).await
 }
 
 /// Returns whether the library has any YouTube video.
@@ -53,16 +49,13 @@ pub async fn upsert_video(
     request: MusicYouTubeVideoWrite,
 ) -> MusicLibraryResult<MusicWriteReceipt> {
     validate_video_write(&request)?;
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|error| MusicLibraryError::database("begin YouTube video save", error))?;
-    let receipt = save_video(&mut transaction, &request).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|error| MusicLibraryError::database("commit YouTube video save", error))?;
-    Ok(receipt)
+    online::upsert(
+        pool,
+        OnlineService::YouTube,
+        &video_media(&request),
+        request.resolved_at_ms,
+    )
+    .await
 }
 
 /// Saves what playback reports about a video that the library still has, and returns whether the
@@ -77,43 +70,24 @@ pub async fn update_video(
     request: MusicYouTubeVideoWrite,
 ) -> MusicLibraryResult<bool> {
     validate_video_write(&request)?;
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|error| MusicLibraryError::database("begin YouTube video report", error))?;
-    let known_version: Option<i64> =
-        sqlx::query_scalar("SELECT version FROM music_library_items WHERE youtube_video_id = ?")
-            .bind(&request.video_id)
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(|error| MusicLibraryError::database("find reported YouTube video", error))?;
-    let Some(known_version) = known_version else {
-        return Ok(false);
-    };
-    let receipt = save_video(&mut transaction, &request).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|error| MusicLibraryError::database("commit YouTube video report", error))?;
-    Ok(receipt.version != known_version)
+    online::update(
+        pool,
+        OnlineService::YouTube,
+        &video_media(&request),
+        request.resolved_at_ms,
+    )
+    .await
 }
 
-async fn save_video(
-    transaction: &mut Transaction<'_, Sqlite>,
-    request: &MusicYouTubeVideoWrite,
-) -> MusicLibraryResult<MusicWriteReceipt> {
-    let item_id = canonical_youtube_item_id(transaction, &request.video_id).await?;
-    upsert_video_row(transaction, &item_id, request, VideoWriteOrigin::Video).await?;
-    super::search::refresh_item(transaction, &item_id).await?;
-    let version: i64 = sqlx::query_scalar("SELECT version FROM music_library_items WHERE id = ?")
-        .bind(&item_id)
-        .fetch_one(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("load saved YouTube video", error))?;
-    Ok(MusicWriteReceipt {
-        id: item_id,
-        version,
-    })
+fn video_media(request: &MusicYouTubeVideoWrite) -> OnlineMedia<'_> {
+    OnlineMedia {
+        media_id: &request.video_id,
+        title: &request.title,
+        artist: &request.channel,
+        duration_ms: request.duration_ms,
+        cover_id: None,
+        resolution_state: request.resolution_state,
+    }
 }
 
 pub async fn apply_playlist_snapshot(
@@ -121,425 +95,49 @@ pub async fn apply_playlist_snapshot(
     request: MusicYouTubePlaylistSnapshotWrite,
 ) -> MusicLibraryResult<MusicYouTubeSnapshotResult> {
     validate_playlist_snapshot(&request)?;
-    let mut seen = HashSet::new();
-    let unique_video_ids = request
-        .video_ids
-        .iter()
-        .filter(|video_id| seen.insert(video_id.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
-    let repeated_video_count = request.video_ids.len() - unique_video_ids.len();
     let metadata = request
         .videos
         .iter()
         .map(|video| (video.video_id.as_str(), video))
         .collect::<HashMap<_, _>>();
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|error| MusicLibraryError::database("begin YouTube playlist snapshot", error))?;
-    let (collection_id, generation) = upsert_collection(&mut transaction, &request).await?;
-    let mut newly_discovered_count = 0_i64;
-    for (position, video_id) in unique_video_ids.iter().enumerate() {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM music_library_items WHERE youtube_video_id = ?)",
-        )
-        .bind(video_id)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("match YouTube playlist video", error))?;
-        if !exists {
-            newly_discovered_count += 1;
-        }
-        let item_id = canonical_youtube_item_id(&mut transaction, video_id).await?;
-        let video_metadata = metadata.get(video_id.as_str());
-        upsert_video_row(
-            &mut transaction,
-            &item_id,
-            &MusicYouTubeVideoWrite {
-                video_id: video_id.clone(),
-                title: video_metadata.map_or_else(String::new, |video| video.title.clone()),
-                channel: video_metadata.map_or_else(String::new, |video| video.channel.clone()),
-                duration_ms: video_metadata.and_then(|video| video.duration_ms),
-                resolution_state: if video_metadata.is_some() {
+    let media = request
+        .video_ids
+        .iter()
+        .map(|video_id| {
+            let video = metadata.get(video_id.as_str());
+            OnlineMedia {
+                media_id: video_id,
+                title: video.map_or("", |video| &video.title),
+                artist: video.map_or("", |video| &video.channel),
+                duration_ms: video.and_then(|video| video.duration_ms),
+                cover_id: None,
+                resolution_state: if video.is_some() {
                     MusicYouTubeResolutionState::Ready
                 } else {
                     MusicYouTubeResolutionState::Resolving
                 },
-                resolved_at_ms: request.resolved_at_ms,
-            },
-            VideoWriteOrigin::PlaylistSnapshot,
-        )
-        .await?;
-        sqlx::query(
-            "INSERT INTO music_source_collection_items
-                (collection_id, item_id, source_position, first_discovered_at_ms,
-                 last_seen_generation, missing_from_latest_snapshot, sync_key)
-             VALUES (?, ?, ?, ?, ?, 0, ?)
-             ON CONFLICT(collection_id, item_id) DO UPDATE SET
-                source_position = excluded.source_position,
-                last_seen_generation = excluded.last_seen_generation,
-                missing_from_latest_snapshot = 0",
-        )
-        .bind(&collection_id)
-        .bind(&item_id)
-        .bind(position as i64)
-        .bind(request.resolved_at_ms)
-        .bind(generation)
-        .bind(ganbaru_music::sync_keys::collection_item_key(
-            &collection_id,
-            &item_id,
-        )?)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("save YouTube playlist order", error))?;
-        super::search::refresh_item(&mut transaction, &item_id).await?;
-    }
-    if request.partial {
-        order_unlisted_items(
-            &mut transaction,
-            &collection_id,
-            generation,
-            unique_video_ids.len(),
-        )
-        .await?;
-    } else {
-        mark_unlisted_items_missing(&mut transaction, &collection_id, generation).await?;
-    }
-    sqlx::query(
-        "UPDATE music_source_collections
-         SET refresh_state = 'idle', last_successful_refresh_at_ms = ?,
-             previous_successful_refresh_at_ms = last_successful_refresh_at_ms,
-             last_refresh_error_code = NULL, snapshot_generation = ?
-         WHERE id = ?",
-    )
-    .bind(request.resolved_at_ms)
-    .bind(generation)
-    .bind(&collection_id)
-    .execute(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("complete YouTube playlist refresh", error))?;
-    resolve_collection_failures(&mut transaction, &collection_id, request.resolved_at_ms).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|error| MusicLibraryError::database("commit YouTube playlist snapshot", error))?;
-    Ok(MusicYouTubeSnapshotResult {
-        collection_id,
-        canonical_item_count: unique_video_ids.len() as i64,
-        newly_discovered_count,
-        repeated_video_count: repeated_video_count as i64,
-        generation,
-    })
-}
-
-async fn mark_unlisted_items_missing(
-    transaction: &mut Transaction<'_, Sqlite>,
-    collection_id: &str,
-    generation: i64,
-) -> MusicLibraryResult<()> {
-    sqlx::query(
-        "UPDATE music_source_collection_items
-         SET missing_from_latest_snapshot = 1
-         WHERE collection_id = ? AND last_seen_generation < ?",
-    )
-    .bind(collection_id)
-    .bind(generation)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("reconcile YouTube playlist snapshot", error))?;
-    Ok(())
-}
-
-/// Places the present items that a partial snapshot does not list after the listed ones, in their
-/// existing order. Positions sync, so rows that keep theirs are not written.
-async fn order_unlisted_items(
-    transaction: &mut Transaction<'_, Sqlite>,
-    collection_id: &str,
-    generation: i64,
-    listed_count: usize,
-) -> MusicLibraryResult<()> {
-    sqlx::query(
-        "UPDATE music_source_collection_items AS target
-         SET source_position = ordered.position
-         FROM (
-            SELECT item_id,
-                   ? + ROW_NUMBER() OVER (ORDER BY source_position, item_id) - 1 AS position
-            FROM music_source_collection_items
-            WHERE collection_id = ? AND last_seen_generation < ?
-              AND missing_from_latest_snapshot = 0
-         ) AS ordered
-         WHERE target.collection_id = ? AND target.item_id = ordered.item_id
-           AND target.source_position <> ordered.position",
-    )
-    .bind(listed_count as i64)
-    .bind(collection_id)
-    .bind(generation)
-    .bind(collection_id)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("order unlisted YouTube videos", error))?;
-    Ok(())
-}
-
-/// What asks for a YouTube video row to be written.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum VideoWriteOrigin {
-    /// A save for one video: playback starting or reporting its metadata or failure, or the user
-    /// adding it. It records the resolution it carries, except that `resolving` never replaces
-    /// `ready`.
-    Video,
-    /// A playlist refresh naming the video. It never replaces a resolution already recorded;
-    /// only playing the video resolves it again.
-    PlaylistSnapshot,
-}
-
-/// The resolution state a write leaves, or `None` when the stored one stays.
-fn next_resolution_state(
-    origin: VideoWriteOrigin,
-    stored: Option<MusicYouTubeResolutionState>,
-    requested: MusicYouTubeResolutionState,
-) -> Option<MusicYouTubeResolutionState> {
-    let stored_resolving =
-        stored.is_none_or(|state| state == MusicYouTubeResolutionState::Resolving);
-    let keeps_stored = match origin {
-        VideoWriteOrigin::Video => {
-            requested == MusicYouTubeResolutionState::Resolving
-                && stored == Some(MusicYouTubeResolutionState::Ready)
-        }
-        VideoWriteOrigin::PlaylistSnapshot => !stored_resolving,
-    };
-    (!keeps_stored).then_some(requested)
-}
-
-async fn upsert_video_row(
-    transaction: &mut Transaction<'_, Sqlite>,
-    item_id: &str,
-    request: &MusicYouTubeVideoWrite,
-    origin: VideoWriteOrigin,
-) -> MusicLibraryResult<()> {
-    let supplied_title = request.title.trim();
-    // Metadata is resolved once a ready video supplies its own title; a placeholder named by
-    // its video id loses to it when devices write both concurrently.
-    let supplies_metadata = request.resolution_state == MusicYouTubeResolutionState::Ready
-        && !supplied_title.is_empty();
-    let stored_title = if supplied_title.is_empty() {
-        request.video_id.as_str()
-    } else {
-        supplied_title
-    };
-    let availability = match request.resolution_state {
-        MusicYouTubeResolutionState::Ready => "available",
-        MusicYouTubeResolutionState::Resolving => "unknown",
-        MusicYouTubeResolutionState::Unavailable => "unavailable",
-    };
-    let existing =
-        sqlx::query_as::<_, (String, String, String, Option<i64>, Option<String>, bool)>(
-            "SELECT id, original_title, original_artist, duration_ms, youtube_resolution_state,
-                metadata_resolved
-         FROM music_library_items WHERE youtube_video_id = ?",
-        )
-        .bind(&request.video_id)
-        .fetch_optional(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("load canonical YouTube video", error))?;
-    let Some((existing_id, title, artist, duration_ms, state, metadata_resolved)) = existing else {
-        sqlx::query(
-            "INSERT INTO music_library_items
-                (id, identity_key, source_kind, media_kind, youtube_video_id,
-                 original_title, original_artist, duration_ms, metadata_resolved, availability,
-                 youtube_resolution_state, discovered_at_ms, updated_at_ms)
-             VALUES (?, ?, 'youtube-video', 'video', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(item_id)
-        .bind(format!("youtube:video:{}", request.video_id))
-        .bind(&request.video_id)
-        .bind(stored_title)
-        .bind(request.channel.trim())
-        .bind(request.duration_ms)
-        .bind(supplies_metadata)
-        .bind(availability)
-        .bind(request.resolution_state.as_ref())
-        .bind(request.resolved_at_ms)
-        .bind(request.resolved_at_ms)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("save canonical YouTube video", error))?;
-        return Ok(());
-    };
-    let resolution = next_resolution_state(
-        origin,
-        resolution_state(state.as_deref())?,
-        request.resolution_state,
-    );
-    let next_metadata_resolved = metadata_resolved || supplies_metadata;
-    let next_title = if supplied_title.is_empty() {
-        title.as_str()
-    } else {
-        supplied_title
-    };
-    let supplied_artist = request.channel.trim();
-    let next_artist = if supplied_artist.is_empty() {
-        artist.as_str()
-    } else {
-        supplied_artist
-    };
-    let next_duration = request.duration_ms.or(duration_ms);
-    let next_state = resolution.map_or(state, |resolution| Some(resolution.as_ref().to_string()));
-    sqlx::query(
-        "UPDATE music_library_items
-         SET original_title = ?, original_artist = ?, duration_ms = ?, metadata_resolved = ?,
-             youtube_resolution_state = ?, updated_at_ms = ?, version = version + 1
-         WHERE id = ?
-           AND (original_title, original_artist, duration_ms, metadata_resolved,
-                youtube_resolution_state)
-               IS NOT (?, ?, ?, ?, ?)",
-    )
-    .bind(next_title)
-    .bind(next_artist)
-    .bind(next_duration)
-    .bind(next_metadata_resolved)
-    .bind(next_state.as_deref())
-    .bind(request.resolved_at_ms)
-    .bind(&existing_id)
-    .bind(next_title)
-    .bind(next_artist)
-    .bind(next_duration)
-    .bind(next_metadata_resolved)
-    .bind(next_state.as_deref())
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("save canonical YouTube video", error))?;
-    if resolution.is_some() {
-        // Availability is observed by this device, so it changes without advancing the item.
-        sqlx::query(
-            "UPDATE music_library_items SET availability = ?
-             WHERE id = ? AND availability IS NOT ?",
-        )
-        .bind(availability)
-        .bind(&existing_id)
-        .bind(availability)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("save YouTube video availability", error))?;
-    }
-    Ok(())
-}
-
-/// Ensures the playlist's collection and returns its id and next snapshot generation.
-async fn upsert_collection(
-    transaction: &mut Transaction<'_, Sqlite>,
-    request: &MusicYouTubePlaylistSnapshotWrite,
-) -> MusicLibraryResult<(String, i64)> {
-    let collection_id = ensure_collection(
-        transaction,
-        &request.playlist_id,
-        &request.name,
-        request.resolved_at_ms,
+            }
+        })
+        .collect();
+    let outcome = online::apply_snapshot(
+        pool,
+        OnlineService::YouTube,
+        &OnlineSnapshot {
+            playlist_id: &request.playlist_id,
+            name: &request.name,
+            media,
+            partial: request.partial,
+            resolved_at_ms: request.resolved_at_ms,
+        },
     )
     .await?;
-    let generation = sqlx::query_scalar(
-        "SELECT snapshot_generation + 1 FROM music_source_collections WHERE id = ?",
-    )
-    .bind(&collection_id)
-    .fetch_one(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("allocate YouTube snapshot generation", error))?;
-    Ok((collection_id, generation))
-}
-
-/// Finds the collection that mirrors `playlist_id`, or creates it under the derived collection
-/// key, and marks it running on this device. The table check ties a YouTube collection's
-/// identity key to its playlist id, so the playlist id alone finds it.
-async fn ensure_collection(
-    transaction: &mut Transaction<'_, Sqlite>,
-    playlist_id: &str,
-    name: &str,
-    at_ms: i64,
-) -> MusicLibraryResult<String> {
-    let identity_key = youtube_playlist_identity_key(playlist_id);
-    let existing: Option<(String, i64)> = sqlx::query_as(
-        "SELECT id, discovery_enabled FROM music_source_collections
-         WHERE kind = 'youtube-playlist' AND youtube_playlist_id = ?",
-    )
-    .bind(playlist_id)
-    .fetch_optional(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("match YouTube source collection", error))?;
-    let collection_id = match existing {
-        Some((_, 0)) => {
-            return Err(MusicLibraryError::conflict(
-                "discovery is disabled for this YouTube source",
-            ));
-        }
-        Some((id, _)) => {
-            sqlx::query(
-                "UPDATE music_source_collections
-                 SET name = ?, updated_at_ms = ?, version = version + 1
-                 WHERE id = ? AND name IS NOT ?",
-            )
-            .bind(name.trim())
-            .bind(at_ms)
-            .bind(&id)
-            .bind(name.trim())
-            .execute(&mut **transaction)
-            .await
-            .map_err(|error| {
-                MusicLibraryError::database("rename YouTube source collection", error)
-            })?;
-            id
-        }
-        None => {
-            let id = crate::identity::creatable_key(
-                transaction,
-                crate::identity::RetirableTable::Collections,
-                collection_id(&identity_key),
-            )
-            .await?;
-            sqlx::query(
-                "INSERT INTO music_source_collections
-                    (id, kind, identity_key, name, youtube_playlist_id, created_at_ms, updated_at_ms)
-                 VALUES (?, 'youtube-playlist', ?, ?, ?, ?, ?)",
-            )
-            .bind(&id)
-            .bind(&identity_key)
-            .bind(name.trim())
-            .bind(playlist_id)
-            .bind(at_ms)
-            .bind(at_ms)
-            .execute(&mut **transaction)
-            .await
-            .map_err(|error| super::writes::map_database_error("create YouTube source collection", error))?;
-            id
-        }
-    };
-    sqlx::query(
-        "UPDATE music_source_collections
-         SET refresh_state = 'running', last_refresh_error_code = NULL WHERE id = ?",
-    )
-    .bind(&collection_id)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("start YouTube source refresh", error))?;
-    Ok(collection_id)
-}
-
-async fn resolve_collection_failures(
-    transaction: &mut Transaction<'_, Sqlite>,
-    collection_id: &str,
-    resolved_at_ms: i64,
-) -> MusicLibraryResult<()> {
-    sqlx::query(
-        "UPDATE music_refresh_jobs SET status_message = 'A later refresh succeeded.',
-             updated_at_ms = ?
-         WHERE source_collection_id = ? AND kind = 'youtube-playlist' AND state = 'failed'",
-    )
-    .bind(resolved_at_ms)
-    .bind(collection_id)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("resolve YouTube source failures", error))?;
-    Ok(())
+    Ok(MusicYouTubeSnapshotResult {
+        collection_id: outcome.collection_id,
+        canonical_item_count: outcome.canonical_item_count,
+        newly_discovered_count: outcome.newly_discovered_count,
+        repeated_video_count: outcome.repeated_count,
+        generation: outcome.generation,
+    })
 }
 
 fn validate_video_write(request: &MusicYouTubeVideoWrite) -> MusicLibraryResult<()> {
@@ -550,20 +148,12 @@ fn validate_video_write(request: &MusicYouTubeVideoWrite) -> MusicLibraryResult<
     validate_duration(request.duration_ms, "durationMs")
 }
 
-fn validate_duration(duration_ms: Option<i64>, field: &str) -> MusicLibraryResult<()> {
-    if duration_ms.is_some_and(|duration| duration < 0) {
-        return Err(MusicLibraryError::validation(
-            field,
-            "must be zero or greater",
-        ));
-    }
-    Ok(())
-}
-
 fn validate_playlist_snapshot(
     request: &MusicYouTubePlaylistSnapshotWrite,
 ) -> MusicLibraryResult<()> {
-    validate_collection_fields(&request.playlist_id, &request.name, request.resolved_at_ms)?;
+    validate_playlist_id(&request.playlist_id)?;
+    validate_playlist_name(&request.name, MAX_YOUTUBE_TITLE_CHARS)?;
+    validate_time(request.resolved_at_ms, "timestamp")?;
     if request.video_ids.len() > MAX_YOUTUBE_PLAYLIST_ITEMS {
         return Err(MusicLibraryError::validation(
             "videoIds",
@@ -604,11 +194,7 @@ fn validate_playlist_snapshot(
     Ok(())
 }
 
-fn validate_collection_fields(
-    playlist_id: &str,
-    name: &str,
-    timestamp: i64,
-) -> MusicLibraryResult<()> {
+fn validate_playlist_id(playlist_id: &str) -> MusicLibraryResult<()> {
     if playlist_id.len() < 6
         || playlist_id.len() > 100
         || !playlist_id
@@ -620,13 +206,7 @@ fn validate_collection_fields(
             "is not a supported YouTube playlist id",
         ));
     }
-    if name.trim().is_empty() || name.chars().count() > MAX_YOUTUBE_TITLE_CHARS {
-        return Err(MusicLibraryError::validation(
-            "name",
-            "is required and exceeds the title limit",
-        ));
-    }
-    validate_time(timestamp, "timestamp")
+    Ok(())
 }
 
 fn validate_video_id(video_id: &str, field: &str) -> MusicLibraryResult<()> {
@@ -643,52 +223,10 @@ fn validate_video_id(video_id: &str, field: &str) -> MusicLibraryResult<()> {
     Ok(())
 }
 
-fn validate_text(value: &str, field: &str, max_chars: usize) -> MusicLibraryResult<()> {
-    if value.chars().count() > max_chars {
-        return Err(MusicLibraryError::validation(
-            field,
-            format!("exceeds the {max_chars} character limit"),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_time(value: i64, field: &str) -> MusicLibraryResult<()> {
-    if value <= 0 {
-        return Err(MusicLibraryError::validation(
-            field,
-            "must be a positive Unix epoch millisecond value",
-        ));
-    }
-    Ok(())
-}
-
-async fn canonical_youtube_item_id(
-    transaction: &mut Transaction<'_, Sqlite>,
-    video_id: &str,
-) -> MusicLibraryResult<String> {
-    let existing: Option<String> =
-        sqlx::query_scalar("SELECT id FROM music_library_items WHERE youtube_video_id = ?")
-            .bind(video_id)
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(|error| MusicLibraryError::database("match canonical YouTube video", error))?;
-    match existing {
-        Some(item_id) => Ok(item_id),
-        None => {
-            crate::identity::creatable_key(
-                transaction,
-                crate::identity::RetirableTable::Items,
-                youtube_item_id(video_id),
-            )
-            .await
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::{collection_id, youtube_item_id, youtube_playlist_identity_key};
 
     async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()

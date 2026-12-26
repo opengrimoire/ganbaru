@@ -1,24 +1,25 @@
 use super::*;
+use ganbaru_sync::domains::music::spotify_playlist_id;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use std::collections::HashMap;
 
 /// SQL predicate over `item` that matches the native queue policy: a local file plays when this
-/// device observed it available, and a YouTube video plays unless its replicated resolution state
-/// is `unavailable`. Device availability of a YouTube video is never used, so every device counts a
-/// synced video the same way.
+/// device observed it available, and an online item plays unless its replicated resolution state is
+/// `unavailable`. Device availability of an online item is never used, so every device counts a
+/// synced item the same way.
 macro_rules! item_playable_sql {
     () => {
-        "(CASE WHEN item.source_kind = 'youtube-video'
+        "(CASE WHEN item.source_kind <> 'local-file'
               THEN COALESCE(item.youtube_resolution_state, '') <> 'unavailable'
               ELSE item.availability = 'available' END)"
     };
 }
 
 /// SQL predicate over `item` for items that need review attention: a local file by its device
-/// availability, and a YouTube video by its replicated resolution state.
+/// availability, and an online item by its replicated resolution state.
 macro_rules! item_issue_sql {
     () => {
-        "(CASE WHEN item.source_kind = 'youtube-video'
+        "(CASE WHEN item.source_kind <> 'local-file'
               THEN COALESCE(item.youtube_resolution_state, '') = 'unavailable'
               ELSE item.availability IN ('missing', 'ambiguous', 'unavailable') END)"
     };
@@ -27,7 +28,7 @@ macro_rules! item_issue_sql {
 /// SQL predicate over `item` for items that cannot play here, counted as unavailable.
 macro_rules! item_unavailable_sql {
     () => {
-        "(CASE WHEN item.source_kind = 'youtube-video'
+        "(CASE WHEN item.source_kind <> 'local-file'
               THEN COALESCE(item.youtube_resolution_state, '') = 'unavailable'
               ELSE item.availability = 'unavailable' END)"
     };
@@ -80,6 +81,7 @@ pub async fn playlist_playback_entries(
             item.identity_key,
             item.source_kind,
             item.youtube_video_id,
+            item.spotify_image_id,
             item.youtube_resolution_state,
             COALESCE(NULLIF(item.title_override, ''), item.original_title) AS title,
             item.original_artwork_identity,
@@ -299,7 +301,7 @@ fn group_expression(group_by: MusicGroupBy) -> Option<&'static str> {
              THEN 'unknown' ELSE COALESCE(item.album_override, item.original_album) END",
         ),
         MusicGroupBy::Folder => Some(
-            "CASE WHEN item.source_kind = 'youtube-video' THEN 'Online'
+            "CASE WHEN item.source_kind <> 'local-file' THEN 'Online'
              ELSE COALESCE((
                  SELECT CASE
                      WHEN instr(replace(location.relative_path, '\\', '/'), '/') > 0
@@ -363,6 +365,7 @@ pub async fn item_window(
             ), '[]') AS source_collection_ids_json,
             item.original_artwork_identity,
             item.artwork_override,
+            item.spotify_image_id,
             item.youtube_resolution_state,
             item.duration_ms, item.availability, item.review_state,
             item.discovered_at_ms, item.updated_at_ms, item.version,
@@ -487,7 +490,7 @@ pub async fn playlist_summaries(
                           AND (snooze.scope = 'all-playlists' OR snooze.playlist_id = playlist.id)
                     ) THEN 1 ELSE 0 END) AS snoozed_count,
                 SUM(CASE WHEN item.source_kind = 'local-file' THEN 1 ELSE 0 END) AS local_count,
-                SUM(CASE WHEN item.source_kind = 'youtube-video' THEN 1 ELSE 0 END) AS online_count,
+                SUM(CASE WHEN item.source_kind <> 'local-file' THEN 1 ELSE 0 END) AS online_count,
                 playlist.version
          FROM music_playlists AS playlist
          LEFT JOIN music_playlist_memberships AS membership ON membership.playlist_id = playlist.id
@@ -550,6 +553,7 @@ pub async fn playlist_summaries(
 struct SourceSummaryRow {
     id: String,
     kind: String,
+    identity_key: String,
     name: String,
     refresh_state: String,
     last_successful_refresh_at_ms: Option<i64>,
@@ -579,7 +583,7 @@ pub async fn source_summaries(
         return Err(MusicLibraryError::validation("nowMs", "must be positive"));
     }
     let rows = sqlx::query_as::<_, SourceSummaryRow>(concat!(
-        "SELECT source.id, source.kind, source.name, source.refresh_state,
+        "SELECT source.id, source.kind, source.identity_key, source.name, source.refresh_state,
                 source.last_successful_refresh_at_ms, source.local_root_id,
                 source.youtube_playlist_id,
                 COUNT(source_item.item_id) AS item_count,
@@ -640,6 +644,7 @@ pub async fn source_summaries(
                 last_successful_refresh_at_ms: row.last_successful_refresh_at_ms,
                 local_root_id: row.local_root_id,
                 youtube_playlist_id: row.youtube_playlist_id,
+                spotify_playlist_id: spotify_playlist_id(&row.identity_key).map(str::to_string),
                 item_count: row.item_count,
                 missing_count: row.missing_count,
                 new_count: row.new_count,
@@ -700,6 +705,7 @@ pub async fn issues(
                 SELECT 'availability:' || item.id AS id,
                     CASE
                         WHEN item.source_kind = 'youtube-video' THEN 'youtube-unavailable'
+                        WHEN item.source_kind = 'spotify-track' THEN 'spotify-unavailable'
                         ELSE 'item-' || item.availability
                     END AS issue_kind,
                     item.id AS item_id, NULL AS playlist_id,
@@ -713,7 +719,7 @@ pub async fn issues(
                         AS relative_path,
                     1 AS action_required,
                     CASE
-                        WHEN item.source_kind = 'youtube-video' THEN 'The online media is unavailable.'
+                        WHEN item.source_kind <> 'local-file' THEN 'The online media is unavailable.'
                         WHEN item.availability = 'missing' THEN 'The local media location is missing.'
                         WHEN item.availability = 'ambiguous' THEN 'The media identity needs confirmation.'
                         ELSE 'The local media is unavailable.'
@@ -784,7 +790,7 @@ pub async fn inspector_detail(
     item_id: &str,
 ) -> MusicLibraryResult<MusicInspectorDetail> {
     let item_row = sqlx::query_as::<_, MusicLibraryItemRow>(
-        "SELECT id, identity_key, source_kind, media_kind, youtube_video_id,
+        "SELECT id, identity_key, source_kind, media_kind, youtube_video_id, spotify_image_id,
                 original_title, original_artist, original_album, original_track_number,
                 original_artwork_identity, youtube_resolution_state, title_override,
                 artist_override, album_override, artwork_override, duration_ms,
@@ -977,6 +983,7 @@ pub async fn source_collections(
             id: row.id,
             kind: MusicCollectionKind::try_from(row.kind.as_str())
                 .map_err(|message| MusicLibraryError::validation("kind", message))?,
+            spotify_playlist_id: spotify_playlist_id(&row.identity_key).map(str::to_string),
             identity_key: row.identity_key,
             name: row.name,
             local_root_id: row.local_root_id,

@@ -496,3 +496,210 @@ fn refresh_job_times_agree_with_its_state() {
         .unwrap();
     });
 }
+
+/// Version of the migration that rebuilds the item, source collection, and refresh job tables.
+const SPOTIFY_SOURCES_VERSION: i64 = 20_261_226_012_000;
+
+/// Every row of every table whose name starts with `prefix`, as JSON text without the columns
+/// the Spotify migration adds.
+async fn table_rows(pool: &sqlx::SqlitePool, prefix: &str) -> Vec<(String, Vec<String>)> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND substr(name, 1, length(?1)) = ?1
+         AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name",
+    )
+    .bind(prefix)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut rows = Vec::new();
+    for table in tables {
+        let columns: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM pragma_table_info(?) WHERE name <> 'spotify_image_id' ORDER BY cid",
+        )
+        .bind(&table)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        let values = columns
+            .iter()
+            .map(|column| format!("quote(\"{column}\")"))
+            .collect::<Vec<_>>()
+            .join(" || '|' || ");
+        let stored: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {values} FROM \"{table}\" ORDER BY 1"
+        )))
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        rows.push((table, stored));
+    }
+    rows
+}
+
+#[test]
+fn spotify_migration_keeps_every_music_row_and_what_references_it() {
+    super::block_on(async {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let earlier = sqlx::migrate::Migrator::with_migrations(
+            crate::up_migrations()
+                .filter(|migration| migration.version < SPOTIFY_SOURCES_VERSION)
+                .cloned()
+                .collect(),
+        );
+        earlier.run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO music_local_roots (id, name, created_at_ms, updated_at_ms)
+             VALUES ('root', 'Music', 1, 1);
+             INSERT INTO music_library_items
+                 (id, identity_key, source_kind, youtube_video_id, original_title, title_override,
+                  availability, review_state, youtube_resolution_state, metadata_resolved,
+                  duration_ms, discovered_at_ms, version, updated_at_ms)
+             VALUES ('song', 'local:root:a.mp3', 'local-file', NULL, 'Song', 'Mine', 'available',
+                     'reviewed', NULL, 1, 1000, 1, 3, 2),
+                    ('video', 'youtube:abcDEF_1234', 'youtube-video', 'abcDEF_1234', 'Video', NULL,
+                     'available', 'unreviewed', 'ready', 1, 2000, 1, 1, 2);
+             INSERT INTO music_item_signals (item_id, signal, sync_key, created_at_ms)
+             VALUES ('song', 'calm', 'signal', 1);
+             INSERT INTO music_listening_statistics
+                 (device_id, item_id, sync_key, play_count, updated_at_ms)
+             VALUES ('device', 'video', 'statistics', 4, 1);
+             INSERT INTO music_local_locations
+                 (id, item_id, root_id, relative_path, first_seen_at_ms, updated_at_ms)
+             VALUES ('location', 'song', 'root', 'a.mp3', 1, 1);
+             INSERT INTO music_playlists (id, name, order_key, created_at_ms, updated_at_ms)
+             VALUES ('playlist', 'Deep focus', 'a0', 1, 1);
+             INSERT INTO music_playlist_memberships
+                 (id, playlist_id, item_id, break_item_id, order_key, created_at_ms, updated_at_ms)
+             VALUES ('member', 'playlist', 'song', 'video', 'a0', 1, 1);
+             INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
+             VALUES ('member', 0, 1, 2);
+             INSERT INTO music_recent_selections
+                 (playlist_id, item_id, selection_kind, selected_at_ms)
+             VALUES ('playlist', 'video', 'manual', 1);
+             INSERT INTO music_snoozes (id, item_id, scope, starts_at_ms, created_at_ms)
+             VALUES ('snooze', 'video', 'all-playlists', 1, 1);
+             INSERT INTO music_source_collections
+                 (id, kind, identity_key, name, local_root_id, youtube_playlist_id, created_at_ms,
+                  updated_at_ms)
+             VALUES ('folder', 'local-root', 'local-root:root', 'Music', 'root', NULL, 1, 1),
+                    ('list', 'youtube-playlist', 'youtube-playlist:PL1', 'List', NULL, 'PL1', 1, 1);
+             INSERT INTO music_source_collection_items
+                 (collection_id, item_id, sync_key, first_discovered_at_ms)
+             VALUES ('folder', 'song', 'folder-song', 1), ('list', 'video', 'list-video', 1);
+             INSERT INTO music_refresh_jobs
+                 (id, source_collection_id, local_root_id, kind, state, generation,
+                  requested_at_ms, started_at_ms, finished_at_ms, updated_at_ms)
+             VALUES ('job', 'folder', 'root', 'local-root', 'completed', 1, 1, 1, 2, 2);
+             INSERT INTO music_refresh_job_entries (job_id, relative_path, entry_kind)
+             VALUES ('job', 'a.mp3', 'media');
+             INSERT INTO music_refresh_job_issues
+                 (id, job_id, issue_code, item_id, message, created_at_ms)
+             VALUES ('issue', 'job', 'code', 'song', 'Message', 1);
+             INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (49, 'song', zeroblob(16), 'live'), (53, 'list', zeroblob(16), 'live');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = (
+            table_rows(&pool, "music_").await,
+            table_rows(&pool, "sync_").await,
+        );
+        assert!(before.0.iter().filter(|(_, rows)| !rows.is_empty()).count() >= 14);
+
+        run_migrations(&pool).await.unwrap();
+
+        // The rebuild copies rows without capturing them, so no device publishes them again.
+        let after = (
+            table_rows(&pool, "music_").await,
+            table_rows(&pool, "sync_").await,
+        );
+        assert_eq!(after, before);
+        let violations = sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(violations.is_empty());
+        let legacy: i64 = sqlx::query_scalar("PRAGMA legacy_alter_table")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(legacy, 0);
+
+        // References still act on the rebuilt tables.
+        sqlx::raw_sql("DELETE FROM sync_rows; DELETE FROM music_library_items WHERE id = 'video';")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: (i64, i64, Option<String>) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM music_snoozes),
+                    (SELECT COUNT(*) FROM music_source_collection_items),
+                    (SELECT break_item_id FROM music_playlist_memberships)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, (0, 1, None));
+    });
+}
+
+#[test]
+fn spotify_rows_need_an_exact_identity_and_image_id() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        let id = "4PTG3Z6ehGkBFwjybzWkR8";
+        let image = "ab67616d0000b2734121faee8df82c526cbab2be";
+        let item = |identity: String, video: Option<&'static str>, image: Option<String>| {
+            let pool = pool.clone();
+            async move {
+                let result = sqlx::query(
+                    "INSERT INTO music_library_items
+                         (id, identity_key, source_kind, youtube_video_id, spotify_image_id,
+                          discovered_at_ms, updated_at_ms)
+                     VALUES (?1, ?1, 'spotify-track', ?2, ?3, 1, 1)",
+                )
+                .bind(identity)
+                .bind(video)
+                .bind(image)
+                .execute(&pool)
+                .await;
+                result.is_ok()
+            }
+        };
+        let track = format!("spotify-track:{id}");
+        assert!(!item(format!("spotify:{id}"), None, None).await);
+        assert!(!item(format!("{track}x"), None, None).await);
+        assert!(!item(track.replace('Z', "-"), None, None).await);
+        assert!(!item(track.clone(), Some("abcDEF_1234"), None).await);
+        assert!(!item(track.clone(), None, Some(image.to_uppercase())).await);
+        assert!(!item(track.clone(), None, Some(image[1..].to_string())).await);
+        assert!(item(track, None, Some(image.to_string())).await);
+
+        let collection = |identity: String| {
+            let pool = pool.clone();
+            async move {
+                let result = sqlx::query(
+                    "INSERT INTO music_source_collections
+                         (id, kind, identity_key, name, created_at_ms, updated_at_ms)
+                     VALUES (?1, 'spotify-playlist', ?1, 'List', 1, 1)",
+                )
+                .bind(identity)
+                .execute(&pool)
+                .await;
+                result.is_ok()
+            }
+        };
+        assert!(!collection(format!("spotify-track:{id}")).await);
+        assert!(!collection(format!("spotify-playlist:{}", &id[1..])).await);
+        assert!(collection(format!("spotify-playlist:{id}")).await);
+    });
+}

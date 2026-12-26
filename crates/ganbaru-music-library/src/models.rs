@@ -40,6 +40,7 @@ macro_rules! string_enum {
 string_enum!(MusicLibrarySourceKind {
     LocalFile => "local-file",
     YouTubeVideo => "youtube-video",
+    SpotifyTrack => "spotify-track",
 });
 string_enum!(MusicMediaKind {
     Audio => "audio",
@@ -69,6 +70,7 @@ string_enum!(MusicLocationAvailability {
 string_enum!(MusicCollectionKind {
     LocalRoot => "local-root",
     YouTubePlaylist => "youtube-playlist",
+    SpotifyPlaylist => "spotify-playlist",
 });
 string_enum!(MusicRefreshState {
     Idle => "idle",
@@ -228,6 +230,10 @@ pub struct MusicLibraryItem {
     pub source_kind: MusicLibrarySourceKind,
     pub media_kind: MusicMediaKind,
     pub youtube_video_id: Option<String>,
+    /// The song id that `identity_key` names, for a Spotify song.
+    pub spotify_track_id: Option<String>,
+    /// The id of the cover on the image host of Spotify.
+    pub spotify_image_id: Option<String>,
     pub original_title: String,
     pub original_artist: String,
     pub original_album: String,
@@ -284,6 +290,7 @@ pub struct MusicSourceCollection {
     pub name: String,
     pub local_root_id: Option<String>,
     pub youtube_playlist_id: Option<String>,
+    pub spotify_playlist_id: Option<String>,
     pub refresh_state: MusicRefreshState,
     pub last_successful_refresh_at_ms: Option<i64>,
     pub previous_successful_refresh_at_ms: Option<i64>,
@@ -417,6 +424,55 @@ pub struct MusicYouTubeSnapshotResult {
     pub canonical_item_count: i64,
     pub newly_discovered_count: i64,
     pub repeated_video_count: i64,
+    pub generation: i64,
+}
+
+/// What is known about one Spotify song.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicSpotifyTrackWrite {
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    /// `None` keeps the stored cover.
+    pub image_id: Option<String>,
+    /// `None` keeps the stored duration.
+    pub duration_ms: Option<i64>,
+    pub resolution_state: MusicYouTubeResolutionState,
+    pub resolved_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicSpotifyPlaylistSnapshotWrite {
+    pub playlist_id: String,
+    pub name: String,
+    pub tracks: Vec<MusicSpotifyPlaylistTrackWrite>,
+    /// Whether the playlist may hold more songs than the listed ones, so the absence of a song says
+    /// nothing about it.
+    pub partial: bool,
+    pub resolved_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicSpotifyPlaylistTrackWrite {
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    /// `None` keeps the stored cover.
+    pub image_id: Option<String>,
+    /// `None` keeps the stored duration.
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicSpotifySnapshotResult {
+    pub collection_id: String,
+    pub canonical_item_count: i64,
+    pub newly_discovered_count: i64,
+    pub repeated_track_count: i64,
     pub generation: i64,
 }
 
@@ -595,6 +651,10 @@ pub struct MusicPlaylistPlaybackEntry {
     pub identity_key: String,
     pub source_kind: MusicLibrarySourceKind,
     pub youtube_video_id: Option<String>,
+    /// The song id that `identity_key` names, for a Spotify song.
+    pub spotify_track_id: Option<String>,
+    /// The id of the cover on the image host of Spotify.
+    pub spotify_image_id: Option<String>,
     pub youtube_resolution_state: Option<MusicYouTubeResolutionState>,
     pub title: String,
     pub original_artwork_identity: Option<String>,
@@ -949,6 +1009,8 @@ pub struct MusicItemListEntry {
     pub source_collection_ids: Vec<String>,
     pub original_artwork_identity: Option<String>,
     pub artwork_override: Option<String>,
+    /// The id of the cover on the image host of Spotify.
+    pub spotify_image_id: Option<String>,
     pub youtube_resolution_state: Option<MusicYouTubeResolutionState>,
     pub duration_ms: Option<i64>,
     pub availability: MusicItemAvailability,
@@ -1013,6 +1075,7 @@ pub struct MusicSourceSummary {
     pub last_successful_refresh_at_ms: Option<i64>,
     pub local_root_id: Option<String>,
     pub youtube_playlist_id: Option<String>,
+    pub spotify_playlist_id: Option<String>,
     pub item_count: i64,
     pub missing_count: i64,
     pub new_count: i64,
@@ -1165,6 +1228,7 @@ pub struct MusicInterchangeItem {
     pub identity_key: String,
     pub source_kind: MusicLibrarySourceKind,
     pub youtube_video_id: Option<String>,
+    pub spotify_image_id: Option<String>,
     pub title: String,
     pub artist: String,
     pub album: String,

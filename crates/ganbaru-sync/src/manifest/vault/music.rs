@@ -109,6 +109,8 @@ pub mod item_group {
     /// `youtube_resolution_state`. Coupled: a resolved or terminal state wins over a
     /// concurrent `resolving`.
     pub const RESOLUTION: GroupId = group_id(9);
+    /// `spotify_image_id`. Coupled: a known cover wins over a concurrent placeholder.
+    pub const COVER: GroupId = group_id(10);
 }
 
 /// Signal field groups.
@@ -639,6 +641,12 @@ pub const ITEMS: TableSpec = TableSpec {
             MergeKind::Coupled,
             &[optional_text("youtube_resolution_state", MAX_ENUM_CHARS)],
         ),
+        group(
+            item_group::COVER,
+            "cover",
+            MergeKind::Coupled,
+            &[optional_text("spotify_image_id", MAX_ID_CHARS)],
+        ),
     ],
     local_columns: &[
         local("availability", "'unknown'"),
@@ -649,7 +657,7 @@ pub const ITEMS: TableSpec = TableSpec {
         unique(&["identity_key"]),
         unique(&["youtube_video_id"]),
         Resolution::WithinGroup {
-            columns: &["source_kind", "youtube_video_id"],
+            columns: &["source_kind", "identity_key", "youtube_video_id"],
             group: item_group::IDENTITY,
         },
         Resolution::WithinGroup {

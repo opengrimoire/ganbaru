@@ -1,21 +1,24 @@
 <script lang="ts">
   import GripVertical from "@lucide/svelte/icons/grip-vertical";
+  import Plus from "@lucide/svelte/icons/plus";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
   import ProjectViewRemoveDialog from "$lib/components/projects/ProjectViewRemoveDialog.svelte";
   import { PROJECT_VIEW_TYPE_ICONS, projectViewTypeLabel } from "$lib/components/projects/sidebar/project-view-presentation";
   import { createProjectViewActions } from "$lib/components/projects/view-actions.svelte";
+  import ProjectViewTypePicker from "$lib/components/projects/views/ProjectViewTypePicker.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { projectSettingsIconButtonClass } from "$lib/projects/settings/ui";
-  import type { ProjectView } from "$lib/projects/types";
+  import type { ProjectView, ProjectViewType } from "$lib/projects/types";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
+  import ProjectSettingsNewRowDragHandle from "./ProjectSettingsNewRowDragHandle.svelte";
   import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
 
   /**
-   * The project's views in settings: their order, names, favorites, and removal. Changes apply at once, apart from the
+   * The project's views in settings: adding, ordering, naming, starring, and removing them. Changes apply at once, apart from the
    * settings draft around them.
    */
   let {
@@ -43,6 +46,29 @@
     },
   });
   $effect(() => drag.reset);
+
+  let newName = $state("");
+  /** The type picked for the new view, or null while none is picked. */
+  let pickedType = $state<ProjectViewType | null>(null);
+  let adding = $state(false);
+  let newNameInput = $state<HTMLInputElement | null>(null);
+  /** A picked type can become unavailable, such as a Notes view that was just added; the first available one takes its place. */
+  const newType = $derived.by(() => {
+    const available = actions.addOptions.filter((option) => option.available);
+    return (available.find((option) => option.viewType === pickedType) ?? available[0])?.viewType ?? null;
+  });
+
+  async function addView(): Promise<void> {
+    if (!newType || adding) return;
+    const submittedName = newName;
+    onError(null);
+    adding = true;
+    const added = await actions.add(newType, submittedName);
+    adding = false;
+    if (!added) return;
+    if (newName === submittedName) newName = "";
+    pickedType = null;
+  }
 
   /** Stores the typed name; an emptied field goes back to the view's type name. */
   function commitName(view: ProjectView, input: HTMLInputElement): void {
@@ -79,7 +105,7 @@
   }
 </script>
 
-{#if actions.views.length > 0}
+{#if actions.views.length > 0 || actions.structureEditable}
   <section class="flex flex-col gap-0.5" data-project-settings-views>
     <ProjectSettingsSectionHeading label={t("projects.settings.views")} />
     <div class="flex flex-col gap-2">
@@ -140,6 +166,49 @@
           </button>
         </div>
       {/each}
+
+      {#if actions.structureEditable && newType}
+        <div
+          class="grid min-h-(--control-height) grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-1.5 px-1 py-0.5"
+          data-project-settings-new-view
+        >
+          <ProjectSettingsNewRowDragHandle showIcon={actions.views.length === 0} />
+          <ProjectViewTypePicker
+            value={newType}
+            options={actions.addOptions}
+            class="size-(--control-height) rounded-md text-muted-foreground hover:text-foreground"
+            iconSize={14}
+            iconStrokeWidth={1.75}
+            portalled
+            onSelect={(viewType) => {
+              pickedType = viewType;
+              newNameInput?.focus();
+            }}
+          />
+          <input
+            bind:this={newNameInput}
+            bind:value={newName}
+            class="field min-w-0 text-foreground"
+            aria-label={t("projects.sidebar.viewName")}
+            placeholder={t("projects.settings.newViewPlaceholder")}
+            onpointerdown={moveTextInputCaretToPointer}
+            onkeydown={(event) => {
+              if (event.key !== "Enter" || event.isComposing) return;
+              event.preventDefault();
+              void addView();
+            }}
+          />
+          <button
+            type="button"
+            class="flex size-(--control-height) shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={t("projects.sidebar.addView")}
+            title={t("projects.sidebar.addView")}
+            onclick={() => void addView()}
+          >
+            <Plus size={13} strokeWidth={1.75} />
+          </button>
+        </div>
+      {/if}
     </div>
   </section>
 

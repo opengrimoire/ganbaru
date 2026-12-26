@@ -24,11 +24,11 @@
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
-  import { anchoredPopover } from "$lib/utils/anchored-popover";
   import { createHoverDelay, isPointerAimingAtSubmenu, SUBMENU_AIM_TOLERANCES } from "$lib/utils/menu-aim";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { openInNewTabIntent, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import ProjectViewElementsPanel from "./ProjectViewElementsPanel.svelte";
+  import ProjectViewTypePicker from "./ProjectViewTypePicker.svelte";
 
   /**
    * The breadcrumb panel of a project's views. A row opens its view and shows the shortcut that opens it from anywhere
@@ -57,7 +57,7 @@
     | {
       readonly kind: "create";
       readonly viewType: ProjectViewType;
-      readonly phase: "editing" | "choosing-type" | "saving" | "failed";
+      readonly phase: "editing" | "saving" | "failed";
     };
 
   const LIST: PanelState = { kind: "list" };
@@ -74,8 +74,6 @@
   let nameDraft = $state("");
   let rootElement = $state<HTMLDivElement | null>(null);
   let elementsElement = $state<HTMLDivElement | undefined>();
-  let typeButton = $state<HTMLButtonElement | null>(null);
-  let typeMenuElement = $state<HTMLDivElement | null>(null);
 
   const views = $derived(projects.viewsForProject(projectId));
   /** Every view of the project, including content views this window hides, so a content view already present stays unavailable. */
@@ -208,18 +206,8 @@
     panel = { kind: "create", viewType: first.viewType, phase: "editing" };
   }
 
-  function toggleTypeMenu(): void {
-    if (panel.kind !== "create" || panel.phase === "saving") return;
-    const opening = panel.phase !== "choosing-type";
-    panel = { ...panel, phase: opening ? "choosing-type" : "editing" };
-    if (opening) void tick().then(() => focusMenuItem(typeMenuElement, 0));
-  }
-
-  function closeTypeMenu(): void {
-    if (panel.kind === "create" && panel.phase === "choosing-type") panel = { ...panel, phase: "editing" };
-  }
-
   function chooseType(viewType: ProjectViewType): void {
+    if (panel.kind !== "create" || panel.phase === "saving") return;
     panel = { kind: "create", viewType, phase: "editing" };
     rootElement?.querySelector<HTMLInputElement>("[data-project-view-creator] input")?.focus();
   }
@@ -239,30 +227,6 @@
       console.error("Failed to add a project view from the breadcrumb", error);
       if (panel === saving) panel = { ...saving, phase: "failed" };
     }
-  }
-
-  function menuItems(menu: HTMLElement | null): HTMLElement[] {
-    return [...(menu?.querySelectorAll<HTMLElement>("[role='menuitem']:not([aria-disabled])") ?? [])];
-  }
-
-  function focusMenuItem(menu: HTMLElement | null, index: number): void {
-    menuItems(menu)[index]?.focus();
-  }
-
-  function handleMenuKeydown(event: KeyboardEvent, menu: HTMLElement | null, close: () => void): void {
-    if (event.key === "Escape" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const items = menuItems(menu);
-    if (items.length === 0) return;
-    const current = items.findIndex((item) => item === document.activeElement);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    focusMenuItem(menu, (current + step + items.length) % items.length);
   }
 
   /** The new item shortcut adds a view; it and Escape stay inside the panel, so the view behind does not also act. */
@@ -342,30 +306,24 @@
   <div class="relative shrink-0 p-1.5">
     <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
     {#if panel.kind === "create"}
-      {@const TypeIcon = PROJECT_VIEW_TYPE_ICONS[panel.viewType]}
-      {@const typeLabel = projectViewTypeLabel(t, panel.viewType)}
+      {@const viewType = panel.viewType}
+      {@const saving = panel.phase === "saving"}
       <div data-project-view-creator>
         <ProjectNameDraftForm
           bind:name={nameDraft}
-          placeholder={typeLabel}
+          placeholder={projectViewTypeLabel(t, viewType)}
           error={panel.phase === "failed" ? t("projects.sidebar.addViewFailed") : null}
           onSubmit={() => void createView()}
           onCancel={() => { panel = LIST; }}
         >
           {#snippet leading()}
-            <button
-              bind:this={typeButton}
-              type="button"
-              class="flex size-(--panel-row-height) shrink-0 items-center justify-center rounded-floating-item text-popover-foreground hover:bg-accent aria-expanded:bg-accent"
-              aria-label={t("projects.sidebar.viewType", typeLabel)}
-              title={t("projects.sidebar.viewType", typeLabel)}
-              aria-haspopup="menu"
-              aria-expanded={panel.kind === "create" && panel.phase === "choosing-type"}
-              data-project-view-type-button
-              onclick={toggleTypeMenu}
-            >
-              <TypeIcon size={16} strokeWidth={1.6} />
-            </button>
+            <ProjectViewTypePicker
+              value={viewType}
+              options={addOptions}
+              class="size-(--panel-row-height) rounded-floating-item text-popover-foreground"
+              disabled={saving}
+              onSelect={chooseType}
+            />
           {/snippet}
         </ProjectNameDraftForm>
       </div>
@@ -385,43 +343,7 @@
   </div>
 </div>
 
-{#if panel.kind === "create" && panel.phase === "choosing-type"}
-  <div
-    bind:this={typeMenuElement}
-    use:anchoredPopover={{ anchor: typeButton ?? undefined, onOutside: closeTypeMenu }}
-    class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
-    role="menu"
-    tabindex="-1"
-    aria-label={t("projects.sidebar.viewType", projectViewTypeLabel(t, panel.viewType))}
-    data-app-floating-surface
-    data-project-view-type-menu
-    onkeydown={(event) => handleMenuKeydown(event, typeMenuElement, () => {
-      closeTypeMenu();
-      typeButton?.focus();
-    })}
-  >
-    <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
-      {#each addOptions as option (option.viewType)}
-        {@const Icon = PROJECT_VIEW_TYPE_ICONS[option.viewType]}
-        <button
-          type="button"
-          role="menuitem"
-          class="menu-item"
-          aria-disabled={option.available ? undefined : "true"}
-          data-app-tooltip={option.available ? undefined : t("projects.sidebar.viewAlreadyAdded")}
-          data-project-add-view={option.viewType}
-          onclick={() => {
-            if (option.available) chooseType(option.viewType);
-          }}
-        >
-          <Icon />
-          <span class="min-w-0 flex-1 truncate">{projectViewTypeLabel(t, option.viewType)}</span>
-          {#if option.viewType === panel.viewType}<Check class="size-3.5 shrink-0" aria-hidden="true" />{/if}
-        </button>
-      {/each}
-    </div>
-  </div>
-{:else if elementsView && panel.kind === "elements" && rootElement}
+{#if elementsView && panel.kind === "elements" && rootElement}
   {@const view = elementsView}
   {#key view.id}
     <ProjectViewElementsPanel

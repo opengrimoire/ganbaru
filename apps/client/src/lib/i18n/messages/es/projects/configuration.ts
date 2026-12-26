@@ -175,6 +175,7 @@ export const configuration = {
     invalidDuration: "Elige una duración predeterminada de 1 minuto a 24 horas.",
     saveFailed: "No se pudo guardar la configuración del proyecto.",
     views: "Vistas",
+    newViewPlaceholder: "Nueva vista...",
     dragView: (name: string) => `Arrastrar vista ${name}`,
     saveBeforeRemovingView: "Guarda o descarta tus cambios antes de quitar la vista abierta.",
     musicLoadFailed: "No se pudo cargar la configuración de música.",

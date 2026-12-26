@@ -820,11 +820,13 @@
           />
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
-          <ProjectSettingsViewsSection
-            projectId={selectedProject.id}
-            draftDirty={settingsDirty}
-            onError={(message) => { sessionState.projectSettingsError = message; }}
-          />
+          {#key selectedProject.id}
+            <ProjectSettingsViewsSection
+              projectId={selectedProject.id}
+              draftDirty={settingsDirty}
+              onError={(message) => { sessionState.projectSettingsError = message; }}
+            />
+          {/key}
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 

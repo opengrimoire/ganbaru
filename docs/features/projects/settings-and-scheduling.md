@@ -7,7 +7,7 @@ This document describes project defaults, the project schema, agents, scheduling
 Project settings can define:
 
 - Name and picture.
-- The views, with their order, names, and favorites, and which of them stay. These changes apply at once.
+- The views: adding, removing, ordering, and naming them, and marking favorites. These changes apply at once.
 - Project-local statuses, priorities, tags, and custom fields.
 - Working folders where the platform supports them.
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { flushSync, mount, unmount } from "svelte";
+import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectView, ProjectViewType } from "$lib/projects/types";
 import { projectViewsFor } from "$lib/projects/views";
@@ -9,6 +9,7 @@ import ProjectSettingsViewsSection from "./ProjectSettingsViewsSection.svelte";
 const store = vi.hoisted(() => ({
   views: [] as ProjectView[],
   starredViewIds: [] as string[],
+  addView: vi.fn(),
   renameView: vi.fn(),
   reorderViews: vi.fn(),
   setViewStarred: vi.fn(),
@@ -18,6 +19,8 @@ vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({
     get views() { return store.views; },
     activeViewId: "list",
+    contentViewTypes: ["notes", "chat"],
+    addView: store.addView,
     viewsForProject: (projectId: string) => projectViewsFor(store.views, projectId, ["notes", "chat"]),
     renameView: store.renameView,
     reorderViews: store.reorderViews,
@@ -76,6 +79,7 @@ beforeEach(() => {
   document.body.append(target);
   store.views = [view("overview", "dashboard", "a"), view("list", "list", "b", "Work"), view("notes", "notes", "c")];
   store.starredViewIds = [];
+  store.addView.mockReset().mockResolvedValue("new");
   store.renameView.mockReset().mockResolvedValue(undefined);
   store.reorderViews.mockReset().mockResolvedValue(undefined);
   store.setViewStarred.mockReset();
@@ -126,5 +130,56 @@ describe("project settings views", () => {
     expect(document.querySelector("[role=\"alertdialog\"], [role=\"dialog\"]")).toBeNull();
     clickLast("notes");
     expect(document.querySelector("[role=\"alertdialog\"], [role=\"dialog\"]")).not.toBeNull();
+  });
+
+  function newRow<T extends HTMLElement>(selector: string): T {
+    const match = target.querySelector<T>(`[data-project-settings-new-view] ${selector}`);
+    if (!match) throw new Error(`No ${selector} in the new view row`);
+    return match;
+  }
+
+  async function submitNew(name: string): Promise<void> {
+    const input = newRow<HTMLInputElement>("input");
+    input.value = name;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    for (let turn = 0; turn < 5; turn += 1) await tick();
+    flushSync();
+  }
+
+  it("adds a view of the picked type and clears the row for the next one", async () => {
+    render();
+    newRow("[data-project-view-type-button]").click();
+    flushSync();
+    document.querySelector<HTMLElement>('[data-project-add-view="kanban"]')?.click();
+    flushSync();
+    expect(document.activeElement).toBe(newRow("input"));
+    await submitNew(" Sprint ");
+    expect(store.addView.mock.calls).toEqual([[PROJECT_ID, "kanban", "Sprint"]]);
+    expect(newRow<HTMLInputElement>("input").value).toBe("");
+  });
+
+  it("does not offer a second Notes view", () => {
+    render();
+    newRow("[data-project-view-type-button]").click();
+    flushSync();
+    const disabled = [...document.querySelectorAll("[data-project-add-view][aria-disabled]")];
+    expect(disabled.map((item) => item.getAttribute("data-project-add-view"))).toEqual(["notes"]);
+  });
+
+  it("offers the new view row in a project without views", () => {
+    store.views = [];
+    render();
+    expect(newRow("input")).not.toBeNull();
+  });
+
+  it("keeps the typed name and shows why adding failed", async () => {
+    store.addView.mockRejectedValue(new Error("disk"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render();
+    await submitNew("Sprint");
+    expect(onError).toHaveBeenLastCalledWith("Could not add view.");
+    expect(newRow<HTMLInputElement>("input").value).toBe("Sprint");
+    logged.mockRestore();
   });
 });

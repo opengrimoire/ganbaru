@@ -173,6 +173,7 @@ export const configuration = {
     invalidDuration: "Choose a default duration from 1 minute to 24 hours.",
     saveFailed: "Could not save project settings.",
     views: "Views",
+    newViewPlaceholder: "New view...",
     dragView: (name: string) => `Drag view ${name}`,
     saveBeforeRemovingView: "Save or discard your changes before removing the open view.",
     musicLoadFailed: "Could not load the music settings.",

@@ -1,8 +1,8 @@
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { userErrorMessage } from "$lib/i18n/user-errors";
 import { projectEditAccess } from "$lib/projects/edit-access";
-import type { ProjectView } from "$lib/projects/types";
-import { reorderedProjectViewIds } from "$lib/projects/views";
+import { PROJECT_CONTENT_VIEW_TYPES, type ProjectView, type ProjectViewType } from "$lib/projects/types";
+import { projectViewAddOptions, projectViewsFor, reorderedProjectViewIds, type ProjectViewAddOption } from "$lib/projects/views";
 import { getProjectPeople } from "$lib/stores/project-people.svelte";
 import { useProjects } from "$lib/stores/projects.svelte";
 import { sameStarredSiblings } from "$lib/utils/sidebar-order";
@@ -14,6 +14,8 @@ export interface ProjectViewActions {
   readonly views: ProjectView[];
   /** Whether the viewer may rename, move, add, or remove views; a project whose access is not read yet stays editable. */
   readonly structureEditable: boolean;
+  /** The types a view can be added with, marking the content types the project already has as unavailable. */
+  readonly addOptions: ProjectViewAddOption[];
   /** Whether a new order is still being saved, which holds the next move back. */
   readonly reordering: boolean;
   /** The view waiting for its removal to be confirmed, if any. */
@@ -27,6 +29,8 @@ export interface ProjectViewActions {
   move(viewId: string, step: -1 | 1): void;
   /** Moves a view to an index among its siblings and resolves once the order is saved or restored. */
   moveTo(viewId: string, targetIndex: number): Promise<void>;
+  /** Adds a view, named after its type when `name` is blank, and tells whether it was stored. */
+  add(viewType: ProjectViewType, name: string): Promise<boolean>;
   /** Stores a new name unless it repeats the current one, so an unnamed view keeps following its localized type label. */
   rename(view: ProjectView, draft: string): void;
   toggleStar(viewId: string): void;
@@ -56,6 +60,11 @@ export function createProjectViewActions(
 
   const views = $derived(projects.viewsForProject(projectId()));
   const structureEditable = $derived(projectEditAccess(projectPeople.read(projectId())).structure);
+  /** Every view of the project counts, including content views this window hides. */
+  const addOptions = $derived(projectViewAddOptions(
+    projectViewsFor(projects.views, projectId(), PROJECT_CONTENT_VIEW_TYPES),
+    projects.contentViewTypes,
+  ));
 
   $effect(() => {
     projectPeople.ensure(projectId());
@@ -102,6 +111,9 @@ export function createProjectViewActions(
     get structureEditable() {
       return structureEditable;
     },
+    get addOptions() {
+      return addOptions;
+    },
     get reordering() {
       return reordering;
     },
@@ -117,6 +129,16 @@ export function createProjectViewActions(
       if (canMove(viewId, step)) void moveTo(viewId, siblingIds(viewId).indexOf(viewId) + step);
     },
     moveTo,
+    async add(viewType, name) {
+      if (!structureEditable) return false;
+      try {
+        await projects.addView(projectId(), viewType, name.trim() || null);
+        return true;
+      } catch (error: unknown) {
+        reportFailure("add a project view", t("projects.sidebar.addViewFailed"), error);
+        return false;
+      }
+    },
     rename(view, draft) {
       if (!structureEditable) return;
       const name = draft.trim();

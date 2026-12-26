@@ -11,8 +11,7 @@
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { PROJECT_CONTENT_VIEW_TYPES, type ProjectView, type ProjectViewType } from "$lib/projects/types";
-  import { projectViewAddOptions, projectViewsFor } from "$lib/projects/views";
+  import type { ProjectView, ProjectViewType } from "$lib/projects/types";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
   import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
@@ -64,17 +63,10 @@
     if (menu.page === "add") return t("projects.sidebar.addView");
     return menuView ? actions.viewName(menuView) : t("projects.toolbar.views");
   });
-  /**
-   * Types a view can still be added for. Every view of the project counts, including content views this window hides, and
-   * a content type the project already has is left out because touch has no tooltip to explain why it is unavailable.
-   */
-  const addableViewTypes = $derived(
-    actions.structureEditable
-      ? projectViewAddOptions(projectViewsFor(projects.views, projectId, PROJECT_CONTENT_VIEW_TYPES), projects.contentViewTypes)
-        .filter((option) => option.available)
-        .map((option) => option.viewType)
-      : [],
-  );
+  /** Types a view can still be added for. An unavailable type is left out because touch has no tooltip to explain it. */
+  const addableViewTypes = $derived(actions.structureEditable
+    ? actions.addOptions.filter((option) => option.available).map((option) => option.viewType)
+    : []);
 
   $effect(() => {
     if (menu.page === "view" && !menuView) menu = { page: "list" };

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import ChatChannelPickerPanel from "$lib/components/chat/channels/ChatChannelPickerPanel.svelte";
   import NotesHierarchyPickerPanel from "$lib/components/notes/navigation/NotesHierarchyPickerPanel.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -48,7 +48,7 @@
     /** The panel's surface; it and the bridge to the row sit in a wrapper the host reaches with `closest`. */
     rootElement?: HTMLDivElement;
     /** Shows the view, whose store already holds the picked page or channel. */
-    onPick: () => void;
+    onPick: (view: ProjectView) => void;
     /** Closes the whole breadcrumb panel. */
     onClose: () => void;
     /** Closes this panel and returns to the view's row. */
@@ -73,10 +73,16 @@
   const tabs = getWorkspaceTabs();
   const { t } = getLocalization();
 
+  /** The host mounts one panel per view; a pick or load that ends after the panel closed still needs its view. */
+  const shownView = untrack(() => view);
+
   let frameStyle = $state("");
   let bridgeStyle = $state("");
   let notesItemCount = $state(0);
-  let chatLoad = $state.raw<ChatLoad>({ kind: "loading" });
+  /** Channels already listed show at once; an empty listing may only mean the project has not been read yet. */
+  let chatLoad = $state.raw<ChatLoad>({
+    kind: chat.loaded && chat.listedChannelsForProject(shownView.projectId).length > 0 ? "ready" : "loading",
+  });
   /** Set once the panel is gone, when a layout pass still queued has no row to measure. */
   let closed = false;
 
@@ -112,7 +118,7 @@
         chatLoad = { kind: "failed", message: chat.error ?? t("chatErrors.actions.loadChat") };
         return;
       }
-      await chat.ensureProjectChannels([view.projectId]);
+      await chat.ensureProjectChannels([shownView.projectId]);
       chatLoad = { kind: "ready" };
     } catch (error: unknown) {
       console.error("Failed to load channels for the breadcrumb", error);
@@ -152,7 +158,7 @@
 
   async function selectChannel(channelId: string): Promise<void> {
     await chat.selectChannel(channelId);
-    onPick();
+    onPick(shownView);
   }
 
   /** Escape and the left arrow go back to the row, except while a name is being typed. */
@@ -180,7 +186,7 @@
       projectId={view.projectId}
       {frameStyle}
       showSearch={false}
-      onPageSelected={onPick}
+      onPageSelected={() => onPick(shownView)}
       onPageOpenInNewTab={tabs.canOpenTabs ? (id, intent) => openInNewTab({ type: "notes-page", id }, intent) : undefined}
       onItemCountChange={(count) => { notesItemCount = count; }}
       onLayoutChange={updateGeometry}

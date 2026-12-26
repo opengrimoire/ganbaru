@@ -249,6 +249,29 @@ describe("ProjectViewPickerPanel", () => {
     expect(onSelectView).not.toHaveBeenCalled();
   });
 
+  it("still opens the view when the side panel closes before the picked channel is ready", async () => {
+    store.views = [view("view-1", "dashboard"), view("view-2", "chat")];
+    let finishSelection: () => void = () => undefined;
+    store.selectChannel.mockImplementationOnce(() => new Promise<undefined>((resolve) => {
+      finishSelection = () => resolve(undefined);
+    }));
+    render();
+    await pickChannel();
+    hover("view-1");
+    expect(target.querySelector("[data-project-view-elements]")).toBeNull();
+    finishSelection();
+    await settle();
+    expect(onSelectView).toHaveBeenCalledWith(expect.objectContaining({ id: "view-2" }));
+  });
+
+  it("moves from a Chat row into its channels with the right arrow", async () => {
+    store.views = [view("view-1", "dashboard"), view("view-2", "chat")];
+    render();
+    element('[data-project-view-id="view-2"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await settle();
+    expect(document.activeElement?.closest("[data-project-view-elements]")).not.toBeNull();
+  });
+
   it("returns to the row on Escape", async () => {
     store.views = [view("view-1", "dashboard"), view("view-2", "chat")];
     render();

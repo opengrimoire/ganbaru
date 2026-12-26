@@ -322,7 +322,7 @@
         <span class="min-w-0 flex-1 truncate">{projectViewLabel(t, view)}</span>
         {#if current}<Check class="size-3.5 shrink-0" aria-hidden="true" />{/if}
         {#if index < SHORTCUT_VIEW_COUNT}
-          <span class="shrink-0 text-panel-detail text-muted-foreground" aria-hidden="true" data-project-view-shortcut>{formatShortcut(`${SHORTCUT_MODIFIER_TOKEN} + ${index + 1}`)}</span>
+          <span class="shrink-0 text-panel-detail text-muted-foreground tabular-nums" aria-hidden="true" data-project-view-shortcut>{formatShortcut(`${SHORTCUT_MODIFIER_TOKEN} + ${index + 1}`)}</span>
         {/if}
         <!-- Every row keeps the arrow's width, so the shortcuts line up. -->
         <span class="-my-1 -me-2 flex shrink-0 self-stretch items-center pe-2" data-project-view-arrow-slot>
@@ -429,7 +429,7 @@
       {view}
       anchor={panel.anchor}
       sourcePanel={rootElement}
-      onPick={() => handleElementPick(view)}
+      onPick={handleElementPick}
       {onClose}
       onBack={() => closeElements(true)}
       {onCreateChannel}

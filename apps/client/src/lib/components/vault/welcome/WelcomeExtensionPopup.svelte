@@ -34,8 +34,10 @@
 
   /** The switches, in the order of the real popup. */
   const SERVICES: readonly MusicTabService[] = ["youtube", "spotify"];
-  const RING_SIZE = 128;
+  const RING_SIZE = 132;
   const RING_STROKE = 5;
+  /** Leaves room around the stroke, whose edge a scaled scene would otherwise cut at the box of the drawing. */
+  const RING_RADIUS = 61.5;
 
   const { t } = getLocalization();
   const shown = $derived(session?.shown ?? 0);
@@ -48,12 +50,12 @@
 >
   <span class="grid min-h-0 flex-1 place-items-center *:col-start-1 *:row-start-1">
     <svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} fill="none" stroke="currentColor" stroke-width={RING_STROKE}>
-      <circle class="opacity-12" cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={(RING_SIZE - RING_STROKE) / 2} />
+      <circle class="opacity-12" cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_RADIUS} />
       {#if session && session.left > 0}
         <circle
           cx={RING_SIZE / 2}
           cy={RING_SIZE / 2}
-          r={(RING_SIZE - RING_STROKE) / 2}
+          r={RING_RADIUS}
           pathLength="100"
           stroke-dasharray={`${session.left * 100} 100`}
           stroke-linecap="round"

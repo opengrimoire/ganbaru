@@ -3,6 +3,7 @@ use std::path::Path;
 
 use sqlx::{AssertSqlSafe, SqlitePool};
 
+use super::event_defaults::delete_group_event_defaults;
 use super::icons::stored_image_byte_size;
 use super::keys::priority_key;
 use super::models::{
@@ -178,6 +179,7 @@ pub async fn delete_group(
     if result.rows_affected() == 0 {
         return Err("project group not found".to_string());
     }
+    delete_group_event_defaults(&mut tx, group_id).await?;
     let mut projects = Vec::with_capacity(project_ids.len());
     for id in &project_ids {
         let project = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(format!(

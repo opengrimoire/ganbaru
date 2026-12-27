@@ -206,6 +206,7 @@ mod allowed {
     pub const GENERATED_KINDS: &[&str] = &["white", "pink", "brown"];
     pub const OWNER_KINDS: &[&str] = &[
         "project-default",
+        "event-default",
         "event-snapshot",
         "event-override",
         "work-environment",

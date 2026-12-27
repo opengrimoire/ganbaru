@@ -20,12 +20,13 @@ use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::projects::{
     ADAPTER, AGENTS_TABLE, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN,
-    EMOJIS_TABLE, FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES,
-    PERSON_VALUES, PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE,
+    EMOJIS_TABLE, EVENT_DEFAULTS_TABLE, FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS,
+    OPTION_VALUES, PERSON_VALUES, PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE,
     TAG_LINKS_TABLE, TASK_PEOPLE_TABLE, TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE,
-    change_event_group, dependency_group, emoji_group, field_group, folder_group, group_group,
-    priority_group, project_agent_group, project_group, section_group, status_group,
-    tag_link_group, task_group, task_person_group, value_group, view_preference_group,
+    change_event_group, dependency_group, emoji_group, event_defaults_group, field_group,
+    folder_group, group_group, priority_group, project_agent_group, project_group, section_group,
+    status_group, tag_link_group, task_group, task_person_group, value_group,
+    view_preference_group,
 };
 
 /// `kind` of a working folder the project owns.
@@ -391,6 +392,40 @@ fn validate_pomodoro_defaults(value: &Value) -> Result<(), AdapterError> {
     }
 }
 
+/// The default Calendar event duration, name, and time mode of a project, a project group, or
+/// events with no project.
+fn validate_event_defaults(value: &Value) -> Result<(), AdapterError> {
+    let [_, name, time_mode] = fields(value, "project event defaults")?;
+    optional_non_blank(name, "project default event name")?;
+    one_of(
+        time_mode,
+        allowed::EVENT_TIME_MODES,
+        "project default event time mode",
+    )
+}
+
+fn validate_idle_defaults(value: &Value) -> Result<(), AdapterError> {
+    let [source, _, threshold] = fields(value, "project idle defaults")?;
+    one_of(source, allowed::IDLE_SOURCES, "project idle source")?;
+    optional_integer_in(
+        threshold,
+        allowed::IDLE_THRESHOLDS,
+        "project idle threshold",
+    )
+}
+
+fn validate_event_defaults_row(group: GroupId, value: &Value) -> Result<(), AdapterError> {
+    if group == event_defaults_group::EVENT_DEFAULTS {
+        validate_event_defaults(value)
+    } else if group == event_defaults_group::POMODORO_DEFAULTS {
+        validate_pomodoro_defaults(value)
+    } else if group == event_defaults_group::IDLE_DEFAULTS {
+        validate_idle_defaults(value)
+    } else {
+        Ok(())
+    }
+}
+
 fn validate_project(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == project_group::IMAGE {
         image_asset(value, "project image").map(|_| ())
@@ -398,23 +433,11 @@ fn validate_project(group: GroupId, value: &Value) -> Result<(), AdapterError> {
         let [status] = fields(value, "project status")?;
         one_of(status, allowed::PROJECT_STATUSES, "project status")
     } else if group == project_group::EVENT_DEFAULTS {
-        let [_, name, time_mode] = fields(value, "project event defaults")?;
-        optional_non_blank(name, "project default event name")?;
-        one_of(
-            time_mode,
-            allowed::EVENT_TIME_MODES,
-            "project default event time mode",
-        )
+        validate_event_defaults(value)
     } else if group == project_group::POMODORO_DEFAULTS {
         validate_pomodoro_defaults(value)
     } else if group == project_group::IDLE_DEFAULTS {
-        let [source, _, threshold] = fields(value, "project idle defaults")?;
-        one_of(source, allowed::IDLE_SOURCES, "project idle source")?;
-        optional_integer_in(
-            threshold,
-            allowed::IDLE_THRESHOLDS,
-            "project idle threshold",
-        )
+        validate_idle_defaults(value)
     } else if group == project_group::NOTES_SETTINGS {
         let [mode, retention] = fields(value, "project notes settings")?;
         optional_one_of(mode, allowed::NOTES_OPEN_MODES, "project notes open mode")?;
@@ -762,6 +785,7 @@ impl DomainAdapter for ProjectsAdapter {
                 image_asset(value, "project group image").map(|_| ())
             }
             PROJECTS_TABLE => validate_project(group, value),
+            EVENT_DEFAULTS_TABLE => validate_event_defaults_row(group, value),
             FOLDERS_TABLE => validate_folder(group, value),
             STATUSES_TABLE if group == status_group::KIND => validate_status_kind(value),
             SECTIONS_TABLE if group == section_group::LIFECYCLE => {

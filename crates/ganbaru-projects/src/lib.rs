@@ -14,6 +14,7 @@ pub mod dependency_cascade;
 mod dependency_cascade_graph;
 mod dependency_cascade_plan;
 pub mod emojis;
+pub mod event_defaults;
 mod history;
 pub mod icons;
 pub mod keys;

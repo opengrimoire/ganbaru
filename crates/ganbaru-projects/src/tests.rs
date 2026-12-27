@@ -164,6 +164,7 @@ pub(super) fn task_update_from_row(task: &ProjectTaskRow) -> ProjectTaskUpdate {
 mod custom_fields;
 mod dependency_cascade;
 mod emojis;
+mod event_defaults;
 mod images;
 mod placement;
 mod project_agents;

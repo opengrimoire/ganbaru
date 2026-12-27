@@ -3,11 +3,12 @@
 //! Project groups, projects, working folders, the primary folder of each project, sections,
 //! statuses, priorities, tags, tasks, checklist items, dependencies, tag links, custom fields,
 //! their options and values, the people of each task with their role, the agents added to each
-//! project, task change events, views, view preferences, and custom emojis replicate. Priorities,
+//! project, task change events, views, view preferences, custom emojis, and the event defaults of
+//! project groups and of events with no project replicate. Priorities,
 //! tag links, task people, project agents, values, and view preferences have a composite primary key and are keyed by `sync_key`; dependencies keep
 //! their derived key in `id`.
 //! Collapsed flags and revisions are `Local` columns, and the three command receipt tables stay on
-//! the device. Ids 118 to 159 are reserved.
+//! the device. Ids 119 to 159 are reserved.
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -83,6 +84,12 @@ pub const TASK_PEOPLE_TABLE: TableId = TableId(115);
 pub const PLACEMENTS_TABLE: TableId = TableId(116);
 /// `project_agents`.
 pub const AGENTS_TABLE: TableId = TableId(117);
+/// `event_defaults`.
+pub const EVENT_DEFAULTS_TABLE: TableId = TableId(118);
+
+/// Key of the event defaults row of events with no project. Group ids are UUIDs or fixed setup ids,
+/// so no group takes it.
+pub const NO_PROJECT_DEFAULTS_KEY: &str = "no-project";
 
 /// Prefix of priority keys, over the project and priority id.
 pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
@@ -431,6 +438,22 @@ pub mod placement_group {
     pub const UPDATED: GroupId = group_id(5);
 }
 
+/// Event defaults field groups.
+pub mod event_defaults_group {
+    use super::{GroupId, group_id};
+
+    /// `created_at`.
+    pub const CREATED: GroupId = group_id(0);
+    /// Default Calendar event duration, name, and time mode.
+    pub const EVENT_DEFAULTS: GroupId = group_id(1);
+    /// Default Focus mode, preset, and custom durations.
+    pub const POMODORO_DEFAULTS: GroupId = group_id(2);
+    /// Default idle pause source, switch, and threshold.
+    pub const IDLE_DEFAULTS: GroupId = group_id(3);
+    /// `updated_at`.
+    pub const UPDATED: GroupId = group_id(4);
+}
+
 /// Task change event field groups.
 pub mod change_event_group {
     use super::{GroupId, group_id};
@@ -742,6 +765,30 @@ const BASE: TableSpec = TableSpec {
     creator_bound: false,
 };
 
+/// Default Calendar event duration, name, and time mode of a project or an event defaults row.
+const EVENT_DEFAULT_COLUMNS: &[ColumnSpec] = &[
+    optional_integer("default_event_duration_minutes", 1, 1440),
+    optional_text("default_event_name", MAX_NAME_CHARS),
+    text("default_event_time_mode", MAX_ENUM_CHARS),
+];
+
+/// Default Focus mode, preset, and custom durations of a project or an event defaults row.
+const POMODORO_DEFAULT_COLUMNS: &[ColumnSpec] = &[
+    text("default_pomodoro_mode", MAX_ENUM_CHARS),
+    optional_text("default_pomodoro_preset_key", MAX_ENUM_CHARS),
+    optional_integer("default_pomodoro_focus_minutes", 1, 120),
+    optional_integer("default_pomodoro_short_break_minutes", 1, 30),
+    optional_integer("default_pomodoro_long_break_minutes", 1, 60),
+    optional_integer("default_pomodoro_long_break_after_focus_count", 1, 12),
+];
+
+/// Default idle pause source, switch, and threshold of a project or an event defaults row.
+const IDLE_DEFAULT_COLUMNS: &[ColumnSpec] = &[
+    text("default_idle_settings_source", MAX_ENUM_CHARS),
+    flag("default_idle_pause_enabled"),
+    integer("default_idle_threshold_minutes", 1, 15),
+];
+
 /// The image of a project or group: the managed file and its size, the crop center and zoom in
 /// ten thousandths, and whether the image shows instead of the name on the color. The file and
 /// its crop stay when the image is switched off.
@@ -818,34 +865,19 @@ pub const PROJECTS: TableSpec = TableSpec {
             project_group::EVENT_DEFAULTS,
             "event defaults",
             MergeKind::Coupled,
-            &[
-                optional_integer("default_event_duration_minutes", 1, 1440),
-                optional_text("default_event_name", MAX_NAME_CHARS),
-                text("default_event_time_mode", MAX_ENUM_CHARS),
-            ],
+            EVENT_DEFAULT_COLUMNS,
         ),
         group(
             project_group::POMODORO_DEFAULTS,
             "pomodoro defaults",
             MergeKind::Coupled,
-            &[
-                text("default_pomodoro_mode", MAX_ENUM_CHARS),
-                optional_text("default_pomodoro_preset_key", MAX_ENUM_CHARS),
-                optional_integer("default_pomodoro_focus_minutes", 1, 120),
-                optional_integer("default_pomodoro_short_break_minutes", 1, 30),
-                optional_integer("default_pomodoro_long_break_minutes", 1, 60),
-                optional_integer("default_pomodoro_long_break_after_focus_count", 1, 12),
-            ],
+            POMODORO_DEFAULT_COLUMNS,
         ),
         group(
             project_group::IDLE_DEFAULTS,
             "idle defaults",
             MergeKind::Coupled,
-            &[
-                text("default_idle_settings_source", MAX_ENUM_CHARS),
-                flag("default_idle_pause_enabled"),
-                integer("default_idle_threshold_minutes", 1, 15),
-            ],
+            IDLE_DEFAULT_COLUMNS,
         ),
         register(
             project_group::FOCUS_PLAYLIST,
@@ -1353,6 +1385,54 @@ pub const PLACEMENTS: TableSpec = TableSpec {
     ..BASE
 };
 
+/// `event_defaults`: the defaults of events assigned to a project group, keyed by the group's id,
+/// and of events with no project, keyed by [`NO_PROJECT_DEFAULTS_KEY`]. No reference ties a row to
+/// its group, so the row is removed with the group by its command and readers skip a row whose
+/// group is gone. An owner with no row has no defaults of its own.
+pub const EVENT_DEFAULTS: TableSpec = TableSpec {
+    id: EVENT_DEFAULTS_TABLE,
+    name: "event_defaults",
+    groups: &[
+        group(
+            event_defaults_group::CREATED,
+            "created",
+            MergeKind::Immutable,
+            &[CREATED_AT],
+        ),
+        group(
+            event_defaults_group::EVENT_DEFAULTS,
+            "event defaults",
+            MergeKind::Coupled,
+            EVENT_DEFAULT_COLUMNS,
+        ),
+        group(
+            event_defaults_group::POMODORO_DEFAULTS,
+            "pomodoro defaults",
+            MergeKind::Coupled,
+            POMODORO_DEFAULT_COLUMNS,
+        ),
+        group(
+            event_defaults_group::IDLE_DEFAULTS,
+            "idle defaults",
+            MergeKind::Coupled,
+            IDLE_DEFAULT_COLUMNS,
+        ),
+        updated(event_defaults_group::UPDATED),
+    ],
+    resolutions: &[within(
+        &[
+            "default_pomodoro_mode",
+            "default_pomodoro_preset_key",
+            "default_pomodoro_focus_minutes",
+            "default_pomodoro_short_break_minutes",
+            "default_pomodoro_long_break_minutes",
+            "default_pomodoro_long_break_after_focus_count",
+        ],
+        event_defaults_group::POMODORO_DEFAULTS,
+    )],
+    ..BASE
+};
+
 /// `project_task_people`: one row per task, role, and participant, a person or a Chat agent, so the
 /// people of each role form a set that concurrent adds of different participants both join. The
 /// participant id alone tells a person from an agent, so the row stores no kind.
@@ -1707,6 +1787,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         TASK_PEOPLE,
         PLACEMENTS,
         AGENTS,
+        EVENT_DEFAULTS,
     ],
     derived: &[],
     local: &[

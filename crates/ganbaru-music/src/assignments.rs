@@ -55,6 +55,7 @@ string_enum!(MusicSoundscapeBehavior {
 });
 string_enum!(MusicAssignmentOwnerKind {
     ProjectDefault => "project-default",
+    EventDefault => "event-default",
     EventSnapshot => "event-snapshot",
     EventOverride => "event-override",
     WorkEnvironment => "work-environment",
@@ -299,9 +300,9 @@ pub fn validate_drafts(
             MusicAssignmentOwnerKind::WorkEnvironment => {
                 MusicAssignmentProvenanceKind::WorkEnvironment
             }
-            MusicAssignmentOwnerKind::ProjectDefault | MusicAssignmentOwnerKind::EventOverride => {
-                MusicAssignmentProvenanceKind::Explicit
-            }
+            MusicAssignmentOwnerKind::ProjectDefault
+            | MusicAssignmentOwnerKind::EventDefault
+            | MusicAssignmentOwnerKind::EventOverride => MusicAssignmentProvenanceKind::Explicit,
         };
         if assignment.provenance_kind != expected_provenance {
             return Err(MusicLibraryError::validation(

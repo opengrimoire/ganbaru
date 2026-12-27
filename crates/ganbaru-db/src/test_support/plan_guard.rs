@@ -358,6 +358,7 @@ pub const SMALL_TABLES: &[&str] = &[
     "distractions_settings",
     "distractions_usage_limit_entries",
     "distractions_usage_limits",
+    "event_defaults",
     "music_local_roots",
     "music_recent_selections",
     "music_root_device_links",

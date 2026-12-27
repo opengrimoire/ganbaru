@@ -502,7 +502,10 @@ const SPOTIFY_SOURCES_VERSION: i64 = 20_261_226_012_000;
 
 /// Every row of every table whose name starts with `prefix`, as JSON text without the columns
 /// the Spotify migration adds.
-async fn table_rows(pool: &sqlx::SqlitePool, prefix: &str) -> Vec<(String, Vec<String>)> {
+pub(super) async fn table_rows(
+    pool: &sqlx::SqlitePool,
+    prefix: &str,
+) -> Vec<(String, Vec<String>)> {
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_schema WHERE type = 'table' AND substr(name, 1, length(?1)) = ?1
          AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name",

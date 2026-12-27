@@ -128,6 +128,10 @@ impl Metadata {
             timezone: event.timezone.clone(),
             calendar_id: event.calendar_id.clone(),
             project_id: event.project_id.clone(),
+            project_group_id: match event.project_id {
+                Some(_) => None,
+                None => event.project_group_id.clone(),
+            },
             environment_id: event.environment_id.clone(),
             playlist_id: event.playlist_id.clone(),
             color: event.color,

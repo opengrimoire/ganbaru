@@ -20,7 +20,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 3;
+pub const VAULT_MANIFEST_VERSION: u16 = 4;
 
 /// Oldest vault manifest version whose operations this build applies. It never rises to get past
 /// a removal, which is a [`Retirement`] instead; it rises only in a planned release that requires
@@ -30,12 +30,26 @@ pub const VAULT_MINIMUM_MANIFEST_VERSION: u16 = 1;
 /// Groups vault manifest versions after the minimum add to existing tables, in table and group
 /// order. Adding a group to an existing table adds an entry here under a version bump, with
 /// defaults equal to the SQL defaults of its columns.
-pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[GroupAddition {
-    table: music::ITEMS_TABLE,
-    group: music::item_group::COVER,
-    since: 3,
-    defaults: &[DefaultField::Null],
-}];
+pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
+    GroupAddition {
+        table: music::ITEMS_TABLE,
+        group: music::item_group::COVER,
+        since: 3,
+        defaults: &[DefaultField::Null],
+    },
+    GroupAddition {
+        table: calendar::EVENTS_TABLE,
+        group: calendar::event_group::PROJECT_GROUP,
+        since: 4,
+        defaults: &[DefaultField::Null],
+    },
+    GroupAddition {
+        table: calendar::ARCHIVES_TABLE,
+        group: calendar::archive_group::PROJECT_GROUP,
+        since: 4,
+        defaults: &[DefaultField::Null],
+    },
+];
 
 /// Tables and groups vault manifest versions after the minimum retire, in table and group order.
 /// Removing a replicated table or group adds an entry here under a version bump.

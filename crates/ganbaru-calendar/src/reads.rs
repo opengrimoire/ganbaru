@@ -81,6 +81,7 @@ pub struct DbCalendarEventRow {
     pub(crate) timezone: String,
     pub(crate) calendar_id: String,
     pub(crate) project_id: Option<String>,
+    pub(crate) project_group_id: Option<String>,
     pub(crate) environment_id: Option<String>,
     pub(crate) playlist_id: Option<String>,
     pub(crate) color: Option<i64>,
@@ -117,6 +118,7 @@ impl_sqlite_from_row!(DbCalendarEventRow {
     timezone,
     calendar_id,
     project_id,
+    project_group_id,
     environment_id,
     playlist_id,
     color,
@@ -241,6 +243,7 @@ pub struct DbFullEventRow {
     timezone: String,
     calendar_id: String,
     project_id: Option<String>,
+    project_group_id: Option<String>,
     environment_id: Option<String>,
     playlist_id: Option<String>,
     color: Option<i64>,
@@ -291,6 +294,7 @@ impl_sqlite_from_row!(DbFullEventRow {
     timezone,
     calendar_id,
     project_id,
+    project_group_id,
     environment_id,
     playlist_id,
     color,
@@ -410,7 +414,9 @@ pub struct CalendarIcalendarExportMetadata {
 
 const WINDOW_EVENTS_SQL: &str = r#"
     SELECT ce.id, ce.title, ce.start_time, ce.end_time, ce.timezone,
-           ce.calendar_id, ce.project_id, ce.environment_id, ce.playlist_id, ce.color, ce.rrule,
+           ce.calendar_id, ce.project_id,
+           CASE WHEN ce.project_id IS NULL THEN ce.project_group_id END AS project_group_id,
+           ce.environment_id, ce.playlist_id, ce.color, ce.rrule,
            NULL AS notifications, NULL AS exceptions, ce.repeat_until,
            ce.all_day, ce.location, ce.transparency, ce.status,
            CASE WHEN ce.url <> '' THEN 1 ELSE 0 END AS has_call_link,
@@ -455,7 +461,9 @@ const WINDOW_EVENTS_SQL: &str = r#"
 
 const NOTIFICATION_SCHEDULER_EVENTS_SQL: &str = r#"
     SELECT ce.id, ce.title, ce.start_time, ce.end_time, ce.timezone,
-           ce.calendar_id, ce.project_id, ce.environment_id, ce.playlist_id, ce.color, ce.rrule,
+           ce.calendar_id, ce.project_id,
+           CASE WHEN ce.project_id IS NULL THEN ce.project_group_id END AS project_group_id,
+           ce.environment_id, ce.playlist_id, ce.color, ce.rrule,
            NULL AS notifications, NULL AS exceptions, ce.repeat_until,
            ce.all_day, ce.location, ce.transparency, ce.status,
            CASE WHEN ce.url <> '' THEN 1 ELSE 0 END AS has_call_link,
@@ -560,7 +568,9 @@ const WINDOW_ATTENDEES_SQL: &str = r#"
 
 const FULL_EVENT_SELECT_SQL: &str = r#"
     SELECT ce.id, ce.title, ce.start_time, ce.end_time, ce.timezone, ce.calendar_id,
-           ce.project_id, ce.environment_id, ce.playlist_id, ce.color, ce.description, ce.rrule,
+           ce.project_id,
+           CASE WHEN ce.project_id IS NULL THEN ce.project_group_id END AS project_group_id,
+           ce.environment_id, ce.playlist_id, ce.color, ce.description, ce.rrule,
            NULL AS notifications, NULL AS exceptions, ce.repeat_until,
            ce.all_day, ce.location, ce.url, ce.transparency, ce.status,
            ce.source_uid, ce.visibility, ce.priority,
@@ -1050,6 +1060,7 @@ mod tests {
             timezone: "America/Monterrey".to_string(),
             calendar_id: "local".to_string(),
             project_id: None,
+            project_group_id: None,
             environment_id: None,
             playlist_id: None,
             color: None,

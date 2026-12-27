@@ -1,11 +1,12 @@
+use ganbaru_projects::event_defaults::save_event_defaults;
 use ganbaru_projects::lifecycle::{self, SectionLifecycleChange};
 use ganbaru_projects::shared_writes::SharedWrite;
 use ganbaru_projects::structure_commands;
 use ganbaru_projects::{
-    GroupProjectReorder, ProjectGroupCreate, ProjectGroupReorder, ProjectGroupUpdate,
-    ProjectPriorityCreate, ProjectPriorityUpdate, ProjectSectionCreate, ProjectSectionUpdate,
-    ProjectStatusCreate, ProjectStatusUpdate, ProjectTagCreate, ProjectTagUpdate,
-    ProjectsMutationRows,
+    EventDefaultsSave, GroupProjectReorder, ProjectGroupCreate, ProjectGroupReorder,
+    ProjectGroupUpdate, ProjectPriorityCreate, ProjectPriorityUpdate, ProjectSectionCreate,
+    ProjectSectionUpdate, ProjectStatusCreate, ProjectStatusUpdate, ProjectTagCreate,
+    ProjectTagUpdate, ProjectsMutationRows,
 };
 use ganbaru_sync::manifest::vault::projects::{
     PRIORITIES_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TAGS_TABLE,
@@ -50,6 +51,16 @@ pub async fn projects_delete_group<R: Runtime>(
     structure_commands::delete_group(&pool, group_id).await
 }
 
+/// Saves the event defaults of a group, or of events without a project when no group is named.
+#[tauri::command]
+pub async fn projects_save_event_defaults<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    defaults: EventDefaultsSave,
+) -> Result<ProjectsMutationRows, String> {
+    let pool = connect_sqlite(app, db_url).await?;
+    save_event_defaults(&pool, defaults).await
+}
 #[tauri::command]
 pub async fn projects_set_group_collapsed<R: Runtime>(
     app: AppHandle<R>,

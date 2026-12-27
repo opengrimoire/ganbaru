@@ -17,6 +17,7 @@ pub(super) fn event_create() -> CalendarEventCreate {
         timezone: "America/Monterrey".to_string(),
         calendar_id: "local".to_string(),
         project_id: None,
+        project_group_id: None,
         environment_id: None,
         playlist_id: None,
         color: None,

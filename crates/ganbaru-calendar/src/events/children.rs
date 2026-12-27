@@ -22,14 +22,14 @@ pub(super) async fn insert_calendar_event_row(
     sqlx::query(
         "INSERT INTO calendar_events
            (id, title, start_time, end_time, timezone, calendar_id,
-            project_id, environment_id, playlist_id, color, description, rrule, repeat_until,
+            project_id, project_group_id, environment_id, playlist_id, color, description, rrule, repeat_until,
             all_day, location, url, transparency, status,
             source_uid, visibility, priority, geo_lat, geo_lng,
             sequence,
             meeting_enabled, local_rsvp_status,
             guest_can_modify, guest_can_invite_others, guest_can_see_other_guests,
             created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&event.id)
     .bind(&event.title)
@@ -38,6 +38,7 @@ pub(super) async fn insert_calendar_event_row(
     .bind(&event.timezone)
     .bind(&event.calendar_id)
     .bind(&event.project_id)
+    .bind(&event.project_group_id)
     .bind(&event.environment_id)
     .bind(&event.playlist_id)
     .bind(event.color)
@@ -181,7 +182,16 @@ pub(super) async fn apply_update_field(
             update_text(tx, id, "calendar_id", value).await
         }
         CalendarEventUpdateField::ProjectId(value) => {
+            if value.is_some() {
+                update_optional_text(tx, id, "project_group_id", None).await?;
+            }
             update_optional_text(tx, id, "project_id", value.as_deref()).await
+        }
+        CalendarEventUpdateField::ProjectGroupId(value) => {
+            if value.is_some() {
+                update_optional_text(tx, id, "project_id", None).await?;
+            }
+            update_optional_text(tx, id, "project_group_id", value.as_deref()).await
         }
         CalendarEventUpdateField::EnvironmentId(value) => {
             update_optional_text(tx, id, "environment_id", value.as_deref()).await

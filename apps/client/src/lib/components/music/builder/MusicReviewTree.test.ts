@@ -426,7 +426,7 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    const buttons = target.querySelectorAll<HTMLButtonElement>('button[aria-label="Add link"]');
+    const buttons = target.querySelectorAll<HTMLButtonElement>('button[aria-label="Add song or playlist link"]');
     expect(buttons).toHaveLength(1);
     expect(buttons[0]?.parentElement?.textContent).toContain("Online");
     buttons[0]?.click();
@@ -443,7 +443,7 @@ describe("MusicReviewTree", () => {
     await tick();
 
     expect(target.textContent).toContain("Spotify");
-    expect(target.querySelector('button[aria-label="Add link"]')).toBeNull();
+    expect(target.querySelector('button[aria-label="Add song or playlist link"]')).toBeNull();
   });
 
   it("requests a local-folder refresh from the search toolbar", async () => {

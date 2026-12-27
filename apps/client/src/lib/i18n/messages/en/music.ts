@@ -310,7 +310,7 @@ export const music = {
     compactNavigation: "Builder destinations",
     backToReviewFolders: "Back to review folders",
     backToIssueGroups: "Back to attention categories",
-    addLink: "Add link",
+    addLink: "Add song or playlist link",
     onlineLink: "YouTube or Spotify link",
     otherDeviceFoldersHint: "Folders linked on that device show up here.",
     addFirstFolder: "Select your music folder location",

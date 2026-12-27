@@ -96,6 +96,11 @@ const SPOTIFY_HOSTS = new Set(["open.spotify.com", "spotify.com", "www.spotify.c
 const SPOTIFY_ID_PATTERN = /^[0-9A-Za-z]{22}$/;
 const VIDEO_ID_PATTERN = /^[a-zA-Z0-9_-]{6,}$/;
 const PLAYLIST_ID_PATTERN = /^[a-zA-Z0-9_-]{2,}$/;
+/**
+ * Lists that YouTube makes up around one video, such as `RDMM` and `RDAMVM` followed by its ID. They have no page to
+ * read. `RDCLAK` lists are real playlists of YouTube Music.
+ */
+const AUTOMATIC_LIST_PATTERN = /^RD(?!CLAK)/;
 const WINDOWS_ABSOLUTE_PATH_PATTERN = /^[a-zA-Z]:[\\/]/;
 const URL_LIKE_PATTERN = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
 
@@ -253,7 +258,9 @@ export function parseTimestampMs(value: string | null): number | null {
 
 function parseYouTubeSource(originalInput: string, url: URL): SourceParseResult {
   const videoId = extractYouTubeVideoId(url);
-  const playlistId = url.searchParams.get("list");
+  const listId = url.searchParams.get("list");
+  // A song copied while its radio plays names the radio too, and only the song was meant.
+  const playlistId = videoId && listId && AUTOMATIC_LIST_PATTERN.test(listId) ? null : listId;
   const startMs = parseTimestampMs(
     url.searchParams.get("start")
       ?? url.searchParams.get("t")

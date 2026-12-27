@@ -313,7 +313,7 @@ export const music = {
     compactNavigation: "Destinos del constructor",
     backToReviewFolders: "Volver a las carpetas de revisión",
     backToIssueGroups: "Volver a las categorías de atención",
-    addLink: "Agregar enlace",
+    addLink: "Agregar enlace de canción o playlist",
     onlineLink: "Enlace de YouTube o Spotify",
     otherDeviceFoldersHint: "Las carpetas vinculadas en ese dispositivo aparecen aquí.",
     addFirstFolder: "Selecciona la ubicación de tu carpeta de música",

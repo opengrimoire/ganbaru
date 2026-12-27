@@ -44,6 +44,26 @@ describe("parseMusicSourceInput", () => {
     });
   });
 
+  it("parses YouTube Music song links", () => {
+    const result = parseMusicSourceInput("https://music.youtube.com/watch?v=abcDEF_1234&si=shareToken");
+
+    expect(result.error).toBeNull();
+    expect(result.source).toMatchObject({ kind: "youtube-video", identity: "youtube:video:abcDEF_1234" });
+  });
+
+  it.each(["RDAMVMabcDEF_1234", "RDMMabcDEF_1234", "RDabcDEF_1234", "RDEMabcdef"])("takes only the song of a link to the automatic list %s", (list) => {
+    const result = parseMusicSourceInput(`https://music.youtube.com/watch?v=abcDEF_1234&list=${list}`);
+
+    expect(result.error).toBeNull();
+    expect(result.source).toMatchObject({ kind: "youtube-video", identity: "youtube:video:abcDEF_1234" });
+  });
+
+  it.each(["RDCLAK5uy_abcdef", "OLAK5uy_abcdef"])("keeps the YouTube Music list %s when the link also names a song", (list) => {
+    const result = parseMusicSourceInput(`https://music.youtube.com/watch?v=abcDEF_1234&list=${list}`);
+
+    expect(result.source).toMatchObject({ kind: "youtube-playlist", playlistId: list });
+  });
+
   it("parses YouTube playlist links without a starting video", () => {
     const result = parseMusicSourceInput("https://www.youtube.com/playlist?list=PLabcdef12345");
 

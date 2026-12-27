@@ -133,6 +133,18 @@ fn focus_admission(mode: FocusMode, same_phase: bool) -> FocusAdmission {
     }
 }
 
+/// Loads the interrupted selection again and plays it. The playback stays automatic, so the next
+/// phase still replaces it and a failed attempt can be retried.
+fn start_again(state: &SessionPolicy, now_ms: i64) -> (SessionPolicy, Transition) {
+    let mut next = state.clone();
+    let mut transition = next.reconnect_backend();
+    let play = next.apply(SessionIntent::Play, now_ms);
+    transition.changed |= play.changed;
+    transition.effects.extend(play.effects);
+    transition.listening.extend(play.listening);
+    (next, transition)
+}
+
 impl Owner {
     /// Starts an interrupted automatic selection again under the authority of this moment.
     pub(super) async fn retry_automatic_start(&mut self) -> MusicLibraryResult<()> {
@@ -167,12 +179,7 @@ impl Owner {
             }
         }
         self.automatic_start.begin();
-        let mut next = self.state.clone();
-        let mut transition = next.reconnect_backend();
-        let play = next.apply(SessionIntent::Play, now_ms());
-        transition.changed |= play.changed;
-        transition.effects.extend(play.effects);
-        transition.listening.extend(play.listening);
+        let (next, transition) = start_again(&self.state, now_ms());
         let result = self.commit(next, transition, None, true).await;
         self.automatic_start.finish();
         result
@@ -183,6 +190,7 @@ impl Owner {
 mod tests {
     use super::*;
     use ganbaru_music::assignments::{MusicActivityPhase, MusicAssignmentBehavior};
+    use ganbaru_music_library::{MusicItemAvailability, MusicWeight};
 
     fn interrupted_break() -> SessionPolicy {
         let mut state = SessionPolicy::new("music".into(), 1);
@@ -200,6 +208,69 @@ mod tests {
         });
         state.interrupt_backend();
         state
+    }
+
+    fn local_entry(id: &str) -> SessionQueueEntry {
+        SessionQueueEntry {
+            item_id: Some(id.into()),
+            membership_id: None,
+            source: SessionSource {
+                kind: SourceKind::LocalFile,
+                identity: format!("source:{id}"),
+                original_input: String::new(),
+                title: id.into(),
+                artist: None,
+                album: None,
+                path: Some(format!("/music/{id}.flac")),
+                artwork_path: None,
+                video_id: None,
+                track_id: None,
+                image_id: None,
+                start_ms: None,
+                end_ms: None,
+            },
+            backend: SessionBackend::NativeAudio,
+            availability: MusicItemAvailability::Available,
+            enabled: true,
+            weight: MusicWeight::Normal,
+            snoozed_until: None,
+            snoozed_indefinitely: false,
+            bound: true,
+            phase_allowed: true,
+            skip_ranges: Vec::new(),
+            volume: None,
+            rate: None,
+        }
+    }
+
+    #[test]
+    fn a_retried_start_plays_the_same_item_and_stays_automatic() {
+        let mut state = interrupted_break();
+        state.queue = vec![local_entry("first"), local_entry("second")].into();
+        state.current = Some(1);
+
+        let (mut next, transition) = start_again(&state, 500);
+
+        assert!(matches!(
+            transition.effects.as_slice(),
+            [
+                SessionEffect::Load { generation: load, source, .. },
+                SessionEffect::Play { generation: play },
+            ] if source.identity == "source:second"
+                && *load == next.generation
+                && *play == next.generation
+        ));
+        assert_eq!(next.current, Some(1));
+        assert_eq!(next.status, SessionStatus::Playing);
+        assert_eq!(next.issue, None);
+        assert_eq!(next.owner, SessionOwner::Pomodoro);
+        assert_eq!(next.manual_revision, state.manual_revision);
+
+        next.interrupt_backend();
+        assert!(
+            StartTarget::of(&next).is_some(),
+            "a failed attempt can be retried"
+        );
     }
 
     #[test]

@@ -52,6 +52,7 @@ export interface TitleBarShortcutControllerContext {
   resetZoom: () => void;
   toggleMusic: () => void;
   toggleQuickNotes: () => void;
+  newQuickNote: () => void;
   toggleNotifications: () => void;
   toggleDiagnostics: () => void;
   openShortcutHelp: () => void;
@@ -119,6 +120,8 @@ export function createTitleBarShortcutController(
         context.zoomOut();
       } else if (action === "quick-notes-toggle") {
         context.toggleQuickNotes();
+      } else if (action === "quick-note-new") {
+        if (!event.repeat) context.newQuickNote();
       } else if (action === "notifications-toggle") {
         context.toggleNotifications();
       } else if (action === "music-toggle") {

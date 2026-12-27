@@ -56,7 +56,7 @@
   import WelcomeQuickNotesSketch from "$lib/components/vault/welcome/WelcomeQuickNotesSketch.svelte";
   import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
-  import { formatShortcut } from "$lib/keyboard-shortcuts";
+  import { formatShortcut, NEW_QUICK_NOTE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { blendHex } from "$lib/color/math";
   import { formatPlaybackTime } from "$lib/music/playback";
@@ -861,7 +861,7 @@
             style:color={composerColors.text}
           >
             {#if composerBackground}<QuickNoteBackgroundArt design={composerBackground} colors={composerColors} />{/if}
-            {t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
+            {t("quickNotes.takeNoteWithShortcut", formatShortcut(NEW_QUICK_NOTE_SHORTCUT))}
           </span>
         {/if}
 

@@ -1,5 +1,6 @@
-/** Texts of the shortcut list in Settings, which only desktop builds show. */
+/** Shortcut texts of Settings and the title bar, which only desktop builds show. */
 export const shortcutList = {
+  quickNotesTooltip: (toggle: string, create: string) => `Quick notes (${toggle}) (${create} for new one)`,
   search: "Search shortcuts",
   clearSearch: "Clear shortcut search",
   noResults: "No shortcuts found.",
@@ -43,6 +44,7 @@ export const shortcutList = {
     openChatCommandMenu: "Open Chat command menu",
     toggleMusicPanel: "Open or close music panel",
     toggleQuickNotes: "Open or close Quick notes",
+    newQuickNote: "New quick note",
     toggleNotifications: "Open or close notifications",
     openOrCloseSettings: "Open or close settings",
     zoomIn: "Zoom in",

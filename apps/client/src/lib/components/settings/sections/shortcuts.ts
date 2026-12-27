@@ -1,4 +1,4 @@
-import { TITLE_BAR_SHORTCUTS, shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
+import { NEW_QUICK_NOTE_SHORTCUT, TITLE_BAR_SHORTCUTS, shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
 import type { Translate } from "$lib/i18n/translator.svelte";
 
 export interface ShortcutItem {
@@ -27,6 +27,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Alt + 9"], action: "Go to last tab" },
       { keys: [TITLE_BAR_SHORTCUTS.music], action: "Toggle music panel" },
       { keys: [TITLE_BAR_SHORTCUTS.quickNotes], action: "Toggle Quick notes" },
+      { keys: [NEW_QUICK_NOTE_SHORTCUT], action: "New quick note" },
       { keys: [TITLE_BAR_SHORTCUTS.notifications], action: "Toggle notifications" },
       { keys: ["Mod + Shift + B"], action: "Toggle sidebar" },
       { keys: [TITLE_BAR_SHORTCUTS.settings], action: "Open or close settings" },
@@ -194,6 +195,8 @@ function localizedAction(action: string, t: Translate): string {
       return t("shortcutList.action.openChatCommandMenu");
     case "Toggle Quick notes":
       return t("shortcutList.action.toggleQuickNotes");
+    case "New quick note":
+      return t("shortcutList.action.newQuickNote");
     case "Toggle notifications":
       return t("shortcutList.action.toggleNotifications");
     case "Toggle music panel":

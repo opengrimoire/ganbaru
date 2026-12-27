@@ -13,7 +13,7 @@
   import SyncDevicesControl from "$lib/components/sync/devices/SyncDevicesControl.svelte";
   import UpdatesControl from "$lib/components/updates/UpdatesControl.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { formatShortcut } from "$lib/keyboard-shortcuts";
+  import { formatShortcut, NEW_QUICK_NOTE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { isTitleBarControlId, type TitleBarControlId, type TitleBarIconId } from "$lib/stores/preference-options";
@@ -221,7 +221,7 @@
       type="button"
       onclick={onToggleQuickNotes}
       class={buttonClass(quickNotesOpen)}
-      title={t("titleBar.tab.withShortcut", t("titleBar.control.quickNotes"), formatShortcut(TITLE_BAR_SHORTCUTS.quickNotes))}
+      title={t("shortcutList.quickNotesTooltip", formatShortcut(TITLE_BAR_SHORTCUTS.quickNotes), formatShortcut(NEW_QUICK_NOTE_SHORTCUT))}
       aria-label={t("titleBar.control.quickNotes")}
       aria-haspopup="dialog"
       aria-expanded={quickNotesOpen}

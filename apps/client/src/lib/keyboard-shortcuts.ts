@@ -125,6 +125,17 @@ export function isNewItemShortcut(
   return !event.isComposing && event.key.toLowerCase() === "n" && hasOnlyShortcutModifier(event, {}, platform);
 }
 
+/** The shortcut that starts a new Quick note from anywhere, as tooltips and Settings show it. */
+export const NEW_QUICK_NOTE_SHORTCUT = `${SHORTCUT_MODIFIER_TOKEN} + Q`;
+
+/** Whether a key starts a new Quick note. A key in an active composition never matches. */
+export function isNewQuickNoteShortcut(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "isComposing">,
+  platform: string = currentPlatform(),
+): boolean {
+  return !event.isComposing && event.key.toLowerCase() === "q" && hasOnlyShortcutModifier(event, {}, platform);
+}
+
 /** The shortcut that shows or hides the Notes or Chat sidebar, as tooltips and Settings show it. */
 export const SIDEBAR_TOGGLE_SHORTCUT = `${SHORTCUT_MODIFIER_TOKEN} + Shift + B`;
 

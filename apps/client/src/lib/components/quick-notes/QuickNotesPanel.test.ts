@@ -298,32 +298,39 @@ describe("QuickNotesPanel", () => {
     expect(withAlt.defaultPrevented).toBe(true);
   });
 
-  it.each([
-    { name: "the new item shortcut", shiftKey: false },
-    { name: "an extra Shift on the new item shortcut", shiftKey: true },
-  ])("opens a new note with $name, even from the search field", async ({ shiftKey }) => {
+  it("opens a new note with its shortcut, even from the search field and over an open note", async () => {
     vi.mocked(listQuickNoteTags).mockResolvedValue([]);
+    vi.mocked(getQuickNote).mockResolvedValue(note);
     vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
     target = document.createElement("div");
     document.body.append(target);
     component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
-    await vi.waitFor(() => expect(buttonWithText("New quick note (Ctrl + N)")).not.toBeNull());
+    await vi.waitFor(() => expect(buttonWithText("New quick note (Ctrl + Q)")).not.toBeNull());
     const field = document.createElement("input");
     document.querySelector("[role='dialog'][aria-modal='true']")?.append(field);
     field.focus();
 
-    const shortcut = new KeyboardEvent("keydown", { key: shiftKey ? "N" : "n", code: "KeyN", ctrlKey: true, shiftKey, bubbles: true, cancelable: true });
-    field.dispatchEvent(shortcut);
-
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="New quick note"]')).not.toBeNull());
-    expect(shortcut.defaultPrevented).toBe(true);
-
-    // The shifted key stays in the panel while the note is open, so it opens no notifications over it.
+    const press = (from: Element | null): KeyboardEvent => {
+      const shortcut = new KeyboardEvent("keydown", { key: "q", code: "KeyQ", ctrlKey: true, bubbles: true, cancelable: true });
+      from?.dispatchEvent(shortcut);
+      return shortcut;
+    };
+    const dialog = (label: string): Element | null => document.querySelector(`[role="dialog"][aria-label="${label}"]`);
+    // The panel keeps the shortcut, so the title bar opens no second editor.
     const appShortcut = vi.fn();
     window.addEventListener("keydown", appShortcut, { capture: true });
-    const editor = document.querySelector('[role="dialog"][aria-label="New quick note"]');
-    editor?.dispatchEvent(new KeyboardEvent("keydown", { key: "N", code: "KeyN", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    expect(press(field).defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(dialog("New quick note")).not.toBeNull());
+
+    dialog("New quick note")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(dialog("New quick note")).toBeNull());
+    buttonWithText("Groceries")?.click();
+    await vi.waitFor(() => expect(dialog("Edit quick note")).not.toBeNull());
+    appShortcut.mockClear();
+    press(dialog("Edit quick note"));
     window.removeEventListener("keydown", appShortcut, { capture: true });
+    await vi.waitFor(() => expect(dialog("New quick note")).not.toBeNull());
+    expect(dialog("Edit quick note")).toBeNull();
     expect(appShortcut).not.toHaveBeenCalled();
   });
 });

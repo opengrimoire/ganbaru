@@ -6,6 +6,7 @@ import {
   hasShortcutModifier,
   isApplePlatform,
   isNewItemShortcut,
+  isNewQuickNoteShortcut,
   isSidebarToggleShortcut,
   menuDigitIndex,
   shortcutParts,
@@ -150,6 +151,24 @@ describe("isNewItemShortcut", () => {
       key({ metaKey: true }), key({}), key({ ctrlKey: true, shiftKey: true }), key({ ctrlKey: true, altKey: true }),
       key({ key: "m", ctrlKey: true }), key({ ctrlKey: true, isComposing: true }),
     ]) expect(isNewItemShortcut(event, "Linux x86_64")).toBe(false);
+  });
+});
+
+describe("isNewQuickNoteShortcut", () => {
+  const key = (overrides: Partial<Parameters<typeof isNewQuickNoteShortcut>[0]>): Parameters<typeof isNewQuickNoteShortcut>[0] => ({
+    key: "q", altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, ...overrides,
+  });
+
+  it("matches the platform modifier with Q in either case", () => {
+    expect(isNewQuickNoteShortcut(key({ ctrlKey: true }), "Linux x86_64")).toBe(true);
+    expect(isNewQuickNoteShortcut(key({ key: "Q", ctrlKey: true }), "Win32")).toBe(true);
+  });
+
+  it("ignores extra modifiers, other keys, and composition", () => {
+    for (const event of [
+      key({}), key({ ctrlKey: true, shiftKey: true }), key({ ctrlKey: true, altKey: true }),
+      key({ key: "n", ctrlKey: true }), key({ ctrlKey: true, isComposing: true }),
+    ]) expect(isNewQuickNoteShortcut(event, "Linux x86_64")).toBe(false);
   });
 });
 

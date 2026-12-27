@@ -10,7 +10,9 @@ The title-bar control opens the collection as a centered modal on desktop. The b
 
 The collection has the views All, one per tag in order, search, Archive, and Trash. Archive and Trash do not filter by tag.
 
-In the collection, a digit selects All or one of the first nine tag views, and the workspace tab stepping shortcuts step through them. The new item shortcut (Ctrl+N, Cmd+N on macOS) opens a new note. Workspace shortcuts behind the open panel stay inactive.
+In the collection, a digit selects All or one of the first nine tag views, and the workspace tab stepping shortcuts step through them. Workspace shortcuts behind the open panel stay inactive.
+
+Ctrl+Q opens a new note from anywhere in the app. With the collection closed, only the editor of the new note shows, over the current view. With a note open, the shortcut saves that note and starts another. A future macOS build needs another shortcut, because Cmd+Q quits apps there.
 
 ### Tags
 

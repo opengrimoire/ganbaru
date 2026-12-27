@@ -16,7 +16,6 @@
   import {
     addQuickNoteReminder,
     archiveQuickNote,
-    createQuickNoteTag,
     deleteQuickNoteTag,
     deleteQuickNotePermanently,
     emptyQuickNotesTrash,
@@ -51,6 +50,7 @@
     readQuickNotesInitialSnapshot,
     readQuickNotesViewWindow,
   } from "$lib/quick-notes/initial-snapshot";
+  import { createTagAmong } from "$lib/quick-notes/create-tag";
   import { normalizeQuickNoteReminders } from "$lib/quick-notes/reminders";
   import type { QuickNote, QuickNoteBackground, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
@@ -76,7 +76,7 @@
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
-  import { appNavigationShortcut, formatShortcut, hasOnlyShortcutModifier, isNewItemShortcut } from "$lib/keyboard-shortcuts";
+  import { appNavigationShortcut, formatShortcut, isNewQuickNoteShortcut, NEW_QUICK_NOTE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
 
   let {
@@ -112,6 +112,7 @@
   let initializing = $state(initialSnapshot === null);
   let loadError = $state("");
   let editorNote = $state<QuickNote | null | undefined>(undefined);
+  let editor = $state<ReturnType<typeof QuickNoteEditorModal> | null>(null);
   /** The note being read for the editor; a newer open, or an editor opened meanwhile, drops its result. */
   let openingNote: symbol | null = null;
   /** Whether a note picked to open is still being read, during which its card already gives way to the editor. */
@@ -312,17 +313,13 @@
   /** Creates a tag, rejecting with an error whose message can be shown as is. */
   async function createTag(name: string, color: EventColor, background: QuickNoteBackground | null = null): Promise<QuickNoteTag> {
     try {
-      const created = await createQuickNoteTag(crypto.randomUUID(), name, color, background);
-      tags = [...tags, created].sort(compareQuickNoteTags);
-      cacheQuickNoteTags(tags);
-      publishQuickNotesChanged();
-      return created;
+      const result = await createTagAmong(tags, { name, color, background }, t);
+      tags = result.tags;
+      return result.created;
     } catch (error: unknown) {
-      if (error instanceof QuickNoteTagError && error.code === "limit_reached") void loadTags();
-      const message = error instanceof QuickNoteTagError && error.code === "duplicate_name"
-        ? t("quickNotes.tag.duplicateName")
-        : t("quickNotes.tag.saveFailed");
-      throw new LocalizedError(message, { cause: error });
+      const cause = error instanceof Error ? error.cause : null;
+      if (cause instanceof QuickNoteTagError && cause.code === "limit_reached") void loadTags();
+      throw error;
     }
   }
 
@@ -826,16 +823,28 @@
     await runMutation(() => emptyQuickNotesTrash());
   }
 
+  /** Opens a new note, saving and closing an open one first. An empty new note is already that. */
+  async function openNewNote(): Promise<void> {
+    if (editorNote !== undefined) {
+      if (!editor || editor.isBlank() || !(await editor.settle())) return;
+      editorClosed();
+      await tick();
+    }
+    editorNote = null;
+  }
+
   /**
    * Handles the panel's own keys ahead of the app, which leaves its shortcuts inactive while the panel is open.
    * Returns whether the panel claimed the key, which then reaches nothing else.
    */
   function handlePanelKeydown(event: KeyboardEvent): boolean {
-    // An extra Shift on the new item shortcut is an easy slip, so it never reaches the notifications shortcut from here.
-    const shiftedNewItem = !event.isComposing && event.key.toLowerCase() === "n"
-      && hasOnlyShortcutModifier(event, { shift: true });
-    if (shiftedNewItem) event.preventDefault();
-    if (childOverlayOpen) return shiftedNewItem;
+    // The new note shortcut works over an open note too, but not over a confirmation.
+    if (isNewQuickNoteShortcut(event)) {
+      event.preventDefault();
+      if (!event.repeat && (editorNote !== undefined || !childOverlayOpen)) void openNewNote();
+      return true;
+    }
+    if (childOverlayOpen) return false;
     const target = event.target instanceof Element ? event.target : null;
     const targetDialog = target?.closest("[role='dialog']") ?? null;
     // Menus and dialogs above the panel keep their keys.
@@ -849,13 +858,7 @@
       else onClose();
       return true;
     }
-    if (insideOverlay) return shiftedNewItem;
-    // The new item shortcut opens a new note, as the composer at the top of the list does.
-    if (shiftedNewItem || isNewItemShortcut(event)) {
-      event.preventDefault();
-      editorNote = null;
-      return true;
-    }
+    if (insideOverlay) return false;
     // Like workspace tabs, the shortcuts that step between tabs step between views here.
     const navigation = appNavigationShortcut(event);
     if (navigation?.type === "relative-tab") {
@@ -1102,7 +1105,7 @@
         onclick={() => { editorNote = null; }}
       >
         {#if creationBackground}<QuickNoteBackgroundArt design={creationBackground} colors={creationColors} />{/if}
-        {t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
+        {t("quickNotes.takeNoteWithShortcut", formatShortcut(NEW_QUICK_NOTE_SHORTCUT))}
       </button>
     {:else if renderedCollection === "trash"}
       <div class="mb-3 flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-2">
@@ -1194,6 +1197,7 @@
 
 {#if editorNote !== undefined}
   <QuickNoteEditorModal
+    bind:this={editor}
     note={editorNote}
     {tags}
     defaultTagId={selectedTagId}

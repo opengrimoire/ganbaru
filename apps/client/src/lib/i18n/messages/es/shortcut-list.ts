@@ -2,6 +2,7 @@ import type { shortcutList as enShortcutList } from "../en/shortcut-list";
 import type { MessageShape } from "../types";
 
 export const shortcutList = {
+  quickNotesTooltip: (toggle: string, create: string) => `Notas rápidas (${toggle}) (${create} para una nueva)`,
   search: "Buscar atajos",
   clearSearch: "Limpiar búsqueda de atajos",
   noResults: "No se encontraron atajos.",
@@ -45,6 +46,7 @@ export const shortcutList = {
     openChatCommandMenu: "Abrir menú de comandos de Chat",
     toggleMusicPanel: "Abrir o cerrar el panel de música",
     toggleQuickNotes: "Abrir o cerrar Notas rápidas",
+    newQuickNote: "Nueva nota rápida",
     toggleNotifications: "Abrir o cerrar notificaciones",
     openOrCloseSettings: "Abrir o cerrar ajustes",
     zoomIn: "Aumentar zoom",

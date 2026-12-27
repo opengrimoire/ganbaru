@@ -1185,6 +1185,26 @@
     }
   }
 
+  /** Whether this is a new note that holds nothing yet. */
+  export function isBlank(): boolean {
+    return persisted === null && !meaningful();
+  }
+
+  /** Saves every edit, returning whether the editor can close now: not under a dialog, while closing, or after a failed save. */
+  export async function settle(): Promise<boolean> {
+    if (covered || transitionPending) return false;
+    transitionPending = true;
+    try {
+      await flushAll();
+      return true;
+    } catch {
+      // The visible save error keeps the editor open.
+      return false;
+    } finally {
+      transitionPending = false;
+    }
+  }
+
   async function requestLifecycle(action: (saved: QuickNote) => void): Promise<void> {
     if (transitionPending) return;
     transitionPending = true;
@@ -1299,12 +1319,31 @@
     toolbar = "actions";
   }
 
-  function handleDialogKeydown(event: KeyboardEvent): void {
+  /** Whether a key belongs to a menu, sheet, or dialog above the note. */
+  function keyBelongsAbove(event: KeyboardEvent): boolean {
     // The more actions menu and the add sheet handle their own keys; on desktop the menu sits outside the dialog.
-    if (covered || menuOpen || addOpen) return;
+    if (covered || menuOpen || addOpen) return true;
     const target = event.target instanceof Element ? event.target : null;
     const targetDialog = target?.closest("[role='dialog']") ?? null;
-    if (targetDialog !== null && targetDialog !== dialog) return;
+    return targetDialog !== null && targetDialog !== dialog;
+  }
+
+  /** Closes the note on an Escape that nothing above it keeps, returning whether it took the key. */
+  export function handleEscape(event: KeyboardEvent): boolean {
+    // The formatting panel closes on Escape before the note does.
+    if (keyBelongsAbove(event) || formattingOpen) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    void requestClose();
+    return true;
+  }
+
+  function handleDialogKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      handleEscape(event);
+      return;
+    }
+    if (keyBelongsAbove(event)) return;
     if (event.key === "Tab" && dialog) {
       const focusable = [...dialog.querySelectorAll<HTMLElement>(
         "button:not([disabled]), input:not([disabled]), [contenteditable='true'], [tabindex]:not([tabindex='-1'])",
@@ -1322,13 +1361,7 @@
         event.preventDefault();
         first.focus();
       }
-      return;
     }
-    // The formatting panel closes on Escape before the note does.
-    if (event.key !== "Escape" || formattingOpen) return;
-    event.preventDefault();
-    event.stopPropagation();
-    void requestClose();
   }
 
   onMount(() => {
@@ -1370,7 +1403,8 @@
       stopFileDrags?.();
       unregister();
       deactivateMobileBack();
-      if (saveTimer) clearTimeout(saveTimer);
+      // An editor closed from outside, such as by its shortcut, still saves the last edits.
+      void flushAll().catch((error: unknown) => console.warn("Quick note edits could not be saved on close:", error));
       window.removeEventListener("keydown", handleDialogKeydown, true);
       queueMicrotask(() => {
         if (restoreTriggerFocus) returnFocus?.focus();

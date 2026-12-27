@@ -1013,13 +1013,15 @@
         onDelete={(tag) => { deleteTagTarget = tag; }}
         onDefaultColor={preferences.setQuickNotesDefaultColor}
         onDefaultBackground={preferences.setQuickNotesDefaultBackground}
+        onCreate={createTag}
+        bind:creating={namingTag}
       />
     {/snippet}
     <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
       {#if !mobileLayout}{@render tagBar()}{/if}
       <div class={mobileLayout ? "-mr-2 flex min-h-12 min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
         <!-- Phones name the page at the start of the row, like the Music playlist launcher, with its buttons at the end, reaching past the header padding so their icons sit at the same inset as the title. -->
-        {#if mobileLayout && !mobileSearching && !namingTag}
+        {#if mobileLayout && !mobileSearching}
           <h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("quickNotes.title")}</h2>
         {/if}
         {#if !namingTag && searchOpen}
@@ -1046,15 +1048,14 @@
             onclick={() => void openSearch()}
           ><Search class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
-        {#if !mobileSearching}
+        {#if mobileLayout && !mobileSearching}
           <QuickNoteTagManager
             tagCount={tags.length}
             usedColors={tags.map((tag) => tag.color)}
             defaultColor={preferences.quickNotesDefaultColor}
             theme={theme.current}
             onCreate={createTag}
-            {mobileLayout}
-            bind:creating={namingTag}
+            mobileLayout
             buttonClass={compactHeaderButton}
           />
         {/if}

@@ -8,10 +8,11 @@
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
-  import { QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
+  import { QUICK_NOTE_TAG_LIMIT, QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
+  import QuickNoteTagManager from "./QuickNoteTagManager.svelte";
   import QuickNoteTagMenu from "./QuickNoteTagMenu.svelte";
 
   const EDGE_PX = 8;
@@ -19,14 +20,17 @@
 
   /**
    * Every tag in a list beside the button that opens it, for when the tag row cannot show them all. Rows select a tag,
-   * drag to reorder, and open the same menu as the chips to rename, move, recolor, or delete.
+   * drag to reorder, and open the same menu as the chips to rename, move, recolor, or delete. A row under the list adds a
+   * tag.
    */
   let {
     anchor,
     tags,
     selectedTagId,
+    defaultColor,
     theme,
     canMove,
+    onCreate,
     onSelect,
     onRename,
     onColor,
@@ -38,9 +42,13 @@
     anchor: HTMLElement | null;
     tags: readonly QuickNoteTag[];
     selectedTagId: string | null;
+    /** Color of new untagged notes, which a new tag avoids. */
+    defaultColor: EventColor;
     theme: Theme;
     /** Whether a reorder may start now, false while an earlier move is still saving. */
     canMove: boolean;
+    /** Creates the tag, or rejects with an error whose message is shown. */
+    onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
     onSelect: (tagId: string) => void;
     /** Rejects with a message to show when the name cannot be saved. */
     onRename: (tag: QuickNoteTag, name: string) => Promise<void>;
@@ -55,6 +63,7 @@
 
   const { t } = getLocalization();
   let list = $state<HTMLDivElement | null>(null);
+  let body = $state<HTMLDivElement | null>(null);
   let left = $state(EDGE_PX);
   let top = $state(EDGE_PX);
   let maxHeight = $state<number | null>(null);
@@ -67,6 +76,8 @@
   let input = $state<HTMLInputElement | null>(null);
   let busy = $state(false);
   let error = $state("");
+  /** Whether the row under the list is naming a new tag. */
+  let creating = $state(false);
   const menuTag = $derived(tags.find((tag) => tag.id === menuTagId) ?? null);
   const tagIds = (): string[] => tags.map((tag) => tag.id);
 
@@ -78,9 +89,10 @@
   });
 
   function place(): void {
-    if (!anchor || !list) return;
+    if (!anchor || !list || !body) return;
     const rect = anchor.getBoundingClientRect();
-    const height = list.scrollHeight;
+    // The tags scroll inside the list, so its full height is what the tags need plus everything around them.
+    const height = body.scrollHeight + list.offsetHeight - body.clientHeight;
     const below = window.innerHeight - rect.bottom - GAP_PX - EDGE_PX;
     const above = rect.top - GAP_PX - EDGE_PX;
     const openBelow = height <= below || below >= above;
@@ -90,6 +102,18 @@
     left = Math.min(Math.max(EDGE_PX, rect.right - FLOATING_WIDTH.sm), Math.max(EDGE_PX, window.innerWidth - FLOATING_WIDTH.sm - EDGE_PX));
     top = openBelow ? rect.bottom + GAP_PX : Math.max(EDGE_PX, rect.top - shown - GAP_PX);
     placed = true;
+  }
+
+  /** Creates a tag and shows it in the list, which grows by its row. */
+  async function createTag(
+    ...request: Parameters<typeof onCreate>
+  ): Promise<QuickNoteTag> {
+    const created = await onCreate(...request);
+    void tick().then(() => {
+      place();
+      rowButton(created.id)?.focus();
+    });
+    return created;
   }
 
   function stepMove(tag: QuickNoteTag, step: -1 | 1): void {
@@ -161,8 +185,8 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
-    // The tag menu and the rename field take their own Escape first.
-    if (event.key !== "Escape" || menuTagId !== null || renamingId !== null || drag.draggedId !== null) return;
+    // The tag menu and the name fields take their own Escape first.
+    if (event.key !== "Escape" || menuTagId !== null || renamingId !== null || creating || drag.draggedId !== null) return;
     event.preventDefault();
     event.stopPropagation();
     onClose(true);
@@ -189,7 +213,7 @@
 <div
   bind:this={list}
   use:portal
-  class="surface-floating fixed z-100 flex w-floating-sm flex-col overflow-y-auto overscroll-contain"
+  class="surface-floating fixed z-100 flex w-floating-sm flex-col overflow-hidden"
   style={listStyle}
   role="dialog"
   aria-modal="true"
@@ -197,7 +221,7 @@
   tabindex="-1"
   inert={menuTag !== null}
 >
-  <div class="surface-floating-body flex flex-col">
+  <div bind:this={body} class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
     <div class="menu-label">{t("quickNotes.tag.all")}</div>
     {#each tags as tag (tag.id)}
       {@const colors = getQuickNoteColor(tag.color, theme)}
@@ -266,6 +290,20 @@
       </div>
     {/each}
   </div>
+  {#if creating || tags.length < QUICK_NOTE_TAG_LIMIT}
+    <div class="surface-floating-body relative shrink-0">
+      <div class="pointer-events-none absolute inset-x-1.5 top-0 border-t border-border/70"></div>
+      <QuickNoteTagManager
+        presentation="row"
+        tagCount={tags.length}
+        usedColors={tags.map((tag) => tag.color)}
+        {defaultColor}
+        {theme}
+        onCreate={createTag}
+        bind:creating
+      />
+    </div>
+  {/if}
 </div>
 
 {#if menuTag}

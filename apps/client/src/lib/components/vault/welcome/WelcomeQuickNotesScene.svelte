@@ -354,8 +354,8 @@
   });
 
   /**
-   * Fit the leading tags beside All, leaving room for the count of the rest when some do not fit, as the tag bar does on
-   * desktop. A phone's row holds every tag and runs past the screen edge.
+   * Fit the leading tags beside All and the button that adds one, or the count of the rest when some do not fit, as the
+   * tag bar does on desktop. A phone's row holds every tag and runs past the screen edge.
    */
   $effect(() => {
     void layoutTick;
@@ -366,7 +366,8 @@
     const widths = Array.from(tagMeasurer.querySelectorAll<HTMLElement>("[data-measure-tag]"), (element) => element.offsetWidth);
     const moreWidth = tagMeasurer.querySelector<HTMLElement>("[data-measure-more]")?.offsetWidth ?? 0;
     const fixed = (allChip?.offsetWidth ?? 0) + gap;
-    visibleTagCount = quickNoteTagVisibleCount(widths, tagRow.clientWidth - fixed, gap, moreWidth);
+    const addWidth = tagMeasurer.querySelector<HTMLElement>("[data-measure-add]")?.offsetWidth ?? 0;
+    visibleTagCount = quickNoteTagVisibleCount(widths, tagRow.clientWidth - fixed, gap, moreWidth, addWidth);
   });
 
   const visibleTags = $derived(QUICK_NOTES_TAG_ORDER.slice(0, visibleTagCount));
@@ -810,6 +811,10 @@
                 <span class="tabular-nums">{moreLabel(hiddenTagCount)}</span>
                 <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} />
               </span>
+            {:else if !mobileShell}
+              <span class={cn(HEADER_BUTTON_CLASS, "shrink-0", hovered("header:new-tag") && "bg-accent/60")} data-scene-hover="header:new-tag">
+                <Plus class={HEADER_ICON_CLASS} strokeWidth={1.5} />
+              </span>
             {/if}
             <!-- Chips measured at their natural width decide how many fit; the clip keeps the copies out of the layout. -->
             <div class="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true">
@@ -821,16 +826,17 @@
                   <span class="tabular-nums">{moreLabel(QUICK_NOTES_TAG_ORDER.length)}</span>
                   <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} />
                 </span>
+                <span class="w-7 shrink-0" data-measure-add></span>
               </div>
             </div>
           </div>
         {/snippet}
         <div class={mobileShell ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
           {#if !mobileShell}{@render tagBar()}{/if}
-          <!-- Search, a new tag, Archive, and Trash, after the page's name above the tags on a phone, and before the close button on a desktop. -->
+          <!-- Search, a new tag on a phone, Archive, and Trash, after the page's name above the tags on a phone, and before the close button on a desktop. -->
           <div class={mobileShell ? "-mr-2 flex min-h-12 min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"}>
             {#if mobileShell}<h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("quickNotes.title")}</h2>{/if}
-            {#each [{ name: "search", icon: Search }, { name: "new-tag", icon: TagPlus }, { name: "archive", icon: Archive }, { name: "trash", icon: Trash2 }] as action (action.name)}
+            {#each [{ name: "search", icon: Search }, ...(mobileShell ? [{ name: "new-tag", icon: TagPlus }] : []), { name: "archive", icon: Archive }, { name: "trash", icon: Trash2 }] as action (action.name)}
               <span class={cn(HEADER_BUTTON_CLASS, hovered(`header:${action.name}`) && "bg-accent/60")} data-scene-hover={`header:${action.name}`}>
                 <action.icon class={HEADER_ICON_CLASS} strokeWidth={1.5} />
               </span>

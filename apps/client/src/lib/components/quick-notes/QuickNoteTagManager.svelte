@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import Palette from "@lucide/svelte/icons/palette";
+  import Plus from "@lucide/svelte/icons/plus";
   import TagPlus from "@lucide/svelte/icons/tag-plus";
   import type { EventColor } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -13,6 +14,10 @@
   import QuickNoteTagNameInput from "./QuickNoteTagNameInput.svelte";
   import QuickNoteTagCreateDialog from "./QuickNoteTagCreateDialog.svelte";
 
+  /**
+   * Adds a tag. A button gives way to a name field in the tag's color, as a chip at the end of the tag row or as a row
+   * under a list of tags. On phones the button opens a dialog.
+   */
   let {
     tagCount,
     usedColors,
@@ -20,7 +25,8 @@
     theme,
     onCreate,
     mobileLayout = false,
-    buttonClass,
+    presentation = "chip",
+    buttonClass = "",
     creating = $bindable(false),
   }: {
     tagCount: number;
@@ -32,8 +38,10 @@
     /** Creates the tag, or rejects with an error whose message is shown. */
     onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
     mobileLayout?: boolean;
-    /** Class of the icon button that starts a new tag, so it matches the toolbar it sits in. */
-    buttonClass: string;
+    /** Whether the control is a chip in the tag row or a full row of a menu. */
+    presentation?: "chip" | "row";
+    /** Class of the icon button that starts a new tag, so it matches the toolbar it sits in; a row has its own. */
+    buttonClass?: string;
     /** Whether the desktop name field for a new tag is showing in place of the button. */
     creating?: boolean;
   } = $props();
@@ -96,7 +104,7 @@
 
 </script>
 
-<div class="flex shrink-0" data-quick-note-tag-creator>
+<div class="flex shrink-0">
   {#if creating}
     <QuickNoteTagNameInput
       bind:value={name}
@@ -106,6 +114,7 @@
       {error}
       {busy}
       {colors}
+      fill={presentation === "row"}
       onInput={() => { error = ""; }}
       onSubmit={() => void create()}
       onCancel={() => cancel(true)}
@@ -128,6 +137,11 @@
         </QuickNoteColorPicker>
       {/snippet}
     </QuickNoteTagNameInput>
+  {:else if tagCount < QUICK_NOTE_TAG_LIMIT && presentation === "row"}
+    <button bind:this={createButton} type="button" class="menu-item justify-center" onclick={() => void begin()}>
+      <Plus class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+      <span class="truncate">{t("quickNotes.tag.new")}</span>
+    </button>
   {:else if tagCount < QUICK_NOTE_TAG_LIMIT}
     <button
       bind:this={createButton}
@@ -136,7 +150,13 @@
       aria-label={t("quickNotes.tag.add")}
       title={t("quickNotes.tag.add")}
       onclick={() => void begin()}
-    ><TagPlus class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} aria-hidden="true" /></button>
+    >
+      {#if mobileLayout}
+        <TagPlus class="size-5" strokeWidth={1.5} aria-hidden="true" />
+      {:else}
+        <Plus class="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+      {/if}
+    </button>
   {/if}
 </div>
 

@@ -22,7 +22,7 @@ A note has at most one tag. Tag names are unique without regard to case. Each ta
 - Tags can be renamed, recolored, given another background, reordered, or deleted after confirmation.
 - Deleting a tag keeps its notes and clears the tag from them.
 
-The view row shows All first, then each tag in its color. Tags reorder by drag or from their menu. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
+The view row shows All first, then each tag in its color. On desktop, a button after the last tag adds one. Tags that do not fit the row collapse into a button that lists every tag and adds new ones. Tags reorder by drag or from their menu. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
 
 The tag picker on a card or in the editor can also create a tag and assign it at once. Tag colors apply as follows:
 

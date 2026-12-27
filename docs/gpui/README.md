@@ -63,7 +63,7 @@ Android stays on Tauri and Svelte for now. The mobile path is an [open decision]
 
 ### Why not migrate screen by screen?
 
-A mixed app would run both interface systems at once. It would use more memory until the last screen moved, and it would add bugs between the two. See [Why not a mixed app](plan.md#why-not-a-mixed-app).
+A mixed app would run both interface systems at once. It would keep the memory cost of the web engine until the last screen moved, and it would add bugs between the two. See [Why not a mixed app](plan.md#why-not-a-mixed-app).
 
 ## Documents
 

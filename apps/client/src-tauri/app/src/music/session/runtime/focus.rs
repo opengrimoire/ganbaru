@@ -69,12 +69,7 @@ impl Owner {
                 }
             }
         }
-        let key = format!(
-            "{}:{}:{}",
-            effect.run_id.as_deref().unwrap_or_default(),
-            effect.segment_id.as_deref().unwrap_or_default(),
-            effect.event_id.as_deref().unwrap_or_default()
-        );
+        let key = activation_key(&effect);
         let prior = self.focus.clone();
         let new_phase = prior
             .as_ref()
@@ -259,6 +254,16 @@ impl Owner {
         .map_err(|error| MusicLibraryError::runtime("read Focus revision", error))?
         .map_err(|error| MusicLibraryError::runtime("check committed Focus revision", error))
     }
+}
+
+/// Names the phase of a run that an assignment belongs to.
+pub(super) fn activation_key(effect: &CommittedFocusEffect) -> String {
+    format!(
+        "{}:{}:{}",
+        effect.run_id.as_deref().unwrap_or_default(),
+        effect.segment_id.as_deref().unwrap_or_default(),
+        effect.event_id.as_deref().unwrap_or_default()
+    )
 }
 
 /// Capture the producer's remaining allowance once; duplicate delivery cannot reset it.

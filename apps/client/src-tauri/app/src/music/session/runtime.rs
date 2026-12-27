@@ -19,6 +19,8 @@ use std::{
 use tauri::{Manager, Runtime, ipc::Channel};
 use tokio::sync::{mpsc, oneshot};
 #[cfg(desktop)]
+mod automatic_start;
+#[cfg(desktop)]
 mod completion;
 mod context;
 #[cfg(all(test, desktop))]
@@ -139,6 +141,8 @@ struct Owner {
     #[cfg(desktop)]
     completion_duck: Option<completion::CompletionDuck>,
     #[cfg(desktop)]
+    automatic_start: automatic_start::AutomaticStart,
+    #[cfg(desktop)]
     tab: tab::TabDriver,
     /// Music volume setting last pushed to the soundscape engine, which plays relative to it.
     #[cfg(not(target_os = "ios"))]
@@ -239,6 +243,8 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             lifecycle,
             #[cfg(desktop)]
             completion_duck: None,
+            #[cfg(desktop)]
+            automatic_start: automatic_start::AutomaticStart::default(),
             #[cfg(desktop)]
             tab,
             #[cfg(not(target_os = "ios"))]
@@ -1533,6 +1539,7 @@ impl Owner {
                     self.publish(false)?;
                 }
             }
+            self.retry_automatic_start().await?;
         }
         #[cfg(target_os = "android")]
         if self

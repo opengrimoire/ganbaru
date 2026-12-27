@@ -77,12 +77,27 @@ impl Owner {
                 #[cfg(not(target_os = "ios"))]
                 if !source_failure {
                     let error = self.state.error.take();
+                    #[cfg(desktop)]
+                    let wanted = self.state.autoplay_requested;
                     // A lost execution result does not prove the decoder is
                     // stopped. Revoke old observations and retain one Stop to
                     // drain before any later playback effect can be delivered.
                     self.state.interrupt_backend();
                     self.state.error = error;
                     self.native_drain_generation = Some(self.state.generation);
+                    #[cfg(desktop)]
+                    {
+                        let target = wanted
+                            .then(|| automatic_start::StartTarget::of(&self.state))
+                            .flatten();
+                        let retried = self
+                            .automatic_start
+                            .interrupted(target, std::time::Instant::now());
+                        eprintln!(
+                            "Music delivery interrupted (automatic retry: {retried}): {}",
+                            self.state.error.as_deref().unwrap_or_default()
+                        );
+                    }
                 }
                 #[cfg(target_os = "ios")]
                 {
@@ -253,12 +268,7 @@ impl Owner {
         let focus = if !draining && self.state.owner == SessionOwner::Pomodoro {
             let (proof, deadline) = crate::pomodoro::native_runtime::capture_music_delivery(&app)
                 .ok_or("Committed Focus music authority is unavailable")?;
-            let key = format!(
-                "{}:{}:{}",
-                proof.run_id.as_deref().unwrap_or_default(),
-                proof.segment_id.as_deref().unwrap_or_default(),
-                proof.event_id.as_deref().unwrap_or_default()
-            );
+            let key = super::focus::activation_key(&proof);
             if self
                 .state
                 .context

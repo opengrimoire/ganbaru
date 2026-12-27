@@ -58,6 +58,7 @@ An open committed Focus run takes priority over Calendar automation. Committed F
 - Scheduled Calendar projections alone never authorize Focus playback.
 - A soundscape-only assignment leaves main music ownership unchanged.
 - The accepted state commits before decoder delivery.
+- On desktop, an automatic start whose delivery is interrupted runs again a few times with growing waits, because nobody is there to press play. An unavailable audio device and a changed Focus revision are examples. A manual action, a new phase, or a Focus pause of Music cancels it. A start by the listener is never retried. This rule also applies to Calendar activation.
 
 ## Manual control and ownership
 

@@ -181,12 +181,7 @@ impl Owner {
                 })?
                 .filter(|effect| effect.mode == ganbaru_pomodoro::FocusMode::Running)
                 .ok_or_else(|| MusicLibraryError::conflict("Focus is no longer running"))?;
-                let key = format!(
-                    "{}:{}:{}",
-                    effect.run_id.as_deref().unwrap_or_default(),
-                    effect.segment_id.as_deref().unwrap_or_default(),
-                    effect.event_id.as_deref().unwrap_or_default()
-                );
+                let key = super::focus::activation_key(&effect);
                 if key != context.activation_key {
                     return Err(MusicLibraryError::conflict(
                         "The soundtrack phase changed before retry",

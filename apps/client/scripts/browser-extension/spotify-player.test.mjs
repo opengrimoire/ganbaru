@@ -233,7 +233,7 @@ describe("Spotify playlist reading", () => {
 
   it("shows the playlist while it reads, tells the progress, and gives the user's tab back", async () => {
     const { app, others, pageData, player, steps, tabs } = start();
-    pageData.set(url, page([row(2), row(1)]));
+    pageData.set(url, page([row(2), row(1)], { imageId: COVER }));
     app.onMessage.fire(request);
     await settle();
     expect(others()[0]).toMatchObject({ url, active: true, pinned: false });
@@ -242,9 +242,9 @@ describe("Spotify playlist reading", () => {
     expect(app.sent).toEqual([
       { type: "read_progress", service: "spotify", requestId: 8, read: 2, total: 3, hidden: false },
     ]);
-    pageData.set(url, page([row(2), row(3)]));
+    pageData.set(url, page([row(2), row(3)], { imageId: "not a cover" }));
     await steps(1);
-    expect(app.sent.at(-1)).toMatchObject({ type: "playlist", requestId: 8, title: "Mix", total: 3, end: "complete" });
+    expect(app.sent.at(-1)).toMatchObject({ type: "playlist", requestId: 8, title: "Mix", imageId: COVER, total: 3, end: "complete" });
     expect(app.sent.at(-1).items.map((item) => item.title)).toEqual(["Song 1", "Song 2", "Song 3"]);
     expect(others()).toEqual([]);
     expect(tabs.get(HOME_TAB).active).toBe(true);

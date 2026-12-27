@@ -89,6 +89,8 @@ pub(crate) struct OnlineMedia<'request> {
 pub(crate) struct OnlineSnapshot<'request> {
     pub playlist_id: &'request str,
     pub name: &'request str,
+    /// The cover of the playlist itself, when the read found one.
+    pub cover_id: Option<&'request str>,
     pub media: Vec<OnlineMedia<'request>>,
     /// The playlist holds more than `media` lists.
     pub partial: bool,
@@ -246,6 +248,7 @@ pub(crate) async fn apply_snapshot(
         service,
         snapshot.playlist_id,
         snapshot.name,
+        snapshot.cover_id,
         at_ms,
     )
     .await?;
@@ -523,6 +526,7 @@ async fn ensure_collection(
     service: OnlineService,
     playlist_id: &str,
     name: &str,
+    cover_id: Option<&str>,
     at_ms: i64,
 ) -> MusicLibraryResult<String> {
     let kind = service.collection_kind();
@@ -546,15 +550,18 @@ async fn ensure_collection(
         Some((id, _)) => {
             sqlx::query(
                 "UPDATE music_source_collections
-                 SET name = ?1, updated_at_ms = ?2, version = version + 1
-                 WHERE id = ?3 AND name IS NOT ?1",
+                 SET name = ?1, spotify_image_id = COALESCE(?4, spotify_image_id),
+                     updated_at_ms = ?2, version = version + 1
+                 WHERE id = ?3
+                   AND (name IS NOT ?1 OR spotify_image_id IS NOT COALESCE(?4, spotify_image_id))",
             )
             .bind(name)
             .bind(at_ms)
             .bind(&id)
+            .bind(cover_id)
             .execute(&mut **transaction)
             .await
-            .map_err(|error| MusicLibraryError::database("rename playlist source", error))?;
+            .map_err(|error| MusicLibraryError::database("update playlist source", error))?;
             id
         }
         None => {
@@ -566,14 +573,16 @@ async fn ensure_collection(
             .await?;
             sqlx::query(
                 "INSERT INTO music_source_collections
-                    (id, kind, identity_key, name, youtube_playlist_id, created_at_ms, updated_at_ms)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (id, kind, identity_key, name, youtube_playlist_id, spotify_image_id,
+                     created_at_ms, updated_at_ms)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&id)
             .bind(kind.as_ref())
             .bind(&identity_key)
             .bind(name)
             .bind((service == OnlineService::YouTube).then_some(playlist_id))
+            .bind(cover_id)
             .bind(at_ms)
             .bind(at_ms)
             .execute(&mut **transaction)

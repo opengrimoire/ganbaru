@@ -20,7 +20,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 4;
+pub const VAULT_MANIFEST_VERSION: u16 = 5;
 
 /// Oldest vault manifest version whose operations this build applies. It never rises to get past
 /// a removal, which is a [`Retirement`] instead; it rises only in a planned release that requires
@@ -35,6 +35,12 @@ pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
         table: music::ITEMS_TABLE,
         group: music::item_group::COVER,
         since: 3,
+        defaults: &[DefaultField::Null],
+    },
+    GroupAddition {
+        table: music::COLLECTIONS_TABLE,
+        group: music::collection_group::COVER,
+        since: 5,
         defaults: &[DefaultField::Null],
     },
     GroupAddition {

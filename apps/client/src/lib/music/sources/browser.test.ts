@@ -73,6 +73,8 @@ function collection(
     localRootId: kind === "local-root" ? `${id}-root` : null,
     youtubePlaylistId: kind === "youtube-playlist" ? `${id}-list` : null,
     spotifyPlaylistId: kind === "spotify-playlist" ? `${id}-list` : null,
+    spotifyImageId: null,
+    firstItemPictureId: null,
     refreshState: "idle",
     lastSuccessfulRefreshAtMs: null,
     previousSuccessfulRefreshAtMs: null,
@@ -156,6 +158,18 @@ describe("music source browser", () => {
       "playlist-video",
       "single-video",
     ]);
+  });
+
+  it("shows a playlist by its own cover first and by its first song otherwise", () => {
+    const covered = { ...collection("covered", "spotify-playlist", "Covered"), spotifyImageId: "own", firstItemPictureId: "first" };
+    const plain = { ...collection("plain", "youtube-playlist", "Plain"), firstItemPictureId: "video" };
+    const tree = buildMusicSourceBrowser([item("single-song", "spotify-track")], [covered, plain], [summary(covered), summary(plain)], NAMES, groups());
+    const pictures = (id: string): string[] | undefined => findMusicSourceBrowserNode(tree, id)?.pictureIds;
+
+    expect(pictures("source-collection:covered")).toEqual(["own", "first"]);
+    expect(pictures("source-collection:plain")).toEqual(["video"]);
+    expect(pictures(SAVED_SPOTIFY_SONGS_ID)).toEqual([]);
+    expect(pictures(SPOTIFY_MUSIC_SOURCE_ID)).toEqual([]);
   });
 
   it("returns a complete breadcrumb path for nested local folders", () => {

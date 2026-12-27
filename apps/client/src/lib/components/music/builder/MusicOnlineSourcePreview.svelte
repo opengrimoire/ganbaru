@@ -40,7 +40,7 @@
       service: "spotify",
       creator: preview.artist,
       isPlaylist: preview.kind === "spotify-playlist",
-      pictureIds: [preview.tracks.find((track) => track.imageId)?.imageId].filter((id) => typeof id === "string"),
+      pictureIds: [preview.imageId, preview.tracks.find((track) => track.imageId)?.imageId].filter((id) => typeof id === "string"),
       itemCount: preview.tracks.length,
       items: preview.tracks.map((track) => ({ id: track.trackId, title: track.title, creator: track.artist, pictureId: track.imageId })),
     };

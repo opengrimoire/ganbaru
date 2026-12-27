@@ -291,6 +291,11 @@ pub struct MusicSourceCollection {
     pub local_root_id: Option<String>,
     pub youtube_playlist_id: Option<String>,
     pub spotify_playlist_id: Option<String>,
+    /// The cover of a Spotify playlist itself.
+    pub spotify_image_id: Option<String>,
+    /// What an online playlist shows without a cover of its own: the video id, or the cover id, of
+    /// its first item that has one.
+    pub first_item_picture_id: Option<String>,
     pub refresh_state: MusicRefreshState,
     pub last_successful_refresh_at_ms: Option<i64>,
     pub previous_successful_refresh_at_ms: Option<i64>,
@@ -447,6 +452,8 @@ pub struct MusicSpotifyTrackWrite {
 pub struct MusicSpotifyPlaylistSnapshotWrite {
     pub playlist_id: String,
     pub name: String,
+    /// The cover of the playlist itself. A read without one keeps the known cover.
+    pub image_id: Option<String>,
     pub tracks: Vec<MusicSpotifyPlaylistTrackWrite>,
     /// Whether the playlist may hold more songs than the listed ones, so the absence of a song says
     /// nothing about it.

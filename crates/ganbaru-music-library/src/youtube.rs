@@ -125,6 +125,7 @@ pub async fn apply_playlist_snapshot(
         &OnlineSnapshot {
             playlist_id: &request.playlist_id,
             name: &request.name,
+            cover_id: None,
             media,
             partial: request.partial,
             resolved_at_ms: request.resolved_at_ms,

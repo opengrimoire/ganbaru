@@ -704,5 +704,13 @@ fn spotify_rows_need_an_exact_identity_and_image_id() {
         assert!(!collection(format!("spotify-track:{id}")).await);
         assert!(!collection(format!("spotify-playlist:{}", &id[1..])).await);
         assert!(collection(format!("spotify-playlist:{id}")).await);
+        let cover = |image: String| {
+            sqlx::query("UPDATE music_source_collections SET spotify_image_id = ?")
+                .bind(image)
+                .execute(&pool)
+        };
+        assert!(cover(image.to_uppercase()).await.is_err());
+        assert!(cover(image[1..].to_string()).await.is_err());
+        assert!(cover(image.to_string()).await.is_ok());
     });
 }

@@ -70,6 +70,7 @@ function playlistPreview(overrides: Partial<MusicSpotifySourcePreview> = {}): Mu
     playlistId: "43iW54xalkXoK8jBjTJj65",
     title: "Quiet songs",
     artist: "",
+    imageId: null,
     tracks: [{
       trackId: "4PTG3Z6ehGkBFwjybzWkR8",
       title: "First song",
@@ -322,6 +323,17 @@ describe("MusicAddSourceDialog", () => {
     expect(rows.slice(0, 3).map((row) => row.querySelector("img")?.getAttribute("src") ?? null))
       .toEqual(["data:cover,cover-0", null, "data:cover,cover-2"]);
     expect(rows[1]?.querySelector("[data-online-picture] svg")).not.toBeNull();
+  });
+
+  it.each([
+    ["the cover of the playlist", "playlist-cover", "data:cover,playlist-cover"],
+    ["the cover of the first song when the one of the playlist does not load", "missing", "data:cover,song-cover"],
+  ])("shows %s", async (_, imageId, shown) => {
+    const tracks = playlistPreview().tracks.map((track) => ({ ...track, imageId: "song-cover" }));
+    const dialog = await openDialog(sourcesController({ resolveOnline: vi.fn(async () => playlistPreview({ imageId, tracks })) }));
+    typeLink(dialog, PLAYLIST_LINK);
+    clickButton(dialog, "Preview");
+    await vi.waitFor(() => expect(dialog.querySelector(".online-summary img")?.getAttribute("src")).toBe(shown));
   });
 
   it("opens on the final content, never on a check of the browser", async () => {

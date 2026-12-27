@@ -49,6 +49,7 @@ describe("YouTube playlist resolver", () => {
   it("keeps the order, texts, and durations that the browser read", async () => {
     const preview = await resolvePlaylist({
       title: "Made in Abyss complete OST",
+      imageId: null,
       total: 2,
       end: null,
       items: [
@@ -66,20 +67,20 @@ describe("YouTube playlist resolver", () => {
 
   it("lists a repeated video once without calling the playlist partial", async () => {
     const video = { mediaId: "01L4CFQdrWA", title: "Endless Embrace", creator: null, imageId: null, durationMs: null };
-    const preview = await resolvePlaylist({ title: null, total: 2, end: null, items: [video, video] });
+    const preview = await resolvePlaylist({ title: null, imageId: null, total: 2, end: null, items: [video, video] });
     expect(preview.videoIds).toEqual(["01L4CFQdrWA"]);
     expect(preview.partial).toBe(false);
   });
 
   it.each([5, null])("marks a read as partial when YouTube states a total of %s", async (total) => {
     const preview = await resolvePlaylist({
-      title: null, total, end: null, items: [{ mediaId: "01L4CFQdrWA", title: "One", creator: null, imageId: null, durationMs: null }],
+      title: null, imageId: null, total, end: null, items: [{ mediaId: "01L4CFQdrWA", title: "One", creator: null, imageId: null, durationMs: null }],
     });
     expect(preview.partial).toBe(true);
   });
 
   it("treats a playlist without videos as unavailable", async () => {
-    await expect(resolvePlaylist({ title: null, total: 0, end: null, items: [] })).rejects.toThrow("unavailable, private, or empty");
+    await expect(resolvePlaylist({ title: null, imageId: null, total: 0, end: null, items: [] })).rejects.toThrow("unavailable, private, or empty");
   });
 
   it.each([

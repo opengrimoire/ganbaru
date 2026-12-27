@@ -114,6 +114,7 @@ pub async fn apply_playlist_snapshot(
         &OnlineSnapshot {
             playlist_id: &request.playlist_id,
             name: &request.name,
+            cover_id: request.image_id.as_deref(),
             media,
             partial: request.partial,
             resolved_at_ms: request.resolved_at_ms,
@@ -154,6 +155,7 @@ fn validate_playlist_snapshot(
 ) -> MusicLibraryResult<()> {
     validate_id(&request.playlist_id, "playlistId")?;
     validate_playlist_name(&request.name, MAX_SPOTIFY_TITLE_CHARS)?;
+    validate_image_id(request.image_id.as_deref(), "imageId")?;
     validate_time(request.resolved_at_ms, "timestamp")?;
     validate_count(request.tracks.len(), "tracks")?;
     for (index, track) in request.tracks.iter().enumerate() {
@@ -226,6 +228,7 @@ mod tests {
         MusicSpotifyPlaylistSnapshotWrite {
             playlist_id: PLAYLIST.to_string(),
             name: "Focus".to_string(),
+            image_id: None,
             tracks: track_ids
                 .iter()
                 .map(|track_id| MusicSpotifyPlaylistTrackWrite {
@@ -371,6 +374,54 @@ mod tests {
                     .as_deref(),
                 Some(COVER_A)
             );
+        });
+    }
+
+    #[test]
+    fn a_playlist_keeps_its_cover_and_names_the_picture_of_its_first_song() {
+        crate::test_support::block_on(async {
+            let pool = pool().await;
+            let at = 1_700_000_000_000;
+            let playlist = |image_id: Option<&str>, at_ms| {
+                let mut request = snapshot(&[SONG_B, SONG_A, SONG_C], false, at_ms);
+                request.image_id = image_id.map(str::to_string);
+                request.tracks[1].image_id = Some(COVER_B.to_string());
+                request.tracks[2].image_id = Some(COVER_A.to_string());
+                request
+            };
+            let pictures = async || {
+                let collection = queries::source_collections(&pool, 0, 10)
+                    .await
+                    .unwrap()
+                    .remove(0);
+                (
+                    collection.spotify_image_id,
+                    collection.first_item_picture_id,
+                    collection.version,
+                )
+            };
+            let first = Some(COVER_B.to_string());
+
+            apply_playlist_snapshot(&pool, playlist(None, at))
+                .await
+                .unwrap();
+            let (cover, picture, version) = pictures().await;
+            assert_eq!((cover, &picture), (None, &first));
+
+            apply_playlist_snapshot(&pool, playlist(Some(COVER_A), at + 1))
+                .await
+                .unwrap();
+            let known = pictures().await;
+            assert_eq!(known.0.as_deref(), Some(COVER_A));
+            assert!(known.2 > version);
+
+            apply_playlist_snapshot(&pool, playlist(None, at + 2))
+                .await
+                .unwrap();
+            assert_eq!(pictures().await.0.as_deref(), Some(COVER_A));
+
+            let refused = playlist(Some("https://i.scdn.co/image/x"), at + 3);
+            assert!(apply_playlist_snapshot(&pool, refused).await.is_err());
         });
     }
 

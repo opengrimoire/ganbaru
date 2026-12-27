@@ -447,6 +447,9 @@ pub enum Report {
         service: Service,
         request_id: u64,
         title: Option<PageText>,
+        /// The cover of the playlist itself, which only Spotify names.
+        #[serde(default)]
+        image_id: Option<ImageId>,
         total: Option<u64>,
         items: Vec<PageItem>,
         /// Why the read ended, from a service whose page is read in steps.

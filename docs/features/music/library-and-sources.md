@@ -78,6 +78,8 @@ An artwork override is a copy of the picked image under `assets/music/artwork/`,
 
 Stored title, artist, and album text is capped at 500 characters, and longer tag or import text is truncated. A crafted file or transfer therefore never blocks a scan or bloats the library.
 
+A Spotify playlist shows its own cover in the link preview and in Sources. The app learns the cover when it reads the playlist, so a refresh adds or updates it. A YouTube playlist, and a Spotify playlist without a cover of its own, shows the picture of its first item.
+
 YouTube thumbnails and Spotify covers stay in a size-bounded, device-local cache outside the vault that expires within 30 days. They are excluded from vault backups and transfers. YouTube's rules forbid altering a thumbnail, so the app shows it whole and never crops it. The app uses the 16:9 pictures that YouTube publishes, because the 4:3 ones carry black bands.
 
 ## Source health

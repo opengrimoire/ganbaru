@@ -49,6 +49,8 @@ export type MusicTabReadProgress =
 /** What the browser tab read of a page; `total` is the count that the page states, and `end` is null when unknown. */
 export interface MusicTabPage {
   title: string | null;
+  /** The cover of a Spotify playlist itself. */
+  imageId: string | null;
   total: number | null;
   end: MusicTabReadEnd | null;
   items: MusicTabPageItem[];
@@ -141,6 +143,7 @@ export function parseMusicTabPage(value: unknown): MusicTabPage {
   if (!isRecord(value) || !Array.isArray(value.items)) throw new Error("Invalid music tab page");
   return {
     title: optionalText(value.title),
+    imageId: optionalText(value.imageId),
     total: optionalCount(value.total),
     end: MUSIC_TAB_READ_ENDS.find((end) => end === value.end) ?? null,
     items: value.items.map((item: unknown) => {

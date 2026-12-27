@@ -289,6 +289,7 @@ pub(crate) async fn finish(app: &tauri::AppHandle) {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TabPage {
     title: Option<String>,
+    image_id: Option<String>,
     total: Option<u64>,
     items: Vec<TabPageItem>,
     end: Option<ReadEnd>,
@@ -308,6 +309,7 @@ impl From<link::PageRead> for TabPage {
     fn from(read: link::PageRead) -> Self {
         Self {
             title: read.title,
+            image_id: read.image_id,
             total: read.total,
             items: read
                 .items

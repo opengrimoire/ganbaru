@@ -35,6 +35,8 @@ export interface MusicSpotifySourcePreview {
   playlistId: string | null;
   title: string;
   artist: string;
+  /** The cover of the playlist or song itself, or `null` when its page names none. */
+  imageId: string | null;
   tracks: MusicSpotifyPreviewTrack[];
   /** Whether the playlist holds more songs than were read, or may do so. */
   partial: boolean;
@@ -109,6 +111,7 @@ async function resolveTrack(
     playlistId: null,
     title: track.title,
     artist: track.artist,
+    imageId: track.imageId,
     tracks: [track],
     partial: false,
     total: null,
@@ -138,6 +141,7 @@ async function resolvePlaylist(
     playlistId: source.playlistId,
     title: playlist.title?.trim() || source.title,
     artist: "",
+    imageId: playlist.imageId,
     tracks: [...tracks.values()],
     partial: playlist.end === null
       ? playlist.total === null || playlist.total > playlist.items.length

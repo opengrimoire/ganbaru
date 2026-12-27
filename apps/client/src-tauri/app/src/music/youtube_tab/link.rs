@@ -116,6 +116,8 @@ impl PageRequest {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PageRead {
     pub title: Option<String>,
+    /// The cover of a playlist, when the service names one.
+    pub image_id: Option<String>,
     pub total: Option<u64>,
     pub items: Vec<PageItem>,
     /// Why the read ended, from a service whose page is read in steps.
@@ -548,6 +550,7 @@ async fn pass_reports(
                     service,
                     request_id,
                     title,
+                    image_id,
                     total,
                     items,
                     end,
@@ -556,6 +559,7 @@ async fn pass_reports(
                     request_id,
                     Ok(PageRead {
                         title: title.map(String::from),
+                        image_id: image_id.map(String::from),
                         total,
                         items,
                         end,
@@ -570,6 +574,7 @@ async fn pass_reports(
                     request_id,
                     Ok(PageRead {
                         title: None,
+                        image_id: None,
                         total: Some(1),
                         items: vec![item],
                         end: None,

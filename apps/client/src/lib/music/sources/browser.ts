@@ -32,6 +32,8 @@ export interface MusicSourceBrowserNode {
   directItems: MusicItemListEntry[];
   itemIds: string[];
   children: MusicSourceBrowserNode[];
+  /** Pictures of an online playlist, best first; empty for every other node. */
+  pictureIds: string[];
   issueCount: number;
 }
 
@@ -90,6 +92,7 @@ interface MutableNode {
   relativePath: string;
   directItems: MusicItemListEntry[];
   children: Map<string, MutableNode>;
+  pictureIds: string[];
   issueCount: number;
 }
 
@@ -115,6 +118,7 @@ function mutableNode(
     relativePath,
     directItems: [],
     children: new Map(),
+    pictureIds: [],
     issueCount: 0,
   };
 }
@@ -293,6 +297,7 @@ function onlineServiceGroup(
   for (const collection of playlists) {
     const node = mutableNode(`source-collection:${collection.id}`, "collection", sourceType, collection.name, collection.id);
     node.issueCount = summaryIssues(summaryById, collection.id);
+    node.pictureIds = [collection.spotifyImageId, collection.firstItemPictureId].filter((id) => id !== null);
     node.directItems.push(...serviceItems.filter((item) => item.sourceCollectionIds.includes(collection.id)));
     root.children.set(collection.id, node);
   }

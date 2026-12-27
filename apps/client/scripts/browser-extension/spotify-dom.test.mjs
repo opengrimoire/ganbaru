@@ -30,9 +30,9 @@ function rowHtml(number, { track = true } = {}) {
 }
 
 /** A playlist page that draws only the rows near its view, with a list of suggestions below. */
-function openPlaylist(count, rowOptions = () => ({})) {
+function openPlaylist(count, rowOptions = () => ({}), header = "") {
   const { window } = new JSDOM(
-    `<!doctype html><body><main><section data-testid="playlist-page"><h1> My mix </h1>
+    `<!doctype html><body><main><section data-testid="playlist-page">${header}<h1> My mix </h1>
       <div data-overlayscrollbars-viewport>
         <div role="grid" aria-rowcount="${count + 1}"></div>
         <div role="grid" aria-rowcount="11"><div role="row" aria-rowindex="2"><div data-testid="tracklist-row">
@@ -129,6 +129,22 @@ describe("Spotify playlist page", () => {
     expect(step.rows.map((row) => row.index)).not.toContain(30);
     page.setDrawing(true);
     expect((await page.read()).rows.map((row) => row.index)).toContain(30);
+  });
+
+  it("reads the cover of the playlist, and not another picture when it has none of its own", async () => {
+    const image = (address) => `<img src="${address}">`;
+    const address = "https://i.scdn.co/image/";
+    const own = `ab67706c0000da84${"c".repeat(24)}`;
+    const owner = `<a data-testid="creator-link">${image(`${address}ab6775700000ee85${"d".repeat(24)}`)}</a>`;
+    const imageId = async (picture) => {
+      const page = openPlaylist(3, undefined, `<div data-testid="entity-header">${picture}${owner}</div>`);
+      return (await page.read()).imageId;
+    };
+    expect(await imageId(`<div data-testid="playlist-image">${image(address + own)}</div>`)).toBe(own);
+    expect(await imageId(`<img data-testid="playlist-image" src="${address}${own}">`)).toBe(own);
+    const mosaic = `https://mosaic.scdn.co/300/${cover("a")}${cover("b")}${cover("c")}${cover("e")}`;
+    expect(await imageId(`<div data-testid="playlist-image">${image(mosaic)}</div>`)).toBeNull();
+    expect(await imageId("")).toBeNull();
   });
 
   it("names a row that is not a song without an item", async () => {

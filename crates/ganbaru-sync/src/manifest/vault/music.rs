@@ -177,6 +177,8 @@ pub mod collection_group {
     pub const REMOVAL: GroupId = group_id(4);
     /// `updated_at_ms`.
     pub const UPDATED: GroupId = group_id(5);
+    /// `spotify_image_id`. Coupled: a known cover wins over a concurrent placeholder.
+    pub const COVER: GroupId = group_id(6);
 }
 
 /// Source collection item field groups.
@@ -857,6 +859,12 @@ pub const COLLECTIONS: TableSpec = TableSpec {
             "updated",
             MergeKind::Max,
             &[positive_ms("updated_at_ms")],
+        ),
+        group(
+            collection_group::COVER,
+            "cover",
+            MergeKind::Coupled,
+            &[optional_text("spotify_image_id", MAX_ID_CHARS)],
         ),
     ],
     local_columns: &[

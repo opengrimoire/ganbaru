@@ -152,6 +152,7 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
     const songs = new Map();
     const seen = new Set();
     let title = null;
+    let imageId = null;
     let total = null;
     let end = null;
     let wanted = 0;
@@ -186,6 +187,7 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
       if (listed) changedSteps = changed ? changedSteps + 1 : 0;
       if (listed && !changed) {
         title = pageText(step.title) ?? title;
+        imageId = pageCoverId(step.imageId) ?? imageId;
         total = step.total;
         for (const row of step.rows) {
           if (seen.has(row.index) || row.index > lastRow()) continue;
@@ -222,7 +224,7 @@ export function createSpotifyPlayer({ browser, send, setTimer, random }) {
       .slice(0, MAX_PLAYLIST_SONGS);
     if (items.length > 0) {
       // Rows without a song, such as podcast episodes, are not missing.
-      return { type: "playlist", title, total: total - (seen.size - songs.size), items, end };
+      return { type: "playlist", title, imageId, total: total - (seen.size - songs.size), items, end };
     }
     if (end === "hidden" || end === "closed") return { type: "read_failed", reason: end };
     return { type: "read_failed", reason: stalledMs >= PLAYLIST_STALL_LIMIT_MS ? "timeout" : "not_found" };

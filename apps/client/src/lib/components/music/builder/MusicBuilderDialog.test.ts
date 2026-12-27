@@ -99,7 +99,7 @@ describe("MusicBuilderDialog", () => {
       identityKey: "local-root:source-1",
       name: "Music",
       localRootId: "root-1",
-      youtubePlaylistId: null, spotifyPlaylistId: null,
+      youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
       refreshState: "idle",
       lastSuccessfulRefreshAtMs: null,
       previousSuccessfulRefreshAtMs: null,

@@ -16,8 +16,9 @@ describe("YouTube video metadata", () => {
 describe("music tab page", () => {
   it("keeps the texts and counts of a complete answer", () => {
     const item = { mediaId: "dQw4w9WgXcQ", title: "Song", creator: "Artist", imageId: null, durationMs: 213_000 };
-    expect(parseMusicTabPage({ title: "Mix", total: 12, end: "stalled", items: [item] })).toEqual({
+    expect(parseMusicTabPage({ title: "Mix", imageId: "cover", total: 12, end: "stalled", items: [item] })).toEqual({
       title: "Mix",
+      imageId: "cover",
       total: 12,
       end: "stalled",
       items: [item],
@@ -27,12 +28,14 @@ describe("music tab page", () => {
   it("reads texts and counts of the wrong shape as unknown", () => {
     const read = parseMusicTabPage({
       title: 7,
+      imageId: {},
       total: -1,
       end: "bored",
       items: [{ mediaId: "dQw4w9WgXcQ", title: {}, creator: undefined, imageId: 3, durationMs: 1.5 }],
     });
     expect(read).toEqual({
       title: null,
+      imageId: null,
       total: null,
       end: null,
       items: [{ mediaId: "dQw4w9WgXcQ", title: null, creator: null, imageId: null, durationMs: null }],

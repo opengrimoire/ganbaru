@@ -945,6 +945,8 @@ struct SourceCollectionRow {
     name: String,
     local_root_id: Option<String>,
     youtube_playlist_id: Option<String>,
+    spotify_image_id: Option<String>,
+    first_item_picture_id: Option<String>,
     refresh_state: String,
     last_successful_refresh_at_ms: Option<i64>,
     previous_successful_refresh_at_ms: Option<i64>,
@@ -965,6 +967,17 @@ pub async fn source_collections(
     validate_summary_window(offset, limit)?;
     sqlx::query_as::<_, SourceCollectionRow>(
         "SELECT id, kind, identity_key, name, local_root_id, youtube_playlist_id,
+                spotify_image_id,
+                CASE WHEN kind <> 'local-root' THEN (
+                    SELECT COALESCE(item.youtube_video_id, item.spotify_image_id)
+                    FROM music_source_collection_items AS source_item
+                    JOIN music_library_items AS item ON item.id = source_item.item_id
+                    WHERE source_item.collection_id = music_source_collections.id
+                      AND source_item.missing_from_latest_snapshot = 0
+                      AND COALESCE(item.youtube_video_id, item.spotify_image_id) IS NOT NULL
+                    ORDER BY source_item.source_position, source_item.item_id
+                    LIMIT 1
+                ) END AS first_item_picture_id,
                 refresh_state, last_successful_refresh_at_ms, last_refresh_error_code,
                 previous_successful_refresh_at_ms, snapshot_generation, created_at_ms,
                 updated_at_ms, version, discovery_enabled, removed_at_ms
@@ -988,6 +1001,8 @@ pub async fn source_collections(
             name: row.name,
             local_root_id: row.local_root_id,
             youtube_playlist_id: row.youtube_playlist_id,
+            spotify_image_id: row.spotify_image_id,
+            first_item_picture_id: row.first_item_picture_id,
             refresh_state: MusicRefreshState::try_from(row.refresh_state.as_str())
                 .map_err(|message| MusicLibraryError::validation("refreshState", message))?,
             last_successful_refresh_at_ms: row.last_successful_refresh_at_ms,

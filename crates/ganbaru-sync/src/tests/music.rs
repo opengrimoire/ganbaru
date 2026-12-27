@@ -1020,3 +1020,31 @@ fn music_known_spotify_covers_beat_concurrent_placeholders() {
         }
     });
 }
+
+#[test]
+fn music_known_playlist_covers_beat_concurrent_placeholders() {
+    block_on(async {
+        let playlist = "43iW54xalkXoK8jBjTJj65";
+        let cover = "ab67706c0000da84755e164993798e0c9ef7d7a0";
+        let mut replicas = replicas(2).await;
+        for (replica, cover) in replicas.iter_mut().zip([quoted(cover), "NULL".to_string()]) {
+            let insert = format!(
+                "INSERT INTO music_source_collections
+                    (id, kind, identity_key, name, spotify_image_id, created_at_ms, updated_at_ms)
+                 VALUES ('list', 'spotify-playlist', 'spotify-playlist:{playlist}', 'List',
+                         {cover}, {NOW_MS}, {NOW_MS});"
+            );
+            replica.exec(&insert).await;
+        }
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            let stored = texts(
+                replica,
+                "SELECT spotify_image_id FROM music_source_collections",
+            )
+            .await;
+            assert_eq!(stored, [cover]);
+        }
+    });
+}

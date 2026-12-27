@@ -300,6 +300,7 @@ async fn a_playlist_read_waits_for_a_browser_and_returns_its_answer() {
         panic!("the browser has to read the playlist");
     };
     assert_eq!(playlist_id, playlist());
+    let cover = "ab67706c0000da84755e164993798e0c9ef7d7a0";
     let items = vec![PageItem {
         media_id: media("aaaaaaaaaaa"),
         title: Some(PageText::try_from("First".to_string()).unwrap()),
@@ -312,6 +313,9 @@ async fn a_playlist_read_waits_for_a_browser_and_returns_its_answer() {
             service: Service::Youtube,
             request_id,
             title: None,
+            image_id: Some(
+                ganbaru_youtube_tab::protocol::ImageId::try_from(cover.to_string()).unwrap(),
+            ),
             total: Some(250),
             items: items.clone(),
             end: Some(ReadEnd::Limit),
@@ -321,6 +325,7 @@ async fn a_playlist_read_waits_for_a_browser_and_returns_its_answer() {
         read.await.unwrap(),
         Ok(PageRead {
             title: None,
+            image_id: Some(cover.to_string()),
             total: Some(250),
             items,
             end: Some(ReadEnd::Limit),

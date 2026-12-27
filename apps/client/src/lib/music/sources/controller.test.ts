@@ -72,6 +72,7 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
         playlistId: source.kind === "spotify-playlist" ? source.playlistId : null,
         title: "Spotify title",
         artist: "Artist",
+        imageId: "playlist-cover",
         tracks: trackIds.map((trackId) => ({
           trackId, title: trackId, artist: "Artist", imageId: "cover", durationMs: 120_000, metadataResolved: true,
         })),
@@ -130,7 +131,7 @@ function localCollection(id: string, localRootId: string): MusicSourceCollection
     identityKey: `local-root:${localRootId}`,
     name: id,
     localRootId,
-    youtubePlaylistId: null, spotifyPlaylistId: null,
+    youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
     discoveryEnabled: true,
     refreshState: "idle",
     lastSuccessfulRefreshAtMs: null,
@@ -177,7 +178,7 @@ describe("MusicSourcesController", () => {
       identityKey: "local-root:root-1",
       name: "Music",
       localRootId: "root-1",
-      youtubePlaylistId: null, spotifyPlaylistId: null,
+      youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
       discoveryEnabled: true,
       refreshState: "idle" as const,
       lastSuccessfulRefreshAtMs: null,
@@ -360,7 +361,7 @@ describe("MusicSourcesController", () => {
         identityKey: "local-root:recover-root",
         name: "Music",
         localRootId: "recover-root",
-        youtubePlaylistId: null, spotifyPlaylistId: null,
+        youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
         discoveryEnabled: true,
         refreshState: "idle",
         lastSuccessfulRefreshAtMs: null,
@@ -378,7 +379,7 @@ describe("MusicSourcesController", () => {
         identityKey: "local-root:ready-root",
         name: "Ready",
         localRootId: "ready-root",
-        youtubePlaylistId: null, spotifyPlaylistId: null,
+        youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
         discoveryEnabled: true,
         refreshState: "idle",
         lastSuccessfulRefreshAtMs: 10,
@@ -639,7 +640,7 @@ describe("MusicSourcesController", () => {
     await controller.addOnline(preview!, " Quiet songs ");
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ playlistId: "43iW54xalkXoK8jBjTJj65", name: "Quiet songs", partial: false });
+    expect(calls[0]).toMatchObject({ playlistId: "43iW54xalkXoK8jBjTJj65", name: "Quiet songs", imageId: "playlist-cover", partial: false });
     expect(calls[0]!.tracks.map((track) => track.trackId)).toEqual(["track-1", "track-2"]);
   });
 

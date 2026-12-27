@@ -610,6 +610,7 @@ export class MusicSourcesController {
     return this.api.saveSpotifyPlaylist({
       playlistId,
       name,
+      imageId: preview.imageId,
       tracks: preview.tracks.map(({ trackId, title, artist, imageId, durationMs, metadataResolved }) => ({
         trackId, title: metadataResolved ? title : "", artist, imageId, durationMs,
       })),

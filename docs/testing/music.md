@@ -37,7 +37,7 @@ Use the same setup, signed in to Spotify in the browser. Test slowly, with one a
 - Turn on only Spotify music in the extension. The browser asks only for access to Spotify, and the welcome tour confirms Spotify and still offers YouTube.
 - Add a song link. The preview shows its title, artist, and cover.
 - Add a `spotify.link` address that a phone copied. The preview shows the same song or playlist.
-- Add a playlist link. The page comes to the front while the extension reads it, and then the previous tab returns. The songs keep the order of Spotify, and their count matches the page.
+- Add a playlist link. The page comes to the front while the extension reads it, and then the previous tab returns. The songs keep the order of Spotify, and their count matches the page. The preview and Sources show the cover of the playlist.
 - Open the dialog that adds Spotify music. It explains the playlist read with a scene before any link is typed, and shows the progress during a read.
 - Go to another tab during a playlist read. The dialog asks to keep the page in view, and the read goes on when the page is back.
 - Scroll the page during a playlist read. All songs still arrive.

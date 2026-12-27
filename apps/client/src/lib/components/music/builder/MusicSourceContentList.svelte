@@ -10,6 +10,7 @@
   import type { MusicSnoozePreset } from "$lib/music/session/snooze";
   import { musicVirtualWindow, revealMusicVirtualIndex } from "$lib/music/builder/virtual-window";
   import MusicBuilderItemRow from "./MusicBuilderItemRow.svelte";
+  import MusicOnlinePicture from "./MusicOnlinePicture.svelte";
   import MusicSourceRowMenu from "./MusicSourceRowMenu.svelte";
 
   type ContentEntry =
@@ -110,6 +111,8 @@
   }
 </script>
 
+{#snippet folderIcon()}<Folder size={17} strokeWidth={1.5} />{/snippet}
+
 <div class="source-content-list h-full min-h-0 overflow-y-auto px-2 py-1 outline-none" use:viewportAction role="list">
   <div style={`height: ${windowed.topSpacer}px`} aria-hidden="true"></div>
   {#each visibleEntries as entry, visibleIndex (entry.kind === "folder" ? `folder:${entry.node.id}` : entry.kind === "item" ? `item:${entry.item.id}` : "add-folder")}
@@ -119,10 +122,14 @@
       {@const location = folderLocation(entry.node)}
       <div class="source-folder-row" role="listitem" aria-posinset={windowed.startIndex + visibleIndex + 1} aria-setsize={entries.length}>
         <button type="button" class="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" onclick={() => onOpenFolder(entry.node.id)} aria-label={entry.node.name} data-app-tooltip-disabled="true"></button>
-        <span class="folder-artwork pointer-events-none">
-          <Folder size={17} strokeWidth={1.5} />
-          {#if withoutFolder && mobileShell}<span class="folder-alert-badge" role="img" aria-label={withoutFolderLabel}><CircleAlert size={12} strokeWidth={2} aria-hidden="true" /></span>{/if}
-        </span>
+        {#if entry.node.sourceType !== "local" && entry.node.pictureIds.length > 0}
+          <span class="pointer-events-none flex-none"><MusicOnlinePicture service={entry.node.sourceType} pictureIds={entry.node.pictureIds} fallback={folderIcon} /></span>
+        {:else}
+          <span class="folder-artwork pointer-events-none">
+            {@render folderIcon()}
+            {#if withoutFolder && mobileShell}<span class="folder-alert-badge" role="img" aria-label={withoutFolderLabel}><CircleAlert size={12} strokeWidth={2} aria-hidden="true" /></span>{/if}
+          </span>
+        {/if}
         <span class="pointer-events-none relative min-w-0 flex-1 text-left">
           <span class="flex min-w-0 items-center gap-1.5">
             <strong class="min-w-0 truncate text-sm font-semibold">{location ? t("music.builder.folderWithLocation", entry.node.name, location) : entry.node.name}</strong>

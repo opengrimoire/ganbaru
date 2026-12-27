@@ -110,7 +110,7 @@ fn every_report_of_the_contract_parses() {
         json!({"type": "playlist", "service": "spotify", "requestId": 1, "title": "Mix", "total": 201,
             "items": vec![spotify_item(); 201], "end": "complete"}),
         json!({"type": "playlist", "service": "spotify", "requestId": 1, "title": "Mix", "total": 47,
-            "items": [spotify_item()], "end": "changed"}),
+            "items": [spotify_item()], "end": "changed", "imageId": "ab67706c0000da84755e164993798e0c9ef7d7a0"}),
         state(
             json!({"service": "spotify", "mediaId": "4PTG3Z6ehGkBFwjybzWkR8",
             "imageId": "ab67616d0000b2735755e164993798e0c9ef7d7a"}),
@@ -135,6 +135,8 @@ fn unknown_shapes_and_fields_out_of_range_are_refused() {
         json!({"type": "song", "service": "youtube", "requestId": 1, "item": spotify_item()}),
         json!({"type": "playlist", "service": "spotify", "requestId": 1, "title": null, "total": 1,
             "items": [spotify_item()], "end": "covered"}),
+        json!({"type": "playlist", "service": "spotify", "requestId": 1, "title": null, "total": 1,
+            "items": [spotify_item()], "end": "complete", "imageId": "https://i.scdn.co/image/x"}),
         state(json!({"positionMs": -1})),
         state(json!({"positionMs": 1.5})),
         state(json!({"sequence": 1_u64 << 53})),

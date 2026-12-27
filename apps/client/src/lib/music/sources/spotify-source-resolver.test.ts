@@ -32,7 +32,7 @@ describe("Spotify source resolver", () => {
   it("reads the playlist behind a short link", async () => {
     const preview = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, {
       readShortLink: async () => `https://open.spotify.com/playlist/${PLAYLIST}`,
-      readPlaylist: async () => ({ title: "Focus", total: 1, end: "complete", items: [item(TRACK, "One")] }),
+      readPlaylist: async () => ({ title: "Focus", imageId: "playlist-cover", total: 1, end: "complete", items: [item(TRACK, "One")] }),
     });
     expect(preview).toMatchObject({ kind: "spotify-playlist", playlistId: PLAYLIST, title: "Focus" });
   });
@@ -83,9 +83,10 @@ describe("Spotify source resolver", () => {
 
   it("lists every song of a playlist once and tells when the page held fewer than its total", async () => {
     const preview = await resolveMusicSpotifySource(spotifyPlaylistSourceFromId(PLAYLIST), new AbortController().signal, undefined, {
-      readPlaylist: async () => ({ title: "Focus", total: 5, end: null, items: [item(TRACK, "One"), item(OTHER, null), item(TRACK, "One")] }),
+      readPlaylist: async () => ({ title: "Focus", imageId: "playlist-cover", total: 5, end: null, items: [item(TRACK, "One"), item(OTHER, null), item(TRACK, "One")] }),
     });
     expect(preview.title).toBe("Focus");
+    expect(preview.imageId).toBe("playlist-cover");
     expect(preview.tracks.map((track) => [track.trackId, track.metadataResolved])).toEqual([[TRACK, true], [OTHER, false]]);
     expect(preview.partial).toBe(true);
   });
@@ -99,7 +100,7 @@ describe("Spotify source resolver", () => {
     ["changed", true],
   ])("trusts the reader over the count of the page when it ended as %s", async (end, partial) => {
     const preview = await resolveMusicSpotifySource(spotifyPlaylistSourceFromId(PLAYLIST), new AbortController().signal, undefined, {
-      readPlaylist: async () => ({ title: "Focus", total: partial ? 1 : 5, end, items: [item(TRACK, "One")] }),
+      readPlaylist: async () => ({ title: "Focus", imageId: "playlist-cover", total: partial ? 1 : 5, end, items: [item(TRACK, "One")] }),
     });
     expect(preview).toMatchObject({ partial, readEnd: end });
   });
@@ -110,7 +111,7 @@ describe("Spotify source resolver", () => {
     await resolveMusicSpotifySource(spotifyPlaylistSourceFromId(PLAYLIST), new AbortController().signal, (value) => reported.push(value), {
       readPlaylist: async (_id, _signal, onProgress) => {
         onProgress?.(progress);
-        return { title: "Focus", total: 1, end: "complete", items: [item(TRACK, "One")] };
+        return { title: "Focus", imageId: "playlist-cover", total: 1, end: "complete", items: [item(TRACK, "One")] };
       },
     });
     expect(reported).toEqual([progress]);

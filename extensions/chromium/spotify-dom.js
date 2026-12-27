@@ -33,7 +33,8 @@
   }
 
   function coverId(root) {
-    for (const image of root?.querySelectorAll("img") ?? []) {
+    const images = root?.matches("img") ? [root] : root?.querySelectorAll("img");
+    for (const image of images ?? []) {
       const id = image.src.match(COVER)?.[1];
       if (id) return id.replace(COVER_SIZE, MEDIUM_COVER);
     }
@@ -133,9 +134,13 @@
     return Number(row.getAttribute("aria-rowindex")) - 1;
   }
 
+  function playlistPage() {
+    return document.querySelector('main [data-testid="playlist-page"]');
+  }
+
   /** The list of the playlist. A second list on the page holds Spotify's suggestions. */
   function playlistGrid() {
-    return document.querySelector('main [data-testid="playlist-page"]')?.querySelector('[role="grid"]') ?? null;
+    return playlistPage()?.querySelector('[role="grid"]') ?? null;
   }
 
   /** Whether the browser draws the page. It stops for a covered window, also when the tab is in front. */
@@ -207,9 +212,11 @@
       const drawn = await isDrawn();
       const grid = playlistGrid();
       const count = Number(grid?.getAttribute("aria-rowcount")) - 1;
-      const answer = { drawn, signedOut: byId(document, "login-button") !== null, title: null, total: null, rows: [] };
+      const answer = { drawn, signedOut: byId(document, "login-button") !== null, title: null, imageId: null, total: null, rows: [] };
       if (!grid || !(count >= 0)) return answer;
-      answer.title = text(document.querySelector('main [data-testid="playlist-page"] h1'));
+      answer.title = text(playlistPage().querySelector("h1"));
+      // A cover that Spotify joins from several albums has no ID of its own, and then this stays null.
+      answer.imageId = coverId(byId(playlistPage(), "playlist-image"));
       answer.total = count;
       answer.rows = [...grid.querySelectorAll('[role="row"] [data-testid="tracklist-row"]')].map(readRow)
         .filter((row) => row.index > 0);

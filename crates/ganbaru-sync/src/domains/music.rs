@@ -361,6 +361,21 @@ fn item_priority(group: GroupId, value: &Value) -> u8 {
     }
 }
 
+/// Like [`item_priority`], for source collections.
+fn collection_priority(group: GroupId, value: &Value) -> u8 {
+    let known_cover =
+        group == collection_group::COVER && matches!(value.fields(), [Field::Text(_)]);
+    u8::from(known_cover)
+}
+
+fn validate_cover(value: &Value) -> Result<(), AdapterError> {
+    match fields(value, "music cover")? {
+        [Field::Null] => Ok(()),
+        [Field::Text(image)] if is_spotify_image_id(image) => Ok(()),
+        _ => Err(AdapterError("music cover")),
+    }
+}
+
 fn validate_item(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == item_group::IDENTITY {
         let [kind, identity, video] = fields(value, "music item identity")?;
@@ -390,11 +405,7 @@ fn validate_item(group: GroupId, value: &Value) -> Result<(), AdapterError> {
             "music YouTube resolution",
         )
     } else if group == item_group::COVER {
-        match fields(value, "music cover")? {
-            [Field::Null] => Ok(()),
-            [Field::Text(image)] if is_spotify_image_id(image) => Ok(()),
-            _ => Err(AdapterError("music cover")),
-        }
+        validate_cover(value)
     } else if group == item_group::ARTWORK {
         artwork_asset(value).map(|_| ())
     } else if group == item_group::REVIEW {
@@ -421,6 +432,9 @@ fn artwork_asset(value: &Value) -> Result<Option<AssetRef>, AdapterError> {
 }
 
 fn validate_collection(group: GroupId, value: &Value) -> Result<(), AdapterError> {
+    if group == collection_group::COVER {
+        return validate_cover(value);
+    }
     if group != collection_group::IDENTITY {
         return Ok(());
     }
@@ -628,13 +642,13 @@ impl DomainAdapter for MusicAdapter {
         Ok(Vec::new())
     }
 
-    /// Item source metadata from the source outranks a placeholder, and a known YouTube
-    /// resolution outranks `resolving`; see [`item_priority`].
+    /// Item source metadata from the source outranks a placeholder, a known YouTube resolution
+    /// outranks `resolving`, and a known cover outranks none; see [`item_priority`].
     fn priority(&self, table: TableId, group: GroupId, value: &Value) -> u8 {
-        if table == ITEMS_TABLE {
-            item_priority(group, value)
-        } else {
-            0
+        match table {
+            ITEMS_TABLE => item_priority(group, value),
+            COLLECTIONS_TABLE => collection_priority(group, value),
+            _ => 0,
         }
     }
 

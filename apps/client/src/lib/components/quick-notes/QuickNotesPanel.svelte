@@ -167,7 +167,7 @@
   /** The note whose color, background, and tag the selection bar's pickers show checked. */
   const selectionAnchor = $derived(selectedNotes[0] ?? null);
   const selectionShown = $derived(selectedNotes.length > 0);
-  /** The phone + button, shown in the notes view while no selection bar takes the bottom; the undo toast sits above it. */
+  /** The phone + button, shown in the notes view while no selection bar takes the bottom. The undo toast covers it. */
   const createButtonShown = $derived(mobileLayout && renderedCollection === "active" && !selectionShown);
   const selectionPinned = $derived(selectedNotes.every((note) => note.pinned));
   const everythingSelected = $derived(nextCursor === null && notes.length > 0 && selectedNotes.length === notes.length);
@@ -1137,10 +1137,6 @@
     <p class="sr-only" aria-live="polite">{reorderAnnouncement}</p>
   </div>
 
-  <!--
-    The selection bar and the undo toast share one slot within thumb reach at the bottom: whichever appears takes the
-    other's place instead of stacking, and a toast hidden by a selection returns when the selection ends.
-  -->
   <!-- Phones create notes with a floating + button, as Calendar creates events; a selection takes its place. -->
   {#if createButtonShown}
     <button
@@ -1152,7 +1148,12 @@
       <Plus size={25} strokeWidth={2} aria-hidden="true" />
     </button>
   {/if}
-  <div class={cn("pointer-events-none absolute inset-x-3 z-10 grid items-end justify-items-center", createButtonShown ? "bottom-22" : "bottom-3")}>
+  <!--
+    The selection bar and the undo toast share one slot within thumb reach at the bottom: whichever appears takes the
+    other's place instead of stacking, and a toast hidden by a selection returns when the selection ends. The slot stays
+    put over the + button, so neither jumps when that button comes back.
+  -->
+  <div class="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid items-end justify-items-center">
     {#if selectionAnchor}
       {@const count = selectedNotes.length}
       <div

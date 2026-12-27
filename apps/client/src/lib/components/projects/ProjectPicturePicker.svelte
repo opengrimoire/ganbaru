@@ -4,7 +4,7 @@
   import { deleteProjectIconAssetsIfUnreferenced, projectIconAssetUrl } from "$lib/api/project-icons";
   import type { EventColor } from "$lib/calendar/types";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
-  import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
+  import PictureCropper from "$lib/components/ui/PictureCropper.svelte";
   import PicturePanel from "$lib/components/ui/PicturePanel.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { drawnPictureIcon, type PictureIcon } from "$lib/profile/picture-icon";
@@ -132,7 +132,7 @@
 {#if picture.cropEditor}
   {@const editor = picture.cropEditor}
   {#key editor.path}
-    <PictureCropDialog
+    <PictureCropper
       imagePath={editor.path}
       loadImageUrl={projectIconAssetUrl}
       initialCrop={editor.crop}

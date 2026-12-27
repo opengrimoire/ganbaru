@@ -8,7 +8,7 @@
   import { deleteProjectIconAssetsIfUnreferenced, projectIconAssetUrl } from "$lib/api/project-icons";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
+  import PictureCropper from "$lib/components/ui/PictureCropper.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { createProjectPictureEditor, type ProjectPictureTarget } from "$lib/projects/picture-editor.svelte";
@@ -489,7 +489,7 @@
 {#if picture.cropEditor}
   {@const crop = picture.cropEditor}
   {#key crop.path}
-    <PictureCropDialog
+    <PictureCropper
       imagePath={crop.path}
       loadImageUrl={projectIconAssetUrl}
       initialCrop={crop.crop}

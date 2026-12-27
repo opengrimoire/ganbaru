@@ -694,6 +694,25 @@ fn execution_suspend_does_not_overlap_an_existing_idle_pause() {
 }
 
 #[test]
+fn an_absence_that_ended_before_the_segment_started_does_not_suspend_it() {
+    block_on(async {
+        let pool = pool().await;
+        start(&pool).await;
+        let kept = observe(
+            &pool,
+            FocusObservation::Suspend {
+                started_at_ms: START - 15_000,
+                returned_at_ms: START,
+            },
+            &context(START + 1_000),
+        )
+        .await;
+        assert_eq!(kept.mode, FocusMode::Running);
+        assert!(kept.segment.unwrap().pauses.is_empty());
+    });
+}
+
+#[test]
 fn execution_idle_visibility_failure_rolls_back_and_retry_keeps_first_accepted_time() {
     block_on(async {
         let pool = pool().await;

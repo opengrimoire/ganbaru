@@ -24,8 +24,8 @@ pub async fn projects_create_group<R: Runtime>(
     group: ProjectGroupCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app.clone(), db_url).await?;
-    vault::active_writable_vault_path(&app)?;
-    structure_commands::create_group(&pool, group).await
+    let vault_root = vault::active_writable_vault_path(&app)?;
+    structure_commands::create_group(&pool, &vault_root, group).await
 }
 
 #[tauri::command]

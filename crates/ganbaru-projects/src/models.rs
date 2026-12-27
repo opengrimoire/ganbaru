@@ -3,6 +3,7 @@ use crate::order::OrderPlacement;
 use crate::person::ParticipantKind;
 use crate::task_people::TaskPersonRole;
 use ganbaru_db::impl_sqlite_from_row;
+use ganbaru_sync::domains::projects::IMAGE_UNIT;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -1113,7 +1114,7 @@ pub struct ProjectsOptionalData {
     pub(crate) custom_emojis: Vec<ProjectCustomEmojiRow>,
 }
 
-/// The image of a project or group and the square shown from it. A new project or group has none, and shows its
+/// The image of a project or group and the square shown from it. Without one, the project or group shows its icon or its
 /// initials on its color.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1130,8 +1131,21 @@ pub struct ProjectImage {
     pub(crate) enabled: bool,
 }
 
+/// No image, with the crop an image starts from.
+impl Default for ProjectImage {
+    fn default() -> Self {
+        Self {
+            path: None,
+            center_x: IMAGE_UNIT / 2,
+            center_y: IMAGE_UNIT / 2,
+            zoom: IMAGE_UNIT,
+            enabled: true,
+        }
+    }
+}
+
 /// The icon a project or group can show on its color instead of its initials. A shown image wins over it.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectPictureIcon {
     /// A Lucide name, or `emoji:` followed by an emoji; `None` for none.
@@ -1146,6 +1160,10 @@ pub struct ProjectGroupCreate {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) color: Option<i64>,
+    #[serde(default)]
+    pub(crate) image: ProjectImage,
+    #[serde(default)]
+    pub(crate) icon: ProjectPictureIcon,
     #[serde(default)]
     pub(crate) placement: OrderPlacement,
 }
@@ -1171,6 +1189,10 @@ pub struct ProjectCreate {
     pub(crate) group_id: Option<String>,
     pub(crate) name: String,
     pub(crate) color: Option<i64>,
+    #[serde(default)]
+    pub(crate) image: ProjectImage,
+    #[serde(default)]
+    pub(crate) icon: ProjectPictureIcon,
     #[serde(default)]
     pub(crate) placement: OrderPlacement,
     pub(crate) default_event_name: Option<String>,

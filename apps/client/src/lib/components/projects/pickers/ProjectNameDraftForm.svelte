@@ -6,8 +6,7 @@
   import { cn } from "$lib/utils";
 
   /**
-   * A name field used to create a project, a group, or a project view. Enter and the button after the field submit. The
-   * picture of a project or group starts as the initials on an automatic color, so a name is all a new one needs.
+   * A name field used to create a project, a group, or a project view. Enter and the button after the field submit.
    */
   let {
     name = $bindable(),

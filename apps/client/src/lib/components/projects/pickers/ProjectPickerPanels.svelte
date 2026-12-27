@@ -65,10 +65,11 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { createSidebarOrderDrag, type SidebarOrderDrag } from "$lib/utils/sidebar-order-drag.svelte";
   import type { ProjectNavigatorPanelMode } from "$lib/projects/toolbar";
+  import { createDraftPictures } from "$lib/projects/draft-pictures.svelte";
   import { isProjectNameTaken, projectNameKey } from "$lib/projects/text";
   import { isProjectNameTakenError } from "$lib/api/projects";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
-  import ProjectNameDraftForm from "./ProjectNameDraftForm.svelte";
+  import ProjectCreateForm from "./ProjectCreateForm.svelte";
 
   /** A list the picker shows projects from: a group, or the projects outside every group when `group` is `null`. */
   interface PickerProjectList {
@@ -192,6 +193,11 @@
   const SUBPANEL_GAP = 4;
 
   let groupDraft = $state("");
+  /** The group creator among the draft pictures, which a project list never uses as its key. */
+  const GROUP_CREATOR = "new-group";
+  const draftPictures = createDraftPictures<ProjectListKey | typeof GROUP_CREATOR>(() => projects.automaticColor());
+  /** Whether a creator's picture is being edited, which can move the pointer or the window's focus out of the subpanel. */
+  let pictureEditing = $state(false);
   let createGroupOpen = $state(false);
   let createProjectListKey = $state<ProjectListKey | null>(null);
   let projectDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
@@ -580,8 +586,15 @@
     showProjectSubpanel(group, target);
   }
 
+  function setPictureEditing(editing: boolean): void {
+    pictureEditing = editing;
+    if (!editing) return;
+    groupSubpanelDelay.cancel();
+    projectPreviewDelay.cancel();
+  }
+
   function handleGroupPointerEnter(group: ProjectGroup, event: PointerEvent): void {
-    if (mobileLayout || rowDragActive()) return;
+    if (mobileLayout || pictureEditing || rowDragActive()) return;
     if (activeGroupId === group.id) {
       groupSubpanelDelay.cancel();
       return;
@@ -590,7 +603,7 @@
   }
 
   function handleGroupPointerMove(group: ProjectGroup, event: PointerEvent): void {
-    if (mobileLayout || rowDragActive() || activeGroupId === group.id) return;
+    if (mobileLayout || pictureEditing || rowDragActive() || activeGroupId === group.id) return;
     hoverGroup(group, event);
   }
 
@@ -606,7 +619,7 @@
 
   function handleProjectSubpanelBoundaryLeave(event: PointerEvent): void {
     if (mobileLayout) return;
-    if (isProjectSubpanelBoundaryTarget(event.relatedTarget)) return;
+    if (pictureEditing || isProjectSubpanelBoundaryTarget(event.relatedTarget)) return;
     groupSubpanelDelay.schedule(() => {
       projectPreviewDelay.cancel();
       onProjectPreviewClose?.();
@@ -635,7 +648,7 @@
   }
 
   function handleProjectPointerEnter(project: Project, event: PointerEvent): void {
-    if (rowDragActive()) return;
+    if (pictureEditing || rowDragActive()) return;
     if (activeProjectId === project.id) {
       projectPreviewDelay.cancel();
       return;
@@ -644,7 +657,7 @@
   }
 
   function handleProjectPointerMove(project: Project, event: PointerEvent): void {
-    if (rowDragActive() || activeProjectId === project.id) return;
+    if (pictureEditing || rowDragActive() || activeProjectId === project.id) return;
     hoverProject(project, event);
   }
 
@@ -666,7 +679,7 @@
    * delay while the pointer is heading into it.
    */
   function handleRootProjectPointer(project: Project, event: PointerEvent): void {
-    if (mobileLayout || rowDragActive()) return;
+    if (mobileLayout || pictureEditing || rowDragActive()) return;
     if (activeGroupId === null) {
       if (event.type === "pointerenter") handleProjectPointerEnter(project, event);
       else handleProjectPointerMove(project, event);
@@ -818,7 +831,7 @@
   async function submitGroup(): Promise<void> {
     const name = groupDraft.trim();
     if (!name) return;
-    const groupId = await projects.addGroup(name);
+    const groupId = await draftPictures.submit(GROUP_CREATOR, ({ color, ...picture }) => projects.addGroup(name, color, picture));
     groupDraft = "";
     if (mobileLayout) closeMobileGroupCreator();
     else createGroupOpen = false;
@@ -840,7 +853,8 @@
     const name = (projectDraftByList[listKey] ?? "").trim();
     if (!name || projectDraftError(listKey)) return;
     try {
-      await projects.addProject(projectListGroupId(listKey), name);
+      await draftPictures.submit(listKey, ({ color, ...picture }) =>
+        projects.addProject(projectListGroupId(listKey), name, color, picture));
     } catch (error: unknown) {
       if (!isProjectNameTakenError(error)) throw error;
       refusedProjectNameByList = { ...refusedProjectNameByList, [listKey]: projectNameKey(name) };
@@ -954,8 +968,11 @@
 </script>
 
 {#snippet projectCreator(listKey: ProjectListKey, onCancel: (() => void) | undefined)}
-  <ProjectNameDraftForm
+  <ProjectCreateForm
     bind:name={() => projectDraftByList[listKey] ?? "", (value) => { projectDraftByList = { ...projectDraftByList, [listKey]: value }; }}
+    picture={draftPictures.get(listKey)}
+    onPictureChange={(picture) => draftPictures.set(listKey, picture)}
+    onPictureEditingChange={setPictureEditing}
     placeholder={t("projects.navigator.projectNamePlaceholder")}
     error={projectDraftError(listKey)}
     {mobileLayout}
@@ -1382,8 +1399,11 @@
       <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
       {#if mode === "groups" && (!mobileLayout || !activeGroup)}
         {#if createGroupOpen}
-          <ProjectNameDraftForm
+          <ProjectCreateForm
             bind:name={groupDraft}
+            picture={draftPictures.get(GROUP_CREATOR)}
+            onPictureChange={(picture) => draftPictures.set(GROUP_CREATOR, picture)}
+            onPictureEditingChange={setPictureEditing}
             placeholder={t("projects.navigator.groupNamePlaceholder")}
             {mobileLayout}
             {iconStrokeWidth}

@@ -108,6 +108,8 @@ pub(super) fn validate_group_create(group: &ProjectGroupCreate) -> Result<(), St
     require_non_empty(&group.id, "id")?;
     require_non_empty(&group.name, "name")?;
     validate_color(group.color)?;
+    validate_image(&group.image)?;
+    validate_picture_icon(&group.icon)?;
     Ok(())
 }
 
@@ -126,6 +128,8 @@ pub(super) fn validate_project_create(project: &ProjectCreate) -> Result<(), Str
     validate_optional_group_id(project.group_id.as_deref())?;
     require_non_empty(&project.name, "name")?;
     validate_color(project.color)?;
+    validate_image(&project.image)?;
+    validate_picture_icon(&project.icon)?;
     validate_optional_text(&project.default_event_name, "default_event_name")?;
     validate_project_event_time_defaults(
         &project.default_event_time_mode,

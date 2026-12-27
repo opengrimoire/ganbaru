@@ -72,6 +72,7 @@ import {
   type ProjectTaskListColumnWidths,
 } from "$lib/projects/list/view";
 import { nextAutomaticColor } from "$lib/projects/automatic-color";
+import { projectIconUpdate, projectImageUpdate, type ProjectPicture } from "$lib/projects/image";
 import { normalizeProjectName } from "$lib/projects/text";
 import { mergeReorderedSubset } from "$lib/utils/sidebar-order";
 import { adjacentPlacement, compareProjectOrder, provisionalOrderKeys } from "$lib/projects/order";
@@ -171,6 +172,9 @@ function customOrderIds(items: readonly (Project | ProjectGroup)[]): string[] {
 function withOrderKey<T extends { orderKey: string }>(item: T, orderKey: string | undefined): T {
   return orderKey === undefined || orderKey === item.orderKey ? item : { ...item, orderKey };
 }
+
+/** A new project or group without an image or icon shows its initials. */
+const NO_PICTURE: ProjectPicture = { image: undefined, icon: undefined };
 
 /**
  * Creates the write side of the project store around state hooks owned by the Svelte store.
@@ -301,13 +305,19 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   }
 
   /** Create a project group. Returns its id, or `undefined` when the name is blank. */
-  async function addGroup(name: string, color: EventColor | null = automaticColor()): Promise<string | undefined> {
+  async function addGroup(
+    name: string,
+    color: EventColor | null = automaticColor(),
+    picture: ProjectPicture = NO_PICTURE,
+  ): Promise<string | undefined> {
     const displayName = normalizeProjectName(name);
     if (!displayName) return;
     const id = crypto.randomUUID();
     await commitMutation(`group:${id}`, () => createProjectGroup({
       id,
       name: displayName,
+      image: projectImageUpdate(picture.image),
+      icon: projectIconUpdate(picture.icon),
       color,
     }));
     return id;
@@ -398,6 +408,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     groupId: string | null,
     name: string,
     color: EventColor | null = automaticColor(),
+    picture: ProjectPicture = NO_PICTURE,
   ): Promise<string | undefined> {
     const displayName = normalizeProjectName(name);
     if (!displayName) return;
@@ -406,6 +417,8 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
       id: crypto.randomUUID(),
       groupId,
       name: displayName,
+      image: projectImageUpdate(picture.image),
+      icon: projectIconUpdate(picture.icon),
       color,
     };
     await commitMutation(`project:${project.id}`, () => createProjectBackend(project));
@@ -1160,6 +1173,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     renameView,
     reorderViews,
     removeView,
+    automaticColor,
     addGroup,
     setGroupCollapsed,
     reorderGroups,

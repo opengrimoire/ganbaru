@@ -65,27 +65,51 @@ async fn move_if_placed(
     Ok(())
 }
 
-/// Creates a group, which shows its initials on its color.
+/// Creates a group; an image file under `vault_root` is sized.
 pub async fn create_group(
     pool: &SqlitePool,
+    vault_root: &Path,
     group: ProjectGroupCreate,
 ) -> Result<ProjectsMutationRows, String> {
     validate_group_create(&group)?;
     let mut tx = pool
-        .begin()
+        .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|e| format!("begin project group create: {e}"))?;
     let order_key = group_order()
         .place(&mut tx, &group.id, &group.placement)
         .await?;
-    sqlx::query("INSERT INTO project_groups (id, name, color, order_key) VALUES (?, ?, ?, ?)")
-        .bind(&group.id)
-        .bind(group.name.trim())
-        .bind(group.color)
-        .bind(order_key.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("create project group: {e}"))?;
+    let image_byte_size = stored_image_byte_size(
+        &mut tx,
+        "project_groups",
+        &group.id,
+        vault_root,
+        &group.image,
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO project_groups (
+            id, name, color,
+            image_path, image_byte_size, image_center_x, image_center_y, image_zoom, image_enabled,
+            icon_name, icon_enabled, order_key
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&group.id)
+    .bind(group.name.trim())
+    .bind(group.color)
+    .bind(&group.image.path)
+    .bind(image_byte_size)
+    .bind(group.image.center_x)
+    .bind(group.image.center_y)
+    .bind(group.image.zoom)
+    .bind(i64::from(group.image.enabled))
+    .bind(&group.icon.name)
+    .bind(i64::from(group.icon.enabled))
+    .bind(order_key.as_str())
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("create project group: {e}"))?;
     tx.commit()
         .await
         .map_err(|e| format!("commit project group create: {e}"))?;

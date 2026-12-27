@@ -28,6 +28,7 @@
     saving = false,
     onChange,
     onError,
+    onEditingChange = undefined,
   }: {
     name: string;
     color: EventColor | null;
@@ -42,6 +43,8 @@
     onChange: (picture: ProjectPicture & { color: EventColor | null }) => void;
     /** Receives why an image could not be used, or null once the person tries again. */
     onError: (message: string | null) => void;
+    /** Receives whether the panel, the file picker, or the crop dialog is open. */
+    onEditingChange?: (editing: boolean) => void;
   } = $props();
 
   const { t } = getLocalization();
@@ -61,6 +64,15 @@
   });
 
   const busy = $derived(picture.picking || saving);
+  const editing = $derived(panelOpen || picture.picking || picture.cropEditor !== null);
+  /** A small picture, as in the row of a new project, would hide under the full badge. */
+  const smallBadge = $derived(size < 32);
+
+  $effect(() => {
+    if (!editing) return;
+    onEditingChange?.(true);
+    return () => onEditingChange?.(false);
+  });
 
   $effect(() => {
     if (disabled) panelOpen = false;
@@ -94,15 +106,16 @@
   {#if !disabled}
     <span
       class={cn(
-        "absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
+        "absolute -right-1 -bottom-1 flex items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
+        smallBadge ? "size-3.5" : "size-5",
         panelOpen && "bg-accent",
       )}
       aria-hidden="true"
     >
       {#if busy}
-        <LoaderCircle size={11} strokeWidth={2} class="animate-spin motion-reduce:animate-none" />
+        <LoaderCircle size={smallBadge ? 9 : 11} strokeWidth={2} class="animate-spin motion-reduce:animate-none" />
       {:else}
-        <Pencil size={10} strokeWidth={2} />
+        <Pencil size={smallBadge ? 7 : 10} strokeWidth={2} />
       {/if}
     </span>
   {/if}

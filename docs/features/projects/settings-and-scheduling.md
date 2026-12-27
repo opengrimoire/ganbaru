@@ -28,7 +28,7 @@ The defaults for events without a project apply when a new event opens. A time r
 
 ### Pictures and colors
 
-A project or group shows its initials, an icon, an emoji, or an image on its color. Its first color is automatic and differs from its neighbors. The [profile picture](../profile.md) panel edits it. The color is also the color of the project's events.
+A project or group shows its initials, an icon, an emoji, or an image on its color. Its first color is automatic and differs from its neighbors. The [profile picture](../profile.md) panel edits it, including while a new project or group is being named. The color is also the color of the project's events.
 
 ### Soundtrack
 

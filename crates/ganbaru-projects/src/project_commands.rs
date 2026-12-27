@@ -59,7 +59,8 @@ fn project_name_key(name: &str) -> String {
 }
 
 /// Creates a project with its default rows, its managed working folder under `vault_root`, and
-/// that folder as its stored primary folder. The managed folder is named after the project.
+/// that folder as its stored primary folder. The managed folder is named after the project. An image file under
+/// `vault_root` is sized.
 ///
 /// # Errors
 ///
@@ -81,9 +82,14 @@ pub async fn create_project(
     let order_key = project_order(group_id)
         .place(&mut tx, &project.id, &project.placement)
         .await?;
+    let image_byte_size =
+        stored_image_byte_size(&mut tx, "projects", &project.id, vault_root, &project.image)
+            .await?;
     sqlx::query(
         "INSERT INTO projects (
             id, name, color,
+            image_path, image_byte_size, image_center_x, image_center_y, image_zoom, image_enabled,
+            icon_name, icon_enabled,
             default_event_name, default_event_time_mode,
             default_event_duration_minutes,
             default_pomodoro_mode, default_pomodoro_preset_key,
@@ -91,11 +97,19 @@ pub async fn create_project(
             default_pomodoro_long_break_minutes, default_pomodoro_long_break_after_focus_count,
             default_idle_settings_source, default_idle_pause_enabled, default_idle_threshold_minutes
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&project.id)
     .bind(project.name.trim())
     .bind(project.color)
+    .bind(&project.image.path)
+    .bind(image_byte_size)
+    .bind(project.image.center_x)
+    .bind(project.image.center_y)
+    .bind(project.image.zoom)
+    .bind(i64::from(project.image.enabled))
+    .bind(&project.icon.name)
+    .bind(i64::from(project.icon.enabled))
     .bind(normalized_optional_text(
         project.default_event_name.as_deref(),
     ))

@@ -242,7 +242,7 @@ export interface EventDefaults extends EventDefaultValues {
   updatedAt: string;
 }
 
-/** Settings every new project starts with; the person chooses only its name at creation. */
+/** Settings every new project starts with; the person chooses only its name, picture, and color at creation. */
 export const PROJECT_CREATE_DEFAULTS = {
   color: null,
   defaultEventName: null,
@@ -257,7 +257,7 @@ export const PROJECT_CREATE_DEFAULTS = {
   defaultIdleSettingsSource: "global",
   defaultIdlePauseEnabled: DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
   defaultIdleThresholdMinutes: DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
-} satisfies Omit<ProjectCreate, "id" | "groupId" | "name" | "placement">;
+} satisfies Omit<ProjectCreate, "id" | "groupId" | "name" | "placement" | "image" | "icon">;
 
 export interface ProjectSection {
   id: string;
@@ -870,6 +870,8 @@ export interface ProjectsOptionalData {
 export interface ProjectGroupCreate {
   id: string;
   name: string;
+  image: ProjectImageUpdate;
+  icon: ProjectIconUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
 }
@@ -905,6 +907,8 @@ export interface ProjectCreate extends EventDefaultFields {
   /** The group to create the project in, or `null` to create it outside every group. */
   groupId: string | null;
   name: string;
+  image: ProjectImageUpdate;
+  icon: ProjectIconUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
 }

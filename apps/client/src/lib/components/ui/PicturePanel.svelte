@@ -18,7 +18,8 @@
   import type { EventColor } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateIsolatingKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
-  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+  import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
+  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import PictureIconButton from "$lib/components/ui/PictureIconButton.svelte";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
@@ -68,6 +69,8 @@
   const { t } = getLocalization();
   const theme = getTheme();
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
+  const mobileBackStack = getMobileBackStack();
+  const androidSystemBackAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "system.android-back");
   /** Touch keeps the wider panel so swatches stay large enough to tap. */
   const panelWidth = mobileShell ? FLOATING_WIDTH.lg : FLOATING_WIDTH.sm;
 
@@ -119,6 +122,9 @@
       anchor.focus();
       return true;
     });
+    const deactivateMobileBack = androidSystemBackAvailable
+      ? mobileBackStack.activate({ handle: () => onClose() })
+      : () => undefined;
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     observer?.observe(node);
     observer?.observe(anchor);
@@ -136,6 +142,7 @@
         window.removeEventListener("scroll", place, true);
         window.removeEventListener("pointerdown", outside, true);
         deactivateKeyboard();
+        deactivateMobileBack();
         portaled.destroy();
       },
     };

@@ -12,6 +12,8 @@ The library has separate desktop and mobile composition roots. Target-scoped dep
 
 Code stays in the application crate when it is composition, Tauri adaptation, or bound to Tauri-managed platform services. Tauri-free domain logic belongs in a core crate, so its tests stay independent and the application crate compiles with a lower peak.
 
+A core crate never depends on Tauri, a Tauri plugin, or a window library, directly or through another package. `pnpm -w run check:tauri-boundary` fails when one does and names the dependency path.
+
 Each core crate owns its domain logic and persistence. The app keeps the device, platform, and Tauri parts. These splits are boundary rules:
 
 | Crate | The crate owns | The app keeps |
@@ -30,6 +32,7 @@ Other boundary rules for crates:
 - `ganbaru-music-player` is a desktop-only dependency for media inspection and decoding. It executes committed Music session effects under the delivery authority that the app supplies.
 - `ganbaru-youtube-tab` is the shared contract between the app and the messaging host for the browser tabs that play YouTube and Spotify. It holds the closed message types, the private endpoint file, and the pure player state machine of each tab. The app owns the listener.
 - `ganbaru-themes` owns user theme persistence and validates rows on write and read. The frontend pins built-in themes in code.
+- `ganbaru-host` composes services without Tauri. Its integration test opens a vault, writes and reads Notes, and closes the vault. That test proves that a service runs without the app.
 - `ganbaru-atomic-files` replaces vault and export files atomically and creates managed folders without traversing symlinks. It also reads bounded regular files.
 - `ganbaru-distractions-authority` owns the device-local phase snapshot and the single rule that decides whether it enforces phase blocking. Desktop close authorization and the native messaging host share this rule. It depends only on serde, so the host binary stays free of sync and crypto dependencies.
 - `ganbaru-sync-contracts` has no database or Tauri dependency, and `ganbaru-sync-replica`, which composes the engine with one vault replica, has no Tauri dependency.

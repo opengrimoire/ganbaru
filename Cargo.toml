@@ -14,6 +14,7 @@ members = [
   "crates/ganbaru-distractions",
   "crates/ganbaru-distractions-authority",
   "crates/ganbaru-sync-network",
+  "crates/ganbaru-host",
   "crates/ganbaru-image-metadata",
   "crates/ganbaru-sync-firewall",
   "crates/ganbaru-mobile-documents",

@@ -1,0 +1,22 @@
+[package]
+name = "ganbaru-host"
+version = "0.1.0"
+description = "Ganbaru service composition without a user interface runtime"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+ganbaru-contacts = { workspace = true }
+ganbaru-db = { workspace = true }
+ganbaru-notes = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }

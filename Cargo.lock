@@ -1990,6 +1990,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-host"
+version = "0.1.0"
+dependencies = [
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-notes",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "ganbaru-image-metadata"
 version = "0.1.0"
 

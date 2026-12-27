@@ -139,6 +139,7 @@
   } from "$lib/scheduling/notification-schedulers";
   import { createEventNotificationWindow } from "$lib/scheduling/event-notification-window";
   import { onCalendarDataChanged } from "$lib/calendar/changes";
+  import { followBreakMusicActions } from "$lib/pomodoro/break-music-keys";
   import { onMount, untrack } from "svelte";
   import { getNotesProjectHistoryScheduler } from "$lib/notes/history/project-history-scheduler";
   import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
@@ -463,6 +464,8 @@
       });
     };
   }
+
+  onMount(() => isMainWindow ? followBreakMusicActions(music) : undefined);
 
   /** Claims received invitations from the native notice ledger; null outside the main window. */
   let invitationNoticeClaims: NoticeClaimRunner | null = null;

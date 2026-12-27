@@ -22,6 +22,11 @@
     parsePomodoroBlockedScreenState,
     remainingSecondsUntil,
   } from "$lib/pomodoro/blocked-screen";
+  import {
+    breakMusicActionForKey,
+    requestBreakMusicAction,
+    type BreakScreenKeyPress,
+  } from "$lib/pomodoro/break-music-keys";
   import PomodoroBlockedScreen from "./PomodoroBlockedScreen.svelte";
   import type {
     PomodoroOverlayBlockerAction,
@@ -171,13 +176,7 @@
     await pomodoro.controlOverlay({ kind: "resolve_idle", resume: true }, controlScope);
   }
 
-  function handleKeyCommand(command: {
-    code: string;
-    key: string;
-    ctrlKey: boolean;
-    metaKey: boolean;
-    shiftKey: boolean;
-  }): void {
+  function handleKeyCommand(command: BreakScreenKeyPress): void {
     if (mode.kind === "completion") {
       closeOverlay();
       return;
@@ -212,6 +211,8 @@
     }
 
     escPresses = 0;
+    const musicAction = breakMusicActionForKey(command);
+    if (musicAction) requestBreakMusicAction(musicAction);
   }
 
   function handleKeydown(event: KeyboardEvent): void {
@@ -224,6 +225,7 @@
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
       shiftKey: event.shiftKey,
+      repeat: event.repeat,
     });
   }
 

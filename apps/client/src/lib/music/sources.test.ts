@@ -123,11 +123,11 @@ describe("parseMusicSourceInput", () => {
   });
 
   it.each([
-    "https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65?si=abc",
-    "https://open.spotify.com/user/someone/playlist/43iW54xalkXoK8jBjTJj65",
-    "spotify:playlist:43iW54xalkXoK8jBjTJj65",
+    "https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd?si=abc",
+    "https://open.spotify.com/user/someone/playlist/5kQz7WmVb2TnRx9LpGc3Yd",
+    "spotify:playlist:5kQz7WmVb2TnRx9LpGc3Yd",
   ])("reads the Spotify playlist of %s", (input) => {
-    expect(parseMusicSourceInput(input).source).toMatchObject({ kind: "spotify-playlist", playlistId: "43iW54xalkXoK8jBjTJj65" });
+    expect(parseMusicSourceInput(input).source).toMatchObject({ kind: "spotify-playlist", playlistId: "5kQz7WmVb2TnRx9LpGc3Yd" });
   });
 
   it.each(["https://spotify.link/hRkBrwub9xb", "https://spotify.link/hRkBrwub9xb/?_p=abc"])("keeps the code of the short link %s", (input) => {

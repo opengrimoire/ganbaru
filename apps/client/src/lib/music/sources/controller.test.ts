@@ -244,7 +244,7 @@ describe("MusicSourcesController", () => {
       ...localCollection("list-2", "unused"),
       kind: "spotify-playlist" as const,
       localRootId: null,
-      spotifyPlaylistId: "43iW54xalkXoK8jBjTJj65",
+      spotifyPlaylistId: "5kQz7WmVb2TnRx9LpGc3Yd",
     };
     const targets = (readsOnlinePlaylists: boolean) => {
       const controller = createMusicSourcesController(api(), () => 20, () => "id", refreshStub(), readsOnlinePlaylists);
@@ -635,12 +635,12 @@ describe("MusicSourcesController", () => {
       return base.saveSpotifyPlaylist(request);
     };
     const controller = createMusicSourcesController(api({ saveSpotifyPlaylist }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65");
+    const parsed = controller.parseOnlineInput("https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd");
     const preview = await controller.resolveOnline(parsed.source!);
     await controller.addOnline(preview!, " Quiet songs ");
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ playlistId: "43iW54xalkXoK8jBjTJj65", name: "Quiet songs", imageId: "playlist-cover", partial: false });
+    expect(calls[0]).toMatchObject({ playlistId: "5kQz7WmVb2TnRx9LpGc3Yd", name: "Quiet songs", imageId: "playlist-cover", partial: false });
     expect(calls[0]!.tracks.map((track) => track.trackId)).toEqual(["track-1", "track-2"]);
   });
 
@@ -654,7 +654,7 @@ describe("MusicSourcesController", () => {
       return base.resolveSpotify(source, signal);
     });
     const controller = createMusicSourcesController(api({ resolveSpotify }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65");
+    const parsed = controller.parseOnlineInput("https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd");
     await controller.resolveOnline(parsed.source!);
 
     expect(seen).toEqual([null, { phase: "reading", read: 30, total: 47, hidden: false }]);

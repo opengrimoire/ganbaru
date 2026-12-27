@@ -7,7 +7,7 @@ import { isMusicTabAccessNeeded } from "./tab-read";
 
 const TRACK = "4uLU6hMCjMI75M1A2tKUQC";
 const OTHER = "7ouMYWpwJ422jRcDASZB7P";
-const PLAYLIST = "43iW54xalkXoK8jBjTJj65";
+const PLAYLIST = "5kQz7WmVb2TnRx9LpGc3Yd";
 
 function item(mediaId: string, title: string | null): MusicTabPageItem {
   return { mediaId, title, creator: " Artist ", imageId: "ab67616d00001e02aa", durationMs: 200_000 };

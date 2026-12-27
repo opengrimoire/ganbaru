@@ -1024,7 +1024,7 @@ fn music_known_spotify_covers_beat_concurrent_placeholders() {
 #[test]
 fn music_known_playlist_covers_beat_concurrent_placeholders() {
     block_on(async {
-        let playlist = "43iW54xalkXoK8jBjTJj65";
+        let playlist = "5kQz7WmVb2TnRx9LpGc3Yd";
         let cover = "ab67706c0000da84755e164993798e0c9ef7d7a0";
         let mut replicas = replicas(2).await;
         for (replica, cover) in replicas.iter_mut().zip([quoted(cover), "NULL".to_string()]) {

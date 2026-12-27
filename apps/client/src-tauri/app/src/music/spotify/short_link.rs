@@ -103,7 +103,7 @@ pub async fn music_spotify_short_link(code: String) -> Result<Option<String>, St
 mod tests {
     use super::*;
 
-    const PLAYLIST: &str = "https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65";
+    const PLAYLIST: &str = "https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd";
 
     #[test]
     fn rejects_codes_that_could_change_the_remote_url() {
@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn finds_the_address_in_the_page_that_redirects_by_script() {
         let page = r#"<link href="https://open.spotify.com/"><a class="secondary-action"
-            href="https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65?si=abc&nd=1">open</a>
+            href="https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd?si=abc&nd=1">open</a>
             <script>window.top.location = validateProtocol("https://open.spotify.com/track/other")</script>"#;
         assert_eq!(address_in_page(page).as_deref(), Some(PLAYLIST));
         assert_eq!(address_in_page("<title>Spotify</title>"), None);

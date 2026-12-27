@@ -206,7 +206,7 @@ mod tests {
     const SONG_C: &str = "0VjIjW4GlUZAMYd2vXMi3b";
     const COVER_A: &str = "ab67616d00001e0215ebbedaacef61af244262a8";
     const COVER_B: &str = "ab67616d00001e02ffffffffffffffffffffffff";
-    const PLAYLIST: &str = "43iW54xalkXoK8jBjTJj65";
+    const PLAYLIST: &str = "5kQz7WmVb2TnRx9LpGc3Yd";
 
     fn song(track_id: &str, title: &str) -> MusicSpotifyTrackWrite {
         MusicSpotifyTrackWrite {

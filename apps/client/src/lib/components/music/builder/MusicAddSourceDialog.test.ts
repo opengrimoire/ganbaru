@@ -57,7 +57,7 @@ function videoPreview(videoId: string, title: string): MusicYouTubeSourcePreview
   };
 }
 
-const PLAYLIST_LINK = "https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65";
+const PLAYLIST_LINK = "https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd";
 const SONG_LINK = "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8";
 const SHORT_LINK = "https://spotify.link/hRkBrwub9xb";
 const VIDEO_LINK = "https://www.youtube.com/watch?v=abcDEF_1234";
@@ -67,7 +67,7 @@ const YOUTUBE_PLAYLIST_LINK = "https://www.youtube.com/playlist?list=PLabcdef123
 function playlistPreview(overrides: Partial<MusicSpotifySourcePreview> = {}): MusicSpotifySourcePreview {
   return {
     kind: "spotify-playlist",
-    playlistId: "43iW54xalkXoK8jBjTJj65",
+    playlistId: "5kQz7WmVb2TnRx9LpGc3Yd",
     title: "Quiet songs",
     artist: "",
     imageId: null,

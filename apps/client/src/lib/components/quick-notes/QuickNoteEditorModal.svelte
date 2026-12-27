@@ -91,6 +91,7 @@
     quickNoteHeadingForSelection,
     quickNotePlainText,
     quickNoteRunsFromHtml,
+    withoutFillerCharacters,
     reconcileQuickNotePlainText,
     pasteQuickNoteRuns,
     setQuickNoteHeading,
@@ -762,7 +763,7 @@
     event.preventDefault();
     syncSelection();
     const html = event.clipboardData?.getData("text/html") ?? "";
-    const plainText = event.clipboardData?.getData("text/plain") ?? "";
+    const plainText = withoutFillerCharacters(event.clipboardData?.getData("text/plain") ?? "");
     const replacement = html.trim()
       ? quickNoteRunsFromHtml(html)
       : plainText ? [{ content: plainText.replace(/\r\n?/gu, "\n"), ...typingFormatting }] : [];
@@ -1727,10 +1728,6 @@
     --foreground: var(--quick-editor-fg);
     --muted-foreground: color-mix(in srgb, var(--quick-editor-fg) 64%, transparent);
     --accent: color-mix(in srgb, var(--quick-editor-fg) 10%, transparent);
-  }
-
-  .quick-note-content :global([data-notes-editor-sentinel="empty-line"]) {
-    caret-color: var(--quick-editor-fg);
   }
 
   .quick-note-content[data-empty="true"]::before {

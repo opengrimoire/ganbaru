@@ -1,10 +1,10 @@
 use crate::chat::ingestion::{ChatChangeEmitter, ChatEventIngestor};
-use crate::chat::tests::fake_driver::{
-    FakeDriverControl, RecordingEventSink, approval_request, fake_driver, operation_context,
-    send_request, start_request,
-};
 use crate::chat::workspace::mutation::{
     ChatWorkspaceMutationRegistry, ProviderTurnReservationHandoff,
+};
+use ganbaru_chat::fake_driver::{
+    FakeDriverControl, RecordingEventSink, approval_request, fake_driver, operation_context,
+    send_request, start_request,
 };
 use ganbaru_chat::repository::events::AppendCanonicalEventRequest;
 use ganbaru_chat::repository::rebuild::rebuild_thread_projections;

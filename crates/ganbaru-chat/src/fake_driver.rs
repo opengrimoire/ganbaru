@@ -1,3 +1,5 @@
+//! A scripted provider driver for tests. It starts no process.
+
 use ganbaru_chat_contracts::events::{CanonicalEvent, CanonicalRuntimeEvent};
 use ganbaru_chat_contracts::models::*;
 use ganbaru_chat_providers::{

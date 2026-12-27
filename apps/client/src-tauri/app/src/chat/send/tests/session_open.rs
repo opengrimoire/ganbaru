@@ -71,7 +71,7 @@ fn session_open_input<'a>(
 
 #[tokio::test]
 async fn session_open_requests_pass_instructions_on_start_and_resume() {
-    use crate::chat::tests::fake_driver::{
+    use ganbaru_chat::fake_driver::{
         FakeDriverControl, RecordingEventSink, fake_driver, operation_context,
     };
     use ganbaru_chat_providers::ProviderEventSink;

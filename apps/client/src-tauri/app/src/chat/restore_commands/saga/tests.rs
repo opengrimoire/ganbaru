@@ -1,8 +1,8 @@
 use super::*;
-use crate::chat::tests::fake_driver::{
+use crate::chat::tests::repository::{canonical_request, pool_with_thread};
+use ganbaru_chat::fake_driver::{
     FakeDriverControl, RecordingEventSink, fake_driver, start_request,
 };
-use crate::chat::tests::repository::{canonical_request, pool_with_thread};
 use ganbaru_chat::repository::events::append_canonical_event;
 use ganbaru_chat_contracts::events::{NotificationEvent, TurnStartedEvent};
 use ganbaru_chat_contracts::models::{

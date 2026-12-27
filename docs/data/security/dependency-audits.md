@@ -2,7 +2,7 @@
 
 This file records the reviewed Rust and npm advisory exceptions and the allowed warnings. Lockfiles and current command output are authoritative. An old date or an earlier clean result is not evidence for the current lockfile.
 
-As of 2026-11-28, `pnpm -w run audit:deps` reports no known npm vulnerabilities beyond the two reviewed ignores below. `pnpm -w run audit:rust` exits successfully with the one reviewed ignore and the six allowed warnings below.
+As of 2026-12-27, `pnpm -w run audit:deps` reports no known npm vulnerabilities beyond the two reviewed ignores below. `pnpm -w run audit:rust` exits successfully with the two reviewed ignores and the six allowed warnings below.
 
 A successful Rust audit exit does not mean there are no warnings. The cargo-audit output policy allows warnings, so maintainers must review new unsound, unmaintained, and yanked findings separately.
 
@@ -30,6 +30,14 @@ Ganbaru opens a foreign `-wal` only when the user opens a vault folder that some
 - Replacing a vault removes the database sidecars of the target.
 
 The relay never opens peer databases. Remove the ignore and upgrade when a sqlx release accepts `libsqlite3-sys` 0.39 or later.
+
+### RUSTSEC-2026-0724, D-Bus connection cut by an unknown header field
+
+zbus before 6.9.0 stops reading a connection after a message whose header has an unknown field. Any peer that can send a message to the program can cause this. The latest Tauri notification, opener, and single-instance plugins require zbus 5, which has no fixed release. The latest stable keyring 4 does too, and its zbus 6 store needs the keyring 5 prerelease.
+
+Ganbaru uses zbus only on Linux and only on the session bus, where the peers are programs of the same user. It never uses zbus on the system bus, and its root helpers do not link it. The flaw exposes and changes no data. A cut connection can stop notification actions, keyring access, or the handover from a second launch until the app restarts. The keyring store reports the cut as an error, not as a missing entry, so Ganbaru does not replace a stored key.
+
+Remove the ignore when the plugins and a stable keyring release move to zbus 6.9 or later.
 
 ## Configured npm ignores
 

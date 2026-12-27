@@ -1,38 +1,32 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import ChatChannelPickerPanel from "$lib/components/chat/channels/ChatChannelPickerPanel.svelte";
-  import NotesHierarchyPickerPanel from "$lib/components/notes/navigation/NotesHierarchyPickerPanel.svelte";
-  import Loading from "$lib/components/ui/Loading.svelte";
-  import Notice from "$lib/components/ui/Notice.svelte";
+  import { projectViewLabel } from "$lib/components/projects/sidebar/project-view-presentation";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import {
-    NOTES_HIERARCHY_PANEL_LIST_PADDING,
-    NOTES_HIERARCHY_PANEL_ROW_HEIGHT,
-    notesHierarchyPanelChromeHeight,
-  } from "$lib/notes/navigation/hierarchy-menu";
   import {
     projectPickerBridgeFrameStyle,
     projectPickerPanelFrameStyle,
     projectPickerSubpanelGeometry,
   } from "$lib/projects/picker-panels";
-  import type { ProjectView } from "$lib/projects/types";
-  import { useChat } from "$lib/stores/chat.svelte";
-  import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
-  import { useNotesWorkspace } from "$lib/stores/notes.svelte";
-  import { openPlaceInTab } from "$lib/stores/place-opener";
-  import { useProjects } from "$lib/stores/projects.svelte";
-  import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
-  import type { ProjectContentPlace } from "$lib/workspace-tabs/model";
-  import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import type { ProjectContentViewType, ProjectView } from "$lib/projects/types";
+  import {
+    loadProjectViewElements,
+    readProjectViewElements,
+    type ProjectViewElementsList,
+    type ProjectViewElementsRoom,
+  } from "./project-view-elements-loader";
+  import ProjectViewElementsStatus from "./ProjectViewElementsStatus.svelte";
 
   /**
    * What a Notes or Chat view holds, beside its row in the breadcrumb panel of a project's views: the project's pages
-   * and folders, or its channels. A pick opens in the view, which the host then shows.
+   * and folders, or its channels. A pick opens in the view, which the host then shows. This frame places the panel; the
+   * list inside it loads on demand.
    */
   let {
     view,
+    viewType,
     anchor,
     sourcePanel,
+    focusFirst = false,
     rootElement = $bindable(),
     onPick,
     onClose,
@@ -41,10 +35,14 @@
     onPointerEnter,
     onPointerLeave,
   }: {
+    /** The view whose content shows. The host mounts one panel per view. */
     view: ProjectView;
+    viewType: ProjectContentViewType;
     /** The view's row, which this panel opens beside. */
     anchor: HTMLElement;
     sourcePanel: HTMLElement;
+    /** Whether the first row takes the keyboard focus once the list shows. */
+    focusFirst?: boolean;
     /** The panel's surface; it and the bridge to the row sit in a wrapper the host reaches with `closest`. */
     rootElement?: HTMLDivElement;
     /** Shows the view, whose store already holds the picked page or channel. */
@@ -59,70 +57,54 @@
     onPointerLeave: (event: PointerEvent) => void;
   } = $props();
 
-  type ChatLoad = { readonly kind: "loading" } | { readonly kind: "ready" } | { readonly kind: "failed"; readonly message: string };
+  type ListLoad =
+    | { readonly phase: "loading" }
+    | { readonly phase: "ready"; readonly List: ProjectViewElementsList }
+    | { readonly phase: "failed" };
 
   const PANEL_GAP = 4;
   const VIEWPORT_MARGIN = 8;
-  const CHANNEL_LIST_PADDING = 8;
-  const CHANNEL_FOOTER_HEIGHT = 44;
+  /** The room taken until the list reports its own. */
+  const LOADING_ROOM: ProjectViewElementsRoom = { rowCount: 1, rowHeight: 32, listPadding: 8, chromeHeight: 0 };
 
-  const projects = useProjects();
-  const chat = useChat();
-  const chatSidebarOrder = getChatSidebarOrder();
-  const notes = useNotesWorkspace();
-  const tabs = getWorkspaceTabs();
   const { t } = getLocalization();
-
-  /** The host mounts one panel per view; a pick or load that ends after the panel closed still needs its view. */
-  const shownView = untrack(() => view);
 
   let frameStyle = $state("");
   let bridgeStyle = $state("");
-  let notesItemCount = $state(0);
-  /** Channels already listed show at once; an empty listing may only mean the project has not been read yet. */
-  let chatLoad = $state.raw<ChatLoad>({
-    kind: chat.loaded && chat.listedChannelsForProject(shownView.projectId).length > 0 ? "ready" : "loading",
-  });
+  let room = $state.raw(LOADING_ROOM);
+  let listLoad = $state.raw<ListLoad>(untrack(() => {
+    const List = readProjectViewElements(viewType);
+    return List ? { phase: "ready", List } : { phase: "loading" };
+  }));
   /** Set once the panel is gone, when a layout pass still queued has no row to measure. */
   let closed = false;
-
-  const showsNotes = $derived(view.viewType === "notes");
-  const channels = $derived(showsNotes
-    ? []
-    : chatSidebarOrder.sortChannels(view.projectId, chat.listedChannelsForProject(view.projectId)));
 
   onDestroy(() => { closed = true; });
 
   onMount(() => {
-    if (showsNotes) {
-      // The hierarchy panel shows the store's own loading and failed states.
-      notes.ensureLoaded().catch((error: unknown) => console.error("Failed to load notes for the breadcrumb", error));
-    } else {
-      void loadChannels();
-    }
+    if (listLoad.phase === "loading") void loadList();
     window.addEventListener("resize", updateGeometry);
     return () => window.removeEventListener("resize", updateGeometry);
   });
 
   $effect(() => {
-    void [anchor, chatLoad, channels.length, notesItemCount];
+    void [anchor, listLoad, room];
     updateGeometry();
     void tick().then(updateGeometry);
   });
 
-  async function loadChannels(): Promise<void> {
-    if (!chat.loaded) chatLoad = { kind: "loading" };
+  $effect(() => {
+    if (!focusFirst || listLoad.phase !== "ready") return;
+    void tick().then(() => rootElement?.querySelector<HTMLElement>("button")?.focus());
+  });
+
+  async function loadList(): Promise<void> {
+    listLoad = { phase: "loading" };
     try {
-      await chat.ensureLoaded();
-      if (!chat.loaded) {
-        chatLoad = { kind: "failed", message: chat.error ?? t("chatErrors.actions.loadChat") };
-        return;
-      }
-      await chat.ensureProjectChannels([shownView.projectId]);
-      chatLoad = { kind: "ready" };
+      listLoad = { phase: "ready", List: await loadProjectViewElements(viewType) };
     } catch (error: unknown) {
-      console.error("Failed to load channels for the breadcrumb", error);
-      chatLoad = { kind: "failed", message: t("chatErrors.actions.loadChat") };
+      console.error("Failed to load the list of a project view for the breadcrumb", error);
+      listLoad = { phase: "failed" };
     }
   }
 
@@ -138,27 +120,15 @@
         bottom: window.innerHeight - VIEWPORT_MARGIN,
       },
       gap: PANEL_GAP,
-      footerHeight: showsNotes
-        ? notesHierarchyPanelChromeHeight({ kind: "root" }, false)
-        : onCreateChannel ? CHANNEL_FOOTER_HEIGHT : 0,
+      footerHeight: room.chromeHeight,
       panelHeight: rootElement?.getBoundingClientRect().height || undefined,
-      projectCount: Math.max(1, showsNotes ? notesItemCount : channels.length),
+      projectCount: Math.max(1, room.rowCount),
       visibleRows: null,
-      listPadding: showsNotes ? NOTES_HIERARCHY_PANEL_LIST_PADDING : CHANNEL_LIST_PADDING,
-      rowHeight: NOTES_HIERARCHY_PANEL_ROW_HEIGHT,
+      listPadding: room.listPadding,
+      rowHeight: room.rowHeight,
     });
     frameStyle = projectPickerPanelFrameStyle(geometry.panel);
     bridgeStyle = projectPickerBridgeFrameStyle(geometry.bridge);
-  }
-
-  function openInNewTab(place: ProjectContentPlace, intent: OpenInNewTabIntent): void {
-    openPlaceInTab(showsNotes ? "notes" : "chat", view.projectId, place, intent);
-    if (!intent.background) onClose();
-  }
-
-  async function selectChannel(channelId: string): Promise<void> {
-    await chat.selectChannel(channelId);
-    onPick(shownView);
   }
 
   /** Escape and the left arrow go back to the row, except while a name is being typed. */
@@ -180,52 +150,29 @@
     onpointerenter={onPointerEnter}
     onpointerleave={onPointerLeave}
   ></div>
-  {#if showsNotes}
-    <NotesHierarchyPickerPanel
+  {#if listLoad.phase === "ready"}
+    {@const List = listLoad.List}
+    <List
       bind:rootElement
-      projectId={view.projectId}
+      {view}
       {frameStyle}
-      showSearch={false}
-      onPageSelected={() => onPick(shownView)}
-      onPageOpenInNewTab={tabs.canOpenTabs ? (id, intent) => openInNewTab({ type: "notes-page", id }, intent) : undefined}
-      onItemCountChange={(count) => { notesItemCount = count; }}
-      onLayoutChange={updateGeometry}
-      {onPointerEnter}
-      {onPointerLeave}
-    />
-  {:else if chatLoad.kind === "ready"}
-    <ChatChannelPickerPanel
-      bind:rootElement
-      {channels}
-      orderProjectId={view.projectId}
-      selectedChannelId={view.id === projects.activeViewId ? chat.selectedChannelId : null}
-      isChannelStarred={(channelId) => chatSidebarOrder.isChannelStarred(channelId)}
-      showSearch={false}
-      {frameStyle}
-      className="fixed"
-      zIndexClass="z-81"
-      onLayoutChange={updateGeometry}
-      {onPointerEnter}
-      {onPointerLeave}
-      onChannelSelected={(channel) => selectChannel(channel.id)}
-      onChannelOpenInNewTab={tabs.canOpenTabs ? (channel, intent) => openInNewTab({ type: "chat-channel", id: channel.id }, intent) : undefined}
+      {onPick}
+      {onClose}
       {onCreateChannel}
+      onRoomChange={(next) => { room = next; }}
+      onLayoutChange={updateGeometry}
+      {onPointerEnter}
+      {onPointerLeave}
     />
   {:else}
-    <div
-      bind:this={rootElement}
-      class="surface-floating fixed z-81 flex flex-col overflow-hidden"
-      style={`${frameStyle}; height: auto`}
-      onpointerenter={onPointerEnter}
-      onpointerleave={onPointerLeave}
-    >
-      <div class="surface-floating-body min-h-0 overflow-y-auto">
-        {#if chatLoad.kind === "loading"}
-          <Loading layout="rows" rows={3} />
-        {:else}
-          <Notice class="px-3 py-2" message={chatLoad.message} onRetry={loadChannels} />
-        {/if}
-      </div>
-    </div>
+    <ProjectViewElementsStatus
+      bind:rootElement
+      {frameStyle}
+      failure={listLoad.phase === "failed"
+        ? { message: t("common.viewLoadFailed", projectViewLabel(t, view)), retry: () => void loadList() }
+        : null}
+      {onPointerEnter}
+      {onPointerLeave}
+    />
   {/if}
 </div>

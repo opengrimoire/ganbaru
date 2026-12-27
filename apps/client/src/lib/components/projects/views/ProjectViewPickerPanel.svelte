@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Plus from "@lucide/svelte/icons/plus";
@@ -27,6 +27,7 @@
   import { createHoverDelay, isPointerAimingAtSubmenu, SUBMENU_AIM_TOLERANCES } from "$lib/utils/menu-aim";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { openInNewTabIntent, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import { loadProjectViewElements } from "./project-view-elements-loader";
   import ProjectViewElementsPanel from "./ProjectViewElementsPanel.svelte";
   import ProjectViewTypePicker from "./ProjectViewTypePicker.svelte";
 
@@ -53,7 +54,7 @@
   /** What the panel shows beside or in place of its rows. The name being typed lives in `nameDraft`. */
   type PanelState =
     | { readonly kind: "list" }
-    | { readonly kind: "elements"; readonly viewId: string; readonly anchor: HTMLElement }
+    | { readonly kind: "elements"; readonly viewId: string; readonly anchor: HTMLElement; readonly focusFirst: boolean }
     | {
       readonly kind: "create";
       readonly viewType: ProjectViewType;
@@ -81,9 +82,19 @@
   const addOptions = $derived(projectViewAddOptions(allProjectViews, projects.contentViewTypes));
   const structureEditable = $derived(projectEditAccess(projectPeople.read(projectId)).structure);
   const managersOnlyReason = $derived(structureEditable ? undefined : t("projects.access.managersOnly"));
-  const elementsView = $derived.by(() => {
+  const elements = $derived.by(() => {
     const current = panel;
-    return current.kind === "elements" ? views.find((view) => view.id === current.viewId) ?? null : null;
+    if (current.kind !== "elements") return null;
+    const view = views.find((entry) => entry.id === current.viewId);
+    return view && isProjectContentViewType(view.viewType) ? { ...current, view, viewType: view.viewType } : null;
+  });
+
+  // The lists load with the panel, so they are there by the time a pointer reaches their rows. The side panel reports a
+  // failure and tries again.
+  onMount(() => {
+    for (const { viewType } of views) {
+      if (isProjectContentViewType(viewType)) loadProjectViewElements(viewType).catch(() => undefined);
+    }
   });
 
   $effect(() => {
@@ -118,8 +129,9 @@
       panel = LIST;
       return;
     }
-    if (panel.kind !== "elements" || panel.viewId !== view.id) panel = { kind: "elements", viewId: view.id, anchor };
-    if (focusFirst) void tick().then(() => elementsElement?.querySelector<HTMLElement>("button")?.focus());
+    if (focusFirst || panel.kind !== "elements" || panel.viewId !== view.id) {
+      panel = { kind: "elements", viewId: view.id, anchor, focusFirst };
+    }
   }
 
   function closeElements(refocus = false): void {
@@ -343,13 +355,14 @@
   </div>
 </div>
 
-{#if elementsView && panel.kind === "elements" && rootElement}
-  {@const view = elementsView}
-  {#key view.id}
+{#if elements && rootElement}
+  {#key elements.viewId}
     <ProjectViewElementsPanel
       bind:rootElement={elementsElement}
-      {view}
-      anchor={panel.anchor}
+      view={elements.view}
+      viewType={elements.viewType}
+      anchor={elements.anchor}
+      focusFirst={elements.focusFirst}
       sourcePanel={rootElement}
       onPick={handleElementPick}
       {onClose}

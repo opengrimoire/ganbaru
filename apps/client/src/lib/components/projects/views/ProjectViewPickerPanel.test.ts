@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 import { flushSync, mount, tick, unmount } from "svelte";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectContentViewType, ProjectView, ProjectViewType } from "$lib/projects/types";
 import { projectViewsFor } from "$lib/projects/views";
+import { loadProjectViewElements } from "./project-view-elements-loader";
 import ProjectViewPickerPanel from "./ProjectViewPickerPanel.svelte";
 
 const store = vi.hoisted(() => ({
@@ -13,7 +14,18 @@ const store = vi.hoisted(() => ({
   managerCount: 0,
   addView: vi.fn(),
   selectChannel: vi.fn(async () => undefined),
+  listsMissing: false,
 }));
+
+vi.mock("./project-view-elements-loader", async (original) => {
+  const actual = await original<typeof import("./project-view-elements-loader")>();
+  return {
+    readProjectViewElements: (viewType: ProjectContentViewType) =>
+      store.listsMissing ? null : actual.readProjectViewElements(viewType),
+    loadProjectViewElements: (viewType: ProjectContentViewType) =>
+      store.listsMissing ? Promise.reject(new Error("offline")) : actual.loadProjectViewElements(viewType),
+  };
+});
 
 vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({
@@ -124,7 +136,12 @@ async function submitCreator(): Promise<void> {
   flushSync();
 }
 
+beforeAll(async () => {
+  await loadProjectViewElements("chat");
+});
+
 beforeEach(() => {
+  store.listsMissing = false;
   vi.stubGlobal("ResizeObserver", class {
     observe(): void {}
     unobserve(): void {}
@@ -228,6 +245,24 @@ describe("ProjectViewPickerPanel", () => {
     expect(target.querySelector('[data-project-view-elements="view-2"]')).not.toBeNull();
     hover("view-1");
     expect(target.querySelector("[data-project-view-elements]")).toBeNull();
+  });
+
+  it("shows a list that did not load with a retry in its place", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    store.views = [view("view-1", "dashboard"), view("view-2", "chat")];
+    store.listsMissing = true;
+    render();
+    hover("view-2");
+    await settle();
+    const elements = element("[data-project-view-elements]");
+    expect(elements.textContent).not.toContain("general");
+    store.listsMissing = false;
+    const retry = [...elements.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "Retry");
+    if (!retry) throw new Error("No retry button");
+    retry.click();
+    await settle();
+    expect(elements.textContent).toContain("general");
+    logged.mockRestore();
   });
 
   it("opens the view a channel was picked for", async () => {

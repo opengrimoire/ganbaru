@@ -402,6 +402,12 @@ export default defineConfig({
           ? "src/lib/components/settings/distractions/DistractionsMobileAccess.mobile.svelte"
           : "src/lib/components/settings/distractions/DistractionsMobileAccess.svelte",
       ),
+      "$lib/components/music/mobile/MusicMobileSheet.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/music/mobile/MusicMobileSheet.mobile.svelte"
+          : "src/lib/components/music/mobile/MusicMobileSheet.svelte",
+      ),
       "$lib/components/themes/editor/mobile-editor-loader": path.resolve(
         configDir,
         isMobileBuild

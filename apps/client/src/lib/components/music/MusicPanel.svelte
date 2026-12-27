@@ -20,7 +20,7 @@
   import MusicSnoozeButton from "./MusicSnoozeButton.svelte";
   import MusicPlaybackModeControl from "./MusicPlaybackModeControl.svelte";
   import MusicContextNotice from "./MusicContextNotice.svelte";
-  import MusicMobileSheet from "./mobile/MusicMobileSheet.svelte";
+  import MusicMobileSheet from "$lib/components/music/mobile/MusicMobileSheet.svelte";
   import MusicSoundscapeControl from "$lib/components/music/soundscape/MusicSoundscapeControl.svelte";
   import MusicTabAccessGuide from "$lib/components/music/MusicTabAccessGuide.svelte";
   import MusicBuilderDialog from "$lib/components/music/builder/MusicBuilderDialog.svelte";

@@ -8,6 +8,10 @@ import type { QuickNoteTag } from "$lib/quick-notes/types";
 import { lightTheme } from "$lib/themes";
 import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
 
+// Only the phone tests open the create dialog, so the whole file uses its phone variant.
+vi.mock("$lib/components/quick-notes/QuickNoteTagCreateDialog.svelte", () =>
+  import("$lib/components/quick-notes/QuickNoteTagCreateDialog.mobile.svelte"));
+
 const existingTag: QuickNoteTag = {
   id: "work",
   name: "Work",

@@ -12,7 +12,7 @@
   import type { Theme } from "$lib/themes";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteTagNameInput from "./QuickNoteTagNameInput.svelte";
-  import QuickNoteTagCreateDialog from "./QuickNoteTagCreateDialog.svelte";
+  import QuickNoteTagCreateDialog from "$lib/components/quick-notes/QuickNoteTagCreateDialog.svelte";
 
   /**
    * Adds a tag. A button gives way to a name field in the tag's color, as a chip at the end of the tag row or as a row

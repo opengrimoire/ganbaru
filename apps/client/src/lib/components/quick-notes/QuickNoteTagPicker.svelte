@@ -21,7 +21,7 @@
   import { setSheetSurface } from "$lib/components/ui/sheet-surface";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
-  import QuickNoteTagCreateDialog from "./QuickNoteTagCreateDialog.svelte";
+  import QuickNoteTagCreateDialog from "$lib/components/quick-notes/QuickNoteTagCreateDialog.svelte";
 
   let {
     tagId,

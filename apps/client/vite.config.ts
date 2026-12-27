@@ -408,6 +408,18 @@ export default defineConfig({
           ? "src/lib/components/music/mobile/MusicMobileSheet.mobile.svelte"
           : "src/lib/components/music/mobile/MusicMobileSheet.svelte",
       ),
+      "$lib/components/quick-notes/QuickNoteTagCreateDialog.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/quick-notes/QuickNoteTagCreateDialog.mobile.svelte"
+          : "src/lib/components/quick-notes/QuickNoteTagCreateDialog.svelte",
+      ),
+      "$lib/components/chat/timeline/ChatReplyThreadSheet.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/chat/timeline/ChatReplyThreadSheet.mobile.svelte"
+          : "src/lib/components/chat/timeline/ChatReplyThreadSheet.svelte",
+      ),
       "$lib/components/themes/editor/mobile-editor-loader": path.resolve(
         configDir,
         isMobileBuild

@@ -14,6 +14,10 @@ const sessionApi = vi.hoisted(() => ({
   unsubscribe: vi.fn().mockResolvedValue(undefined), readFrame: vi.fn(), observe: vi.fn(),
 }));
 
+// The panel shows the sheet only in its phone presentation, so the whole file uses its phone variant.
+vi.mock("$lib/components/music/mobile/MusicMobileSheet.svelte", () =>
+  import("$lib/components/music/mobile/MusicMobileSheet.mobile.svelte"));
+
 vi.mock("$lib/api/music-session", () => ({
   musicSessionCommand: sessionApi.command, musicSessionStart: sessionApi.start,
   musicSessionSubscribe: sessionApi.subscribe, musicSessionHost: sessionApi.host,

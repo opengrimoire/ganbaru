@@ -1,4 +1,4 @@
-/** Texts that follow how the browser reads a playlist, which only desktop builds do. */
+/** Texts about the links that the browser reads, which only desktop builds do. */
 export const musicPlaylistRead = {
   explanation: "To see which songs a playlist has, Ganbaru opens it in your browser for a few seconds, then closes it by itself.",
   sceneDescription:
@@ -8,4 +8,5 @@ export const musicPlaylistRead = {
   reading: (read: number, total: number | null) =>
     total === null ? `${read} ${read === 1 ? "song" : "songs"} read` : `${read} of ${total} ${total === 1 ? "song" : "songs"} read`,
   hidden: "Keep the Spotify page in view to go on.",
+  shortLinkFailed: "This short link could not be read, so open it in your browser and paste the address it leads to.",
 } as const;

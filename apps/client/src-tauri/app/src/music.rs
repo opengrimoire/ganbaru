@@ -41,6 +41,8 @@ pub(crate) mod path_authority;
 mod picture_cache;
 pub(crate) mod player;
 #[cfg(not(target_os = "ios"))]
+mod response_body;
+#[cfg(not(target_os = "ios"))]
 pub(crate) mod root_bindings;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod session;

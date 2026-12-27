@@ -43,11 +43,23 @@ export interface SpotifyPlaylistSource extends MusicSourceBase {
   playlistId: string;
 }
 
+/** A `spotify.link` address, which the phone app can copy. Only Spotify knows whether it leads to a song, a playlist, or neither. */
+export interface SpotifyShortLink {
+  kind: "spotify-short-link";
+  originalInput: string;
+  code: string;
+}
+
 /** What the player can play. A playlist link adds its items to the library and never plays itself. */
 export type MusicSource = LocalFileSource | YouTubeVideoSource | SpotifyTrackSource;
 
 /** What a link to an online service adds to the library. */
-export type OnlineMusicSource = YouTubeVideoSource | YouTubePlaylistSource | SpotifyTrackSource | SpotifyPlaylistSource;
+export type OnlineMusicSource =
+  | YouTubeVideoSource
+  | YouTubePlaylistSource
+  | SpotifyTrackSource
+  | SpotifyPlaylistSource
+  | SpotifyShortLink;
 
 export interface YouTubeVideoSourceOptions {
   startMs?: number | null;
@@ -76,7 +88,7 @@ export const MUSIC_SOURCE_INPUT_ERROR_MESSAGE_KEYS: Readonly<Record<MusicSourceI
 };
 
 export interface SourceParseResult {
-  source: MusicSource | YouTubePlaylistSource | SpotifyPlaylistSource | null;
+  source: LocalFileSource | OnlineMusicSource | null;
   error: MusicSourceInputError | null;
 }
 
@@ -91,9 +103,11 @@ const YOUTUBE_HOSTS = new Set([
   "www.youtube-nocookie.com",
 ]);
 
-const SPOTIFY_HOSTS = new Set(["open.spotify.com", "spotify.com", "www.spotify.com", "spotify.link"]);
+const SPOTIFY_HOSTS = new Set(["open.spotify.com", "spotify.com", "www.spotify.com"]);
+const SPOTIFY_SHORT_LINK_HOST = "spotify.link";
 
 const SPOTIFY_ID_PATTERN = /^[0-9A-Za-z]{22}$/;
+const SPOTIFY_SHORT_LINK_PATH_PATTERN = /^\/([0-9A-Za-z_-]{1,64})\/?$/;
 const VIDEO_ID_PATTERN = /^[a-zA-Z0-9_-]{6,}$/;
 const PLAYLIST_ID_PATTERN = /^[a-zA-Z0-9_-]{2,}$/;
 /**
@@ -133,6 +147,9 @@ export function parseMusicSourceInput(input: string): SourceParseResult {
     }
     if (url.protocol === "spotify:" || SPOTIFY_HOSTS.has(url.hostname.toLowerCase())) {
       return parseSpotifySource(trimmed, url);
+    }
+    if (url.hostname.toLowerCase() === SPOTIFY_SHORT_LINK_HOST) {
+      return parseSpotifyShortLink(trimmed, url);
     }
     if (url.protocol === "file:") {
       const path = decodeFileUrl(url);
@@ -321,6 +338,13 @@ function parseSpotifySource(originalInput: string, url: URL): SourceParseResult 
     if (kind === "playlist") return { source: { ...spotifyPlaylistSourceFromId(id), originalInput }, error: null };
   }
   return { source: null, error: "unsupported-spotify-link" };
+}
+
+function parseSpotifyShortLink(originalInput: string, url: URL): SourceParseResult {
+  const code = SPOTIFY_SHORT_LINK_PATH_PATTERN.exec(url.pathname)?.[1];
+  return code
+    ? { source: { kind: "spotify-short-link", originalInput, code }, error: null }
+    : { source: null, error: "unsupported-spotify-link" };
 }
 
 function parseUrl(input: string): URL | null {

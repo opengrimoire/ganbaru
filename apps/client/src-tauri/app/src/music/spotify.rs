@@ -1,4 +1,7 @@
-//! Spotify cover images.
+//! Spotify cover images and short links.
+
+#[cfg(desktop)]
+pub(crate) mod short_link;
 
 use crate::music::picture_cache::PictureCache;
 use ganbaru_sync::domains::music::is_spotify_image_id;

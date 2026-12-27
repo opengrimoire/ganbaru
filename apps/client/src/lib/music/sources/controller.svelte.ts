@@ -536,8 +536,8 @@ export class MusicSourcesController {
       return preview;
     } catch (error) {
       if (!isCurrentOnlineResolution(this.resolution, controller) || controller.signal.aborted) return null;
-      const spotify = source.kind === "spotify-track" || source.kind === "spotify-playlist";
-      const fallback = translate(spotify ? "music.errors.spotifyResolveFailed" : "music.errors.youtubeResolveFailed");
+      const youtube = source.kind === "youtube-video" || source.kind === "youtube-playlist";
+      const fallback = translate(youtube ? "music.errors.youtubeResolveFailed" : "music.errors.spotifyResolveFailed");
       this.resolution = transitionOnlineResolution(this.resolution, {
         type: "failed",
         controller,

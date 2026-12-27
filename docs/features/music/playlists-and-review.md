@@ -65,7 +65,7 @@ Sources is a library explorer, not a configuration dashboard.
 - Local music mirrors each connected folder's structure without copying or changing files. A fresh vault tries to connect the operating system Music folder. When none is found, the player offers to choose one, and the builder opens only after a folder is chosen.
 - On desktop, one dialog takes the links of both services. It keeps one size while its content changes. Before a link it shows how online music plays in the browser, and a Spotify link shows how the browser reads the songs.
 - YouTube takes videos and playlists, also from YouTube Music links. A video link that names an automatic radio or mix adds only the video, because that list has no page to read. Playlists keep their own collection, and single videos go to Saved videos. A link preview shows the thumbnail and the list before the user adds it. The name of a single video comes from YouTube's keyless metadata, and the names of a playlist and its videos come from the browser.
-- Spotify takes songs and playlists. Single songs go to Saved songs, and all names come from the browser.
+- Spotify takes songs and playlists, also from the short `spotify.link` addresses that phones can copy. Single songs go to Saved songs, and all names come from the browser.
 - One failed video never blocks a playlist. Refreshes keep metadata already resolved and any terminal resolution state. Only playback asks to resolve a video again.
 
 Activating a track starts a normal player queue for that source branch. Refresh applies to the selected root or collection. Each source row can remove the source and, when its folder is missing or has issues on this device, repair it. A local source takes its name from its folder and cannot be renamed.

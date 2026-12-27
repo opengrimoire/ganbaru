@@ -130,11 +130,19 @@ describe("parseMusicSourceInput", () => {
     expect(parseMusicSourceInput(input).source).toMatchObject({ kind: "spotify-playlist", playlistId: "43iW54xalkXoK8jBjTJj65" });
   });
 
+  it.each(["https://spotify.link/hRkBrwub9xb", "https://spotify.link/hRkBrwub9xb/?_p=abc"])("keeps the code of the short link %s", (input) => {
+    expect(parseMusicSourceInput(input)).toEqual({
+      source: { kind: "spotify-short-link", originalInput: input, code: "hRkBrwub9xb" },
+      error: null,
+    });
+  });
+
   it.each([
     "https://open.spotify.com/album/4uLU6hMCjMI75M1A2tKUQC",
     "https://open.spotify.com/track/short",
     "https://open.spotify.com/",
-    "https://spotify.link/abcdef",
+    "https://spotify.link/",
+    "https://spotify.link/some/path",
     "spotify:artist:4uLU6hMCjMI75M1A2tKUQC",
   ])("explains that %s is neither a song nor a playlist", (input) => {
     expect(parseMusicSourceInput(input)).toEqual({ source: null, error: "unsupported-spotify-link" });

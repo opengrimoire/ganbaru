@@ -252,3 +252,14 @@ export async function getYouTubeThumbnail(videoId: string, size: YouTubeThumbnai
 export async function getSpotifyCover(imageId: string): Promise<string | null> {
   return invoke("music_spotify_cover", { imageId });
 }
+
+/**
+ * Asks Spotify which page a `spotify.link` address leads to, or returns null when it names none.
+ *
+ * @throws When Spotify cannot be reached.
+ */
+export async function getSpotifyShortLinkTarget(code: string): Promise<string | null> {
+  const address: unknown = await invoke("music_spotify_short_link", { code });
+  if (address === null || typeof address === "string") return address;
+  throw new Error("Invalid Spotify short link response");
+}

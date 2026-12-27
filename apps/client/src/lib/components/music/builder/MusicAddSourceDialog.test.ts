@@ -53,6 +53,7 @@ function videoPreview(videoId: string, title: string): MusicYouTubeSourcePreview
 
 const PLAYLIST_LINK = "https://open.spotify.com/playlist/43iW54xalkXoK8jBjTJj65";
 const SONG_LINK = "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8";
+const SHORT_LINK = "https://spotify.link/hRkBrwub9xb";
 const VIDEO_LINK = "https://www.youtube.com/watch?v=abcDEF_1234";
 const YOUTUBE_PLAYLIST_LINK = "https://www.youtube.com/playlist?list=PLabcdef12345";
 
@@ -246,6 +247,7 @@ describe("MusicAddSourceDialog", () => {
   it.each([
     [PLAYLIST_LINK, true],
     [SONG_LINK, true],
+    [SHORT_LINK, true],
     [YOUTUBE_PLAYLIST_LINK, true],
     [VIDEO_LINK, false],
   ])("asks for the access of the service of %s, and waits for it: %s", async (link, waits) => {
@@ -315,6 +317,13 @@ describe("MusicAddSourceDialog", () => {
     expect(dialog.querySelector("[role='progressbar']")).toBeNull();
   });
 
+  it.each([[null, false], [{ phase: "connecting" }, true]] as const)("follows a short link as a playlist once a read reports %j", async (resolutionProgress, follows) => {
+    const dialog = await openDialog(sourcesController({ resolving: true, resolutionProgress }));
+    typeLink(dialog, SHORT_LINK);
+    expect(linkGuide(dialog)?.dataset.linkGuide).toBe("playlist-read");
+    expect(dialog.querySelector("[role='progressbar']") !== null).toBe(follows);
+  });
+
   it("follows the read of a YouTube playlist without leaving its scene", async () => {
     const dialog = await openDialog(sourcesController({ resolving: true }));
     typeLink(dialog, YOUTUBE_PLAYLIST_LINK);
@@ -343,14 +352,18 @@ describe("MusicAddSourceDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it.each([[false, 1], [true, 0]])("comes back to the front after a failed read, unless the page was hidden: %s", async (hidden, times) => {
+  it.each([
+    [PLAYLIST_LINK, false, 1],
+    [PLAYLIST_LINK, true, 0],
+    [SHORT_LINK, false, 1],
+  ])("comes back to the front after a failed read of %s, unless the page was hidden: %s", async (link, hidden, times) => {
     const controller = sourcesController({
       resolveOnline: vi.fn(async () => null),
       resolutionError: "Not read",
       resolutionProgress: { phase: "reading", read: 0, total: null, hidden },
     });
     const dialog = await openDialog(controller);
-    typeLink(dialog, PLAYLIST_LINK);
+    typeLink(dialog, link);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Not read"));
     expect(linkGuide(dialog)?.textContent).toContain("Not read");

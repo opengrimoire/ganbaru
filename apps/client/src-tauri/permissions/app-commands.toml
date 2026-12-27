@@ -471,6 +471,7 @@ commands.allow = [
   "music_soundscape_stop",
   "music_soundscape_watch",
   "music_spotify_cover",
+  "music_spotify_short_link",
   "music_tab_cancel_read",
   "music_tab_read_playlist",
   "music_tab_read_song",

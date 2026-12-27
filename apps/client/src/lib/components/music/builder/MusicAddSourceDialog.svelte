@@ -56,7 +56,12 @@
   });
   /** A YouTube video is the only link that is read without the browser. */
   const waitsForAccess = $derived(accessService !== null && linkSource !== null && linkSource.kind !== "youtube-video");
-  const readsPlaylist = $derived(linkSource?.kind === "youtube-playlist" || linkSource?.kind === "spotify-playlist");
+  /** A short link counts as a playlist once a read reports how far it is, which a single song never does. */
+  const readsPlaylist = $derived(
+    linkSource?.kind === "youtube-playlist"
+      || linkSource?.kind === "spotify-playlist"
+      || (linkSource?.kind === "spotify-short-link" && controller.resolutionProgress !== null),
+  );
   const isPlaylist = $derived(preview?.kind === "youtube-playlist" || preview?.kind === "spotify-playlist");
   /** The guide shows an error in the place of its text, so its scene does not move. */
   const showsLinkGuide = $derived(online && !accessService && !isPlaylist);
@@ -86,7 +91,8 @@
     // The browser came to the front to read a Spotify playlist, unless the person left it for something else.
     const browserInFront = resolved
       ? resolved.kind === "spotify-playlist" && resolved.readEnd !== "hidden"
-      : parsed.source.kind === "spotify-playlist" && leftMusicTabInFront(controller.resolutionProgress);
+      : (parsed.source.kind === "spotify-playlist" || parsed.source.kind === "spotify-short-link")
+        && leftMusicTabInFront(controller.resolutionProgress);
     if (browserInFront) focusMusicWindow();
     if (resolved) {
       if (!name.trim()) name = resolved.title;

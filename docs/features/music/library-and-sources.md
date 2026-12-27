@@ -51,6 +51,7 @@ Ganbaru never extracts streams, proxies media, impersonates clients, or uses dow
 
 On desktop, users can add Spotify song and playlist links. Every Spotify name comes from the page in the user's browser, so adding a link needs the extension with its Spotify access.
 
+- A short `spotify.link` address does not say what it leads to. Ganbaru asks Spotify for the real address once, without the browser, and then reads that page like any other link. When Spotify names no address, the dialog asks the user to open the link and paste the address it leads to.
 - The extension reads a page only when the user adds or refreshes that link. It never reads on a schedule, and it reads one page at a time.
 - Spotify draws the rows of a playlist only in a visible tab. The playlist therefore comes to the front while the extension reads it, and then the user's tab returns.
 - The add dialog explains this when a Spotify link is typed, and shows how many songs are read during a read. Closing the dialog stops the read and closes the tab.

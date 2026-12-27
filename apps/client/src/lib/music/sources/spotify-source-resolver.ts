@@ -1,4 +1,5 @@
 import {
+  getSpotifyShortLinkTarget,
   readMusicTabPlaylist,
   readMusicTabSong,
   type MusicTabPage,
@@ -6,12 +7,18 @@ import {
   type MusicTabReadEnd,
   type MusicTabReadProgress,
 } from "$lib/api/music";
-import type { SpotifyPlaylistSource, SpotifyTrackSource } from "$lib/music/sources";
+import {
+  parseMusicSourceInput,
+  type SpotifyPlaylistSource,
+  type SpotifyShortLink,
+  type SpotifyTrackSource,
+} from "$lib/music/sources";
+import { localizedMusicError, musicSourceInputErrorMessage } from "$lib/music/user-errors";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import { translate } from "$lib/i18n/translator.svelte";
 import { isMusicTabBusy, resolutionCancelled, tabReadError, untilAborted } from "./tab-read";
 
-export type MusicSpotifyResolutionSource = SpotifyTrackSource | SpotifyPlaylistSource;
+export type MusicSpotifyResolutionSource = SpotifyTrackSource | SpotifyPlaylistSource | SpotifyShortLink;
 
 export interface MusicSpotifyPreviewTrack {
   trackId: string;
@@ -39,6 +46,8 @@ export interface MusicSpotifySourcePreview {
 }
 
 export interface MusicSpotifyResolverDependencies {
+  /** The page that a short link leads to, or null when Spotify names none. */
+  readShortLink(code: string): Promise<string | null>;
   readSong(trackId: string, signal: AbortSignal): Promise<MusicTabPageItem>;
   readPlaylist(
     playlistId: string,
@@ -48,6 +57,7 @@ export interface MusicSpotifyResolverDependencies {
 }
 
 const defaultDependencies: MusicSpotifyResolverDependencies = {
+  readShortLink: getSpotifyShortLinkTarget,
   readSong: (trackId, signal) => readMusicTabSong("spotify", trackId, signal),
   readPlaylist: (playlistId, signal, onProgress) => readMusicTabPlaylist("spotify", playlistId, signal, onProgress),
 };
@@ -62,6 +72,23 @@ function previewTrack(trackId: string, item: MusicTabPageItem | null): MusicSpot
     durationMs: item?.durationMs ?? null,
     metadataResolved: title !== "",
   };
+}
+
+/** Finds the song or playlist behind a short link. */
+async function followShortLink(
+  link: SpotifyShortLink,
+  signal: AbortSignal,
+  dependencies: MusicSpotifyResolverDependencies,
+): Promise<SpotifyTrackSource | SpotifyPlaylistSource> {
+  const address = await untilAborted(dependencies.readShortLink(link.code), signal)
+    .catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      throw localizedMusicError(error, "music.errors.spotifyResolveFailed");
+    });
+  if (address === null) throw new LocalizedError(translate("musicPlaylistRead.shortLinkFailed"));
+  const { source } = parseMusicSourceInput(address);
+  if (source?.kind === "spotify-track" || source?.kind === "spotify-playlist") return source;
+  throw new LocalizedError(musicSourceInputErrorMessage("unsupported-spotify-link"));
 }
 
 async function resolveTrack(
@@ -122,8 +149,8 @@ async function resolvePlaylist(
 }
 
 /**
- * Resolves one Spotify source by reading its page in the browser that plays Spotify. The read of a playlist reports
- * how far it is.
+ * Resolves one Spotify source by reading its page in the browser that plays Spotify. A short link is followed first. The
+ * read of a playlist reports how far it is.
  *
  * @throws A `LocalizedError` when the browser cannot supply the source, or an `AbortError` when the signal aborts.
  */
@@ -135,7 +162,8 @@ export async function resolveMusicSpotifySource(
 ): Promise<MusicSpotifySourcePreview> {
   if (signal.aborted) throw resolutionCancelled();
   const dependencies = { ...defaultDependencies, ...overrides };
-  return source.kind === "spotify-track"
-    ? resolveTrack(source, signal, dependencies)
-    : resolvePlaylist(source, signal, onProgress, dependencies);
+  const target = source.kind === "spotify-short-link" ? await followShortLink(source, signal, dependencies) : source;
+  return target.kind === "spotify-track"
+    ? resolveTrack(target, signal, dependencies)
+    : resolvePlaylist(target, signal, onProgress, dependencies);
 }

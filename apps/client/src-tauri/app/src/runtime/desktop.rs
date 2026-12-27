@@ -709,6 +709,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
             music::spotify::music_spotify_cover,
+            music::spotify::short_link::music_spotify_short_link,
             music::youtube_tab::music_tab_read_playlist,
             music::youtube_tab::music_tab_read_song,
             music::youtube_tab::music_tab_cancel_read,

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MusicTabPageItem, MusicTabReadEnd, MusicTabReadProgress } from "$lib/api/music";
 import { LocalizedError } from "$lib/i18n/user-errors";
-import { spotifyPlaylistSourceFromId, spotifyTrackSourceFromId } from "$lib/music/sources";
+import { spotifyPlaylistSourceFromId, spotifyTrackSourceFromId, type SpotifyShortLink } from "$lib/music/sources";
 import { resolveMusicSpotifySource } from "./spotify-source-resolver";
 import { isMusicTabAccessNeeded } from "./tab-read";
 
@@ -13,7 +13,55 @@ function item(mediaId: string, title: string | null): MusicTabPageItem {
   return { mediaId, title, creator: " Artist ", imageId: "ab67616d00001e02aa", durationMs: 200_000 };
 }
 
+const SHORT_LINK: SpotifyShortLink = {
+  kind: "spotify-short-link",
+  originalInput: "https://spotify.link/hRkBrwub9xb",
+  code: "hRkBrwub9xb",
+};
+
 describe("Spotify source resolver", () => {
+  it("reads the song behind a short link", async () => {
+    const readShortLink = vi.fn(async () => `https://open.spotify.com/intl-es/track/${TRACK}`);
+    const readSong = vi.fn(async () => item(TRACK, "Song"));
+    const preview = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, { readShortLink, readSong });
+    expect(readShortLink).toHaveBeenCalledExactlyOnceWith("hRkBrwub9xb");
+    expect(readSong).toHaveBeenCalledWith(TRACK, expect.any(AbortSignal));
+    expect(preview).toMatchObject({ kind: "spotify-track", title: "Song" });
+  });
+
+  it("reads the playlist behind a short link", async () => {
+    const preview = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, {
+      readShortLink: async () => `https://open.spotify.com/playlist/${PLAYLIST}`,
+      readPlaylist: async () => ({ title: "Focus", total: 1, end: "complete", items: [item(TRACK, "One")] }),
+    });
+    expect(preview).toMatchObject({ kind: "spotify-playlist", playlistId: PLAYLIST, title: "Focus" });
+  });
+
+  it.each<[string, () => Promise<string | null>, string]>([
+    ["names no page", async () => null, "open it in your browser"],
+    ["leads to an album", async () => `https://open.spotify.com/album/${TRACK}`, "Enter a Spotify song or playlist link."],
+    ["cannot be asked", () => Promise.reject("offline"), "try again in a minute"],
+  ])("explains a short link that %s and opens no page", async (_, readShortLink, message) => {
+    const readSong = vi.fn(async () => item(TRACK, "Song"));
+    const failure: unknown = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, { readShortLink, readSong })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(LocalizedError);
+    expect(String(failure)).toContain(message);
+    expect(readSong).not.toHaveBeenCalled();
+  });
+
+  it("opens no page when a short link is given up while it is followed", async () => {
+    const controller = new AbortController();
+    const readSong = vi.fn(async () => item(TRACK, "Song"));
+    const pending = resolveMusicSpotifySource(SHORT_LINK, controller.signal, undefined, {
+      readShortLink: () => new Promise<string>(() => undefined),
+      readSong,
+    });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(readSong).not.toHaveBeenCalled();
+  });
+
   it("names a song from its page", async () => {
     const preview = await resolveMusicSpotifySource(spotifyTrackSourceFromId(TRACK), new AbortController().signal, undefined, {
       readSong: async () => item(TRACK, " Song "),

@@ -55,7 +55,7 @@ Then remove the desktop shell and the Svelte code that Android does not use.
 
 We considered replacing one screen at a time inside the released app. We rejected it for these reasons:
 
-- **Memory:** the web engine stays loaded until the last everyday web screen moves. Until then, users pay for both systems.
+- **Memory:** a mixed app needs the web engine and the GPUI graphics stack at the same time. We expect it to use more memory than the finished GPUI app, and more than the current app at the start. Later, it could use less than the current app if the screens that moved save more than GPUI adds. We have not measured this, and it is not the main reason.
 - **State:** Calendar, Focus, Projects, Notes, and Chat are connected. Two interfaces must keep selection, drafts, themes, shortcuts, and drag in step.
 - **Windows:** Tauri and GPUI each expect to run the event loop of the app. Web views inside GPUI also have [platform limits](gaps.md#browser-preview).
 - **Processes:** two processes avoid the event loop problem, but one of them must then do all data access for the other.

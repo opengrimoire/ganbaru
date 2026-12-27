@@ -1,5 +1,6 @@
 //! Write exclusion and blocker checks for vault snapshots and replacements.
 
+use super::transition_order::{TransitionOwner, pause_in_order};
 use super::write_fence::VaultWriteFence;
 use crate::db;
 use std::sync::{Arc, LazyLock};
@@ -77,22 +78,50 @@ async fn freeze_runtimes<R: Runtime>(
         resume: Some(Box::new(move || super::resume_native_runtimes(&resume_app))),
         _transition: transition,
     };
-    #[cfg(desktop)]
-    app.state::<crate::chat::terminal::ChatTerminalRegistry>()
-        .suspend_creation()
-        .map_err(|error| format!("pause Chat terminals: {}", error.message))?;
-    crate::sync::stop_for_vault_replacement(app).await?;
-    crate::pomodoro::stop_for_vault_replacement(app)
-        .await
-        .map_err(guardian_pause_error)?;
-    crate::music::session::stop_for_vault_replacement(app).await?;
-    #[cfg(desktop)]
-    crate::distractions::runtime::stop_for_vault_replacement(app).await?;
-    #[cfg(target_os = "android")]
-    crate::distractions::android::runtime::stop_for_vault_replacement(app)
-        .await
-        .map_err(guardian_pause_error)?;
+    pause_owners(resume, |owner| pause_owner(app, owner)).await
+}
+
+/// Pauses every owner in order. A failed or cancelled pause drops `resume`, which runs them again.
+async fn pause_owners<F, P>(resume: ResumeRuntimes, pause: F) -> Result<ResumeRuntimes, String>
+where
+    F: Fn(TransitionOwner) -> P,
+    P: Future<Output = Result<(), String>>,
+{
+    pause_in_order(pause).await?;
     Ok(resume)
+}
+
+async fn pause_owner<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    owner: TransitionOwner,
+) -> Result<(), String> {
+    match owner {
+        #[cfg(desktop)]
+        TransitionOwner::ChatTerminals => app
+            .state::<crate::chat::terminal::ChatTerminalRegistry>()
+            .suspend_creation()
+            .map_err(|error| format!("pause Chat terminals: {}", error.message)),
+        TransitionOwner::Sync => crate::sync::stop_for_vault_replacement(app).await,
+        TransitionOwner::Focus => crate::pomodoro::stop_for_vault_replacement(app)
+            .await
+            .map_err(guardian_pause_error),
+        TransitionOwner::Music => crate::music::session::stop_for_vault_replacement(app).await,
+        #[cfg(desktop)]
+        TransitionOwner::Distractions => {
+            crate::distractions::runtime::stop_for_vault_replacement(app).await
+        }
+        #[cfg(target_os = "android")]
+        TransitionOwner::Distractions => {
+            crate::distractions::android::runtime::stop_for_vault_replacement(app)
+                .await
+                .map_err(guardian_pause_error)
+        }
+        #[cfg(target_os = "ios")]
+        TransitionOwner::Distractions => Ok(()),
+        TransitionOwner::Preferences => Ok(()),
+        #[cfg(desktop)]
+        TransitionOwner::LanCoordinator => Ok(()),
+    }
 }
 
 /// Keeps resume after the managed fence in every cancellation and failure path.
@@ -247,6 +276,60 @@ mod tests {
         };
         drop(quiescence);
         assert!(resumed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(reserve_transition(&gate).is_ok());
+    }
+
+    /// Resume steps that count their runs, and the counter.
+    fn counted_resume(
+        gate: &Arc<tokio::sync::Mutex<()>>,
+    ) -> (ResumeRuntimes, Arc<std::sync::atomic::AtomicUsize>) {
+        let resumed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = resumed.clone();
+        let resume = ResumeRuntimes {
+            resume: Some(Box::new(move || {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })),
+            _transition: reserve_transition(gate).unwrap(),
+        };
+        (resume, resumed)
+    }
+
+    #[test]
+    fn owners_have_five_seconds_to_pause_on_desktop() {
+        assert_eq!(RUNTIME_PAUSE_LIMIT, Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_failed_pause_resumes_the_owners_once_and_reports_its_error() {
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let (resume, resumed) = counted_resume(&gate);
+        let result = pause_owners(resume, async |owner| match owner {
+            TransitionOwner::Music => Err("Music did not drain".to_string()),
+            _ => Ok(()),
+        })
+        .await;
+        assert_eq!(result.err().as_deref(), Some("Music did not drain"));
+        assert_eq!(resumed.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(reserve_transition(&gate).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_pause_resumes_the_owners_once() {
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let (resume, resumed) = counted_resume(&gate);
+        let pausing = pause_owners(resume, async |owner| {
+            if owner == TransitionOwner::Focus {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), pausing)
+                .await
+                .is_err()
+        );
+        assert_eq!(resumed.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(reserve_transition(&gate).is_ok());
     }
 

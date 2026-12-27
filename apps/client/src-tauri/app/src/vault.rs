@@ -25,6 +25,7 @@ use std::time::Instant;
 use tauri::{Manager, Runtime};
 #[cfg(desktop)]
 use tauri_plugin_dialog::{DialogExt, FilePath};
+use transition_order::TransitionOwner;
 
 static APP_STATE: std::sync::Mutex<Option<CachedAppState>> = std::sync::Mutex::new(None);
 static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -49,6 +50,7 @@ pub(crate) mod process_managers;
 pub(crate) mod quiescence;
 pub(crate) mod replaced_vaults;
 pub(crate) mod runtime_lifecycle;
+mod transition_order;
 pub(crate) mod vault_lock;
 pub(crate) mod write_fence;
 
@@ -705,29 +707,48 @@ fn retain_vault_scopes(state: &mut VaultAppState, known_vault_ids: &BTreeSet<Str
 
 /// Reconciles native execution owners with the newly active, authorized vault.
 pub(crate) fn resume_native_runtimes<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
-    preferences::reset(app);
-    let focus = crate::pomodoro::resume_after_vault_replacement(app);
-    let music = crate::music::session::resume_after_vault_replacement(app);
-    #[cfg(desktop)]
-    let distractions = crate::distractions::runtime::resume_after_vault_replacement(app);
-    #[cfg(target_os = "android")]
-    let distractions = crate::distractions::android::runtime::resume_after_vault_replacement(app);
-    #[cfg(target_os = "ios")]
-    let distractions = Ok(());
-    let sync = crate::sync::resume_after_vault_replacement(app);
-    #[cfg(desktop)]
-    app.state::<crate::chat::terminal::ChatTerminalRegistry>()
-        .resume_creation();
-    #[cfg(desktop)]
-    {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(error) = crate::sync::lan::start_desktop_when_reachable(&app).await {
-                eprintln!("sync coordinator is unavailable: {error}");
-            }
-        });
+    transition_order::resume_in_order(|owner| resume_owner(app, owner))
+}
+
+fn resume_owner<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    owner: TransitionOwner,
+) -> Result<(), String> {
+    match owner {
+        TransitionOwner::Preferences => {
+            preferences::reset(app);
+            Ok(())
+        }
+        TransitionOwner::Focus => crate::pomodoro::resume_after_vault_replacement(app),
+        TransitionOwner::Music => crate::music::session::resume_after_vault_replacement(app),
+        #[cfg(desktop)]
+        TransitionOwner::Distractions => {
+            crate::distractions::runtime::resume_after_vault_replacement(app)
+        }
+        #[cfg(target_os = "android")]
+        TransitionOwner::Distractions => {
+            crate::distractions::android::runtime::resume_after_vault_replacement(app)
+        }
+        #[cfg(target_os = "ios")]
+        TransitionOwner::Distractions => Ok(()),
+        TransitionOwner::Sync => crate::sync::resume_after_vault_replacement(app),
+        #[cfg(desktop)]
+        TransitionOwner::ChatTerminals => {
+            app.state::<crate::chat::terminal::ChatTerminalRegistry>()
+                .resume_creation();
+            Ok(())
+        }
+        #[cfg(desktop)]
+        TransitionOwner::LanCoordinator => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = crate::sync::lan::start_desktop_when_reachable(&app).await {
+                    eprintln!("sync coordinator is unavailable: {error}");
+                }
+            });
+            Ok(())
+        }
     }
-    focus.and(music).and(distractions).and(sync)
 }
 
 #[cfg(desktop)]

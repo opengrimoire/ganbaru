@@ -53,6 +53,8 @@ Several notes can be selected to act on them together, with a touch hold on phon
 
 Search uses a local, rebuildable full-text index of titles, bodies, and checklist items. A note matches when every typed word starts a word in it, ignoring case and accents.
 
+On desktop, typing in the open collection starts a search without opening the field first, except for digits, which select views. Ctrl+F also opens the search. While the search field is open, it takes the room of the Archive, Trash, and close buttons, and Escape closes it.
+
 ## Editor
 
 The editor has an optional title and one multiline body. The body supports two heading sizes, bold, italic, underline, and clear formatting. Headings apply to whole lines. Paste keeps supported text and formatting, and flattens or drops links, lists, media, and raw HTML.

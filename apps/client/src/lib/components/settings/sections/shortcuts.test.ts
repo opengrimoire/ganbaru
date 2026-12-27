@@ -41,6 +41,7 @@ describe("shortcut search", () => {
       "Toggle music panel",
       "Toggle Quick notes",
       "New quick note",
+      "Search in Quick notes",
       "Toggle notifications",
       "Toggle sidebar",
       "Open or close settings",

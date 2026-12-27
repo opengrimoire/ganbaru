@@ -298,6 +298,43 @@ describe("QuickNotesPanel", () => {
     expect(withAlt.defaultPrevented).toBe(true);
   });
 
+  it("starts a search with the keys typed in the panel, and gives the field the room of the other buttons", async () => {
+    vi.mocked(listQuickNoteTags).mockResolvedValue([]);
+    vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
+    target = document.createElement("div");
+    document.body.append(target);
+    const onClose = vi.fn();
+    component = mount(QuickNotesPanel, { target, props: { onClose } });
+    await vi.waitFor(() => expect(buttonWithText("Groceries")).not.toBeNull());
+    const field = (): HTMLInputElement | null => document.querySelector("input[type='search']");
+    const button = (label: string): Element | null => document.querySelector(`button[aria-label="${label}"]`);
+    const press = (init: KeyboardEventInit): KeyboardEvent => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      (document.activeElement ?? document.body).dispatchEvent(event);
+      return event;
+    };
+    expect(button("Search quick notes")?.getAttribute("title")).toBe("Search (Ctrl + F, but you can write right away)");
+
+    press({ key: " " });
+    expect(field()).toBeNull();
+    expect(press({ key: "m" }).defaultPrevented).toBe(true);
+    expect(field()?.value).toBe("m");
+    expect(document.activeElement).toBe(field());
+    // The field types the rest itself.
+    expect(press({ key: "i" }).defaultPrevented).toBe(false);
+    await vi.waitFor(() => expect(vi.mocked(listQuickNotes).mock.calls.some((call) => call.includes("m"))).toBe(true));
+    for (const label of ["Archived quick notes", "Trash", "Close"]) expect(button(label)).toBeNull();
+
+    press({ key: "Escape" });
+    await vi.waitFor(() => expect(button("Close")).not.toBeNull());
+    expect(field()).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    expect(press({ key: "f", ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(field()?.value).toBe("");
+    expect(document.activeElement).toBe(field());
+  });
+
   it("opens a new note with its shortcut, even from the search field and over an open note", async () => {
     vi.mocked(listQuickNoteTags).mockResolvedValue([]);
     vi.mocked(getQuickNote).mockResolvedValue(note);

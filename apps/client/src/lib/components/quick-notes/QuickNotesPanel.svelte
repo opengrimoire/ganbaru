@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from "svelte";
+  import { flushSync, onMount, tick, untrack } from "svelte";
   import { fly } from "svelte/transition";
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
@@ -76,7 +76,15 @@
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
-  import { appNavigationShortcut, formatShortcut, isNewQuickNoteShortcut, NEW_QUICK_NOTE_SHORTCUT } from "$lib/keyboard-shortcuts";
+  import {
+    appNavigationShortcut,
+    FIND_SHORTCUT,
+    formatShortcut,
+    isFindShortcut,
+    isNewQuickNoteShortcut,
+    NEW_QUICK_NOTE_SHORTCUT,
+    typedSearchText,
+  } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
 
   let {
@@ -183,10 +191,10 @@
   const panelStyle = $derived(mobileLayout
     ? "background-color:var(--cal-bg);"
     : "height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
-  /** Whether the phone search field is open, which hides the other header buttons so it gets their room. */
-  const mobileSearching = $derived(mobileLayout && searchOpen);
   /** Whether the desktop new tag name field is open, which hides search, Archive, and Trash so it gets their room. */
   let namingTag = $state(false);
+  /** Whether the search field shows, which hides the other header buttons so it gets their room. */
+  const searching = $derived(searchOpen && !namingTag);
   const compactHeaderButton = $derived(mobileLayout
     ? "flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent"
     : "flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60");
@@ -412,10 +420,18 @@
     searchTimer = setTimeout(() => void load(), 200);
   }
 
-  async function openSearch(): Promise<void> {
-    searchOpen = true;
-    await tick();
+  /** Shows the search field at once, so a key typed right after the one that opened it already lands there. */
+  function openSearch(): void {
+    flushSync(() => { searchOpen = true; });
     searchInput?.focus();
+  }
+
+  /** Opens the search with a key typed anywhere in the panel, after any text the field already holds. */
+  function typeIntoSearch(text: string): void {
+    openSearch();
+    if (text === "") return;
+    flushSync(() => updateSearch(searchText + text));
+    searchInput?.setSelectionRange(searchText.length, searchText.length);
   }
 
   function closeSearch(): void {
@@ -883,6 +899,20 @@
       selectTag(tagId);
       return true;
     }
+    if (!mobileLayout && !namingTag) {
+      if (isFindShortcut(event)) {
+        event.preventDefault();
+        openSearch();
+        searchInput?.select();
+        return true;
+      }
+      const typed = target?.closest("input, textarea, [contenteditable='true']") ? null : typedSearchText(event);
+      if (typed !== null) {
+        event.preventDefault();
+        typeIntoSearch(typed);
+        return true;
+      }
+    }
     if (event.key !== "Tab" || !panel) return false;
     const focusable = [...panel.querySelectorAll<HTMLElement>(
       "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])",
@@ -1024,11 +1054,11 @@
       {#if !mobileLayout}{@render tagBar()}{/if}
       <div class={mobileLayout ? "-mr-2 flex min-h-12 min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
         <!-- Phones name the page at the start of the row, like the Music playlist launcher, with its buttons at the end, reaching past the header padding so their icons sit at the same inset as the title. -->
-        {#if mobileLayout && !mobileSearching}
+        {#if mobileLayout && !searching}
           <h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("quickNotes.title")}</h2>
         {/if}
-        {#if !namingTag && searchOpen}
-          <div class={mobileLayout ? "relative min-w-0 flex-1" : "relative w-24 sm:w-48"}>
+        {#if searching}
+          <div class={mobileLayout ? "relative min-w-0 flex-1" : "relative w-48 sm:w-72"}>
             <Search class={mobileLayout ? "pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" : "pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"} strokeWidth={1.5} />
             <input
               bind:this={searchInput}
@@ -1046,12 +1076,12 @@
             bind:this={searchButton}
             type="button"
             aria-label={t("quickNotes.search")}
-            title={t("quickNotes.search")}
+            title={mobileLayout ? t("quickNotes.search") : t("shortcutList.quickNotesSearchTooltip", formatShortcut(FIND_SHORTCUT))}
             class={compactHeaderButton}
-            onclick={() => void openSearch()}
+            onclick={openSearch}
           ><Search class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
-        {#if mobileLayout && !mobileSearching}
+        {#if mobileLayout && !searching}
           <QuickNoteTagManager
             tagCount={tags.length}
             usedColors={tags.map((tag) => tag.color)}
@@ -1062,7 +1092,7 @@
             buttonClass={compactHeaderButton}
           />
         {/if}
-        {#if !mobileSearching && !namingTag}
+        {#if !searching && !namingTag}
           <button
             type="button"
             aria-pressed={collection === "archive"}
@@ -1080,7 +1110,7 @@
             onclick={() => toggleCollection("trash")}
           ><Trash2 class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
-        {#if !mobileLayout}
+        {#if !mobileLayout && !searching}
           <button
             type="button"
             aria-label={t("common.close")}

@@ -34,6 +34,7 @@ import {
   linkProjectTaskTag,
   renameProjectView,
   reorderProjectViews,
+  saveEventDefaults as saveEventDefaultsBackend,
   searchProjectLinkableEvents,
   reorderGroupProjects,
   reorderProjectGroups,
@@ -98,8 +99,10 @@ import {
   taskListColumnsPreferenceValue,
 } from "$lib/projects/tasks/list-columns";
 import {
+  NO_PROJECT_EVENT_DEFAULTS_ID,
   PROJECT_CREATE_DEFAULTS,
   PROJECT_TAG_DEFAULT_COLOR,
+  type EventDefaultsSave,
   type Project,
   type ProjectChecklistItem,
   type ProjectCreate,
@@ -378,6 +381,13 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   async function removeGroup(group: ProjectGroup): Promise<void> {
     await commitMutation(`group:${group.id}`, () => deleteProjectGroup(group.id));
     invalidateAssetUrlKind("project-icon");
+    notifyCalendarSyncChanged();
+  }
+
+  /** Save the event defaults of a group, or of events without a project when the save names no group. */
+  async function saveEventDefaults(defaults: EventDefaultsSave): Promise<void> {
+    const key = defaults.groupId ?? NO_PROJECT_EVENT_DEFAULTS_ID;
+    await commitMutation(`event-defaults:${key}`, () => saveEventDefaultsBackend(defaults));
   }
 
   /**
@@ -1156,6 +1166,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     reorderProjectsInGroup,
     updateGroup,
     removeGroup,
+    saveEventDefaults,
     addProject,
     removeProject,
     updateProject,

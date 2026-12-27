@@ -308,6 +308,7 @@ export const taskWorkflow = {
     moveGroupDown: (group: string) => `Bajar ${group}`,
     selectProject: (project: string, group: string) => `Seleccionar ${project} en ${group}`,
     selectUngroupedProject: (project: string) => `Seleccionar ${project}`,
+    selectGroup: (group: string) => `Seleccionar grupo ${group}`,
     moveProjectUp: (project: string) => `Subir ${project}`,
     moveProjectDown: (project: string) => `Bajar ${project}`,
     noPreviousProject: "No hay proyecto anterior",

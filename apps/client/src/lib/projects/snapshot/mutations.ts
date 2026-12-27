@@ -82,6 +82,7 @@ function applyRemoval(snapshot: ProjectsSnapshot, removal: ProjectMutationRemova
         groups: snapshot.groups.filter((group) => group.id !== removal.id),
         projects: snapshot.projects.map((project) =>
           project.groupId === removal.id ? { ...project, groupId: null } : project),
+        eventDefaults: snapshot.eventDefaults.filter((defaults) => defaults.id !== removal.id),
       };
     case "project":
       return removeProject(snapshot, removal.id);
@@ -185,6 +186,7 @@ export function applyProjectMutation(
   return {
     groups: upsertById(removed.groups, changed.groups),
     projects: upsertById(removed.projects, changed.projects),
+    eventDefaults: upsertById(removed.eventDefaults, changed.eventDefaults),
     sections: upsertById(removed.sections, changed.sections),
     statuses: upsertById(removed.statuses, changed.statuses),
     priorities: upsertById(removed.priorities, changed.priorities),

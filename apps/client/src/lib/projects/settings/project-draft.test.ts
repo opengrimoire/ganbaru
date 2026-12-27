@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { EMPTY_EVENT_DEFAULTS } from "$lib/projects/event-defaults";
 import {
+  eventDefaultFieldsFromDraft,
+  eventDefaultsDraft,
+  eventDefaultsDraftDirty,
   projectDraftDirty,
   projectDraftFromProject,
   projectLifecycleChangeFromDraft,
@@ -56,6 +60,23 @@ describe("projectDraftFromProject", () => {
       focusPlaylistId: "",
       breakPlaylistId: "",
     });
+  });
+});
+
+describe("event defaults of a group or of events without a project", () => {
+  it("start clean and save only what they hold", () => {
+    const clean = eventDefaultsDraft(EMPTY_EVENT_DEFAULTS);
+    expect(eventDefaultsDraftDirty(EMPTY_EVENT_DEFAULTS, clean)).toBe(false);
+    const draft = { ...clean, defaultEventName: " Client call ", defaultEventDurationMinutes: "30" };
+    expect(eventDefaultsDraftDirty(EMPTY_EVENT_DEFAULTS, draft)).toBe(true);
+    const fields = eventDefaultFieldsFromDraft(draft);
+    expect(fields).toMatchObject({ ok: true, value: { defaultEventName: "Client call", defaultEventDurationMinutes: 30 } });
+    if (fields.ok) expect(fields.value).not.toHaveProperty("name");
+  });
+
+  it("refuse a duration that is not a time", () => {
+    const draft = { ...eventDefaultsDraft(EMPTY_EVENT_DEFAULTS), defaultEventDurationMinutes: "0" };
+    expect(eventDefaultFieldsFromDraft(draft).ok).toBe(false);
   });
 });
 

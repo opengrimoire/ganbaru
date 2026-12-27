@@ -1,3 +1,4 @@
+import type { EventDefaultsTarget } from "./event-defaults";
 import type {
   ProjectCustomFieldFilter,
   ProjectTaskListColumn,
@@ -15,8 +16,10 @@ export type ProjectToolbarPanel = "group" | "filters" | "sort" | "customize" | "
 /** The two panels that edit the project draft, which ask before discarding unsaved changes. */
 export type ProjectSettingsPanelScope = "project" | "tasks";
 
-/** What the settings dialog edits: a panel's half of the draft, or the defaults the project gives its Calendar events. */
-export type ProjectSettingsDialogScope = ProjectSettingsPanelScope | "calendar";
+/** What the settings dialog edits: a panel's half of a project draft, or the defaults that new Calendar events copy. */
+export type ProjectSettingsDialogSubject =
+  | { scope: ProjectSettingsPanelScope; projectId: string }
+  | { scope: "calendar"; place: EventDefaultsTarget };
 
 /** A settings section a panel opens at, scrolled into view. */
 export type ProjectSettingsSection = "members";

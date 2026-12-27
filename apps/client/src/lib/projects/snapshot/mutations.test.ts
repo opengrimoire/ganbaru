@@ -11,7 +11,7 @@ import type {
 
 function emptySnapshot(): ProjectsSnapshot {
   return {
-    groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
+    groups: [], projects: [], eventDefaults: [], sections: [], statuses: [], priorities: [], tasks: [],
     checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],

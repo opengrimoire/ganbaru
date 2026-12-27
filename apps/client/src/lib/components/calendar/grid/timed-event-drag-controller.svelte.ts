@@ -60,13 +60,16 @@ export interface TimedEventDragStartOptions {
   immediate?: boolean;
 }
 
+/** How a new event got its time: a click takes the default length, a range is the one the user drew. */
+export type EventCreateOrigin = "click" | "range";
+
 export interface TimedEventDragControllerConfig {
   events: () => CalendarEvent[];
   hourHeight: () => number;
   getColumnDate: (clientX: number) => string;
   getScrollContainer: () => HTMLElement | null;
   onEventUpdate: (event: CalendarEvent) => void | Promise<void>;
-  onEventCreate: (start: string, end: string, anchor?: PanelAnchor) => void;
+  onEventCreate: (start: string, end: string, origin: EventCreateOrigin, anchor?: PanelAnchor) => void;
   canDrag?: (eventId: string) => boolean;
   /** Event open in the editor, which a tap on the grid of a touch layout moves to the tapped slot. */
   openEventId?: () => string | undefined;
@@ -627,6 +630,7 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
         config.onEventCreate(
           minuteOffsetToDateStr(create.dateStr, create.clickStartMinute),
           minuteOffsetToDateStr(create.dateStr, create.clickStartMinute + movedDraftMinutes),
+          "range",
         );
         return;
       }
@@ -640,21 +644,25 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
       await tick();
       // A cancel during the frame already ended this gesture.
       if (gesture !== clicked || clicked.phase !== "createSelecting") return;
-      finishCreateSelection(clicked.create, clicked.preview);
+      finishCreateSelection(clicked.create, clicked.preview, "click");
       return;
     }
 
-    if (state.phase === "createSelecting") finishCreateSelection(state.create, state.preview);
+    if (state.phase === "createSelecting") finishCreateSelection(state.create, state.preview, "range");
   }
 
   /**
    * End the create gesture before reporting its range, so the `__create__` preview and the pending draft never
    * coexist; the layout would see them as overlapping and animate width changes.
    */
-  function finishCreateSelection(create: CreateGestureOrigin, preview: PositionedEvent): void {
+  function finishCreateSelection(
+    create: CreateGestureOrigin,
+    preview: PositionedEvent,
+    origin: EventCreateOrigin,
+  ): void {
     const anchor = getCreatePreviewAnchor(preview, create.columnEl);
     dispatch({ type: "ended" });
-    config.onEventCreate(preview.event.start, preview.event.end, anchor);
+    config.onEventCreate(preview.event.start, preview.event.end, origin, anchor);
   }
 
   function handleCreateCancel(): void {

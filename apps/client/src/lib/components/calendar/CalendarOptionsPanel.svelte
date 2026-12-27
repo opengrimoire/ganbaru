@@ -1,7 +1,7 @@
 <!--
   @component
   What the gear of the Calendar header opens: a panel of what the Calendar shows, a centered dialog on phones, and the
-  editor of a project's event defaults that opens over it. The panel stays open behind the editor.
+  editor of the defaults new events copy, which opens over it. The panel stays open behind the editor.
 -->
 <script lang="ts">
   import { onMount, untrack } from "svelte";
@@ -9,10 +9,12 @@
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import type { CalendarImport } from "$lib/components/settings/sections/calendar-import.svelte";
   import ProjectSettingsDialog from "$lib/components/projects/settings/ProjectSettingsDialog.svelte";
-  import { loadProjectSettingsPanel } from "$lib/components/projects/settings/settings-panel-loader";
+  import { loadProjectSettingsDialogPanel } from "$lib/components/projects/settings/settings-panel-loader";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { eventPlaceId } from "$lib/calendar/event-place";
+  import type { EventDefaultsTarget } from "$lib/projects/event-defaults";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { CALENDAR_OPTIONS_DIALOG } from "./calendar-options-dialog";
@@ -36,7 +38,7 @@
 
   type DefaultsState =
     | { phase: "closed" }
-    | { phase: "editing"; projectId: string; dirty: boolean; confirmingDiscard: boolean };
+    | { phase: "editing"; target: EventDefaultsTarget; dirty: boolean; confirmingDiscard: boolean };
 
   const { t } = getLocalization();
   const projects = useProjects();
@@ -47,20 +49,31 @@
 
   // The editor is as tall as its content, so its code loads ahead and it opens at its final height.
   onMount(() => {
-    loadProjectSettingsPanel("calendar").catch((error: unknown) => {
+    loadProjectSettingsDialogPanel("defaults").catch((error: unknown) => {
       console.error("preload the event defaults editor failed", error);
     });
   });
 
-  // A project deleted elsewhere takes its editor with it.
+  // A project or group deleted elsewhere takes its editor with it.
   $effect(() => {
-    if (defaults.phase === "editing" && !projects.projectById(defaults.projectId)) defaults = { phase: "closed" };
+    if (defaults.phase === "editing" && !targetExists(defaults.target)) defaults = { phase: "closed" };
   });
 
   $effect(() => {
     if (!mobileLayout || !editingDefaults) return;
     return mobileBackStack.activate({ handle: requestCloseDefaults });
   });
+
+  function targetExists(target: EventDefaultsTarget): boolean {
+    switch (target.kind) {
+      case "project":
+        return projects.projectById(target.id) !== undefined;
+      case "group":
+        return projects.groupById(target.id) !== undefined;
+      case "none":
+        return true;
+    }
+  }
 
   /** Closes the defaults editor, asking first when its draft holds unsaved changes. */
   function requestCloseDefaults(): void {
@@ -81,8 +94,8 @@
     {projectId}
     {calendarImport}
     covered={editingDefaults}
-    onOpenDefaults={(id) => {
-      defaults = { phase: "editing", projectId: id, dirty: false, confirmingDiscard: false };
+    onOpenDefaults={(target) => {
+      defaults = { phase: "editing", target, dirty: false, confirmingDiscard: false };
     }}
   />
 {/snippet}
@@ -106,10 +119,9 @@
 {/if}
 
 {#if defaults.phase === "editing"}
-  {#key defaults.projectId}
+  {#key eventPlaceId(defaults.target)}
     <ProjectSettingsDialog
-      projectId={defaults.projectId}
-      scope="calendar"
+      subject={{ scope: "calendar", place: defaults.target }}
       {mobileLayout}
       onClose={requestCloseDefaults}
       onDirtyChange={setDirty}

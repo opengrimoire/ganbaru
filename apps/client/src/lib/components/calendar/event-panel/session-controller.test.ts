@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { WINDOW_TEXT_CHARS } from "$lib/calendar/db-rows";
 import type { CalendarEvent } from "$lib/calendar/types";
-import type { Project } from "$lib/projects/types";
+import { EMPTY_EVENT_DEFAULTS } from "$lib/projects/event-defaults";
+import { NO_PROJECT_EVENT_DEFAULTS_ID, type EventDefaults, type Project, type ProjectGroup } from "$lib/projects/types";
 import {
   EventPanelSessionController,
   eventPanelHeavyLookupId,
@@ -40,16 +41,37 @@ function project(overrides: Partial<Project> = {}): Project {
   };
 }
 
-function controller(selectedProject?: Project) {
+function group(overrides: Partial<ProjectGroup> = {}): ProjectGroup {
+  return {
+    id: "group-1",
+    name: "Work",
+    color: 3,
+    orderKey: "a0",
+    collapsed: false,
+    createdAt: "2026-07-12T00:00:00Z",
+    updatedAt: "2026-07-12T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function controller(
+  selectedProject?: Project,
+  options: { groups?: ProjectGroup[]; eventDefaults?: EventDefaults[]; mode?: "create" | "edit" } = {},
+) {
   const onChange = vi.fn();
   return {
     onChange,
     session: new EventPanelSessionController({
-      projects: { projectById: (id) => id === selectedProject?.id ? selectedProject : undefined },
+      projects: {
+        projects: selectedProject ? [selectedProject] : [],
+        eventDefaults: options.eventDefaults ?? [],
+        projectById: (id) => id === selectedProject?.id ? selectedProject : undefined,
+        groupById: (id) => options.groups?.find((group) => group.id === id),
+      },
       controlsDisabled: () => false,
       lockStartControls: () => false,
       timeFormat: () => "24h",
-      mode: () => "create",
+      mode: () => options.mode ?? "create",
       preferences: () => ({ idlePauseEnabled: true, idleThresholdMinutes: 3 }),
       onChange: () => onChange,
     }),
@@ -194,20 +216,20 @@ describe("EventPanelSessionController", () => {
     expect(session.initialized).toBe(false);
   });
 
-  it("rejects stale heavy loads and preserves a project changed during hydration", () => {
+  it("rejects stale heavy loads and preserves a place changed during hydration", () => {
     const { session } = controller();
     session.initializeEdit(event("opened", { projectId: "initial" }));
     const stale = session.beginHeavyLoad("opened");
     const current = session.beginHeavyLoad("next");
 
     expect(session.completeHeavyLoad(stale, event("root", { description: "stale" }))).toBe(false);
-    session.projectId = "user-selection";
+    session.place = { kind: "group", id: "user-selection" };
     expect(session.completeHeavyLoad(current, event("root", {
       description: "loaded",
       projectId: "server-project",
     }))).toBe(true);
     expect(session.description).toBe("loaded");
-    expect(session.projectId).toBe("user-selection");
+    expect(session.place).toEqual({ kind: "group", id: "user-selection" });
   });
 
   it("applies project defaults across midnight and emits the normalized payload", () => {
@@ -215,7 +237,7 @@ describe("EventPanelSessionController", () => {
     const { session, onChange } = controller(selectedProject);
     session.initializeCreate({}, "2026-07-12 23:30", "2026-07-13 00:00", false);
 
-    session.handleProjectSelect(selectedProject.id);
+    session.handlePlaceSelect({ kind: "project", id: selectedProject.id });
 
     expect(session.title).toBe("Project focus");
     expect(session.endDate).toBe("2026-07-13");
@@ -227,13 +249,81 @@ describe("EventPanelSessionController", () => {
     }));
   });
 
+  it("leaves Focus off for a new event whose defaults have none, and on where nothing says so", () => {
+    const { session } = controller();
+    session.initializeCreate({ pomodoroConfig: undefined }, "2026-07-12 09:00", "2026-07-12 10:00", false);
+    expect(session.pomodoroEnabled).toBe(false);
+    session.initializeCreate({}, "2026-07-12 09:00", "2026-07-12 10:00", false);
+    expect(session.pomodoroEnabled).toBe(true);
+    session.initializeCreate({ pomodoroConfig: undefined, allDay: true }, "2026-07-12 00:00", "2026-07-12 00:00", true);
+    expect(session.pomodoroEnabled).toBe(true);
+  });
+
   it("takes the color of the selected project", () => {
     const existing = project({ color: 2 });
     const { session } = controller(existing);
     session.initializeCreate({ color: 5 }, "2026-07-12 09:00", "2026-07-12 10:00", false);
 
-    session.handleProjectSelect(existing.id);
+    session.handlePlaceSelect({ kind: "project", id: existing.id });
 
     expect(session.color).toBe(2);
+  });
+
+  it("moves a new event to a group with the color and defaults of the group", () => {
+    const { session, onChange } = controller(undefined, {
+      groups: [group({ color: 4 })],
+      eventDefaults: [{
+        ...EMPTY_EVENT_DEFAULTS,
+        createdAt: "2026-07-12T00:00:00Z",
+        updatedAt: "2026-07-12T00:00:00Z",
+        id: "group-1",
+        defaultEventName: "Office hours",
+        defaultEventDurationMinutes: 45,
+        defaultPomodoroMode: "none",
+      }],
+    });
+    session.initializeCreate({ projectId: "project-1" }, "2026-07-12 09:00", "2026-07-12 09:30", false);
+
+    session.handlePlaceSelect({ kind: "group", id: "group-1" });
+
+    expect(session.color).toBe(4);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      title: "Office hours",
+      projectId: undefined,
+      projectGroupId: "group-1",
+      end: "2026-07-12 09:45",
+    }));
+  });
+
+  it("keeps the title and time when a group has no saved defaults", () => {
+    const { session } = controller(undefined, { groups: [group()] });
+    session.initializeCreate({ title: "Mine" }, "2026-07-12 09:00", "2026-07-12 09:30", false);
+
+    session.handlePlaceSelect({ kind: "group", id: "group-1" });
+
+    expect(session.title).toBe("Mine");
+    expect(session.endTime).toBe("09:30");
+  });
+
+  it("applies the defaults of events without a project only to a new event", () => {
+    const eventDefaults: EventDefaults[] = [{
+      ...EMPTY_EVENT_DEFAULTS,
+      createdAt: "2026-07-12T00:00:00Z",
+      updatedAt: "2026-07-12T00:00:00Z",
+      id: NO_PROJECT_EVENT_DEFAULTS_ID,
+      defaultEventDurationMinutes: 45,
+    }];
+    const created = controller(undefined, { eventDefaults }).session;
+    created.initializeCreate({ projectGroupId: "group-1" }, "2026-07-12 09:00", "2026-07-12 09:30", false);
+    created.handlePlaceSelect({ kind: "none" });
+    expect(created.endTime).toBe("09:45");
+
+    const edited = controller(undefined, { eventDefaults, mode: "edit" }).session;
+    edited.initializeEdit(event("opened", {
+      projectGroupId: "group-1", start: "2026-07-12 09:00", end: "2026-07-12 09:30",
+    }));
+    edited.handlePlaceSelect({ kind: "none" });
+    expect(edited.place).toEqual({ kind: "none" });
+    expect(edited.endTime).toBe("09:30");
   });
 });

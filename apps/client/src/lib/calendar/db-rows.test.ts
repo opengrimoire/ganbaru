@@ -22,6 +22,7 @@ function makeDbRow(overrides: Partial<DbCalendarEvent> = {}): DbCalendarEvent {
     timezone: "America/New_York",
     calendar_id: "local",
     project_id: null,
+    project_group_id: null,
     environment_id: null,
     playlist_id: null,
     color: null,

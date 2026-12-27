@@ -407,6 +407,7 @@ export function mergeProjectSnapshot(
     ...base,
     groups: incoming.groups,
     projects: incoming.projects,
+    eventDefaults: incoming.eventDefaults,
     viewPreferences: incoming.viewPreferences,
     views: incoming.views,
     customEmojis: incoming.customEmojis,

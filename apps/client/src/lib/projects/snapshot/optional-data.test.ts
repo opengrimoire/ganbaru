@@ -33,7 +33,7 @@ function snapshot(): ProjectsSnapshot {
   return {
     groups: [],
     projects: [],
-    sections: [],
+    eventDefaults: [], sections: [],
     statuses: [],
     priorities: [],
     tasks: [task("task-a", "project-a"), task("task-b", "project-b")],

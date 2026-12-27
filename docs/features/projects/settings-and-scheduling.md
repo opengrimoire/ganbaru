@@ -15,12 +15,16 @@ Creating a project or group asks only for its name. New projects use the balance
 
 ### Event defaults
 
-The [Calendar options](../calendar/views-and-navigation.md#calendar-options) open the event defaults of a project, because they only affect Calendar events. They define:
+The [Calendar options](../calendar/views-and-navigation.md#calendar-options) open the event defaults of a project, a group, or events without a project, because they only affect Calendar events. They define:
 
-- Optional event name, and timed duration or all-day behavior. Events take the project's color.
+- Optional event name, and timed duration or all-day behavior. Events take the color of their project or group.
 - Default Pomodoro mode and custom rhythm.
-- Global or project-specific idle behavior.
+- Global or own idle behavior.
 - Focus, short break, and long break playlists and soundscapes.
+
+The defaults of a group apply to events assigned to the group itself. Its projects keep their own defaults and never inherit those of the group.
+
+The defaults for events without a project apply when a new event opens. A time range that the user draws on the grid stays as drawn, so only the name, Focus, and music defaults apply to it.
 
 ### Pictures and colors
 

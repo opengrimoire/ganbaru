@@ -6,7 +6,7 @@ function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [],
     projects: [],
-    sections: [],
+    eventDefaults: [], sections: [],
     statuses: [],
     priorities: [],
     tasks: [],

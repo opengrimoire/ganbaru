@@ -85,8 +85,7 @@
 {#if settings.phase === "open"}
   {#key settings.projectId}
     <ProjectSettingsDialog
-      projectId={settings.projectId}
-      scope="project"
+      subject={{ scope: "project", projectId: settings.projectId }}
       onClose={requestClose}
       onRevealInactive={() => {
         projects.showInactiveProjects = true;

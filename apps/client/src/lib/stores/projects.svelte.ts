@@ -56,6 +56,7 @@ import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { sortSidebarItems, starredFirst, withStarredId } from "$lib/utils/sidebar-order";
 import { registerNotesMentionLabelSource, rememberNotesMentionLabel } from "$lib/notes/rich-text/mention-labels";
 import type {
+  EventDefaults,
   Project,
   ProjectChecklistItem,
   ProjectCustomEmoji,
@@ -88,6 +89,7 @@ import type {
 let snapshot = $state.raw<ProjectsSnapshot>({
   groups: [],
   projects: [],
+  eventDefaults: [],
   sections: [],
   statuses: [],
   priorities: [],
@@ -357,6 +359,7 @@ function applyLoadedSnapshot(incoming: ProjectsSnapshot, projectId: string | nul
       ...snapshot,
       groups: incoming.groups,
       projects: incoming.projects,
+      eventDefaults: incoming.eventDefaults,
       viewPreferences: incoming.viewPreferences,
       views: incoming.views,
       customEmojis: incoming.customEmojis,
@@ -973,6 +976,10 @@ function createProjectsStore(pane: ProjectsPane) {
     },
     get projects(): Project[] {
       return snapshot.projects;
+    },
+    /** Saved event defaults of groups and of events without a project; no row means no defaults. */
+    get eventDefaults(): EventDefaults[] {
+      return snapshot.eventDefaults;
     },
     get sections(): ProjectSection[] {
       return snapshot.sections;

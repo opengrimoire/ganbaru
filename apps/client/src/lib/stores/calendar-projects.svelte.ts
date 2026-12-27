@@ -22,14 +22,15 @@ function update(next: HiddenCalendarProjects): void {
   saveHiddenCalendarProjects(next);
 }
 
-/** Which projects' events the main Calendar shows. A project's own Calendar always shows its events. */
+/** Which projects' and groups' events the main Calendar shows. A project's own Calendar always shows its events. */
 export function getCalendarProjects() {
   return {
     get hidden(): HiddenCalendarProjects {
       return hidden;
     },
     setProjectsShown(projectIds: readonly string[], shown: boolean): void {
-      const known = new Set(getProjects().projects.map((project) => project.id));
+      const { projects, groups } = getProjects();
+      const known = new Set([...projects, ...groups].map((place) => place.id));
       update(withCalendarProjectsShown(hidden, projectIds, shown, known));
     },
     setWithoutProjectShown(shown: boolean): void {

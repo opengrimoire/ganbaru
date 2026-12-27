@@ -185,6 +185,8 @@ export interface CalendarEvent {
   timezone: string;
   calendarId: string;
   projectId?: string;
+  /** Project group the event belongs to when it has no project; an event never names both. */
+  projectGroupId?: string;
   environmentId?: string;
   playlistId?: string;
   musicSnapshotAssignments?: MusicContextAssignmentDraft[];

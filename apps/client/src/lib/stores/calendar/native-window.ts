@@ -119,7 +119,8 @@ export function parseNativeCalendarWindow(value: unknown): NativeCalendarWindow 
   };
   const event = record<DbCalendarEvent>({
     id: text, title: text, start_time: text, end_time: text, timezone: text, calendar_id: text,
-    project_id: nullableText, environment_id: nullableText, playlist_id: nullableText, color: nullableNumber,
+    project_id: nullableText, project_group_id: nullableText, environment_id: nullableText,
+    playlist_id: nullableText, color: nullableNumber,
     rrule: nullableText, notifications: nullableText, exceptions: nullableText, repeat_until: nullableText,
     all_day: flag, location: text, has_call_link: optional(flag), meeting_enabled: flag,
     has_music_playlist: optional(flag), has_soundscape: optional(flag), transparency, status,

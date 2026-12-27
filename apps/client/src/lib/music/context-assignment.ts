@@ -12,6 +12,7 @@ export type MusicSoundscapeBehavior =
   | "keep-current-soundscape";
 export type MusicAssignmentOwnerKind =
   | "project-default"
+  | "event-default"
   | "event-snapshot"
   | "event-override"
   | "work-environment";
@@ -70,6 +71,7 @@ const soundscapeBehaviors = new Set<MusicSoundscapeBehavior>([
 ]);
 const assignmentOwnerKinds = new Set<MusicAssignmentOwnerKind>([
   "project-default",
+  "event-default",
   "event-snapshot",
   "event-override",
   "work-environment",

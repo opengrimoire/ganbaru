@@ -82,6 +82,7 @@ export const shell = {
     searchPlaceholder: "Search projects...",
     createGroup: "Create a group",
     createProject: "Create project",
+    createProjectInGroup: (group: string) => `Create a project in ${group}`,
     editGroup: "Edit group",
     showInactive: "Show hidden and archived projects",
     sortGroupsAndProjects: "Sort groups and projects",

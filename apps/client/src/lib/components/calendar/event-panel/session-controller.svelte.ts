@@ -410,6 +410,9 @@ export class EventPanelSessionController {
    * existing event out of its project or group only clears it.
    */
   handlePlaceSelect(place: EventPlace): void {
+    const previousDefaultName = this.options.mode() === "create"
+      ? eventDefaultsForPlace(this.options.projects, this.place)?.defaultEventName
+      : undefined;
     this.place = place;
     const project = place.kind === "project" ? this.options.projects.projectById(place.id) : undefined;
     this.environmentId = project?.workEnvironmentId;
@@ -418,6 +421,8 @@ export class EventPanelSessionController {
     if (owner) this.color = owner.color;
     const appliesDefaults = place.kind !== "none" || this.options.mode() === "create";
     const defaults = appliesDefaults ? eventDefaultsForPlace(this.options.projects, place) : undefined;
+    // A name the previous place filled in was not typed, so the name of the new place takes over.
+    if (defaults?.defaultEventName && this.title === previousDefaultName) this.title = "";
     if (defaults) this.applyEventDefaults(defaults);
     this.emitChange();
   }

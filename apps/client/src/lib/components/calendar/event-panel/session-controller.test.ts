@@ -305,6 +305,24 @@ describe("EventPanelSessionController", () => {
     expect(session.endTime).toBe("09:30");
   });
 
+  it("replaces a name filled in by the previous place and keeps a typed one", () => {
+    const eventDefaults: EventDefaults[] = [NO_PROJECT_EVENT_DEFAULTS_ID, "group-1"].map((id) => ({
+      ...EMPTY_EVENT_DEFAULTS,
+      createdAt: "2026-07-12T00:00:00Z",
+      updatedAt: "2026-07-12T00:00:00Z",
+      id,
+      defaultEventName: id === "group-1" ? "Practice" : "Errand",
+    }));
+    const { session } = controller(undefined, { eventDefaults, groups: [group()] });
+    session.initializeCreate({ title: "Errand" }, "2026-07-12 09:00", "2026-07-12 09:30", false);
+    session.handlePlaceSelect({ kind: "group", id: "group-1" });
+    expect(session.title).toBe("Practice");
+
+    session.title = "Call the bank";
+    session.handlePlaceSelect({ kind: "none" });
+    expect(session.title).toBe("Call the bank");
+  });
+
   it("applies the defaults of events without a project only to a new event", () => {
     const eventDefaults: EventDefaults[] = [{
       ...EMPTY_EVENT_DEFAULTS,

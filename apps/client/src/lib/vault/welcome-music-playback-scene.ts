@@ -16,6 +16,8 @@ export const MUSIC_PLAYBACK_SESSION_MS = 25 * 60_000;
 export const MUSIC_PLAYBACK_BEATS = {
   sessionStart: 1500,
   tabOpened: 2100,
+  /** Late enough after the tab opens for its mark to be noticed first. */
+  soundStart: 3300,
   fastStart: 4600,
   sessionEnd: 8000,
   tabClosed: 8800,
@@ -32,6 +34,8 @@ export interface MusicPlaybackSceneFrame {
   fast: number;
   /** How far the pinned tab is open, from 0 to 1. */
   tab: number;
+  /** How far the tab shows the sign of sound instead of its mark, from 0 to 1. */
+  sound: number;
 }
 
 /** The scene at `elapsed`. */
@@ -47,6 +51,7 @@ export function musicPlaybackSceneFrame(elapsed: number): MusicPlaybackSceneFram
     remainingMs: (MUSIC_PLAYBACK_SESSION_MS - real) * (1 - fast),
     fast: shown(B.fastStart, B.sessionEnd - CHANGE_MS),
     tab: shown(B.tabOpened, B.tabClosed),
+    sound: shown(B.soundStart, B.sessionEnd),
   };
 }
 

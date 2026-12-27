@@ -23,8 +23,8 @@
     height: number;
   } = $props();
 
-  /** A pinned tab is only as wide as its icons, and stands before the other tabs. */
-  const PINNED_TAB_W = 42;
+  /** A pinned tab is only as wide as its icon, and stands before the other tabs. */
+  const PINNED_TAB_W = 30;
   const TAB_GAP = 4;
   const SURFACE_INSET = 6;
   /** The popup is the subject of this scene, so it is drawn larger than where the pointer only passes through it. */
@@ -43,13 +43,14 @@
         style:margin-right={`${TAB_GAP * (frame.tab - 1)}px`}
         style:opacity={frame.tab}
       >
-        <span class="flex shrink-0 items-center justify-center gap-1" style:width={`${PINNED_TAB_W}px`}>
+        <!-- As in the browser, the sign of sound takes the place of the mark while the tab plays. -->
+        <span class="grid shrink-0 place-items-center *:col-start-1 *:row-start-1" style:width={`${PINNED_TAB_W}px`}>
           {#if service === "youtube"}
-            <span class="grid h-2.5 w-3.5 place-items-center rounded-[3px] text-white" style:background={MARK_COLORS.youtube}><Play size={6} fill="currentColor" strokeWidth={0} /></span>
+            <span class="grid h-2.5 w-3.5 place-items-center rounded-[3px] text-white" style:background={MARK_COLORS.youtube} style:opacity={1 - frame.sound}><Play size={6} fill="currentColor" strokeWidth={0} /></span>
           {:else}
-            <span class="size-2.5 rounded-full" style:background={MARK_COLORS.spotify}></span>
+            <span class="size-2.5 rounded-full" style:background={MARK_COLORS.spotify} style:opacity={1 - frame.sound}></span>
           {/if}
-          <Volume2 size={10} strokeWidth={2} style={`opacity: ${0.7 * frame.session}`} />
+          <Volume2 size={12} strokeWidth={2} style={`opacity: ${0.8 * frame.sound}`} />
         </span>
       </span>
     {/if}

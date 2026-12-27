@@ -59,3 +59,21 @@ function browserClipboardFallback(): ClipboardFallback | null {
     },
   };
 }
+
+/**
+ * Writes text that still has to be read. The write starts at once with a promised value, because a web view can refuse
+ * a write that starts after the user gesture has ended.
+ */
+export async function writePendingTextToClipboard(text: Promise<string>): Promise<void> {
+  if (typeof ClipboardItem === "undefined" || typeof navigator.clipboard?.write !== "function") {
+    await writeTextToClipboard(await text);
+    return;
+  }
+  const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+  } catch {
+    // A failed read rejects here with its own error; a refused write gets the plain path as a second chance.
+    await writeTextToClipboard(await text);
+  }
+}

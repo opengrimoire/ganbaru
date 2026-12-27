@@ -69,6 +69,7 @@
     quickNoteReminderChanges,
     sameQuickNoteReminders,
   } from "$lib/quick-notes/reminders";
+  import { quickNotesBodyText } from "$lib/quick-notes/body-text";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import type { Drawing, DrawingEditorResult } from "$lib/quick-notes/drawing";
   import { createQuickNoteDrawingProbe } from "$lib/quick-notes/drawing-probe";
@@ -143,6 +144,7 @@
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
   import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
+  import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
@@ -314,7 +316,8 @@
   let menuOpen = $state(false);
   /** Whether the phone's add sheet shows. */
   let addOpen = $state(false);
-  let copyNotice = $state(false);
+  /** What the last copy action did, shown until the note changes or the notice is dismissed. */
+  let copyNotice = $state<"duplicated" | "text-copied" | "text-failed" | null>(null);
   const overlayStyle = $derived(mobileLayout
     ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height);"
     : "");
@@ -374,7 +377,7 @@
   function markDirty(): void {
     dirtyVersion += 1;
     status = "idle";
-    copyNotice = false;
+    copyNotice = null;
     scheduleSave();
   }
 
@@ -1255,11 +1258,32 @@
     try {
       await flushAll();
       await saveAsCopy();
-      copyNotice = true;
+      copyNotice = "duplicated";
     } catch {
       // The visible save error keeps the editor on the note.
     } finally {
       transitionPending = false;
+    }
+  }
+
+  const copyNoticeText = $derived({
+    duplicated: t("quickNotes.editor.copied"),
+    "text-copied": t("quickNotes.editor.textCopied"),
+    "text-failed": t("quickNotes.editor.copyTextFailed"),
+  });
+
+  /** The note's text as edited, without its title. */
+  function bodyText(): string {
+    return quickNotesBodyText([{ runs, checklist }]);
+  }
+
+  async function copyText(): Promise<void> {
+    try {
+      await writeTextToClipboard(bodyText());
+      copyNotice = "text-copied";
+    } catch (error: unknown) {
+      console.warn("Copying quick note text failed:", error);
+      copyNotice = "text-failed";
     }
   }
 
@@ -1410,7 +1434,8 @@
     {mobileLayout}
     disabled={transitionPending}
     bind:open={menuOpen}
-    onCopy={persisted ? () => void makeCopy() : undefined}
+    onCopyText={menuOpen && bodyText().length > 0 ? () => void copyText() : undefined}
+    onDuplicate={persisted ? () => void makeCopy() : undefined}
     onTrash={() => void requestLifecycle(onTrash)}
   />
 {/snippet}
@@ -1566,7 +1591,7 @@
         {/if}
         {#if copyNotice}
           <div class="mb-2 text-xs" data-quick-note-notice>
-            <Notice message={t("quickNotes.editor.copied")} role="status" copy={false} onDismiss={() => { copyNotice = false; }} />
+            <Notice message={copyNoticeText[copyNotice]} role={copyNotice === "text-failed" ? "alert" : "status"} copy={false} onDismiss={() => { copyNotice = null; }} />
           </div>
         {/if}
         {#if recordingNotice?.kind === "removed"}

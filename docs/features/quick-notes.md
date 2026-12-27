@@ -55,7 +55,7 @@ Search uses a local, rebuildable full-text index of titles, bodies, and checklis
 
 The editor has an optional title and one multiline body. The body supports two heading sizes, bold, italic, underline, and clear formatting. Headings apply to whole lines. Paste keeps supported text and formatting, and flattens or drops links, lists, media, and raw HTML.
 
-On phones the editor fills the screen in the note color, with a toolbar above the keyboard. On desktop the editor is a dialog with the same actions in its footer. A copy action saves the note first, then continues editing an unpinned copy.
+On phones the editor fills the screen in the note color, with a toolbar above the keyboard. On desktop the editor is a dialog with the same actions in its footer. Duplicate saves the note first, then continues editing an unpinned copy. Copy text puts the body and checklist text on the clipboard, without the title. Cards and the selection bar have the same action; several notes are separated by a blank line.
 
 ### Checklists
 

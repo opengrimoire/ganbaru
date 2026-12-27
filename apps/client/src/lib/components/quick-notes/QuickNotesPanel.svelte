@@ -39,6 +39,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
+  import { quickNoteBodyLoaded, quickNoteHasBodyText, quickNotesBodyText } from "$lib/quick-notes/body-text";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { compareQuickNoteTags, quickNoteRelativeViewTagId, quickNoteTagMoveRequest, quickNoteViewIndexForKey } from "$lib/quick-notes/tags";
   import { applyQuickNoteGroupOrder } from "$lib/quick-notes/masonry";
@@ -67,7 +68,9 @@
   import QuickNoteTagBar from "./QuickNoteTagBar.svelte";
   import QuickNoteTagManager from "./QuickNoteTagManager.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
+  import QuickNoteCopyTextButton from "./QuickNoteCopyTextButton.svelte";
   import QuickNotesMasonry from "./QuickNotesMasonry.svelte";
+  import { writePendingTextToClipboard, writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
@@ -168,7 +171,7 @@
   const selectionPinned = $derived(selectedNotes.every((note) => note.pinned));
   const everythingSelected = $derived(nextCursor === null && notes.length > 0 && selectedNotes.length === notes.length);
   const selectionBarButton = $derived(mobileLayout
-    ? "flex size-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent"
+    ? "flex h-12 w-12 min-w-9 shrink items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent"
     : "flex size-8 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent");
   const selectionBarMotion = { y: 12, duration: prefersReducedMotion() ? 0 : 160 };
   const childOverlayOpen = $derived(editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget !== null || confirmEmptyTrash);
@@ -598,6 +601,19 @@
         ...change(full),
       });
     }), (saved) => savedChangeKeepsPlace(collection, searchText) ? appearancePatch(saved, setsTag) : null);
+  }
+
+  /** Copies the text of the notes without their titles. Listed notes can be previews, so shortened ones are read in full. */
+  async function copyNotesText(targets: readonly QuickNote[]): Promise<boolean> {
+    try {
+      if (targets.every(quickNoteBodyLoaded)) await writeTextToClipboard(quickNotesBodyText(targets));
+      else await writePendingTextToClipboard(Promise.all(targets.map((note) => getQuickNote(note.id))).then(quickNotesBodyText));
+      return true;
+    } catch (error: unknown) {
+      console.warn("Copying quick note text failed:", error);
+      loadError = t("quickNotes.editor.copyTextFailed");
+      return false;
+    }
   }
 
   function colorNotes(targets: readonly QuickNote[], color: QuickNote["color"]): void {
@@ -1103,11 +1119,11 @@
     {:else}
       {#if pinnedNotes.length > 0}
         <h3 class="mb-2 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.pinned")}</h3>
-        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
+        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onCopyText={(note) => copyNotesText([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
       {/if}
       {#if otherNotes.length > 0}
         {#if pinnedNotes.length > 0}<h3 class="mb-2 mt-5 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.others")}</h3>{/if}
-        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
+        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onCopyText={(note) => copyNotesText([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
       {/if}
       {#if nextCursor}
         <button use:observeMore type="button" class={cn("mt-4 flex w-full items-center justify-center gap-1.5 text-xs text-muted-foreground", mobileLayout ? "min-h-12 rounded-xl px-3 active:bg-accent" : "rounded-md py-2 hover:bg-accent")} disabled={loadingMore} aria-busy={loadingMore || undefined} onclick={() => { animateLayout = true; void load(false); }}>{#if loadingMore}<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />{/if}{t("quickNotes.action.loadMore")}</button>
@@ -1160,6 +1176,7 @@
             <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.archive", count)} title={t("quickNotes.selection.archive", count)} onclick={() => actOnSelection(archiveNotes, true)}><Archive class="size-4" strokeWidth={1.5} /></button>
           {/if}
           <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.trash", count)} title={t("quickNotes.selection.trash", count)} onclick={() => actOnSelection(trashNotes, true)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+          <QuickNoteCopyTextButton buttonClass={selectionBarButton} iconClass="size-4" disabled={!selectedNotes.some(quickNoteHasBodyText)} onCopy={() => copyNotesText(selectedNotes)} />
         {:else}
           <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.restore", count)} title={t("quickNotes.selection.restore", count)} onclick={() => actOnSelection(restoreNotes, true)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
           <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.deletePermanently", count)} title={t("quickNotes.selection.deletePermanently", count)} onclick={() => actOnSelection((targets) => { deleteTargets = targets; }, true)}><Trash2 class="size-4" strokeWidth={1.5} /></button>

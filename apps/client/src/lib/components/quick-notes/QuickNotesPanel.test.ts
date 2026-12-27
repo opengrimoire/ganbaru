@@ -181,6 +181,26 @@ describe("QuickNotesPanel", () => {
       expect(setQuickNotePinned).toHaveBeenCalledWith({ id: second.id, expectedRevision: second.revision }, true);
     });
 
+    it("copies the whole text of every selected note and keeps the selection", async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      const run = (content: string): QuickNote["runs"][number] => ({ content, bold: false, italic: false, underline: false });
+      const shortened = { ...second, runs: [run("Long")], previewTruncated: true };
+      vi.mocked(getQuickNote).mockImplementation((id) => Promise.resolve(id === second.id
+        ? { ...second, runs: [run("Long text in full")] }
+        : { ...note, runs: [run("Milk")] }));
+      await mountWith([{ ...note, runs: [run("Milk")] }, shortened]);
+      selectCircle(note.id)?.click();
+      selectCircle(second.id)?.click();
+      await tick();
+
+      barButton("Copy text")?.click();
+
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Milk\n\nLong text in full"));
+      await vi.waitFor(() => expect(barButton("Text copied")).not.toBeNull());
+      expect(selectionCount()).toBe("2 notes selected");
+    });
+
     it("keeps notes past the first page selected after an action reloads the view", async () => {
       vi.mocked(listQuickNoteTags).mockResolvedValue([]);
       vi.mocked(listQuickNotes).mockImplementation((_collection, _search, _tag, cursor) => Promise.resolve(

@@ -38,6 +38,7 @@
     onArchive,
     onUnarchive,
     onTrash,
+    onCopyText,
     onRestore,
     onDelete,
     onReorder,
@@ -66,6 +67,7 @@
     onArchive: (note: QuickNote) => void;
     onUnarchive: (note: QuickNote) => void;
     onTrash: (note: QuickNote) => void;
+    onCopyText: (note: QuickNote) => Promise<boolean>;
     onRestore: (note: QuickNote) => void;
     onDelete: (note: QuickNote) => void;
     onReorder: (orderedIds: readonly string[], movedId: string, position: number) => void;
@@ -591,6 +593,7 @@
         onArchive={() => onArchive(note)}
         onUnarchive={() => onUnarchive(note)}
         onTrash={() => onTrash(note)}
+        onCopyText={() => onCopyText(note)}
         onRestore={() => onRestore(note)}
         onDelete={() => onDelete(note)}
         {selecting}

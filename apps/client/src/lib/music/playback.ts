@@ -22,16 +22,6 @@ export const MAX_VOLUME = 1;
 export const MIN_RATE = 0.25;
 export const MAX_RATE = 2;
 
-export function stableStatusDuringYouTubeBuffering(
-  current: PlaybackStatus,
-  incoming: PlaybackStatus,
-): PlaybackStatus {
-  if (incoming === "loading" && current !== "loading") {
-    return current;
-  }
-  return incoming;
-}
-
 export function formatPlaybackTime(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms) || ms < 0) return "0:00";
   const totalSeconds = Math.floor(ms / 1000);

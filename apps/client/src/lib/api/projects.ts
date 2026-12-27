@@ -24,6 +24,9 @@ import type {
   ProjectChecklistItem,
   ProjectChecklistItemCreate,
   ProjectChecklistItemUpdate,
+  EventDefaults,
+  EventDefaultsSave,
+  EventDefaultValues,
   ProjectCreate,
   ProjectCustomEmoji,
   ProjectCustomEmojiCreate,
@@ -110,14 +113,7 @@ interface ProjectGroupRow extends ProjectImageColumns, ProjectIconColumns {
   updated_at: string;
 }
 
-interface ProjectRow extends ProjectImageColumns, ProjectIconColumns {
-  id: string;
-  group_id: string | null;
-  name: string;
-  color: number | null;
-  order_key: string;
-  placed: boolean;
-  status: Project["status"];
+interface EventDefaultColumns {
   default_event_name: string | null;
   default_event_time_mode: Project["defaultEventTimeMode"];
   default_event_duration_minutes: number | null;
@@ -130,6 +126,22 @@ interface ProjectRow extends ProjectImageColumns, ProjectIconColumns {
   default_idle_settings_source: string;
   default_idle_pause_enabled: number;
   default_idle_threshold_minutes: number;
+}
+
+interface EventDefaultsRow extends EventDefaultColumns {
+  id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ProjectRow extends ProjectImageColumns, ProjectIconColumns, EventDefaultColumns {
+  id: string;
+  group_id: string | null;
+  name: string;
+  color: number | null;
+  order_key: string;
+  placed: boolean;
+  status: Project["status"];
   focus_playlist_id: string | null;
   break_playlist_id: string | null;
   work_environment_id: string | null;
@@ -360,6 +372,7 @@ interface ProjectLinkableEventRow {
 interface ProjectsSnapshotRows {
   groups: ProjectGroupRow[];
   projects: ProjectRow[];
+  event_defaults: EventDefaultsRow[];
   sections: ProjectSectionRow[];
   statuses: ProjectStatusRow[];
   priorities: ProjectPriorityRow[];
@@ -522,17 +535,8 @@ function mapGroup(row: ProjectGroupRow): ProjectGroup {
   };
 }
 
-function mapProject(row: ProjectRow): Project {
+function mapEventDefaultValues(row: EventDefaultColumns): EventDefaultValues {
   return {
-    id: row.id,
-    groupId: row.group_id,
-    name: row.name,
-    image: projectImageFromRow(row),
-    icon: projectIconFromRow(row),
-    color: optionalNumber(row.color),
-    orderKey: row.order_key,
-    placed: row.placed,
-    status: row.status,
     defaultEventName: row.default_event_name,
     defaultEventTimeMode: row.default_event_time_mode,
     defaultEventDurationMinutes: row.default_event_duration_minutes,
@@ -545,6 +549,30 @@ function mapProject(row: ProjectRow): Project {
     defaultIdleSettingsSource: mapProjectIdleSettingsSource(row.default_idle_settings_source),
     defaultIdlePauseEnabled: row.default_idle_pause_enabled !== 0,
     defaultIdleThresholdMinutes: mapFocusIdleThresholdMinutes(row.default_idle_threshold_minutes),
+  };
+}
+
+function mapEventDefaults(row: EventDefaultsRow): EventDefaults {
+  return {
+    id: row.id,
+    ...mapEventDefaultValues(row),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapProject(row: ProjectRow): Project {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    name: row.name,
+    image: projectImageFromRow(row),
+    icon: projectIconFromRow(row),
+    color: optionalNumber(row.color),
+    orderKey: row.order_key,
+    placed: row.placed,
+    status: row.status,
+    ...mapEventDefaultValues(row),
     focusPlaylistId: optionalText(row.focus_playlist_id),
     breakPlaylistId: optionalText(row.break_playlist_id),
     workEnvironmentId: optionalText(row.work_environment_id),
@@ -855,6 +883,7 @@ function mapSnapshot(rows: ProjectsSnapshotRows): ProjectsSnapshot {
   return {
     groups: rows.groups.map(mapGroup),
     projects: rows.projects.map(mapProject),
+    eventDefaults: rows.event_defaults.map(mapEventDefaults),
     sections: rows.sections.map(mapSection),
     statuses: rows.statuses.map(mapStatus),
     priorities: rows.priorities.map(mapPriority),
@@ -1097,6 +1126,12 @@ export async function deleteProject(projectId: string): Promise<ProjectMutation>
 export async function deleteProjectGroup(groupId: string): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   return invokeProjectMutation("projects_delete_group", { dbUrl, groupId });
+}
+
+/** Save the event defaults of a project group, or of events without a project. */
+export async function saveEventDefaults(defaults: EventDefaultsSave): Promise<ProjectMutation> {
+  const dbUrl = await ensureDbUrl();
+  return invokeProjectMutation("projects_save_event_defaults", { dbUrl, defaults });
 }
 
 export async function setProjectGroupCollapsed(
@@ -1528,7 +1563,7 @@ function parseCompoundProjectRows(
     if (new Set(rows.map((entry) => entry.id)).size !== rows.length) throw new Error("Duplicate reordered schema identity");
   }
   const emptyCollections: Omit<ProjectsMutationRows, "tasks" | "task_change_events" | "custom_fields" | "custom_field_options"> = {
-    groups: [], projects: [], sections: [], statuses: [], priorities: [], checklist_items: [],
+    groups: [], projects: [], event_defaults: [], sections: [], statuses: [], priorities: [], checklist_items: [],
     tags: [], task_tag_links: [], task_people: [], custom_field_values: [],
     custom_field_option_values: [], dependencies: [], event_links: [], view_preferences: [], views: [], custom_emojis: [],
     removals: [], calendar_event_project_assignments: [],

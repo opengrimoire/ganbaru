@@ -2,10 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPersistedPomodoroSegmentsController } from "./persisted-segments.svelte";
 import { createPresetPomodoroConfig } from "$lib/pomodoro/rhythm";
 import type { CalendarEvent } from "$lib/calendar/types";
+import type { FocusActivitySegment, FocusOtherDeviceActivity } from "$lib/pomodoro/device-activity";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  applied: [] as ((tables: string[]) => void)[],
+  stop: vi.fn(),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
-vi.mock("$lib/api/db", () => ({ dbUrl: () => "sqlite:active" }));
+vi.mock("$lib/api/sync", async (importOriginal) => ({
+  ...await importOriginal<typeof import("$lib/api/sync")>(),
+  listenSyncApplied: async (onApplied: (tables: string[]) => void) => {
+    mocks.applied.push(onApplied);
+    return mocks.stop;
+  },
+}));
+vi.mock("$lib/api/db", () => ({ dbUrl: () => "sqlite:active", ensureDbUrl: async () => "sqlite:active" }));
 
 const target = { mode: "week" as const, date: new Date(2026, 4, 4) };
 const event: CalendarEvent = {
@@ -28,6 +40,8 @@ function controller() {
 
 beforeEach(() => {
   mocks.invoke.mockReset();
+  mocks.stop.mockReset();
+  mocks.applied.length = 0;
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
@@ -75,5 +89,54 @@ describe("Calendar recorded Focus timeline", () => {
     await vi.waitFor(() => expect(console.warn).toHaveBeenCalledOnce());
     expect(history.unavailable).toBe(false);
     expect(history.byEvent.get(event.id)).toHaveLength(1);
+  });
+
+  it("reads history and the runs of other devices again when sync applies Focus changes", async () => {
+    const segment: FocusActivitySegment = {
+      id: "laptop-segment", eventDate: "2026-05-04", rhythmPosition: 1, phase: "focus", status: "active",
+      plannedStartMs: 1_000, plannedEndMs: 61_000, actualStartMs: 1_000, actualEndMs: null,
+      chosenDurationMs: 60_000, pauses: [],
+    };
+    const laptop: FocusOtherDeviceActivity = {
+      device: { deviceId: "laptop", deviceLabel: "Laptop", ownDevice: false },
+      state: "focus", occurrenceId: event.id, eventTitle: "Focus", phaseStartedAtMs: 1_000, phaseEndsAtMs: 61_000,
+      expiresAtMs: 90_000, updatedAtMs: 1_000, runId: "run", segment,
+    };
+    const activityReads = [async () => [], async () => [laptop], async () => { throw new Error("Busy"); }];
+    let segmentReads = 0;
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "focus_device_activity") return activityReads.shift()?.();
+      segmentReads += 1;
+      return [row];
+    });
+    const timeline = [{
+      id: event.id, startMs: 0, endMs: 3_600_000, startMinute: 540, endMinute: 600,
+      config: createPresetPomodoroConfig("deep"),
+    }];
+    const history = controller();
+    const drawnSegment = () => history.otherDeviceRun?.(timeline, 31_000)?.segments[0].id;
+    const stop = history.followOtherDevices();
+    await vi.waitFor(() => expect(history.otherDeviceRun).toBeDefined());
+    expect(drawnSegment()).toBeUndefined();
+    history.applySnapshot(await history.ensureForTarget(target));
+    const version = history.historyVersion;
+
+    mocks.applied[0](["calendar_events"]);
+    expect(history.historyVersion).toBe(version);
+
+    mocks.applied[0](["focus"]);
+    expect(history.historyVersion).not.toBe(version);
+    await vi.waitFor(() => expect(drawnSegment()).toBe("laptop-segment"));
+    await history.ensureForTarget(target);
+    expect(segmentReads).toBe(2);
+
+    mocks.applied[0](["focus"]);
+    await vi.waitFor(() => expect(drawnSegment()).toBeUndefined());
+
+    const last = history.historyVersion;
+    stop();
+    mocks.applied[0](["focus"]);
+    expect(history.historyVersion).toBe(last);
+    expect(mocks.stop).toHaveBeenCalledOnce();
   });
 });

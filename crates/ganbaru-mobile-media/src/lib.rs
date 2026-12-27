@@ -13,8 +13,7 @@ mod mobile;
 #[cfg(target_os = "android")]
 pub use mobile::{
     MobileAudioDocument, MobileMedia, MobileMediaExt, MobileMediaProbe, MobileMediaTree,
-    MobileMediaTreeTrack, MobileSoundscapeStatus, MobileViewRegion, MobileYouTubeBounds,
-    MobileYouTubePage,
+    MobileMediaTreeTrack, MobileSoundscapeStatus, MobileViewRegion,
 };
 
 #[cfg(target_os = "android")]

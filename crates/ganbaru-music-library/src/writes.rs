@@ -334,9 +334,10 @@ async fn delete_impact_in_transaction(
                AND a.phase = 'focus' AND a.playlist_id = ?)
          UNION ALL SELECT 'context-assignment',
            a.owner_kind || ':' || a.owner_id || ':' || a.phase,
-           COALESCE(p.name, e.title, a.owner_id) || ' · ' || a.phase
+           COALESCE(p.name, g.name, e.title, a.owner_id) || ' · ' || a.phase
            FROM music_context_assignments a
            LEFT JOIN projects p ON a.owner_kind = 'project-default' AND p.id = a.owner_id
+           LEFT JOIN project_groups g ON a.owner_kind = 'event-default' AND g.id = a.owner_id
            LEFT JOIN calendar_events e ON a.owner_kind IN ('event-snapshot', 'event-override') AND e.id = a.owner_id
            WHERE a.playlist_id = ?
          ORDER BY 1, 3, 2",

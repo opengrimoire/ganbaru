@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Ganbaru",
-  "version": "0.1.0",
-  "description": "Blocks configured distraction sites during Ganbaru focus sessions.",
-  "minimum_chrome_version": "102",
+  "version": "0.3.0",
+  "description": "Browser companion for Ganbaru focus sessions: blocks distracting websites and plays your YouTube and Spotify focus music.",
+  "minimum_chrome_version": "105",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -16,10 +16,12 @@
     "favicon",
     "idle",
     "nativeMessaging",
+    "scripting",
     "storage",
     "tabs",
     "webNavigation"
   ],
+  "optional_host_permissions": ["https://www.youtube.com/*", "https://open.spotify.com/*"],
   "background": {
     "service_worker": "background.js",
     "type": "module"

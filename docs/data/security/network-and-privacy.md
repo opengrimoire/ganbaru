@@ -10,14 +10,15 @@ Current code uses the network only for these feature-owned purposes:
 - User-selected coding-agent providers. Their native processes contact their configured service.
 - The public ACP registry: its list of agents and their icons, read from `cdn.agentclientprotocol.com` when the person opens the agent picker, at most once a day. The request names only a generic client. Redirects are refused, and the list, each icon, and the number of agents have limits. Icons draw as images, so their markup never enters the page.
 - Chat hosted source control: GitHub, GitLab, and Azure DevOps through their user-installed CLIs, and Bitbucket through its API with a stored credential.
-- YouTube playback, metadata, and thumbnails for the Music player.
+- YouTube metadata and thumbnails for the Music player. Playback and playlist reading happen in the user's own browser, on the YouTube website, with the session of that browser.
+- Spotify covers for the Music library, from `i.scdn.co`, and the address behind a short link that the user adds, from `spotify.link`. That request sends no account data, and only an address on `open.spotify.com` is accepted. Playback and the reading of names happen in the user's own browser, on the Spotify website, with the session of that browser.
 - User-initiated Notion API import, and remote icon import from a user-supplied URL.
 - Chat browser previews and URLs that the user opens explicitly.
 - Sync on the local network: adding devices, concurrent sync, peer exchange, Chat live reads, contact requests, and discovery. The subsections below give their rules.
 - Connections to a self-hosted [server](../../platforms/server/README.md), the one exception to local-only dialing.
-- The Chrome extension's native-messaging connection. It is local, not a remote service.
+- The Chrome extension's native-messaging connection and the loopback connection that carries [music tab messages](application-boundaries.md#music-tab-endpoint). Both are local, not remote services.
 
-Each adapter owns its own request rules ([URL and request rules](#url-and-request-rules)). No generic command fetches an arbitrary URL with application credentials. YouTube lookups refuse redirects and stop reading a body past its size cap. Icon requests use HTTPS only: an `http` URL, typed or reached by redirect, is upgraded before any request.
+Each adapter owns its own request rules ([URL and request rules](#url-and-request-rules)). No generic command fetches an arbitrary URL with application credentials. YouTube and Spotify lookups refuse redirects and stop reading a body past its size cap. Icon requests use HTTPS only: an `http` URL, typed or reached by redirect, is upgraded before any request.
 
 Provider network behavior follows the selected provider and its own policy. Ganbaru constrains the process, workspace, environment, host tools, and context it supplies. It cannot promise that an external provider does not keep submitted content. The UI must make provider choice and data transfer understandable.
 
@@ -287,7 +288,6 @@ Open follow-ups, rated medium or low and deferred:
 
 - A listener stays linkable across hourly discovery tags through its constant TLS certificate ([LAN discovery](#lan-discovery)).
 - Memory and storage held for fork evidence and for writers of unselected chains have per-peer and per-writer bounds, but no total cap. A removed device can still mint a bounded number of such writers.
-- A long-running coordinator stream, such as a bundle download, is not checked again after a removal.
 - Restoring a late change from an admin that is not the anchor may count the anchor's restated value as a newer edit.
 - Free disk space for the storage backstop is read only on Linux and Android.
 - An unauthenticated flood from many addresses can delay joins, kit recovery, new setups, and enrolled devices on addresses the anchor server has not seen recently. Addresses that recently authenticated keep a reserved share.

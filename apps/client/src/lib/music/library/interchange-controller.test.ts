@@ -23,7 +23,7 @@ const preview: MusicTransferPreview = {
   format: "m3u8", revision: "a".repeat(64), roots: [], availableRoots: [{ id: "root", name: "Music" }],
   boundRootIds: [], contextAssignmentCount: 0, newPlaylists: 1, matchedPlaylists: 0, newItems: 0,
   matchedItems: 0, duplicateItems: 0, missingLocalBindings: 0, conflicts: [], unsupported: [],
-  localCount: 1, youtubeCount: 0, unsupportedCount: 0, unresolvedLocalCount: 1,
+  localCount: 1, youtubeCount: 0, spotifyCount: 0, unsupportedCount: 0, unresolvedLocalCount: 1,
 };
 
 describe("native Music transfer dialog", () => {

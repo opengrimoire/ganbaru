@@ -1,16 +1,19 @@
 //! Focus history and activity: table ids 224 to 271.
 //!
 //! A run replicates once it is closed, with its rhythm, segments, pauses, and run events, so a
-//! remote run always arrives closed and an open run, its heartbeats, and its live phase changes
-//! stay on the device that runs it. Every device writes one activity row naming what it is
-//! focusing on, which other devices read to warn before a second start and to skip an occurrence
-//! during automatic admission. Execution state, command receipts, and the adaptive model stay on
-//! the device. Ids 228 to 271 are reserved.
+//! remote run always arrives closed. Every device writes one activity row naming what it is
+//! focusing on and the phases of its open run, at each run transition and never on heartbeat.
+//! Other devices read it to draw the open run in the Calendar, to warn before a second start, and
+//! to skip an occurrence during automatic admission. Execution state, command receipts, and the
+//! adaptive model stay on the device. Ids 228 to 271 are reserved.
 
 use ganbaru_sync_contracts::bounds::MAX_ROW_KEY_BYTES;
 use ganbaru_sync_contracts::{GroupId, TableId};
 
-use crate::domains::focus::{MAX_ENUM_CHARS, MAX_RHYTHM_STEPS, MAX_SEGMENT_PAUSES, MAX_TEXT_CHARS};
+use crate::domains::focus::{
+    MAX_ACTIVITY_SEGMENTS_CHARS, MAX_ENUM_CHARS, MAX_RHYTHM_STEPS, MAX_SEGMENT_PAUSES,
+    MAX_TEXT_CHARS,
+};
 use crate::manifest::vault::calendar::{ARCHIVES_TABLE, EVENTS_TABLE};
 use crate::manifest::{
     ColumnSpec, ColumnType, Deletion, DeviceTable, DomainManifest, DomainTrigger, GroupSpec,
@@ -93,6 +96,8 @@ pub mod activity_group {
 
     /// The device's state, run, occurrence, phase times, and freshness.
     pub const ACTIVITY: GroupId = group_id(0);
+    /// The phases of the device's open run.
+    pub const SEGMENTS: GroupId = group_id(1);
 }
 
 /// A hidden, non-recoverable group without references.
@@ -557,7 +562,8 @@ pub const RUN_EVENTS: TableSpec = TableSpec {
 /// `pomodoro_device_activity`, keyed by the stable device id. Only the device a row names may
 /// write it, which every replica enforces, at each run transition and never on heartbeat; a row
 /// past `expires_at_ms` means the device was last seen then. `run_id` is plain text because the
-/// run it names is still open and unpublished.
+/// run it names is still open and unpublished. `segments_json` holds the phases of that run and
+/// is null without one.
 pub const DEVICE_ACTIVITY: TableSpec = TableSpec {
     id: DEVICE_ACTIVITY_TABLE,
     name: "pomodoro_device_activity",
@@ -565,26 +571,39 @@ pub const DEVICE_ACTIVITY: TableSpec = TableSpec {
     owner: Some(RowOwner::KeyIsDevice {
         device_column: "device_id",
     }),
-    groups: &[group(
-        activity_group::ACTIVITY,
-        "activity",
-        MergeKind::Coupled,
-        &[
-            enumerated("state"),
-            ColumnSpec {
-                name: "run_id",
-                ty: ColumnType::OptionalText {
-                    max_chars: MAX_ROW_KEY_BYTES,
+    groups: &[
+        group(
+            activity_group::ACTIVITY,
+            "activity",
+            MergeKind::Coupled,
+            &[
+                enumerated("state"),
+                ColumnSpec {
+                    name: "run_id",
+                    ty: ColumnType::OptionalText {
+                        max_chars: MAX_ROW_KEY_BYTES,
+                    },
                 },
-            },
-            optional_text("occurrence_id"),
-            optional_text("event_title"),
-            optional_integer("phase_started_at_ms", 0, i64::MAX),
-            optional_integer("phase_ends_at_ms", 0, i64::MAX),
-            integer("expires_at_ms", 0, i64::MAX),
-            integer("updated_at_ms", 0, i64::MAX),
-        ],
-    )],
+                optional_text("occurrence_id"),
+                optional_text("event_title"),
+                optional_integer("phase_started_at_ms", 0, i64::MAX),
+                optional_integer("phase_ends_at_ms", 0, i64::MAX),
+                integer("expires_at_ms", 0, i64::MAX),
+                integer("updated_at_ms", 0, i64::MAX),
+            ],
+        ),
+        group(
+            activity_group::SEGMENTS,
+            "segments",
+            MergeKind::Coupled,
+            &[ColumnSpec {
+                name: "segments_json",
+                ty: ColumnType::OptionalText {
+                    max_chars: MAX_ACTIVITY_SEGMENTS_CHARS,
+                },
+            }],
+        ),
+    ],
     ..BASE
 };
 

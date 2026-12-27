@@ -1,4 +1,5 @@
 use super::*;
+use crate::git::hardened::provider_configuration_entries_below;
 
 fn digest(byte: char) -> FolderConfigDigest {
     FolderConfigDigest::from_hex(&byte.to_string().repeat(64)).unwrap()
@@ -268,4 +269,119 @@ fn a_project_configuration_refusal_keeps_folder_controlled_names_bounded() {
     );
     let details = error.details.expect("the error must name the folder");
     assert_eq!(details["workingFolderId"], folder_id().as_str());
+}
+
+/// Folders of one test, with a repository below a separate home directory.
+struct FolderLayout {
+    base: std::path::PathBuf,
+}
+
+impl FolderLayout {
+    fn new(label: &str) -> Self {
+        let base = std::env::temp_dir().join(format!(
+            "ganbaru-folder-layout-{label}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(base.join("home/repository/packages/app")).unwrap();
+        Self {
+            base: std::fs::canonicalize(base).unwrap(),
+        }
+    }
+
+    fn write(&self, relative: &str, contents: &str) {
+        let path = self.base.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+
+    fn entries(&self, folder: &str) -> ProviderConfigurationEntries {
+        provider_configuration_entries_below(&self.base.join(folder), Some(&self.base.join("home")))
+            .unwrap()
+    }
+}
+
+impl Drop for FolderLayout {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+const BOUND_SUBFOLDER: &str = "home/repository/packages/app";
+
+#[test]
+fn a_subfolder_follows_the_provider_configuration_of_its_repository() {
+    let layout = FolderLayout::new("repository");
+    layout.write("home/repository/.git/HEAD", "ref: refs/heads/main\n");
+    layout.write("home/.claude/settings.json", "{\"hooks\":{}}");
+    layout.write(".mcp.json", "{}");
+    let undecided = WorkingFolderDeviceScope::default();
+    let silent = layout.entries(BOUND_SUBFOLDER);
+    assert!(silent.is_empty());
+    assert_eq!(
+        check_project_configuration(&undecided, &folder_id(), &silent, &silent),
+        ProjectConfigurationCheck::Decided(ProjectConfigurationAccess::Trusted)
+    );
+
+    layout.write("home/repository/.claude/settings.json", "{\"hooks\":{}}");
+    layout.write("home/repository/packages/.mcp.json", "{}");
+    let covered = layout.entries(BOUND_SUBFOLDER);
+    assert_eq!(
+        covered.paths().collect::<Vec<_>>(),
+        ["../../.claude/settings.json", "../.mcp.json"]
+    );
+    assert_eq!(
+        check_project_configuration(&undecided, &folder_id(), &covered, &covered),
+        ProjectConfigurationCheck::Required
+    );
+    let scope = scope_with(provider_record(&covered, true));
+    assert_eq!(
+        check_project_configuration(&scope, &folder_id(), &covered, &covered),
+        ProjectConfigurationCheck::Decided(ProjectConfigurationAccess::Trusted)
+    );
+
+    // The same subfolder of a linked worktree has its own `.git` above it.
+    let worktree = "home/worktrees/first";
+    layout.write(&format!("{worktree}/.git"), "gitdir: elsewhere\n");
+    layout.write(
+        &format!("{worktree}/.claude/settings.json"),
+        "{\"hooks\":{}}",
+    );
+    layout.write(&format!("{worktree}/packages/app/file.txt"), "content\n");
+    let launch = layout.entries(&format!("{worktree}/packages/app"));
+    assert_eq!(
+        check_project_configuration(&scope, &folder_id(), &covered, &launch),
+        ProjectConfigurationCheck::Decided(ProjectConfigurationAccess::Trusted)
+    );
+
+    layout.write(
+        "home/repository/.claude/settings.json",
+        "{\"hooks\":{\"x\":1}}",
+    );
+    let changed = layout.entries(BOUND_SUBFOLDER);
+    assert_eq!(
+        check_project_configuration(&scope, &folder_id(), &changed, &changed),
+        ProjectConfigurationCheck::Required
+    );
+}
+
+#[test]
+fn home_and_folders_outside_a_repository_add_no_provider_configuration() {
+    let layout = FolderLayout::new("home");
+    layout.write("home/repository/.claude/settings.json", "{}");
+    assert!(layout.entries(BOUND_SUBFOLDER).is_empty());
+
+    layout.write("home/.git/HEAD", "ref: refs/heads/main\n");
+    layout.write("home/.claude/settings.json", "{}");
+    layout.write(".claude/settings.json", "{}");
+    assert_eq!(
+        layout.entries(BOUND_SUBFOLDER).paths().collect::<Vec<_>>(),
+        ["../../.claude/settings.json"]
+    );
+    assert_eq!(
+        layout
+            .entries("home/repository")
+            .paths()
+            .collect::<Vec<_>>(),
+        [".claude/settings.json"]
+    );
 }

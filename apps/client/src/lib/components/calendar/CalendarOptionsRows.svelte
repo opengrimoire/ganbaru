@@ -1,7 +1,7 @@
 <!--
   @component
-  What the Calendar options panel lists: every calendar with its visibility, then every project with its visibility and a
-  button to its event defaults. A project's own Calendar lists that project's defaults and the calendars only.
+  What the Calendar options panel lists: every calendar with its visibility, then every group and project, and the events
+  without a project, each with its visibility and a button to its event defaults. A project's own Calendar lists that project's defaults and the calendars only.
 -->
 <script lang="ts">
   import { untrack } from "svelte";
@@ -10,12 +10,14 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Settings from "@lucide/svelte/icons/settings";
   import { calendarDisplayName } from "$lib/calendar/display";
+  import { NO_EVENT_PLACE } from "$lib/calendar/event-place";
   import { calendarProjectShown } from "$lib/calendar/project-visibility";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import type { CalendarImport } from "$lib/components/settings/sections/calendar-import.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { buildProjectLists } from "$lib/projects/lists";
+  import { buildProjectLists, type ProjectList } from "$lib/projects/lists";
+  import type { EventDefaultsTarget } from "$lib/projects/event-defaults";
   import type { Project, ProjectGroup } from "$lib/projects/types";
   import { getCalendarProjects } from "$lib/stores/calendar-projects.svelte";
   import { getCalendars } from "$lib/stores/calendars.svelte";
@@ -36,7 +38,7 @@
      * row until the pointer moves.
      */
     covered?: boolean;
-    onOpenDefaults: (projectId: string) => void;
+    onOpenDefaults: (target: EventDefaultsTarget) => void;
   } = $props();
 
   const AVATAR_SIZE = 16;
@@ -52,13 +54,19 @@
     buildProjectLists(projects.visibleGroups(), (groupId) =>
       projects.projectsForGroupIncludingInactive(groupId)
         .filter((project) => project.status === "active" || hiddenAtOpen.has(project.id)),
-    ).filter((list) => list.projects.length > 0),
+    ).filter((list) => list.group !== null || list.projects.length > 0),
   );
   const grouped = $derived(lists.some((list) => list.group !== null));
   const scopedProject = $derived(projectId === null ? undefined : projects.projectById(projectId));
 
-  function shown(project: Project): boolean {
-    return calendarProjectShown(calendarProjects.hidden, project.id);
+  function shown(placeId: string): boolean {
+    return calendarProjectShown(calendarProjects.hidden, placeId);
+  }
+
+  /** The ids a list's checkbox shows or hides: its projects, and its group for the events assigned to the group itself. */
+  function listPlaceIds(list: ProjectList<Project>): string[] {
+    const projectIds = list.projects.map((project) => project.id);
+    return list.group ? [list.group.id, ...projectIds] : projectIds;
   }
 </script>
 
@@ -70,9 +78,21 @@
   </span>
 {/snippet}
 
+{#snippet defaultsButton(label: string, target: EventDefaultsTarget)}
+  <button
+    type="button"
+    class="defaults-button collection-settings-control flex w-8 shrink-0 items-center justify-center self-stretch rounded-floating-item text-muted-foreground hover:bg-foreground/10 hover:text-foreground pointer-coarse:w-12"
+    title={label}
+    aria-label={label}
+    onclick={() => onOpenDefaults(target)}
+  >
+    <Settings size={14} aria-hidden="true" />
+  </button>
+{/snippet}
+
 <div class={["contents", covered && "covered"]}>
   {#if scopedProject}
-    <button type="button" class="menu-item" onclick={() => onOpenDefaults(scopedProject.id)}>
+    <button type="button" class="menu-item" onclick={() => onOpenDefaults({ kind: "project", id: scopedProject.id })}>
       <CalendarCog size={14} aria-hidden="true" />
       <span class="min-w-0 truncate">{t("calendar.toolbar.eventDefaults")}</span>
     </button>
@@ -110,39 +130,40 @@
     <p class="menu-label">{t("calendar.toolbar.projects")}</p>
     {#each lists as list (list.key)}
       {@const listName = list.group?.name ?? t("projects.navigator.noGroup")}
-      {@const shownCount = list.projects.filter(shown).length}
+      {@const placeIds = listPlaceIds(list)}
+      {@const shownCount = placeIds.filter(shown).length}
       {#if grouped}
-        <label class="menu-item cursor-pointer">
-          <Checkbox
-            checked={shownCount === list.projects.length}
-            indeterminate={shownCount > 0 && shownCount < list.projects.length}
-            onChange={() => calendarProjects.setProjectsShown(list.projects.map((project) => project.id), shownCount < list.projects.length)}
-          />
-          {@render place(list.group, listName)}
-        </label>
+        <div class="menu-item gap-0 p-0">
+          <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-(--menu-item-gap) self-stretch px-2">
+            <Checkbox
+              checked={shownCount === placeIds.length}
+              indeterminate={shownCount > 0 && shownCount < placeIds.length}
+              onChange={() => calendarProjects.setProjectsShown(placeIds, shownCount < placeIds.length)}
+            />
+            {@render place(list.group, listName)}
+          </label>
+          {#if list.group}
+            {@render defaultsButton(t("projects.settings.defaultsTitle", list.group.name), { kind: "group", id: list.group.id })}
+          {/if}
+        </div>
       {/if}
       {#each list.projects as project (project.id)}
         <div class="menu-item gap-0 p-0 {grouped ? 'ps-5' : ''}">
           <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-(--menu-item-gap) self-stretch px-2">
-            <Checkbox checked={shown(project)} onChange={(next) => calendarProjects.setProjectsShown([project.id], next)} />
+            <Checkbox checked={shown(project.id)} onChange={(next) => calendarProjects.setProjectsShown([project.id], next)} />
             {@render place(project, project.name)}
           </label>
-          <button
-            type="button"
-            class="defaults-button collection-settings-control flex w-8 shrink-0 items-center justify-center self-stretch rounded-floating-item text-muted-foreground hover:bg-foreground/10 hover:text-foreground pointer-coarse:w-12"
-            title={t("projects.settings.defaultsTitle", project.name)}
-            aria-label={t("projects.settings.defaultsTitle", project.name)}
-            onclick={() => onOpenDefaults(project.id)}
-          >
-            <Settings size={14} aria-hidden="true" />
-          </button>
+          {@render defaultsButton(t("projects.settings.defaultsTitle", project.name), { kind: "project", id: project.id })}
         </div>
       {/each}
     {/each}
-    <label class="menu-item cursor-pointer">
-      <Checkbox checked={!calendarProjects.hidden.withoutProject} onChange={(next) => calendarProjects.setWithoutProjectShown(next)} />
-      <span class="min-w-0 truncate">{t("calendar.toolbar.withoutProject")}</span>
-    </label>
+    <div class="menu-item gap-0 p-0">
+      <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-(--menu-item-gap) self-stretch px-2">
+        <Checkbox checked={!calendarProjects.hidden.withoutProject} onChange={(next) => calendarProjects.setWithoutProjectShown(next)} />
+        <span class="min-w-0 truncate">{t("calendar.toolbar.withoutProject")}</span>
+      </label>
+      {@render defaultsButton(t("projects.settings.defaultsWithoutProjectTitle"), NO_EVENT_PLACE)}
+    </div>
   {/if}
 </div>
 

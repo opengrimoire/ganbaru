@@ -1,6 +1,6 @@
 //! Content-derived keys for Music rows whose identity follows from their content.
 //!
-//! Two devices that discover the same file, follow the same YouTube playlist, or add the same item
+//! Two devices that discover the same file, follow the same online playlist, or add the same item
 //! to the same playlist compute the same key, so concurrent creation converges on one row. Roots,
 //! playlists, presets, user soundscapes, and snoozes are user decisions and keep random keys.
 //! A recreated row can hold a successor key (see [`creatable_key`]), so writers match an existing
@@ -10,6 +10,9 @@
 
 use crate::{MusicLibraryError, MusicLibraryResult};
 use ganbaru_music::sync_keys;
+use ganbaru_sync::domains::music::{
+    SPOTIFY_PLAYLIST_IDENTITY_PREFIX, SPOTIFY_TRACK_IDENTITY_PREFIX,
+};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, SqliteConnection};
 
@@ -35,7 +38,7 @@ pub fn local_item_id(root_id: &str, relative_path: &str) -> String {
     stable_id("item", &[root_id, &normalize_relative_path(relative_path)])
 }
 
-/// Key of an imported item that is not a YouTube video, derived from its portable identity key.
+/// Key of an imported item without a derived key of its own service, derived from its portable identity key.
 pub fn import_item_id(identity_key: &str) -> String {
     stable_id("import-item", &[identity_key])
 }
@@ -43,6 +46,21 @@ pub fn import_item_id(identity_key: &str) -> String {
 /// Key of the library item for one YouTube video.
 pub fn youtube_item_id(video_id: &str) -> String {
     format!("music-youtube-{video_id}")
+}
+
+/// Key of the library item for one Spotify song.
+pub fn spotify_item_id(track_id: &str) -> String {
+    format!("music-spotify-{track_id}")
+}
+
+/// Identity key of the library item that a YouTube video creates.
+pub fn youtube_video_identity_key(video_id: &str) -> String {
+    format!("youtube:video:{video_id}")
+}
+
+/// Identity key of the library item for one Spotify song, the only place that stores its id.
+pub fn spotify_track_identity_key(track_id: &str) -> String {
+    format!("{SPOTIFY_TRACK_IDENTITY_PREFIX}{track_id}")
 }
 
 /// Key of the location of a media file at `relative_path` under `root_id`.
@@ -61,6 +79,11 @@ pub fn local_root_identity_key(root_id: &str) -> String {
 /// Identity key of the source collection that mirrors a YouTube playlist.
 pub fn youtube_playlist_identity_key(playlist_id: &str) -> String {
     format!("youtube-playlist:{playlist_id}")
+}
+
+/// Identity key of the source collection that mirrors a Spotify playlist.
+pub fn spotify_playlist_identity_key(playlist_id: &str) -> String {
+    format!("{SPOTIFY_PLAYLIST_IDENTITY_PREFIX}{playlist_id}")
 }
 
 /// Key of a source collection with the given identity key.

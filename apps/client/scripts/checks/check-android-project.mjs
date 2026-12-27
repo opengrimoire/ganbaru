@@ -117,7 +117,6 @@ const [
   mobileDocumentsBuild,
   mobileMediaBuild,
   mobileNotificationsBuild,
-  youTubeHostViews,
   mobileDistractionsManifest,
   mobileNotificationsPlugin,
   mobileDistractionsPlugin,
@@ -164,9 +163,6 @@ const [
     readClientFile("../../crates/ganbaru-mobile-documents/android/build.gradle.kts"),
     readClientFile("../../crates/ganbaru-mobile-media/android/build.gradle.kts"),
     readClientFile("../../crates/ganbaru-mobile-notifications/android/build.gradle.kts"),
-    readClientFile(
-      "../../crates/ganbaru-mobile-media/android/src/main/java/org/opengrimoire/ganbaru/mobile/media/YouTubeHostViews.kt",
-    ),
     readClientFile("../../crates/ganbaru-mobile-distractions/android/src/main/AndroidManifest.xml"),
     readClientFile(
       "../../crates/ganbaru-mobile-notifications/android/src/main/java/org/opengrimoire/ganbaru/mobile/notifications/MobileNotificationsPlugin.kt",
@@ -281,7 +277,7 @@ rejectText(
 
 for (const key of ["csp", "devCsp"]) {
   if (androidConfig.app?.security?.[key]?.["frame-src"] !== "'none'") {
-    failures.push(`Android ${key} must deny every frame source because YouTube runs in a separate native WebView`);
+    failures.push(`Android ${key} must deny every frame source because the phone shows no embedded pages`);
   }
 }
 const androidDevCsp = androidConfig.app?.security?.devCsp ?? {};
@@ -290,16 +286,6 @@ for (const directive of ["default-src", "script-src", "style-src", "font-src", "
   if (sources.some((source) => source.endsWith(":*"))) {
     failures.push(`Android devCsp ${directive} must name the dev server ports instead of any port`);
   }
-}
-for (const forbidden of ["addJavascriptInterface", "addDocumentStartJavaScript", "evaluateJavascript"]) {
-  rejectText(youTubeHostViews, forbidden, "native YouTube host WebView", failures);
-}
-for (const expected of [
-  "WebViewCompat.addWebMessageListener(",
-  "allowFileAccess = false",
-  "allowContentAccess = false",
-]) {
-  requireText(youTubeHostViews, expected, "native YouTube host WebView", failures);
 }
 for (const expected of [
   'val appOriginInitScriptRule = "setOf(\\"http://tauri.localhost\\", \\"https://tauri.localhost\\")"',

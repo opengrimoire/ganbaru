@@ -42,6 +42,7 @@ export interface DbCalendarEvent {
   timezone: string;
   calendar_id: string;
   project_id: string | null;
+  project_group_id: string | null;
   environment_id: string | null;
   playlist_id: string | null;
   color: number | null;
@@ -263,6 +264,7 @@ export function mapRow(r: DbCalendarEvent, renderZone: string): CalendarEvent {
     calendarId: r.calendar_id,
   };
   if (r.project_id) slim.projectId = r.project_id;
+  if (r.project_group_id) slim.projectGroupId = r.project_group_id;
   if (r.environment_id) slim.environmentId = r.environment_id;
   if (r.playlist_id) slim.playlistId = r.playlist_id;
   const color = normalizeEventColor(r.color);

@@ -102,6 +102,7 @@ function masonryProps(count = NOTE_COUNT) {
     onArchive: noop,
     onUnarchive: noop,
     onTrash: noop,
+    onCopyText: () => Promise.resolve(true),
     onRestore: noop,
     onDelete: noop,
     onReorder: noop,

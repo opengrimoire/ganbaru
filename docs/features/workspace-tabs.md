@@ -18,7 +18,7 @@ Any other page or channel of a project opens inside that project's Notes or Chat
 
 Tabs follow navigation. The address field and every link take the current tab to the new place. Tabs keep no history yet, so there is no Back to the earlier place.
 
-A new tab opens only on explicit intent: the +, Ctrl+T, or an "Open in new tab" gesture. Ordinary navigation never multiplies tabs. On a project, project view, note, or Chat channel row:
+A new tab opens only on explicit intent: the +, Ctrl+T, or an "Open in new tab" gesture. Ordinary navigation never multiplies tabs. On the row or header breadcrumb of a project, project view, note, or Chat channel:
 
 - A middle click or Ctrl+click opens it in a new tab behind the current one.
 - Adding Shift brings the new tab to the front.
@@ -86,7 +86,7 @@ On desktop, all windows are equal, as in a browser. Each window holds its own ta
 
 All windows of a vault share one recently closed list, which also takes the tabs of a closed window. Closing the last window asks to close the app. Windows still open when the app quits reopen with their tabs on the next launch.
 
-The window the app starts with also hosts app-wide work, such as schedulers, update checks, and Music playback. Closing it while other windows stay open hides it, so that work keeps running. Every window has the Music panel and the title bar Music controls. YouTube and in-app video show only in the starting window.
+The window the app starts with also hosts app-wide work, such as schedulers, update checks, and Music playback. Closing it while other windows stay open hides it, so that work keeps running. Every window has the Music panel and the title bar Music controls. In-app video shows only in the starting window.
 
 ## Phone
 

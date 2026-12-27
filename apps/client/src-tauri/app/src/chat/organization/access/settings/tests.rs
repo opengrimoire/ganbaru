@@ -4,6 +4,7 @@
 use super::*;
 use crate::chat::organization::tests::{full_support, test_providers_with};
 use crate::chat::revocation::tests::pool_with_folder_runs;
+use ganbaru_chat::coordination::access::{CHANNEL_ACCESS_SYNC_GROUP, PROJECT_ACCESS_SYNC_GROUP};
 use ganbaru_chat::project_defaults::default_channel_ids;
 
 const PROJECT: &str = "project-chat";
@@ -300,4 +301,126 @@ fn own_is_not_offered_to_an_agent_whose_provider_cannot_confine_commands() {
             Some(ChatAccessDowngradeReason::CannotConfineCommands)
         );
     });
+}
+
+/// Homes the fixture channel in a shared space, where another person's device wrote its level.
+async fn share_channel_leveled_by_another_person(pool: &SqlitePool) {
+    let (personal, shared, writer, key) = ([8_u8; 16], [9_u8; 16], [3_u8; 16], [3_u8; 32]);
+    let table = i64::from(CHANNELS_TABLE.0);
+    let channel = channel_ids().1;
+    sqlx::query(
+        "INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, membership,
+                                  created_at_ms)
+         VALUES (?1, 'vault-access', 'personal', NULL, 'explicit', 0),
+                (?2, 'vault-access', 'shared', ?1, 'explicit', 0)",
+    )
+    .bind(personal.as_slice())
+    .bind(shared.as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_devices
+            (space_id, device_id, device_key, tls_fingerprint, kind, role, enrolled_revision)
+         VALUES (?1, 'device:other', ?2, ?2, 'desktop', 'member', 0)",
+    )
+    .bind(shared.as_slice())
+    .bind(key.as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_writers
+            (space_id, writer_id, public_key, device_id, certificate, state, stored_seq,
+             applied_seq, head_hash, head_clock, created_at_ms)
+         VALUES (?1, ?2, ?3, 'device:other', x'00', 'active', 1, 1, ?3, 0, 0)",
+    )
+    .bind(shared.as_slice())
+    .bind(writer.as_slice())
+    .bind(key.as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM sync_capture WHERE table_id = ? AND row_key = ?")
+        .bind(table)
+        .bind(&channel)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state) VALUES (?, ?, ?, 'live')",
+    )
+    .bind(table)
+    .bind(&channel)
+    .bind(shared.as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_register_versions
+            (table_id, row_key, group_id, writer_id, seq, clock, value_hash)
+         VALUES (?, ?, ?, ?, 1, 0, ?)",
+    )
+    .bind(table)
+    .bind(&channel)
+    .bind(i64::from(channel_group::AGENT_ACCESS.get()))
+    .bind(writer.as_slice())
+    .bind(key.as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[test]
+fn choosing_the_level_another_person_set_makes_it_this_persons_own() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_folder_runs().await;
+        save_access(&pool, Scope::Channel, ChatAgentAccess::Own).await;
+        save_access(&pool, Scope::App, ChatAgentAccess::Read).await;
+        share_channel_leveled_by_another_person(&pool).await;
+        let effective = async || {
+            let mut connection = pool.acquire().await.unwrap();
+            read_channel_agent_settings(&mut connection, &channel_ids().0)
+                .await
+                .unwrap()
+                .effective
+                .access
+        };
+        assert_eq!(effective().await, ChatAgentAccess::Read);
+
+        save_access(&pool, Scope::Channel, ChatAgentAccess::Own).await;
+
+        assert_eq!(effective().await, ChatAgentAccess::Own);
+        let forced: i64 = sqlx::query_scalar(
+            "SELECT forced_mask FROM sync_capture WHERE table_id = ? AND row_key = ?",
+        )
+        .bind(i64::from(CHANNELS_TABLE.0))
+        .bind(channel_ids().1)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            forced,
+            1_i64 << channel_group::AGENT_ACCESS.get(),
+            "the unchanged level is sealed again"
+        );
+    });
+}
+
+#[test]
+fn the_queried_access_groups_are_those_of_the_sync_manifest() {
+    for (queried, table, group) in [
+        (
+            CHANNEL_ACCESS_SYNC_GROUP,
+            CHANNELS_TABLE,
+            channel_group::AGENT_ACCESS,
+        ),
+        (
+            PROJECT_ACCESS_SYNC_GROUP,
+            PROJECT_SETTINGS_TABLE,
+            project_settings_group::ACCESS,
+        ),
+    ] {
+        assert_eq!((queried.table_id, queried.group_id), (table.0, group.get()));
+    }
 }

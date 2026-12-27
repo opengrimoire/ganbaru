@@ -181,6 +181,26 @@ describe("QuickNotesPanel", () => {
       expect(setQuickNotePinned).toHaveBeenCalledWith({ id: second.id, expectedRevision: second.revision }, true);
     });
 
+    it("copies the whole text of every selected note and keeps the selection", async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      const run = (content: string): QuickNote["runs"][number] => ({ content, bold: false, italic: false, underline: false });
+      const shortened = { ...second, runs: [run("Long")], previewTruncated: true };
+      vi.mocked(getQuickNote).mockImplementation((id) => Promise.resolve(id === second.id
+        ? { ...second, runs: [run("Long text in full")] }
+        : { ...note, runs: [run("Milk")] }));
+      await mountWith([{ ...note, runs: [run("Milk")] }, shortened]);
+      selectCircle(note.id)?.click();
+      selectCircle(second.id)?.click();
+      await tick();
+
+      barButton("Copy text")?.click();
+
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Milk\n\nLong text in full"));
+      await vi.waitFor(() => expect(barButton("Text copied")).not.toBeNull());
+      expect(selectionCount()).toBe("2 notes selected");
+    });
+
     it("keeps notes past the first page selected after an action reloads the view", async () => {
       vi.mocked(listQuickNoteTags).mockResolvedValue([]);
       vi.mocked(listQuickNotes).mockImplementation((_collection, _search, _tag, cursor) => Promise.resolve(
@@ -278,32 +298,76 @@ describe("QuickNotesPanel", () => {
     expect(withAlt.defaultPrevented).toBe(true);
   });
 
-  it.each([
-    { name: "the new item shortcut", shiftKey: false },
-    { name: "an extra Shift on the new item shortcut", shiftKey: true },
-  ])("opens a new note with $name, even from the search field", async ({ shiftKey }) => {
+  it("starts a search with the keys typed in the panel, and gives the field the room of the other buttons", async () => {
     vi.mocked(listQuickNoteTags).mockResolvedValue([]);
     vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
     target = document.createElement("div");
     document.body.append(target);
+    const onClose = vi.fn();
+    component = mount(QuickNotesPanel, { target, props: { onClose } });
+    await vi.waitFor(() => expect(buttonWithText("Groceries")).not.toBeNull());
+    const field = (): HTMLInputElement | null => document.querySelector("input[type='search']");
+    const button = (label: string): Element | null => document.querySelector(`button[aria-label="${label}"]`);
+    const press = (init: KeyboardEventInit): KeyboardEvent => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      (document.activeElement ?? document.body).dispatchEvent(event);
+      return event;
+    };
+    expect(button("Search quick notes")?.getAttribute("title")).toBe("Search (Ctrl + F, but you can write right away)");
+
+    press({ key: " " });
+    expect(field()).toBeNull();
+    expect(press({ key: "m" }).defaultPrevented).toBe(true);
+    expect(field()?.value).toBe("m");
+    expect(document.activeElement).toBe(field());
+    // The field types the rest itself.
+    expect(press({ key: "i" }).defaultPrevented).toBe(false);
+    await vi.waitFor(() => expect(vi.mocked(listQuickNotes).mock.calls.some((call) => call.includes("m"))).toBe(true));
+    for (const label of ["Archived quick notes", "Trash", "Close"]) expect(button(label)).toBeNull();
+
+    press({ key: "Escape" });
+    await vi.waitFor(() => expect(button("Close")).not.toBeNull());
+    expect(field()).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    expect(press({ key: "f", ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(field()?.value).toBe("");
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("opens a new note with its shortcut, even from the search field and over an open note", async () => {
+    vi.mocked(listQuickNoteTags).mockResolvedValue([]);
+    vi.mocked(getQuickNote).mockResolvedValue(note);
+    vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
+    target = document.createElement("div");
+    document.body.append(target);
     component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
-    await vi.waitFor(() => expect(buttonWithText("New quick note (Ctrl + N)")).not.toBeNull());
+    await vi.waitFor(() => expect(buttonWithText("New quick note (Ctrl + Q)")).not.toBeNull());
     const field = document.createElement("input");
     document.querySelector("[role='dialog'][aria-modal='true']")?.append(field);
     field.focus();
 
-    const shortcut = new KeyboardEvent("keydown", { key: shiftKey ? "N" : "n", code: "KeyN", ctrlKey: true, shiftKey, bubbles: true, cancelable: true });
-    field.dispatchEvent(shortcut);
-
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="New quick note"]')).not.toBeNull());
-    expect(shortcut.defaultPrevented).toBe(true);
-
-    // The shifted key stays in the panel while the note is open, so it opens no notifications over it.
+    const press = (from: Element | null): KeyboardEvent => {
+      const shortcut = new KeyboardEvent("keydown", { key: "q", code: "KeyQ", ctrlKey: true, bubbles: true, cancelable: true });
+      from?.dispatchEvent(shortcut);
+      return shortcut;
+    };
+    const dialog = (label: string): Element | null => document.querySelector(`[role="dialog"][aria-label="${label}"]`);
+    // The panel keeps the shortcut, so the title bar opens no second editor.
     const appShortcut = vi.fn();
     window.addEventListener("keydown", appShortcut, { capture: true });
-    const editor = document.querySelector('[role="dialog"][aria-label="New quick note"]');
-    editor?.dispatchEvent(new KeyboardEvent("keydown", { key: "N", code: "KeyN", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    expect(press(field).defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(dialog("New quick note")).not.toBeNull());
+
+    dialog("New quick note")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(dialog("New quick note")).toBeNull());
+    buttonWithText("Groceries")?.click();
+    await vi.waitFor(() => expect(dialog("Edit quick note")).not.toBeNull());
+    appShortcut.mockClear();
+    press(dialog("Edit quick note"));
     window.removeEventListener("keydown", appShortcut, { capture: true });
+    await vi.waitFor(() => expect(dialog("New quick note")).not.toBeNull());
+    expect(dialog("Edit quick note")).toBeNull();
     expect(appShortcut).not.toHaveBeenCalled();
   });
 });

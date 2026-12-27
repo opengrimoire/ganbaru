@@ -173,6 +173,7 @@ export function slimEvent(event: CalendarEvent): CalendarEvent {
     calendarId: event.calendarId,
   };
   if (event.projectId) slim.projectId = event.projectId;
+  if (event.projectGroupId) slim.projectGroupId = event.projectGroupId;
   if (event.environmentId) slim.environmentId = event.environmentId;
   if (event.playlistId) slim.playlistId = event.playlistId;
   if (event.color !== undefined) slim.color = event.color;

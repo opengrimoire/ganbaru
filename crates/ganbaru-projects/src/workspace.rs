@@ -2,6 +2,7 @@ use super::placement::{PROJECT_ROW_ORDER, PROJECT_ROW_SELECT};
 use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::custom_fields::CUSTOM_FIELD_VALUES_SQL;
+use super::event_defaults::load_event_defaults;
 use super::models::*;
 pub use super::task_views::{load_task_detail, load_task_view};
 use super::views::load_all_views;
@@ -67,6 +68,7 @@ async fn load_projects_workspace(
     let resolved_project_id = resolved_project_id(&projects, preferred_project_id);
     let mut snapshot = load_projects_core_snapshot(pool, resolved_project_id.as_deref()).await?;
     snapshot.groups = groups;
+    snapshot.event_defaults = load_event_defaults(pool).await?;
     snapshot.projects = projects;
     snapshot.views = load_all_views(pool).await?;
     Ok(ProjectsWorkspaceSnapshot {
@@ -112,6 +114,7 @@ async fn load_projects_core_snapshot(
     .map_err(|e| format!("load project priorities: {e}"))?;
     Ok(ProjectsSnapshot {
         groups: Vec::new(),
+        event_defaults: Vec::new(),
         projects: Vec::new(),
         sections,
         statuses,

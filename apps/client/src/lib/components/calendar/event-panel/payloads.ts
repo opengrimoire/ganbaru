@@ -25,6 +25,7 @@ export type PanelSaveData = {
   end: string;
   color?: EventColor;
   projectId?: string;
+  projectGroupId?: string;
   linkedTaskIds?: string[];
   environmentId?: string;
   playlistId?: string;
@@ -73,6 +74,7 @@ export interface EventPanelPayloadInput {
   endTime: string;
   color: EventColor | undefined;
   projectId: string | undefined;
+  projectGroupId: string | undefined;
   linkedTaskIds: readonly string[];
   environmentId: string | undefined;
   playlistId: string | undefined;
@@ -181,6 +183,7 @@ function buildPayload(input: EventPanelPayloadInput): PanelSaveData {
     end: `${input.endDate} ${input.endTime}`,
     color: input.color,
     projectId: input.projectId,
+    projectGroupId: input.projectGroupId,
     linkedTaskIds: [...input.linkedTaskIds],
     environmentId: input.environmentId,
     playlistId: input.playlistId,

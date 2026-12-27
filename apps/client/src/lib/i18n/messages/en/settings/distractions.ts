@@ -46,8 +46,6 @@ export const distractions = {
   extension: {
     unavailable: "Browser extension status unavailable",
     checking: "Checking browser extension",
-    waiting: "Waiting for browser extension",
-    connected: "Browser extension connected",
     notConnected: "Browser extension not connected",
     install: "Install extension",
     preparing: "Preparing browser extension",

@@ -1,9 +1,13 @@
 export interface MusicReviewTreeViewState {
   search: string;
+  /** The only open group of the tree, null when the user closed it, or undefined until one is opened. */
+  openGroupId: string | null | undefined;
   collapsedFolderIds: string[];
   selectedItemIds: string[];
   selectedFolderIds: string[];
   scrollTop: number;
+  /** The active track that was last brought into view, so coming back keeps the group the user left open. */
+  revealedItemId: string | null;
 }
 
 export interface MusicReviewWorkspaceViewState {
@@ -22,7 +26,7 @@ export interface MusicBuilderContextViewState {
 }
 
 export function createMusicReviewTreeViewState(): MusicReviewTreeViewState {
-  return { search: "", collapsedFolderIds: [], selectedItemIds: [], selectedFolderIds: [], scrollTop: 0 };
+  return { search: "", openGroupId: undefined, collapsedFolderIds: [], selectedItemIds: [], selectedFolderIds: [], scrollTop: 0, revealedItemId: null };
 }
 
 export function createMusicReviewWorkspaceViewState(): MusicReviewWorkspaceViewState {

@@ -136,6 +136,7 @@
     musicReviewItem,
     musicReviewProgress,
     musicReviewProgressOfTrack,
+    musicSceneSources,
     musicTracks,
     musicTypedTitle,
     type MusicScenePlaylist,
@@ -147,11 +148,11 @@
    * One frame of the welcome scene on Music, drawn with the app's own surfaces. The playlist builder is open on its
    * review: a desktop opens it as a window over the Music panel, with the folder tree beside the review, and a phone as
    * a page above its bottom bar, with the tree below the track and the playlists in a sheet that Add to playlist opens.
-   * The review saves a local track to a work playlist and a YouTube video to a break playlist. Its way back leaves the
+   * The review saves a local track to a work playlist and a YouTube video, or a second local track on a phone, to a break playlist. Its way back leaves the
    * player, with nothing loaded, which a click on the dimmed app or the phone's bottom bar closes. Then on the Calendar's day, as the Calendar film draws it, an
    * event is dragged out and its panel gives it the Thesis project, its title, and a playlist for the Focus phases. Once
    * the event's Focus starts on its own, the app's notification says the work track autoplays, and when its break
-   * starts, the break video. A phone shows its taps as touches, and a desktop as a mouse pointer that clicks and drags.
+   * starts, the break track. A phone shows its taps as touches, and a desktop as a mouse pointer that clicks and drags.
    * Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
@@ -246,7 +247,7 @@
 
   /** The cards of the review's playlists, the two the scene uses first so they stay in view on a short builder. */
   const CARD_ORDER: readonly MusicScenePlaylist[] = ["workFocus", "breakCalm", "workGanbare", "breakActive"];
-  const SOURCES: readonly MusicSceneSource[] = ["local", "youtube"];
+  const SOURCES = musicSceneSources(mobileShell);
 
   const now = new Date();
   const sceneDate = filmWorkday(now);
@@ -279,7 +280,7 @@
   /** The control the desktop pointer is on; a phone's touch hovers nothing. */
   const hovered = $derived(mobileShell ? null : welcomeCursorHovered(MUSIC_CURSOR_SCRIPT, elapsed));
   const reviewItem = $derived(musicReviewItem(elapsed, mobileShell));
-  const reviewTrack = $derived(musicTracks(reviewItem.source)[reviewItem.row]);
+  const reviewTrack = $derived(musicTracks(reviewItem.source, mobileShell)[reviewItem.row]);
   const reviewProgress = $derived(musicReviewProgress(elapsed, mobileShell));
   const unreviewed = $derived(reviewProgress.total - reviewProgress.reviewed);
   const reviewPlayed = $derived(musicReviewProgressOfTrack(elapsed, mobileShell));
@@ -297,7 +298,7 @@
   const panelOpen = $derived(musicPanelOpen(elapsed, mobileShell));
   const notification = $derived(musicNotification(elapsed, mobileShell));
   const playing = $derived(musicNowPlaying(elapsed, mobileShell));
-  const playingTrack = $derived(playing ? musicTracks(playing.source)[playing.row] : null);
+  const playingTrack = $derived(playing ? musicTracks(playing.source, mobileShell)[playing.row] : null);
   const breakPulse = $derived(0.7 - 0.2 * Math.cos((2 * Math.PI * elapsed) / BREAK_PULSE_MS));
   const eventTitle = $derived(t("vaultSetup.film.writeChapter"));
   /** The event while it is dragged out, typed, and saved. */
@@ -575,7 +576,7 @@
   </div>
   <div class="min-h-0 flex-1 overflow-hidden px-1.5">
     {#each SOURCES as source (source)}
-      {@const tracks = musicTracks(source)}
+      {@const tracks = musicTracks(source, mobileShell)}
       <div class="relative flex h-8 min-w-0 items-center rounded-lg">
         <span class="grid h-8 w-7 shrink-0 place-items-center text-muted-foreground"><ChevronRight size={13} class="rotate-90" /></span>
         <span class="grid h-full w-7 shrink-0 place-items-center">{@render checkbox(false)}</span>

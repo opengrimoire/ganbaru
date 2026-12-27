@@ -139,3 +139,21 @@ export function moveQuickNoteId(
   return next;
 }
 import type { QuickNote } from "$lib/quick-notes/types";
+
+/**
+ * The order to keep card elements in while cards may still move: elements stay where they are, removed ids leave, and
+ * new ids enter after the card that precedes them in the visual order. Moving an element in the document cuts off its
+ * running transition, so the elements take the visual order only once the cards rest.
+ */
+export function quickNoteElementOrder(current: readonly string[], visual: readonly string[]): string[] {
+  const shown = new Set(visual);
+  const next = current.filter((id) => shown.has(id));
+  const placed = new Set(next);
+  visual.forEach((id, index) => {
+    if (placed.has(id)) return;
+    const previous = index > 0 ? next.indexOf(visual[index - 1]!) : -1;
+    next.splice(previous + 1, 0, id);
+    placed.add(id);
+  });
+  return next;
+}

@@ -37,7 +37,7 @@ import type { MusicInspectorDetail, MusicItemListEntry, MusicReviewState } from 
 import { MusicLibraryController, type MusicLibraryControllerApi } from "$lib/music/library/controller.svelte";
 import type { MusicReviewAuditionController } from "$lib/music/review/audition.svelte";
 import { MusicReviewController } from "$lib/music/review/controller.svelte";
-import { buildMusicReviewTree } from "$lib/music/review/tree";
+import { reviewTreeOf } from "$lib/music/review/tree.fixtures";
 import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
 import MusicReviewWorkspace from "./MusicReviewWorkspace.svelte";
 
@@ -53,7 +53,7 @@ function listItem(id: string, reviewState: MusicReviewState): MusicItemListEntry
     id, identityKey: `local:${id}`, sourceKind: "local-file", mediaKind: "audio",
     title: id, artist: "Artist", album: "Album", localRootId: "root",
     relativePath: `${id}.flac`, sourceCollectionIds: ["source"], originalArtworkIdentity: null, artworkOverride: null,
-    youtubeResolutionState: null, durationMs: 1_000, availability: "available", reviewState,
+    youtubeResolutionState: null, spotifyImageId: null, durationMs: 1_000, availability: "available", reviewState,
     discoveredAtMs: 1, updatedAtMs: 1, version: 1, playlistCount: 0, activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0,
     membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null,
   };
@@ -63,7 +63,7 @@ function detail(entry: MusicItemListEntry): MusicInspectorDetail {
   return {
     item: {
       id: entry.id, identityKey: entry.identityKey, sourceKind: entry.sourceKind, mediaKind: entry.mediaKind,
-      youtubeVideoId: null, originalTitle: entry.title, originalArtist: entry.artist, originalAlbum: entry.album,
+      youtubeVideoId: null, spotifyTrackId: null, spotifyImageId: null, originalTitle: entry.title, originalArtist: entry.artist, originalAlbum: entry.album,
       originalTrackNumber: null, originalArtworkIdentity: null, youtubeResolutionState: null,
       titleOverride: null, artistOverride: null, albumOverride: null, artworkOverride: null,
       durationMs: entry.durationMs, availability: entry.availability, reviewState: entry.reviewState,
@@ -94,8 +94,7 @@ function idleAudition(): MusicReviewAuditionController {
     currentSource: null,
     localHasVideo: false,
     currentArtworkUrl: null,
-    youtubePlaybackStarting: false,
-    youtubeKnownDurations: {},
+    tabLoading: false,
     progressMax: 0,
     progressValue: 0,
     snapshot: { durationMs: null, positionMs: 0, rate: 1 },
@@ -128,7 +127,7 @@ describe("MusicReviewWorkspace preparing the next item", () => {
   /** Mounts Review on the middle of three tracks with the last track's artwork load held open. */
   async function mountOnMiddleItem(middleState: MusicReviewState, compact = false) {
     const unordered = [listItem("a", "unreviewed"), listItem("b", middleState), listItem("c", "unreviewed")];
-    const order = buildMusicReviewTree(unordered).flatMap((node) => node.itemIds);
+    const order = reviewTreeOf(unordered).flatMap((node) => node.itemIds);
     const items = order.map((itemId) => unordered.find((entry) => entry.id === itemId)!);
     const [previousId, currentId, nextId] = order as [string, string, string];
     const nextArtwork = deferred<string | null>();
@@ -150,6 +149,7 @@ describe("MusicReviewWorkspace preparing the next item", () => {
       target,
       props: {
         items,
+        tree: reviewTreeOf(items),
         totalCount: items.length,
         library,
         inspector,

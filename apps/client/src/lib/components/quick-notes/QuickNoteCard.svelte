@@ -11,6 +11,7 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
+  import { quickNoteHasBodyText } from "$lib/quick-notes/body-text";
   import { partitionChecklist } from "$lib/quick-notes/checklist";
   import { formatPlaybackTime } from "$lib/music/playback";
   import type { EventColor } from "$lib/calendar/types";
@@ -21,6 +22,7 @@
   import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteImageMosaic from "./QuickNoteImageMosaic.svelte";
+  import QuickNoteCopyTextButton from "./QuickNoteCopyTextButton.svelte";
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
   import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
@@ -44,6 +46,7 @@
     onArchive,
     onUnarchive,
     onTrash,
+    onCopyText,
     onRestore,
     onDelete,
     mobileLayout = false,
@@ -68,6 +71,7 @@
     onArchive: () => void;
     onUnarchive: () => void;
     onTrash: () => void;
+    onCopyText: () => Promise<boolean>;
     onRestore: () => void;
     onDelete: () => void;
     mobileLayout?: boolean;
@@ -201,7 +205,7 @@
       Keyboard users open the note from the card's own button. -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
     <div
-      class={["quick-note-actions flex min-h-9 cursor-default items-center gap-0.5 px-2 pb-1.5", selecting && "pointer-events-none invisible"]}
+      class={["quick-note-actions flex min-h-9 cursor-default items-center px-1 pb-1.5", selecting && "pointer-events-none invisible"]}
       role="toolbar"
       onclick={(event) => { if (event.target === event.currentTarget) onOpen(); }}
     >
@@ -221,6 +225,7 @@
           <button class={actionClass} type="button" aria-label={t("quickNotes.action.trash")} title={t("quickNotes.action.trash")} onclick={onTrash}>
             <Trash2 class="size-3.5" strokeWidth={1.5} />
           </button>
+          <QuickNoteCopyTextButton buttonClass={actionClass} iconClass="size-3.5" disabled={!quickNoteHasBodyText(note)} onCopy={onCopyText} />
         {:else}
           <button class={actionClass} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={onRestore}>
             <RotateCcw class="size-3.5" strokeWidth={1.5} />
@@ -240,10 +245,11 @@
     color: var(--quick-card-fg);
   }
 
+  /* The actions appear without a fade: an opacity transition gives them a compositing layer for its duration, and WebKitGTK
+     can blank the whole card while a fast pointer adds and drops those layers on many cards. */
   @media (hover: hover) and (pointer: fine) {
     .quick-note-actions {
       opacity: 0;
-      transition: opacity 120ms ease;
     }
 
     /* Keyboard focus shows the actions, while a clicked button keeps no hold on them once the pointer leaves. An open color
@@ -254,10 +260,9 @@
       opacity: 1;
     }
 
-    /* Opening a note hides the actions at once instead of fading them as when the pointer leaves. */
+    /* An open note covers the card, whose actions stay hidden under the pointer. */
     :global([data-quick-notes-covered]) .quick-note-card .quick-note-actions {
       opacity: 0;
-      transition: none;
     }
   }
 </style>

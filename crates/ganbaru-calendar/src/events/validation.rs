@@ -14,6 +14,12 @@ pub(super) fn validate_event_create(event: &CalendarEventCreate) -> Result<(), S
     require_non_empty(&event.end_time, "end_time")?;
     require_non_empty(&event.timezone, "timezone")?;
     require_non_empty(&event.calendar_id, "calendar_id")?;
+    if let Some(project_group_id) = &event.project_group_id {
+        require_non_empty(project_group_id, "project_group_id")?;
+        if event.project_id.is_some() {
+            return Err("an event belongs to a project or a project group, not both".into());
+        }
+    }
     if let Some(project_id) = &event.project_id {
         require_non_empty(project_id, "project_id")?;
     }
@@ -66,6 +72,12 @@ pub(super) fn validate_update_field(field: &CalendarEventUpdateField) -> Result<
         CalendarEventUpdateField::EndTime(value) => require_non_empty(value, "end_time"),
         CalendarEventUpdateField::Timezone(value) => require_non_empty(value, "timezone"),
         CalendarEventUpdateField::CalendarId(value) => require_non_empty(value, "calendar_id"),
+        CalendarEventUpdateField::ProjectGroupId(value) => {
+            if let Some(value) = value {
+                require_non_empty(value, "project_group_id")?;
+            }
+            Ok(())
+        }
         CalendarEventUpdateField::ProjectId(value) => {
             if let Some(value) = value {
                 require_non_empty(value, "project_id")?;

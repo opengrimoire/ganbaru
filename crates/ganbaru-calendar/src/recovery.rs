@@ -252,7 +252,12 @@ async fn restore_event(
         .unwrap_or_else(|| BUILTIN_LOCAL_CALENDAR_ID.to_string());
     row.set("calendar_id", Field::Text(calendar.clone()));
     let project = live_reference(conn, "projects", field(&row, "project_id")).await?;
+    let group = match project {
+        Some(_) => None,
+        None => live_reference(conn, "project_groups", field(&row, "project_group_id")).await?,
+    };
     row.set("project_id", project.map_or(Field::Null, Field::Text));
+    row.set("project_group_id", group.map_or(Field::Null, Field::Text));
     let component = live_reference(conn, "icalendar_components", field(&row, COMPONENT_ID)).await?;
     row.set(COMPONENT_ID, component.map_or(Field::Null, Field::Text));
     if let Some(uid) = row.text("source_uid").map(str::to_string)

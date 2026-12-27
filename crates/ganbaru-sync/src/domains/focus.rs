@@ -1,8 +1,11 @@
 //! Focus history and activity adapter: enumerated values and identifiers the column types cannot
 //! express, and the hook that reports Focus changes so the app refreshes its native projections.
 
+use std::collections::BTreeSet;
+
 use ganbaru_sync_contracts::bounds::MAX_TEXT_FIELD_BYTES;
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
+use serde::Deserialize;
 use sqlx::SqliteConnection;
 
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
@@ -25,6 +28,12 @@ pub const MAX_RHYTHM_STEPS: usize = 12;
 
 /// Most pauses Focus keeps on one segment.
 pub const MAX_SEGMENT_PAUSES: usize = 1024;
+
+/// Most phases of its open run a device publishes with its activity.
+pub const MAX_ACTIVITY_SEGMENTS: usize = 64;
+
+/// Most characters of the published phases of an open run.
+pub const MAX_ACTIVITY_SEGMENTS_CHARS: usize = 64 * 1024;
 
 /// Change topic of every Focus table, so the app refreshes Focus once per apply.
 pub const TOPIC: &str = "focus";
@@ -60,6 +69,8 @@ pub mod allowed {
     /// `pomodoro_segments.status` of a published segment. A segment replicates only with its
     /// closed run, and closing a run ends its active segment in the same transaction.
     pub const PUBLISHED_SEGMENT_STATUSES: &[&str] = &["completed", "interrupted"];
+    /// Status of a phase of an open run, as `pomodoro_device_activity.segments_json` holds it.
+    pub const ACTIVITY_SEGMENT_STATUSES: &[&str] = &["active", "completed", "interrupted"];
     /// `pomodoro_segments.end_reason`.
     pub const SEGMENT_END_REASONS: &[&str] = &[
         "completed",
@@ -199,8 +210,91 @@ fn validate_run_event(group: GroupId, value: &Value) -> Result<(), AdapterError>
     optional_one_of(phase, allowed::PHASES, "focus run event phase")
 }
 
+/// One phase of an open run, as `segments_json` publishes it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivitySegment {
+    id: String,
+    event_date: String,
+    rhythm_position: i64,
+    phase: String,
+    status: String,
+    planned_start_ms: i64,
+    planned_end_ms: i64,
+    actual_start_ms: i64,
+    actual_end_ms: Option<i64>,
+    chosen_duration_ms: i64,
+    pauses: Vec<ActivityPause>,
+}
+
+/// One pause of an [`ActivitySegment`].
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivityPause {
+    started_at_ms: i64,
+    ended_at_ms: Option<i64>,
+    reason: String,
+}
+
+/// Whether an interval starts at or after the epoch and does not end before it starts.
+fn ordered(start_ms: i64, end_ms: Option<i64>) -> bool {
+    start_ms >= 0 && end_ms.is_none_or(|end_ms| end_ms >= start_ms)
+}
+
+impl ActivityPause {
+    fn is_valid(&self) -> bool {
+        ordered(self.started_at_ms, self.ended_at_ms)
+            && allowed::PAUSE_REASONS.contains(&self.reason.as_str())
+    }
+}
+
+impl ActivitySegment {
+    /// An active phase has no end, and every other one has.
+    fn is_valid(&self) -> bool {
+        !self.id.trim().is_empty()
+            && !self.event_date.trim().is_empty()
+            && self.rhythm_position > 0
+            && self.chosen_duration_ms >= 0
+            && allowed::PHASES.contains(&self.phase.as_str())
+            && allowed::ACTIVITY_SEGMENT_STATUSES.contains(&self.status.as_str())
+            && (self.status == "active") == self.actual_end_ms.is_none()
+            && ordered(self.planned_start_ms, Some(self.planned_end_ms))
+            && ordered(self.actual_start_ms, self.actual_end_ms)
+            && self.pauses.len() <= MAX_SEGMENT_PAUSES
+            && self.pauses.iter().all(ActivityPause::is_valid)
+    }
+}
+
+/// The phases of an open run hold at least one phase, name each phase once, and end with the
+/// only one that may be active.
+fn validate_activity_segments(value: &Value) -> Result<(), AdapterError> {
+    const INVALID: AdapterError = AdapterError("focus activity segments");
+    let [segments] = fields(value, "focus activity segments")?;
+    let json = match segments {
+        Field::Null => return Ok(()),
+        Field::Text(json) => json,
+        _ => return Err(INVALID),
+    };
+    let segments: Vec<ActivitySegment> = serde_json::from_str(json).map_err(|_| INVALID)?;
+    let ids: BTreeSet<&str> = segments.iter().map(|segment| segment.id.as_str()).collect();
+    let Some((_, earlier)) = segments.split_last() else {
+        return Err(INVALID);
+    };
+    if segments.len() > MAX_ACTIVITY_SEGMENTS
+        || ids.len() != segments.len()
+        || !segments.iter().all(ActivitySegment::is_valid)
+        || earlier.iter().any(|segment| segment.status == "active")
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
 /// An idle row names no run; a running row names its run and phase times.
 fn validate_activity(group: GroupId, value: &Value) -> Result<(), AdapterError> {
+    if group == activity_group::SEGMENTS {
+        return validate_activity_segments(value);
+    }
     if group != activity_group::ACTIVITY {
         return Ok(());
     }
@@ -320,6 +414,8 @@ pub fn with_hooks(hooks: Hooks) -> Hooks {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::codec::OwnedRow;
     use crate::manifest::vault::focus::COUNT_RHYTHMS;
@@ -359,6 +455,72 @@ mod tests {
         assert!(activity("focus", text(" "), 10, 20).is_err());
         assert!(activity("napping", Field::Null, 10, 20).is_err());
         assert!(activity("focus", text("run-1"), 20, 10).is_err());
+    }
+
+    fn activity_segments(segments: &serde_json::Value) -> Result<(), AdapterError> {
+        FocusAdapter.validate(
+            DEVICE_ACTIVITY_TABLE,
+            activity_group::SEGMENTS,
+            &value(vec![text(&segments.to_string())]),
+        )
+    }
+
+    #[test]
+    fn focus_activity_segments_describe_one_open_run() {
+        let segment = |id: &str, status: &str, ended: Option<i64>| {
+            json!({
+                "id": id, "eventDate": "2027-01-05", "rhythmPosition": 1, "phase": "focus",
+                "status": status, "plannedStartMs": 10, "plannedEndMs": 40, "actualStartMs": 10,
+                "actualEndMs": ended, "chosenDurationMs": 30,
+                "pauses": [{ "startedAtMs": 20, "endedAtMs": 25, "reason": "manual" }],
+            })
+        };
+        let done = segment("a", "completed", Some(40));
+        let active = segment("b", "active", None);
+        assert_eq!(activity_segments(&json!([done, active])), Ok(()));
+        assert_eq!(
+            FocusAdapter.validate(
+                DEVICE_ACTIVITY_TABLE,
+                activity_group::SEGMENTS,
+                &value(vec![Field::Null]),
+            ),
+            Ok(())
+        );
+        let changed = |key: &str, value: serde_json::Value| {
+            let mut segment = active.clone();
+            segment[key] = value;
+            json!([segment])
+        };
+        for invalid in [
+            json!([]),
+            json!({}),
+            json!([active, done]),
+            json!([done, done]),
+            changed("id", json!(" ")),
+            changed("phase", json!("nap")),
+            changed("status", json!("planned")),
+            changed("status", json!("completed")),
+            changed("actualEndMs", json!(40)),
+            changed("plannedEndMs", json!(5)),
+            changed("rhythmPosition", json!(0)),
+            changed(
+                "pauses",
+                json!([{ "startedAtMs": 20, "endedAtMs": 5, "reason": "idle" }]),
+            ),
+            changed(
+                "pauses",
+                json!([{ "startedAtMs": 20, "endedAtMs": null, "reason": "nap" }]),
+            ),
+        ] {
+            assert!(activity_segments(&invalid).is_err(), "{invalid}");
+        }
+        let many = |count: usize| {
+            (0..count)
+                .map(|index| segment(&format!("segment-{index}"), "completed", Some(40)))
+                .collect::<serde_json::Value>()
+        };
+        assert_eq!(activity_segments(&many(MAX_ACTIVITY_SEGMENTS)), Ok(()));
+        assert!(activity_segments(&many(MAX_ACTIVITY_SEGMENTS + 1)).is_err());
     }
 
     #[test]

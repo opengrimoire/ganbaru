@@ -1,9 +1,20 @@
-import type { MusicItemListEntry } from "$lib/music/library/contracts";
+import type { MusicTabService } from "$lib/api/music";
+import type { MusicItemListEntry, MusicSourceCollection } from "$lib/music/library/contracts";
+import {
+  musicDeviceRootGroups,
+  musicPathSegments,
+  ONLINE_SOURCE_SERVICES,
+  type MusicSourceLocalGroups,
+} from "$lib/music/sources/browser";
+
+/** The heading over the online services, where music from any of them is added. */
+export const MUSIC_REVIEW_ONLINE_ID = "review-online";
 
 export interface MusicReviewTreeNode {
   id: string;
+  /** A heading only groups folders by where they come from: it cannot be selected and the search skips its name. */
+  kind: "heading" | "folder";
   name: string;
-  path: string;
   itemIds: string[];
   directItems: MusicItemListEntry[];
   children: MusicReviewTreeNode[];
@@ -26,66 +37,105 @@ export interface MusicReviewSelectionSummary {
   hiddenContextCount: number;
 }
 
+/** Where the review tree places tracks, with localized names. */
+export interface MusicReviewTreeSources {
+  collections: readonly MusicSourceCollection[];
+  localGroups: MusicSourceLocalGroups;
+  names: Record<MusicTabService | "online" | "unlinkedFiles", string>;
+  /** Whether online services without tracks show too, so that music can be added to them. */
+  emptyServices: boolean;
+}
+
 interface MutableNode {
   id: string;
   name: string;
-  path: string;
   directItems: MusicItemListEntry[];
   children: Map<string, MutableNode>;
 }
 
-function folder(id: string, name: string, path: string): MutableNode {
-  return { id, name, path, directItems: [], children: new Map() };
-}
-
-function normalizedSegments(relativePath: string | null | undefined): string[] {
-  if (!relativePath) return [];
-  return relativePath.replaceAll("\\", "/").split("/").map((part) => part.trim()).filter(Boolean);
+function folder(id: string, name: string): MutableNode {
+  return { id, name, directItems: [], children: new Map() };
 }
 
 /** One shared collator: building Intl state per comparison dominates sorting large libraries. */
 const reviewTreeCollator = new Intl.Collator(undefined, { sensitivity: "base" });
 
-function freezeNode(node: MutableNode): MusicReviewTreeNode {
-  const children = [...node.children.values()]
+function freezeFolders(nodes: Iterable<MutableNode>): MusicReviewTreeNode[] {
+  return [...nodes]
     .sort((left, right) => reviewTreeCollator.compare(left.name, right.name))
-    .map(freezeNode);
+    .map((node) => freezeFolder(node));
+}
+
+function freezeFolder(node: MutableNode): MusicReviewTreeNode {
+  const children = freezeFolders(node.children.values());
   const directItems = [...node.directItems].sort((left, right) => reviewTreeCollator.compare(left.title, right.title));
   return {
     id: node.id,
+    kind: "folder",
     name: node.name,
-    path: node.path,
     directItems,
     children,
     itemIds: [...directItems.map((item) => item.id), ...children.flatMap((child) => child.itemIds)],
   };
 }
 
-/** Projects review items into stable local-folder and online-source trees. */
-export function buildMusicReviewTree(items: readonly MusicItemListEntry[]): MusicReviewTreeNode[] {
-  const local = folder("review-root:local", "Music", "");
-  const online = folder("review-root:online", "Online", "online");
+function heading(id: string, name: string, children: MusicReviewTreeNode[]): MusicReviewTreeNode[] {
+  if (children.length === 0) return [];
+  return [{ id, kind: "heading", name, directItems: [], children, itemIds: children.flatMap((child) => child.itemIds) }];
+}
+
+/**
+ * Projects review items into one heading per device with its local folders, then the local files of no listed folder,
+ * then the online services under their own heading. Every track has one place, so a folder linked on several devices
+ * shows under this device, or under the first other device when this one has no folder for it.
+ */
+export function buildMusicReviewTree(
+  items: readonly MusicItemListEntry[],
+  { collections, localGroups, names, emptyServices }: MusicReviewTreeSources,
+): MusicReviewTreeNode[] {
+  const roots = new Map<string, MutableNode>();
+  const devices = musicDeviceRootGroups(collections, localGroups).map((device) => {
+    const folders: MutableNode[] = [];
+    for (const { localRootId, name } of device.roots) {
+      if (roots.has(localRootId)) continue;
+      const root = folder(`review-folder:${localRootId}`, name);
+      roots.set(localRootId, root);
+      folders.push(root);
+    }
+    return { ...device, folders };
+  });
+  const unlinked = folder("review-folder:unlinked", names.unlinkedFiles);
+  const services = ONLINE_SOURCE_SERVICES.map(({ itemKind, sourceType }) => ({
+    itemKind,
+    sourceType,
+    node: folder(`review-service:${sourceType}`, names[sourceType]),
+  }));
   for (const item of items) {
-    if (item.sourceKind === "youtube-video") {
-      online.directItems.push(item);
+    const service = services.find(({ itemKind }) => itemKind === item.sourceKind);
+    if (service) {
+      service.node.directItems.push(item);
       continue;
     }
-    const segments = normalizedSegments(item.relativePath);
-    segments.pop();
-    let parent = local;
-    let path = "";
-    for (const segment of segments) {
-      path = path ? `${path}/${segment}` : segment;
+    let parent = roots.get(item.localRootId ?? "") ?? unlinked;
+    for (const segment of musicPathSegments(item.relativePath).slice(0, -1)) {
       let child = parent.children.get(segment);
       if (!child) {
-        child = folder(`review-folder:${path}`, segment, path);
+        child = folder(`${parent.id}/${segment}`, segment);
         parent.children.set(segment, child);
       }
       parent = child;
     }
     parent.directItems.push(item);
   }
-  return [local, online].filter((node) => node.directItems.length > 0 || node.children.size > 0).map(freezeNode);
+  const hasTracks = (node: MutableNode): boolean => node.directItems.length > 0 || node.children.size > 0;
+  return [
+    ...devices.flatMap(({ deviceId, name, folders }) =>
+      heading(`review-device:${deviceId ?? ""}`, name, freezeFolders(folders.filter(hasTracks)))),
+    ...freezeFolders([unlinked].filter(hasTracks)),
+    ...heading(MUSIC_REVIEW_ONLINE_ID, names.online, services
+      .filter(({ node }) => emptyServices || hasTracks(node))
+      .map(({ node }) => freezeFolder(node))),
+  ];
 }
 
 /** Returns tracks in the same folder-first, title-sorted order shown by the review tree. */
@@ -148,22 +198,6 @@ export function nextPendingMusicReviewSelectionItemId(
 }
 
 /** Summarizes a tree selection without repeating descendant folder names. */
-export function summarizeMusicReviewSelection(
-  items: readonly MusicItemListEntry[],
-  selectedItemIds: ReadonlySet<string>,
-  selectedFolderIds: ReadonlySet<string>,
-  contextLimit = 2,
-): MusicReviewSelectionSummary {
-  return summarizeMusicReviewTreeSelection(
-    buildMusicReviewTree(items),
-    items,
-    selectedItemIds,
-    selectedFolderIds,
-    contextLimit,
-  );
-}
-
-/** Summarizes a selection from an existing Review tree projection. */
 export function summarizeMusicReviewTreeSelection(
   tree: readonly MusicReviewTreeNode[],
   items: readonly MusicItemListEntry[],
@@ -212,6 +246,23 @@ export function musicReviewTreeFolderIds(
     for (const node of entries) {
       ids.add(node.id);
       visit(node.children);
+    }
+  };
+  visit(nodes);
+  return ids;
+}
+
+/** Returns the folders that may stay marked as selected: those with tracks, all of them selected. */
+export function musicReviewTreeFullySelectedFolderIds(
+  nodes: readonly MusicReviewTreeNode[],
+  folderIds: ReadonlySet<string>,
+  selectedItemIds: ReadonlySet<string>,
+): Set<string> {
+  const ids = new Set<string>();
+  const visit = (entries: readonly MusicReviewTreeNode[]): void => {
+    for (const { id, itemIds, children } of entries) {
+      if (folderIds.has(id) && itemIds.length > 0 && itemIds.every((itemId) => selectedItemIds.has(itemId))) ids.add(id);
+      visit(children);
     }
   };
   visit(nodes);
@@ -280,8 +331,12 @@ function recordWholeFolderMatches(node: MusicReviewTreeNode, matchingItemIds: Ma
   for (const child of node.children) recordWholeFolderMatches(child, matchingItemIds);
 }
 
+function reviewTreeNameMatches(node: MusicReviewTreeNode, query: string): boolean {
+  return node.kind === "folder" && node.name.toLocaleLowerCase().includes(query);
+}
+
 function reviewTreeMatchCount(node: MusicReviewTreeNode, query: string): number {
-  return Number(node.name.toLocaleLowerCase().includes(query))
+  return Number(reviewTreeNameMatches(node, query))
     + node.directItems.filter((item) => reviewTreeItemMatches(item, query)).length
     + node.children.reduce((total, child) => total + reviewTreeMatchCount(child, query), 0);
 }
@@ -296,7 +351,7 @@ function searchReviewTreeNode(
   depth: number,
   matchingItemIds: Map<string, readonly string[]>,
 ): ReviewTreeNodeSearchResult {
-  if (node.name.toLocaleLowerCase().includes(query)) {
+  if (reviewTreeNameMatches(node, query)) {
     recordWholeFolderMatches(node, matchingItemIds);
     return {
       rows: flattenMusicReviewTree([node], musicReviewTreeFolderIds([node]), depth),

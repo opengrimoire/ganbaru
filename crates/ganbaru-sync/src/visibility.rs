@@ -1102,7 +1102,7 @@ impl Visibility {
         if self.no_late {
             return Ok(false);
         }
-        exclusion::created_late(conn, table, key).await
+        exclusion::created_late_anywhere(conn, table, key).await
     }
 
     /// Whether a live row is hidden as a late change of a removed device.

@@ -1,10 +1,12 @@
 /**
  * Music assignment drafts of the event panel: loading the event's snapshot and override assignments
- * (or a copy of the project defaults for a new event), adopting a new project's defaults, tracking
+ * (or a copy of the defaults of its place for a new event), adopting the defaults of a new place, tracking
  * edits against the saved drafts, and discarding responses that a newer load or edit superseded.
  */
 import { getMusicContextAssignments, getMusicPlaylistSummaries } from "$lib/music/platform-library";
 import { completeMusicAssignmentDrafts, musicAssignmentDraftsEqual } from "$lib/music/assignment-draft";
+import type { EventPlace } from "$lib/calendar/event-place";
+import { eventDefaultMusicOwner } from "$lib/projects/event-defaults";
 import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
 import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
 
@@ -15,18 +17,26 @@ export interface EventPanelMusicAssignmentsControllerOptions {
   initKey: () => string;
   /** Event, or series an occurrence belongs to, whose assignments the panel edits; null for a new event. */
   eventId: () => string | null;
-  projectId: () => string | undefined;
+  /** Project or group the event belongs to, if any. */
+  place: () => EventPlace;
 }
 
-function copiedProjectSnapshot(
+function copiedDefaults(
   assignments: readonly MusicContextAssignmentDraft[],
-  projectId: string,
+  ownerId: string,
 ): MusicContextAssignmentDraft[] {
   return completeMusicAssignmentDrafts(assignments).map((assignment) => ({
     ...assignment,
     provenanceKind: "copied-project",
-    provenanceId: projectId,
+    provenanceId: ownerId,
   }));
+}
+
+/** Copies the default music of a place, or returns null for events without a project while they have none. */
+async function placeDefaults(place: EventPlace): Promise<MusicContextAssignmentDraft[] | null> {
+  const owner = eventDefaultMusicOwner(place);
+  const assignments = await getMusicContextAssignments(owner.kind, owner.id);
+  return place.kind === "none" && assignments.length === 0 ? null : copiedDefaults(assignments, owner.id);
 }
 
 /** Owns the event panel's Music snapshot and override drafts, their saved copies, and the playlists. */
@@ -61,18 +71,13 @@ export class EventPanelMusicAssignmentsController {
     this.musicAssignmentsLoading = true;
     this.musicAssignmentsError = null;
     const eventId = this.options.eventId();
-    const projectId = this.options.projectId();
+    const place = this.options.place();
     const assignmentRequests = eventId
       ? Promise.all([
           getMusicContextAssignments("event-snapshot", eventId),
           getMusicContextAssignments("event-override", eventId),
         ])
-      : projectId
-        ? getMusicContextAssignments("project-default", projectId).then((assignments) => [
-            copiedProjectSnapshot(assignments, this.options.projectId() as string),
-            [],
-          ] as const)
-        : Promise.resolve([[], []] as const);
+      : placeDefaults(place).then((defaults) => [defaults ?? [], []] as const);
     const [assignmentResult, playlistResult] = await Promise.allSettled([
       assignmentRequests,
       getMusicPlaylistSummaries(Date.now(), 0, 500),
@@ -98,27 +103,22 @@ export class EventPanelMusicAssignmentsController {
     this.musicAssignmentsLoading = false;
   }
 
-  async adoptProjectMusicSnapshot(projectId: string | undefined): Promise<void> {
+  /** Replaces the snapshot with the default music of a newly selected place. An existing event taken out of its place gets none. */
+  async adoptPlaceMusicSnapshot(place: EventPlace): Promise<void> {
     if (!this.options.available) return;
     const generation = ++this.musicSnapshotGeneration;
     this.musicAssignmentsLoading = true;
     this.musicAssignmentsError = null;
     try {
-      const [assignments, playlists] = await Promise.all([
-        projectId ? getMusicContextAssignments("project-default", projectId) : Promise.resolve([]),
+      const [defaults, playlists] = await Promise.all([
+        place.kind === "none" && this.options.eventId() !== null ? Promise.resolve(null) : placeDefaults(place),
         this.musicPlaylists.length === 0
           ? getMusicPlaylistSummaries(Date.now(), 0, 500)
           : Promise.resolve(this.musicPlaylists),
       ]);
       if (generation !== this.musicSnapshotGeneration) return;
       this.musicPlaylists = playlists;
-      this.musicSnapshots = projectId
-        ? copiedProjectSnapshot(assignments, projectId)
-        : completeMusicAssignmentDrafts([]).map((assignment) => ({
-            ...assignment,
-            provenanceKind: "copied-project" as const,
-            provenanceId: null,
-          }));
+      this.musicSnapshots = defaults ?? completeMusicAssignmentDrafts([], "copied-project", null);
     } catch (cause) {
       if (generation !== this.musicSnapshotGeneration) return;
       this.musicAssignmentsError = cause instanceof Error ? cause.message : String(cause);

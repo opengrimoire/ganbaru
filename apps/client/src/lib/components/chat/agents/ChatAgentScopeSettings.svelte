@@ -57,10 +57,11 @@
   let pending = $state(false);
   let error = $state<string | null>(null);
 
-  const shownAccess = $derived(access ?? effective?.access ?? "ask");
+  /** What applies here, which can be narrower than `access` when another person set it. */
+  const shownAccess = $derived(effective?.access ?? access ?? "ask");
   const options = $derived(chatAccessOptions(t, { ownAvailable, markDefault }));
-  /** Where the shown access comes from, while the scope sets none of its own. */
-  const inheritedFrom = $derived(effective && access === null ? chatAccessSourceLabel(t, effective.source) : null);
+  /** Where the shown access comes from, while it is not the scope's own. */
+  const inheritedFrom = $derived(effective && access !== shownAccess ? chatAccessSourceLabel(t, effective.source) : null);
   const dirty = $derived(draft !== instructions);
   const tooLong = $derived(draft.length > CHAT_AGENT_INSTRUCTIONS_LIMIT);
 
@@ -89,7 +90,7 @@
 
   function chooseAccess(value: string): void {
     const next = options.find((option) => option.value === value && !option.disabled)?.value;
-    if (!next || next === access) return;
+    if (!next || (next === access && next === shownAccess)) return;
     void save({ access: next, instructions });
   }
 

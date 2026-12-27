@@ -5,6 +5,7 @@ use crate::{
     MusicItemAvailability, MusicListeningOutcome, MusicListeningUpdate, MusicRepeatMode,
     MusicSelectionKind, MusicWeight,
 };
+use ganbaru_sync::domains::music::is_spotify_id;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -48,6 +49,9 @@ pub struct SessionPolicy {
     pub repeat_mode: MusicRepeatMode,
     pub online: bool,
     pub browser_host: bool,
+    pub tab_players: TabPlayers,
+    /// Whether the last observation came from an advertisement instead of the selected source.
+    pub ad: bool,
     pub issue: Option<SessionIssue>,
     pub error: Option<String>,
     #[cfg(not(target_os = "ios"))]
@@ -108,6 +112,8 @@ impl SessionPolicy {
             repeat_mode: MusicRepeatMode::Off,
             online: true,
             browser_host: false,
+            tab_players: TabPlayers::initial(),
+            ad: false,
             issue: None,
             error: None,
             #[cfg(not(target_os = "ios"))]
@@ -153,16 +159,32 @@ impl SessionPolicy {
         if !entry.bound {
             return Some(SkipReason::UnboundRoot);
         }
+        let playable = match entry.backend.tab_service() {
+            None => true,
+            Some(TabService::Youtube) => entry.source.video_id.as_deref().is_some_and(is_video_id),
+            Some(TabService::Spotify) => {
+                entry.source.track_id.as_deref().is_some_and(is_spotify_id)
+            }
+        };
+        if !playable {
+            return Some(SkipReason::InvalidSource);
+        }
         if entry.source.kind != SourceKind::LocalFile && !self.online {
             return Some(SkipReason::Offline);
-        }
-        if entry.embedding_blocked {
-            return Some(SkipReason::EmbeddingBlocked);
         }
         if entry.availability != MusicItemAvailability::Available || self.failed.contains(&index) {
             return Some(SkipReason::Unavailable);
         }
-        None
+        // Checked last, so this reason alone means that a connected browser would play the entry.
+        match entry.backend.tab_service() {
+            Some(service) if self.tab_players.get(service) != TabPlayer::Connected => {
+                Some(match service {
+                    TabService::Youtube => SkipReason::YoutubePlayerUnavailable,
+                    TabService::Spotify => SkipReason::SpotifyPlayerUnavailable,
+                })
+            }
+            _ => None,
+        }
     }
 
     pub fn eligible(&self, now_ms: i64) -> Vec<usize> {
@@ -201,9 +223,11 @@ impl SessionPolicy {
             status: self.status,
             position_ms: self.position_ms,
             duration_ms: self.duration_ms,
+            ad: self.ad,
+            tab_players: self.tab_players,
             volume: self.selection_volume.unwrap_or(self.volume),
             muted: self.muted,
-            rate: self.selection_rate.unwrap_or(self.rate),
+            rate: self.effective_rate(),
             order: self.order,
             repeat_mode: self.repeat_mode,
             owner: self.owner,
@@ -233,16 +257,63 @@ impl SessionPolicy {
         (self.random_state >> 11) as f64 / ((1_u64 << 53) as f64)
     }
 
-    fn rebuild_shuffle(&mut self, eligible: &[usize], avoid: Option<usize>) {
-        self.shuffle = eligible
-            .iter()
-            .copied()
-            .filter(|index| Some(*index) != avoid)
+    /// Returns whether an entry has its turn in a shuffle pass. Entries that only wait for the tab
+    /// player keep their place, so they play once a browser connects.
+    fn in_shuffle_pass(&self, index: usize, now_ms: i64) -> bool {
+        matches!(
+            self.skip_reason(index, false, now_ms),
+            None | Some(
+                SkipReason::YoutubePlayerUnavailable | SkipReason::SpotifyPlayerUnavailable
+            )
+        )
+    }
+
+    fn rebuild_shuffle(&mut self, avoid: Option<usize>, now_ms: i64) {
+        self.shuffle = (0..self.queue.len())
+            .filter(|index| Some(*index) != avoid && self.in_shuffle_pass(*index, now_ms))
             .collect();
         for index in (1..self.shuffle.len()).rev() {
             let other = (self.draw() * (index + 1) as f64).floor() as usize;
             self.shuffle.swap(index, other);
         }
+    }
+
+    fn next_in_shuffle(&self, eligible: &[usize]) -> Option<usize> {
+        self.shuffle
+            .iter()
+            .copied()
+            .find(|index| eligible.binary_search(index).is_ok())
+    }
+
+    fn explicit_index(&self, item: &str) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|entry| entry.item_id.as_deref().unwrap_or(&entry.source.identity) == item)
+    }
+
+    /// Returns what a queue that went through [`Self::initial`] waits for when it cannot start as
+    /// asked, only because its browser tab cannot play.
+    pub fn start_waits_for_tab_player(
+        &self,
+        explicit_item: Option<&str>,
+        now_ms: i64,
+    ) -> Option<SessionIssue> {
+        explicit_item
+            .and_then(|id| self.explicit_index(id))
+            .and_then(|index| self.tab_player_issue(index, true, now_ms))
+            .or_else(|| {
+                self.issue
+                    .filter(|issue| self.current.is_none() && issue.is_tab_player())
+            })
+    }
+
+    /// Keeps the current playback and names what the refused start needs.
+    pub fn refuse_start(&mut self, issue: SessionIssue) -> Transition {
+        self.issue = Some(issue);
+        self.finish(Transition {
+            changed: true,
+            ..Transition::default()
+        })
     }
 
     pub fn initial(
@@ -253,11 +324,7 @@ impl SessionPolicy {
         now_ms: i64,
     ) -> Transition {
         self.autoplay_requested = autoplay;
-        let explicit = explicit_item.and_then(|id| {
-            self.queue
-                .iter()
-                .position(|entry| entry.item_id.as_deref().unwrap_or(&entry.source.identity) == id)
-        });
+        let explicit = explicit_item.and_then(|id| self.explicit_index(id));
         let eligible = self.eligible(now_ms);
         let avoid = avoid_item.and_then(|id| {
             self.queue
@@ -275,10 +342,8 @@ impl SessionPolicy {
             let draw = self.draw();
             select_mix(&self.queue, &eligible, &self.recent, draw)
         } else if self.order == PlaybackOrder::Shuffle {
-            self.rebuild_shuffle(&eligible, avoid);
-            self.shuffle
-                .first()
-                .copied()
+            self.rebuild_shuffle(avoid, now_ms);
+            self.next_in_shuffle(&eligible)
                 .or_else(|| eligible.first().copied())
         } else {
             eligible
@@ -291,7 +356,7 @@ impl SessionPolicy {
         let mut transition = Transition::default();
         if let Some(index) = selected {
             if self.order == PlaybackOrder::Shuffle && explicit.is_some() {
-                self.rebuild_shuffle(&eligible, Some(index));
+                self.rebuild_shuffle(Some(index), now_ms);
             }
             self.select(
                 index,
@@ -302,7 +367,7 @@ impl SessionPolicy {
                 &mut transition,
             );
         } else {
-            self.no_eligible(&mut transition);
+            self.no_eligible(now_ms, &mut transition);
         }
         self.finish(transition)
     }
@@ -355,6 +420,18 @@ impl SessionPolicy {
         self.load_effect(autoplay, transition);
     }
 
+    /// Returns the speed of the current entry. Spotify plays music only at its own speed.
+    fn effective_rate(&self) -> f64 {
+        if self
+            .current_entry()
+            .is_some_and(|entry| entry.backend == SessionBackend::SpotifyTab)
+        {
+            1.0
+        } else {
+            self.selection_rate.unwrap_or(self.rate)
+        }
+    }
+
     fn load_effect(&mut self, autoplay: bool, transition: &mut Transition) {
         let Some(entry) = self.current_entry() else {
             return;
@@ -362,13 +439,26 @@ impl SessionPolicy {
         let source = entry.source.clone();
         let backend = entry.backend;
         let volume = self.selection_volume.unwrap_or(self.volume);
-        let rate = self.selection_rate.unwrap_or(self.rate);
-        let autoplay = autoplay && (backend != SessionBackend::Browser || self.browser_host);
+        let rate = self.effective_rate();
+        let blocked = match backend {
+            SessionBackend::NativeAudio => None,
+            SessionBackend::Browser => {
+                (!self.browser_host).then_some(SessionIssue::BrowserHostUnavailable)
+            }
+            SessionBackend::YoutubeTab | SessionBackend::SpotifyTab => backend
+                .tab_service()
+                .and_then(|service| self.tab_players.issue(service)),
+        };
+        let autoplay = autoplay && blocked.is_none();
         self.autoplay_requested = autoplay;
-        if backend == SessionBackend::Browser && !self.browser_host {
+        self.ad = false;
+        if blocked.is_some() {
             self.status = SessionStatus::Paused;
-            self.issue = Some(SessionIssue::BrowserHostUnavailable);
+            self.issue = blocked;
         } else {
+            if self.issue.is_some_and(SessionIssue::is_tab_player) {
+                self.issue = None;
+            }
             self.status = if autoplay {
                 SessionStatus::Loading
             } else {
@@ -389,9 +479,32 @@ impl SessionPolicy {
         transition.changed = true;
     }
 
-    fn no_eligible(&mut self, transition: &mut Transition) {
+    /// Names why nothing in the queue can play. An entry that only waits for the tab player makes
+    /// that player the reason, since the user can bring it back.
+    fn nothing_to_play(&self, now_ms: i64) -> SessionIssue {
+        (0..self.queue.len())
+            .find_map(|index| self.tab_player_issue(index, false, now_ms))
+            .unwrap_or(SessionIssue::NoEligibleItems)
+    }
+
+    /// Returns what the browser tab of the entry needs, when that is all the entry waits for.
+    pub fn tab_player_issue(
+        &self,
+        index: usize,
+        explicit: bool,
+        now_ms: i64,
+    ) -> Option<SessionIssue> {
+        let service = match self.skip_reason(index, explicit, now_ms)? {
+            SkipReason::YoutubePlayerUnavailable => TabService::Youtube,
+            SkipReason::SpotifyPlayerUnavailable => TabService::Spotify,
+            _ => return None,
+        };
+        self.tab_players.issue(service)
+    }
+
+    fn no_eligible(&mut self, now_ms: i64, transition: &mut Transition) {
         self.status = SessionStatus::Paused;
-        self.issue = Some(SessionIssue::NoEligibleItems);
+        self.issue = Some(self.nothing_to_play(now_ms));
         transition.effects.push(SessionEffect::Pause {
             generation: self.generation,
         });
@@ -426,10 +539,10 @@ impl SessionPolicy {
     pub fn advance_restored(&mut self, now_ms: i64) -> Transition {
         let mut transition = Transition::default();
         let eligible = self.eligible(now_ms);
-        let next = self.next_index(false, &eligible).or_else(|| {
+        let next = self.next_index(false, &eligible, now_ms).or_else(|| {
             if self.order == PlaybackOrder::Shuffle {
-                self.rebuild_shuffle(&eligible, self.current);
-                self.shuffle.first().copied()
+                self.rebuild_shuffle(self.current, now_ms);
+                self.next_in_shuffle(&eligible)
             } else {
                 eligible
                     .iter()
@@ -440,12 +553,12 @@ impl SessionPolicy {
         });
         match next {
             Some(index) => self.select(index, false, true, false, now_ms, &mut transition),
-            None => self.no_eligible(&mut transition),
+            None => self.no_eligible(now_ms, &mut transition),
         }
         self.finish(transition)
     }
 
-    fn next_index(&mut self, automatic: bool, eligible: &[usize]) -> Option<usize> {
+    fn next_index(&mut self, automatic: bool, eligible: &[usize], now_ms: i64) -> Option<usize> {
         if automatic
             && self.repeat_mode == MusicRepeatMode::One
             && self.order != PlaybackOrder::Mix
@@ -461,14 +574,17 @@ impl SessionPolicy {
                     select_mix(&self.queue, eligible, &self.recent, draw)
                 }
                 PlaybackOrder::Shuffle => {
-                    self.shuffle
-                        .retain(|index| eligible.contains(index) && Some(*index) != self.current);
-                    if self.shuffle.is_empty()
+                    let mut remaining = std::mem::take(&mut self.shuffle);
+                    remaining.retain(|index| {
+                        Some(*index) != self.current && self.in_shuffle_pass(*index, now_ms)
+                    });
+                    self.shuffle = remaining;
+                    if self.next_in_shuffle(eligible).is_none()
                         && (self.current.is_none() || self.repeat_mode != MusicRepeatMode::Off)
                     {
-                        self.rebuild_shuffle(eligible, self.current);
+                        self.rebuild_shuffle(self.current, now_ms);
                     }
-                    self.shuffle.first().copied().or_else(|| {
+                    self.next_in_shuffle(eligible).or_else(|| {
                         (self.repeat_mode != MusicRepeatMode::Off)
                             .then_some(self.current)
                             .flatten()
@@ -490,7 +606,7 @@ impl SessionPolicy {
 
     fn advance(&mut self, automatic: bool, now_ms: i64, transition: &mut Transition) {
         let eligible = self.eligible(now_ms);
-        if let Some(index) = self.next_index(automatic, &eligible) {
+        if let Some(index) = self.next_index(automatic, &eligible, now_ms) {
             // Decoder completion/failure cannot reverse a later Pause or a
             // silently prepared assignment. Explicit navigation still plays.
             let autoplay = !automatic || self.autoplay_requested;
@@ -502,12 +618,86 @@ impl SessionPolicy {
                 SessionStatus::Paused
             };
             if eligible.is_empty() {
-                self.issue = Some(SessionIssue::NoEligibleItems);
+                self.issue = Some(self.nothing_to_play(now_ms));
+            } else if let Some(issue) = self.passed_over_tab_issue(now_ms) {
+                self.issue = Some(issue);
             }
             transition.effects.push(SessionEffect::Pause {
                 generation: self.generation,
             });
             transition.changed = true;
+        }
+    }
+
+    /// Returns what the first entry ahead needs when the queue stops here only because of it.
+    fn passed_over_tab_issue(&self, now_ms: i64) -> Option<SessionIssue> {
+        let issue = |index| self.tab_player_issue(index, false, now_ms);
+        match self.order {
+            PlaybackOrder::Mix => None,
+            PlaybackOrder::Shuffle => self.shuffle.iter().copied().find_map(issue),
+            PlaybackOrder::InOrder => {
+                (self.current.map_or(0, |current| current + 1)..self.queue.len()).find_map(issue)
+            }
+        }
+    }
+
+    /// Records what the tab player of a service can do. A tab entry that was playing gives way to the next
+    /// entry that can play, and a paused one stays selected and shows the reason.
+    fn set_tab_player(
+        &mut self,
+        service: TabService,
+        player: TabPlayer,
+        now_ms: i64,
+        transition: &mut Transition,
+    ) {
+        let explains_issue = self
+            .issue
+            .is_some_and(|issue| issue.tab_service() == Some(service));
+        if self.tab_players.get(service) == player {
+            return;
+        }
+        self.tab_players.set(service, player);
+        transition.changed = true;
+        let Some(issue) = player.issue(service) else {
+            if explains_issue {
+                self.issue = None;
+            }
+            return;
+        };
+        if self
+            .current_entry()
+            .is_none_or(|entry| entry.backend.tab_service() != Some(service))
+        {
+            if explains_issue {
+                self.issue = Some(issue);
+            }
+            return;
+        }
+        let playing = self.autoplay_requested
+            && matches!(
+                self.status,
+                SessionStatus::Loading | SessionStatus::Ready | SessionStatus::Playing
+            );
+        if playing {
+            let eligible = self.eligible(now_ms);
+            if let Some(index) = self.next_index(true, &eligible, now_ms) {
+                // The user did not skip the entry, so it leaves no listening outcome.
+                self.select(index, true, true, false, now_ms, transition);
+                return;
+            }
+        }
+        if player.waits_for_user() {
+            // The tab keeps the request to play, so what the user does in the browser is enough.
+            if playing {
+                self.status = SessionStatus::Paused;
+            }
+        } else if playing {
+            self.pause(transition);
+        } else {
+            self.autoplay_requested = false;
+        }
+        if self.issue != Some(SessionIssue::Interrupted) {
+            self.issue = Some(issue);
         }
     }
 
@@ -530,6 +720,7 @@ impl SessionPolicy {
         self.last_sequence = observation.sequence;
         self.position_ms = observation.position_ms;
         self.duration_ms = observation.duration_ms;
+        self.ad = observation.ad;
         if observation.status == SessionStatus::Playing && !self.autoplay_requested {
             self.status = SessionStatus::Paused;
             transition.effects.push(SessionEffect::Pause {
@@ -553,6 +744,9 @@ impl SessionPolicy {
             }
             self.issue = Some(SessionIssue::SourceFailure);
             self.advance(true, now_ms, transition);
+            return;
+        }
+        if self.ad {
             return;
         }
         let Some(entry) = self.current_entry() else {
@@ -604,6 +798,9 @@ impl SessionPolicy {
                 if self.skip_reason(index, true, now_ms).is_none() {
                     self.outcome(MusicListeningOutcome::Skipped, now_ms, &mut transition);
                     self.select(index, true, true, true, now_ms, &mut transition);
+                } else if let Some(issue) = self.tab_player_issue(index, true, now_ms) {
+                    self.issue = Some(issue);
+                    transition.changed = true;
                 }
             }
             SessionIntent::Previous => {
@@ -647,6 +844,7 @@ impl SessionPolicy {
                 self.status = SessionStatus::Idle;
                 self.position_ms = 0;
                 self.current = None;
+                self.ad = false;
                 self.autoplay_requested = false;
                 self.issue = None;
                 self.error = None;
@@ -680,8 +878,7 @@ impl SessionPolicy {
             }
             SessionIntent::Order { order } => {
                 self.order = order;
-                let eligible = self.eligible(now_ms);
-                self.rebuild_shuffle(&eligible, self.current);
+                self.rebuild_shuffle(self.current, now_ms);
                 transition.changed = true;
             }
             SessionIntent::Online { online } => {
@@ -710,6 +907,9 @@ impl SessionPolicy {
                 }
                 transition.changed = true;
             }
+            SessionIntent::TabPlayer { service, player } => {
+                self.set_tab_player(service, player, now_ms, &mut transition);
+            }
             SessionIntent::SuspendReview => {
                 if self.owner != SessionOwner::Review {
                     let checkpoint_id = format!("{}:{}", self.session_id, self.revision);
@@ -728,12 +928,16 @@ impl SessionPolicy {
                     let revision = self.revision;
                     let manual_revision = self.manual_revision;
                     let browser_host = self.browser_host;
+                    let tab_players = self.tab_players;
+                    let online = self.online;
                     let autoplay = prior.status == SessionStatus::Playing;
                     *self = *prior;
                     self.generation = generation;
                     self.revision = revision;
                     self.manual_revision = manual_revision;
                     self.browser_host = browser_host;
+                    self.tab_players = tab_players;
+                    self.online = online;
                     self.last_sequence = 0;
                     self.queue_revision += 1;
                     self.review_checkpoint_id = None;
@@ -843,7 +1047,13 @@ impl SessionPolicy {
                 self.last_sequence = 0;
                 self.load_effect(prior.autoplay_requested, &mut transition);
             } else {
-                self.seek(self.position_ms, &mut transition);
+                let current = &self.queue[self.current.expect("a selection was matched")];
+                // A seek to the same place is audible in a browser tab.
+                if current.backend.tab_service().is_none()
+                    || self.position_in_source(self.position_ms) != Some(self.position_ms)
+                {
+                    self.seek(self.position_ms, &mut transition);
+                }
                 self.settings(&mut transition);
             }
         }
@@ -864,6 +1074,23 @@ impl SessionPolicy {
 
     fn play(&mut self, now_ms: i64, transition: &mut Transition) {
         self.autoplay_requested = true;
+        if let Some(service) = self
+            .current_entry()
+            .and_then(|entry| entry.backend.tab_service())
+            && let Some(issue) = self.tab_players.issue(service)
+        {
+            if self.tab_players.get(service).waits_for_user() {
+                // The tab tries again. The entry counts as playing once the tab says so.
+                transition.effects.push(SessionEffect::Play {
+                    generation: self.generation,
+                });
+                transition.changed = true;
+            } else {
+                self.pause(transition);
+            }
+            self.issue = Some(issue);
+            return;
+        }
         if self
             .current_entry()
             .is_some_and(|entry| entry.backend == SessionBackend::Browser)
@@ -892,13 +1119,18 @@ impl SessionPolicy {
         }
     }
 
-    fn seek(&mut self, target: u64, transition: &mut Transition) {
-        let Some(entry) = self.current_entry() else {
-            return;
-        };
+    /// Keeps a position inside the part of the selected source that plays.
+    fn position_in_source(&self, target: u64) -> Option<u64> {
+        let entry = self.current_entry()?;
         let minimum = entry.source.start_ms.unwrap_or(0);
         let maximum = entry.source.end_ms.or(self.duration_ms).unwrap_or(u64::MAX);
-        let position_ms = target.max(minimum).min(maximum.max(minimum));
+        Some(target.max(minimum).min(maximum.max(minimum)))
+    }
+
+    fn seek(&mut self, target: u64, transition: &mut Transition) {
+        let Some(position_ms) = self.position_in_source(target) else {
+            return;
+        };
         self.position_ms = position_ms;
         self.last_skip_target = None;
         transition.effects.push(SessionEffect::Seek {
@@ -919,9 +1151,18 @@ impl SessionPolicy {
             generation: self.generation,
             volume: self.selection_volume.unwrap_or(self.volume),
             muted: self.muted,
-            rate: self.selection_rate.unwrap_or(self.rate),
+            rate: self.effective_rate(),
         }
     }
+}
+
+/// Returns whether text has the form of a YouTube video identifier.
+fn is_video_id(value: &str) -> bool {
+    const LENGTH: usize = 11;
+    value.len() == LENGTH
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
 }
 
 /// Selects from fixed user weights with a soft penalty for five distinct recent tracks.

@@ -630,7 +630,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_upsert_youtube_video,
             music::library::commands::music_library_youtube_duplicate_count,
             music::library::commands::music_library_apply_youtube_playlist_snapshot,
-            music::library::commands::music_library_report_youtube_source_failure,
+            music::library::commands::music_library_upsert_spotify_track,
+            music::library::commands::music_library_spotify_duplicate_count,
+            music::library::commands::music_library_apply_spotify_playlist_snapshot,
             music::library::commands::music_library_create_relink_plan,
             music::library::commands::music_library_relink_plan_entries,
             music::library::commands::music_library_apply_relink_plan,
@@ -704,11 +706,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::session::runtime::music_session_read_frame,
             music::session::runtime::music_session_acknowledge,
             music::session::runtime::music_session_unsubscribe,
-            music::media_server::music_youtube_host_url,
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
+            music::spotify::music_spotify_cover,
+            music::spotify::short_link::music_spotify_short_link,
+            music::youtube_tab::music_tab_read_playlist,
+            music::youtube_tab::music_tab_read_song,
+            music::youtube_tab::music_tab_cancel_read,
+            music::youtube_tab::music_tab_show,
             music::player::media_player_probe,
-            music::path_authority::music_confirm_local_sources,
             music::soundscape::music_soundscape_start,
             music::soundscape::music_soundscape_pause,
             music::soundscape::music_soundscape_resume,
@@ -823,6 +829,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::structure_commands::projects_create_group,
             projects::structure_commands::projects_update_group,
             projects::structure_commands::projects_delete_group,
+            projects::structure_commands::projects_save_event_defaults,
             projects::structure_commands::projects_set_group_collapsed,
             projects::structure_commands::projects_reorder_groups,
             projects::structure_commands::projects_reorder_group_projects,
@@ -1266,7 +1273,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::provider_status::start(app.handle());
             #[cfg(target_os = "linux")]
             tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
-            music::setup_youtube_host(app.handle())?;
+            music::media_server::setup_media_host(app.handle())?;
             music::session::setup(app.handle());
             distractions::runtime::setup(app.handle());
             distractions::extension_install::refresh_installed(app.handle());
@@ -1341,6 +1348,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             app_handle
                 .state::<chat::preview::ChatBrowserManager>()
                 .close_all(app_handle);
+            tauri::async_runtime::block_on(music::youtube_tab::finish(app_handle));
             app_handle.state::<sync::lan::CoordinatorLifecycle>().stop();
             app_handle
                 .state::<sync::lan::MemberListenerLifecycle>()

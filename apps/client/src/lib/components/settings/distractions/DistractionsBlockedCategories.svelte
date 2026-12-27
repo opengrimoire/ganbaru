@@ -11,7 +11,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getDistractions } from "$lib/stores/distractions.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
-  import DistractionsCategoryDialog from "./DistractionsCategoryDialog.svelte";
+  import DeferredDialog from "$lib/components/ui/DeferredDialog.svelte";
 
   /** The preset and custom website categories that blocking covers, with a dialog that adds or edits a custom one. */
   const distractions = getDistractions();
@@ -237,9 +237,11 @@
 {/if}
 
 {#if dialogTarget}
-  <DistractionsCategoryDialog
-    category={dialogTarget.category}
-    onDelete={requestCustomCategoryDelete}
-    onClose={() => { dialogTarget = null; }}
+  {@const closeDialog = () => { dialogTarget = null; }}
+  <DeferredDialog
+    load={() => import("./DistractionsCategoryDialog.svelte")}
+    dialogProps={{ category: dialogTarget.category, onDelete: requestCustomCategoryDelete, onClose: closeDialog }}
+    label={t("settings.distractions.browser.newCategory")}
+    onClose={closeDialog}
   />
 {/if}

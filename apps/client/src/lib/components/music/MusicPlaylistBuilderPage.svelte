@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, onMount, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
@@ -49,7 +50,8 @@
   } from "$lib/music/review/tree";
   import type { MusicItemListEntry, MusicWeight } from "$lib/music/library/contracts";
   import type { MusicIssue, MusicSourceCollection } from "$lib/music/library/contracts";
-  import type { MusicSourceRefreshPlan } from "$lib/music/sources/refresh";
+  import { leftMusicTabInFront, type MusicSourceRefreshPlan } from "$lib/music/sources/refresh";
+  import { focusMusicWindow } from "$lib/music/session/platform-controls";
   import { musicBuilderPlaybackDecision } from "$lib/music/builder/playback-transition";
   import type { MusicAddSourceKind, MusicLocalSourceSelection } from "$lib/music/sources/drafts";
   import { musicSnoozeEndsAt, musicSnoozePreset, type MusicSnoozePreset } from "$lib/music/session/snooze";
@@ -66,6 +68,7 @@
   import MusicPreparationActivity from "$lib/components/music/builder/MusicPreparationActivity.svelte";
   import MusicDetectedFolderCard from "$lib/components/music/builder/MusicDetectedFolderCard.svelte";
   import MusicVirtualItemList from "$lib/components/music/builder/MusicVirtualItemList.svelte";
+  import { readMusicTabAccess } from "$lib/components/music/MusicTabAccessGuide.svelte";
   import MusicAddSourceDialog from "$lib/components/music/builder/MusicAddSourceDialog.svelte";
   import MusicReviewIssuesPanel from "$lib/components/music/builder/MusicReviewIssuesPanel.svelte";
   import MusicItemRepairDialog from "$lib/components/music/builder/MusicItemRepairDialog.svelte";
@@ -127,6 +130,8 @@
   const supportsItemRepair = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-item-repair");
   const supportsRelinkPlans = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-root-relink-plans");
   const supportsRootReselection = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-root-reselection");
+  /** Whether this device plays the online services, which all play in a browser with the extension. */
+  const supportsOnlineMusic = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.youtube");
   const mobilePresentation = $derived(presentation === "mobile");
   let root = $state<HTMLElement | null>(null);
   let width = $state(1000);
@@ -135,7 +140,7 @@
   let unsubscribeVault: (() => void) | null = null;
   let unsubscribeLibraryChanges: (() => void) | null = null;
   let localRefreshBroadcastSuppression = 0;
-  let sourceSurface = $state<"add-local" | "add-youtube" | "relink" | "remove" | "item-repair" | null>(null);
+  let sourceSurface = $state<"add-local" | "add-online" | "relink" | "remove" | "item-repair" | null>(null);
   let localSourceSelection = $state<MusicLocalSourceSelection | null>(null);
   let sourceSurfaceCollection = $state<MusicSourceCollection | null>(null);
   /** The operating system's name for this device, shown while the user gave it no name. */
@@ -165,9 +170,7 @@
   const addSourceKind = $derived<MusicAddSourceKind | null>(
     sourceSurface === "add-local"
       ? "local-root"
-      : sourceSurface === "add-youtube"
-        ? "youtube"
-          : null,
+      : sourceSurface === "add-online" ? "online" : null,
   );
   let previouslyActive = false;
   const contextViewState = $state(createMusicBuilderContextViewState());
@@ -179,15 +182,16 @@
   const isPlaylistDestination = $derived(destination.kind === "playlist");
   const reviewItems = $derived(library.currentWindow.items.filter((item) =>
     showIgnoredReviewItems || item.reviewState !== "ignored"));
-  /** Built once per item change and shared by the Review tree and workspace. */
-  const reviewTree = $derived(buildMusicReviewTree(reviewItems));
   const issueCount = $derived(library.issues.length);
   const allLibraryItems = $derived(library.windows.review?.items ?? []);
   const reviewCount = $derived(musicUnreviewedItemCount(allLibraryItems));
   const sourceBrowserNames = $derived({
     youtube: t("music.builder.youtube"),
     savedVideos: t("music.builder.savedVideos"),
+    spotify: t("music.builder.spotify"),
+    savedSongs: t("music.builder.savedSongs"),
     unlinkedFiles: t("music.builder.unlinkedFiles"),
+    online: t("music.builder.online"),
   });
   const sourceLocalGroups = $derived(musicSourceLocalGroups(
     sources.bindings,
@@ -201,13 +205,21 @@
     },
     deviceNames(),
   ));
+  /** Built once per change and shared by the Review tree and workspace. */
+  const reviewTree = $derived(buildMusicReviewTree(reviewItems, {
+    collections: sources.collections,
+    localGroups: sourceLocalGroups,
+    names: sourceBrowserNames,
+    emptyServices: supportsOnlineMusic,
+  }));
+  // A phone lists an online service only for the items that other devices added.
   const sourceBrowserNodes = $derived(buildMusicSourceBrowser(
     allLibraryItems,
     sources.collections,
     library.sourceSummaries,
     sourceBrowserNames,
     sourceLocalGroups,
-  ));
+  ).filter((node) => supportsOnlineMusic || node.sourceType === "local" || node.itemIds.length > 0));
   const selectedSourceNode = $derived(findMusicSourceBrowserNode(sourceBrowserNodes, contextViewState.selectedSourceId));
   const selectedSourcePath = $derived(selectedSourceNode
     ? musicSourceBrowserPath(sourceBrowserNodes, selectedSourceNode.id)
@@ -264,6 +276,7 @@
   const reviewSidebarShown = $derived(destination.kind === "review" && !builderPreparation && !firstUseNeedsFolder && layout.mode !== "narrow");
   const firstUseRefreshProgress = $derived(Object.values(sources.refreshStatuses).find((status) => status.kind === "local-root"));
   const localSourceCollectionIds = $derived(sources.collections.filter((collection) => collection.kind === "local-root").map((collection) => collection.id));
+  const playlistRefreshes = $derived(Object.values(sources.refreshStatuses).filter((status) => status.kind !== "local-root"));
   const sourceRefreshActive = $derived(Object.values(sources.refreshStatuses).some((status) => status.state === "queued" || status.state === "running"));
   const localSourceRefreshActive = $derived(Object.values(sources.refreshStatuses).some((status) => status.kind === "local-root" && (status.state === "queued" || status.state === "running")));
 
@@ -436,9 +449,11 @@
     }
   }
 
-  function openYouTubeSource(): void {
+  /** Opens the dialog for links once the browser access is known, so it does not open on a check that flashes by. */
+  async function openOnlineSource(): Promise<void> {
     toolbarMenuOpen = false;
-    sourceSurface = "add-youtube";
+    await readMusicTabAccess();
+    if (sourceSurface === null) sourceSurface = "add-online";
   }
 
   async function chooseLocalSource(): Promise<void> {
@@ -467,7 +482,8 @@
         ? selectedSourceNode.children.flatMap((child) => child.collectionId ? [child.collectionId] : [])
         : null;
     if (ids) return selectedSourceNode.deviceId ? ids.filter(collectionLinkedHere) : ids;
-    return sources.collections.filter((collection) => collection.kind === "youtube-playlist").map((collection) => collection.id);
+    const kind = `${selectedSourceNode.sourceType}-playlist`;
+    return sources.collections.filter((collection) => collection.kind === kind).map((collection) => collection.id);
   }
 
   function refreshSelectedSource(): void {
@@ -533,7 +549,10 @@
     pendingRefreshPlan = null;
     localRefreshBroadcastSuppression += 1;
     try {
-      await sources.runRefresh(plan, allowNetwork);
+      const statuses = await sources.runRefresh(plan, allowNetwork);
+      // Reading a Spotify playlist brought the browser to the front.
+      const lastSpotify = statuses.findLast((status) => status.kind === "spotify-playlist" && status.state !== "cancelled");
+      if (lastSpotify && leftMusicTabInFront(lastSpotify.tabProgress)) focusMusicWindow();
       await library.refreshAfterMutation();
       notifyMusicLibraryChanged();
     } finally {
@@ -594,7 +613,8 @@
   function canRepairIssue(issue: MusicIssue): boolean {
     if (issue.rootId) return supportsRelinkPlans || supportsRootReselection;
     if (issue.itemId) return supportsItemRepair;
-    return Boolean(issue.collectionId);
+    const collection = sources.collections.find((entry) => entry.id === issue.collectionId);
+    return collection?.kind === "local-root" || (supportsOnlineMusic && collection !== undefined);
   }
 
   function openItemRepair(itemId: string): void {
@@ -652,6 +672,7 @@
     if (!item) return;
     clearReviewSelection();
     reviewTreeViewState.search = "";
+    reviewTreeViewState.revealedItemId = null;
     if (item.reviewState === "ignored") showIgnoredReviewItems = true;
     library.selectItem(itemId);
   }
@@ -775,7 +796,7 @@
       await audition.musicPlayer.togglePlay();
       return;
     }
-    if (item.sourceKind === "youtube-video") pendingPlaylistItemId = item.id;
+    if (isOnlineMusicSourceKind(item.sourceKind)) pendingPlaylistItemId = item.id;
     try {
       await playCurrentPlaylist(item.id);
     } finally {
@@ -801,7 +822,7 @@
       await audition.musicPlayer.togglePlay();
       return;
     }
-    if (item.sourceKind === "youtube-video") pendingSourceItemId = item.id;
+    if (isOnlineMusicSourceKind(item.sourceKind)) pendingSourceItemId = item.id;
     try {
       await playCurrentSourceQueue(item.id);
     } finally {
@@ -1032,13 +1053,13 @@
 {#snippet headerActions()}
   {#if destination.kind === "playlist"}
     {#if library.undoCount > 0}<button type="button" onclick={() => { void library.undoLast(); }} class="toolbar-icon" aria-label={t("music.builder.undo")}><Undo2 size={14} /></button>{/if}
-    <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
-      {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
+    <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.tabLoading} class="toolbar-icon" aria-label={audition.musicPlayer.tabLoading ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
+      {#if audition.musicPlayer.tabLoading}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
     </button>
     <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
   {:else if destination.kind === "sources"}
-    {#if selectedSourceNode?.sourceType === "youtube"}
-      <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
+    {#if supportsOnlineMusic && selectedSourceNode && selectedSourceNode.sourceType !== "local"}
+      <button type="button" onclick={() => { void openOnlineSource(); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
     {/if}
   {/if}
 {/snippet}
@@ -1074,6 +1095,7 @@
       canRefresh={localSourceCollectionIds.length > 0}
       refreshing={localSourceRefreshActive}
       onRefresh={refreshReviewFolders}
+      onAddOnline={supportsOnlineMusic ? () => { void openOnlineSource(); } : undefined}
       showIgnored={showIgnoredReviewItems}
       onShowIgnoredChange={setIgnoredTracksVisible}
       viewState={reviewTreeViewState}
@@ -1218,7 +1240,7 @@
             bindings={sources.bindings}
             playlistName={activePlaylistName}
             playingItemId={activePlaylistInPlayer ? playingItemId : null}
-            startingItemId={pendingPlaylistItemId ?? (activePlaylistInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
+            startingItemId={pendingPlaylistItemId ?? (activePlaylistInPlayer && audition.musicPlayer.tabLoading ? playingItemId : null)}
             playbackActive={activePlaylistPlaying}
             initialScrollTop={library.currentState.scrollTop}
             onScrollTop={(scrollTop) => library.setScrollTop(scrollTop)}
@@ -1246,13 +1268,16 @@
           onRemoveSource={(collectionId) => { void openRemoval(collectionId); }}
           onRepairSource={(collectionId) => { void openRelink(collectionId); }}
           playingItemId={activeSourceQueueInPlayer ? playingItemId : null}
-          startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
+          startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.tabLoading ? playingItemId : null)}
           playbackActive={activeSourceQueuePlaying}
           showLocationAction={supportsLocalFileReveal}
           onSelect={(nodeId) => contextViewState.selectedSourceId = nodeId}
           onRefresh={refreshSelectedSource}
-          refreshDisabled={sources.collections.length === 0 || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
+          refreshDisabled={sources.collections.length === 0 || (!supportsOnlineMusic && selectedSourceNode !== null && selectedSourceNode.sourceType !== "local") || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
           refreshing={sourceRefreshActive}
+          {playlistRefreshes}
+          onCancelRefresh={(collectionId) => { void sources.cancelRefresh(collectionId); }}
+          onRetryRefresh={(collectionId) => { void runSourceRefresh(sources.prepareRefresh([collectionId]), true); }}
           onTogglePlayback={(item) => { void toggleSourceItem(item); }}
           onShowLocation={showItemLocation}
           onSnooze={async (item, duration) => snoozeSourceItem(item, duration)}

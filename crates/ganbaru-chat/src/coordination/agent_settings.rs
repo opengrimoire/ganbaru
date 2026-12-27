@@ -5,7 +5,8 @@
 //! caller combines these stored values with [`crate::coordination::access::resolve_agent_access`].
 
 use crate::coordination::access::{
-    APP_AGENT_SETTINGS_ID, compose_instructions, effective_channel_access,
+    APP_AGENT_SETTINGS_ID, CHANNEL_ACCESS_SYNC_GROUP, PROJECT_ACCESS_SYNC_GROUP, StoredAgentAccess,
+    access_from_other_person_sql, compose_instructions, effective_channel_access,
 };
 use crate::models::{
     ChatAgentAccess, ChatAppAgentSettingsRead, ChatChannelId, ChatChannelPushApprovalRead,
@@ -63,26 +64,30 @@ pub async fn read_project_agent_settings(
     project_id: &str,
 ) -> ChatResult<ChatProjectAgentSettingsRead> {
     let app = read_app_agent_settings(connection).await?;
-    let row: Option<(Option<String>, String, i64)> = sqlx::query_as(
-        "SELECT agent_access, agent_instructions, revision
-         FROM chat_project_agent_settings WHERE project_id = ?",
-    )
-    .bind(project_id)
-    .fetch_optional(&mut *connection)
-    .await
-    .map_err(persistence_error)?;
-    let (access, instructions, revision) = match row {
-        Some((access, instructions, revision)) => (
-            access.as_deref().map(parse_access).transpose()?,
+    let row: Option<(Option<String>, String, i64, bool)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT project.agent_access, project.agent_instructions, project.revision,
+                    {from_other_person}
+             FROM chat_project_agent_settings project WHERE project.project_id = ?",
+            from_other_person =
+                access_from_other_person_sql(PROJECT_ACCESS_SYNC_GROUP, "project.project_id"),
+        )))
+        .bind(project_id)
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(persistence_error)?;
+    let (stored, instructions, revision) = match row {
+        Some((access, instructions, revision, from_other_person)) => (
+            stored_access(access.as_deref(), from_other_person)?,
             instructions,
             parse_revision(revision)?,
         ),
         None => (None, String::new(), 0),
     };
-    let (level, source) = effective_channel_access(None, access, app.access);
+    let (level, source) = effective_channel_access(None, stored, app.access);
     Ok(ChatProjectAgentSettingsRead {
         project_id: project_id.to_string(),
-        access,
+        access: stored.map(|stored| stored.level),
         instructions,
         effective: ChatEffectiveChannelAccessRead {
             access: level,
@@ -92,14 +97,30 @@ pub async fn read_project_agent_settings(
     })
 }
 
+/// Parses a stored channel or project level, absent when the scope inherits.
+fn stored_access(
+    level: Option<&str>,
+    from_other_person: bool,
+) -> ChatResult<Option<StoredAgentAccess>> {
+    Ok(level
+        .map(parse_access)
+        .transpose()?
+        .map(|level| StoredAgentAccess {
+            level,
+            from_other_person,
+        }))
+}
+
 /// Stored channel, project, and app values of one channel, in that order.
 struct ChannelScopes {
     channel_id: String,
     project_id: String,
     channel_access: Option<String>,
+    channel_access_from_other_person: bool,
     channel_instructions: String,
     revision: i64,
     project_access: Option<String>,
+    project_access_from_other_person: bool,
     project_instructions: Option<String>,
     app_access: Option<String>,
     app_instructions: Option<String>,
@@ -119,16 +140,23 @@ async fn read_channel_scopes(
         Option<String>,
         Option<String>,
         Option<String>,
+        bool,
+        bool,
     );
-    let row: Option<Row> = sqlx::query_as(
+    let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT channel.id, channel.project_id, channel.agent_access, channel.agent_instructions,
                 channel.revision, project.agent_access, project.agent_instructions,
-                app.agent_access, app.agent_instructions
+                app.agent_access, app.agent_instructions,
+                {channel_from_other_person}, {project_from_other_person}
          FROM chat_channels channel
          LEFT JOIN chat_project_agent_settings project ON project.project_id = channel.project_id
          LEFT JOIN chat_agent_app_settings app ON app.id = ?2
          WHERE channel.conversation_id = ?1",
-    )
+        channel_from_other_person =
+            access_from_other_person_sql(CHANNEL_ACCESS_SYNC_GROUP, "channel.id"),
+        project_from_other_person =
+            access_from_other_person_sql(PROJECT_ACCESS_SYNC_GROUP, "channel.project_id"),
+    )))
     .bind(conversation_id)
     .bind(APP_AGENT_SETTINGS_ID)
     .fetch_optional(&mut *connection)
@@ -147,6 +175,8 @@ async fn read_channel_scopes(
         project_instructions: row.6,
         app_access: row.7,
         app_instructions: row.8,
+        channel_access_from_other_person: row.9,
+        project_access_from_other_person: row.10,
     })
 }
 
@@ -157,29 +187,27 @@ pub async fn read_channel_agent_settings(
     conversation_id: &str,
 ) -> ChatResult<ChannelAgentSettingsRecord> {
     let scopes = read_channel_scopes(connection, conversation_id).await?;
-    let access = scopes
-        .channel_access
-        .as_deref()
-        .map(parse_access)
-        .transpose()?;
-    let project = scopes
-        .project_access
-        .as_deref()
-        .map(parse_access)
-        .transpose()?;
+    let channel = stored_access(
+        scopes.channel_access.as_deref(),
+        scopes.channel_access_from_other_person,
+    )?;
+    let project = stored_access(
+        scopes.project_access.as_deref(),
+        scopes.project_access_from_other_person,
+    )?;
     let app = parse_access(
         scopes
             .app_access
             .as_deref()
             .ok_or_else(corrupt_data_error)?,
     )?;
-    let (level, source) = effective_channel_access(access, project, app);
+    let (level, source) = effective_channel_access(channel, project, app);
     Ok(ChannelAgentSettingsRecord {
         channel_id: ChatChannelId::new(scopes.channel_id).map_err(|_| corrupt_data_error())?,
         conversation_id: ChatConversationId::new(conversation_id.to_string())
             .map_err(|_| corrupt_data_error())?,
         project_id: scopes.project_id,
-        access,
+        access: channel.map(|channel| channel.level),
         instructions: scopes.channel_instructions,
         effective: ChatEffectiveChannelAccessRead {
             access: level,

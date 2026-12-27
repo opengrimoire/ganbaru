@@ -81,10 +81,13 @@ pub async fn music_library_upsert_youtube_video(
     db_url: String,
     request: MusicYouTubeVideoWrite,
 ) -> MusicLibraryResult<MusicWriteReceipt> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::youtube::upsert_video(&pool, request).await
+    let written = ganbaru_music_library::youtube::upsert_video(&pool, request).await?;
+    #[cfg(desktop)]
+    super::super::youtube_tab::open_or_log(&app).await;
+    Ok(written)
 }
 
 #[tauri::command]
@@ -105,22 +108,55 @@ pub async fn music_library_apply_youtube_playlist_snapshot(
     db_url: String,
     request: MusicYouTubePlaylistSnapshotWrite,
 ) -> MusicLibraryResult<MusicYouTubeSnapshotResult> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::youtube::apply_playlist_snapshot(&pool, request).await
+    let written = ganbaru_music_library::youtube::apply_playlist_snapshot(&pool, request).await?;
+    #[cfg(desktop)]
+    super::super::youtube_tab::open_or_log(&app).await;
+    Ok(written)
 }
 
 #[tauri::command]
-pub async fn music_library_report_youtube_source_failure(
+pub async fn music_library_upsert_spotify_track(
     app: tauri::AppHandle,
     db_url: String,
-    request: MusicYouTubeSourceFailureWrite,
-) -> MusicLibraryResult<()> {
+    request: MusicSpotifyTrackWrite,
+) -> MusicLibraryResult<MusicWriteReceipt> {
+    let pool = connect_sqlite(app.clone(), db_url)
+        .await
+        .map_err(connection_error)?;
+    let written = ganbaru_music_library::spotify::upsert_track(&pool, request).await?;
+    #[cfg(desktop)]
+    super::super::youtube_tab::open_or_log(&app).await;
+    Ok(written)
+}
+
+#[tauri::command]
+pub async fn music_library_spotify_duplicate_count(
+    app: tauri::AppHandle,
+    db_url: String,
+    track_ids: Vec<String>,
+) -> MusicLibraryResult<i64> {
     let pool = connect_sqlite(app, db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::youtube::report_source_failure(&pool, request).await
+    ganbaru_music_library::spotify::duplicate_track_count(&pool, track_ids).await
+}
+
+#[tauri::command]
+pub async fn music_library_apply_spotify_playlist_snapshot(
+    app: tauri::AppHandle,
+    db_url: String,
+    request: MusicSpotifyPlaylistSnapshotWrite,
+) -> MusicLibraryResult<MusicSpotifySnapshotResult> {
+    let pool = connect_sqlite(app.clone(), db_url)
+        .await
+        .map_err(connection_error)?;
+    let written = ganbaru_music_library::spotify::apply_playlist_snapshot(&pool, request).await?;
+    #[cfg(desktop)]
+    super::super::youtube_tab::open_or_log(&app).await;
+    Ok(written)
 }
 
 #[cfg(desktop)]

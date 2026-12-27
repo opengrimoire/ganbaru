@@ -36,7 +36,7 @@ function snapshot(revision: number, overrides: Partial<NativeMusicSnapshot> = {}
   return { soundscapeVersion: null, sessionId: "session", revision, generation: 1, queueRevision: 1, currentIndex: 0,
     currentSource: source, backend: "browser", status: "playing", positionMs: 1_000, durationMs: 113_000,
     volume: 1, muted: false, rate: 1, order: "in-order", repeatMode: "off", owner: "manual",
-    context: null, playlistId: null, queueName: "", canPrevious: false, canNext: true,
+    context: null, playlistId: null, queueName: "", ad: false, tabPlayers: { youtube: "waiting", spotify: "waiting" }, canPrevious: false, canNext: true,
     issue: null, error: null, reviewCheckpointId: null, queue: null, ...overrides };
 }
 

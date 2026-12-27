@@ -46,10 +46,10 @@ Month cells keep labels legible before maximizing count. When events do not fit,
 
 ## Calendar options
 
-The gear in the Calendar header opens the Calendar options. They list every calendar, and then every project under its group. On phones they open in a centered dialog that leaves the Calendar in view around it, and long lists scroll inside it.
+The gear in the Calendar header opens the Calendar options. They list every calendar, then every group with its projects, and then events without a project. On phones they open in a centered dialog that leaves the Calendar in view around it, and long lists scroll inside it.
 
-- Each project, group, and calendar has a checkbox that shows or hides its events. Events without a project have their own checkbox.
-- The settings button of a project opens its [event defaults](../projects/settings-and-scheduling.md#event-defaults) over the options, which stay open.
+- Each project, group, and calendar has a checkbox that shows or hides its events. The checkbox of a group covers its projects and the events assigned to the group itself. Events without a project have their own checkbox.
+- The settings button of a project, a group, or the events without a project opens their [event defaults](../projects/settings-and-scheduling.md#event-defaults) over the options, which stay open.
 - The row after the last calendar imports a calendar from a file. Settings holds the export and deletion of calendars, and also imports them.
 
 Hiding a project changes only what the Calendar draws. Reminders, Focus, and scheduling still use its events. New projects always start visible, and the choice follows the user to every device. An event stays in view while its panel is open. The Calendar of one project always shows its events, so its options hold only that project's event defaults and the calendars.

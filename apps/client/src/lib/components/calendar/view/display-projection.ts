@@ -1,4 +1,5 @@
 import type { CalendarEvent, EventSurfaceStatus } from "$lib/calendar/types";
+import { eventPlace, eventPlaceId } from "$lib/calendar/event-place";
 import { calendarProjectShown, type HiddenCalendarProjects } from "$lib/calendar/project-visibility";
 import type { CalendarEditPreview } from "$lib/api/calendar-edit";
 import type { EditSessionState } from "$lib/components/calendar/edit-session.svelte";
@@ -28,7 +29,7 @@ export function visibleCalendarEvents(input: {
   const { hiddenProjects, editedIds, filter } = input;
   return input.events.filter((event) =>
     input.visibleCalendarIds.has(event.calendarId)
-    && (!hiddenProjects || calendarProjectShown(hiddenProjects, event.projectId) || editedIds?.has(event.id) === true)
+    && (!hiddenProjects || calendarProjectShown(hiddenProjects, eventPlaceId(eventPlace(event))) || editedIds?.has(event.id) === true)
     && (!filter || filter(event)));
 }
 

@@ -65,10 +65,11 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { createSidebarOrderDrag, type SidebarOrderDrag } from "$lib/utils/sidebar-order-drag.svelte";
   import type { ProjectNavigatorPanelMode } from "$lib/projects/toolbar";
+  import { createDraftPictures } from "$lib/projects/draft-pictures.svelte";
   import { isProjectNameTaken, projectNameKey } from "$lib/projects/text";
   import { isProjectNameTakenError } from "$lib/api/projects";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
-  import ProjectNameDraftForm from "./ProjectNameDraftForm.svelte";
+  import ProjectCreateForm from "./ProjectCreateForm.svelte";
 
   /** A list the picker shows projects from: a group, or the projects outside every group when `group` is `null`. */
   interface PickerProjectList {
@@ -76,9 +77,16 @@
     group: ProjectGroup | null;
   }
 
+  /** Lets the picker choose a whole group, as well as a project. */
+  interface PickerGroupChoice {
+    selectedGroupId: string | null;
+    onSelect: (group: Pick<ProjectGroup, "id">) => MaybePromise<void>;
+  }
+
   let {
     selectedProjectId = null,
     selectedGroupId = null,
+    groupChoice = undefined,
     mode = "groups",
     iconStrokeWidth = 1.6,
     panelMaxHeight = null,
@@ -116,6 +124,11 @@
   }: {
     selectedProjectId?: string | null;
     selectedGroupId?: string | null;
+    /**
+     * Makes groups choosable. A click on a group chooses it, hovering it still opens its projects on desktop, and the
+     * mobile layout lists the projects of every group under it, since it cannot hover.
+     */
+    groupChoice?: PickerGroupChoice;
     mode?: ProjectNavigatorPanelMode;
     iconStrokeWidth?: number;
     panelMaxHeight?: number | null;
@@ -180,6 +193,11 @@
   const SUBPANEL_GAP = 4;
 
   let groupDraft = $state("");
+  /** The group creator among the draft pictures, which a project list never uses as its key. */
+  const GROUP_CREATOR = "new-group";
+  const draftPictures = createDraftPictures<ProjectListKey | typeof GROUP_CREATOR>(() => projects.automaticColor());
+  /** Whether a creator's picture is being edited, which can move the pointer or the window's focus out of the subpanel. */
+  let pictureEditing = $state(false);
   let createGroupOpen = $state(false);
   let createProjectListKey = $state<ProjectListKey | null>(null);
   let projectDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
@@ -225,16 +243,22 @@
   /** Projects outside every group, listed as rows of their own after the groups. */
   const ungroupedProjects = $derived.by(() => projectsInGroup(null));
   const searchResultLists = $derived.by((): ProjectList<Project>[] =>
-    buildProjectLists(groups, projectsInGroup).filter((list) => list.projects.length > 0),
+    buildProjectLists(groups, projectsInGroup).filter((list) => list.projects.length > 0
+      || (groupChoice !== undefined && list.group !== null && projectMatchesSearch(list.group, normalizedSearch))),
   );
+  /** Every list in one pane, each group followed by its projects, for a layout that cannot hover a group open. */
+  const flatLists = $derived(groupChoice && mobileLayout ? buildProjectLists(groups, projectsInGroup) : null);
   const searchRowCount = $derived(searchResults
     ? searchResultCount
-    : searchResultLists.reduce((count, list) => count + list.projects.length, 0));
+    : searchResultLists.reduce(
+        (count, list) => count + list.projects.length + (groupChoice && list.group ? 1 : 0),
+        0,
+      ));
   const activeGroup = $derived.by(() => groups.find((group) => group.id === activeGroupId));
   /** The groups footer's create buttons, styled like the Notes picker's New folder and New note. */
   const footerCreateButtonClass = $derived(cn(
     "flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-    mobileLayout ? "min-h-12 rounded-xl text-sm active:bg-accent" : "min-h-8 rounded-floating-item",
+    mobileLayout ? "min-h-12 rounded-xl text-base active:bg-accent" : "min-h-8 rounded-floating-item",
   ));
   const directProjectList = $derived.by((): PickerProjectList | undefined => {
     if (selectedListKey === null) return undefined;
@@ -277,17 +301,22 @@
     save: (orderedIds) => projects.reorderGroups(orderedIds),
     description: "project groups from the project picker",
   });
-  /** Projects drag by their row in the custom order, in the main panel or the open group subpanel. */
+  /** Projects drag by their row in the custom order, in the main panel, the open group subpanel, or under their group. */
   const projectDrag = createSidebarOrderDrag({
-    getIds: () => projectDragList ? projectsOfList(projectDragList).map((project) => project.id) : [],
-    enabled: () => customOrder && !searchActive && projectDragList !== undefined,
+    getIds: () => draggableProjects.map((project) => project.id),
+    enabled: () => customOrder && !searchActive,
     isStarred: (projectId) => projects.isProjectStarred(projectId),
+    kindOf: (projectId) => projects.projectById(projectId)?.groupId ?? "",
     save: async (orderedIds) => {
-      if (projectDragList) await projects.reorderProjectsInGroup(projectDragList.group?.id ?? null, orderedIds);
+      await projects.reorderProjectsInGroup(projects.projectById(orderedIds[0])?.groupId ?? null, orderedIds);
     },
     description: "projects from the project picker",
   });
   const projectDragList = $derived(mode === "groups" && !mobileLayout ? activeGroupList : mainProjectList);
+  const draggableProjects = $derived.by((): Project[] => {
+    if (flatLists) return flatLists.flatMap((list) => list.group ? list.projects : []);
+    return projectDragList ? projectsOfList(projectDragList) : [];
+  });
   /** Projects outside every group drag by their root row in the groups pane, after the groups. */
   const rootProjectDrag = createSidebarOrderDrag({
     getIds: () => ungroupedProjects.map((project) => project.id),
@@ -557,8 +586,15 @@
     showProjectSubpanel(group, target);
   }
 
+  function setPictureEditing(editing: boolean): void {
+    pictureEditing = editing;
+    if (!editing) return;
+    groupSubpanelDelay.cancel();
+    projectPreviewDelay.cancel();
+  }
+
   function handleGroupPointerEnter(group: ProjectGroup, event: PointerEvent): void {
-    if (mobileLayout || rowDragActive()) return;
+    if (mobileLayout || pictureEditing || rowDragActive()) return;
     if (activeGroupId === group.id) {
       groupSubpanelDelay.cancel();
       return;
@@ -567,7 +603,7 @@
   }
 
   function handleGroupPointerMove(group: ProjectGroup, event: PointerEvent): void {
-    if (mobileLayout || rowDragActive() || activeGroupId === group.id) return;
+    if (mobileLayout || pictureEditing || rowDragActive() || activeGroupId === group.id) return;
     hoverGroup(group, event);
   }
 
@@ -583,7 +619,7 @@
 
   function handleProjectSubpanelBoundaryLeave(event: PointerEvent): void {
     if (mobileLayout) return;
-    if (isProjectSubpanelBoundaryTarget(event.relatedTarget)) return;
+    if (pictureEditing || isProjectSubpanelBoundaryTarget(event.relatedTarget)) return;
     groupSubpanelDelay.schedule(() => {
       projectPreviewDelay.cancel();
       onProjectPreviewClose?.();
@@ -612,7 +648,7 @@
   }
 
   function handleProjectPointerEnter(project: Project, event: PointerEvent): void {
-    if (rowDragActive()) return;
+    if (pictureEditing || rowDragActive()) return;
     if (activeProjectId === project.id) {
       projectPreviewDelay.cancel();
       return;
@@ -621,7 +657,7 @@
   }
 
   function handleProjectPointerMove(project: Project, event: PointerEvent): void {
-    if (rowDragActive() || activeProjectId === project.id) return;
+    if (pictureEditing || rowDragActive() || activeProjectId === project.id) return;
     hoverProject(project, event);
   }
 
@@ -643,7 +679,7 @@
    * delay while the pointer is heading into it.
    */
   function handleRootProjectPointer(project: Project, event: PointerEvent): void {
-    if (mobileLayout || rowDragActive()) return;
+    if (mobileLayout || pictureEditing || rowDragActive()) return;
     if (activeGroupId === null) {
       if (event.type === "pointerenter") handleProjectPointerEnter(project, event);
       else handleProjectPointerMove(project, event);
@@ -677,6 +713,18 @@
   async function activateProject(project: Project): Promise<void> {
     await onProjectSelected(project);
     projectSearch = "";
+  }
+
+  async function chooseGroup(group: Pick<ProjectGroup, "id">): Promise<void> {
+    await groupChoice?.onSelect(group);
+    projectSearch = "";
+  }
+
+  /** Chooses a group when the picker allows it. Its arrow still opens its projects, for a pointer that cannot hover. */
+  function handleGroupRowClick(event: MouseEvent, group: ProjectGroup): void {
+    const onArrow = event.target instanceof Element && event.target.closest("[data-open-project-group]") !== null;
+    if (groupChoice && !onArrow) void chooseGroup(group);
+    else showProjectSubpanel(group, event.currentTarget);
   }
 
   async function clearProject(): Promise<void> {
@@ -717,11 +765,11 @@
   }
 
   function closeMobileProjectCreator(): void {
+    const listKey = createProjectListKey;
     createProjectListKey = null;
     void tick().then(() => {
-      panelRootElement?.querySelector<HTMLButtonElement>(
-        "[data-mobile-create-project]",
-      )?.focus();
+      const createButtons = panelRootElement?.querySelectorAll<HTMLButtonElement>("[data-mobile-create-project]");
+      Array.from(createButtons ?? []).find((button) => button.dataset.mobileCreateProject === listKey)?.focus();
     });
   }
 
@@ -783,10 +831,11 @@
   async function submitGroup(): Promise<void> {
     const name = groupDraft.trim();
     if (!name) return;
-    await projects.addGroup(name);
+    const groupId = await draftPictures.submit(GROUP_CREATOR, ({ color, ...picture }) => projects.addGroup(name, color, picture));
     groupDraft = "";
     if (mobileLayout) closeMobileGroupCreator();
     else createGroupOpen = false;
+    if (groupChoice && groupId) await chooseGroup({ id: groupId });
   }
 
   function projectDraftError(listKey: ProjectListKey): string | null {
@@ -804,7 +853,8 @@
     const name = (projectDraftByList[listKey] ?? "").trim();
     if (!name || projectDraftError(listKey)) return;
     try {
-      await projects.addProject(projectListGroupId(listKey), name);
+      await draftPictures.submit(listKey, ({ color, ...picture }) =>
+        projects.addProject(projectListGroupId(listKey), name, color, picture));
     } catch (error: unknown) {
       if (!isProjectNameTakenError(error)) throw error;
       refusedProjectNameByList = { ...refusedProjectNameByList, [listKey]: projectNameKey(name) };
@@ -918,8 +968,11 @@
 </script>
 
 {#snippet projectCreator(listKey: ProjectListKey, onCancel: (() => void) | undefined)}
-  <ProjectNameDraftForm
+  <ProjectCreateForm
     bind:name={() => projectDraftByList[listKey] ?? "", (value) => { projectDraftByList = { ...projectDraftByList, [listKey]: value }; }}
+    picture={draftPictures.get(listKey)}
+    onPictureChange={(picture) => draftPictures.set(listKey, picture)}
+    onPictureEditingChange={setPictureEditing}
     placeholder={t("projects.navigator.projectNamePlaceholder")}
     error={projectDraftError(listKey)}
     {mobileLayout}
@@ -927,6 +980,79 @@
     onSubmit={() => void submitProject(listKey)}
     {onCancel}
   />
+{/snippet}
+
+{#snippet choiceProjectRow(project: Project, group: ProjectGroup | null, drag: SidebarOrderDrag)}
+  <button
+    type="button"
+    {@attach drag.item(project.id)}
+    onpointerdown={(event) => drag.pointerDown(event, project.id)}
+    class={cn(
+      "menu-item gap-2",
+      mobileLayout && "min-h-12 px-3 text-base",
+      group && (mobileLayout ? "pl-9.5" : "pl-8"),
+      project.status === "active" ? "text-popover-foreground" : "text-popover-foreground/60",
+    )}
+    aria-label={selectProjectLabel(project, group)}
+    onclick={() => void activateProject(project)}
+  >
+    <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectAvatar place={project} size={avatarSize} /></StarredIconBadge>
+    <span class="min-w-0 flex-1 truncate">{project.name}</span>
+  </button>
+{/snippet}
+
+<!-- Lists in one pane for a picker that can choose groups: each group is a row of its own with its projects indented under it. -->
+{#snippet choiceLists(lists: readonly ProjectList<Project>[])}
+  <div class="grid px-1">
+    {#each lists as list (list.key)}
+      {@const group = list.group}
+      {#if group}
+        <div class="px-1" {@attach groupDrag.item(group.id)}>
+          <div class="flex items-center">
+            <button
+              type="button"
+              onpointerdown={(event) => groupDrag.pointerDown(event, group.id)}
+              class={cn("menu-item min-w-0 flex-1 gap-2", mobileLayout && "min-h-12 px-3 text-base")}
+              aria-label={t("projects.actions.selectGroup", group.name)}
+              onclick={() => void chooseGroup(group)}
+            >
+              <ProjectAvatar place={group} size={avatarSize} class="shrink-0" />
+              <span class="min-w-0 flex-1 truncate">{group.name}</span>
+            </button>
+            {#if mobileLayout && !searchActive}
+              <button
+                type="button"
+                data-mobile-create-project={list.key}
+                class="flex size-12 shrink-0 items-center justify-center rounded-xl text-popover-foreground/60 active:bg-accent"
+                aria-label={t("projects.navigator.createProjectInGroup", group.name)}
+                onclick={() => openProjectCreator(list.key)}
+              >
+                <Plus size={iconSize} strokeWidth={iconStrokeWidth} aria-hidden="true" />
+              </button>
+            {/if}
+          </div>
+          {#if list.projects.length > 0}
+            <div class="grid">
+              {#each list.projects as project (project.id)}
+                {@render choiceProjectRow(project, group, projectDrag)}
+              {/each}
+            </div>
+          {/if}
+          {#if createProjectListKey === list.key && !searchActive}
+            <div class="py-1 pl-9.5 pr-1">
+              {@render projectCreator(list.key, closeMobileProjectCreator)}
+            </div>
+          {/if}
+        </div>
+      {:else}
+        <div class="grid px-1">
+          {#each list.projects as project (project.id)}
+            {@render choiceProjectRow(project, null, rootProjectDrag)}
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  </div>
 {/snippet}
 
 <svelte:window
@@ -1047,7 +1173,7 @@
         >
           <X size={18} strokeWidth={iconStrokeWidth} />
         </button>
-      {:else if showClearProject && selectedProjectId}
+      {:else if showClearProject && (selectedProjectId || groupChoice?.selectedGroupId)}
         <button
           type="button"
           onclick={() => { void clearProject(); }}
@@ -1084,6 +1210,8 @@
           <div class="px-3 py-2 text-popover-foreground/60">
             {t("calendar.eventPanel.noProjectsFound")}
           </div>
+        {:else if searchActive && groupChoice}
+          {@render choiceLists(searchResultLists)}
         {:else if searchActive}
           <div class="grid px-1">
             {#each searchResultLists as resultList (resultList.key)}
@@ -1097,7 +1225,7 @@
                       type="button"
                       class={cn(
                         "menu-item gap-2",
-                        mobileLayout && "min-h-12 px-3 text-sm",
+                        mobileLayout && "min-h-12 px-3 text-base",
                         project.status === "active" ? "text-popover-foreground" : "text-popover-foreground/60",
                       )}
                       aria-label={selectProjectLabel(project, resultList.group)}
@@ -1124,6 +1252,8 @@
             <div class="px-3 py-2 text-popover-foreground/60">
               {t("calendar.eventPanel.noProjectsFound")}
             </div>
+          {:else if flatLists}
+            {@render choiceLists(flatLists)}
           {:else}
             <div class={mobileLayout ? "grid px-1" : "grid pl-1"}>
               {#each visibleGroups as group (group.id)}
@@ -1145,11 +1275,13 @@
                     onfocus={(event) => {
                       if (!mobileLayout) showProjectSubpanel(group, event.currentTarget);
                     }}
-                    onclick={(event) => showProjectSubpanel(group, event.currentTarget)}
+                    onclick={(event) => handleGroupRowClick(event, group)}
                   >
                     <ProjectAvatar place={group} size={avatarSize} class="shrink-0" />
-                    <span class={cn("truncate", mobileLayout && "text-sm")}>{group.name}</span>
-                    <ChevronRight size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} class="justify-self-end text-popover-foreground/60" />
+                    <span class={cn("truncate", mobileLayout && "text-base")}>{group.name}</span>
+                    <span data-open-project-group class="flex items-center justify-end self-stretch">
+                      <ChevronRight size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} class="size-4 text-popover-foreground/60" />
+                    </span>
                   </button>
                 </div>
               {/each}
@@ -1160,7 +1292,7 @@
                     onpointerdown={(event) => rootProjectDrag.pointerDown(event, project.id)}
                     class={cn(
                       "menu-item gap-2",
-                      mobileLayout && "min-h-12 px-3 text-sm",
+                      mobileLayout && "min-h-12 px-3 text-base",
                       projectRowsHaveChildren
                         ? mobileLayout
                           ? "grid grid-cols-[1.125rem_minmax(0,1fr)_auto]"
@@ -1210,7 +1342,7 @@
                   onpointerdown={(event) => projectDrag.pointerDown(event, project.id)}
                   class={cn(
                     "menu-item gap-2",
-                    mobileLayout && "min-h-12 px-3 text-sm",
+                    mobileLayout && "min-h-12 px-3 text-base",
                     projectRowsHaveChildren
                       ? mobileLayout
                         ? "grid grid-cols-[1.5rem_minmax(0,1fr)_auto]"
@@ -1267,8 +1399,11 @@
       <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
       {#if mode === "groups" && (!mobileLayout || !activeGroup)}
         {#if createGroupOpen}
-          <ProjectNameDraftForm
+          <ProjectCreateForm
             bind:name={groupDraft}
+            picture={draftPictures.get(GROUP_CREATOR)}
+            onPictureChange={(picture) => draftPictures.set(GROUP_CREATOR, picture)}
+            onPictureEditingChange={setPictureEditing}
             placeholder={t("projects.navigator.groupNamePlaceholder")}
             {mobileLayout}
             {iconStrokeWidth}
@@ -1291,7 +1426,7 @@
             <div class="mx-1 h-5 border-l border-border/70" aria-hidden="true"></div>
             <button
               type="button"
-              data-mobile-create-project={mobileLayout ? "true" : undefined}
+              data-mobile-create-project={mobileLayout ? UNGROUPED_PROJECT_LIST_KEY : undefined}
               class={footerCreateButtonClass}
               aria-keyshortcuts="Control+N Meta+N"
               onclick={() => openProjectCreator(UNGROUPED_PROJECT_LIST_KEY)}
@@ -1307,10 +1442,10 @@
         {:else}
           <button
             type="button"
-            data-mobile-create-project={mobileLayout ? "true" : undefined}
+            data-mobile-create-project={mobileLayout ? mainProjectList.key : undefined}
             class={cn(
               "menu-item justify-center",
-              mobileLayout && "min-h-12 rounded-xl text-sm",
+              mobileLayout && "min-h-12 rounded-xl text-base [&>svg]:size-4.5",
             )}
             onclick={() => openProjectCreator(mainProjectList.key)}
           >

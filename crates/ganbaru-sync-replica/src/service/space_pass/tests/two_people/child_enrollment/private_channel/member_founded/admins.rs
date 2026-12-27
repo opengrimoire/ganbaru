@@ -307,3 +307,203 @@ fn an_admin_takes_a_private_channel_once_its_founder_leaves_the_project() {
         );
     });
 }
+
+/// Bob makes Carol an admin of the channel `target` he anchors, and her desktop's offer of its
+/// admin key reaches his.
+async fn carol_becomes_admin(
+    alice: &Person,
+    bob: &Person,
+    carol: &Person,
+    target: (SpaceId, Digest32),
+) {
+    let carol_key = carol.key().public_key();
+    bob.sequence(alice_signs(
+        bob,
+        target,
+        Entry::PersonAccess(PersonAccess {
+            person_key: carol_key,
+            capabilities: channel_admin(),
+            expires_at_ms: None,
+        }),
+    ))
+    .await;
+    settle_all(
+        [alice, bob, carol],
+        "Carol's offer reaching Bob's anchor",
+        || async {
+            admins_on(bob, target.0)
+                .await
+                .offered
+                .contains_key(carol.id())
+        },
+    )
+    .await;
+}
+
+/// The proof that the channel's log, as `person`'s device holds it, hands over its anchor.
+async fn proof_on(person: &Person, channel: SpaceId) -> ganbaru_sync::ChildAnchorProof {
+    let mut conn = acquire(&person.device.pool).await.expect("connection");
+    Engine::vault()
+        .child_anchor_proof(&mut conn, &person.ctx(channel))
+        .await
+        .expect("the channel's proof")
+        .expect("the channel changed its anchor")
+}
+
+/// Bob steps down in favor of Carol and stays in the project. The project's log follows once
+/// Bob's own desktop says so: Carol's claim alone waits. His leave of the channel comes after,
+/// and Dave, who joins later, then reaches the channel through Carol's desktop.
+#[test]
+fn a_step_down_moves_the_pointer_from_the_previous_admins_desktop() {
+    block_on(|| async {
+        let Founded {
+            relay,
+            network,
+            inviter,
+            mut bob,
+            mut carol,
+            rows,
+            target,
+        } = a_member_founds_listening(Held::Channel, true, &[BOB_ENDPOINT]).await;
+        let channel = target.0;
+        let project = inviter.space();
+        let charter = inviter.alice.view(project).await.charter;
+        bob_admits(&mut bob, &mut carol, target, &rows).await;
+        carol_becomes_admin(&inviter.alice, &bob, &carol, target).await;
+
+        crate::service::sync_files(&bob.device.host, BOB_VAULT)
+            .expect("sync files")
+            .space(&channel)
+            .write_step_down(&carol.key().public_key())
+            .expect("ask for the step-down");
+        for _ in 0..SETTLE_ROUNDS * 2 {
+            if carol.view(channel).await.anchor_device_id == carol.id() {
+                break;
+            }
+            bob.device.pass().await;
+            inviter.alice.device.pass().await;
+            carol.device.pass().await;
+        }
+        assert_eq!(carol.view(channel).await.anchor_device_id, carol.id());
+        assert_eq!(pointed_at(&inviter.alice, project, channel).await, None);
+        let early = repoint(
+            &inviter.alice,
+            &carol,
+            project,
+            charter,
+            proof_on(&carol, channel).await,
+        )
+        .await;
+        assert_eq!(early, Some(ProposalRejection::HandoverConflict));
+        assert!(
+            !crate::outbox::is_final(ProposalRejection::HandoverConflict),
+            "a claim that comes too early stays queued"
+        );
+
+        settle_all(
+            [&inviter.alice, &bob, &carol],
+            "the project's log following Bob's step-down",
+            || async {
+                pointed_at(&inviter.alice, project, channel)
+                    .await
+                    .as_deref()
+                    == Some(carol.id())
+            },
+        )
+        .await;
+        // The project's hub takes the endpoint of a channel's anchor once its log names it.
+        *carol
+            .device
+            .host
+            .0
+            .listening
+            .lock()
+            .expect("listening lock") = vec![CAROL_ENDPOINT.to_string()];
+        let bob_key = bob.key().public_key();
+        assert!(bob.access(project, &bob_key).await.member);
+
+        let mut dave = Person::new(&network, &relay, DAVE, DAVE_SEED, DAVE_VAULT).await;
+        join(&inviter, &mut dave, &relay, Capabilities::COMMENT).await;
+        bob_admits(&mut carol, &mut dave, target, &rows).await;
+
+        // The exchange that brings Dave's entries also tells Bob where Carol's desktop listens.
+        settle_all(
+            [&inviter.alice, &bob, &carol],
+            "Bob leaving the channel",
+            || async { !holds(&bob, channel).await },
+        )
+        .await;
+    });
+}
+
+/// Bob leaves the project, Carol's desktop takes the channel, and Bob is admitted again before
+/// the project's log follows. His return does not hold the pointer back.
+#[test]
+fn a_returned_founder_does_not_keep_the_pointer_of_a_taken_channel() {
+    block_on(|| async {
+        let Founded {
+            relay: _relay,
+            network,
+            inviter,
+            mut bob,
+            mut carol,
+            rows,
+            target,
+        } = a_member_founds(Held::Channel, true).await;
+        let channel = target.0;
+        let project = inviter.space();
+        let charter = inviter.alice.view(project).await.charter;
+        let bob_key = bob.key().public_key();
+        bob_admits(&mut bob, &mut carol, target, &rows).await;
+        carol_becomes_admin(&inviter.alice, &bob, &carol, target).await;
+
+        inviter
+            .alice
+            .sequence(alice_signs(
+                &bob,
+                (project, charter),
+                Entry::PersonRemove(PersonRemove {
+                    person_key: bob_key,
+                }),
+            ))
+            .await;
+        // Carol hears of the departure from the relay, so her claim waits there for Alice.
+        inviter.alice.device.pass().await;
+        network.set_offline(inviter.alice.id(), true);
+        for _ in 0..SETTLE_ROUNDS * 2 {
+            if carol.view(channel).await.anchor_device_id == carol.id() {
+                break;
+            }
+            bob.device.pass().await;
+            carol.device.pass().await;
+        }
+        assert_eq!(carol.view(channel).await.anchor_device_id, carol.id());
+        assert_eq!(pointed_at(&inviter.alice, project, channel).await, None);
+        inviter
+            .alice
+            .sequence(alice_signs(
+                &inviter.alice,
+                (project, charter),
+                Entry::PersonAdmit(PersonAdmit {
+                    person_key: bob_key,
+                    capabilities: Capabilities::COMMENT,
+                    expires_at_ms: None,
+                }),
+            ))
+            .await;
+        assert!(inviter.alice.access(project, &bob_key).await.member);
+        network.set_offline(inviter.alice.id(), false);
+
+        settle_all(
+            [&inviter.alice, &bob, &carol],
+            "the project's log pointing the channel at Carol's desktop",
+            || async {
+                pointed_at(&inviter.alice, project, channel)
+                    .await
+                    .as_deref()
+                    == Some(carol.id())
+            },
+        )
+        .await;
+    });
+}

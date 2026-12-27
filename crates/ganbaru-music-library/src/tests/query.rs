@@ -624,8 +624,8 @@ fn youtube_counts_and_issues_follow_the_replicated_resolution_state_not_device_a
             .find(|playlist| playlist.id == "playlist-1")
             .unwrap();
         assert_eq!(summary.total_count, 7);
-        assert_eq!(summary.eligible_count, 4);
-        assert_eq!(summary.unavailable_count, 3);
+        assert_eq!(summary.eligible_count, 5);
+        assert_eq!(summary.unavailable_count, 2);
 
         let mut issues = super::queries::issues(&pool, 0, 20)
             .await
@@ -636,20 +636,10 @@ fn youtube_counts_and_issues_follow_the_replicated_resolution_state_not_device_a
         issues.sort();
         assert_eq!(
             issues,
-            vec![
-                (
-                    "availability:item-3".to_string(),
-                    "youtube-timed-out".to_string()
-                ),
-                (
-                    "availability:item-4".to_string(),
-                    "youtube-unavailable".to_string()
-                ),
-                (
-                    "availability:item-5".to_string(),
-                    "youtube-embedding-blocked".to_string()
-                ),
-            ]
+            vec![(
+                "availability:item-4".to_string(),
+                "youtube-unavailable".to_string()
+            ),]
         );
     });
 }

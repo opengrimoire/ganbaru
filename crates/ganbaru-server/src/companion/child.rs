@@ -16,9 +16,10 @@ use tokio::io::AsyncWriteExt;
 
 /// Most threads for blocking work. The relay does its own on the store's thread.
 const MAX_BLOCKING_THREADS: usize = 4;
-/// Largest the companion's database file grows. The limits of its lanes add up to about 4.2 GiB:
+/// Largest the companion's database file grows. The limits of its lanes add up to about 4.7 GiB:
 /// 1 GiB of records and assets in shared spaces, 1 GiB of checkpoints, 1 GiB each of
-/// authorization records and proposals over 64 spaces, and the mailboxes.
+/// authorization records and proposals and 0.5 GiB of key epoch entries over 64 spaces, and the
+/// mailboxes.
 pub const MAX_DATABASE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 /// Longest the store may take to close.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);

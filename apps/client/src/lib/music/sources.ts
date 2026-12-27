@@ -1,9 +1,8 @@
 import type { MusicErrorKey } from "./user-errors";
 
-export type MusicSourceKind = "local-file" | "youtube-video" | "youtube-playlist";
+export type MusicSourceKind = "local-file" | "youtube-video" | "spotify-track";
 
 export interface MusicSourceBase {
-  kind: MusicSourceKind;
   originalInput: string;
   identity: string;
   title: string;
@@ -24,7 +23,6 @@ export interface LocalFileSource extends MusicSourceBase {
 export interface YouTubeVideoSource extends MusicSourceBase {
   kind: "youtube-video";
   videoId: string;
-  playlistId: string | null;
 }
 
 export interface YouTubePlaylistSource extends MusicSourceBase {
@@ -33,11 +31,37 @@ export interface YouTubePlaylistSource extends MusicSourceBase {
   videoId: string | null;
 }
 
-export type MusicSource = LocalFileSource | YouTubeVideoSource | YouTubePlaylistSource;
+export interface SpotifyTrackSource extends MusicSourceBase {
+  kind: "spotify-track";
+  trackId: string;
+  /** Cover of the song, or null while no page has reported one. */
+  imageId: string | null;
+}
+
+export interface SpotifyPlaylistSource extends MusicSourceBase {
+  kind: "spotify-playlist";
+  playlistId: string;
+}
+
+/** A `spotify.link` address, which the phone app can copy. Only Spotify knows whether it leads to a song, a playlist, or neither. */
+export interface SpotifyShortLink {
+  kind: "spotify-short-link";
+  originalInput: string;
+  code: string;
+}
+
+/** What the player can play. A playlist link adds its items to the library and never plays itself. */
+export type MusicSource = LocalFileSource | YouTubeVideoSource | SpotifyTrackSource;
+
+/** What a link to an online service adds to the library. */
+export type OnlineMusicSource =
+  | YouTubeVideoSource
+  | YouTubePlaylistSource
+  | SpotifyTrackSource
+  | SpotifyPlaylistSource
+  | SpotifyShortLink;
 
 export interface YouTubeVideoSourceOptions {
-  playlistId?: string | null;
-  playlistIndex?: number | null;
   startMs?: number | null;
   endMs?: number | null;
 }
@@ -49,20 +73,22 @@ export type MusicSourceInputError =
   | "not-absolute"
   | "invalid-youtube-playlist"
   | "invalid-youtube-video"
-  | "missing-youtube-id";
+  | "missing-youtube-id"
+  | "unsupported-spotify-link";
 
 /** Message for every source input error. */
 export const MUSIC_SOURCE_INPUT_ERROR_MESSAGE_KEYS: Readonly<Record<MusicSourceInputError, MusicErrorKey>> = {
-  empty: "music.errors.sourceInputEmpty",
-  unsupported: "music.errors.sourceInputUnsupported",
-  "not-absolute": "music.errors.sourceInputNotAbsolute",
+  empty: "music.errors.onlineLinkRequired",
+  unsupported: "music.errors.onlineLinkRequired",
+  "not-absolute": "music.errors.onlineLinkRequired",
   "invalid-youtube-playlist": "music.errors.youtubePlaylistIdInvalid",
   "invalid-youtube-video": "music.errors.youtubeVideoIdInvalid",
   "missing-youtube-id": "music.errors.youtubeIdMissing",
+  "unsupported-spotify-link": "music.errors.spotifyLinkUnsupported",
 };
 
 export interface SourceParseResult {
-  source: MusicSource | null;
+  source: LocalFileSource | OnlineMusicSource | null;
   error: MusicSourceInputError | null;
 }
 
@@ -77,8 +103,18 @@ const YOUTUBE_HOSTS = new Set([
   "www.youtube-nocookie.com",
 ]);
 
+const SPOTIFY_HOSTS = new Set(["open.spotify.com", "spotify.com", "www.spotify.com"]);
+const SPOTIFY_SHORT_LINK_HOST = "spotify.link";
+
+const SPOTIFY_ID_PATTERN = /^[0-9A-Za-z]{22}$/;
+const SPOTIFY_SHORT_LINK_PATH_PATTERN = /^\/([0-9A-Za-z_-]{1,64})\/?$/;
 const VIDEO_ID_PATTERN = /^[a-zA-Z0-9_-]{6,}$/;
 const PLAYLIST_ID_PATTERN = /^[a-zA-Z0-9_-]{2,}$/;
+/**
+ * Lists that YouTube makes up around one video, such as `RDMM` and `RDAMVM` followed by its ID. They have no page to
+ * read. `RDCLAK` lists are real playlists of YouTube Music.
+ */
+const AUTOMATIC_LIST_PATTERN = /^RD(?!CLAK)/;
 const WINDOWS_ABSOLUTE_PATH_PATTERN = /^[a-zA-Z]:[\\/]/;
 const URL_LIKE_PATTERN = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
 
@@ -88,6 +124,14 @@ export function youtubeVideoIdFromIdentity(identityKey: string): string | null {
   if (!identityKey.startsWith(prefix)) return null;
   const videoId = identityKey.slice(prefix.length);
   return VIDEO_ID_PATTERN.test(videoId) ? videoId : null;
+}
+
+/** Extracts the track ID from a Spotify library identity. */
+export function spotifyTrackIdFromIdentity(identityKey: string): string | null {
+  const prefix = "spotify-track:";
+  if (!identityKey.startsWith(prefix)) return null;
+  const trackId = identityKey.slice(prefix.length);
+  return SPOTIFY_ID_PATTERN.test(trackId) ? trackId : null;
 }
 
 export function parseMusicSourceInput(input: string): SourceParseResult {
@@ -100,6 +144,12 @@ export function parseMusicSourceInput(input: string): SourceParseResult {
   if (url) {
     if (isYouTubeUrl(url)) {
       return parseYouTubeSource(trimmed, url);
+    }
+    if (url.protocol === "spotify:" || SPOTIFY_HOSTS.has(url.hostname.toLowerCase())) {
+      return parseSpotifySource(trimmed, url);
+    }
+    if (url.hostname.toLowerCase() === SPOTIFY_SHORT_LINK_HOST) {
+      return parseSpotifyShortLink(trimmed, url);
     }
     if (url.protocol === "file:") {
       const path = decodeFileUrl(url);
@@ -127,8 +177,8 @@ export function formatSourceKind(kind: MusicSourceKind): string {
       return "Local file";
     case "youtube-video":
       return "YouTube video";
-    case "youtube-playlist":
-      return "YouTube playlist";
+    case "spotify-track":
+      return "Spotify song";
   }
 }
 
@@ -139,8 +189,8 @@ export function sourceDisplayLabel(source: MusicSource): string {
       return fileNameFromPath(source.path);
     case "youtube-video":
       return source.videoId;
-    case "youtube-playlist":
-      return source.playlistId;
+    case "spotify-track":
+      return source.trackId;
   }
 }
 
@@ -152,26 +202,45 @@ export function youtubeVideoSourceFromId(
   videoId: string,
   options: YouTubeVideoSourceOptions = {},
 ): YouTubeVideoSource {
-  const playlistId = options.playlistId ?? null;
-  const playlistIndex = options.playlistIndex ?? null;
   return {
     kind: "youtube-video",
-    originalInput: playlistId
-      ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&list=${encodeURIComponent(playlistId)}`
-      : `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
-    identity: playlistId && playlistIndex !== null
-      ? `youtube:playlist:${playlistId}:item:${playlistIndex}:video:${videoId}`
-      : `youtube:video:${videoId}`,
+    originalInput: `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+    identity: `youtube:video:${videoId}`,
     title: videoId,
     videoId,
-    playlistId,
     startMs: options.startMs ?? null,
     endMs: options.endMs ?? null,
   };
 }
 
-export function isYouTubeSource(source: MusicSource): source is YouTubeVideoSource | YouTubePlaylistSource {
-  return source.kind === "youtube-video" || source.kind === "youtube-playlist";
+/** The playable source of a Spotify track, whose cover is known only once a page reported it. */
+export function spotifyTrackSourceFromId(
+  trackId: string,
+  options: { imageId?: string | null; startMs?: number | null; endMs?: number | null } = {},
+): SpotifyTrackSource {
+  return {
+    kind: "spotify-track",
+    originalInput: `https://open.spotify.com/track/${trackId}`,
+    identity: `spotify-track:${trackId}`,
+    title: trackId,
+    trackId,
+    imageId: options.imageId ?? null,
+    startMs: options.startMs ?? null,
+    endMs: options.endMs ?? null,
+  };
+}
+
+/** The source of a whole Spotify playlist. */
+export function spotifyPlaylistSourceFromId(playlistId: string): SpotifyPlaylistSource {
+  return {
+    kind: "spotify-playlist",
+    originalInput: `https://open.spotify.com/playlist/${playlistId}`,
+    identity: `spotify-playlist:${playlistId}`,
+    title: playlistId,
+    playlistId,
+    startMs: null,
+    endMs: null,
+  };
 }
 
 export function parseTimestampMs(value: string | null): number | null {
@@ -206,7 +275,9 @@ export function parseTimestampMs(value: string | null): number | null {
 
 function parseYouTubeSource(originalInput: string, url: URL): SourceParseResult {
   const videoId = extractYouTubeVideoId(url);
-  const playlistId = url.searchParams.get("list");
+  const listId = url.searchParams.get("list");
+  // A song copied while its radio plays names the radio too, and only the song was meant.
+  const playlistId = videoId && listId && AUTOMATIC_LIST_PATTERN.test(listId) ? null : listId;
   const startMs = parseTimestampMs(
     url.searchParams.get("start")
       ?? url.searchParams.get("t")
@@ -245,7 +316,6 @@ function parseYouTubeSource(originalInput: string, url: URL): SourceParseResult 
         identity: `youtube:video:${videoId}`,
         title: videoId,
         videoId,
-        playlistId: null,
         startMs,
         endMs,
       },
@@ -254,6 +324,27 @@ function parseYouTubeSource(originalInput: string, url: URL): SourceParseResult 
   }
 
   return { source: null, error: "missing-youtube-id" };
+}
+
+/**
+ * Reads a Spotify link or URI. A link may start with a language segment and either form may name the playlist owner,
+ * so the kind and the id are the last two parts.
+ */
+function parseSpotifySource(originalInput: string, url: URL): SourceParseResult {
+  const parts = url.pathname.split(url.protocol === "spotify:" ? ":" : "/").filter(Boolean);
+  const [kind, id] = parts.slice(-2);
+  if (id && SPOTIFY_ID_PATTERN.test(id)) {
+    if (kind === "track") return { source: { ...spotifyTrackSourceFromId(id), originalInput }, error: null };
+    if (kind === "playlist") return { source: { ...spotifyPlaylistSourceFromId(id), originalInput }, error: null };
+  }
+  return { source: null, error: "unsupported-spotify-link" };
+}
+
+function parseSpotifyShortLink(originalInput: string, url: URL): SourceParseResult {
+  const code = SPOTIFY_SHORT_LINK_PATH_PATTERN.exec(url.pathname)?.[1];
+  return code
+    ? { source: { kind: "spotify-short-link", originalInput, code }, error: null }
+    : { source: null, error: "unsupported-spotify-link" };
 }
 
 function parseUrl(input: string): URL | null {

@@ -458,8 +458,10 @@ impl SweepVault {
         groups.extend_from_slice(&value);
         sqlx::query(
             "INSERT INTO sync_late_changes
-                 (removal_revision, table_id, row_key, change, groups, resolution, resolved_revision)
-             VALUES (1, ?, ?, 'values', ?, ?, CASE WHEN ?4 IS NULL THEN NULL ELSE 2 END)",
+                 (space_id, removal_revision, table_id, row_key, change, groups, resolution,
+                  resolved_revision)
+             VALUES ((SELECT space_id FROM sync_spaces WHERE kind = 'personal'), 1, ?, ?, 'values',
+                 ?, ?, CASE WHEN ?4 IS NULL THEN NULL ELSE 2 END)",
         )
         .bind(i64::from(NOTES_TABLE.0))
         .bind(row)

@@ -100,6 +100,9 @@ export interface ActivePomodoroState {
   breakOvertimeSeconds: number;
 }
 
+/** Finds the run open on another device among the events a rail draws, as the live state of that rail. */
+export type OtherDeviceRunLookup = (events: readonly TimelineEvent[], nowMs: number) => ActivePomodoroState | null;
+
 /**
  * Project recorded history and a non-overlapping future rhythm under the shared
  * Calendar owner rule. Planned bands remain proposals and never create history.

@@ -105,6 +105,22 @@ pub(super) struct ClockObservation {
     pub monotonic: Instant,
 }
 
+/// Whether a committed snapshot starts a new clock baseline.
+///
+/// The owner ticks often only while a phase runs. In any other mode it sleeps for up to a
+/// whole heartbeat, so a baseline from before the phase resumed would report that sleep as a
+/// suspended device.
+pub(super) fn starts_new_baseline(
+    previous: Option<&FocusExecutionSnapshot>,
+    next: &FocusExecutionSnapshot,
+) -> bool {
+    let run_id =
+        |snapshot: &FocusExecutionSnapshot| snapshot.run.as_ref().map(|run| run.id.clone());
+    let is_running = |snapshot: &FocusExecutionSnapshot| snapshot.mode == FocusMode::Running;
+    previous.and_then(run_id) != run_id(next)
+        || (is_running(next) && !previous.is_some_and(is_running))
+}
+
 /// Both a delayed native owner and a wall-clock discontinuity pause conservatively.
 pub(super) fn discontinuity(
     previous: &ClockObservation,

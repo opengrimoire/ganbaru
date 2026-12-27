@@ -1,5 +1,6 @@
 import { HOST_NAME } from "./host-config.js";
 import { messagesFor } from "./messages.js";
+import { SPOTIFY_ACCESS, YOUTUBE_ACCESS, withMusicAccess } from "./music-access.js";
 import { formatCountdown, popupView, remainingMsAt, ringFraction } from "./popup-view.js";
 
 /** @typedef {import("./popup-view.js").PopupView} PopupView */
@@ -23,6 +24,8 @@ let latestRequest = 0;
 
 document.documentElement.lang = messages.locale;
 elements.retry.textContent = messages.tryAgain;
+elements["youtube-label"].textContent = messages.youtubeMusic;
+elements["spotify-label"].textContent = messages.spotifyMusic;
 
 /**
  * Asks the native host directly, so the popup also works while the browser still runs the
@@ -30,12 +33,13 @@ elements.retry.textContent = messages.tryAgain;
  *
  * @returns {Promise<unknown>} The answer, or null when the host does not give one.
  */
-function requestPopupState() {
+async function requestPopupState() {
+  const message = await withMusicAccess(chrome.permissions, { type: "get_popup_state" });
   return new Promise((resolve) => {
     const timeout = setTimeout(() => resolve(null), ANSWER_TIMEOUT_MS);
     chrome.runtime.sendNativeMessage(
       HOST_NAME,
-      { type: "get_popup_state" },
+      message,
       (response) => {
         clearTimeout(timeout);
         resolve(chrome.runtime.lastError ? null : response);
@@ -108,6 +112,37 @@ elements.retry.addEventListener("click", () => {
   elements.retry.disabled = true;
   void refresh();
 });
+
+/**
+ * Connects a switch to the site access of a music service. The browser owns the answer, so the
+ * switch never guesses it.
+ *
+ * @param {HTMLInputElement} control Switch of the service.
+ * @param {chrome.permissions.Permissions} access Site access that the switch turns on.
+ */
+function connectAccessSwitch(control, access) {
+  async function render() {
+    control.checked = await chrome.permissions.contains(access);
+    control.disabled = false;
+  }
+
+  control.addEventListener("change", () => {
+    // The browser asks only during the click itself, so nothing may wait before this request. Its
+    // prompt closes the popup, and the service worker then learns the answer from the event.
+    const change = control.checked
+      ? chrome.permissions.request(access)
+      : chrome.permissions.remove(access);
+    void change
+      .catch((error) => console.warn("Ganbaru music access:", error))
+      .then(render);
+  });
+  chrome.permissions.onAdded.addListener(render);
+  chrome.permissions.onRemoved.addListener(render);
+  void render();
+}
+
+connectAccessSwitch(elements.youtube, YOUTUBE_ACCESS);
+connectAccessSwitch(elements.spotify, SPOTIFY_ACCESS);
 
 setInterval(renderSession, 250);
 void refresh();

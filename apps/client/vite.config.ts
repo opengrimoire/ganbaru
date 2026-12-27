@@ -402,6 +402,24 @@ export default defineConfig({
           ? "src/lib/components/settings/distractions/DistractionsMobileAccess.mobile.svelte"
           : "src/lib/components/settings/distractions/DistractionsMobileAccess.svelte",
       ),
+      "$lib/components/music/mobile/MusicMobileSheet.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/music/mobile/MusicMobileSheet.mobile.svelte"
+          : "src/lib/components/music/mobile/MusicMobileSheet.svelte",
+      ),
+      "$lib/components/quick-notes/QuickNoteTagCreateDialog.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/quick-notes/QuickNoteTagCreateDialog.mobile.svelte"
+          : "src/lib/components/quick-notes/QuickNoteTagCreateDialog.svelte",
+      ),
+      "$lib/components/chat/timeline/ChatReplyThreadSheet.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/chat/timeline/ChatReplyThreadSheet.mobile.svelte"
+          : "src/lib/components/chat/timeline/ChatReplyThreadSheet.svelte",
+      ),
       "$lib/components/themes/editor/mobile-editor-loader": path.resolve(
         configDir,
         isMobileBuild
@@ -443,6 +461,12 @@ export default defineConfig({
         isMobileBuild
           ? "src/lib/vault/welcome-extension-loader.mobile.ts"
           : "src/lib/vault/welcome-extension-loader.ts",
+      ),
+      "$lib/vault/welcome-music-tab-loader": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/vault/welcome-music-tab-loader.mobile.ts"
+          : "src/lib/vault/welcome-music-tab-loader.ts",
       ),
       "$lib/vault/welcome-agents-loader": path.resolve(
         configDir,
@@ -533,6 +557,24 @@ export default defineConfig({
         isMobileBuild
           ? "src/lib/stores/music-player/track-artwork.mobile.ts"
           : "src/lib/stores/music-player/track-artwork.ts",
+      ),
+      "$lib/components/music/MusicTabAccessGuide.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/music/MusicTabAccessGuide.mobile.svelte"
+          : "src/lib/components/music/MusicTabAccessGuide.svelte",
+      ),
+      "$lib/components/music/builder/MusicOnlineLinkGuide.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/music/builder/MusicOnlineLinkGuide.mobile.svelte"
+          : "src/lib/components/music/builder/MusicOnlineLinkGuide.svelte",
+      ),
+      "$lib/components/music/builder/MusicPlaylistReadProgress.svelte": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/components/music/builder/MusicPlaylistReadProgress.mobile.svelte"
+          : "src/lib/components/music/builder/MusicPlaylistReadProgress.svelte",
       ),
       "$lib/components/music/builder/MusicItemRepairDialog.svelte": path.resolve(
         configDir,

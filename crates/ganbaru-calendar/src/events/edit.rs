@@ -200,6 +200,17 @@ impl EventDraft {
             }
             validate_update_field(field)?;
         }
+        if self
+            .fields
+            .iter()
+            .any(|field| matches!(field, CalendarEventUpdateField::ProjectId(Some(_))))
+            && self
+                .fields
+                .iter()
+                .any(|field| matches!(field, CalendarEventUpdateField::ProjectGroupId(Some(_))))
+        {
+            return Err("Calendar draft names both a project and a project group".into());
+        }
         let mut attendees = BTreeSet::new();
         for attendee in self.attendees.iter().flatten() {
             validate_attendee(attendee)?;

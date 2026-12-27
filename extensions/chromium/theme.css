@@ -1,4 +1,4 @@
-/* Default palette of the app, shared by the popup and the block page. */
+/* Default palette of the app, shared by all pages of the extension. */
 :root {
   color-scheme: light dark;
   --background: #f4f4f7;

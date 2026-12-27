@@ -1,12 +1,12 @@
 /**
  * Timing for the welcome scene on Music. In the playlist builder's review, a local track is added to the Work (focus)
- * playlist and saved, then a YouTube video to Break (calm). A desktop checks each playlist beside the folder tree, and a
+ * playlist and saved, then a YouTube video to Break (calm), or a second local track on a phone, which plays no YouTube. A desktop checks each playlist beside the folder tree, and a
  * phone in the sheet that Add to playlist opens. The builder's way back leaves the Music panel on its player, with
  * nothing loaded, and the bar's Music button closes it, or the bar's Calendar on a phone. Then in the Calendar, an event is dragged out on the day
  * and its panel opens, where the Thesis project is picked, which has no music of its own, its title is typed, and the
  * Music section opens, where the Focus picker sets Work (focus) and the short break picker sets Break (calm). Once the
  * event is saved, its Focus starts on its own, and the app's notification says the work playlist's track autoplays,
- * then the break playlist's video once the break starts, and the scene ends as the break does.
+ * then the break playlist's track once the break starts, and the scene ends as the break does.
  */
 
 import type {
@@ -87,6 +87,13 @@ export const MUSIC_YOUTUBE_VIDEOS: readonly MusicSceneTrack[] = [
   { title: "Morning piano", artist: "Aster Keys", seconds: 1450, artwork: [0, 20], reviewed: false },
 ];
 
+/** The Local music folder on a phone, which holds the scene's break tracks too, since a phone plays no YouTube. */
+export const MUSIC_PHONE_TRACKS: readonly MusicSceneTrack[] = [
+  ...MUSIC_LOCAL_TRACKS,
+  { title: "Porch Light", artist: "Juniper Vale", seconds: 187, artwork: [22, 13], reviewed: false },
+  { title: "Slow Tide", artist: "Aster Keys", seconds: 264, artwork: [0, 20], reviewed: false },
+];
+
 /** A track in the review: its folder and its row in that folder. */
 export interface MusicSceneItem {
   source: MusicSceneSource;
@@ -115,12 +122,12 @@ const FIRST_BREAK: FilmBreak = MUSIC_RAIL.breaks[0];
 
 /** Moments of the scene that both shells share, in milliseconds from its start. A tap's beat is the moment it lands. */
 export interface MusicSceneBeats {
-  /** On the local track, a tap checks Work (focus), and a tap on Save and continue saves it and opens the next track. */
-  localPickTap: number;
-  localSaveTap: number;
-  /** On the YouTube video, a tap checks Break (calm), and Save and continue saves it. */
-  youtubePickTap: number;
-  youtubeSaveTap: number;
+  /** On the first track, a tap checks Work (focus), and a tap on Save and continue saves it and opens the next track. */
+  workPickTap: number;
+  workSaveTap: number;
+  /** On the second track, a tap checks Break (calm), and Save and continue saves it. */
+  calmPickTap: number;
+  calmSaveTap: number;
   /** A tap on the builder's way back leaves the Music panel on its player, which has nothing loaded yet. */
   backTap: number;
   /** A tap on Music in the bar closes the panel, leaving the Calendar. */
@@ -155,7 +162,7 @@ export interface MusicSceneBeats {
   focusNoticeIn: number;
   focusNoticeOut: number;
   /**
-   * The break starts, and the notification says which break video autoplays. The scene ends as the break does, with
+   * The break starts, and the notification says which break track autoplays. The scene ends as the break does, with
    * the notification still shown, so it starts over instead of resting on an empty Calendar.
    */
   breakStart: number;
@@ -193,10 +200,10 @@ const AFTER_BUILDER = [
 
 /** Moments of the desktop scene, whose review lists the playlists beside its folder tree. */
 export const MUSIC_BEATS = filmBeats([
-  ["localPickTap", 1600],
-  ["localSaveTap", 900],
-  ["youtubePickTap", 1400],
-  ["youtubeSaveTap", 900],
+  ["workPickTap", 1600],
+  ["workSaveTap", 900],
+  ["calmPickTap", 1400],
+  ["calmSaveTap", 900],
   ["backTap", 900],
   ...AFTER_BUILDER,
 ] as const);
@@ -206,14 +213,14 @@ export const MUSIC_BEATS = filmBeats([
  * opens the sheet, and once the playlist is checked, a tap on the sheet's close button leaves the review to save it.
  */
 export const MUSIC_MOBILE_BEATS = filmBeats([
-  ["localAddTap", 1400],
-  ["localPickTap", 1300],
-  ["localSheetClose", 900],
-  ["localSaveTap", 1000],
-  ["youtubeAddTap", 1300],
-  ["youtubePickTap", 1300],
-  ["youtubeSheetClose", 900],
-  ["youtubeSaveTap", 1000],
+  ["workAddTap", 1400],
+  ["workPickTap", 1300],
+  ["workSheetClose", 900],
+  ["workSaveTap", 1000],
+  ["calmAddTap", 1300],
+  ["calmPickTap", 1300],
+  ["calmSheetClose", 900],
+  ["calmSaveTap", 1000],
   ["backTap", 1000],
   ...AFTER_BUILDER,
 ] as const);
@@ -234,7 +241,7 @@ export function musicSceneEnd(mobile: boolean): number {
   return musicSceneBeats(mobile).end;
 }
 
-/** The frame shown as a still with reduced motion: the notification on the break's video. */
+/** The frame shown as a still with reduced motion: the notification on the break's track. */
 export function musicSceneStill(mobile: boolean): number {
   return musicSceneBeats(mobile).breakNoticeIn + 900;
 }
@@ -249,25 +256,25 @@ interface ReviewStep extends MusicSceneItem {
 
 /** The review's two saves on each shell, in the order they happen. */
 const DESKTOP_REVIEW_STEPS: readonly ReviewStep[] = [
-  { source: "local", row: 2, playlist: "workFocus", pickTap: D.localPickTap, saveTap: D.localSaveTap, sheet: null },
-  { source: "youtube", row: 1, playlist: "breakCalm", pickTap: D.youtubePickTap, saveTap: D.youtubeSaveTap, sheet: null },
+  { source: "local", row: 2, playlist: "workFocus", pickTap: D.workPickTap, saveTap: D.workSaveTap, sheet: null },
+  { source: "youtube", row: 1, playlist: "breakCalm", pickTap: D.calmPickTap, saveTap: D.calmSaveTap, sheet: null },
 ];
 const MOBILE_REVIEW_STEPS: readonly ReviewStep[] = [
   {
     source: "local",
     row: 2,
     playlist: "workFocus",
-    pickTap: M.localPickTap,
-    saveTap: M.localSaveTap,
-    sheet: { openTap: M.localAddTap, closeTap: M.localSheetClose },
+    pickTap: M.workPickTap,
+    saveTap: M.workSaveTap,
+    sheet: { openTap: M.workAddTap, closeTap: M.workSheetClose },
   },
   {
-    source: "youtube",
-    row: 1,
+    source: "local",
+    row: 3,
     playlist: "breakCalm",
-    pickTap: M.youtubePickTap,
-    saveTap: M.youtubeSaveTap,
-    sheet: { openTap: M.youtubeAddTap, closeTap: M.youtubeSheetClose },
+    pickTap: M.calmPickTap,
+    saveTap: M.calmSaveTap,
+    sheet: { openTap: M.calmAddTap, closeTap: M.calmSheetClose },
   },
 ];
 
@@ -276,7 +283,9 @@ function reviewSteps(mobile: boolean): readonly ReviewStep[] {
 }
 
 /** The track the review opens on after the scene's two saves. */
-const LAST_ITEM: MusicSceneItem = { source: "youtube", row: 2 };
+function lastItem(mobile: boolean): MusicSceneItem {
+  return mobile ? { source: "local", row: 4 } : { source: "youtube", row: 2 };
+}
 
 /** How long the phone's playlist sheet takes to rise, and to leave, as the app's bottom sheet moves. */
 export const MUSIC_SHEET_RISE_MS = 320;
@@ -327,9 +336,15 @@ function clockKeyframes(beats: MusicSceneBeats): readonly FilmKeyframe[] {
   ];
 }
 
+/** The folders the review lists: a phone has no YouTube folder. */
+export function musicSceneSources(mobile: boolean): readonly MusicSceneSource[] {
+  return mobile ? ["local"] : ["local", "youtube"];
+}
+
 /** The tracks of `source`'s folder. */
-export function musicTracks(source: MusicSceneSource): readonly MusicSceneTrack[] {
-  return source === "local" ? MUSIC_LOCAL_TRACKS : MUSIC_YOUTUBE_VIDEOS;
+export function musicTracks(source: MusicSceneSource, mobile: boolean): readonly MusicSceneTrack[] {
+  if (source === "youtube") return MUSIC_YOUTUBE_VIDEOS;
+  return mobile ? MUSIC_PHONE_TRACKS : MUSIC_LOCAL_TRACKS;
 }
 
 /** A page of the Music panel: the playlist builder, or the player it returns to. */
@@ -348,19 +363,18 @@ export function musicPlayerPanelPage(elapsed: number, mobile: boolean): MusicSce
 /** The track the review is on. */
 export function musicReviewItem(elapsed: number, mobile: boolean): MusicSceneItem {
   const step = reviewSteps(mobile).find((entry) => elapsed < entry.saveTap);
-  return step ? { source: step.source, row: step.row } : LAST_ITEM;
+  return step ? { source: step.source, row: step.row } : lastItem(mobile);
 }
 
 /** Whether the track at `row` of `source` has been reviewed. */
 export function musicItemReviewed(elapsed: number, source: MusicSceneSource, row: number, mobile: boolean): boolean {
-  if (musicTracks(source)[row]?.reviewed) return true;
+  if (musicTracks(source, mobile)[row]?.reviewed) return true;
   return reviewSteps(mobile).some((step) => step.source === source && step.row === row && elapsed >= step.saveTap);
 }
 
-/** How many tracks across both folders have been reviewed, and how many there are. */
+/** How many tracks across its folders have been reviewed, and how many there are. */
 export function musicReviewProgress(elapsed: number, mobile: boolean): { reviewed: number; total: number } {
-  const sources: readonly MusicSceneSource[] = ["local", "youtube"];
-  const rows = sources.flatMap((source) => musicTracks(source).map((_, row) => musicItemReviewed(elapsed, source, row, mobile)));
+  const rows = musicSceneSources(mobile).flatMap((source) => musicTracks(source, mobile).map((_, row) => musicItemReviewed(elapsed, source, row, mobile)));
   return { reviewed: rows.filter(Boolean).length, total: rows.length };
 }
 
@@ -621,9 +635,12 @@ export interface MusicNowPlaying extends MusicSceneItem {
 export function musicNowPlaying(elapsed: number, mobile: boolean): MusicNowPlaying | null {
   const { focusStart, breakStart } = musicSceneBeats(mobile);
   if (elapsed < focusStart) return null;
-  const [since, source, row, playlist]: [number, MusicSceneSource, number, MusicScenePlaylist] =
-    elapsed >= breakStart ? [breakStart, "youtube", 1, "breakCalm"] : [focusStart, "local", 2, "workFocus"];
-  return { source, row, playlist, progress: Math.min(1, (elapsed - since) * TRACK_PROGRESS_PER_MS) };
+  const onBreak = elapsed >= breakStart;
+  const playlist: MusicScenePlaylist = onBreak ? "breakCalm" : "workFocus";
+  const step = reviewSteps(mobile).find((entry) => entry.playlist === playlist);
+  if (!step) return null;
+  const progress = Math.min(1, (elapsed - (onBreak ? breakStart : focusStart)) * TRACK_PROGRESS_PER_MS);
+  return { source: step.source, row: step.row, playlist, progress };
 }
 
 /** How far the review's open track has played, from 0 to 1, as its autoplay runs from the moment it opens. */

@@ -19,6 +19,16 @@ describe("QuickNoteRichText", () => {
     expect(html.match(/data-notes-editor-sentinel="empty-line"/gu)).toHaveLength(2);
   });
 
+  it("keeps every typed space visible in the editor and the card", () => {
+    const html = renderedHtml(" a  b ");
+    expect(html).toContain("> a  b </span>");
+    expect(html).toMatch(/<span class="[^"]*whitespace-pre-wrap[^"]*">/u);
+  });
+
+  it("adds no invisible character to the text of an empty line", () => {
+    expect(renderedHtml("first\n\nlast")).not.toMatch(/[\u200b\ufeff]/u);
+  });
+
   it("marks heading lines, including an empty heading line, and leaves body lines unmarked", () => {
     const html = render(QuickNoteRichText, {
       props: {

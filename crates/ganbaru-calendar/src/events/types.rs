@@ -28,6 +28,7 @@ pub struct CalendarEventCreate {
     pub(super) timezone: String,
     pub(super) calendar_id: String,
     pub(super) project_id: Option<String>,
+    pub(super) project_group_id: Option<String>,
     pub(super) environment_id: Option<String>,
     pub(super) playlist_id: Option<String>,
     pub(super) color: Option<i64>,
@@ -132,6 +133,9 @@ pub(super) enum CalendarEventUpdateField {
     CalendarId(String),
     #[serde(rename = "projectId")]
     ProjectId(Option<String>),
+    /// Assigns the event to a project group. A project and a group exclude each other.
+    #[serde(rename = "projectGroupId")]
+    ProjectGroupId(Option<String>),
     #[serde(rename = "environmentId")]
     EnvironmentId(Option<String>),
     #[serde(rename = "playlistId")]
@@ -197,6 +201,7 @@ impl CalendarEventUpdateField {
             CalendarEventUpdateField::Timezone(_) => "timezone",
             CalendarEventUpdateField::CalendarId(_) => "calendarId",
             CalendarEventUpdateField::ProjectId(_) => "projectId",
+            CalendarEventUpdateField::ProjectGroupId(_) => "projectGroupId",
             CalendarEventUpdateField::EnvironmentId(_) => "environmentId",
             CalendarEventUpdateField::PlaylistId(_) => "playlistId",
             CalendarEventUpdateField::Color(_) => "color",

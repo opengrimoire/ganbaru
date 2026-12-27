@@ -125,6 +125,42 @@ export function isNewItemShortcut(
   return !event.isComposing && event.key.toLowerCase() === "n" && hasOnlyShortcutModifier(event, {}, platform);
 }
 
+/** The shortcut that starts a new Quick note from anywhere, as tooltips and Settings show it. */
+export const NEW_QUICK_NOTE_SHORTCUT = `${SHORTCUT_MODIFIER_TOKEN} + Q`;
+
+/** Whether a key starts a new Quick note. A key in an active composition never matches. */
+export function isNewQuickNoteShortcut(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "isComposing">,
+  platform: string = currentPlatform(),
+): boolean {
+  return !event.isComposing && event.key.toLowerCase() === "q" && hasOnlyShortcutModifier(event, {}, platform);
+}
+
+/** The shortcut that opens the search of the current surface, as tooltips and Settings show it. */
+export const FIND_SHORTCUT = `${SHORTCUT_MODIFIER_TOKEN} + F`;
+
+/** Whether a key opens the search of the current surface. A key in an active composition never matches. */
+export function isFindShortcut(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "isComposing">,
+  platform: string = currentPlatform(),
+): boolean {
+  return !event.isComposing && event.key.toLowerCase() === "f" && hasOnlyShortcutModifier(event, {}, platform);
+}
+
+/**
+ * The text a key starts a search with when nothing is being typed yet, or null when the key does not start one. A dead
+ * key starts an empty search, since searches ignore accents and its letter follows. Space stays with the focused button.
+ */
+export function typedSearchText(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "isComposing">,
+): string | null {
+  // AltGr types symbols on many layouts and some platforms report it as Ctrl and Alt together.
+  const altGr = event.ctrlKey && event.altKey && !event.metaKey;
+  if (event.isComposing || event.metaKey || ((event.ctrlKey || event.altKey) && !altGr)) return null;
+  if (event.key === "Dead") return "";
+  return [...event.key].length === 1 && event.key.trim() !== "" ? event.key : null;
+}
+
 /** The shortcut that shows or hides the Notes or Chat sidebar, as tooltips and Settings show it. */
 export const SIDEBAR_TOGGLE_SHORTCUT = `${SHORTCUT_MODIFIER_TOKEN} + Shift + B`;
 

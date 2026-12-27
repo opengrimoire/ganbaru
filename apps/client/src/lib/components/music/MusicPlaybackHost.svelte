@@ -1,14 +1,8 @@
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { coverPlaybackHostRect } from "$lib/music/session/playback-host-layout";
-  import {
-    createNativeYouTubeHost,
-    HIDDEN_NATIVE_YOUTUBE_BOUNDS,
-    usesNativeYouTubeHost,
-  } from "$lib/music/youtube-native-host";
-  import type { NativeYouTubeHostBounds } from "$lib/api/music";
 
   let {
     decodes = true,
@@ -21,7 +15,6 @@
   const { t } = getLocalization();
 
   let hostElement = $state<HTMLDivElement | null>(null);
-  let youtubeFrame = $state<HTMLIFrameElement | null>(null);
   let localMediaElement = $state<HTMLMediaElement | null>(null);
   let surfaceRect = $state<DOMRect | null>(null);
   let surfaceFullscreen = $state(false);
@@ -31,12 +24,11 @@
   let lastVolumeFeedbackId = 0;
 
   const mediaSurfaceFullscreenEvent = "ganbaru-music-media-surface-fullscreen";
-  const NATIVE_YOUTUBE_OCCLUSION_INTERVAL_MS = 250;
   const hasVisualSurface = $derived(Boolean(
     decodes
       && player.surfaceElement
-      && player.currentSource
-      && (player.isYouTubeActive || (player.currentSource.kind === "local-file" && player.localHasVideo)),
+      && player.currentSource?.kind === "local-file"
+      && player.localHasVideo,
   ));
   const hasPreviousArtwork = $derived(Boolean(player.surfaceElement && player.previousArtworkUrl));
   const hasHostSurface = $derived(hasVisualSurface || hasPreviousArtwork);
@@ -51,7 +43,7 @@
   ));
   const hasFullscreenAudioArtwork = $derived(Boolean(
     hostIsFullscreen
-      && player.currentSource?.kind === "local-file"
+      && (player.tabService !== null || player.currentSource?.kind === "local-file")
       && !player.localHasVideo
       && player.currentArtworkUrl
       && !player.snapshot.error,
@@ -74,25 +66,7 @@
     : "background-color: var(--cal-bg);");
   const hostHasHitTarget = $derived(hasVisualSurface || (hostIsFullscreen && hasFullscreenSurface));
 
-  const nativeYouTubeHost = usesNativeYouTubeHost
-    ? createNativeYouTubeHost("playback", (data) => player.handleYouTubeNativeData(data))
-    : null;
-  const nativeYouTubeUrl = $derived(
-    nativeYouTubeHost && decodes && player.currentSource && player.isYouTubeActive
-      ? player.youtubeHostUrl
-      : null,
-  );
-  let nativeYouTubeUnobscured = $state(false);
-  const nativeYouTubeVisible = $derived(Boolean(
-    nativeYouTubeUrl
-      && hostHasHitTarget
-      && !player.previousArtworkUrl
-      && !player.surfaceMoving
-      && nativeYouTubeUnobscured,
-  ));
-
   onMount(() => {
-    player.registerYouTubeNativeHost(nativeYouTubeHost);
     player.init({ decodesBrowserMedia: decodes });
   });
 
@@ -100,87 +74,6 @@
     clearSurfaceClickTimeout();
     clearVolumeFeedbackTimeout();
     player.destroy();
-    player.registerYouTubeNativeHost(null);
-    if (nativeYouTubeHost) void nativeYouTubeHost.close().catch(reportNativeYouTubeHostError);
-  });
-
-  $effect(() => {
-    player.registerYouTubeFrame(youtubeFrame);
-  });
-
-  function reportNativeYouTubeHostError(error: unknown): void {
-    console.warn("Unable to update the YouTube host.", error);
-  }
-
-  /** Current host placement; the native view sits above the app WebView, so it shows only while nothing covers it. */
-  function nativeYouTubeBounds(visible: boolean): NativeYouTubeHostBounds {
-    const rect = hostElement?.getBoundingClientRect();
-    if (!visible || !rect || rect.width < 1 || rect.height < 1) return HIDDEN_NATIVE_YOUTUBE_BOUNDS;
-    return {
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
-      scale: window.devicePixelRatio || 1,
-      visible: true,
-    };
-  }
-
-  function hostSurfaceUnobscured(): boolean {
-    if (!hostElement || document.visibilityState !== "visible") return false;
-    const rect = hostElement.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return false;
-    const inset = Math.min(4, rect.width / 4, rect.height / 4);
-    const points: Array<[number, number]> = [
-      [rect.left + rect.width / 2, rect.top + rect.height / 2],
-      [rect.left + inset, rect.top + inset],
-      [rect.right - inset, rect.top + inset],
-      [rect.left + inset, rect.bottom - inset],
-      [rect.right - inset, rect.bottom - inset],
-    ];
-    const host = hostElement;
-    const surface = player.surfaceElement;
-    // A transparent surface above the host still shows it, so hits on the surface count as visible.
-    return points.every(([x, y]) => {
-      const element = document.elementFromPoint(x, y);
-      return element !== null && (host.contains(element) || surface?.contains(element) === true);
-    });
-  }
-
-  $effect(() => {
-    if (!nativeYouTubeHost) return;
-    const url = nativeYouTubeUrl;
-    if (!url) {
-      void nativeYouTubeHost.close().catch(reportNativeYouTubeHostError);
-      return;
-    }
-    const bounds = untrack(() => nativeYouTubeBounds(nativeYouTubeVisible));
-    void nativeYouTubeHost.open(url, bounds).catch(reportNativeYouTubeHostError);
-  });
-
-  $effect(() => {
-    if (!nativeYouTubeHost || !nativeYouTubeUrl || !hostHasHitTarget) {
-      nativeYouTubeUnobscured = false;
-      return;
-    }
-    const update = () => {
-      nativeYouTubeUnobscured = hostSurfaceUnobscured();
-    };
-    update();
-    const intervalId = window.setInterval(update, NATIVE_YOUTUBE_OCCLUSION_INTERVAL_MS);
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener("visibilitychange", update);
-    };
-  });
-
-  $effect(() => {
-    if (!nativeYouTubeHost || !nativeYouTubeUrl) return;
-    void hostStyle;
-    void surfaceRect;
-    const bounds = nativeYouTubeBounds(nativeYouTubeVisible);
-    void nativeYouTubeHost.setBounds(bounds).catch(reportNativeYouTubeHostError);
   });
 
   $effect(() => {
@@ -390,18 +283,7 @@
   aria-hidden={!hasHostSurface && !hostIsFullscreen}
   onkeydown={handleFullscreenSurfaceKeydown}
 >
-  {#if decodes && player.currentSource && player.isYouTubeActive && !usesNativeYouTubeHost}
-    {#key player.youtubeHostUrl}
-      <iframe
-        bind:this={youtubeFrame}
-        class="pointer-events-none h-full w-full border-0 outline-none"
-        src={player.youtubeHostUrl ?? "about:blank"}
-        title={player.loadedTitle}
-        allow="autoplay; encrypted-media"
-        referrerpolicy="strict-origin-when-cross-origin"
-      ></iframe>
-    {/key}
-  {:else if player.currentSource?.kind === "local-file"}
+  {#if player.currentSource?.kind === "local-file"}
     {#if player.localMediaSrc && player.localHasVideo}
       {#key player.localMediaSrc}
         <video

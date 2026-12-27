@@ -9,23 +9,25 @@
   import ProjectPickerPanels from "./ProjectPickerPanels.svelte";
   import ProjectPickerMobileDialog from "./ProjectPickerMobileDialog.svelte";
   import TapTooltip from "$lib/components/ui/TapTooltip.svelte";
-  import type { Project } from "$lib/projects/types";
+  import { eventPlaceIds, NO_EVENT_PLACE, type EventPlace } from "$lib/calendar/event-place";
+  import type { Project, ProjectGroup } from "$lib/projects/types";
 
   let {
-    selectedProjectId = undefined,
+    place,
     disabled = false,
     readOnly = false,
     triggerClass = undefined,
     mobileLayout = false,
     onSelect,
   }: {
-    selectedProjectId?: string;
+    /** Project or group the event belongs to, if any. */
+    place: EventPlace;
     disabled?: boolean;
-    /** Shows the selected project's name instead of opening the picker: on hover, or on a tap in the touch layout. */
+    /** Shows the name of the selected project or group instead of opening the picker: on hover, or on a tap in the touch layout. */
     readOnly?: boolean;
     triggerClass?: string;
     mobileLayout?: boolean;
-    onSelect: (projectId: string | undefined) => void;
+    onSelect: (place: EventPlace) => void;
   } = $props();
 
   const projects = useProjects();
@@ -52,12 +54,14 @@
   let pickerMaxHeight = $state(0);
   let pickerHeight = $state(0);
 
-  const selectedProject = $derived(projects.projectById(selectedProjectId));
-  const selectedGroup = $derived(projects.groupById(selectedProject?.groupId));
+  const placeIds = $derived(eventPlaceIds(place));
+  const selectedProject = $derived(projects.projectById(placeIds.projectId));
+  const selectedGroup = $derived(projects.groupById(selectedProject?.groupId ?? placeIds.projectGroupId));
+  const selectedPlace = $derived(selectedProject ?? selectedGroup);
 
   const pickerTitle = $derived.by(() => {
-    if (!selectedProject) return t("calendar.eventPanel.projectPlaceholder");
-    return selectedGroup ? `${selectedGroup.name} → ${selectedProject.name}` : selectedProject.name;
+    if (!selectedPlace) return t("calendar.eventPanel.projectPlaceholder");
+    return selectedProject && selectedGroup ? `${selectedGroup.name} → ${selectedProject.name}` : selectedPlace.name;
   });
 
   onMount(() => {
@@ -158,20 +162,17 @@
     else void openDropdown();
   }
 
-  async function selectProject(project: Project): Promise<void> {
-    onSelect(project.id);
+  function choosePlace(next: EventPlace): void {
+    onSelect(next);
     closeDropdown();
   }
 
-  async function clearSelection(): Promise<void> {
-    onSelect(undefined);
-    closeDropdown();
-  }
-
-  async function handleProjectCreated(projectId: string | null): Promise<void> {
-    onSelect(projectId ?? undefined);
-    closeDropdown();
-  }
+  const selectProject = (project: Project): void => choosePlace({ kind: "project", id: project.id });
+  const selectGroup = (group: Pick<ProjectGroup, "id">): void => choosePlace({ kind: "group", id: group.id });
+  const groupChoice = $derived({ selectedGroupId: placeIds.projectGroupId ?? null, onSelect: selectGroup });
+  const clearSelection = (): void => choosePlace(NO_EVENT_PLACE);
+  const handleProjectCreated = (projectId: string | null): void =>
+    choosePlace(projectId ? { kind: "project", id: projectId } : NO_EVENT_PLACE);
 
   $effect(() => {
     if (!open) return;
@@ -206,8 +207,8 @@
       else if (mobileLayout) nameShown = true;
     }}
   >
-    {#if selectedProject}
-      <ProjectAvatar place={selectedProject} size={ICON_SIZE} />
+    {#if selectedPlace}
+      <ProjectAvatar place={selectedPlace} size={ICON_SIZE} />
     {:else}
       <SquareDashedPlus size={ICON_SIZE} strokeWidth={EMPTY_ICON_STROKE_WIDTH} />
     {/if}
@@ -225,7 +226,8 @@
         onClose={closeDropdown}
       >
         <ProjectPickerPanels
-          selectedProjectId={selectedProjectId ?? null}
+          selectedProjectId={placeIds.projectId ?? null}
+          {groupChoice}
           bind:projectSearch={search}
           showClearProject
           closeOnProjectCreate
@@ -249,7 +251,8 @@
         aria-label={t("projects.navigator.pickerLabel")}
       >
         <ProjectPickerPanels
-          selectedProjectId={selectedProjectId ?? null}
+          selectedProjectId={placeIds.projectId ?? null}
+          {groupChoice}
           bind:projectSearch={search}
           bind:panelHeight={pickerHeight}
           panelMaxHeight={pickerMaxHeight}

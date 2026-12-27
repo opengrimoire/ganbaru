@@ -105,7 +105,6 @@
   import MusicSoundscapeCoordinator from "$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte";
   import NotesView from "$lib/components/notes/NotesView.svelte";
   import ProjectsView from "$lib/components/projects/ProjectsView.svelte";
-  import ProjectContentViewStrip from "$lib/components/projects/ProjectContentViewStrip.svelte";
   import ProjectDashboardView from "$lib/components/projects/views/ProjectDashboardView.svelte";
   import ProjectGanttView from "$lib/components/projects/views/ProjectGanttView.svelte";
   import ProjectKanbanView from "$lib/components/projects/views/ProjectKanbanView.svelte";
@@ -140,6 +139,7 @@
   } from "$lib/scheduling/notification-schedulers";
   import { createEventNotificationWindow } from "$lib/scheduling/event-notification-window";
   import { onCalendarDataChanged } from "$lib/calendar/changes";
+  import { followBreakMusicActions } from "$lib/pomodoro/break-music-keys";
   import { onMount, untrack } from "svelte";
   import { getNotesProjectHistoryScheduler } from "$lib/notes/history/project-history-scheduler";
   import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
@@ -464,6 +464,8 @@
       });
     };
   }
+
+  onMount(() => isMainWindow ? followBreakMusicActions(music) : undefined);
 
   /** Claims received invitations from the native notice ledger; null outside the main window. */
   let invitationNoticeClaims: NoticeClaimRunner | null = null;
@@ -1446,9 +1448,6 @@
         bind:area={splitArea}
       >
         {#snippet content(pane)}
-          {#snippet projectContentViews()}
-            <ProjectContentViewStrip onSelectView={(view) => projectsIn(pane.scope).selectView(view)} />
-          {/snippet}
           {#if pane.view === "calendar"}
             <CalendarView />
           {:else if pane.view === "projects"}
@@ -1457,9 +1456,9 @@
               projectChat={projectChatIntegration}
             />
           {:else if pane.view === "notes"}
-            <NotesView inProject={pane.inProject} projectViews={pane.inProject ? projectContentViews : undefined} />
+            <NotesView inProject={pane.inProject} onSelectProjectView={pane.inProject ? (view) => projectsIn(pane.scope).selectView(view) : undefined} />
           {:else if pane.view === "chat"}
-            <ChatWorkspace projectViews={pane.inProject ? projectContentViews : undefined} />
+            <ChatWorkspace onSelectProjectView={pane.inProject ? (view) => projectsIn(pane.scope).selectView(view) : undefined} />
           {/if}
         {/snippet}
       </WorkspaceSplitView>

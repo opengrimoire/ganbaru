@@ -1,9 +1,9 @@
 import { loadArtworkDataUrl, loadEmbeddedArtworkDataUrl, loadMusicArtworkAssetDataUrl } from "$lib/api/music";
 import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
-import type { MusicTrackArtworkLoader } from "./track-artwork-contracts";
+import type { LocalMusicArtworkTrack, MusicTrackArtworkLoader } from "./track-artwork-contracts";
 
 /** Reads the cover as a data URL, because Android runs no loopback media host. */
-export const loadTrackArtwork: MusicTrackArtworkLoader = async ({ path, artworkPath }) => {
+export const loadTrackArtwork: MusicTrackArtworkLoader<LocalMusicArtworkTrack> = async ({ path, artworkPath }) => {
   if (artworkPath) {
     try {
       return isManagedMusicArtworkReference(artworkPath)

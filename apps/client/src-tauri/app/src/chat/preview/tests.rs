@@ -1,13 +1,16 @@
 use super::approvals::{ModelNavigation, model_navigation};
 use super::data_store::{is_generation_token, orphaned_entries, vault_preview_root};
+use super::model_access::model_may_access;
 use super::navigation::{loopback_approval_needed, loopback_origin_key, preview_label};
 use super::repository::{persist_tab, require_tab_owner};
+use super::webview::committed_page;
 use super::{
     BrowserTabBounds, BrowserTabRead, loopback_urls, navigation_allowed, validate_bounds,
     validate_navigation,
 };
 use ganbaru_chat_contracts::models::{ChatErrorCode, ChatThreadId};
 use std::collections::BTreeSet;
+use tauri::webview::PageLoadEvent;
 
 fn url(value: &str) -> reqwest::Url {
     value.parse().expect("test URL should parse")
@@ -489,4 +492,46 @@ fn the_external_origin_flag_follows_the_current_url() {
     assert!(!tab.external_origin());
     tab.current_url = "https://example.org/".to_string();
     assert!(tab.external_origin());
+}
+
+#[test]
+fn the_committed_address_follows_the_document_on_screen() {
+    let shown = url("https://news.example.org/");
+    let pending = url("http://localhost:5173/");
+    assert_eq!(
+        committed_page(PageLoadEvent::Finished, &pending, &shown),
+        shown
+    );
+    assert_eq!(
+        committed_page(PageLoadEvent::Started, &pending, &shown),
+        pending
+    );
+}
+
+#[test]
+fn model_access_returns_when_an_allowed_page_replaces_the_one_on_screen() {
+    let external = url("https://news.example.org/");
+    let local = url("http://localhost:5173/");
+    let grants = BTreeSet::new();
+    let committed = committed_page(PageLoadEvent::Finished, &local, &external);
+    assert!(!model_may_access(&[&local, &local, &committed], &grants));
+    let committed = committed_page(PageLoadEvent::Started, &local, &committed);
+    assert!(model_may_access(&[&local, &local, &committed], &grants));
+}
+
+#[test]
+fn a_new_tab_keeps_access_to_its_requested_allowed_page() {
+    let requested = url("https://docs.example.org/guide");
+    let grants = granted(&["https://docs.example.org"]);
+    for event in [PageLoadEvent::Started, PageLoadEvent::Finished] {
+        let committed = committed_page(event, &requested, &requested);
+        assert!(model_may_access(
+            &[&requested, &requested, &committed],
+            &grants
+        ));
+        assert!(!model_may_access(
+            &[&requested, &requested, &committed],
+            &BTreeSet::new()
+        ));
+    }
 }

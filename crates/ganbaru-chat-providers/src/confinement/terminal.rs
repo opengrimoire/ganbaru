@@ -53,7 +53,8 @@ pub(crate) fn confined_env_arguments<'a>(
 ///
 /// Relative entries, folders that do not resolve, and folders that contain the home directory or
 /// the working folder are left out, so a broad entry such as `/` or the home directory never
-/// opens the user's files.
+/// opens the user's files. An entry that lies in the working folder or passes through it gets no
+/// grant of its own: the grant of the working folder already covers the programs inside it.
 pub(crate) fn toolchain_directories(
     entries: impl IntoIterator<Item = PathBuf>,
     home: Option<&Path>,
@@ -70,7 +71,11 @@ pub(crate) fn toolchain_directories(
         };
         let opens_user_files = home.is_some_and(|home| home.starts_with(&directory))
             || workspace.starts_with(&directory);
-        if !opens_user_files && !directories.contains(&directory) {
+        let passes_through_workspace = entry.starts_with(workspace)
+            || entry.ancestors().any(|ancestor| {
+                resolve(ancestor).is_some_and(|resolved| resolved.starts_with(workspace))
+            });
+        if !opens_user_files && !passes_through_workspace && !directories.contains(&directory) {
             directories.push(directory);
         }
     }

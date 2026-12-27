@@ -29,7 +29,7 @@
     projectNavigatorPanelGeometry,
     type ProjectNavigatorPanelMode,
   } from "$lib/projects/toolbar";
-  import type { Project, ProjectGroup } from "$lib/projects/types";
+  import type { Project, ProjectGroup, ProjectView } from "$lib/projects/types";
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
@@ -37,11 +37,14 @@
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
-  import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import { openedInNewTab, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import ProjectContentSettingsButton from "$lib/components/projects/ProjectContentSettingsButton.svelte";
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
   import ProjectSidebarPanel from "$lib/components/projects/ProjectSidebarPanel.svelte";
+  import ProjectViewCrumb from "$lib/components/projects/views/ProjectViewCrumb.svelte";
+  import ProjectViewPickerPanel from "$lib/components/projects/views/ProjectViewPickerPanel.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import NotesHierarchyPickerPanel from "$lib/components/notes/navigation/NotesHierarchyPickerPanel.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
@@ -49,7 +52,7 @@
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
   import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
-  type NotesNavigatorMode = ProjectNavigatorPanelMode | "notes";
+  type NotesNavigatorMode = ProjectNavigatorPanelMode | "views" | "notes";
 
   let {
     mobileLayout = false,
@@ -64,7 +67,7 @@
     onShowHome,
     onOpenExplorer = undefined,
     projectViewSwitcher = undefined,
-    projectViews = undefined,
+    onSelectProjectView = undefined,
     projectSettingsOpen,
     onToggleProjectSettings,
     pageActionsTarget = $bindable<HTMLElement | null>(null),
@@ -83,8 +86,8 @@
     onOpenExplorer?: () => void;
     /** Phone switcher between the project's views, kept in the action row on every surface when Notes shows inside a project. */
     projectViewSwitcher?: Snippet;
-    /** Desktop strip of the project's views, placed before the page actions when Notes shows inside a project. */
-    projectViews?: Snippet;
+    /** Opens another view of the project; given when Notes shows inside a project, whose breadcrumb then names the view. */
+    onSelectProjectView?: (view: ProjectView) => void;
     projectSettingsOpen: boolean;
     onToggleProjectSettings: () => void;
     pageActionsTarget?: HTMLElement | null;
@@ -117,6 +120,7 @@
   let groupTriggerElement = $state<HTMLButtonElement | null>(null);
   let projectTriggerElement = $state<HTMLButtonElement | null>(null);
   let noteTriggerElement = $state<HTMLButtonElement | null>(null);
+  let projectSettingsButton = $state<ReturnType<typeof ProjectContentSettingsButton> | null>(null);
   let navigatorPanelElement = $state<HTMLDivElement | null>(null);
   let navigatorPanelStyle = $state("");
   let navigatorPanelMaxHeight = $state(0);
@@ -179,6 +183,17 @@
     openPlaceInTab("notes", selectedProjectId, { type: "notes-page", id: pageId }, intent);
     if (!intent.background) navigatorOpen = false;
   }
+
+  /** Opens what the project crumb names: the project where its views show Notes, or the project's own Notes elsewhere. */
+  function openProjectInNewTab(projectId: string, intent: OpenInNewTabIntent): void {
+    if (onSelectProjectView) tabs.openLocation({ kind: "projects", projectId, item: null }, intent);
+    else openPlaceInTab("notes", projectId, null, intent);
+    if (!intent.background) navigatorOpen = false;
+  }
+
+  const openProjectTab = $derived(selectedProject && tabs.canOpenTabs
+    ? (intent: OpenInNewTabIntent) => openProjectInNewTab(selectedProject.id, intent)
+    : null);
 
   function toolbarIconButtonClass(active = false, open = false, primary = false): string {
     return cn(
@@ -359,14 +374,24 @@
     });
   }
 
-  function toggleNavigator(mode: NotesNavigatorMode): void {
+  function toggleNavigator(
+    mode: NotesNavigatorMode,
+    anchor: HTMLButtonElement | null = triggerForMode(mode),
+  ): void {
     const triggerPanelOpen = navigatorOpen && navigatorMode === mode;
     if (navigatorHover.claimClick(triggerPanelOpen)) return;
     if (triggerPanelOpen) {
       navigatorOpen = false;
       return;
     }
-    openNavigator(mode);
+    openNavigator(mode, anchor);
+  }
+
+  /** Opens another view of the project once any unsaved project settings are kept or discarded. */
+  function selectProjectView(view: ProjectView): void {
+    const open = (): void => onSelectProjectView?.(view);
+    if (projectSettingsButton) projectSettingsButton.closeSettingsThen(open);
+    else open();
   }
 
   function closeMobileDatabase(): void {
@@ -507,6 +532,9 @@
       : node.page.id === selectedPageId && selectedPageTitle
         ? selectedPageTitle
         : notesPageTitle(node.page, t("notes.untitled"))}
+    {@const openNodeTab = node.kind === "page" && tabs.canOpenTabs
+      ? (intent: OpenInNewTabIntent) => openPageInNewTab(node.page.id, intent)
+      : null}
     <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
     <button
       type="button"
@@ -526,7 +554,9 @@
         navigatorHover.enterTrigger(event, () => openHierarchyNavigator(node, anchor));
       }}
       onpointerleave={navigatorHover.leave}
-      onclick={(event) => openNoteAncestor(node, event.currentTarget)}
+      onmousedown={preventMiddleClickAutoscroll}
+      onclick={(event) => { if (!openedInNewTab(event, openNodeTab)) openNoteAncestor(node, event.currentTarget); }}
+      onauxclick={(event) => { openedInNewTab(event, openNodeTab); }}
     >
       {#if node.kind === "folder"}
         <Folder
@@ -590,7 +620,7 @@
         ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
         : databaseSelected
           ? "min-w-0 flex-1 overflow-hidden"
-          : "min-w-36 min-[760px]:max-w-xl",
+          : "min-w-48 min-[760px]:max-w-3xl",
     )}
   >
     {#if mobileLayout}
@@ -639,14 +669,29 @@
             navigatorHover.enterTrigger(event, () => openNavigator(projectCrumbMode));
           }}
           onpointerleave={navigatorHover.leave}
-          onclick={handleProjectTriggerClick}
+          onmousedown={preventMiddleClickAutoscroll}
+          onclick={(event) => { if (!openedInNewTab(event, openProjectTab)) handleProjectTriggerClick(); }}
+          onauxclick={(event) => { openedInNewTab(event, openProjectTab); }}
         >
           <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
           <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
-          {#if !showSelectedPagePath}
+          {#if !showSelectedPagePath && !onSelectProjectView}
             <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="notes" class="shrink-0 text-muted-foreground" />
           {/if}
         </button>
+        {#if onSelectProjectView}
+          <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
+          <ProjectViewCrumb
+            class={databaseSelected ? "shrink-0" : undefined}
+            projectId={selectedProject.id}
+            open={navigatorOpen && navigatorMode === "views"}
+            terminal={!showSelectedPagePath}
+            hover={navigatorHover}
+            onOpen={(anchor) => openNavigator("views", anchor)}
+            onToggle={(anchor) => toggleNavigator("views", anchor)}
+            onOpenedInFront={() => { navigatorOpen = false; }}
+          />
+        {/if}
         {#if !showSelectedPagePath}
           <button
             type="button"
@@ -730,7 +775,7 @@
           style={navigatorPanelStyle}
           role="dialog"
           tabindex="-1"
-          aria-label={navigatorMode === "notes" ? t("notes.noteNavigatorLabel") : t("projects.navigator.pickerLabel")}
+          aria-label={navigatorMode === "notes" ? t("notes.noteNavigatorLabel") : navigatorMode === "views" ? t("projects.toolbar.views") : t("projects.navigator.pickerLabel")}
           onpointerenter={navigatorHover.enterPanel}
           onpointerleave={navigatorHover.leave}
           onpointerdown={navigatorHover.pin}
@@ -749,6 +794,15 @@
               onPageOpenInNewTab={tabs.canOpenTabs ? openPageInNewTab : undefined}
               onClose={() => { navigatorOpen = false; }}
             />
+          {:else if navigatorMode === "views"}
+            {#if selectedProject}
+              <ProjectViewPickerPanel
+                projectId={selectedProject.id}
+                maxHeight={navigatorPanelMaxHeight}
+                onSelectView={selectProjectView}
+                onClose={() => { navigatorOpen = false; }}
+              />
+            {/if}
           {:else}
             <NotesProjectNavigator
               {selectedProjectId}
@@ -771,10 +825,6 @@
     {/if}
   </div>
   {#if !mobileLayout}<div class="flex-1"></div>{/if}
-  {#if projectViews && !mobileLayout}
-    {@render projectViews()}
-    <div class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-project-view-divider></div>
-  {/if}
   <div class={cn("flex shrink-0 items-center", mobileLayout ? "gap-0" : "gap-1")}>
     <div bind:this={pageActionsTarget} class={cn("flex shrink-0 items-center", mobileLayout ? "gap-0" : "gap-1")} data-notes-page-actions-slot></div>
     {#if selectedProject && !mobileLayout}
@@ -789,6 +839,9 @@
       >
         <Settings2 size={14} strokeWidth={1.75} />
       </button>
+    {/if}
+    {#if onSelectProjectView && !mobileLayout}
+      <ProjectContentSettingsButton bind:this={projectSettingsButton} />
     {/if}
   </div>
 </div>

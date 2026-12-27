@@ -9,7 +9,7 @@ export const quickNotes = {
   clearSearch: "Borrar búsqueda",
   collection: {
     active: "Todas",
-    archive: "Archivo",
+    archive: "Notas rápidas archivadas",
     trash: "Papelera",
   },
   defaultTags: {
@@ -119,6 +119,8 @@ export const quickNotes = {
     closeFormatting: "Cerrar formato del texto",
     edited: (when: string) => `Última edición: ${when}`,
     copied: "Ahora editas la copia",
+    textCopied: "Texto copiado",
+    copyTextFailed: "No se pudo copiar el texto",
   },
   checklist: {
     show: "Mostrar casillas",
@@ -251,7 +253,8 @@ export const quickNotes = {
     emptyTrash: "Vaciar Papelera",
     undo: "Deshacer",
     loadMore: "Cargar más notas rápidas",
-    copy: "Hacer una copia",
+    copyText: "Copiar texto",
+    duplicate: "Duplicar",
   },
   appearance: {
     label: "Color y fondo",

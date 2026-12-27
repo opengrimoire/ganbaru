@@ -32,7 +32,9 @@ export function containMusicDialogFocus(
 
   const focusInitial = (): void => {
     const preferred = node.querySelector<HTMLElement>("[data-dialog-autofocus]");
-    (preferred ?? focusableElements(node)[0] ?? node).focus();
+    const focusable = focusableElements(node);
+    const first = focusable.find((element) => !element.hasAttribute("data-dialog-close")) ?? focusable[0];
+    (preferred ?? first ?? node).focus();
   };
 
   const handleKeydown = (event: KeyboardEvent): void => {

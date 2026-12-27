@@ -995,3 +995,56 @@ fn music_root_link_signed_by_another_device_is_held_invalid() {
         assert_eq!(texts(&mut replicas[2], LINKS).await, [format!("{owner}:1")]);
     });
 }
+
+#[test]
+fn music_known_spotify_covers_beat_concurrent_placeholders() {
+    block_on(async {
+        let insert = |cover: &str| {
+            format!(
+                "INSERT INTO music_library_items
+                    (id, identity_key, source_kind, media_kind, spotify_image_id,
+                     discovered_at_ms, updated_at_ms)
+                 VALUES ('song', 'spotify-track:4PTG3Z6ehGkBFwjybzWkR8', 'spotify-track', 'audio',
+                         {cover}, {NOW_MS}, {NOW_MS});"
+            )
+        };
+        let cover = "ab67616d0000b2734121faee8df82c526cbab2be";
+        let mut replicas = replicas(2).await;
+        replicas[0].exec(&insert(&quoted(cover))).await;
+        replicas[1].exec(&insert("NULL")).await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            let stored = texts(replica, "SELECT spotify_image_id FROM music_library_items").await;
+            assert_eq!(stored, [cover]);
+        }
+    });
+}
+
+#[test]
+fn music_known_playlist_covers_beat_concurrent_placeholders() {
+    block_on(async {
+        let playlist = "5kQz7WmVb2TnRx9LpGc3Yd";
+        let cover = "ab67706c0000da84755e164993798e0c9ef7d7a0";
+        let mut replicas = replicas(2).await;
+        for (replica, cover) in replicas.iter_mut().zip([quoted(cover), "NULL".to_string()]) {
+            let insert = format!(
+                "INSERT INTO music_source_collections
+                    (id, kind, identity_key, name, spotify_image_id, created_at_ms, updated_at_ms)
+                 VALUES ('list', 'spotify-playlist', 'spotify-playlist:{playlist}', 'List',
+                         {cover}, {NOW_MS}, {NOW_MS});"
+            );
+            replica.exec(&insert).await;
+        }
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            let stored = texts(
+                replica,
+                "SELECT spotify_image_id FROM music_source_collections",
+            )
+            .await;
+            assert_eq!(stored, [cover]);
+        }
+    });
+}

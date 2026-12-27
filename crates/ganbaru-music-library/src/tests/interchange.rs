@@ -5,6 +5,7 @@ fn item(identity: &str) -> MusicInterchangeItem {
         identity_key: identity.to_string(),
         source_kind: MusicLibrarySourceKind::LocalFile,
         youtube_video_id: None,
+        spotify_image_id: None,
         title: "Quiet rain".to_string(),
         artist: "Composer".to_string(),
         album: "Soundtrack".to_string(),

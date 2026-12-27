@@ -7,12 +7,14 @@
   import { cn } from "$lib/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalKeyboardLayer } from "$lib/modal-focus";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { portal } from "$lib/utils/portal";
   import { trackOutsideScroll } from "$lib/utils/outside-scroll";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import ResetButton from "./ResetButton.svelte";
   import ShortcutDescription from "./ShortcutDescription.svelte";
+  import TapTooltip from "./TapTooltip.svelte";
   import {
     measureNaturalWidth,
     type SelectPopoverGeometry,
@@ -30,6 +32,11 @@
     description?: string;
     /** Keep unavailable choices visible without allowing selection. */
     disabled?: boolean;
+    /**
+     * Dims the option and refuses it like `disabled`, but keeps it reachable and gives this reason in a tooltip: on
+     * hover or keyboard focus, or on a tap on a phone.
+     */
+    unavailableReason?: string;
     /** Optional inline style applied to the option label (e.g. for font previews). */
     style?: string;
     /** Short count shown in a pill after the label, such as items waiting in a section. */
@@ -119,6 +126,7 @@
 
   const { t } = getLocalization();
   const viewport = getViewport();
+  const touch = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const textClass = $derived(textSize === "collection" ? "text-collection" : textSize === "inherit" ? "" : "text-[0.8rem]");
 
   const ESTIMATED_DROPDOWN_HEIGHT = 240;
@@ -138,6 +146,8 @@
   let scrollEl: HTMLDivElement | undefined = $state();
   let popoverGeometry = $state<SelectPopoverGeometry>(DEFAULT_POPOVER_GEOMETRY);
   let popoverReady = $state(false);
+  /** The unavailable option a tap asked about, with its reason. */
+  let explained = $state<{ anchor: HTMLElement; reason: string } | null>(null);
 
   const menuId = $props.id();
   let localSearch = $state("");
@@ -193,10 +203,20 @@
 
   /** Select a value and return keyboard focus to its trigger. */
   function select(next: string): void {
-    if (disabled || options.find((option) => option.value === next)?.disabled) return;
+    const option = options.find((candidate) => candidate.value === next);
+    if (disabled || option?.disabled || option?.unavailableReason) return;
     onChange(next);
     open = false;
     triggerEl?.focus({ preventScroll: true });
+  }
+
+  /** Select a pressed option, or on touch explain one that cannot be selected. */
+  function press(option: Option, anchor: HTMLElement): void {
+    if (option.unavailableReason) {
+      if (touch) explained = { anchor, reason: option.unavailableReason };
+      return;
+    }
+    select(option.value);
   }
 
   /** Keep menu navigation and dismissal local to the open control. */
@@ -226,7 +246,7 @@
     if (e.key === "Enter" && inSearch) {
       e.preventDefault();
       e.stopPropagation();
-      buttons[0]?.click();
+      buttons.find((button) => button.getAttribute("aria-disabled") !== "true")?.click();
       return;
     }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
@@ -283,6 +303,7 @@
       window.removeEventListener("mousedown", handleClickOutside, true);
       stopScrollTracking();
       window.removeEventListener("resize", handleResize);
+      explained = null;
     };
   });
 </script>
@@ -373,13 +394,19 @@
         <div bind:this={scrollEl} use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-x-hidden overflow-y-auto" role={searchPlaceholder ? "listbox" : undefined} aria-label={searchPlaceholder ? (ariaLabel ?? label) : undefined}>
         {#each visibleOptions as option (option.value)}
           {@const isActive = option.value === value}
+          {@const reason = option.unavailableReason}
           <button
             type="button"
             role="option"
             aria-selected={isActive}
             disabled={option.disabled}
-            onclick={() => select(option.value)}
-            class="menu-item justify-between gap-3"
+            aria-disabled={reason ? "true" : undefined}
+            aria-describedby={reason ? `${menuId}-reason-${option.value}` : undefined}
+            data-app-tooltip={touch ? undefined : reason}
+            data-app-tooltip-disabled={touch && reason ? "true" : undefined}
+            data-app-tooltip-keep-on-click={reason ? "true" : undefined}
+            onclick={(event) => press(option, event.currentTarget)}
+            class={cn("menu-item justify-between gap-3", reason && "focus-visible:bg-accent")}
           >
             <span
               class={cn(
@@ -399,10 +426,11 @@
                 <!-- The active check sits just before an end-aligned summary, which stays flush with the edge. -->
                 <span class="flex min-w-0 items-center gap-1.5 justify-self-end">
                   {#if showActiveCheck && isActive}<Check size={12} strokeWidth={2.5} class="shrink-0" />{/if}
-                  <span class="max-w-72 truncate text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
+                  <!-- An unavailable option keeps its reason as the only tooltip, and its summary takes the dimmed color. -->
+                  <span class={cn("max-w-72 truncate text-panel-detail", !reason && "text-muted-foreground")} title={reason ? undefined : option.summary}>{option.summary}</span>
                 </span>
               {:else if option.summary}
-                <span class="max-w-72 truncate justify-self-end text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
+                <span class={cn("max-w-72 truncate justify-self-end text-panel-detail", !reason && "text-muted-foreground")} title={reason ? undefined : option.summary}>{option.summary}</span>
               {/if}
               {#if option.description}<span class="max-w-72 text-panel-detail wrap-anywhere text-muted-foreground">{option.description}</span>{/if}
             </span>
@@ -410,11 +438,15 @@
               <Check size={12} strokeWidth={2.5} class="shrink-0" />
             {/if}
           </button>
+          {#if reason}<span id="{menuId}-reason-{option.value}" hidden>{reason}</span>{/if}
         {:else}
           {#if emptyLabel}<p class="px-2 py-1.5 text-muted-foreground">{emptyLabel}</p>{/if}
         {/each}
         </div>
       </div>
+    {/if}
+    {#if explained}
+      <TapTooltip anchor={explained.anchor} text={explained.reason} onClose={() => { explained = null; }} />
     {/if}
   </div>
 {/snippet}

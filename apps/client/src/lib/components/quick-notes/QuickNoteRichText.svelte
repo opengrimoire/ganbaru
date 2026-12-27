@@ -1,8 +1,9 @@
 <!--
   @component
   A Quick note body drawn as one block per line, with the line's heading on the block and each run's bold, italic,
-  and underline on its own span. A container sets the heading sizes with `--quick-note-heading-1` and
-  `--quick-note-heading-2`, relative to its text size.
+  and underline on its own span. An empty line holds a line break instead of a filler character, which would end up in
+  copied text. A container sets the heading sizes with `--quick-note-heading-1` and `--quick-note-heading-2`,
+  relative to its text size.
 -->
 <script lang="ts">
   import type { QuickNoteHeading, QuickNoteTextRun } from "$lib/quick-notes/types";
@@ -42,14 +43,14 @@
 </script>{#each lines as line}
   <div class="quick-note-line" data-notes-editor-line="true" data-heading={line.heading ? line.heading : undefined}>
     {#if line.parts.length === 0}
-      <span class="quick-note-empty-line" data-notes-editor-sentinel="empty-line">{"​"}</span>
+      <span data-notes-editor-sentinel="empty-line"><br /></span>
     {:else}
       {#each line.parts as part}
         <span
           class:font-semibold={part.bold}
           class:italic={part.italic}
           class:underline={part.underline}
-          class="wrap-break-word"
+          class="whitespace-pre-wrap wrap-break-word"
         >{part.content}</span>
       {/each}
     {/if}
@@ -72,9 +73,5 @@
 
   .quick-note-line[data-heading="2"] {
     font-size: var(--quick-note-heading-2, 1.18em);
-  }
-
-  .quick-note-empty-line {
-    color: transparent;
   }
 </style>

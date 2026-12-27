@@ -38,6 +38,7 @@
   import { cn } from "$lib/utils";
   import { formatShortcut, hasOnlyShortcutModifier, hasShortcutModifier } from "$lib/keyboard-shortcuts";
   import { moveRovingIndex } from "$lib/calendar/event-panel-utils";
+  import { sameEventPlace, type EventPlace } from "$lib/calendar/event-place";
   import { buildEventPanelInitKey } from "./init-key";
   import { panelArrowKeyTarget } from "./arrow-nav";
   import { formatCalendarDate } from "$lib/calendar/utils";
@@ -234,17 +235,17 @@
           : t("calendar.eventPanel.deleteRemove"),
   );
 
-  const handleProjectSelect = (projectId: string | undefined): void => {
-    const changed = session.projectId !== projectId;
-    session.handleProjectSelect(projectId);
-    if (changed && musicAssignmentsAvailable) void musicAssignments.adoptProjectMusicSnapshot(projectId);
+  const handlePlaceSelect = (place: EventPlace): void => {
+    const changed = !sameEventPlace(session.place, place);
+    session.handlePlaceSelect(place);
+    if (changed && musicAssignmentsAvailable) void musicAssignments.adoptPlaceMusicSnapshot(place);
   };
 
   const musicAssignments = new EventPanelMusicAssignmentsController({
     available: musicAssignmentsAvailable,
     initKey: () => session.lastInitKey,
     eventId: () => mode === "edit" && event ? event.recurringParentId ?? event.id : null,
-    projectId: () => session.projectId,
+    place: () => session.place,
   });
   /** Id of the event, or of the series an occurrence belongs to, whose sync conflicts the panel shows. */
   const conflictEventId = $derived(mode === "edit" && !parked && event ? event.recurringParentId ?? event.id : null);
@@ -1215,12 +1216,12 @@
         </div>
         <div class="event-identity-controls flex items-center {mobileLayout ? 'gap-1' : 'gap-2.5'}">
           <ProjectSelector
-            selectedProjectId={session.projectId}
+            place={session.place}
             disabled={controlsDisabled && !browsingReadOnly}
             readOnly={browsingReadOnly}
             triggerClass={browsingReadOnly ? "readonly-interactive" : undefined}
             {mobileLayout}
-            onSelect={handleProjectSelect}
+            onSelect={handlePlaceSelect}
           />
           {#if !controlsDisabled || browsingReadOnly}
             <EventColorPicker

@@ -28,6 +28,7 @@ import {
   parseSourceSummaries,
   parseSourceRemovalImpact,
   parseWriteReceipt,
+  parseSpotifySnapshotResult,
   parseYouTubeSnapshotResult,
   parseAdvancedMembershipReceipt,
   type LocalRootBinding,
@@ -77,8 +78,10 @@ import {
   type MusicOrderReceipt,
   type MusicWriteReceipt,
   type MusicYouTubePlaylistSnapshotWrite,
+  type MusicSpotifyPlaylistSnapshotWrite,
+  type MusicSpotifySnapshotResult,
+  type MusicSpotifyTrackWrite,
   type MusicYouTubeSnapshotResult,
-  type MusicYouTubeSourceFailureWrite,
   type MusicYouTubeVideoWrite,
 } from "$lib/music/library/contracts";
 
@@ -156,8 +159,14 @@ export const applyMusicYouTubePlaylistSnapshot = (
   request: MusicYouTubePlaylistSnapshotWrite,
 ): Promise<MusicYouTubeSnapshotResult> =>
   call("music_library_apply_youtube_playlist_snapshot", databaseArgs({ request }), parseYouTubeSnapshotResult);
-export const reportMusicYouTubeSourceFailure = (request: MusicYouTubeSourceFailureWrite): Promise<void> =>
-  call("music_library_report_youtube_source_failure", databaseArgs({ request }), parseVoid);
+export const upsertMusicSpotifyTrack = (request: MusicSpotifyTrackWrite): Promise<MusicWriteReceipt> =>
+  call("music_library_upsert_spotify_track", databaseArgs({ request }), parseWriteReceipt);
+export const getMusicSpotifyDuplicateCount = (trackIds: string[]): Promise<number> =>
+  call("music_library_spotify_duplicate_count", databaseArgs({ trackIds }), parseMusicCount);
+export const applyMusicSpotifyPlaylistSnapshot = (
+  request: MusicSpotifyPlaylistSnapshotWrite,
+): Promise<MusicSpotifySnapshotResult> =>
+  call("music_library_apply_spotify_playlist_snapshot", databaseArgs({ request }), parseSpotifySnapshotResult);
 export const createMusicRelinkPlan = (request: MusicRelinkPlanRequest): Promise<MusicRelinkPlanSummary> =>
   call("music_library_create_relink_plan", databaseArgs({ request }), parseRelinkPlanSummary);
 export const getMusicRelinkPlanEntries = (

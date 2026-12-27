@@ -5,7 +5,7 @@ export const transferPreview: MusicTransferPreview = {
   format: "json", revision: "a".repeat(64), roots: [{ id: "root", name: "Songs" }], availableRoots: [],
   boundRootIds: [], contextAssignmentCount: 0, newPlaylists: 1, matchedPlaylists: 0, newItems: 1,
   matchedItems: 2, duplicateItems: 1, missingLocalBindings: 1, conflicts: [], unsupported: [],
-  localCount: 0, youtubeCount: 0, unsupportedCount: 0, unresolvedLocalCount: 0,
+  localCount: 0, youtubeCount: 0, spotifyCount: 0, unsupportedCount: 0, unresolvedLocalCount: 0,
 };
 
 describe("native Music transfer contracts", () => {

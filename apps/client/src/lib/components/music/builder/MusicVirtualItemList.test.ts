@@ -18,7 +18,7 @@ const item: MusicItemListEntry = {
   sourceCollectionIds: ["source-1"],
   originalArtworkIdentity: null,
   artworkOverride: null,
-  youtubeResolutionState: null,
+  youtubeResolutionState: null, spotifyImageId: null,
   durationMs: 120_000,
   availability: "available",
   reviewState: "reviewed",

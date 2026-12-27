@@ -17,7 +17,8 @@ fn entry(index: usize) -> SessionQueueEntry {
             path: Some(format!("/music/{index}.flac")),
             artwork_path: None,
             video_id: None,
-            playlist_id: None,
+            track_id: None,
+            image_id: None,
             start_ms: None,
             end_ms: None,
         },
@@ -27,7 +28,6 @@ fn entry(index: usize) -> SessionQueueEntry {
         weight: MusicWeight::Normal,
         snoozed_until: None,
         snoozed_indefinitely: false,
-        embedding_blocked: false,
         bound: true,
         phase_allowed: true,
         skip_ranges: Vec::new(),
@@ -85,6 +85,7 @@ fn observe(
             position_ms,
             duration_ms: Some(60_000),
             error: None,
+            ad: false,
         },
     }
 }
@@ -466,4 +467,362 @@ fn stopping_after_a_backend_interruption_projects_no_stale_issue_or_error() {
     assert!(projection.issue.is_none());
     assert!(projection.error.is_none());
     assert!(!state.autoplay_requested);
+}
+
+/// Turns queue entries into YouTube videos, which play in the browser tab.
+fn use_tab(state: &mut SessionPolicy, indexes: &[usize]) {
+    for index in indexes {
+        let entry = &mut Arc::make_mut(&mut state.queue)[*index];
+        entry.backend = SessionBackend::YoutubeTab;
+        entry.source.kind = SourceKind::YoutubeVideo;
+        entry.source.path = None;
+        entry.source.identity = format!("youtube:{index}");
+        entry.source.video_id = Some(format!("video-{index:05}"));
+    }
+}
+
+fn set_player(state: &mut SessionPolicy, player: TabPlayer) -> Transition {
+    state.apply(
+        SessionIntent::TabPlayer {
+            service: TabService::Youtube,
+            player,
+        },
+        500,
+    )
+}
+
+const UNAVAILABLE_PLAYERS: [(TabPlayer, SessionIssue); 5] = [
+    (TabPlayer::AccessNeeded, SessionIssue::YoutubeAccessNeeded),
+    (TabPlayer::Waiting, SessionIssue::YoutubePlayerUnavailable),
+    (TabPlayer::Outdated, SessionIssue::YoutubeExtensionOutdated),
+    (TabPlayer::Attention, SessionIssue::YoutubeAttention),
+    (TabPlayer::Cooldown, SessionIssue::YoutubePlayerUnresponsive),
+];
+
+#[test]
+fn youtube_entries_are_eligible_only_while_the_tab_player_is_connected() {
+    let mut state = session(2);
+    use_tab(&mut state, &[1]);
+    assert_eq!(state.eligible(100), vec![0]);
+    assert_eq!(
+        state.skip_reason(1, true, 100),
+        Some(SkipReason::YoutubePlayerUnavailable)
+    );
+    set_player(&mut state, TabPlayer::Connected);
+    assert_eq!(state.eligible(100), vec![0, 1]);
+    state.apply(SessionIntent::Online { online: false }, 100);
+    assert_eq!(state.skip_reason(1, true, 100), Some(SkipReason::Offline));
+}
+
+#[test]
+fn a_youtube_entry_without_a_video_identifier_is_an_invalid_source() {
+    let mut state = session(1);
+    use_tab(&mut state, &[0]);
+    state.tab_players = TabPlayers::same(TabPlayer::Connected);
+    for video_id in [None, Some(""), Some("short"), Some("elevenchars!")] {
+        Arc::make_mut(&mut state.queue)[0].source.video_id = video_id.map(str::to_string);
+        assert_eq!(
+            state.skip_reason(0, true, 100),
+            Some(SkipReason::InvalidSource),
+            "{video_id:?}"
+        );
+    }
+}
+
+#[test]
+fn losing_the_tab_player_moves_playback_to_the_next_local_entry() {
+    for (player, _) in UNAVAILABLE_PLAYERS {
+        for playing in [false, true] {
+            let mut state = session(4);
+            use_tab(&mut state, &[0, 1, 3]);
+            state.tab_players = TabPlayers::same(TabPlayer::Connected);
+            state.initial(Some("item-0"), None, true, 100);
+            if playing {
+                state.apply(observe(&state, 1, SessionStatus::Playing, 1_000), 200);
+            }
+            let transition = set_player(&mut state, player);
+            assert_eq!(state.current, Some(2), "{player:?}");
+            assert_eq!(state.status, SessionStatus::Loading);
+            assert!(matches!(
+                transition.effects.as_slice(),
+                [SessionEffect::Load {
+                    autoplay: true,
+                    backend: SessionBackend::NativeAudio,
+                    ..
+                }]
+            ));
+            assert!(transition.listening.is_empty());
+            assert!(state.failed.is_empty());
+        }
+    }
+}
+
+#[test]
+fn losing_the_tab_player_without_a_local_entry_stops_on_the_entry_with_a_reason() {
+    for (player, issue) in UNAVAILABLE_PLAYERS {
+        let mut state = session(2);
+        use_tab(&mut state, &[0, 1]);
+        state.tab_players = TabPlayers::same(TabPlayer::Connected);
+        state.initial(Some("item-0"), None, true, 100);
+        state.apply(observe(&state, 1, SessionStatus::Playing, 1_000), 200);
+        let transition = set_player(&mut state, player);
+        assert_eq!(state.current, Some(0));
+        assert_eq!(state.status, SessionStatus::Paused);
+        assert_eq!(state.issue, Some(issue));
+        // Only a tab that waits for the user keeps the request to play.
+        let waits = matches!(player, TabPlayer::Attention | TabPlayer::AccessNeeded);
+        assert_eq!(state.autoplay_requested, waits);
+        assert_eq!(transition.effects.is_empty(), waits);
+    }
+}
+
+#[test]
+fn losing_the_tab_player_while_paused_keeps_the_entry() {
+    for (player, issue) in UNAVAILABLE_PLAYERS {
+        let mut state = session(2);
+        use_tab(&mut state, &[0]);
+        state.tab_players = TabPlayers::same(TabPlayer::Connected);
+        state.initial(Some("item-0"), None, true, 100);
+        state.apply(SessionIntent::Pause, 200);
+        let transition = set_player(&mut state, player);
+        assert_eq!(state.current, Some(0));
+        assert_eq!(state.issue, Some(issue));
+        assert!(transition.effects.is_empty());
+        set_player(&mut state, TabPlayer::Connected);
+        assert_eq!(state.issue, None);
+        assert_eq!(state.status, SessionStatus::Paused);
+    }
+}
+
+#[test]
+fn a_tab_that_starts_after_attention_plays_the_entry_that_waited() {
+    for (player, issue) in [
+        (TabPlayer::Attention, SessionIssue::YoutubeAttention),
+        (TabPlayer::AccessNeeded, SessionIssue::YoutubeAccessNeeded),
+    ] {
+        let mut state = session(1);
+        use_tab(&mut state, &[0]);
+        state.tab_players = TabPlayers::same(TabPlayer::Connected);
+        state.initial(Some("item-0"), None, true, 100);
+        set_player(&mut state, player);
+        let retry = state.apply(SessionIntent::Play, 200);
+        assert!(matches!(
+            retry.effects.as_slice(),
+            [SessionEffect::Play { .. }]
+        ));
+        assert_eq!(state.status, SessionStatus::Paused);
+        assert_eq!(state.issue, Some(issue));
+
+        set_player(&mut state, TabPlayer::Connected);
+        let transition = state.apply(observe(&state, 1, SessionStatus::Playing, 0), 300);
+        assert_eq!(state.status, SessionStatus::Playing);
+        assert_eq!(state.issue, None);
+        assert!(transition.effects.is_empty());
+    }
+}
+
+#[test]
+fn choosing_a_youtube_entry_without_a_player_keeps_the_current_playback() {
+    let mut state = session(2);
+    use_tab(&mut state, &[1]);
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(observe(&state, 1, SessionStatus::Playing, 1_000), 200);
+    let transition = state.apply(SessionIntent::Select { index: 1 }, 300);
+    assert!(transition.changed);
+    assert!(transition.effects.is_empty());
+    assert_eq!(state.current, Some(0));
+    assert_eq!(state.status, SessionStatus::Playing);
+    assert_eq!(state.issue, Some(SessionIssue::YoutubePlayerUnavailable));
+}
+
+#[test]
+fn a_shuffle_pass_plays_youtube_entries_once_the_player_connects() {
+    let mut state = session(6);
+    use_tab(&mut state, &[1, 3, 5]);
+    state.order = PlaybackOrder::Shuffle;
+    state.initial(None, None, true, 100);
+    let mut played = vec![state.current.unwrap()];
+    state.apply(SessionIntent::Next, 200);
+    played.push(state.current.unwrap());
+    assert!(played.iter().all(|index| index % 2 == 0), "{played:?}");
+    set_player(&mut state, TabPlayer::Connected);
+    for _ in 0..4 {
+        state.apply(SessionIntent::Next, 300);
+        played.push(state.current.unwrap());
+    }
+    played.sort_unstable();
+    assert_eq!(played, vec![0, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn a_queue_that_only_waits_for_the_player_names_it_as_the_reason() {
+    let mut state = session(2);
+    use_tab(&mut state, &[0, 1]);
+    state.initial(None, None, true, 100);
+    assert_eq!(state.current, None);
+    assert_eq!(state.issue, Some(SessionIssue::YoutubePlayerUnavailable));
+
+    let mut ending = session(2);
+    use_tab(&mut ending, &[1]);
+    ending.initial(None, None, true, 100);
+    ending.apply(observe(&ending, 1, SessionStatus::Ended, 60_000), 200);
+    assert_eq!(ending.status, SessionStatus::Ended);
+    assert_eq!(ending.issue, Some(SessionIssue::YoutubePlayerUnavailable));
+}
+
+#[test]
+fn an_advertisement_is_projected_and_never_ends_or_skips_the_entry() {
+    let mut state = session(2);
+    use_tab(&mut state, &[0]);
+    {
+        let entry = &mut Arc::make_mut(&mut state.queue)[0];
+        entry.source.end_ms = Some(500);
+    }
+    state.tab_players = TabPlayers::same(TabPlayer::Connected);
+    state.initial(Some("item-0"), None, true, 100);
+    let SessionIntent::Observe { mut observation } =
+        observe(&state, 1, SessionStatus::Playing, 1_000)
+    else {
+        unreachable!()
+    };
+    observation.ad = true;
+    let transition = state.apply(SessionIntent::Observe { observation }, 200);
+    assert!(state.projection(false, 200).ad);
+    assert_eq!(
+        state.projection(false, 200).tab_players.youtube,
+        TabPlayer::Connected
+    );
+    assert_eq!(state.current, Some(0));
+    assert!(transition.effects.is_empty());
+    state.apply(observe(&state, 2, SessionStatus::Playing, 1_000), 300);
+    assert_eq!(state.current, Some(1));
+    assert!(!state.projection(false, 300).ad);
+}
+
+#[test]
+fn a_review_checkpoint_keeps_the_current_player_and_network_state() {
+    let mut state = session(1);
+    use_tab(&mut state, &[0]);
+    state.tab_players = TabPlayers::same(TabPlayer::Connected);
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(observe(&state, 1, SessionStatus::Playing, 1_000), 200);
+    state.apply(SessionIntent::SuspendReview, 300);
+    let checkpoint_id = state.review_checkpoint_id.clone().unwrap();
+    set_player(&mut state, TabPlayer::Waiting);
+    state.apply(SessionIntent::Online { online: false }, 400);
+    state.apply(SessionIntent::RestoreReview { checkpoint_id }, 500);
+    assert_eq!(state.tab_players.youtube, TabPlayer::Waiting);
+    assert!(!state.online);
+    assert_eq!(state.status, SessionStatus::Paused);
+    assert_eq!(state.issue, Some(SessionIssue::YoutubePlayerUnavailable));
+}
+
+#[test]
+fn a_start_that_needs_a_browser_is_refused_without_touching_the_current_playback() {
+    let mut playing = session(1);
+    playing.initial(None, None, true, 100);
+    playing.apply(observe(&playing, 1, SessionStatus::Playing, 10), 110);
+    playing.tab_players = TabPlayers::same(TabPlayer::Waiting);
+    for (tabs, explicit, refused) in [
+        (vec![1], Some("item-1"), true),
+        (vec![1], Some("item-0"), false),
+        (vec![1], None, false),
+        (vec![0, 1], None, true),
+    ] {
+        let mut next = session(2);
+        use_tab(&mut next, &tabs);
+        next.tab_players = TabPlayers::same(TabPlayer::Waiting);
+        next.initial(explicit, None, true, 120);
+        assert_eq!(
+            next.start_waits_for_tab_player(explicit, 120),
+            refused.then_some(SessionIssue::YoutubePlayerUnavailable),
+            "{tabs:?} {explicit:?}"
+        );
+    }
+    let revision = playing.revision;
+    let transition = playing.refuse_start(SessionIssue::YoutubePlayerUnavailable);
+    assert!(transition.effects.is_empty() && transition.listening.is_empty());
+    assert!(playing.revision > revision);
+    assert_eq!(playing.status, SessionStatus::Playing);
+    assert_eq!(playing.issue, Some(SessionIssue::YoutubePlayerUnavailable));
+}
+
+#[test]
+fn a_name_learned_while_a_video_plays_does_not_restart_it() {
+    let mut state = session(2);
+    use_tab(&mut state, &[0, 1]);
+    state.tab_players = TabPlayers::same(TabPlayer::Connected);
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(observe(&state, 1, SessionStatus::Playing, 12_000), 200);
+    let mut named = state.clone();
+    Arc::make_mut(&mut named.queue)[0].source.title = "Learned name".to_string();
+    let transition = named.reconcile_queue(&state, 200);
+    assert_eq!(named.current, state.current);
+    assert_eq!(named.generation, state.generation);
+    assert_eq!(named.position_ms, state.position_ms);
+    assert_eq!(named.status, SessionStatus::Playing);
+    assert!(
+        transition
+            .effects
+            .iter()
+            .all(|effect| matches!(effect, SessionEffect::Settings { .. }))
+    );
+}
+
+fn use_spotify(state: &mut SessionPolicy, indexes: &[usize]) {
+    for index in indexes {
+        let entry = &mut Arc::make_mut(&mut state.queue)[*index];
+        entry.backend = SessionBackend::SpotifyTab;
+        entry.source.kind = SourceKind::SpotifyTrack;
+        entry.source.track_id = Some(format!("track{index:017}"));
+    }
+}
+
+#[test]
+fn each_service_has_a_tab_player_of_its_own() {
+    let mut state = session(3);
+    use_tab(&mut state, &[0]);
+    use_spotify(&mut state, &[1]);
+    state.tab_players = TabPlayers::same(TabPlayer::Connected);
+    state.initial(Some("item-2"), None, true, 100);
+    state.apply(observe(&state, 1, SessionStatus::Playing, 1_000), 200);
+    let transition = state.apply(
+        SessionIntent::TabPlayer {
+            service: TabService::Spotify,
+            player: TabPlayer::AccessNeeded,
+        },
+        300,
+    );
+    assert!(transition.changed && transition.effects.is_empty());
+    assert_eq!(state.status, SessionStatus::Playing);
+    assert_eq!(state.issue, None);
+    assert_eq!(state.eligible(300), vec![0, 2]);
+
+    state.apply(SessionIntent::Select { index: 1 }, 400);
+    assert_eq!(state.current, Some(2));
+    assert_eq!(state.issue, Some(SessionIssue::SpotifyAccessNeeded));
+    // News about the other tab does not answer what the Spotify entry needs.
+    set_player(&mut state, TabPlayer::Waiting);
+    set_player(&mut state, TabPlayer::Connected);
+    assert_eq!(state.issue, Some(SessionIssue::SpotifyAccessNeeded));
+}
+
+#[test]
+fn a_spotify_entry_needs_a_track_and_plays_at_its_own_speed() {
+    let mut state = session(2);
+    use_spotify(&mut state, &[0]);
+    state.tab_players = TabPlayers::same(TabPlayer::Connected);
+    state.rate = 1.5;
+    state.initial(Some("item-0"), None, true, 100);
+    assert_eq!(state.projection(false, 100).rate, 1.0);
+    state.apply(SessionIntent::Next, 200);
+    assert_eq!(state.projection(false, 200).rate, 1.5);
+    for track_id in [None, Some("dQw4w9WgXcQ"), Some("track-00000000000000000")] {
+        Arc::make_mut(&mut state.queue)[0].source.track_id = track_id.map(str::to_string);
+        assert_eq!(
+            state.skip_reason(0, true, 100),
+            Some(SkipReason::InvalidSource),
+            "{track_id:?}"
+        );
+    }
 }

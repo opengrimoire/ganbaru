@@ -1,7 +1,14 @@
-import { detectDefaultMusicFolder, pickMediaFile, pickMediaFolder, type MediaFolderSelection } from "$lib/api/music";
+import {
+  detectDefaultMusicFolder,
+  pickMediaFile,
+  pickMediaFolder,
+  type MediaFolderSelection,
+  type MusicTabReadProgress,
+} from "$lib/api/music";
 import {
   applyMusicRelinkPlan,
   applyMusicItemRepair,
+  applyMusicSpotifyPlaylistSnapshot,
   applyMusicYouTubePlaylistSnapshot,
   cancelMusicRelinkPlan,
   clearLocalRootBinding,
@@ -13,10 +20,12 @@ import {
   getMusicRelinkPlanEntries,
   getMusicSourceCollections,
   getMusicSourceRemovalImpact,
+  getMusicSpotifyDuplicateCount,
   getMusicYouTubeDuplicateCount,
   removeMusicSource,
   previewMusicItemRepair,
   setLocalRootBinding,
+  upsertMusicSpotifyTrack,
   upsertMusicYouTubeVideo,
   undoMusicItemRepair,
 } from "$lib/api/music-library";
@@ -39,26 +48,43 @@ import {
 } from "./drafts";
 import {
   createMusicSourceRefreshController,
+  type MusicOnlineRefreshTarget,
   type MusicSourceRefreshPlan,
   type MusicSourceRefreshController,
   type MusicSourceRefreshStatus,
   type MusicSourceRefreshTarget,
 } from "./refresh";
-import { parseMusicSourceInput, type YouTubePlaylistSource, type YouTubeVideoSource } from "$lib/music/sources";
+import {
+  parseMusicSourceInput,
+  spotifyPlaylistSourceFromId,
+  type OnlineMusicSource,
+  type YouTubePlaylistSource,
+  type YouTubeVideoSource,
+} from "$lib/music/sources";
 import { notifyMusicLibraryChanged } from "$lib/music/library/events";
 import { musicErrorMessage, musicSourceInputErrorMessage } from "$lib/music/user-errors";
 import { LocalizedError } from "$lib/i18n/user-errors";
+import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
 import { translate } from "$lib/i18n/translator.svelte";
 import {
   resolveMusicYouTubeSource,
   type MusicYouTubeSourcePreview,
 } from "./youtube-source-resolver";
 import {
-  IDLE_YOUTUBE_RESOLUTION,
-  isCurrentYouTubeResolution,
-  transitionYouTubeResolution,
-  type YouTubeResolutionState,
-} from "./youtube-resolution-state";
+  resolveMusicSpotifySource,
+  type MusicSpotifyResolutionSource,
+  type MusicSpotifySourcePreview,
+} from "./spotify-source-resolver";
+import { isMusicTabAccessNeeded } from "./tab-read";
+import {
+  IDLE_ONLINE_RESOLUTION,
+  isCurrentOnlineResolution,
+  transitionOnlineResolution,
+  type MusicOnlineSourcePreview,
+  type OnlineResolutionState,
+  isYouTubeSourcePreview,
+  stoppedReadMessage,
+} from "./online-resolution-state";
 
 /**
  * Where the first-use folder preparation stands. `detecting` asks the system for its Music folder, `preparing` adds and
@@ -93,10 +119,22 @@ export interface MusicSourcesControllerApi {
   previewItemRepair(itemId: string, filePath: string): ReturnType<typeof previewMusicItemRepair>;
   applyItemRepair(request: Parameters<typeof applyMusicItemRepair>[0]): ReturnType<typeof applyMusicItemRepair>;
   undoItemRepair(locationId: string, rootId: string): ReturnType<typeof undoMusicItemRepair>;
-  resolveYouTube(source: YouTubeVideoSource | YouTubePlaylistSource, signal: AbortSignal): Promise<MusicYouTubeSourcePreview>;
+  resolveYouTube(
+    source: YouTubeVideoSource | YouTubePlaylistSource,
+    signal: AbortSignal,
+    onProgress?: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicYouTubeSourcePreview>;
   youtubeDuplicateCount(videoIds: string[]): Promise<number>;
   saveYouTubeVideo(request: Parameters<typeof upsertMusicYouTubeVideo>[0]): ReturnType<typeof upsertMusicYouTubeVideo>;
   saveYouTubePlaylist(request: Parameters<typeof applyMusicYouTubePlaylistSnapshot>[0]): ReturnType<typeof applyMusicYouTubePlaylistSnapshot>;
+  resolveSpotify(
+    source: MusicSpotifyResolutionSource,
+    signal: AbortSignal,
+    onProgress?: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicSpotifySourcePreview>;
+  spotifyDuplicateCount(trackIds: string[]): Promise<number>;
+  saveSpotifyTrack(request: Parameters<typeof upsertMusicSpotifyTrack>[0]): ReturnType<typeof upsertMusicSpotifyTrack>;
+  saveSpotifyPlaylist(request: Parameters<typeof applyMusicSpotifyPlaylistSnapshot>[0]): ReturnType<typeof applyMusicSpotifyPlaylistSnapshot>;
   removalImpact(collectionId: string): Promise<MusicSourceRemovalImpact>;
   removeSource(request: Parameters<typeof removeMusicSource>[0]): ReturnType<typeof removeMusicSource>;
   createRelink(request: Parameters<typeof createMusicRelinkPlan>[0]): Promise<MusicRelinkPlanSummary>;
@@ -123,6 +161,10 @@ const defaultApi: MusicSourcesControllerApi = {
   youtubeDuplicateCount: getMusicYouTubeDuplicateCount,
   saveYouTubeVideo: upsertMusicYouTubeVideo,
   saveYouTubePlaylist: applyMusicYouTubePlaylistSnapshot,
+  resolveSpotify: resolveMusicSpotifySource,
+  spotifyDuplicateCount: getMusicSpotifyDuplicateCount,
+  saveSpotifyTrack: upsertMusicSpotifyTrack,
+  saveSpotifyPlaylist: applyMusicSpotifyPlaylistSnapshot,
   removalImpact: getMusicSourceRemovalImpact,
   removeSource: removeMusicSource,
   createRelink: createMusicRelinkPlan,
@@ -147,7 +189,7 @@ export class MusicSourcesController {
   busy = $state(false);
   loaded = $state(false);
   error = $state<string | null>(null);
-  private resolution = $state.raw<YouTubeResolutionState>(IDLE_YOUTUBE_RESOLUTION);
+  private resolution = $state.raw<OnlineResolutionState>(IDLE_ONLINE_RESOLUTION);
   removalImpact = $state<MusicSourceRemovalImpact | null>(null);
   relinkPlan = $state<MusicRelinkPlanSummary | null>(null);
   relinkEntries = $state<MusicRelinkPlanEntry[]>([]);
@@ -177,34 +219,20 @@ export class MusicSourcesController {
     now: () => number = Date.now,
     id: () => string = () => crypto.randomUUID(),
     refreshOverride: MusicSourceRefreshController | null = null,
+    /** Whether this device has a browser that reads playlists. */
+    private readonly readsOnlinePlaylists = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.youtube"),
   ) {
     this.api = api;
     this.now = now;
     this.id = id;
     this.refresh = refreshOverride ?? createMusicSourceRefreshController(
-      async (target, signal) => {
-        const collection = this.collections.find((entry) => entry.id === target.collectionId);
-        if (!collection?.youtubePlaylistId) throw new Error("The YouTube collection is unavailable.");
-        const source: YouTubePlaylistSource = {
-          kind: "youtube-playlist",
-          originalInput: `https://www.youtube.com/playlist?list=${encodeURIComponent(collection.youtubePlaylistId)}`,
-          identity: `youtube:playlist:${collection.youtubePlaylistId}`,
-          title: collection.name,
-          playlistId: collection.youtubePlaylistId,
-          videoId: null,
-          startMs: null,
-          endMs: null,
-        };
-        const preview = await this.api.resolveYouTube(source, signal);
-        await this.api.saveYouTubePlaylist({
-          playlistId: collection.youtubePlaylistId,
-          name: collection.name,
-          videoIds: preview.videoIds,
-          videos: preview.videos
-            .filter((video) => video.metadataResolved)
-            .map(({ videoId, title, channel }) => ({ videoId, title, channel })),
-          resolvedAtMs: this.now(),
-        });
+      async (target, signal, onProgress) => {
+        try {
+          return await this.refreshOnlinePlaylist(target, signal, onProgress);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          throw new LocalizedError(musicErrorMessage(error, translate("music.errors.sourceRefreshFailed", target.name)), { cause: error });
+        }
       },
       {
         onStatus: (status) => {
@@ -214,18 +242,28 @@ export class MusicSourcesController {
     );
   }
 
-  /** Whether a YouTube link is being resolved. */
+  /** Whether an online link is being resolved. */
   get resolving(): boolean {
     return this.resolution.phase === "resolving";
   }
 
-  /** Why the last YouTube resolution failed, or `null`. */
+  /** How far the read of a playlist in the browser is, or was when it failed; `null` before it reports anything. */
+  get resolutionProgress(): MusicTabReadProgress | null {
+    return this.resolution.phase === "resolving" || this.resolution.phase === "failed" ? this.resolution.progress : null;
+  }
+
+  /** Why the last resolution failed, or `null`. */
   get resolutionError(): string | null {
     return this.resolution.phase === "failed" ? this.resolution.error : null;
   }
 
-  /** The last resolved YouTube preview, or `null`. */
-  get youtubePreview(): MusicYouTubeSourcePreview | null {
+  /** Whether the last resolution failed because the browser extension may not use the service yet. */
+  get resolutionNeedsAccess(): boolean {
+    return this.resolution.phase === "failed" && this.resolution.needsAccess;
+  }
+
+  /** The last resolved preview, or `null`. */
+  get onlinePreview(): MusicOnlineSourcePreview | null {
     return this.resolution.phase === "resolved" ? this.resolution.preview : null;
   }
 
@@ -473,53 +511,161 @@ export class MusicSourcesController {
     return collectionId;
   }
 
-  parseYouTubeInput(input: string):
-    | { source: YouTubeVideoSource | YouTubePlaylistSource; error: null }
+  /** Reads a YouTube or Spotify link; anything else explains what the library takes. */
+  parseOnlineInput(input: string):
+    | { source: OnlineMusicSource; error: null }
     | { source: null; error: string } {
-    const parsed = parseMusicSourceInput(input);
-    if (!parsed.source || parsed.error) return { source: null, error: musicSourceInputErrorMessage(parsed.error ?? "empty") };
-    if (parsed.source.kind !== "youtube-video" && parsed.source.kind !== "youtube-playlist") {
-      return { source: null, error: translate("music.errors.youtubeLinkRequired") };
-    }
-    return { source: parsed.source, error: null };
+    const { source, error } = parseMusicSourceInput(input);
+    if (error) return { source: null, error: musicSourceInputErrorMessage(error) };
+    return source && source.kind !== "local-file"
+      ? { source, error: null }
+      : { source: null, error: translate("music.errors.onlineLinkRequired") };
   }
 
-  async resolveYouTube(source: YouTubeVideoSource | YouTubePlaylistSource): Promise<MusicYouTubeSourcePreview | null> {
+  /** Resolves a link into a preview, or null when it fails or a newer link replaces it. */
+  async resolveOnline(source: OnlineMusicSource): Promise<MusicOnlineSourcePreview | null> {
     this.cancelResolution();
     const controller = new AbortController();
-    this.resolution = transitionYouTubeResolution(this.resolution, { type: "started", controller });
+    this.resolution = transitionOnlineResolution(this.resolution, { type: "started", controller });
     try {
-      const resolved = await this.api.resolveYouTube(source, controller.signal);
-      if (!isCurrentYouTubeResolution(this.resolution, controller)) return null;
-      const duplicateCount = await this.api.youtubeDuplicateCount(resolved.videoIds);
-      if (!isCurrentYouTubeResolution(this.resolution, controller)) return null;
-      const preview = { ...resolved, duplicateCount };
-      this.resolution = transitionYouTubeResolution(this.resolution, { type: "resolved", controller, preview });
+      const preview = await this.resolvePreview(source, controller.signal, (progress) => {
+        this.resolution = transitionOnlineResolution(this.resolution, { type: "progressed", controller, progress });
+      });
+      if (!isCurrentOnlineResolution(this.resolution, controller)) return null;
+      this.resolution = transitionOnlineResolution(this.resolution, { type: "resolved", controller, preview });
       return preview;
     } catch (error) {
-      if (!isCurrentYouTubeResolution(this.resolution, controller) || controller.signal.aborted) return null;
-      const message = musicErrorMessage(error, translate("music.errors.youtubeResolveFailed"));
-      this.resolution = transitionYouTubeResolution(this.resolution, { type: "failed", controller, error: message });
+      if (!isCurrentOnlineResolution(this.resolution, controller) || controller.signal.aborted) return null;
+      const youtube = source.kind === "youtube-video" || source.kind === "youtube-playlist";
+      const fallback = translate(youtube ? "music.errors.youtubeResolveFailed" : "music.errors.spotifyResolveFailed");
+      this.resolution = transitionOnlineResolution(this.resolution, {
+        type: "failed",
+        controller,
+        error: musicErrorMessage(error, fallback),
+        needsAccess: isMusicTabAccessNeeded(error),
+      });
       return null;
     } finally {
-      this.resolution = transitionYouTubeResolution(this.resolution, { type: "settled", controller });
+      this.resolution = transitionOnlineResolution(this.resolution, { type: "settled", controller });
     }
+  }
+
+  private async resolvePreview(
+    source: OnlineMusicSource,
+    signal: AbortSignal,
+    onProgress: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicOnlineSourcePreview> {
+    if (source.kind === "youtube-video" || source.kind === "youtube-playlist") {
+      const resolved = await this.api.resolveYouTube(source, signal, onProgress);
+      return { ...resolved, duplicateCount: signal.aborted ? 0 : await this.api.youtubeDuplicateCount(resolved.videoIds) };
+    }
+    const resolved = await this.api.resolveSpotify(source, signal, onProgress);
+    const trackIds = resolved.tracks.map((track) => track.trackId);
+    return { ...resolved, duplicateCount: signal.aborted ? 0 : await this.api.spotifyDuplicateCount(trackIds) };
   }
 
   cancelResolution(): void {
     if (this.resolution.phase === "resolving") this.resolution.controller.abort();
-    this.resolution = transitionYouTubeResolution(this.resolution, { type: "cancelled" });
+    this.resolution = transitionOnlineResolution(this.resolution, { type: "cancelled" });
   }
 
-  async addYouTube(preview: MusicYouTubeSourcePreview, name: string): Promise<string> {
+  /** Saves a preview in the library. A playlist takes `name`, and a single item keeps its own title. */
+  addOnline(preview: MusicOnlineSourcePreview, name: string): Promise<string> {
+    return isYouTubeSourcePreview(preview)
+      ? this.addYouTube(preview, name)
+      : this.addSpotify(preview, name);
+  }
+
+  private async addSpotify(preview: MusicSpotifySourcePreview, name: string): Promise<string> {
+    const resolvedAtMs = this.now();
+    const [track] = preview.tracks;
+    if (!track) throw new LocalizedError(translate("music.errors.spotifyPlaylistEmpty"));
+    if (!preview.playlistId) {
+      await this.api.saveSpotifyTrack({
+        trackId: track.trackId,
+        title: track.metadataResolved ? track.title : "",
+        artist: track.artist,
+        imageId: track.imageId,
+        durationMs: track.durationMs,
+        resolutionState: track.metadataResolved ? "ready" : "resolving",
+        resolvedAtMs,
+      });
+      return track.trackId;
+    }
+    const { collectionId } = await this.saveSpotifyPlaylist(
+      preview,
+      preview.playlistId,
+      name.trim() || preview.title || preview.playlistId,
+    );
+    await this.load();
+    return collectionId;
+  }
+
+  /** Saves the songs of a playlist; a song without a title keeps the one that the library may have. */
+  private saveSpotifyPlaylist(
+    preview: MusicSpotifySourcePreview,
+    playlistId: string,
+    name: string,
+  ): ReturnType<MusicSourcesControllerApi["saveSpotifyPlaylist"]> {
+    return this.api.saveSpotifyPlaylist({
+      playlistId,
+      name,
+      imageId: preview.imageId,
+      tracks: preview.tracks.map(({ trackId, title, artist, imageId, durationMs, metadataResolved }) => ({
+        trackId, title: metadataResolved ? title : "", artist, imageId, durationMs,
+      })),
+      partial: preview.partial,
+      resolvedAtMs: this.now(),
+    });
+  }
+
+  /** Reads a saved playlist again, stores what changed, and returns why the read stopped early, if it did. */
+  private async refreshOnlinePlaylist(
+    target: MusicOnlineRefreshTarget,
+    signal: AbortSignal,
+    onProgress: (progress: MusicTabReadProgress) => void,
+  ): Promise<string | null> {
+    const collection = this.collections.find((entry) => entry.id === target.collectionId);
+    if (target.kind === "spotify-playlist") {
+      if (!collection?.spotifyPlaylistId) throw new Error("The Spotify collection is unavailable.");
+      const preview = await this.api.resolveSpotify(spotifyPlaylistSourceFromId(collection.spotifyPlaylistId), signal, onProgress);
+      await this.saveSpotifyPlaylist(preview, collection.spotifyPlaylistId, collection.name);
+      return stoppedReadMessage(preview);
+    }
+    if (!collection?.youtubePlaylistId) throw new Error("The YouTube collection is unavailable.");
+    const source: YouTubePlaylistSource = {
+      kind: "youtube-playlist",
+      originalInput: `https://www.youtube.com/playlist?list=${encodeURIComponent(collection.youtubePlaylistId)}`,
+      identity: `youtube:playlist:${collection.youtubePlaylistId}`,
+      title: collection.name,
+      playlistId: collection.youtubePlaylistId,
+      videoId: null,
+      startMs: null,
+      endMs: null,
+    };
+    const preview = await this.api.resolveYouTube(source, signal, onProgress);
+    await this.api.saveYouTubePlaylist({
+      playlistId: collection.youtubePlaylistId,
+      name: collection.name,
+      videoIds: preview.videoIds,
+      videos: preview.videos
+        .filter((video) => video.metadataResolved)
+        .map(({ videoId, title, channel, durationMs }) => ({ videoId, title, channel, durationMs })),
+      partial: preview.partial,
+      resolvedAtMs: this.now(),
+    });
+    return null;
+  }
+
+  private async addYouTube(preview: MusicYouTubeSourcePreview, name: string): Promise<string> {
     const resolvedAtMs = this.now();
     if (preview.kind === "youtube-video" && preview.videoId) {
       await this.api.saveYouTubeVideo({
         videoId: preview.videoId,
-        title: preview.title,
+        title: preview.videos[0]?.metadataResolved ? preview.title : "",
         channel: preview.channel,
         durationMs: preview.durationMs,
-        resolutionState: "ready",
+        resolutionState: preview.videos[0]?.metadataResolved ? "ready" : "resolving",
         resolvedAtMs,
       });
       return preview.videoId;
@@ -531,7 +677,8 @@ export class MusicSourcesController {
       videoIds: preview.videoIds,
       videos: preview.videos
         .filter((video) => video.metadataResolved)
-        .map(({ videoId, title, channel }) => ({ videoId, title, channel })),
+        .map(({ videoId, title, channel, durationMs }) => ({ videoId, title, channel, durationMs })),
+      partial: preview.partial,
       resolvedAtMs,
     });
     await this.load();
@@ -548,8 +695,8 @@ export class MusicSourcesController {
         const binding = bindings.get(collection.localRootId);
         if (!binding?.folderPath) continue;
         targets.push(this.localTarget(collection.id, collection.localRootId, collection.name, binding.folderPath, this.now()));
-      } else if (collection.kind === "youtube-playlist") {
-        targets.push({ collectionId: collection.id, kind: "youtube-playlist", name: collection.name });
+      } else if (collection.kind !== "local-root" && this.readsOnlinePlaylists) {
+        targets.push({ collectionId: collection.id, kind: collection.kind, name: collection.name });
       }
     }
     return this.refresh.prepare(targets);
@@ -582,6 +729,7 @@ export class MusicSourcesController {
 
   async runRefresh(plan: MusicSourceRefreshPlan, allowNetwork: boolean): Promise<MusicSourceRefreshStatus[]> {
     const vaultId = this.vaultId;
+    this.refreshStatuses = {};
     const statuses = await this.refresh.run(plan, { allowNetwork });
     const failure = refreshFailure(statuses);
     await this.loadProjection();
@@ -791,8 +939,9 @@ export function createMusicSourcesController(
   now: () => number = Date.now,
   id: () => string = () => crypto.randomUUID(),
   refreshOverride: MusicSourceRefreshController | null = null,
+  readsOnlinePlaylists?: boolean,
 ): MusicSourcesController {
-  return new MusicSourcesController(api, now, id, refreshOverride);
+  return new MusicSourcesController(api, now, id, refreshOverride, readsOnlinePlaylists);
 }
 
 let sharedMusicSourcesController: MusicSourcesController | null = null;

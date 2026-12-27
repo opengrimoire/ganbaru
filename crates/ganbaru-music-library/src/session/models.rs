@@ -12,7 +12,7 @@ pub const MAX_RECENT: usize = 5;
 pub enum SourceKind {
     LocalFile,
     YoutubeVideo,
-    YoutubePlaylist,
+    SpotifyTrack,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -29,7 +29,12 @@ pub struct SessionSource {
     pub path: Option<String>,
     pub artwork_path: Option<String>,
     pub video_id: Option<String>,
-    pub playlist_id: Option<String>,
+    /// Spotify track that the browser tab plays.
+    #[serde(default)]
+    pub track_id: Option<String>,
+    /// Cover image of a Spotify track.
+    #[serde(default)]
+    pub image_id: Option<String>,
     pub start_ms: Option<u64>,
     pub end_ms: Option<u64>,
 }
@@ -38,7 +43,35 @@ pub struct SessionSource {
 #[serde(rename_all = "kebab-case")]
 pub enum SessionBackend {
     NativeAudio,
+    /// Local media that only a WebView can decode.
     Browser,
+    /// Every YouTube source, played by one tab of the user's own browser.
+    YoutubeTab,
+    /// Every Spotify source, played by another tab of the user's own browser.
+    SpotifyTab,
+}
+
+impl SessionBackend {
+    /// Returns the service whose browser tab plays the source.
+    pub const fn tab_service(self) -> Option<TabService> {
+        match self {
+            Self::NativeAudio | Self::Browser => None,
+            Self::YoutubeTab => Some(TabService::Youtube),
+            Self::SpotifyTab => Some(TabService::Spotify),
+        }
+    }
+}
+
+/// A music service that plays in a tab of the user's own browser.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabService {
+    Youtube,
+    Spotify,
+}
+
+impl TabService {
+    pub const ALL: [Self; 2] = [Self::Youtube, Self::Spotify];
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -93,7 +126,8 @@ pub enum SkipReason {
     Snoozed,
     Offline,
     Unavailable,
-    EmbeddingBlocked,
+    YoutubePlayerUnavailable,
+    SpotifyPlayerUnavailable,
     PhaseConstraint,
     UnboundRoot,
     InvalidSource,
@@ -103,6 +137,21 @@ pub enum SkipReason {
 #[serde(rename_all = "kebab-case")]
 pub enum SessionIssue {
     BrowserHostUnavailable,
+    /// No browser with the Ganbaru extension is connected, and the entry is a YouTube video.
+    YoutubePlayerUnavailable,
+    /// The browser runs an extension that cannot play for this version and needs a reload.
+    YoutubeExtensionOutdated,
+    /// The browser tab waits for the user to show it or to press play in it.
+    YoutubeAttention,
+    /// The user has not turned YouTube on in the browser extension.
+    YoutubeAccessNeeded,
+    /// The browser tab did not start in time and is left alone for a short while.
+    YoutubePlayerUnresponsive,
+    SpotifyPlayerUnavailable,
+    SpotifyExtensionOutdated,
+    SpotifyAttention,
+    SpotifyAccessNeeded,
+    SpotifyPlayerUnresponsive,
     NoEligibleItems,
     SourceFailure,
     PersistenceFailure,
@@ -110,6 +159,133 @@ pub enum SessionIssue {
     /// The checkpoint was restored paused at startup. This is expected and not shown to the
     /// user, but the first explicit Play reloads the selection like an interruption.
     Restored,
+}
+
+/// Whether the browser tab of one service can play on this device right now.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabPlayer {
+    /// This platform has no tab player.
+    Unsupported,
+    /// No browser is connected.
+    Waiting,
+    /// The installed extension is too old for this app.
+    Outdated,
+    /// The connected tab cannot start until the user acts in it.
+    Attention,
+    /// The tab cannot open until the user turns the service on in the extension.
+    AccessNeeded,
+    /// The connected tab failed to start and rests before the next try.
+    Cooldown,
+    Connected,
+}
+
+impl TabPlayer {
+    /// Returns the state before any browser connected on this platform.
+    pub const fn initial() -> Self {
+        if cfg!(desktop) {
+            Self::Waiting
+        } else {
+            Self::Unsupported
+        }
+    }
+
+    /// Returns what keeps the tab from playing, or `None` while it can play.
+    pub const fn issue(self, service: TabService) -> Option<SessionIssue> {
+        Some(match (service, self) {
+            (_, Self::Connected) => return None,
+            (TabService::Youtube, Self::Unsupported | Self::Waiting) => {
+                SessionIssue::YoutubePlayerUnavailable
+            }
+            (TabService::Youtube, Self::Outdated) => SessionIssue::YoutubeExtensionOutdated,
+            (TabService::Youtube, Self::Attention) => SessionIssue::YoutubeAttention,
+            (TabService::Youtube, Self::AccessNeeded) => SessionIssue::YoutubeAccessNeeded,
+            (TabService::Youtube, Self::Cooldown) => SessionIssue::YoutubePlayerUnresponsive,
+            (TabService::Spotify, Self::Unsupported | Self::Waiting) => {
+                SessionIssue::SpotifyPlayerUnavailable
+            }
+            (TabService::Spotify, Self::Outdated) => SessionIssue::SpotifyExtensionOutdated,
+            (TabService::Spotify, Self::Attention) => SessionIssue::SpotifyAttention,
+            (TabService::Spotify, Self::AccessNeeded) => SessionIssue::SpotifyAccessNeeded,
+            (TabService::Spotify, Self::Cooldown) => SessionIssue::SpotifyPlayerUnresponsive,
+        })
+    }
+
+    /// Returns whether the tab keeps the request to play and starts once the user acts.
+    pub const fn waits_for_user(self) -> bool {
+        matches!(self, Self::Attention | Self::AccessNeeded)
+    }
+}
+
+/// What the browser tab of each service can do.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TabPlayers {
+    pub youtube: TabPlayer,
+    pub spotify: TabPlayer,
+}
+
+impl TabPlayers {
+    /// Returns the state before any browser connected on this platform.
+    pub const fn initial() -> Self {
+        Self::same(TabPlayer::initial())
+    }
+
+    /// Returns the same state for every service.
+    pub const fn same(player: TabPlayer) -> Self {
+        Self {
+            youtube: player,
+            spotify: player,
+        }
+    }
+
+    pub const fn get(self, service: TabService) -> TabPlayer {
+        match service {
+            TabService::Youtube => self.youtube,
+            TabService::Spotify => self.spotify,
+        }
+    }
+
+    pub const fn set(&mut self, service: TabService, player: TabPlayer) {
+        match service {
+            TabService::Youtube => self.youtube = player,
+            TabService::Spotify => self.spotify = player,
+        }
+    }
+
+    /// Returns what keeps the tab of a service from playing, or `None` while it can play.
+    pub const fn issue(self, service: TabService) -> Option<SessionIssue> {
+        self.get(service).issue(service)
+    }
+}
+
+impl SessionIssue {
+    /// Returns the service whose tab the issue describes. The issue ends with the recovery of
+    /// that tab.
+    pub const fn tab_service(self) -> Option<TabService> {
+        match self {
+            Self::YoutubePlayerUnavailable
+            | Self::YoutubeExtensionOutdated
+            | Self::YoutubeAttention
+            | Self::YoutubeAccessNeeded
+            | Self::YoutubePlayerUnresponsive => Some(TabService::Youtube),
+            Self::SpotifyPlayerUnavailable
+            | Self::SpotifyExtensionOutdated
+            | Self::SpotifyAttention
+            | Self::SpotifyAccessNeeded
+            | Self::SpotifyPlayerUnresponsive => Some(TabService::Spotify),
+            Self::BrowserHostUnavailable
+            | Self::NoEligibleItems
+            | Self::SourceFailure
+            | Self::PersistenceFailure
+            | Self::Interrupted
+            | Self::Restored => None,
+        }
+    }
+
+    pub const fn is_tab_player(self) -> bool {
+        self.tab_service().is_some()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -131,7 +307,6 @@ pub struct SessionQueueEntry {
     pub weight: MusicWeight,
     pub snoozed_until: Option<i64>,
     pub snoozed_indefinitely: bool,
-    pub embedding_blocked: bool,
     pub bound: bool,
     pub phase_allowed: bool,
     pub skip_ranges: Vec<SessionSkipRange>,
@@ -151,6 +326,9 @@ pub struct SessionObservation {
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
     pub error: Option<String>,
+    /// An advertisement plays in the tab, so position and duration keep their last values.
+    #[serde(default)]
+    pub ad: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -166,20 +344,46 @@ pub enum SessionIntent {
     Stop,
     Next,
     Previous,
-    Select { index: usize },
-    Seek { position_ms: u64 },
-    SeekBy { delta_ms: i64 },
-    Volume { volume: f64 },
-    Muted { muted: bool },
-    Rate { rate: f64 },
-    Order { order: PlaybackOrder },
-    Online { online: bool },
-    BrowserHost { available: bool },
-    Observe { observation: SessionObservation },
+    Select {
+        index: usize,
+    },
+    Seek {
+        position_ms: u64,
+    },
+    SeekBy {
+        delta_ms: i64,
+    },
+    Volume {
+        volume: f64,
+    },
+    Muted {
+        muted: bool,
+    },
+    Rate {
+        rate: f64,
+    },
+    Order {
+        order: PlaybackOrder,
+    },
+    Online {
+        online: bool,
+    },
+    BrowserHost {
+        available: bool,
+    },
+    TabPlayer {
+        service: TabService,
+        player: TabPlayer,
+    },
+    Observe {
+        observation: SessionObservation,
+    },
     Refresh,
     RetryContext,
     SuspendReview,
-    RestoreReview { checkpoint_id: String },
+    RestoreReview {
+        checkpoint_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -205,11 +409,6 @@ pub enum SessionQueueIntent {
     LibraryItems {
         item_ids: Vec<String>,
         selected_item_id: Option<String>,
-        name: String,
-    },
-    Sources {
-        sources: Vec<SessionSource>,
-        selected_index: Option<usize>,
         name: String,
     },
     ReviewItem {
@@ -285,6 +484,12 @@ pub struct SessionProjection {
     pub status: SessionStatus,
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
+    /// An advertisement plays in the browser tab instead of the selected source.
+    #[serde(default)]
+    pub ad: bool,
+    /// What the browser tabs can do, which explains the entries that are passed over.
+    #[serde(default = "TabPlayers::initial")]
+    pub tab_players: TabPlayers,
     pub volume: f64,
     pub muted: bool,
     pub rate: f64,

@@ -7,6 +7,7 @@ This document describes project defaults, the project schema, agents, scheduling
 Project settings can define:
 
 - Name and picture.
+- The views: adding, removing, ordering, and naming them, and marking favorites. These changes apply at once.
 - Project-local statuses, priorities, tags, and custom fields.
 - Working folders where the platform supports them.
 
@@ -14,16 +15,20 @@ Creating a project or group asks only for its name. New projects use the balance
 
 ### Event defaults
 
-The [Calendar options](../calendar/views-and-navigation.md#calendar-options) open the event defaults of a project, because they only affect Calendar events. They define:
+The [Calendar options](../calendar/views-and-navigation.md#calendar-options) open the event defaults of a project, a group, or events without a project, because they only affect Calendar events. They define:
 
-- Optional event name, and timed duration or all-day behavior. Events take the project's color.
+- Optional event name, and timed duration or all-day behavior. Events take the color of their project or group.
 - Default Pomodoro mode and custom rhythm.
-- Global or project-specific idle behavior.
+- Global or own idle behavior.
 - Focus, short break, and long break playlists and soundscapes.
+
+The defaults of a group apply to events assigned to the group itself. Its projects keep their own defaults and never inherit those of the group.
+
+The defaults for events without a project apply when a new event opens. A time range that the user draws on the grid stays as drawn, so only the name, Focus, and music defaults apply to it.
 
 ### Pictures and colors
 
-A project or group shows its initials, an icon, an emoji, or an image on its color. Its first color is automatic and differs from its neighbors. The [profile picture](../profile.md) panel edits it. The color is also the color of the project's events.
+A project or group shows its initials, an icon, an emoji, or an image on its color. Its first color is automatic and differs from its neighbors. The [profile picture](../profile.md) panel edits it, including while a new project or group is being named. The color is also the color of the project's events.
 
 ### Soundtrack
 

@@ -85,6 +85,11 @@ describe("Quick note rich text", () => {
     expect(runs.some((run) => run.underline)).toBe(true);
     expect(quickNotePlainText(runs)).not.toContain("bad");
   });
+
+  it("drops the invisible filler of empty lines from pasted HTML and keeps the lines", () => {
+    const runs = quickNoteRunsFromHtml("<div>one</div><div><span>\u200b</span></div><div>t\u200bwo</div>");
+    expect(quickNotePlainText(runs)).toBe("one\n\ntwo");
+  });
 });
 
 const NONE = { bold: false, italic: false, underline: false } as const;

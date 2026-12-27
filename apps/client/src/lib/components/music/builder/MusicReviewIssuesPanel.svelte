@@ -49,8 +49,7 @@
     if (group === "missing-local-file") return t("music.builder.missingFiles");
     if (group === "root-unavailable") return t("music.builder.unavailableFolders");
     if (group === "ambiguous-match") return t("music.builder.ambiguousMatches");
-    if (group === "youtube-unavailable") return t("music.builder.unavailableVideos");
-    if (group === "embedding-blocked") return t("music.builder.blockedVideos");
+    if (group === "online-unavailable") return t("music.builder.unavailableOnline");
     return t("music.builder.incompleteRefreshes");
   }
 
@@ -109,7 +108,7 @@
       <div class="space-y-0.5">
         {#each [...groups.entries()] as [group, entries] (group)}
           <button type="button" onclick={() => onSelectGroup(group)} class="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-accent/55">
-            <span class="grid h-7 w-7 shrink-0 place-items-center text-muted-foreground">{#if group === "youtube-unavailable" || group === "embedding-blocked"}<SquarePlay size={14} />{:else if group === "refresh-incomplete"}<RefreshCw size={13} />{:else}<FolderSearch size={14} />{/if}</span>
+            <span class="grid h-7 w-7 shrink-0 place-items-center text-muted-foreground">{#if group === "online-unavailable"}<SquarePlay size={14} />{:else if group === "refresh-incomplete"}<RefreshCw size={13} />{:else}<FolderSearch size={14} />{/if}</span>
             <span class="min-w-0 flex-1 truncate text-sm font-medium">{groupLabel(group)}</span>
             <span class="text-xs tabular-nums text-muted-foreground">{entries.length}</span>
             <ChevronRight size={12} class="shrink-0 text-muted-foreground" />

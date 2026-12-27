@@ -59,6 +59,12 @@ struct OpenCodeServerState {
     command_failed: AtomicBool,
     /// Rejects every prompt and command dispatch with a server error.
     dispatch_fails: AtomicBool,
+    /// Rejects every permission reply with a server error.
+    permission_replies_fail: AtomicBool,
+    /// Permission requests that `GET /permission` lists.
+    open_permissions: Mutex<Vec<serde_json::Value>>,
+    /// Ends the open event streams once when set.
+    drop_event_streams: AtomicBool,
     health_version: &'static str,
 }
 
@@ -92,6 +98,9 @@ impl OpenCodeServerFixture {
             command_fails_on_abort: AtomicBool::new(false),
             command_failed: AtomicBool::new(false),
             dispatch_fails: AtomicBool::new(false),
+            permission_replies_fail: AtomicBool::new(false),
+            open_permissions: Mutex::new(Vec::new()),
+            drop_event_streams: AtomicBool::new(false),
             health_version,
         });
         let server_state = Arc::clone(&state);
@@ -165,7 +174,9 @@ async fn handle_connection(
         }
         let mut events = state.event_sender.subscribe();
         loop {
-            if state.stopping.load(Ordering::Acquire) {
+            if state.stopping.load(Ordering::Acquire)
+                || state.drop_event_streams.swap(false, Ordering::AcqRel)
+            {
                 return Ok(());
             }
             match tokio::time::timeout(Duration::from_millis(100), events.recv()).await {
@@ -218,6 +229,10 @@ async fn handle_connection(
 
 fn route_response(method: &str, path: &str, state: &OpenCodeServerState) -> String {
     if method == "POST" && path.starts_with("/permission/") && path.ends_with("/reply") {
+        if state.permission_replies_fail.load(Ordering::Acquire) {
+            let body = br#"{"name":"UnknownError"}"#;
+            return response(500, "Internal Server Error", "application/json", body);
+        }
         return json_response(json!(true));
     }
     match (method, path) {
@@ -231,6 +246,19 @@ fn route_response(method: &str, path: &str, state: &OpenCodeServerState) -> Stri
                 { "id": "openai", "source": "env", "key": "secret", "models": {} }
             ],
             "default": {}
+        })),
+        ("GET", "/permission") => json_response(json!(*state.open_permissions.lock().unwrap())),
+        ("GET", "/session/ses_new/message/msg_read") => json_response(json!({
+            "info": { "id": "msg_read", "sessionID": "ses_new", "role": "assistant" },
+            "parts": [{
+                "id": "part_read",
+                "messageID": "msg_read",
+                "sessionID": "ses_new",
+                "type": "tool",
+                "tool": "read",
+                "callID": "call_read",
+                "state": { "status": "running", "input": { "filePath": "notes.txt" } }
+            }]
         })),
         ("GET", "/command") => json_response(json!([{
             "name": "release",
@@ -1319,12 +1347,19 @@ fn organizational_session_sends_scope_rules_and_rejects_requests_outside_the_sco
             request.starts_with("POST /permission/perm_bash/reply?")
                 && request.contains(r#"{"reply":"reject"}"#)
         }));
-        send_permission_request(
+        send_event(
             &server,
-            "perm_edit",
-            "edit",
-            &["src/lib.rs"],
-            Some(vec!["*".to_string()]),
+            json!({
+                "type": "permission.asked",
+                "properties": {
+                    "id": "perm_edit",
+                    "sessionID": "ses_new",
+                    "permission": "edit",
+                    "patterns": [".github/ci.yml"],
+                    "always": ["*"],
+                    "metadata": { "filepath": ".github/ci.yml" }
+                }
+            }),
         );
         wait_for_event(&sink, |event| opened_request(event, "perm_edit")).await;
         assert!(
@@ -1357,6 +1392,121 @@ fn organizational_session_sends_scope_rules_and_rejects_requests_outside_the_sco
                 .iter()
                 .any(|request| request.starts_with("POST /permission/perm_edit/reply?")),
             "a refused session grant sends no reply"
+        );
+        server.shutdown().await;
+    });
+}
+
+/// An edit request for `path` as OpenCode reports it.
+fn edit_request(id: &str, path: &str) -> serde_json::Value {
+    json!({
+        "id": id,
+        "sessionID": "ses_new",
+        "permission": "edit",
+        "patterns": [path],
+        "always": ["*"],
+        "metadata": { "filepath": path }
+    })
+}
+
+/// The replies the server received for one permission request.
+fn permission_replies(server: &OpenCodeServerFixture, id: &str) -> Vec<String> {
+    let prefix = format!("POST /permission/{id}/reply?");
+    server
+        .requests()
+        .into_iter()
+        .filter(|request| request.starts_with(&prefix))
+        .collect()
+}
+
+#[test]
+fn file_requests_inside_the_folder_are_answered_once_and_again_after_a_reconnect() {
+    crate::test_block_on(async {
+        let workspace = TestDirectory::new("organizational-files");
+        std::fs::write(workspace.path().join("notes.txt"), "text").unwrap();
+        let server =
+            OpenCodeServerFixture::start_reporting(workspace.path(), None, false, "1.19.5").await;
+        let mut driver = OpenCodeProviderDriver::new(organizational_configuration(
+            &server.origin,
+            Some(EDIT_SCOPE),
+        ))
+        .unwrap();
+        let sink = Arc::new(RecordingSink::default());
+        let snapshot = driver
+            .start_session(
+                start_request(workspace.path()),
+                sink.clone(),
+                &context("start"),
+            )
+            .await
+            .unwrap();
+        driver
+            .send_turn(
+                turn_request(&snapshot, "turn-files", "Read the notes", modes()),
+                &context("send"),
+            )
+            .await
+            .unwrap();
+        server.wait_for_request("GET /event?").await;
+        let asked = |request: serde_json::Value| json!({ "type": "permission.asked", "properties": request });
+        let warned = |code: &str| {
+            sink.events().iter().any(|event| {
+                matches!(&event.event, CanonicalEvent::RuntimeWarning(warning) if warning.code == code)
+            })
+        };
+
+        send_event(&server, asked(edit_request("perm_plain", "notes.txt")));
+        send_event(&server, asked(edit_request("perm_plain", "notes.txt")));
+        send_event(
+            &server,
+            asked(json!({
+                "id": "perm_read",
+                "sessionID": "ses_new",
+                "permission": "read",
+                "patterns": ["notes.txt"],
+                "always": ["*"],
+                "metadata": {},
+                "tool": { "messageID": "msg_read", "callID": "call_read" }
+            })),
+        );
+        server
+            .wait_for_request("POST /permission/perm_read/reply?")
+            .await;
+        for id in ["perm_plain", "perm_read"] {
+            let replies = permission_replies(&server, id);
+            assert_eq!(replies.len(), 1, "{id}");
+            assert!(replies[0].contains(r#"{"reply":"once"}"#), "{id}");
+            assert!(!sink.events().iter().any(|event| opened_request(event, id)));
+        }
+
+        server
+            .state
+            .permission_replies_fail
+            .store(true, Ordering::Release);
+        send_event(&server, asked(edit_request("perm_kept", "notes.txt")));
+        wait_until(|| warned("opencode_scope_allow_failed")).await;
+        server
+            .state
+            .permission_replies_fail
+            .store(false, Ordering::Release);
+
+        *server.state.open_permissions.lock().unwrap() = vec![
+            edit_request("perm_kept", "notes.txt"),
+            edit_request("perm_missed", ".github/ci.yml"),
+        ];
+        server
+            .state
+            .drop_event_streams
+            .store(true, Ordering::Release);
+        wait_for_event(&sink, |event| opened_request(event, "perm_missed")).await;
+        let kept = permission_replies(&server, "perm_kept");
+        assert_eq!(kept.len(), 2, "the open request is answered again");
+        assert!(kept[1].contains(r#"{"reply":"once"}"#));
+        assert!(
+            !sink
+                .events()
+                .iter()
+                .any(|event| opened_request(event, "perm_kept"))
         );
         server.shutdown().await;
     });

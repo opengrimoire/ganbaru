@@ -15,6 +15,7 @@
   import { notesPageProjectId, notesPagesForProject } from "$lib/notes/project-membership";
   import { notesUndoShortcutAction } from "$lib/notes/history/undo-history";
   import type { NotesWorkingMarkdownFileRef } from "$lib/notes/types";
+  import type { ProjectView } from "$lib/projects/types";
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getNotesPageRoots } from "$lib/stores/notes-page-roots.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
@@ -53,14 +54,14 @@
   let {
     mobileLayout = false,
     inProject = false,
-    projectViews = undefined,
+    onSelectProjectView = undefined,
     projectViewSwitcher = undefined,
   }: {
     mobileLayout?: boolean;
     /** Whether Notes shows as a view of the selected project, so the selected project leads what it shows. */
     inProject?: boolean;
-    /** Desktop strip of the project's views, shown at the end of the header when `inProject`. */
-    projectViews?: Snippet;
+    /** Opens another view of the project from the desktop breadcrumb; given when `inProject`. */
+    onSelectProjectView?: (view: ProjectView) => void;
     /** Phone switcher between the project's views, shown in the mobile action row when `inProject`. */
     projectViewSwitcher?: Snippet;
   } = $props();
@@ -779,7 +780,7 @@
       onShowHome={showProjectHome}
       onOpenExplorer={mobileLayout ? () => { mobileExplorerPanelOpen = true; } : undefined}
       projectViewSwitcher={mobileLayout ? projectViewSwitcher : undefined}
-      projectViews={mobileLayout ? undefined : projectViews}
+      onSelectProjectView={mobileLayout ? undefined : onSelectProjectView}
       {projectSettingsOpen}
       onToggleProjectSettings={toggleProjectSettings}
       bind:pageActionsTarget

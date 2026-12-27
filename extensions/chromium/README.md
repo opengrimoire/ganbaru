@@ -1,6 +1,33 @@
 # Ganbaru Chromium extension
 
-This is the anti-distraction extension for Chrome, Chromium, Brave, and Edge. The app contains these files and installs them, so no terminal command is necessary.
+This is the Ganbaru extension for Chrome, Chromium, Brave, and Edge. It is the browser companion for focus sessions: it blocks distracting websites, and it plays YouTube and Spotify focus music in a browser tab. The app contains these files and installs them, so no terminal command is necessary.
+
+## How it plays music
+
+The app cannot show a YouTube or Spotify page itself, so the extension opens one pinned tab for each service and controls it for the app.
+
+- `music-player.js` runs in the worker. It connects to the app and passes each command to the player of its service.
+- `music-tab.js` opens and follows the pinned tab of one service.
+- `youtube-player.js` and `spotify-player.js` say how each site works, and read the songs of playlists.
+- `youtube-tab.js` runs in the YouTube tab. It uses only the media element of the page: play, pause, position, volume, and speed.
+- `spotify-tab.js` runs in the Spotify tab. It uses only the controls that the page shows: play, pause, position, and volume.
+- `spotify-dom.js` knows where those controls are. When Spotify changes its page, only this file changes.
+- `youtube-page.js` and `spotify-page.js` read addresses and page data.
+- `popup.html` has one switch for each service, which asks for access to its site. The browser wants a click in the extension for it, so the app shows where the switch is.
+
+These rules are part of the design:
+
+- The extension never skips, mutes, or speeds up an ad. A new song, position, or speed waits until the ad ends.
+- The extension does not imitate a person, and it does not hide itself from the page.
+- The extension reaches page content only on `www.youtube.com` and `open.spotify.com`, only in its own tabs and in the short-lived tab that reads names.
+- The extension reads names only when the user adds or refreshes a song or a playlist. It reads one Spotify page at a time and waits between its steps.
+- The blocker allows a tab only while it shows the song that the app plays, or the page that it reads.
+
+The Spotify tab stays open from song to song. The extension changes the song in the page about two seconds before the end, because Spotify then starts a song of its own. It also gives the user their own Spotify volume back when it closes the tab.
+
+Spotify draws the rows of a playlist only in a visible tab. For this reason, a playlist that the user adds stays in front while the extension reads it.
+
+A browser loads no media in a hidden tab that never played any. For this reason, the tab comes to the front when it opens and stays there until its first song plays. Some browser profiles also want one click on the page before they let a song start.
 
 ## How the app installs it
 
@@ -39,6 +66,11 @@ If you add a file that the browser loads, add it to `EXTENSION_FILES` in `apps/c
 6. Click the extension on the block page. Confirm that the popup counts the phase down.
 7. Add another blocked website while focus is active. After the next state poll, confirm that an open tab for that website redirects.
 8. Stop the Pomodoro session and confirm that the site is allowed again.
+9. Click the extension, turn on **YouTube music**, and accept the access. Add a YouTube video in the Music library of the app and play it. Confirm that one pinned tab opens and that the app controls it.
+10. Block `youtube.com`, start a focus phase, and confirm that only the music tab stays open.
+11. Turn on **Spotify music** and accept the access. Add a Spotify song, play it, and confirm that a second pinned tab opens and that the YouTube tab pauses.
+12. Pause the song, start another Spotify song, and confirm that it plays in the same tab without a reload.
+13. Add a Spotify playlist. Confirm that its page comes to the front, that the app counts the songs, and that your own tab returns.
 
 The extension fails open. It does not block pages in these conditions:
 

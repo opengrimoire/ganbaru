@@ -29,7 +29,6 @@ async fn create_project_channel(pool: &SqlitePool, vault_root: &std::path::Path)
         "id": PROJECT_ID,
         "groupId": null,
         "name": "Targetless",
-        "icon": "lucide:folder",
         "color": null,
         "defaultEventName": null,
         "defaultEventTimeMode": "timed",

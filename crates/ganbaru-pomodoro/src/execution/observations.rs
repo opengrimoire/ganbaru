@@ -287,7 +287,12 @@ impl Session {
             return Ok(false);
         }
         let end_ms = self.live_run()?.planned_end_ms;
-        if self.state.mode != FocusMode::Running {
+        // An absence that ended before this segment started says nothing about the segment.
+        let precedes_segment = self
+            .segment
+            .as_ref()
+            .is_some_and(|segment| returned_at_ms <= segment.actual_start_ms);
+        if self.state.mode != FocusMode::Running || precedes_segment {
             return self.expire(tx, now_ms).await;
         }
         let pause_started_at_ms = self

@@ -173,8 +173,10 @@ pub fn parse_artwork_reference(reference: &str) -> Result<ArtworkFile, InvalidAr
 
 /// Values the schema allows for each enumerated Music column.
 mod allowed {
-    pub const ITEM_SOURCE_KINDS: &[&str] = &["local-file", "youtube-video"];
+    pub const ITEM_SOURCE_KINDS: &[&str] = &["local-file", "youtube-video", "spotify-track"];
     pub const MEDIA_KINDS: &[&str] = &["audio", "video", "unknown"];
+    /// `embedding-blocked` and `timed-out` are retired: no device writes them, and stored rows and
+    /// operations that carry them stay valid.
     pub const YOUTUBE_RESOLUTION_STATES: &[&str] = &[
         "resolving",
         "ready",
@@ -191,7 +193,7 @@ mod allowed {
         "repetitive",
         "energizing",
     ];
-    pub const COLLECTION_KINDS: &[&str] = &["local-root", "youtube-playlist"];
+    pub const COLLECTION_KINDS: &[&str] = &["local-root", "youtube-playlist", "spotify-playlist"];
     pub const REPEAT_MODES: &[&str] = &["off", "all", "one"];
     pub const WEIGHTS: &[&str] = &[
         "rarely",
@@ -204,6 +206,7 @@ mod allowed {
     pub const GENERATED_KINDS: &[&str] = &["white", "pink", "brown"];
     pub const OWNER_KINDS: &[&str] = &[
         "project-default",
+        "event-default",
         "event-snapshot",
         "event-override",
         "work-environment",
@@ -230,6 +233,45 @@ pub const LOCAL_ROOT_IDENTITY_PREFIX: &str = "local-root:";
 
 /// Identity key prefix of a source collection over a YouTube playlist.
 pub const YOUTUBE_PLAYLIST_IDENTITY_PREFIX: &str = "youtube-playlist:";
+
+/// Identity key prefix of a Spotify song. The song id follows it.
+pub const SPOTIFY_TRACK_IDENTITY_PREFIX: &str = "spotify-track:";
+
+/// Identity key prefix of a source collection over a Spotify playlist. The playlist id follows it.
+pub const SPOTIFY_PLAYLIST_IDENTITY_PREFIX: &str = "spotify-playlist:";
+
+/// Characters in a Spotify song or playlist id.
+pub const SPOTIFY_ID_CHARS: usize = 22;
+
+/// Characters in a Spotify image id.
+pub const SPOTIFY_IMAGE_ID_CHARS: usize = 40;
+
+/// Whether `value` has the shape of a Spotify song or playlist id.
+pub fn is_spotify_id(value: &str) -> bool {
+    value.len() == SPOTIFY_ID_CHARS && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+/// Whether `value` has the shape of a Spotify image id, the last part of a cover address.
+pub fn is_spotify_image_id(value: &str) -> bool {
+    value.len() == SPOTIFY_IMAGE_ID_CHARS
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The song id of a Spotify item identity key.
+pub fn spotify_track_id(identity_key: &str) -> Option<&str> {
+    identity_key
+        .strip_prefix(SPOTIFY_TRACK_IDENTITY_PREFIX)
+        .filter(|id| is_spotify_id(id))
+}
+
+/// The playlist id of a Spotify collection identity key.
+pub fn spotify_playlist_id(identity_key: &str) -> Option<&str> {
+    identity_key
+        .strip_prefix(SPOTIFY_PLAYLIST_IDENTITY_PREFIX)
+        .filter(|id| is_spotify_id(id))
+}
 
 /// Key of the seeded generated noise soundscape of `kind`.
 pub fn generated_soundscape_key(kind: &str) -> String {
@@ -289,7 +331,8 @@ fn fields<'value, const N: usize>(
 
 /// YouTube resolution states from lowest to highest merge precedence. `resolving` is lowest
 /// so a device that never resolved a video cannot hide a concurrent resolution; `timed-out`
-/// is the least informative outcome and `ready` the most useful one.
+/// is the least informative outcome and `ready` the most useful one. The retired values keep
+/// their rank, so every version orders the same operations alike.
 const RESOLUTION_PRECEDENCE: &[&str] = &[
     "resolving",
     "timed-out",
@@ -303,6 +346,7 @@ const RESOLUTION_PRECEDENCE: &[&str] = &[
 fn item_priority(group: GroupId, value: &Value) -> u8 {
     match value.fields() {
         [.., Field::Integer(1)] if group == item_group::SOURCE => 1,
+        [Field::Text(_)] if group == item_group::COVER => 1,
         [resolution] if group == item_group::RESOLUTION => {
             let Field::Text(state) = resolution else {
                 return 0;
@@ -317,14 +361,34 @@ fn item_priority(group: GroupId, value: &Value) -> u8 {
     }
 }
 
+/// Like [`item_priority`], for source collections.
+fn collection_priority(group: GroupId, value: &Value) -> u8 {
+    let known_cover =
+        group == collection_group::COVER && matches!(value.fields(), [Field::Text(_)]);
+    u8::from(known_cover)
+}
+
+fn validate_cover(value: &Value) -> Result<(), AdapterError> {
+    match fields(value, "music cover")? {
+        [Field::Null] => Ok(()),
+        [Field::Text(image)] if is_spotify_image_id(image) => Ok(()),
+        _ => Err(AdapterError("music cover")),
+    }
+}
+
 fn validate_item(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == item_group::IDENTITY {
-        let [kind, _, video] = fields(value, "music item identity")?;
+        let [kind, identity, video] = fields(value, "music item identity")?;
         one_of(kind, allowed::ITEM_SOURCE_KINDS, "music item source")?;
-        match (kind, video) {
-            (Field::Text(kind), Field::Null) if kind == "local-file" => Ok(()),
-            (Field::Text(kind), Field::Text(video))
+        match (kind, identity, video) {
+            (Field::Text(kind), _, Field::Null) if kind == "local-file" => Ok(()),
+            (Field::Text(kind), _, Field::Text(video))
                 if kind == "youtube-video" && !video.trim_matches(' ').is_empty() =>
+            {
+                Ok(())
+            }
+            (Field::Text(kind), Field::Text(identity), Field::Null)
+                if kind == "spotify-track" && spotify_track_id(identity).is_some() =>
             {
                 Ok(())
             }
@@ -340,6 +404,8 @@ fn validate_item(group: GroupId, value: &Value) -> Result<(), AdapterError> {
             allowed::YOUTUBE_RESOLUTION_STATES,
             "music YouTube resolution",
         )
+    } else if group == item_group::COVER {
+        validate_cover(value)
     } else if group == item_group::ARTWORK {
         artwork_asset(value).map(|_| ())
     } else if group == item_group::REVIEW {
@@ -366,6 +432,9 @@ fn artwork_asset(value: &Value) -> Result<Option<AssetRef>, AdapterError> {
 }
 
 fn validate_collection(group: GroupId, value: &Value) -> Result<(), AdapterError> {
+    if group == collection_group::COVER {
+        return validate_cover(value);
+    }
     if group != collection_group::IDENTITY {
         return Ok(());
     }
@@ -382,6 +451,11 @@ fn validate_collection(group: GroupId, value: &Value) -> Result<(), AdapterError
             if !playlist.trim_matches(' ').is_empty() =>
         {
             format!("{YOUTUBE_PLAYLIST_IDENTITY_PREFIX}{playlist}")
+        }
+        ("spotify-playlist", Field::Null, Field::Null)
+            if spotify_playlist_id(identity).is_some() =>
+        {
+            return Ok(());
         }
         _ => return Err(AdapterError("music collection identity")),
     };
@@ -568,13 +642,13 @@ impl DomainAdapter for MusicAdapter {
         Ok(Vec::new())
     }
 
-    /// Item source metadata from the source outranks a placeholder, and a known YouTube
-    /// resolution outranks `resolving`; see [`item_priority`].
+    /// Item source metadata from the source outranks a placeholder, a known YouTube resolution
+    /// outranks `resolving`, and a known cover outranks none; see [`item_priority`].
     fn priority(&self, table: TableId, group: GroupId, value: &Value) -> u8 {
-        if table == ITEMS_TABLE {
-            item_priority(group, value)
-        } else {
-            0
+        match table {
+            ITEMS_TABLE => item_priority(group, value),
+            COLLECTIONS_TABLE => collection_priority(group, value),
+            _ => 0,
         }
     }
 

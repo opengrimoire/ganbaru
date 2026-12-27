@@ -403,7 +403,8 @@ export function findEditableDomPoint(root: HTMLElement, textOffset: number): Edi
       }
 
       if (isNotesEmptyLineSentinelElement(child) && remaining === 0) {
-        return { node: child.firstChild ?? child, offset: 0 };
+        const filler = child.firstChild;
+        return { node: filler?.nodeType === TEXT_NODE ? filler : child, offset: 0 };
       }
 
       if (isNotesEditorSentinelElement(child)) {

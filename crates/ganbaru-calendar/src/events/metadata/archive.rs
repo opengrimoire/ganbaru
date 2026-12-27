@@ -139,7 +139,7 @@ impl PreparedArchive {
         archive_row!(tx, "calendar_event_archives", {
             id: &row.id, source_event_id: &self.source_id, original_occurrence_id: &self.original_id, recurrence_date: &self.recurrence_date, archived_at: archived_at,
             title: &row.title, start_time: &row.start_time, end_time: &row.end_time, timezone: &row.timezone,
-            calendar_id: &row.calendar_id, project_id: &row.project_id, color: row.color, description: &row.description,
+            calendar_id: &row.calendar_id, project_id: &row.project_id, project_group_id: &row.project_group_id, color: row.color, description: &row.description,
             rrule: &row.rrule, repeat_until: &row.repeat_until, environment_id: &row.environment_id, playlist_id: &row.playlist_id,
             all_day: row.all_day, location: &row.location, url: &row.url, transparency: &row.transparency, status: &row.status,
             source_uid: &row.source_uid, visibility: &row.visibility, priority: row.priority, geo_lat: row.geo_lat, geo_lng: row.geo_lng,

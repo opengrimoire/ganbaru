@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MusicRelinkPlanSummary, MusicSourceCollection } from "$lib/music/library/contracts";
+import { LocalizedError } from "$lib/i18n/user-errors";
+import type { MusicRelinkPlanSummary,MusicSourceCollection } from "$lib/music/library/contracts";
 import type { MusicSourceRefreshController } from "./refresh";
 import {
   createMusicSourcesController,
@@ -12,8 +13,8 @@ function refreshStub(): MusicSourceRefreshController {
       id: 1,
       targets,
       localCount: targets.filter((target) => target.kind === "local-root").length,
-      onlineCount: targets.filter((target) => target.kind === "youtube-playlist").length,
-      requiresNetworkConfirmation: targets.some((target) => target.kind === "youtube-playlist"),
+      onlineCount: targets.filter((target) => target.kind !== "local-root").length,
+      requiresNetworkConfirmation: targets.some((target) => target.kind !== "local-root"),
     }),
     run: vi.fn(async () => []),
     cancel: vi.fn(async () => undefined),
@@ -60,10 +61,36 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
         durationMs: source.kind === "youtube-video" ? 120_000 : null,
         metadataResolved: true,
       })),
-      metadataTruncated: false,
+      partial: false,
       duplicateCount: 0,
     })),
     youtubeDuplicateCount: vi.fn(async () => 0),
+    resolveSpotify: vi.fn(async (source) => {
+      const trackIds = source.kind === "spotify-track" ? [source.trackId] : ["track-1", "track-2"];
+      return {
+        kind: source.kind,
+        playlistId: source.kind === "spotify-playlist" ? source.playlistId : null,
+        title: "Spotify title",
+        artist: "Artist",
+        imageId: "playlist-cover",
+        tracks: trackIds.map((trackId) => ({
+          trackId, title: trackId, artist: "Artist", imageId: "cover", durationMs: 120_000, metadataResolved: true,
+        })),
+        partial: false,
+        total: trackIds.length,
+        readEnd: "complete" as const,
+        duplicateCount: 0,
+      };
+    }),
+    spotifyDuplicateCount: vi.fn(async () => 0),
+    saveSpotifyTrack: vi.fn(async (request) => ({ id: request.trackId, version: 1 })),
+    saveSpotifyPlaylist: vi.fn(async (request) => ({
+      collectionId: `collection-${request.playlistId}`,
+      canonicalItemCount: request.tracks.length,
+      newlyDiscoveredCount: request.tracks.length,
+      repeatedTrackCount: 0,
+      generation: 1,
+    })),
     saveYouTubeVideo: vi.fn(async (request) => ({ id: request.videoId, version: 1 })),
     saveYouTubePlaylist: vi.fn(async (request) => ({
       collectionId: `collection-${request.playlistId}`,
@@ -104,7 +131,7 @@ function localCollection(id: string, localRootId: string): MusicSourceCollection
     identityKey: `local-root:${localRootId}`,
     name: id,
     localRootId,
-    youtubePlaylistId: null,
+    youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
     discoveryEnabled: true,
     refreshState: "idle",
     lastSuccessfulRefreshAtMs: null,
@@ -151,7 +178,7 @@ describe("MusicSourcesController", () => {
       identityKey: "local-root:root-1",
       name: "Music",
       localRootId: "root-1",
-      youtubePlaylistId: null,
+      youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
       discoveryEnabled: true,
       refreshState: "idle" as const,
       lastSuccessfulRefreshAtMs: null,
@@ -204,6 +231,29 @@ describe("MusicSourcesController", () => {
     ]);
     expect(controller.unlinkedLocalSources(["moved", "ready"]).map(({ collection }) => collection.id)).toEqual(["moved"]);
     expect(controller.prepareRefresh(["never-linked"]).targets).toEqual([]);
+  });
+
+  it("refreshes online playlists only on a device whose browser can read them", () => {
+    const playlist = {
+      ...localCollection("list-1", "unused"),
+      kind: "youtube-playlist" as const,
+      localRootId: null,
+      youtubePlaylistId: "PL1", spotifyPlaylistId: null,
+    };
+    const songs = {
+      ...localCollection("list-2", "unused"),
+      kind: "spotify-playlist" as const,
+      localRootId: null,
+      spotifyPlaylistId: "5kQz7WmVb2TnRx9LpGc3Yd",
+    };
+    const targets = (readsOnlinePlaylists: boolean) => {
+      const controller = createMusicSourcesController(api(), () => 20, () => "id", refreshStub(), readsOnlinePlaylists);
+      controller.collections = [playlist, songs];
+      return controller.prepareRefresh().targets.map((target) => target.collectionId);
+    };
+
+    expect(targets(true)).toEqual(["list-1", "list-2"]);
+    expect(targets(false)).toEqual([]);
   });
 
   it("points this device at the relinked folder and scans it after applying the plan", async () => {
@@ -282,6 +332,7 @@ describe("MusicSourcesController", () => {
       name: "Music",
       state: "failed" as const,
       progress: null,
+      tabProgress: null,
       error: "The Android music refresh could not be saved.",
     }]);
     const ids = ["root-1", "job-1"];
@@ -310,7 +361,7 @@ describe("MusicSourcesController", () => {
         identityKey: "local-root:recover-root",
         name: "Music",
         localRootId: "recover-root",
-        youtubePlaylistId: null,
+        youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
         discoveryEnabled: true,
         refreshState: "idle",
         lastSuccessfulRefreshAtMs: null,
@@ -328,7 +379,7 @@ describe("MusicSourcesController", () => {
         identityKey: "local-root:ready-root",
         name: "Ready",
         localRootId: "ready-root",
-        youtubePlaylistId: null,
+        youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
         discoveryEnabled: true,
         refreshState: "idle",
         lastSuccessfulRefreshAtMs: 10,
@@ -517,10 +568,10 @@ describe("MusicSourcesController", () => {
   it("distinguishes videos from playlists and saves a resolved video", async () => {
     const saveYouTubeVideo = vi.fn(async (request: Parameters<MusicSourcesControllerApi["saveYouTubeVideo"]>[0]) => ({ id: request.videoId, version: 1 }));
     const controller = createMusicSourcesController(api({ saveYouTubeVideo }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseYouTubeInput("https://youtu.be/abcDEF_1234");
+    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
     expect(parsed.source?.kind).toBe("youtube-video");
-    const preview = await controller.resolveYouTube(parsed.source!);
-    await controller.addYouTube(preview!, "");
+    const preview = await controller.resolveOnline(parsed.source!);
+    await controller.addOnline(preview!, "");
     expect(saveYouTubeVideo).toHaveBeenCalledWith(expect.objectContaining({
       videoId: "abcDEF_1234",
       resolutionState: "ready",
@@ -536,19 +587,88 @@ describe("MusicSourcesController", () => {
       generation: 1,
     }));
     const controller = createMusicSourcesController(api({ saveYouTubePlaylist }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseYouTubeInput("https://youtube.com/playlist?list=PLabcdef12345");
-    const preview = await controller.resolveYouTube(parsed.source!);
-    await controller.addYouTube(preview!, "Focus soundtrack");
+    const parsed = controller.parseOnlineInput("https://youtube.com/playlist?list=PLabcdef12345");
+    const preview = await controller.resolveOnline(parsed.source!);
+    await controller.addOnline(preview!, "Focus soundtrack");
 
     expect(saveYouTubePlaylist).toHaveBeenCalledWith(expect.objectContaining({
       playlistId: "PLabcdef12345",
       name: "Focus soundtrack",
       videoIds: ["video-1", "video-2"],
       videos: [
-        { videoId: "video-1", title: "video-1", channel: "Channel" },
-        { videoId: "video-2", title: "video-2", channel: "Channel" },
+        { videoId: "video-1", title: "video-1", channel: "Channel", durationMs: null },
+        { videoId: "video-2", title: "video-2", channel: "Channel", durationMs: null },
       ],
     }));
+  });
+
+  it("saves a Spotify song, and one that could not be read without a made up name", async () => {
+    const saveSpotifyTrack = vi.fn<MusicSourcesControllerApi["saveSpotifyTrack"]>(async (request) => ({ id: request.trackId, version: 1 }));
+    const spotifyDuplicateCount = vi.fn(async () => 1);
+    const controller = createMusicSourcesController(api({ saveSpotifyTrack, spotifyDuplicateCount }), () => 20, () => "id", refreshStub());
+    const parsed = controller.parseOnlineInput("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8");
+    const preview = await controller.resolveOnline(parsed.source!);
+    if (!preview || !("tracks" in preview)) throw new Error("expected a Spotify preview");
+    expect(preview.duplicateCount).toBe(1);
+
+    await controller.addOnline(preview, "");
+    expect(saveSpotifyTrack).toHaveBeenLastCalledWith({
+      trackId: "4PTG3Z6ehGkBFwjybzWkR8",
+      title: "4PTG3Z6ehGkBFwjybzWkR8",
+      artist: "Artist",
+      imageId: "cover",
+      durationMs: 120_000,
+      resolutionState: "ready",
+      resolvedAtMs: 20,
+    });
+
+    const unread = preview.tracks.map((track) => ({ ...track, metadataResolved: false }));
+    await controller.addOnline({ ...preview, tracks: unread }, "");
+    expect(saveSpotifyTrack).toHaveBeenLastCalledWith(expect.objectContaining({ title: "", resolutionState: "resolving" }));
+  });
+
+  it("saves a Spotify playlist under the chosen name with its songs in order", async () => {
+    const calls: Parameters<MusicSourcesControllerApi["saveSpotifyPlaylist"]>[0][] = [];
+    const base = api();
+    const saveSpotifyPlaylist: MusicSourcesControllerApi["saveSpotifyPlaylist"] = (request) => {
+      calls.push(request);
+      return base.saveSpotifyPlaylist(request);
+    };
+    const controller = createMusicSourcesController(api({ saveSpotifyPlaylist }), () => 20, () => "id", refreshStub());
+    const parsed = controller.parseOnlineInput("https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd");
+    const preview = await controller.resolveOnline(parsed.source!);
+    await controller.addOnline(preview!, " Quiet songs ");
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ playlistId: "5kQz7WmVb2TnRx9LpGc3Yd", name: "Quiet songs", imageId: "playlist-cover", partial: false });
+    expect(calls[0]!.tracks.map((track) => track.trackId)).toEqual(["track-1", "track-2"]);
+  });
+
+  it("shows how far a playlist is read only while it is read", async () => {
+    const seen: unknown[] = [];
+    const base = api();
+    const resolveSpotify = vi.fn<MusicSourcesControllerApi["resolveSpotify"]>(async (source, signal, onProgress) => {
+      seen.push(controller.resolutionProgress);
+      onProgress?.({ phase: "reading", read: 30, total: 47, hidden: false });
+      seen.push(controller.resolutionProgress);
+      return base.resolveSpotify(source, signal);
+    });
+    const controller = createMusicSourcesController(api({ resolveSpotify }), () => 20, () => "id", refreshStub());
+    const parsed = controller.parseOnlineInput("https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd");
+    await controller.resolveOnline(parsed.source!);
+
+    expect(seen).toEqual([null, { phase: "reading", read: 30, total: 47, hidden: false }]);
+    expect(controller.resolutionProgress).toBeNull();
+  });
+
+  it("takes the links of both services and explains anything else", () => {
+    const controller = createMusicSourcesController(api(), () => 20, () => "id", refreshStub());
+    expect(controller.parseOnlineInput("https://youtu.be/abcDEF_1234").source?.kind).toBe("youtube-video");
+    expect(controller.parseOnlineInput("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8").source?.kind).toBe("spotify-track");
+    for (const input of ["", "music", "https://example.com/song", "/home/person/Music/song.flac"]) {
+      expect(controller.parseOnlineInput(input)).toEqual({ source: null, error: "Enter a YouTube or Spotify link." });
+    }
+    expect(controller.parseOnlineInput("https://open.spotify.com/artist/4PTG3Z6ehGkBFwjybzWkR8").error).toContain("Spotify");
   });
 
   it("cancels an obsolete YouTube resolution without exposing its result", async () => {
@@ -567,17 +687,17 @@ describe("MusicSourcesController", () => {
         durationMs: null,
         videoIds: [],
         videos: [],
-        metadataTruncated: false,
+        partial: false,
         duplicateCount: 0,
       };
     });
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseYouTubeInput("https://youtu.be/abcDEF_1234");
-    const pending = controller.resolveYouTube(parsed.source!);
+    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
+    const pending = controller.resolveOnline(parsed.source!);
     controller.cancelResolution();
     release();
     expect(await pending).toBeNull();
-    expect(controller.youtubePreview).toBeNull();
+    expect(controller.onlinePreview).toBeNull();
   });
 
   it("reports resolving until the newest YouTube resolution settles and exposes only its result", async () => {
@@ -586,24 +706,24 @@ describe("MusicSourcesController", () => {
       await new Promise<void>((resolve) => { releases.push(resolve); });
       return {
         kind: source.kind, videoId: null, playlistId: null, title: `Title ${releases.length}`, channel: "",
-        durationMs: null, videoIds: [], videos: [], metadataTruncated: false, duplicateCount: 0,
+        durationMs: null, videoIds: [], videos: [], partial: false, duplicateCount: 0,
       };
     });
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseYouTubeInput("https://youtu.be/abcDEF_1234");
+    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
 
-    const first = controller.resolveYouTube(parsed.source!);
+    const first = controller.resolveOnline(parsed.source!);
     expect(controller.resolving).toBe(true);
-    const second = controller.resolveYouTube(parsed.source!);
+    const second = controller.resolveOnline(parsed.source!);
     releases[0]!();
     expect(await first).toBeNull();
     expect(controller.resolving).toBe(true);
-    expect(controller.youtubePreview).toBeNull();
+    expect(controller.onlinePreview).toBeNull();
 
     releases[1]!();
     const preview = await second;
     expect(preview?.title).toBe("Title 2");
-    expect(controller.youtubePreview).toEqual(preview);
+    expect(controller.onlinePreview).toEqual(preview);
     expect(controller.resolving).toBe(false);
   });
 
@@ -611,14 +731,14 @@ describe("MusicSourcesController", () => {
     const resolveYouTube = vi.fn<MusicSourcesControllerApi["resolveYouTube"]>()
       .mockRejectedValueOnce(new Error("offline"));
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseYouTubeInput("https://youtu.be/abcDEF_1234");
+    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
 
-    expect(await controller.resolveYouTube(parsed.source!)).toBeNull();
+    expect(await controller.resolveOnline(parsed.source!)).toBeNull();
     expect(controller.resolving).toBe(false);
     expect(controller.resolutionError).not.toBeNull();
-    expect(controller.youtubePreview).toBeNull();
+    expect(controller.onlinePreview).toBeNull();
 
-    const pending = controller.resolveYouTube(parsed.source!);
+    const pending = controller.resolveOnline(parsed.source!);
     expect(controller.resolutionError).toBeNull();
     controller.cancelResolution();
     expect(controller.resolving).toBe(false);
@@ -626,15 +746,31 @@ describe("MusicSourcesController", () => {
     expect(controller.resolutionError).toBeNull();
   });
 
+  it("tells a playlist that needs YouTube access apart from other failures", async () => {
+    const resolveYouTube = vi.fn<MusicSourcesControllerApi["resolveYouTube"]>()
+      .mockRejectedValueOnce(new LocalizedError("Turn it on", { cause: "access-needed" }))
+      .mockRejectedValueOnce(new Error("offline"));
+    const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
+    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
+    expect(controller.resolutionNeedsAccess).toBe(false);
+
+    await controller.resolveOnline(parsed.source!);
+    expect(controller.resolutionNeedsAccess).toBe(true);
+
+    await controller.resolveOnline(parsed.source!);
+    expect(controller.resolutionError).not.toBeNull();
+    expect(controller.resolutionNeedsAccess).toBe(false);
+  });
+
   it("keeps a resolved preview when a later cancel finds nothing running", async () => {
     const controller = createMusicSourcesController(api(), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseYouTubeInput("https://youtu.be/abcDEF_1234");
-    const preview = await controller.resolveYouTube(parsed.source!);
+    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
+    const preview = await controller.resolveOnline(parsed.source!);
 
     controller.cancelResolution();
 
     expect(preview).not.toBeNull();
-    expect(controller.youtubePreview).toEqual(preview);
+    expect(controller.onlinePreview).toEqual(preview);
     expect(controller.resolving).toBe(false);
   });
 
@@ -696,6 +832,7 @@ describe("MusicSourcesController", () => {
       name: "Music",
       state: "failed",
       progress: null,
+      tabProgress: null,
       error: "The refresh failed.",
     }]);
     await running;

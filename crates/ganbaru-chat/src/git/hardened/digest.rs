@@ -1,10 +1,11 @@
 //! Content digests that a device-local folder trust decision covers.
 //!
 //! The Git digest covers what can make Git run a program: command-bearing
-//! keys from local or worktree configuration (including files those include)
-//! and the files of the repository hooks directory, for the folder and each
-//! populated submodule. Ordinary keys such as remotes, branches, and identity
-//! are left out, so pushing a new branch or adding a remote never asks again.
+//! keys from local or worktree configuration (including files those include),
+//! the files of the repository hooks directory, and a work tree kept outside
+//! the directory that holds `.git`, for the folder and each populated
+//! submodule. Ordinary keys such as remotes, branches, and identity are left
+//! out, so pushing a new branch or adding a remote never asks again.
 //! `.gitattributes` is left out as well: it only selects drivers that
 //! configuration defines, and a branch checkout that touches it must not ask
 //! again.
@@ -13,25 +14,26 @@
 //! commands: Claude project settings, project MCP servers, and the skills,
 //! agents, and commands whose definitions can carry hooks or shell steps,
 //! Codex project configuration, and the OpenCode and Grok project files and
-//! folders, `.cursor` included because Grok reads it. Instructions such as `CLAUDE.md` are left out, and so
-//! are the instruction-only skills and commands OpenCode and Grok read from
-//! `.agents`, whose documented formats carry no hooks and run no shell
-//! steps. Providers also search the parents of the launch folder up to the
-//! repository root, or further outside a repository; those lie outside the
-//! folder, and bundles cannot place anything beside managed project folders.
-//! Entries are digested per file so a worktree can be checked against the
-//! folder decision. Each covered path has its own bounds, and one past them is
-//! digested as exceeded, so it blocks only the providers that load it.
+//! folders, `.cursor` included because Grok reads it. Providers also search
+//! the parents of the launch folder up to the repository root, so each parent
+//! counts too, except the home directory and anything above it. Instructions
+//! such as `CLAUDE.md` are left out, and so are the instruction-only skills and
+//! commands OpenCode and Grok read from `.agents`, whose documented formats
+//! carry no hooks and run no shell steps. Entries are digested per file so a
+//! worktree can be checked against the folder decision. Each covered path has
+//! its own bounds, and one past them is digested as exceeded, so it blocks
+//! only the providers that load it.
 
 use super::submodules::{Submodule, populated_submodules};
 use super::{
-    GIT_CONFIG_READ_DEADLINE, GitConfigEntry, GitConfigScope, GitFolderTrust, GitPolicy,
-    GitRunError, GitStdout, StdoutSink, base_command, classify_key, empty_hooks_directory, execute,
-    hardening_for, read_effective_config,
+    CommandKey, GIT_CONFIG_READ_DEADLINE, GitConfigEntry, GitConfigScope, GitFolderTrust,
+    GitPolicy, GitRunError, GitStdout, StdoutSink, base_command, classify_key,
+    empty_hooks_directory, execute, hardening_for, read_effective_config,
 };
 use ganbaru_chat_contracts::models::ProviderConfigurationPath;
+use ganbaru_chat_providers::{nearest_repository_directory, repository_parents};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -85,12 +87,13 @@ impl FolderConfigDigest {
 /// Digests of one folder's configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FolderConfiguration {
-    /// Repository programs and hooks; verified before every trusted Git run.
+    /// Repository programs, hooks, and a work tree kept elsewhere; verified
+    /// before every trusted Git run.
     pub git: FolderConfigDigest,
     /// Project provider configuration that can run commands.
     pub provider: FolderConfigDigest,
-    /// True when the folder defines no repository programs or hooks, so
-    /// Git has nothing to decide.
+    /// True when the folder defines no repository programs or hooks and keeps
+    /// its files in place, so Git has nothing to decide.
     pub git_is_empty: bool,
     /// True when the folder has no project provider configuration.
     pub provider_is_empty: bool,
@@ -128,8 +131,8 @@ pub struct RequestedConfiguration {
     pub digest: FolderConfigDigest,
     /// True when repository configuration (including files it includes)
     /// chooses how Git connects or authenticates: a credential helper, an SSH
-    /// or proxy command, a proxy, or TLS trust. Such a folder is refused,
-    /// because an agent could have written it.
+    /// or proxy command, a proxy, a cookie file, or TLS trust. Such a folder is
+    /// refused, because an agent could have written it.
     pub repository_connection: bool,
 }
 
@@ -169,38 +172,11 @@ pub(super) fn requested_configuration_of(entries: &[GitConfigEntry]) -> Requeste
     }
     RequestedConfiguration {
         digest: hasher.finish(),
-        repository_connection: entries
-            .iter()
-            .any(|entry| entry.scope.is_repository() && is_connection_key(&entry.key)),
+        repository_connection: entries.iter().any(|entry| {
+            entry.scope.is_repository()
+                && classify_key(&entry.key).is_some_and(CommandKey::chooses_connection)
+        }),
     }
-}
-
-/// Keys that choose how Git connects to a remote or authenticates to it.
-fn is_connection_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    let Some((section, rest)) = lower.split_once('.') else {
-        return false;
-    };
-    let (subsection, name) = match rest.rsplit_once('.') {
-        Some((subsection, name)) => (Some(subsection), name),
-        None => (None, rest),
-    };
-    matches!(
-        (section, subsection, name),
-        ("credential", _, "helper")
-            | ("core", None, "sshcommand" | "gitproxy" | "askpass")
-            | ("remote", Some(_), "proxy")
-            | (
-                "http",
-                _,
-                "proxy"
-                    | "sslverify"
-                    | "sslcainfo"
-                    | "sslcapath"
-                    | "pinnedpubkey"
-                    | "curloptresolve"
-            )
-    )
 }
 
 pub(super) struct DigestOutcome {
@@ -236,8 +212,8 @@ pub(super) fn git_configuration(
     })
 }
 
-/// Adds the programs and hooks of one repository to `hasher`. Returns true
-/// when it defines none.
+/// Adds the programs, the hooks, and a work tree kept elsewhere of one
+/// repository to `hasher`. Returns true when it defines none.
 fn hash_repository(
     hasher: &mut DigestWriter,
     root: &Path,
@@ -260,6 +236,11 @@ fn hash_repository(
         }
     }
     let locations = repository_locations(root, deadline, cancel)?;
+    if let Some(work_tree) = work_tree_outside(root, entries, locations.as_ref()) {
+        is_empty = false;
+        hasher.field(b"worktree");
+        hasher.field(work_tree.as_os_str().as_encoded_bytes());
+    }
     if let Some(hooks) = hooks_directory(root, entries, locations.as_ref()) {
         hasher.field(b"hooks");
         let files = hash_directory(hasher, &hooks)?;
@@ -277,13 +258,14 @@ fn provider_configuration(root: &Path) -> Result<DigestOutcome, GitRunError> {
 }
 
 /// Content digests of a folder's project provider configuration, keyed by
-/// path relative to the folder root. A covered path whose tree passes the
-/// digest bounds is recorded as exceeded instead of read, so it blocks only
-/// the providers that load it.
+/// path relative to the folder root. Entries of a parent folder start with one
+/// `../` per level. A covered path whose tree passes the digest bounds is
+/// recorded as exceeded instead of read, so it blocks only the providers that
+/// load it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProviderConfigurationEntries {
     files: BTreeMap<String, [u8; 32]>,
-    exceeded: BTreeSet<ProviderConfigurationPath>,
+    exceeded: BTreeMap<String, ProviderConfigurationPath>,
 }
 
 impl ProviderConfigurationEntries {
@@ -295,24 +277,23 @@ impl ProviderConfigurationEntries {
     /// Relative paths of the entries in sorted order, then of exceeded paths.
     /// The folder controls the entry names, so they are untrusted text.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
-        let exceeded: Vec<&str> = self.exceeded_relative_paths().collect();
-        self.files.keys().map(String::as_str).chain(exceeded)
+        self.files
+            .keys()
+            .chain(self.exceeded.keys())
+            .map(String::as_str)
     }
 
-    /// Paths in `reads` whose content exceeded the digest bounds, so the
-    /// digest cannot vouch for them and a provider loading them cannot start.
+    /// Relative paths of the entries of `reads` whose content exceeded the
+    /// digest bounds, so the digest cannot vouch for them and a provider
+    /// loading them cannot start.
     pub fn exceeded_paths<'a>(
         &'a self,
         reads: &'a [ProviderConfigurationPath],
-    ) -> impl Iterator<Item = ProviderConfigurationPath> + 'a {
+    ) -> impl Iterator<Item = &'a str> {
         self.exceeded
             .iter()
-            .copied()
-            .filter(|path| reads.contains(path))
-    }
-
-    fn exceeded_relative_paths(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.exceeded.iter().map(|path| path.relative_path())
+            .filter(|(_, path)| reads.contains(path))
+            .map(|(relative, _)| relative.as_str())
     }
 
     /// True when every entry here exists in `other` with the same content, so
@@ -333,8 +314,9 @@ impl ProviderConfigurationEntries {
             .map(|(path, _)| path.as_str())
             .chain(
                 self.exceeded
-                    .difference(&other.exceeded)
-                    .map(|path| path.relative_path()),
+                    .keys()
+                    .filter(|path| !other.exceeded.contains_key(*path))
+                    .map(String::as_str),
             )
     }
 
@@ -345,7 +327,7 @@ impl ProviderConfigurationEntries {
             hasher.field(path.as_bytes());
             hasher.field(digest);
         }
-        for path in self.exceeded_relative_paths() {
+        for path in self.exceeded.keys() {
             hasher.field(b"exceeded");
             hasher.field(path.as_bytes());
         }
@@ -366,22 +348,55 @@ impl ProviderConfigurationEntries {
     }
 }
 
-/// Reads the project provider configuration of the folder at `root`.
+/// Reads the project provider configuration that applies to the folder at
+/// `root`: its own, and that of its parents up to the top of the repository.
 pub fn provider_configuration_entries_blocking(
     root: &Path,
 ) -> Result<ProviderConfigurationEntries, GitRunError> {
+    provider_configuration_entries_below(root, home_directory().as_deref())
+}
+
+/// Reads the entries of [`provider_configuration_entries_blocking`] with `home`
+/// as the user's home directory, whose own configuration never counts.
+pub(crate) fn provider_configuration_entries_below(
+    root: &Path,
+    home: Option<&Path>,
+) -> Result<ProviderConfigurationEntries, GitRunError> {
     let mut entries = ProviderConfigurationEntries::default();
+    read_provider_directory(root, "", &mut entries)?;
+    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut prefix = String::new();
+    for parent in repository_parents(&canonical, home) {
+        prefix.push_str("../");
+        read_provider_directory(parent, &prefix, &mut entries)?;
+    }
+    Ok(entries)
+}
+
+/// Adds the covered paths of one directory, each name after `prefix`.
+fn read_provider_directory(
+    directory: &Path,
+    prefix: &str,
+    entries: &mut ProviderConfigurationEntries,
+) -> Result<(), GitRunError> {
     for &path in ProviderConfigurationPath::ALL {
         let mut found = ProviderConfigurationEntries::default();
-        match read_provider_path(root, path, &mut found) {
-            Ok(()) => entries.files.append(&mut found.files),
+        match read_provider_path(directory, path, &mut found) {
+            Ok(()) => entries.files.extend(
+                found
+                    .files
+                    .into_iter()
+                    .map(|(name, digest)| (format!("{prefix}{name}"), digest)),
+            ),
             Err(WalkError::Exceeded(_)) => {
-                entries.exceeded.insert(path);
+                entries
+                    .exceeded
+                    .insert(format!("{prefix}{}", path.relative_path()), path);
             }
             Err(WalkError::Failed(error)) => return Err(error),
         }
     }
-    Ok(entries)
+    Ok(())
 }
 
 /// Reads one covered path, a single file or a whole tree with its own bounds,
@@ -475,6 +490,36 @@ pub(super) fn repository_locations(
         },
         top_level: PathBuf::from(top_level),
     }))
+}
+
+/// The work tree that repository configuration names, as written. Submodules
+/// always name one, which points back at their own directory.
+pub(super) fn configured_work_tree(entries: &[GitConfigEntry]) -> Option<&str> {
+    entries
+        .iter()
+        .rev()
+        .find(|entry| {
+            entry.scope.is_repository() && entry.key.eq_ignore_ascii_case("core.worktree")
+        })
+        .map(|entry| entry.value.as_deref().unwrap_or_default())
+}
+
+/// The work tree of the repository at `root` when its configuration keeps the
+/// files outside the directory that holds the `.git` entry. A configured work
+/// tree that Git cannot use counts as outside, with the path as written.
+pub(super) fn work_tree_outside(
+    root: &Path,
+    entries: &[GitConfigEntry],
+    locations: Option<&RepositoryLocations>,
+) -> Option<PathBuf> {
+    let configured = configured_work_tree(entries)?;
+    let Some(locations) = locations else {
+        return Some(PathBuf::from(configured));
+    };
+    let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let work_tree = canonical(&locations.top_level);
+    let in_place = nearest_repository_directory(&canonical(root)) == Some(work_tree.as_path());
+    (!in_place).then_some(work_tree)
 }
 
 /// Resolves the hooks directory repository content controls. Hooks chosen by

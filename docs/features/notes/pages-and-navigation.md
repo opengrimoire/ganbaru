@@ -37,7 +37,7 @@ A preview has its own editor, drafts, save queue, and undo history. The main edi
 
 ## Breadcrumbs and hierarchy
 
-The workspace header always shows the active note's ancestry: group, project, folders, and the path to the note. In side view the path follows the focused pane. Opening a database extends the path through its containing note.
+The workspace header always shows the active note's ancestry: group, project, folders, and the path to the note. Inside a project it also shows the open view after the project. In side view the path follows the focused pane. Opening a database extends the path through its containing note.
 
 The group and project segments open the project navigator. Its search finds notes by title across the listed projects. Selecting a project opens its first note on desktop, or its project home when it has no notes. On Android, the project switcher opens a [project sidebar](../../platforms/android/experience.md) instead, and selecting a project opens its project home.
 

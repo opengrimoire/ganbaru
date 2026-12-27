@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from "svelte";
+  import { flushSync, onMount, tick, untrack } from "svelte";
   import { fly } from "svelte/transition";
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
@@ -16,7 +16,6 @@
   import {
     addQuickNoteReminder,
     archiveQuickNote,
-    createQuickNoteTag,
     deleteQuickNoteTag,
     deleteQuickNotePermanently,
     emptyQuickNotesTrash,
@@ -39,6 +38,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
+  import { quickNoteBodyLoaded, quickNoteHasBodyText, quickNotesBodyText } from "$lib/quick-notes/body-text";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { compareQuickNoteTags, quickNoteRelativeViewTagId, quickNoteTagMoveRequest, quickNoteViewIndexForKey } from "$lib/quick-notes/tags";
   import { applyQuickNoteGroupOrder } from "$lib/quick-notes/masonry";
@@ -50,6 +50,7 @@
     readQuickNotesInitialSnapshot,
     readQuickNotesViewWindow,
   } from "$lib/quick-notes/initial-snapshot";
+  import { createTagAmong } from "$lib/quick-notes/create-tag";
   import { normalizeQuickNoteReminders } from "$lib/quick-notes/reminders";
   import type { QuickNote, QuickNoteBackground, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
@@ -67,13 +68,23 @@
   import QuickNoteTagBar from "./QuickNoteTagBar.svelte";
   import QuickNoteTagManager from "./QuickNoteTagManager.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
+  import QuickNoteCopyTextButton from "./QuickNoteCopyTextButton.svelte";
   import QuickNotesMasonry from "./QuickNotesMasonry.svelte";
+  import { writePendingTextToClipboard, writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
-  import { appNavigationShortcut, formatShortcut, hasOnlyShortcutModifier, isNewItemShortcut } from "$lib/keyboard-shortcuts";
+  import {
+    appNavigationShortcut,
+    FIND_SHORTCUT,
+    formatShortcut,
+    isFindShortcut,
+    isNewQuickNoteShortcut,
+    NEW_QUICK_NOTE_SHORTCUT,
+    typedSearchText,
+  } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
 
   let {
@@ -109,6 +120,7 @@
   let initializing = $state(initialSnapshot === null);
   let loadError = $state("");
   let editorNote = $state<QuickNote | null | undefined>(undefined);
+  let editor = $state<ReturnType<typeof QuickNoteEditorModal> | null>(null);
   /** The note being read for the editor; a newer open, or an editor opened meanwhile, drops its result. */
   let openingNote: symbol | null = null;
   /** Whether a note picked to open is still being read, during which its card already gives way to the editor. */
@@ -163,12 +175,12 @@
   /** The note whose color, background, and tag the selection bar's pickers show checked. */
   const selectionAnchor = $derived(selectedNotes[0] ?? null);
   const selectionShown = $derived(selectedNotes.length > 0);
-  /** The phone + button, shown in the notes view while no selection bar takes the bottom; the undo toast sits above it. */
+  /** The phone + button, shown in the notes view while no selection bar takes the bottom. The undo toast covers it. */
   const createButtonShown = $derived(mobileLayout && renderedCollection === "active" && !selectionShown);
   const selectionPinned = $derived(selectedNotes.every((note) => note.pinned));
   const everythingSelected = $derived(nextCursor === null && notes.length > 0 && selectedNotes.length === notes.length);
   const selectionBarButton = $derived(mobileLayout
-    ? "flex size-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent"
+    ? "flex h-12 w-12 min-w-9 shrink items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent"
     : "flex size-8 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent");
   const selectionBarMotion = { y: 12, duration: prefersReducedMotion() ? 0 : 160 };
   const childOverlayOpen = $derived(editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget !== null || confirmEmptyTrash);
@@ -179,10 +191,10 @@
   const panelStyle = $derived(mobileLayout
     ? "background-color:var(--cal-bg);"
     : "height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
-  /** Whether the phone search field is open, which hides the other header buttons so it gets their room. */
-  const mobileSearching = $derived(mobileLayout && searchOpen);
   /** Whether the desktop new tag name field is open, which hides search, Archive, and Trash so it gets their room. */
   let namingTag = $state(false);
+  /** Whether the search field shows, which hides the other header buttons so it gets their room. */
+  const searching = $derived(searchOpen && !namingTag);
   const compactHeaderButton = $derived(mobileLayout
     ? "flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent"
     : "flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60");
@@ -309,17 +321,13 @@
   /** Creates a tag, rejecting with an error whose message can be shown as is. */
   async function createTag(name: string, color: EventColor, background: QuickNoteBackground | null = null): Promise<QuickNoteTag> {
     try {
-      const created = await createQuickNoteTag(crypto.randomUUID(), name, color, background);
-      tags = [...tags, created].sort(compareQuickNoteTags);
-      cacheQuickNoteTags(tags);
-      publishQuickNotesChanged();
-      return created;
+      const result = await createTagAmong(tags, { name, color, background }, t);
+      tags = result.tags;
+      return result.created;
     } catch (error: unknown) {
-      if (error instanceof QuickNoteTagError && error.code === "limit_reached") void loadTags();
-      const message = error instanceof QuickNoteTagError && error.code === "duplicate_name"
-        ? t("quickNotes.tag.duplicateName")
-        : t("quickNotes.tag.saveFailed");
-      throw new LocalizedError(message, { cause: error });
+      const cause = error instanceof Error ? error.cause : null;
+      if (cause instanceof QuickNoteTagError && cause.code === "limit_reached") void loadTags();
+      throw error;
     }
   }
 
@@ -412,10 +420,18 @@
     searchTimer = setTimeout(() => void load(), 200);
   }
 
-  async function openSearch(): Promise<void> {
-    searchOpen = true;
-    await tick();
+  /** Shows the search field at once, so a key typed right after the one that opened it already lands there. */
+  function openSearch(): void {
+    flushSync(() => { searchOpen = true; });
     searchInput?.focus();
+  }
+
+  /** Opens the search with a key typed anywhere in the panel, after any text the field already holds. */
+  function typeIntoSearch(text: string): void {
+    openSearch();
+    if (text === "") return;
+    flushSync(() => updateSearch(searchText + text));
+    searchInput?.setSelectionRange(searchText.length, searchText.length);
   }
 
   function closeSearch(): void {
@@ -598,6 +614,19 @@
         ...change(full),
       });
     }), (saved) => savedChangeKeepsPlace(collection, searchText) ? appearancePatch(saved, setsTag) : null);
+  }
+
+  /** Copies the text of the notes without their titles. Listed notes can be previews, so shortened ones are read in full. */
+  async function copyNotesText(targets: readonly QuickNote[]): Promise<boolean> {
+    try {
+      if (targets.every(quickNoteBodyLoaded)) await writeTextToClipboard(quickNotesBodyText(targets));
+      else await writePendingTextToClipboard(Promise.all(targets.map((note) => getQuickNote(note.id))).then(quickNotesBodyText));
+      return true;
+    } catch (error: unknown) {
+      console.warn("Copying quick note text failed:", error);
+      loadError = t("quickNotes.editor.copyTextFailed");
+      return false;
+    }
   }
 
   function colorNotes(targets: readonly QuickNote[], color: QuickNote["color"]): void {
@@ -810,16 +839,28 @@
     await runMutation(() => emptyQuickNotesTrash());
   }
 
+  /** Opens a new note, saving and closing an open one first. An empty new note is already that. */
+  async function openNewNote(): Promise<void> {
+    if (editorNote !== undefined) {
+      if (!editor || editor.isBlank() || !(await editor.settle())) return;
+      editorClosed();
+      await tick();
+    }
+    editorNote = null;
+  }
+
   /**
    * Handles the panel's own keys ahead of the app, which leaves its shortcuts inactive while the panel is open.
    * Returns whether the panel claimed the key, which then reaches nothing else.
    */
   function handlePanelKeydown(event: KeyboardEvent): boolean {
-    // An extra Shift on the new item shortcut is an easy slip, so it never reaches the notifications shortcut from here.
-    const shiftedNewItem = !event.isComposing && event.key.toLowerCase() === "n"
-      && hasOnlyShortcutModifier(event, { shift: true });
-    if (shiftedNewItem) event.preventDefault();
-    if (childOverlayOpen) return shiftedNewItem;
+    // The new note shortcut works over an open note too, but not over a confirmation.
+    if (isNewQuickNoteShortcut(event)) {
+      event.preventDefault();
+      if (!event.repeat && (editorNote !== undefined || !childOverlayOpen)) void openNewNote();
+      return true;
+    }
+    if (childOverlayOpen) return false;
     const target = event.target instanceof Element ? event.target : null;
     const targetDialog = target?.closest("[role='dialog']") ?? null;
     // Menus and dialogs above the panel keep their keys.
@@ -833,13 +874,7 @@
       else onClose();
       return true;
     }
-    if (insideOverlay) return shiftedNewItem;
-    // The new item shortcut opens a new note, as the composer at the top of the list does.
-    if (shiftedNewItem || isNewItemShortcut(event)) {
-      event.preventDefault();
-      editorNote = null;
-      return true;
-    }
+    if (insideOverlay) return false;
     // Like workspace tabs, the shortcuts that step between tabs step between views here.
     const navigation = appNavigationShortcut(event);
     if (navigation?.type === "relative-tab") {
@@ -863,6 +898,20 @@
       event.preventDefault();
       selectTag(tagId);
       return true;
+    }
+    if (!mobileLayout && !namingTag) {
+      if (isFindShortcut(event)) {
+        event.preventDefault();
+        openSearch();
+        searchInput?.select();
+        return true;
+      }
+      const typed = target?.closest("input, textarea, [contenteditable='true']") ? null : typedSearchText(event);
+      if (typed !== null) {
+        event.preventDefault();
+        typeIntoSearch(typed);
+        return true;
+      }
     }
     if (event.key !== "Tab" || !panel) return false;
     const focusable = [...panel.querySelectorAll<HTMLElement>(
@@ -997,17 +1046,19 @@
         onDelete={(tag) => { deleteTagTarget = tag; }}
         onDefaultColor={preferences.setQuickNotesDefaultColor}
         onDefaultBackground={preferences.setQuickNotesDefaultBackground}
+        onCreate={createTag}
+        bind:creating={namingTag}
       />
     {/snippet}
     <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
       {#if !mobileLayout}{@render tagBar()}{/if}
       <div class={mobileLayout ? "-mr-2 flex min-h-12 min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
         <!-- Phones name the page at the start of the row, like the Music playlist launcher, with its buttons at the end, reaching past the header padding so their icons sit at the same inset as the title. -->
-        {#if mobileLayout && !mobileSearching && !namingTag}
+        {#if mobileLayout && !searching}
           <h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("quickNotes.title")}</h2>
         {/if}
-        {#if !namingTag && searchOpen}
-          <div class={mobileLayout ? "relative min-w-0 flex-1" : "relative w-24 sm:w-48"}>
+        {#if searching}
+          <div class={mobileLayout ? "relative min-w-0 flex-1" : "relative w-48 sm:w-72"}>
             <Search class={mobileLayout ? "pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" : "pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"} strokeWidth={1.5} />
             <input
               bind:this={searchInput}
@@ -1025,24 +1076,23 @@
             bind:this={searchButton}
             type="button"
             aria-label={t("quickNotes.search")}
-            title={t("quickNotes.search")}
+            title={mobileLayout ? t("quickNotes.search") : t("shortcutList.quickNotesSearchTooltip", formatShortcut(FIND_SHORTCUT))}
             class={compactHeaderButton}
-            onclick={() => void openSearch()}
+            onclick={openSearch}
           ><Search class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
-        {#if !mobileSearching}
+        {#if mobileLayout && !searching}
           <QuickNoteTagManager
             tagCount={tags.length}
             usedColors={tags.map((tag) => tag.color)}
             defaultColor={preferences.quickNotesDefaultColor}
             theme={theme.current}
             onCreate={createTag}
-            {mobileLayout}
-            bind:creating={namingTag}
+            mobileLayout
             buttonClass={compactHeaderButton}
           />
         {/if}
-        {#if !mobileSearching && !namingTag}
+        {#if !searching && !namingTag}
           <button
             type="button"
             aria-pressed={collection === "archive"}
@@ -1060,7 +1110,7 @@
             onclick={() => toggleCollection("trash")}
           ><Trash2 class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
-        {#if !mobileLayout}
+        {#if !mobileLayout && !searching}
           <button
             type="button"
             aria-label={t("common.close")}
@@ -1085,7 +1135,7 @@
         onclick={() => { editorNote = null; }}
       >
         {#if creationBackground}<QuickNoteBackgroundArt design={creationBackground} colors={creationColors} />{/if}
-        {t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
+        {t("quickNotes.takeNoteWithShortcut", formatShortcut(NEW_QUICK_NOTE_SHORTCUT))}
       </button>
     {:else if renderedCollection === "trash"}
       <div class="mb-3 flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-2">
@@ -1103,11 +1153,11 @@
     {:else}
       {#if pinnedNotes.length > 0}
         <h3 class="mb-2 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.pinned")}</h3>
-        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
+        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onCopyText={(note) => copyNotesText([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
       {/if}
       {#if otherNotes.length > 0}
         {#if pinnedNotes.length > 0}<h3 class="mb-2 mt-5 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.others")}</h3>{/if}
-        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
+        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onCopyText={(note) => copyNotesText([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
       {/if}
       {#if nextCursor}
         <button use:observeMore type="button" class={cn("mt-4 flex w-full items-center justify-center gap-1.5 text-xs text-muted-foreground", mobileLayout ? "min-h-12 rounded-xl px-3 active:bg-accent" : "rounded-md py-2 hover:bg-accent")} disabled={loadingMore} aria-busy={loadingMore || undefined} onclick={() => { animateLayout = true; void load(false); }}>{#if loadingMore}<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />{/if}{t("quickNotes.action.loadMore")}</button>
@@ -1117,10 +1167,6 @@
     <p class="sr-only" aria-live="polite">{reorderAnnouncement}</p>
   </div>
 
-  <!--
-    The selection bar and the undo toast share one slot within thumb reach at the bottom: whichever appears takes the
-    other's place instead of stacking, and a toast hidden by a selection returns when the selection ends.
-  -->
   <!-- Phones create notes with a floating + button, as Calendar creates events; a selection takes its place. -->
   {#if createButtonShown}
     <button
@@ -1132,7 +1178,12 @@
       <Plus size={25} strokeWidth={2} aria-hidden="true" />
     </button>
   {/if}
-  <div class={cn("pointer-events-none absolute inset-x-3 z-10 grid items-end justify-items-center", createButtonShown ? "bottom-22" : "bottom-3")}>
+  <!--
+    The selection bar and the undo toast share one slot within thumb reach at the bottom: whichever appears takes the
+    other's place instead of stacking, and a toast hidden by a selection returns when the selection ends. The slot stays
+    put over the + button, so neither jumps when that button comes back.
+  -->
+  <div class="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid items-end justify-items-center">
     {#if selectionAnchor}
       {@const count = selectedNotes.length}
       <div
@@ -1160,6 +1211,7 @@
             <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.archive", count)} title={t("quickNotes.selection.archive", count)} onclick={() => actOnSelection(archiveNotes, true)}><Archive class="size-4" strokeWidth={1.5} /></button>
           {/if}
           <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.trash", count)} title={t("quickNotes.selection.trash", count)} onclick={() => actOnSelection(trashNotes, true)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+          <QuickNoteCopyTextButton buttonClass={selectionBarButton} iconClass="size-4" disabled={!selectedNotes.some(quickNoteHasBodyText)} onCopy={() => copyNotesText(selectedNotes)} />
         {:else}
           <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.restore", count)} title={t("quickNotes.selection.restore", count)} onclick={() => actOnSelection(restoreNotes, true)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
           <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.deletePermanently", count)} title={t("quickNotes.selection.deletePermanently", count)} onclick={() => actOnSelection((targets) => { deleteTargets = targets; }, true)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
@@ -1176,6 +1228,7 @@
 
 {#if editorNote !== undefined}
   <QuickNoteEditorModal
+    bind:this={editor}
     note={editorNote}
     {tags}
     defaultTagId={selectedTagId}

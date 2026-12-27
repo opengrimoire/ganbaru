@@ -1,18 +1,14 @@
 import {
-  getYouTubeHostUrl,
   getYouTubeMetadata,
-  type MusicYouTubeMetadataResponse,
+  readMusicTabPlaylist,
+  type MusicTabPage,
+  type MusicTabReadProgress,
+  type YouTubeVideoMetadata,
 } from "$lib/api/music";
-import { buildYouTubeHostUrl, parseYouTubeHostMessage } from "$lib/stores/music-player/youtube-host";
 import type { YouTubePlaylistSource, YouTubeVideoSource } from "$lib/music/sources";
-import {
-  createNativeYouTubeHost,
-  HIDDEN_NATIVE_YOUTUBE_BOUNDS,
-  usesNativeYouTubeHost,
-  type NativeYouTubeHost,
-} from "$lib/music/youtube-native-host";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import { translate } from "$lib/i18n/translator.svelte";
+import { resolutionCancelled, tabReadError, untilAborted } from "./tab-read";
 
 export type MusicYouTubeResolutionSource = YouTubeVideoSource | YouTubePlaylistSource;
 
@@ -33,220 +29,112 @@ export interface MusicYouTubeSourcePreview {
   durationMs: number | null;
   videoIds: string[];
   videos: MusicYouTubePreviewVideo[];
-  metadataTruncated: boolean;
+  /** Whether the playlist holds more videos than were read, or may do so. */
+  partial: boolean;
   duplicateCount: number;
 }
 
 export interface MusicYouTubeResolverDependencies {
-  hostUrl(): Promise<string>;
-  createFrame(): HTMLIFrameElement;
-  mountFrame(frame: HTMLIFrameElement): void;
-  removeFrame(frame: HTMLIFrameElement): void;
-  addMessageListener(listener: (event: MessageEvent<unknown>) => void): void;
-  removeMessageListener(listener: (event: MessageEvent<unknown>) => void): void;
-  setTimer(callback: () => void, timeoutMs: number): number;
-  clearTimer(id: number): void;
-  token(): string;
-  metadata(playlistId: string | null, videoIds: string[]): Promise<MusicYouTubeMetadataResponse>;
-  /** Opens the host in a separate native WebView instead of an iframe when set. */
-  nativeHost: ((onData: (data: unknown) => void) => NativeYouTubeHost) | null;
+  metadata(videoId: string): Promise<YouTubeVideoMetadata>;
+  readPlaylist(
+    playlistId: string,
+    signal: AbortSignal,
+    onProgress?: (progress: MusicTabReadProgress) => void,
+  ): Promise<MusicTabPage>;
 }
 
 const defaultDependencies: MusicYouTubeResolverDependencies = {
-  hostUrl: getYouTubeHostUrl,
-  createFrame: () => document.createElement("iframe"),
-  mountFrame: (frame) => document.body.append(frame),
-  removeFrame: (frame) => frame.remove(),
-  addMessageListener: (listener) => window.addEventListener("message", listener),
-  removeMessageListener: (listener) => window.removeEventListener("message", listener),
-  setTimer: (callback, timeoutMs) => window.setTimeout(callback, timeoutMs),
-  clearTimer: (id) => window.clearTimeout(id),
-  token: () => crypto.randomUUID(),
   metadata: getYouTubeMetadata,
-  nativeHost: usesNativeYouTubeHost
-    ? (onData) => createNativeYouTubeHost("resolver", onData)
-    : null,
+  readPlaylist: (playlistId, signal, onProgress) => readMusicTabPlaylist("youtube", playlistId, signal, onProgress),
 };
 
-function fallbackPlaylistVideos(videoIds: readonly string[]): MusicYouTubePreviewVideo[] {
-  return videoIds.map((videoId) => ({
-    videoId,
-    title: videoId,
-    channel: "",
-    durationMs: null,
-    metadataResolved: false,
-  }));
-}
-
-async function enrichPlaylistPreview(
-  source: YouTubePlaylistSource,
-  videoIds: string[],
+async function resolveVideo(
+  source: YouTubeVideoSource,
+  signal: AbortSignal,
   dependencies: MusicYouTubeResolverDependencies,
 ): Promise<MusicYouTubeSourcePreview> {
-  const fallbackVideos = fallbackPlaylistVideos(videoIds);
-  try {
-    const metadata = await dependencies.metadata(source.playlistId, videoIds);
-    const byId = new Map(
-      metadata.videos.flatMap((video) => video.videoId ? [[video.videoId, video] as const] : []),
-    );
-    return {
-      kind: "youtube-playlist",
-      videoId: source.videoId,
-      playlistId: source.playlistId,
-      title: metadata.playlist?.title.trim() || source.title,
-      channel: metadata.playlist?.channel.trim() || "",
-      durationMs: null,
-      videoIds,
-      videos: fallbackVideos.map((video) => {
-        const resolved = byId.get(video.videoId);
-        return resolved ? {
-          ...video,
-          title: resolved.title.trim() || video.title,
-          channel: resolved.channel.trim(),
-          metadataResolved: true,
-        } : video;
-      }),
-      metadataTruncated: metadata.truncated,
-      duplicateCount: 0,
-    };
-  } catch {
-    return {
-      kind: "youtube-playlist",
-      videoId: source.videoId,
-      playlistId: source.playlistId,
-      title: source.title,
-      channel: "",
-      durationMs: null,
-      videoIds,
-      videos: fallbackVideos,
-      metadataTruncated: false,
-      duplicateCount: 0,
-    };
-  }
+  const metadata = await untilAborted(dependencies.metadata(source.videoId), signal)
+    .catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      throw new LocalizedError(translate("music.errors.youtubeResolveFailed"), { cause: error });
+    });
+  if (metadata.status === "missing") throw new LocalizedError(translate("music.errors.youtubeUnavailable"));
+  if (metadata.status === "unknown") throw new LocalizedError(translate("music.errors.youtubeResolveFailed"));
+  // A restricted video has no details here, but it plays in its tab, which then reports its texts.
+  const title = metadata.status === "found" ? metadata.title.trim() : "";
+  const video: MusicYouTubePreviewVideo = {
+    videoId: source.videoId,
+    title: title || source.title,
+    channel: metadata.status === "found" ? metadata.channel.trim() : "",
+    durationMs: null,
+    metadataResolved: title !== "",
+  };
+  return {
+    kind: "youtube-video",
+    videoId: source.videoId,
+    playlistId: null,
+    title: video.title,
+    channel: video.channel,
+    durationMs: null,
+    videoIds: [source.videoId],
+    videos: [video],
+    partial: false,
+    duplicateCount: 0,
+  };
 }
 
-/** Resolves one supported YouTube source through the same trusted IFrame host as playback. */
+async function resolvePlaylist(
+  source: YouTubePlaylistSource,
+  signal: AbortSignal,
+  onProgress: ((progress: MusicTabReadProgress) => void) | undefined,
+  dependencies: MusicYouTubeResolverDependencies,
+): Promise<MusicYouTubeSourcePreview> {
+  const playlist = await untilAborted(dependencies.readPlaylist(source.playlistId, signal, onProgress), signal)
+    .catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      throw tabReadError("youtube", error);
+    });
+  if (playlist.items.length === 0) throw new LocalizedError(translate("music.errors.youtubePlaylistUnavailable"));
+  const videos = new Map<string, MusicYouTubePreviewVideo>();
+  for (const video of playlist.items) {
+    if (videos.has(video.mediaId)) continue;
+    const title = video.title?.trim() ?? "";
+    videos.set(video.mediaId, {
+      videoId: video.mediaId,
+      title: title || video.mediaId,
+      channel: video.creator?.trim() ?? "",
+      durationMs: video.durationMs,
+      metadataResolved: title !== "",
+    });
+  }
+  return {
+    kind: "youtube-playlist",
+    videoId: source.videoId,
+    playlistId: source.playlistId,
+    title: playlist.title?.trim() || source.title,
+    channel: "",
+    durationMs: null,
+    videoIds: [...videos.keys()],
+    videos: [...videos.values()],
+    partial: playlist.total === null || playlist.total > playlist.items.length,
+    duplicateCount: 0,
+  };
+}
+
+/**
+ * Resolves one YouTube source: a video through its public metadata, and a playlist through the browser that plays YouTube.
+ *
+ * @throws A `LocalizedError` when YouTube or the browser cannot supply the source, or an `AbortError` when the signal aborts.
+ */
 export async function resolveMusicYouTubeSource(
   source: MusicYouTubeResolutionSource,
   signal: AbortSignal,
-  timeoutMs = 18_000,
+  onProgress?: (progress: MusicTabReadProgress) => void,
   overrides: Partial<MusicYouTubeResolverDependencies> = {},
 ): Promise<MusicYouTubeSourcePreview> {
+  if (signal.aborted) throw resolutionCancelled();
   const dependencies = { ...defaultDependencies, ...overrides };
-  const frame = dependencies.createFrame();
-  const generation = Math.max(1, Date.now());
-  const baseUrl = await dependencies.hostUrl();
-  if (signal.aborted) throw new DOMException("Resolution cancelled", "AbortError");
-  const url = buildYouTubeHostUrl({
-    baseUrl,
-    generation,
-    source,
-    positionMs: null,
-    autoplay: false,
-    volume: 0,
-    rate: 1,
-  });
-  const token = url.searchParams.get("token") || dependencies.token();
-  const load = String(generation);
-  if (!url.searchParams.has("token")) url.searchParams.set("token", token);
-  frame.src = url.toString();
-  frame.title = "YouTube source resolver";
-  frame.tabIndex = -1;
-  frame.setAttribute("aria-hidden", "true");
-  Object.assign(frame.style, {
-    position: "fixed",
-    left: "-2px",
-    bottom: "-2px",
-    width: "1px",
-    height: "1px",
-    opacity: "0",
-    pointerEvents: "none",
-  });
-
-  return new Promise<MusicYouTubeSourcePreview>((resolve, reject) => {
-    let settled = false;
-    let resolvingMetadata = false;
-    let nativeHost: NativeYouTubeHost | null = null;
-    const finish = (result: MusicYouTubeSourcePreview | Error): void => {
-      if (settled) return;
-      settled = true;
-      dependencies.clearTimer(timerId);
-      signal.removeEventListener("abort", onAbort);
-      if (nativeHost) {
-        void nativeHost.close().catch((error: unknown) => {
-          console.warn("Unable to close the YouTube resolver host.", error);
-        });
-      } else {
-        dependencies.removeMessageListener(onMessage);
-        dependencies.removeFrame(frame);
-      }
-      if (result instanceof Error) reject(result);
-      else resolve(result);
-    };
-    const onAbort = () => finish(new DOMException("Resolution cancelled", "AbortError"));
-    const onMessage = (event: MessageEvent<unknown>): void => {
-      if (event.source !== frame.contentWindow) return;
-      handleData(event.data);
-    };
-    const handleData = (data: unknown): void => {
-      if (settled) return;
-      const message = parseYouTubeHostMessage(data);
-      if (!message || message.token !== token || message.load !== load) return;
-      if (message.type === "ganbaru-youtube-error") {
-        const reason = message.code === 101 || message.code === 150
-          ? translate("music.errors.youtubeEmbeddingBlocked")
-          : translate("music.errors.youtubeUnavailable");
-        finish(new LocalizedError(reason));
-        return;
-      }
-      if (message.type === "ganbaru-youtube-playlist-error") {
-        finish(new LocalizedError(translate("music.errors.youtubePlaylistUnavailable")));
-        return;
-      }
-      if (source.kind === "youtube-playlist" && message.type === "ganbaru-youtube-playlist") {
-        if (resolvingMetadata) return;
-        resolvingMetadata = true;
-        dependencies.clearTimer(timerId);
-        void enrichPlaylistPreview(source, message.videoIds, dependencies).then((preview) => {
-          if (signal.aborted) finish(new DOMException("Resolution cancelled", "AbortError"));
-          else finish(preview);
-        });
-        return;
-      }
-      if (source.kind === "youtube-video" && message.type === "ganbaru-youtube-state") {
-        finish({
-          kind: "youtube-video",
-          videoId: source.videoId,
-          playlistId: null,
-          title: message.title?.trim() || source.title,
-          channel: message.channel?.trim() || "",
-          durationMs: message.durationMs,
-          videoIds: [source.videoId],
-          videos: [{
-            videoId: source.videoId,
-            title: message.title?.trim() || source.title,
-            channel: message.channel?.trim() || "",
-            durationMs: message.durationMs,
-            metadataResolved: true,
-          }],
-          metadataTruncated: false,
-          duplicateCount: 0,
-        });
-      }
-    };
-    const timerId = dependencies.setTimer(
-      () => finish(new LocalizedError(translate("music.errors.youtubeTimedOut"))),
-      timeoutMs,
-    );
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (dependencies.nativeHost) {
-      nativeHost = dependencies.nativeHost(handleData);
-      nativeHost.open(url.toString(), HIDDEN_NATIVE_YOUTUBE_BOUNDS).catch((error: unknown) => {
-        finish(new LocalizedError(translate("music.errors.youtubeResolveFailed"), { cause: error }));
-      });
-      return;
-    }
-    dependencies.addMessageListener(onMessage);
-    dependencies.mountFrame(frame);
-  });
+  return source.kind === "youtube-video"
+    ? resolveVideo(source, signal, dependencies)
+    : resolvePlaylist(source, signal, onProgress, dependencies);
 }

@@ -33,11 +33,16 @@ Save, drag saves, `End now`, and `Enable Focus` are native semantic commands: Ru
 
 ## Project and task linkage
 
-The project selector shows active groups and projects, not the task tree. Selecting a project can fill an empty title from the project's default event name and applies compatible defaults to a non-active draft. It never replaces an existing title.
+The project selector shows active groups and projects, not the task tree. An event can belong to a project or to a group itself.
 
-Project defaults can include color, duration, Pomodoro mode, idle behavior, and phase soundtrack assignments. Active events do not take a duration default, because changing projects must not resize work already in progress.
+- On desktop, a click on a group selects it, and hovering it opens its projects beside it.
+- On phones, one list shows every group with its projects indented under it, because there is no hover.
 
-Tasks link through explicit task-event link records. Links require the task and event to belong to the same project. Unlinking does not delete either record.
+Selecting a project or group can fill an empty title from its default event name and applies compatible defaults to a non-active draft. It never replaces a typed title. In a new event, a name that the previous place filled in gives way to the name of the new place.
+
+The defaults can include color, duration, Pomodoro mode, idle behavior, and phase soundtrack assignments. Active events do not take a duration default, because changing projects must not resize work already in progress.
+
+Tasks link through explicit task-event link records. Links require the task and event to belong to the same project. Unlinking does not delete either record. An event of a group has no task links.
 
 ## Meeting metadata
 

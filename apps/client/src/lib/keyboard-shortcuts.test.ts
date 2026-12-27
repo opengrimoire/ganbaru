@@ -6,9 +6,12 @@ import {
   hasShortcutModifier,
   isApplePlatform,
   isNewItemShortcut,
+  isFindShortcut,
+  isNewQuickNoteShortcut,
   isSidebarToggleShortcut,
   menuDigitIndex,
   shortcutParts,
+  typedSearchText,
 } from "./keyboard-shortcuts";
 
 describe("keyboard shortcuts", () => {
@@ -150,6 +153,52 @@ describe("isNewItemShortcut", () => {
       key({ metaKey: true }), key({}), key({ ctrlKey: true, shiftKey: true }), key({ ctrlKey: true, altKey: true }),
       key({ key: "m", ctrlKey: true }), key({ ctrlKey: true, isComposing: true }),
     ]) expect(isNewItemShortcut(event, "Linux x86_64")).toBe(false);
+  });
+});
+
+describe("isNewQuickNoteShortcut", () => {
+  const key = (overrides: Partial<Parameters<typeof isNewQuickNoteShortcut>[0]>): Parameters<typeof isNewQuickNoteShortcut>[0] => ({
+    key: "q", altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, ...overrides,
+  });
+
+  it("matches the platform modifier with Q in either case", () => {
+    expect(isNewQuickNoteShortcut(key({ ctrlKey: true }), "Linux x86_64")).toBe(true);
+    expect(isNewQuickNoteShortcut(key({ key: "Q", ctrlKey: true }), "Win32")).toBe(true);
+  });
+
+  it("ignores extra modifiers, other keys, and composition", () => {
+    for (const event of [
+      key({}), key({ ctrlKey: true, shiftKey: true }), key({ ctrlKey: true, altKey: true }),
+      key({ key: "n", ctrlKey: true }), key({ ctrlKey: true, isComposing: true }),
+    ]) expect(isNewQuickNoteShortcut(event, "Linux x86_64")).toBe(false);
+  });
+});
+
+describe("search keys", () => {
+  const key = (overrides: Partial<Parameters<typeof typedSearchText>[0]>): Parameters<typeof typedSearchText>[0] => ({
+    key: "f", altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, ...overrides,
+  });
+
+  it("opens the search with the platform modifier and F only", () => {
+    expect(isFindShortcut(key({ ctrlKey: true }), "Linux x86_64")).toBe(true);
+    expect(isFindShortcut(key({ metaKey: true }), "MacIntel")).toBe(true);
+    for (const event of [key({}), key({ ctrlKey: true, shiftKey: true }), key({ ctrlKey: true, isComposing: true })]) {
+      expect(isFindShortcut(event, "Linux x86_64")).toBe(false);
+    }
+  });
+
+  it("starts a search with the characters keys type, and with a dead key's accent left out", () => {
+    expect(typedSearchText(key({}))).toBe("f");
+    expect(typedSearchText(key({ key: "Ñ", shiftKey: true }))).toBe("Ñ");
+    expect(typedSearchText(key({ key: "@", ctrlKey: true, altKey: true }))).toBe("@");
+    expect(typedSearchText(key({ key: "Dead" }))).toBe("");
+  });
+
+  it("starts no search with Space, named keys, shortcuts, or a composition", () => {
+    for (const event of [
+      key({ key: " " }), key({ key: "Enter" }), key({ key: "ArrowUp" }), key({ key: "F1" }),
+      key({ ctrlKey: true }), key({ altKey: true }), key({ metaKey: true }), key({ isComposing: true }),
+    ]) expect(typedSearchText(event)).toBeNull();
   });
 });
 

@@ -6,10 +6,10 @@ export const WELCOME_SETUP_STEPS = ["language", "data"] as const;
 /**
  * Every welcome screen a tour can show once the vault is open, in order: one per feature, the coding agents this device can
  * run right after Chat, the person's own profile and projects, the websites to block, the browser extension that blocks them,
- * then the app's own credentials.
+ * the YouTube music that the same extension plays, then the app's own credentials.
  * {@link welcomeTourSteps} drops the screens a platform does not offer.
  */
-const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "extension", "about"] as const;
+const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "extension", "musicTabs", "about"] as const;
 
 /** One welcome screen before the vault exists. */
 export type WelcomeSetupStep = (typeof WELCOME_SETUP_STEPS)[number];
@@ -25,13 +25,22 @@ export type WelcomeStage = "setup" | "tour";
 
 /**
  * The tour screens `profile` shows, in order. The websites and extension screens need a device whose browsers take the
- * extension, and the agents screen needs a device that runs coding agents itself, since it checks which ones are installed
- * and signed in there.
+ * extension, the browser music screen also needs one that plays music in them, and the agents screen needs a device that runs
+ * coding agents itself, since it checks which ones are installed and signed in there.
  */
 export function welcomeTourSteps(profile: PlatformProfile): readonly WelcomeTourStep[] {
   const runsAgents = platformHasCapability(profile, "chat.local-execution");
   const takesExtension = platformHasCapability(profile, "distractions.browser-extension");
-  return ALL_WELCOME_TOUR_STEPS.filter((step) => (step !== "agents" || runsAgents) && ((step !== "websites" && step !== "extension") || takesExtension));
+  const playsMusicTabs = takesExtension && platformHasCapability(profile, "music.youtube");
+  return ALL_WELCOME_TOUR_STEPS.filter((step) => {
+    switch (step) {
+      case "agents": return runsAgents;
+      case "websites":
+      case "extension": return takesExtension;
+      case "musicTabs": return playsMusicTabs;
+      default: return true;
+    }
+  });
 }
 
 /** The tour screens of this build, in order. */

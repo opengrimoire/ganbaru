@@ -1,9 +1,12 @@
 use super::super::{GitCall, GitFolder, commit, initialize, run, stage};
+use super::local_remote::{LocalRemote, local_path};
 use super::{
     BranchTracking, GitPushTarget, GitPushTargetError, is_local_push_url, is_object_id,
     is_supported_push_url, listing_names_object, push_object, push_target,
     remote_branch_names_object,
 };
+use crate::models::ChatErrorCode;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -937,5 +940,155 @@ async fn a_worktree_commit_signs_and_never_falls_back_to_unsigned() {
         .await
         .is_err(),
         "a commit that cannot be signed is not made"
+    );
+}
+
+#[test]
+fn local_remote_commands_carry_hook_and_maintenance_values() {
+    let names = BTreeSet::from(["it's".to_string(), "Build all".to_string()]);
+    let remote = LocalRemote::silencing(&names).expect("names should fit in options");
+    for command in [remote.receive_pack(), remote.upload_pack()] {
+        for option in [
+            "-c maintenance.auto=false",
+            "-c gc.auto=0",
+            "-c 'hook.Build all.enabled=false'",
+            r"-c 'hook.it'\''s.enabled=false'",
+        ] {
+            assert!(command.contains(option), "{command}");
+        }
+    }
+    assert!(LocalRemote::silencing(&BTreeSet::from(["a=b".to_string()])).is_none());
+}
+
+#[test]
+fn local_push_urls_name_the_path_git_opens() {
+    for (url, path) in [
+        ("/srv/git/repo.git", "/srv/git/repo.git"),
+        ("../repo%20a", "../repo%20a"),
+        ("file:///srv/my%20repo%zz", "/srv/my repo%zz"),
+        ("file://host/repo", "//host/repo"),
+    ] {
+        assert_eq!(local_path(url).unwrap(), Path::new(path), "{url}");
+    }
+}
+
+/// Configured hooks of a local remote are found through each way to name its repository.
+#[tokio::test]
+async fn a_local_remote_with_a_hook_name_no_option_carries_is_unsupported() {
+    let fixture = PushFixture::new().await;
+    let remote = fixture.remote.path();
+    let configure = async |name: &str| {
+        run(
+            GitFolder::untrusted(remote),
+            &["config", &format!("hook.{name}.event"), "post-receive"],
+            GitCall::User,
+        )
+        .await
+        .expect("remote should configure");
+    };
+    configure("Build all").await;
+    let target = push_target(fixture.folder(), Some("origin"))
+        .await
+        .expect("target should read");
+    push_object(fixture.folder(), &target)
+        .await
+        .expect("the push should succeed");
+    assert!(
+        remote_branch_names_object(fixture.folder(), &target)
+            .await
+            .expect("the remote should list")
+    );
+
+    configure("a=b").await;
+    let error = push_object(fixture.folder(), &target)
+        .await
+        .expect_err("the push should be refused");
+    assert_eq!(error.code, ChatErrorCode::Conflict);
+    let name = remote
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("remote name should be UTF-8");
+    let nested = fixture.work.path().join("nested");
+    fs::create_dir(&nested).expect("nested folder should be created");
+    for url in [
+        fixture.remote.text().to_string(),
+        format!("file://{}", fixture.remote.text()),
+        format!("../{name}"),
+    ] {
+        fixture.git(&["remote", "set-url", "origin", &url]).await;
+        for root in [fixture.work.path(), nested.as_path()] {
+            assert!(
+                matches!(
+                    push_target(GitFolder::untrusted(root), Some("origin")).await,
+                    Err(GitPushTargetError::Unsupported)
+                ),
+                "{url}"
+            );
+        }
+    }
+}
+
+/// A folder that keeps its files in another directory records a commit for a push request only
+/// once the folder is trusted, and the run still skips the folder's own programs.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worktree_commit_of_files_kept_elsewhere_follows_the_folder_trust() {
+    use super::super::GitFolderTrust;
+    use super::super::hardened::folder_configuration;
+    use super::{GitWorktreeCommitError, advance_branch, commit_tree, worktree_commit};
+
+    let fixture = PushFixture::new().await;
+    let parent = fixture.head().await;
+    let files = TestDirectory::new("files");
+    fixture
+        .git(&["config", "core.worktree", files.text()])
+        .await;
+    fs::write(files.path().join("one.txt"), "changed").expect("file should write");
+    let marker = files.path().join("marker");
+    write_marker_hook(
+        &fixture.work.path().join(".git/hooks/post-index-change"),
+        &marker,
+        "post-index-change",
+    );
+
+    let refused = worktree_commit(fixture.folder(), &parent).await;
+    assert!(
+        matches!(&refused, Err(GitWorktreeCommitError::Failed(error))
+            if error.code == ChatErrorCode::Permission),
+        "the commit waits for trust: {refused:?}"
+    );
+
+    let configuration = folder_configuration(fixture.work.path().to_path_buf())
+        .await
+        .expect("configuration should digest");
+    let trusted = GitFolder::new(
+        fixture.work.path(),
+        GitFolderTrust::Trusted(configuration.git),
+    );
+    let worktree = worktree_commit(trusted, &parent)
+        .await
+        .expect("a trusted folder should commit");
+    assert_eq!(worktree.changed_paths, ["one.txt"]);
+    let object_id = commit_tree(
+        trusted,
+        &parent,
+        &worktree.tree_id,
+        "test: elsewhere",
+        worktree.signed,
+    )
+    .await
+    .expect("the commit should be made");
+    advance_branch(trusted, "main", &object_id, &parent)
+        .await
+        .expect("the branch should follow");
+    assert_eq!(fixture.head().await, object_id);
+    assert!(!marker.exists(), "no folder hook runs");
+
+    fixture.git(&["config", "core.pager", "other"]).await;
+    let changed = worktree_commit(trusted, &object_id).await;
+    assert!(
+        matches!(&changed, Err(GitWorktreeCommitError::Failed(error))
+            if error.code == ChatErrorCode::Permission),
+        "trust ends when the configuration changes: {changed:?}"
     );
 }

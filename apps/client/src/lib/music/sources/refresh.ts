@@ -3,6 +3,7 @@ import {
   getMusicRefreshProgress,
   startMusicLocalRefresh,
 } from "$lib/api/music-library";
+import type { MusicTabReadProgress } from "$lib/api/music";
 import type {
   MusicLocalRefreshRequest,
   MusicRefreshJobProgress,
@@ -17,9 +18,12 @@ export type MusicSourceRefreshTarget =
     }
   | {
       collectionId: string;
-      kind: "youtube-playlist";
+      kind: "youtube-playlist" | "spotify-playlist";
       name: string;
     };
+
+/** A playlist whose items are read in the browser that plays its service. */
+export type MusicOnlineRefreshTarget = Exclude<MusicSourceRefreshTarget, { kind: "local-root" }>;
 
 export type MusicSourceRefreshRunState =
   | "queued"
@@ -36,7 +40,15 @@ export interface MusicSourceRefreshStatus {
   name: string;
   state: MusicSourceRefreshRunState;
   progress: MusicRefreshJobProgress | null;
+  /** How far the browser last said the read of an online playlist was. */
+  tabProgress: MusicTabReadProgress | null;
+  /** Why the refresh failed, or why it read only a part. */
   error: string | null;
+}
+
+/** Whether a finished read left its page in front, so the app can come back unless the person went elsewhere. */
+export function leftMusicTabInFront(progress: MusicTabReadProgress | null): boolean {
+  return progress?.phase === "reading" && !progress.hidden;
 }
 
 export interface MusicSourceRefreshPlan {
@@ -55,7 +67,12 @@ interface MusicSourceRefreshDependencies {
   startLocal(request: MusicLocalRefreshRequest): Promise<MusicRefreshJobProgress>;
   getProgress(jobId: string): Promise<MusicRefreshJobProgress>;
   cancelLocal(jobId: string, cancelledAt: number): Promise<MusicRefreshJobProgress>;
-  refreshYouTube(target: Extract<MusicSourceRefreshTarget, { kind: "youtube-playlist" }>, signal: AbortSignal): Promise<void>;
+  /** Reads a playlist again, and returns why the read stopped early, or null when nothing is missing. */
+  refreshOnline(
+    target: MusicOnlineRefreshTarget,
+    signal: AbortSignal,
+    onProgress: (progress: MusicTabReadProgress) => void,
+  ): Promise<string | null>;
   wait(ms: number, signal: AbortSignal): Promise<void>;
   now(): number;
   onStatus?(status: MusicSourceRefreshStatus): void;
@@ -75,7 +92,7 @@ const TERMINAL_STATES = new Set<MusicRefreshJobProgress["state"]>([
   "cancelled",
 ]);
 
-const defaultDependencies: Omit<MusicSourceRefreshDependencies, "refreshYouTube"> = {
+const defaultDependencies: Omit<MusicSourceRefreshDependencies, "refreshOnline"> = {
   startLocal: startMusicLocalRefresh,
   getProgress: getMusicRefreshProgress,
   cancelLocal: cancelMusicRefresh,
@@ -90,8 +107,8 @@ const defaultDependencies: Omit<MusicSourceRefreshDependencies, "refreshYouTube"
 };
 
 export function createMusicSourceRefreshController(
-  refreshYouTube: MusicSourceRefreshDependencies["refreshYouTube"],
-  overrides: Partial<Omit<MusicSourceRefreshDependencies, "refreshYouTube">> = {},
+  refreshOnline: MusicSourceRefreshDependencies["refreshOnline"],
+  overrides: Partial<Omit<MusicSourceRefreshDependencies, "refreshOnline">> = {},
   concurrency = 2,
   progressIntervalMs = 400,
 ): MusicSourceRefreshController {
@@ -104,7 +121,7 @@ export function createMusicSourceRefreshController(
   const dependencies: MusicSourceRefreshDependencies = {
     ...defaultDependencies,
     ...overrides,
-    refreshYouTube,
+    refreshOnline,
   };
   let planSequence = 0;
   let activeGeneration = 0;
@@ -122,6 +139,7 @@ export function createMusicSourceRefreshController(
     state: MusicSourceRefreshRunState,
     progress: MusicRefreshJobProgress | null = null,
     error: string | null = null,
+    tabProgress: MusicTabReadProgress | null = null,
   ): MusicSourceRefreshStatus {
     return {
       collectionId: target.collectionId,
@@ -129,6 +147,7 @@ export function createMusicSourceRefreshController(
       name: target.name,
       state,
       progress,
+      tabProgress,
       error,
     };
   }
@@ -141,7 +160,7 @@ export function createMusicSourceRefreshController(
       seen.add(target.collectionId);
       return true;
     });
-    const onlineCount = uniqueTargets.filter((target) => target.kind === "youtube-playlist").length;
+    const onlineCount = uniqueTargets.filter((target) => target.kind !== "local-root").length;
     return {
       id: ++planSequence,
       targets: uniqueTargets,
@@ -175,13 +194,18 @@ export function createMusicSourceRefreshController(
     const controller = new AbortController();
     abortByCollection.set(target.collectionId, controller);
     publish(statusFor(target, "running"));
+    let tabProgress: MusicTabReadProgress | null = null;
     try {
       if (target.kind === "local-root") {
         await refreshLocal(target, controller, generation);
       } else {
-        await dependencies.refreshYouTube(target, controller.signal);
+        const stopped = await dependencies.refreshOnline(target, controller.signal, (progress) => {
+          if (generation !== activeGeneration || controller.signal.aborted) return;
+          tabProgress = progress;
+          publish(statusFor(target, "running", null, null, progress));
+        });
         if (generation === activeGeneration && !controller.signal.aborted) {
-          publish(statusFor(target, "completed"));
+          publish(statusFor(target, stopped === null ? "completed" : "partial", null, stopped, tabProgress));
         }
       }
     } catch (error) {
@@ -189,7 +213,7 @@ export function createMusicSourceRefreshController(
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
         publish(statusFor(target, "cancelled"));
       } else {
-        publish(statusFor(target, "failed", null, error instanceof Error ? error.message : String(error)));
+        publish(statusFor(target, "failed", null, error instanceof Error ? error.message : String(error), tabProgress));
       }
     } finally {
       abortByCollection.delete(target.collectionId);
@@ -206,22 +230,27 @@ export function createMusicSourceRefreshController(
     statusByCollection.clear();
     const runnable: MusicSourceRefreshTarget[] = [];
     for (const target of plan.targets) {
-      if (target.kind === "youtube-playlist" && !options.allowNetwork) {
+      if (target.kind !== "local-root" && !options.allowNetwork) {
         publish(statusFor(target, "awaiting-network-confirmation"));
       } else {
         publish(statusFor(target, "queued"));
         runnable.push(target);
       }
     }
-    let nextIndex = 0;
-    async function worker(): Promise<void> {
+    async function worker(queue: MusicSourceRefreshTarget[]): Promise<void> {
       while (generation === activeGeneration) {
-        const target = runnable[nextIndex++];
+        const target = queue.shift();
         if (!target) return;
         await refreshTarget(target, generation);
       }
     }
-    await Promise.all(Array.from({ length: Math.min(concurrency, runnable.length) }, worker));
+    // Every Spotify page is read in the one tab of the service, so its playlists take turns.
+    const spotify = runnable.filter((target) => target.kind === "spotify-playlist");
+    const others = runnable.filter((target) => target.kind !== "spotify-playlist");
+    await Promise.all([
+      worker(spotify),
+      ...Array.from({ length: Math.min(concurrency, others.length) }, () => worker(others)),
+    ]);
     return [...statusByCollection.values()];
   }
 

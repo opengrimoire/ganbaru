@@ -65,14 +65,8 @@
           onRetry={checkAgain}
         />
       {:else if view === "connected"}
-        <Notice
-          icon={CircleCheck}
-          role="status"
-          copy={false}
-          message={t("vaultSetup.extension.installed")}
-          onRetry={checkAgain}
-          retryLabel={t("vaultSetup.extension.checkAgain")}
-        />
+        <!-- Success offers nothing to retry, and the screen keeps looking by itself. -->
+        <Notice icon={CircleCheck} role="status" copy={false} message={t("vaultSetup.extension.installed")} />
       {:else}
         <Notice
           icon={CircleDashed}

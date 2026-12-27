@@ -23,10 +23,7 @@ fn entry_id(entry: &SessionQueueEntry) -> Option<&str> {
 
 /// Checkpoints contain database IDs only. Runtime source paths and raw input are excluded.
 pub fn checkpoint(state: &SessionPolicy) -> SessionCheckpoint {
-    let portable = state
-        .definition
-        .as_ref()
-        .filter(|definition| !matches!(definition, SessionQueueIntent::Sources { .. }));
+    let definition = state.definition.as_ref();
     let id_at = |index: &usize| {
         state
             .queue
@@ -38,16 +35,16 @@ pub fn checkpoint(state: &SessionPolicy) -> SessionCheckpoint {
         session_id: state.session_id.clone(),
         revision: state.revision,
         generation: state.generation,
-        queue: portable.cloned(),
-        selected_entry_id: portable
+        queue: definition.cloned(),
+        selected_entry_id: definition
             .and_then(|_| state.current_entry().and_then(entry_id))
             .map(str::to_string),
-        history: if portable.is_some() {
+        history: if definition.is_some() {
             state.history.iter().filter_map(id_at).collect()
         } else {
             Vec::new()
         },
-        recent_entry_ids: if portable.is_some() {
+        recent_entry_ids: if definition.is_some() {
             state
                 .recent
                 .iter()
@@ -63,7 +60,7 @@ pub fn checkpoint(state: &SessionPolicy) -> SessionCheckpoint {
         } else {
             Vec::new()
         },
-        remaining_shuffle: if portable.is_some() {
+        remaining_shuffle: if definition.is_some() {
             state.shuffle.iter().filter_map(id_at).collect()
         } else {
             Vec::new()
@@ -100,8 +97,7 @@ pub async fn load_checkpoint(
             }
             let checkpoint: SessionCheckpoint = serde_json::from_str(&encoded)
                 .map_err(|error| MusicLibraryError::runtime("decode music checkpoint", error))?;
-            if matches!(checkpoint.queue, Some(SessionQueueIntent::Sources { .. }))
-                || checkpoint.history.len() > MAX_HISTORY
+            if checkpoint.history.len() > MAX_HISTORY
                 || checkpoint.recent_entry_ids.len() > MAX_RECENT
                 || checkpoint.remaining_shuffle.len() > MAX_QUEUE_ENTRIES
             {
@@ -158,6 +154,12 @@ pub fn restore(
     state.order = saved.order;
     state.repeat_mode = saved.repeat_mode;
     state.random_state = saved.random_state.max(1);
+    // No browser is connected yet at launch. Tab entries still count, since restoring only
+    // selects them and Play checks the player again.
+    let tab_players = state.tab_players;
+    if tab_players != TabPlayers::same(TabPlayer::Unsupported) {
+        state.tab_players = TabPlayers::same(TabPlayer::Connected);
+    }
     let transition = match selection {
         RestoreSelection::Next => {
             state.history = history;
@@ -191,6 +193,7 @@ pub fn restore(
             transition
         }
     };
+    state.tab_players = tab_players;
     state.status = if state.current.is_some() {
         SessionStatus::Paused
     } else {

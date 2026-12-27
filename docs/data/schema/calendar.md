@@ -57,6 +57,8 @@ Notification definitions are portable event data. Scheduled native alarms and de
 
 ## Projects and Pomodoro
 
+An event names a project, a project group, or neither, and never both. An edit that sets one clears the other. Only an event of a project can link to tasks.
+
 Task scheduling links reference exact task and event identities and record what the link means. Moving or archiving an event does not erase the task. Deleting a task does not erase a protected event.
 
 Pomodoro configuration attaches to the event, but each run snapshots the rhythm and event context that its history needs. Later Calendar edits never rewrite elapsed runs or segments. A run's references to Calendar events are nullable current aliases; the original run identity and segment facts never change. See invariants 6 and 7 in [Data invariants](../invariants.md).

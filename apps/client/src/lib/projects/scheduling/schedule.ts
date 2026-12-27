@@ -5,7 +5,7 @@ import {
   projectDefaultPomodoroConfig,
   type ProjectGlobalIdleDefaults,
 } from "$lib/projects/default-pomodoro";
-import type { Project } from "$lib/projects/types";
+import type { EventDefaultValues, Project } from "$lib/projects/types";
 
 export interface ProjectScheduleStart {
   date: string;
@@ -17,12 +17,22 @@ export interface ProjectScheduleWindow {
   end: string;
 }
 
-export interface ProjectCalendarCreateDefaultsInput {
-  project: Project | null | undefined;
+export interface EventCreateDefaultsInput {
+  defaults: EventDefaultValues;
   start: string;
   end: string;
   allDay?: boolean;
+  /** Whether the user drew the time range, which the default duration and the all-day default then leave alone. */
+  keepRange?: boolean;
   globalIdleDefaults: ProjectGlobalIdleDefaults;
+}
+
+/** The fields of a new event that its place's defaults decide. */
+export type EventCreateDefaults =
+  Pick<CalendarEvent, "title" | "start" | "end" | "allDay" | "pomodoroConfig">;
+
+export interface ProjectCalendarCreateDefaultsInput extends Omit<EventCreateDefaultsInput, "defaults" | "keepRange"> {
+  project: Project | null | undefined;
 }
 
 /**
@@ -83,49 +93,52 @@ export function projectScheduleWindowFor(
   }
 }
 
+/** Builds what saved event defaults give a new event at the chosen time. */
+export function eventCreateDefaults(input: EventCreateDefaultsInput): EventCreateDefaults {
+  const { defaults, keepRange = false } = input;
+  const usesAllDayDefault = !input.allDay && !keepRange && defaults.defaultEventTimeMode === "all_day";
+  const allDay = input.allDay || usesAllDayDefault;
+  let start = input.start;
+  let end = input.end;
+  if (usesAllDayDefault) {
+    const startDate = input.start.split(" ")[0] ?? "";
+    if (startDate) {
+      start = `${startDate} 00:00`;
+      end = `${startDate} 00:00`;
+    }
+  } else if (!allDay && !keepRange && defaults.defaultEventDurationMinutes !== null) {
+    const [startDate = "", startTime = ""] = input.start.split(" ");
+    const nextWindow = projectScheduleWindowFor(startDate, startTime, defaults.defaultEventDurationMinutes);
+    if (nextWindow) end = nextWindow.end;
+  }
+  return {
+    title: defaults.defaultEventName ?? "",
+    start,
+    end,
+    allDay: allDay || undefined,
+    pomodoroConfig: allDay
+      ? undefined
+      : projectDefaultPomodoroConfig(
+        defaults,
+        projectDefaultIdleTimeoutMinutes(defaults, input.globalIdleDefaults),
+      ),
+  };
+}
+
 /**
  * Builds calendar event defaults from the selected project's scheduling settings.
  */
 export function projectCalendarCreateDefaults(
   input: ProjectCalendarCreateDefaultsInput,
 ): Partial<CalendarEvent> {
-  const project = input.project;
+  const { project, ...slot } = input;
   if (!project) return {};
-  const usesProjectAllDayDefault = !input.allDay && project.defaultEventTimeMode === "all_day";
-  const allDay = input.allDay || usesProjectAllDayDefault;
-  let start = input.start;
-  let end = input.end;
-  if (usesProjectAllDayDefault) {
-    const startDate = input.start.split(" ")[0] ?? "";
-    if (startDate) {
-      start = `${startDate} 00:00`;
-      end = `${startDate} 00:00`;
-    }
-  } else if (!allDay && project.defaultEventDurationMinutes !== null) {
-    const startDate = start.split(" ")[0] ?? "";
-    const startTime = input.start.split(" ")[1] ?? "";
-    const nextWindow = projectScheduleWindowFor(
-      startDate,
-      startTime,
-      project.defaultEventDurationMinutes,
-    );
-    if (nextWindow) end = nextWindow.end;
-  }
   return {
-    title: project.defaultEventName ?? "",
-    start,
-    end,
-    allDay: allDay || undefined,
+    ...eventCreateDefaults({ ...slot, defaults: project }),
     projectId: project.id,
     color: project.color,
     environmentId: project.workEnvironmentId,
     playlistId: project.focusPlaylistId,
-    pomodoroConfig: allDay
-      ? undefined
-      : projectDefaultPomodoroConfig(
-        project,
-        projectDefaultIdleTimeoutMinutes(project, input.globalIdleDefaults),
-      ),
   };
 }
 

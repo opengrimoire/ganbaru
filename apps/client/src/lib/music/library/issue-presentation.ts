@@ -5,16 +5,14 @@ export type MusicIssueGroup =
   | "missing-local-file"
   | "root-unavailable"
   | "ambiguous-match"
-  | "youtube-unavailable"
-  | "embedding-blocked"
+  | "online-unavailable"
   | "refresh-incomplete";
 
 export const MUSIC_ISSUE_GROUPS: readonly MusicIssueGroup[] = [
   "missing-local-file",
   "root-unavailable",
   "ambiguous-match",
-  "youtube-unavailable",
-  "embedding-blocked",
+  "online-unavailable",
   "refresh-incomplete",
 ];
 
@@ -22,8 +20,7 @@ export function musicIssueGroup(issue: MusicIssue): MusicIssueGroup {
   const kind = issue.issueKind.toLocaleLowerCase();
   if (kind.includes("root") && (kind.includes("missing") || kind.includes("unavailable"))) return "root-unavailable";
   if (kind.includes("ambiguous")) return "ambiguous-match";
-  if (kind.includes("embedding") || kind.includes("embed")) return "embedding-blocked";
-  if (kind.includes("youtube") || kind.includes("video")) return "youtube-unavailable";
+  if (kind.includes("youtube") || kind.includes("video") || kind.includes("spotify")) return "online-unavailable";
   if (kind.includes("refresh") || kind.includes("scan") || kind.includes("partial")) return "refresh-incomplete";
   return "missing-local-file";
 }
@@ -36,9 +33,8 @@ export type MusicIssueMessageKey = Extract<TranslationKey, `music.issueMessages.
  * diagnostic detail, so the person sees these messages instead.
  */
 export const MUSIC_ISSUE_MESSAGE_KEYS = {
-  "youtube-embedding-blocked": "music.issueMessages.youtubeEmbeddingBlocked",
-  "youtube-timed-out": "music.issueMessages.youtubeTimedOut",
   "youtube-unavailable": "music.issueMessages.youtubeUnavailable",
+  "spotify-unavailable": "music.issueMessages.spotifyUnavailable",
   "item-missing": "music.issueMessages.itemMissing",
   "item-ambiguous": "music.issueMessages.itemAmbiguous",
   "item-unavailable": "music.issueMessages.itemUnavailable",

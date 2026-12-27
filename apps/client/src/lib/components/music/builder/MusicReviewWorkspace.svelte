@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, tick, type Snippet } from "svelte";
   import Check from "@lucide/svelte/icons/check";
@@ -36,7 +37,6 @@
     musicReviewDurationMs,
   } from "$lib/music/review";
   import {
-    buildMusicReviewTree,
     firstMusicReviewTreeItemId,
     nextPendingMusicReviewSelectionItemId,
     nextPendingMusicReviewTreeItemId,
@@ -51,7 +51,7 @@
 
   let {
     items,
-    tree,
+    tree: reviewTree,
     totalCount,
     library,
     inspector,
@@ -78,7 +78,7 @@
   }: {
     items: MusicItemListEntry[];
     /** Review tree of `items` when the parent already built it, so large libraries are projected once. */
-    tree?: MusicReviewTreeNode[];
+    tree: MusicReviewTreeNode[];
     totalCount: number;
     library: MusicLibraryController;
     inspector: MusicBuilderInspectorController;
@@ -128,7 +128,6 @@
   const selectedIdSet = $derived(new Set(selectedItemIds));
   const selectedFolderIdSet = $derived(new Set(selectedFolderIds));
   const selectionMode = $derived(selectedItemIds.length > 0);
-  const reviewTree = $derived(tree ?? buildMusicReviewTree(items));
   const selectionSummary = $derived(summarizeMusicReviewTreeSelection(
     reviewTree,
     items,
@@ -197,12 +196,11 @@
   const previewError = $derived(audition.errorFor(item?.id ?? null));
   const reviewPlaybackStarting = $derived(Boolean(item && (
     (reviewStartItemId === item.id && !reviewPlayerReady)
-    || (reviewPlayerReady && player.youtubePlaybackStarting)
+    || (reviewPlayerReady && player.tabLoading)
   )));
   const prefetchedArtworkUrl = $derived(item ? prefetchedArtworkUrls[item.id] ?? null : null);
   const previewDurationMs = $derived(musicReviewDurationMs(
     reviewPlayerReady ? player.snapshot.durationMs : null,
-    detail?.item.youtubeVideoId ? player.youtubeKnownDurations[detail.item.youtubeVideoId] ?? null : null,
     detail?.item.durationMs ?? item?.durationMs ?? null,
   ));
   const seekSliderProgress = $derived(reviewPlayerReady && player.progressMax > 0
@@ -492,9 +490,9 @@
     lastSelectedId = null;
   }
 
-  /** Toggle review playback, marking YouTube items as starting so the preview gives feedback while the review queue is prepared. */
+  /** Toggle review playback, marking online items as starting so the preview gives feedback while the review queue is prepared. */
   async function toggleReviewPlayback(): Promise<void> {
-    if (!detail || reviewStartItemId === detail.item.id || (reviewPlayerReady && player.youtubePlaybackStarting)) return;
+    if (!detail || reviewStartItemId === detail.item.id || (reviewPlayerReady && player.tabLoading)) return;
     if (reviewPlayerReady) {
       await player.togglePlay();
       return;
@@ -506,7 +504,7 @@
   async function startReviewPreview(): Promise<boolean> {
     if (!detail) return false;
     const itemId = detail.item.id;
-    if (detail.item.sourceKind === "youtube-video") reviewStartItemId = itemId;
+    if (isOnlineMusicSourceKind(detail.item.sourceKind)) reviewStartItemId = itemId;
     try {
       return await audition.preview(detail, sources.bindings, true);
     } finally {
@@ -669,7 +667,7 @@
     {:else if item}
       <div class="review-player mt-4 flex min-w-0 items-center gap-4">
         <div bind:this={surface} class:review-media-youtube={item.sourceKind === "youtube-video"} class="review-media relative grid h-28 w-28 shrink-0 place-items-center overflow-hidden rounded-xl">
-          {#if item.sourceKind === "youtube-video"}
+          {#if isOnlineMusicSourceKind(item.sourceKind)}
             {#if prefetchedArtworkUrl}
               <img src={prefetchedArtworkUrl} alt="" class="absolute inset-0 h-full w-full object-contain" draggable="false" />
             {:else if !player.currentSource || !reviewPlayerReady}
@@ -801,7 +799,7 @@
   .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: var(--text-xs); font-weight: 600; }
   .review-action:disabled { cursor: not-allowed; }
   .review-action:disabled:not(.review-save) { opacity: 0.4; }
-  .review-media-youtube { width: 9.3333rem; }
+  .review-media-youtube { width: calc(7rem * 16 / 9); }
   .review-controls-locked :global(button),
   .review-controls-locked :global(input),
   .review-controls-locked :global([role="button"]) { cursor: not-allowed !important; opacity: 0.38; }
@@ -810,6 +808,7 @@
     .review-toolbar-actions { flex-wrap: nowrap; column-gap: 0.125rem; }
     .review-toolbar-action { gap: 0.25rem; padding-inline: 0.375rem; }
     .review-audition { padding: 0.625rem; }
+    .review-media-youtube { height: calc(9.3333rem * 9 / 16); width: 9.3333rem; }
   }
   /* The compact workspace scrolls as a whole on short screens, while the browser keeps a bounded height of its own. */
   .review-compact { overflow-y: auto; }
@@ -817,7 +816,7 @@
   @container (width < 380px) {
     .review-player { align-items: flex-start; }
     .review-media { height: 5rem; width: 5rem; }
-    .review-media-youtube { width: 6.6667rem; }
+    .review-media-youtube { height: calc(6.6667rem * 9 / 16); width: 6.6667rem; }
     .review-play { height: 2rem; width: 2rem; }
   }
   @container (width >= 620px) and (width < 860px) {

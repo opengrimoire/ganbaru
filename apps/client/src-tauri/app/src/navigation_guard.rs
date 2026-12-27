@@ -1,8 +1,7 @@
 //! Keeps app webviews on the bundled app document.
 //!
 //! Main-frame page loads that leave the app origin are sent back to the last app URL the
-//! webview showed. Page load events report only the main frame on every desktop backend, so
-//! framed content such as the Music loopback host and its YouTube frames is unaffected.
+//! webview showed. Page load events report only the main frame on every desktop backend.
 //! WebView2 also reports navigation requests for the main frame only, so on Windows the same
 //! rule refuses the navigation before it starts. WebKitGTK and WKWebView report subframe
 //! navigations through the same hook, so there the guard relies on the page load repair.

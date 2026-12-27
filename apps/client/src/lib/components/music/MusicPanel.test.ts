@@ -14,6 +14,10 @@ const sessionApi = vi.hoisted(() => ({
   unsubscribe: vi.fn().mockResolvedValue(undefined), readFrame: vi.fn(), observe: vi.fn(),
 }));
 
+// The panel shows the sheet only in its phone presentation, so the whole file uses its phone variant.
+vi.mock("$lib/components/music/mobile/MusicMobileSheet.svelte", () =>
+  import("$lib/components/music/mobile/MusicMobileSheet.mobile.svelte"));
+
 vi.mock("$lib/api/music-session", () => ({
   musicSessionCommand: sessionApi.command, musicSessionStart: sessionApi.start,
   musicSessionSubscribe: sessionApi.subscribe, musicSessionHost: sessionApi.host,
@@ -34,7 +38,7 @@ function nativeSnapshot(patch: Partial<NativeMusicSnapshot> = {}): NativeMusicSn
   return { sessionId: "panel-session", revision: nativeRevision, generation: 1, queueRevision: nativeRevision,
     currentIndex: null, currentSource: null, backend: null, status: "idle", positionMs: 0, durationMs: null,
     volume: 0.8, muted: false, rate: 1, order: "shuffle", repeatMode: "off", owner: "manual", context: null,
-    playlistId: null, queueName: "", canPrevious: false, canNext: false, issue: null, error: null,
+    playlistId: null, queueName: "", ad: false, tabPlayers: { youtube: "waiting", spotify: "waiting" }, canPrevious: false, canNext: false, issue: null, error: null,
     reviewCheckpointId: null, queue: [], ...patch };
 }
 
@@ -286,7 +290,7 @@ describe("MusicPanel", () => {
     sessionApi.command.mockResolvedValueOnce(nativeSnapshot({ queue: [{
       itemId: "snoozed", membershipId: null, source: player.queue[0]!, backend: "native-audio",
       availability: "available", enabled: true, weight: "normal", snoozedUntil: null,
-      snoozedIndefinitely: false, embeddingBlocked: false, bound: true, phaseAllowed: true,
+      snoozedIndefinitely: false, bound: true, phaseAllowed: true,
       skipRanges: [], volume: null, rate: null,
     }] }));
     const play = vi.spyOn(player, "playQueueItem").mockResolvedValue(undefined);

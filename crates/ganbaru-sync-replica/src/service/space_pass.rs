@@ -106,7 +106,7 @@ pub struct SpaceStatus {
     /// not yet confirmed the imported log. Such a space has no writer here and exchanges
     /// authorization records only.
     pub joining: bool,
-    /// Whether this device's join of the space ended, see [`super::join::ended_spaces`]. Such a
+    /// Whether this device's join of the space ended, see [`super::join::EndedSpaces`]. Such a
     /// space seals, exchanges, and serves nothing while every pass retries its purge.
     pub left: bool,
     /// Whether the log names as the space's anchor another desktop that this device knows no
@@ -730,8 +730,13 @@ impl Spaces {
                 state.stalled_captures = None;
             }
         }
-        let ended =
-            super::join::load_ended_spaces(&personal.pool, &personal.host.device_id()?).await?;
+        let ended = super::join::load_ended_spaces(
+            &personal.pool,
+            &personal.engine,
+            &personal.files.vault_id,
+            &personal.host.device_id()?,
+        )
+        .await?;
         let mut held_back = BTreeSet::new();
         let mut left = left_by_personal;
         let mut settled = true;
@@ -815,7 +820,13 @@ impl Spaces {
         let own_device_id = manager.device_id()?;
         // A space whose join ended is named to no peer and moves nothing while its purge is
         // pending; its status still reports it, with why a purge was refused.
-        let ended = super::join::load_ended_spaces(&personal.pool, &own_device_id).await?;
+        let ended = super::join::load_ended_spaces(
+            &personal.pool,
+            &personal.engine,
+            &personal.files.vault_id,
+            &own_device_id,
+        )
+        .await?;
         for (space, state) in &mut self.states {
             state.status.left = ended.contains(space);
         }
@@ -949,7 +960,7 @@ impl Spaces {
             options.records,
             runtime,
             &held,
-            &ended,
+            &ended.lost,
             &mut self.child_backoff,
         ))
         .await

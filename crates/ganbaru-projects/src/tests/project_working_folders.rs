@@ -10,6 +10,8 @@ pub(super) fn project_create(id: &str) -> ProjectCreate {
         group_id: None,
         name: "Created test".to_string(),
         color: None,
+        image: ProjectImage::default(),
+        icon: ProjectPictureIcon::default(),
         placement: crate::order::OrderPlacement::End,
         default_event_name: None,
         default_event_time_mode: "timed".to_string(),

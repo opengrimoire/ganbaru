@@ -61,7 +61,7 @@ The provider-file settings portal is a narrow exception for user configuration a
 
 Project provider configuration in a working folder can run commands as soon as a provider starts. So it follows the folder trust record described in [Git and hosted CLIs](#git-and-hosted-clis). Trusted folders load it exactly as the CLI does in the user's terminal. Only folders without trust are restricted.
 
-The provider digest of the trust record covers these paths. A path counts for every provider that loads it, including through compatibility loading. Instruction files such as `AGENTS.md` and `GEMINI.md` do not count. They run nothing, and every edit would ask for trust again.
+The provider digest of the trust record covers these paths. A path counts for every provider that loads it, including through compatibility loading. Instruction files such as `AGENTS.md` and `GEMINI.md` do not count. They run nothing, and every edit would ask for trust again. The paths apply to the folder and to each parent folder up to the repository root, because providers also load settings from there. The home directory and the folders above it never count. Outside a repository, only the folder counts.
 
 | Provider | Covered paths |
 | --- | --- |
@@ -97,7 +97,7 @@ User settings, `apiKeyHelper`, and settings `env` do not apply to organizational
 
 Agent launches need Claude Code 2.1.314 or newer. Ganbaru refuses an older CLI for agents and shows an update hint, while direct threads keep the family minimum. Confined commands need Claude Code 2.1.325 or newer. Below it, commands stay unconfined under Ask for approval, and other safety modes are refused for a scope that loads the shell.
 
-**Codex.** Codex loads project configuration, hooks, and rules only for folders that its own configuration trusts by path, worktrees included. So a restricted launch in a folder with a `.codex` entry marks the launch directory untrusted for that launch only. It never changes the user's Codex configuration. Folders without `.codex` keep Codex's own trust. MCP status reads without a live session start restricted rather than asking.
+**Codex.** Codex loads project configuration, hooks, and rules only for folders that its own configuration trusts by path, worktrees included. So when the folder or a covered parent holds a `.codex` entry, a restricted launch marks the launch directory and each such parent untrusted for that launch only. It never changes the user's Codex configuration. Launches without such an entry keep Codex's own trust. MCP status reads without a live session start restricted rather than asking.
 
 Organizational Codex runs follow these rules:
 
@@ -117,7 +117,9 @@ Organizational Codex runs follow these rules:
 **OpenCode.** No restriction is verified for direct runs, so OpenCode has no restricted launch. Restricted server starts still disable project configuration as defense in depth, but the gate below does not rely on it. Organizational runs follow these rules:
 
 - They need an owned local server with OpenCode 1.19.5 or newer, which then ignores project permission rules, MCP servers, plugins, and tools. Formatters and language servers are off. The user's own global plugins still load.
-- Session permission rules deny everything first. Reads stay allowed. An edit grant allows edits in the folder, asks under a hidden path, and denies `.git`. Internal host tools ask unless pre-approved. Other tools outside the scope stay denied, without asking and without session grants.
+- Session permission rules deny everything first and send every file request to Ganbaru, which answers after it resolves the path. Reads and searches in the folder are allowed. An edit grant allows edits in the folder. It asks for an edit under a hidden path or through a link that stays inside, and rejects one in `.git`. A path outside the folder is rejected.
+- The path is checked when Ganbaru answers, and OpenCode opens it a moment later, as with Claude. OpenCode can also load instruction files near a file that it reads.
+- Internal host tools ask unless pre-approved. Other tools outside the scope stay denied, without asking and without session grants.
 - Web searches and fetches follow the Claude rules above.
 - Only execute, publish, and scratch targets load the shell. Commands run as [Confined shell commands](#confined-shell-commands) describes, and without the sandbox they require Ask for approval.
 - Provider commands are sent as plain text, because their templates can run commands.
@@ -208,6 +210,7 @@ Abstract Unix sockets and other connectable local sockets are unreachable in eve
 - Signals stay unscoped on kernels without Landlock ABI 6.
 - UDP stays open in TCP mode for name resolution.
 - The execute right on the dynamic loader lets any readable ELF file run through it.
+- Landlock does not cover file metadata. A confined command can change the mode, times, and extended attributes of files that the person owns outside the folder. It cannot read or write their content this way.
 
 ### Conversation-only agents
 
@@ -290,10 +293,10 @@ Claude and OpenCode keep their own shell tools. So the provider process runs unc
 
 The policy of a confined command:
 
-- It writes only the working folder, `/dev/null`, and a private temporary directory that is also its home. It has no network.
+- It writes file content only in the working folder, `/dev/null`, and a private temporary directory that is also its home. It has no network.
 - It executes system programs, the working folder, and toolchains on `PATH`, and reads `/etc` and `/proc`.
 - Toolchain homes such as Cargo and pnpm stay read-only, because a later unconfined build would run what a command wrote there. So offline builds work and installs fail. Cargo registry credentials stay unreadable.
-- A toolchain home that is, holds, or lies inside the home directory, the folder, `~/.ssh`, or `~/.gnupg` is left out. A `PATH` entry that contains the home directory or the folder is dropped.
+- A toolchain home that is, holds, or lies inside the home directory, the folder, `~/.ssh`, or `~/.gnupg` is left out. A `PATH` entry that contains the home directory or the folder is dropped. One inside the folder gets no grant of its own.
 - The environment is cleared to `PATH`, the temporary home, locale and terminal variables, and the agent's variables. No loader variable reaches the helper. Ganbaru refuses a configured environment that names the variables it sets.
 
 A confined command can still write `.git` in the folder and plant a hook or configuration that a later Git run executes. Ganbaru detects this but does not prevent or revert it:
@@ -311,7 +314,7 @@ A confined command runs without asking only in a self-approving mode: Approve fo
 
 Work on their own needs no device trust record for full access. The access level of the channel is the person's decision, and the level is offered only where commands are confined. Without confinement, it narrows to Ask before commands. The device, not the safety mode, decides the sandbox, so an Ask for approval session is confined too.
 
-Known limits: output that a provider saves outside the folder stays unreadable to later commands, and commands lose the provider's shell aliases and environment.
+Known limits: output that a provider saves outside the folder stays unreadable to later commands, and commands lose the provider's shell aliases and environment. OpenCode asks only for commands that its parser recognizes, so some shell text runs without a request. The sandbox still confines that text in organizational runs, but not in direct runs.
 
 Real Claude 2.1.325 and OpenCode turns confirmed that commands read the folder, cannot read the home directory or write outside the folder, and have no network or policy variable. The app path end to end is not yet confirmed.
 
@@ -462,14 +465,14 @@ Preview URLs and Chat links opened externally must be HTTP or HTTPS with a host 
 Loopback targets (`localhost`, `127.0.0.0/8`, and `::1`) are local development servers and open directly. The confirmation before other preview destinations guards against mistakes and is not a security control. An external page gains model access only through the Rust-held origin grant below.
 
 - Navigation stays within the opened origin, and preview pages cannot open new windows.
-- Each thread keeps a loopback origin allowlist by scheme and port, because another local port is another service, such as a database console. A page or the model that reaches an unlisted loopback origin is blocked until the user approves it in the Browser panel.
+- Each thread keeps a loopback origin allowlist by scheme and port, because another local port is another service, such as a database console. A page or the model that reaches an unlisted loopback origin is blocked until the user approves it in the Browser panel. On Windows this covers the page itself and not a frame inside it.
 - `.localhost` subdomains on the default port, which Tauri uses for its own protocols on Windows (such as `tauri.localhost`), are always rejected.
 - App documents refuse framing, so a previewed page cannot frame the app.
 - App commands are granted only to the app's own webviews, never to preview webviews.
 
 Model preview tools act only on loopback pages or on external origins that the user allowed for that thread from the Browser panel. Opening an external page for the user does not give the model access, because a logged-in page would give a prompt-injected model the user's session.
 
-- Every call checks the tab's live URL, its allowance, and the last loaded document, so a navigation in flight never exposes the page it leaves.
+- Every call checks the tab's live URL, its allowance, and the document on screen, so a navigation in flight never exposes the page it leaves.
 - For pages the model may not use, status reads show only scheme and host.
 - Origin grants are exact scheme, host, and port, stored device-locally per thread, and revocable in Chat permission settings.
 
@@ -482,7 +485,7 @@ The Browser panel, not engine defaults, answers page permission requests (camera
 - Dialogs that a page opens during a model click, typing, key press, or scroll are dismissed and listed in the tool result. A page therefore cannot stall the model or trick it into accepting. The user sees every other dialog.
 - WebView2 answers are never saved in the shared browser profile.
 
-Known limits: a dialog during the first page load can race the handlers. macOS has no bridge yet.
+Known limits: a dialog during the first page load can race the handlers. macOS has no bridge yet. On Windows a frame inside a page can reach an unlisted local port.
 
 Webview identity, port, generation, navigation events, screenshots, recordings, and cleanup are tied to the owning thread and target, so a stale preview cannot emit current events.
 
@@ -496,9 +499,10 @@ Preview webviews never share web data with the app's own webviews or with anothe
 
 Every Git and hosted CLI spawn goes through one hardened runner with a deadline, bounded output, and process-tree termination. Each run has an origin and the folder's trust:
 
-- Internal runs (status, listings, diffs, checkpoints, restores, probes) never execute hooks, fsmonitor, or signing, and never use the `ext` transport.
+- Internal runs (status, listings, diffs, checkpoints, restores, probes) never execute hooks, fsmonitor, or signing, and never use the `ext` transport. This includes hooks that configuration defines. They also start no automatic maintenance.
 - User-initiated commands in trusted folders apply repository configuration and hooks exactly as the user's terminal does.
-- In untrusted folders, the user's global value or a neutral value replaces every program that local, worktree, or submodule configuration defines, such as pagers, editors, diff tools, filters other than standard LFS, credential helpers, SSH commands, and proxies. System and global configuration stays, so results match the terminal.
+- In untrusted folders, the user's global value or a neutral value replaces every program that local, worktree, or submodule configuration defines, such as pagers, editors, diff tools, filters other than standard LFS, credential helpers, and SSH commands. The same rule applies to proxy, TLS, and cookie settings. A certificate authority that the repository names stays in use when the user names none. System and global configuration stays, so results match the terminal.
+- In an untrusted folder whose repository configuration keeps the work tree in another directory, a command that changes files or the index stops with an error that names that directory. A confirmed agent request that records a commit follows the same rule, and it stays without repository programs after trust. Reads, Fetch, and Push continue to work.
 
 Hosted CLIs (`gh`, `glab`, `az`) list and view change requests from a private empty directory, so repository content cannot steer them. Creation and checkout run in the folder with the same Git hardening. Hosted CLIs accept only a repository that a configured remote of the folder points at, so the user's sign-ins act only on the folder's own repository.
 
@@ -506,7 +510,7 @@ Push, pull, and fetch accept only configured remotes and plain branch names. A r
 
 Trust is a device-local record per folder that holds two digests:
 
-- The Git digest covers command-bearing keys of local and worktree configuration and the hooks directory, for the folder and each populated submodule. It leaves out ordinary keys such as remotes, branches, and identity, so everyday work never asks again.
+- The Git digest covers command-bearing keys of local and worktree configuration, configured hooks, proxy, TLS, and cookie settings, the hooks directory, and a work tree that `core.worktree` puts outside the directory that holds `.git`, for the folder and each populated submodule. It leaves out ordinary keys such as remotes, branches, and identity, so everyday work never asks again.
 - The provider digest covers project provider configuration that can run commands, as listed in [Project provider configuration](#project-provider-configuration).
 
 Trust decisions follow these rules:
@@ -555,7 +559,7 @@ The message's `Sent from` action shows which devices created it and its current 
 
 When membership, access level, profile, target, runtime, scratch, or audience authority is reduced, new native actions fail immediately. A continuation that already materialized restricted context is interrupted and discarded or quarantined before reuse.
 
-Sync keeps revocation ahead of widening. When concurrent edits change one membership or access level, a removal or the narrower level wins over any widening. [Chat schema](../schema/chat.md#authorization-revisions) owns this merge rule.
+Sync keeps revocation ahead of widening. When concurrent edits change one membership or access level, a removal or the narrower level wins over any widening. [Chat schema](../schema/chat.md#authorization-revisions) owns this merge rule. In a shared space, a level that another person set can only narrow what this person's own settings give. One limit remains: another manager can raise a narrow level that a person set on one shared channel, up to that person's own project or app level.
 
 Native work runs only on the device that executes it. After sync applies authority rows, that device revokes the active authorizations that the merged rows no longer cover:
 

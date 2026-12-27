@@ -12,11 +12,14 @@ pub use service::{
     focus_apply_observation_tx, focus_execute_command_tx, focus_read_command_receipt_tx,
 };
 mod activity;
+mod activity_segments;
 pub use activity::{
     FOCUS_ACTIVITY_PAUSED_GRACE_MS, FOCUS_ACTIVITY_RUNNING_GRACE_MS, FocusActivityProjection,
     FocusActivityState, FocusDeviceActivity, focus_activity_projection,
     focus_read_other_device_activity, focus_write_device_activity_tx,
 };
+pub(crate) use activity_segments::load_open_run_segments_tx;
+pub use activity_segments::{FocusActivityPause, FocusActivitySegment};
 mod adaptive;
 mod calendar;
 mod observations;

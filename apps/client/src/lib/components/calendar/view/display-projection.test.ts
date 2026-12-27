@@ -48,6 +48,19 @@ describe("visibleCalendarEvents", () => {
   });
 });
 
+describe("events of project groups", () => {
+  it("follow their group and not the choice for events without a project", () => {
+    const events = [event("open"), { ...event("grouped"), projectGroupId: "clients" }];
+    const visible = (projectIds: string[], withoutProject: boolean) => visibleCalendarEvents({
+      events,
+      visibleCalendarIds: new Set(["calendar-a"]),
+      hiddenProjects: { projectIds: new Set(projectIds), withoutProject },
+    }).map((candidate) => candidate.id);
+    expect(visible([], true)).toEqual(["grouped"]);
+    expect(visible(["clients"], false)).toEqual(["open"]);
+  });
+});
+
 describe("native Calendar edit display", () => {
   function input() {
     const selected = { ...event("source::2026-07-12"), recurringParentId: "source", recurrenceDate: "2026-07-12" };

@@ -193,6 +193,25 @@ impl Engine {
         if !group_spec.surfaced {
             return Err(SyncError::InvalidRequest("group is not surfaced"));
         }
+        self.restate_group(conn, table, key, group, now_ms).await
+    }
+
+    /// Marks a group of a live row to be sealed even when its value did not change, so the
+    /// next seal records this device as the author of the value that the row holds.
+    pub async fn restate_group(
+        &self,
+        conn: &mut SqliteConnection,
+        table: TableId,
+        key: &str,
+        group: GroupId,
+        now_ms: u64,
+    ) -> SyncResult<()> {
+        let Some(spec) = self.manifest().table(table) else {
+            return Err(SyncError::InvalidRequest("unknown table"));
+        };
+        let Some(group_spec) = spec.group(group) else {
+            return Err(SyncError::InvalidRequest("unknown group"));
+        };
         let mut tx = conn.begin().await?;
         if merge::row_state(&mut tx, table, key).await? != Some(RowState::Live)
             || sql::read_columns(&mut tx, spec.name, spec.key_column, key, &[])

@@ -14,12 +14,14 @@
 //!
 //! Nobody else ever takes, so a channel whose admins all lost their desktops stays frozen.
 //!
-//! A desktop that took the anchor of a member child space then points the parent's log at
-//! itself: it places a child anchor claim, carrying the child's chain through the handover, in
-//! the parent's outbox, and the parent's anchor records only the pointer.
+//! The parent's log of a member child space then has to follow. A desktop of the person that log
+//! names as the holder places a child anchor claim, carrying the child's chain through the
+//! handover, in the parent's outbox, and the parent's anchor records only the pointer. Once that
+//! person left the parent, the desktop that took the anchor places the claim itself. An owner
+//! who steps down places it before leaving the channel, since the proof leaves with their copy.
 
 use super::{SpacePass, SpaceState, read_head, shared_session};
-use crate::outbox::Outbox;
+use crate::outbox::{Outbox, OutboxState};
 use crate::service::host::SyncHost;
 use crate::service::{SpaceProposal, acquire, blocking};
 use crate::writer::ensure_device_key;
@@ -66,13 +68,14 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let took = self
             .take_channel(state, &view, &admins, &own_person)
             .await?;
-        self.repoint_parent().await?;
+        self.repoint_parent(false).await?;
         Ok(took)
     }
 
     /// Acts on the step-down this device's person asked for: on the anchor, promotes the
-    /// named admin's offering desktop; once the log names another owner, proposes this
-    /// person's leave and forgets the step-down. Returns whether an entry was sealed.
+    /// named admin's offering desktop; once the log names another owner, places the claim that
+    /// lets the parent's log follow, proposes this person's leave, and forgets the step-down.
+    /// Returns whether an entry was sealed.
     async fn step_down(
         &self,
         state: &mut SpaceState,
@@ -86,6 +89,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             return Ok(false);
         };
         if view.owner != *own_person {
+            self.repoint_parent(true).await?;
             let leave = SpaceProposal::Sign(Entry::PersonRemove(PersonRemove {
                 person_key: *own_person,
             }));
@@ -213,10 +217,12 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
     }
 
-    /// Places a child anchor claim in the parent's outbox once this desktop anchors the member
-    /// child space after a handover and the parent's log still points the child elsewhere. One
-    /// claim per child epoch waits at a time; the parent's anchor sequences it.
-    async fn repoint_parent(&self) -> Result<(), String> {
+    /// Places a child anchor claim in the parent's outbox once the member child space moved to
+    /// another anchor, the parent's log still points elsewhere, and that log lets this desktop
+    /// move the pointer. When this person is `leaving` the child, the claim is placed even if the
+    /// parent's log does not name them yet, and waits there for the earlier move. One claim per
+    /// child epoch waits at a time; the parent's anchor sequences it.
+    async fn repoint_parent(&self, leaving: bool) -> Result<(), String> {
         let session = self.session;
         let read =
             |error: ganbaru_sync::SyncError| format!("read the child space's parent: {error}");
@@ -233,9 +239,6 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             return Ok(());
         };
         let parent = *parent;
-        if proof.pointer.device_id != self.own_device_id {
-            return Ok(());
-        }
         let pointed = local::bound_children(&mut conn, parent)
             .await
             .map_err(read)?
@@ -245,7 +248,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let Some(pointed) = pointed else {
             return Ok(());
         };
-        if pointed.as_deref() == Some(self.own_device_id) {
+        if pointed.as_deref() == Some(proof.pointer.device_id.as_str()) {
             return Ok(());
         }
         let parent_session = shared_session(
@@ -263,19 +266,32 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         else {
             return Ok(());
         };
+        let moves = leaving
+            || parent_session
+                .engine
+                .may_point_child(
+                    &mut conn,
+                    &parent_session.ctx,
+                    &session.ctx.space,
+                    self.own_device_id,
+                    &proof.pointer.device_id,
+                )
+                .await
+                .map_err(read)?;
         drop(conn);
-        if parent_view.closed_revision.is_some() {
+        if !moves || parent_view.closed_revision.is_some() {
             return Ok(());
         }
         let path = parent_session.space_files.outbox_path();
         let pointer = proof.pointer.clone();
         let waiting = blocking(move || {
             Ok(Outbox::load(&path)?.entries().iter().any(|queued| {
-                matches!(
-                    queued.proposal.sequenced().proposal.entry,
-                    Entry::ChildAnchor(ref placed)
-                        if placed.space == pointer.space && placed.epoch == pointer.epoch
-                )
+                !matches!(queued.state, OutboxState::Lapsed)
+                    && matches!(
+                        queued.proposal.sequenced().proposal.entry,
+                        Entry::ChildAnchor(ref placed)
+                            if placed.space == pointer.space && placed.epoch == pointer.epoch
+                    )
             }))
         })
         .await?;
@@ -298,7 +314,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         .await?;
         placed.into_iter().collect::<Result<Vec<()>, String>>()?;
         eprintln!(
-            "sync: pointed the parent of child space {} at this desktop",
+            "sync: asked the parent of child space {} to follow its anchor",
             session.ctx.space.to_hex()
         );
         Ok(())

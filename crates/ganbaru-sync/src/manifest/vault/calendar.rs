@@ -16,7 +16,7 @@ use crate::domains::calendar::{
     MAX_ENUM_CHARS, MAX_FOCUS_STEPS, MAX_GEO_LATITUDE, MAX_GEO_LONGITUDE, MAX_MUSIC_ASSIGNMENTS,
     MAX_OWNED_ROWS, MAX_TEXT_CHARS,
 };
-use crate::manifest::vault::projects::{PROJECTS_TABLE, TASKS_TABLE};
+use crate::manifest::vault::projects::{GROUPS_TABLE, PROJECTS_TABLE, TASKS_TABLE};
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest,
     GroupSpec, GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder,
@@ -98,7 +98,7 @@ pub mod component_group {
     pub const UPDATED: GroupId = group_id(5);
 }
 
-/// Event field groups. Id 27 is unused: events are tombstoned, so no existence group exists.
+/// Event field groups. Events are tombstoned, so no existence group exists.
 pub mod event_group {
     use super::{GroupId, group_id};
 
@@ -157,6 +157,10 @@ pub mod event_group {
     pub const FOCUS: GroupId = group_id(25);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(26);
+    /// `project_group_id`, the project group of an event that belongs to a group and to no project.
+    /// Writers set at most one of the project and the group; when concurrent writes leave both,
+    /// readers take the project.
+    pub const PROJECT_GROUP: GroupId = group_id(27);
 }
 
 /// Archive field groups, all written once.
@@ -195,6 +199,9 @@ pub mod archive_group {
     pub const RDATES: GroupId = group_id(14);
     /// Owned task links.
     pub const TASK_LINKS: GroupId = group_id(15);
+    /// The deleted event's project group. An archive is written once, but only a register may join
+    /// a table that recorded versions already carry.
+    pub const PROJECT_GROUP: GroupId = group_id(16);
 }
 
 /// Archive import object field groups.
@@ -1055,6 +1062,13 @@ pub const EVENTS: TableSpec = TableSpec {
             &[FOCUS_CONFIGS, COUNT_RHYTHMS, SEQUENCE_STEPS],
         ),
         updated(event_group::UPDATED),
+        reference(
+            event_group::PROJECT_GROUP,
+            "project group",
+            &[optional_row_key("project_group_id")],
+            GROUPS_TABLE,
+            OnDelete::SetNull,
+        ),
     ],
     resolutions: &[
         Resolution::DuplicateRepair {
@@ -1315,6 +1329,12 @@ pub const ARCHIVES: TableSpec = TableSpec {
             archive_group::TASK_LINKS,
             "task_links",
             &[ARCHIVE_TASK_LINKS],
+        ),
+        group(
+            archive_group::PROJECT_GROUP,
+            "project group",
+            MergeKind::Register,
+            &[optional_text("project_group_id")],
         ),
     ],
     resolutions: &[within(&["geo_lat", "geo_lng"], archive_group::DETAILS)],

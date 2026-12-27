@@ -56,7 +56,7 @@ Music separates canonical library identity from source location and playback sta
 
 ### Sync
 
-Music tables replicate as listed in [Currently replicated](sync.md#currently-replicated). Rows keyed by a pair of ids use a key derived from that pair, so a removal and a concurrent add settle on one row. For a YouTube item, resolved metadata beats a placeholder.
+Music tables replicate as listed in [Currently replicated](sync.md#currently-replicated). Rows keyed by a pair of ids use a key derived from that pair, so a removal and a concurrent add settle on one row. For a YouTube or Spotify item, resolved metadata beats a placeholder.
 
 ### Import, export, and sessions
 

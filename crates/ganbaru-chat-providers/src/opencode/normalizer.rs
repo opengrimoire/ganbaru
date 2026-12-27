@@ -1,8 +1,11 @@
 //! OpenCode event normalization into provider-neutral Chat events.
 
-use super::permissions::{OpenCodeOrganizationalPolicy, OpenCodeSessionRule, OpenCodeSessionRules};
+use super::permissions::{
+    OpenCodeOrganizationalPolicy, OpenCodePermissionRequest, OpenCodePermissionRoute,
+    OpenCodeSessionRule, OpenCodeSessionRules,
+};
 use super::protocol::{MAX_EVENT_DATA_BYTES, protocol_error, validate_identifier};
-use crate::event_values::{bounded_text, now_utc, safe_shape, text};
+use crate::event_values::{bounded_subject, bounded_text, now_utc, safe_shape, text};
 use crate::events::*;
 use crate::models::*;
 use serde_json::{Map, Value, json};
@@ -12,9 +15,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod parts;
 mod projections;
+mod reads;
 mod requests;
 mod session;
 mod value;
+
+use reads::OpenCodeUnresolvedRead;
+pub use reads::{OpenCodeReadLookup, OpenCodeToolCall};
 
 const MAX_DEDUPLICATION_EVENTS: usize = 4_096;
 const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
@@ -45,15 +52,22 @@ pub struct OpenCodeRouteState {
     completed_parts: HashSet<String>,
     pending_permissions: HashMap<String, OpenCodePendingPermission>,
     session_rules: OpenCodeSessionRules,
-    /// Requests the driver answered from a session rule; their `permission.replied` echo is dropped.
+    /// Requests the driver answered without the person; their `permission.replied` echo is dropped.
     auto_answered_permissions: HashSet<String>,
     /// Requests a session rule covers that still need their `once` reply sent.
     auto_answer_queue: Vec<ProviderRequestId>,
     /// Requests the user allowed for the session; OpenCode echoes their reply as `once`.
     session_approved_permissions: HashSet<String>,
     /// Host-side routing of an organizational session, which offers no session grants and
-    /// rejects requests outside the scope before they reach the person.
+    /// answers file tools and requests outside the scope before they reach the person.
     organizational: Option<OpenCodeOrganizationalPolicy>,
+    /// Paths of the running `read` calls of an organizational session. They stay in this state and
+    /// never enter an event.
+    read_paths: HashMap<OpenCodeToolCall, String>,
+    /// `read` requests that wait for their path, in arrival order.
+    unresolved_reads: Vec<OpenCodeUnresolvedRead>,
+    /// Requests the organizational policy allowed that still need their `once` reply sent.
+    auto_allow_queue: Vec<ProviderRequestId>,
     /// Requests outside the organizational scope that still need their `reject` reply sent.
     auto_reject_queue: Vec<ProviderRequestId>,
     pending_questions: HashMap<String, Vec<OpenCodeQuestionMapping>>,
@@ -98,6 +112,9 @@ impl OpenCodeRouteState {
             auto_answer_queue: Vec::new(),
             session_approved_permissions: HashSet::new(),
             organizational: None,
+            read_paths: HashMap::new(),
+            unresolved_reads: Vec::new(),
+            auto_allow_queue: Vec::new(),
             auto_reject_queue: Vec::new(),
             pending_questions: HashMap::new(),
             unprompted_questions: Vec::new(),
@@ -122,6 +139,12 @@ impl OpenCodeRouteState {
     /// order, which the driver rejects at OpenCode.
     pub fn take_auto_rejections(&mut self) -> Vec<ProviderRequestId> {
         std::mem::take(&mut self.auto_reject_queue)
+    }
+
+    /// File requests inside the working directory seen during the last normalization, in arrival
+    /// order, which the driver allows at OpenCode.
+    pub fn take_auto_allowances(&mut self) -> Vec<ProviderRequestId> {
+        std::mem::take(&mut self.auto_allow_queue)
     }
 
     pub fn has_permission(&self, request_id: &ProviderRequestId) -> bool {
@@ -425,6 +448,11 @@ impl OpenCodeEventNormalizer {
             }
             "message.part.delta" => self.part_delta(state, properties),
             "message.part.updated" => self.part_updated(state, properties),
+            "permission.asked"
+                if state.handles_permission(&requests::permission_request_id(properties)?) =>
+            {
+                Ok(Vec::new())
+            }
             "permission.asked" => self.permission_asked(state, properties),
             "permission.replied" => self.permission_replied(state, properties),
             "question.asked" => self.question_asked(state, properties),
@@ -444,6 +472,28 @@ impl OpenCodeEventNormalizer {
                 }),
             )?]),
         }
+    }
+
+    /// Handles a request that OpenCode lists as open, whose event the stream may have lost.
+    ///
+    /// The listing proves the request has no answer yet, so one that was answered without the
+    /// person is answered again. A request that waits for the person stays as it is.
+    pub fn open_permission(
+        &self,
+        state: &mut OpenCodeRouteState,
+        request: &Value,
+    ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
+        let request = request
+            .as_object()
+            .ok_or_else(|| protocol_error("open permission request"))?;
+        if text(request, "sessionID") != Some(state.provider_thread_id.as_str()) {
+            return Ok(Vec::new());
+        }
+        let request_id = requests::permission_request_id(request)?;
+        if state.has_permission(&request_id) {
+            return Ok(Vec::new());
+        }
+        self.permission_asked(state, request)
     }
 
     pub fn external_event(

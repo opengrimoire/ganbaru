@@ -123,6 +123,16 @@ describe("Quick notes tag row overflow", () => {
     expect(quickNoteTagVisibleCount([40, 40, 40], 73, 4, 30)).toBe(0);
   });
 
+  it("keeps room for the add button beside tags that all fit", () => {
+    expect(quickNoteTagVisibleCount([40, 40, 40], 160, 4, 30, 28)).toBe(3);
+    expect(quickNoteTagVisibleCount([40, 40, 40], 159, 4, 30, 28)).toBe(2);
+    expect(quickNoteTagVisibleCount([], 0, 4, 30, 28)).toBe(0);
+  });
+
+  it("hides at least one tag when only the narrower overflow button fits", () => {
+    expect(quickNoteTagVisibleCount([40, 40, 40], 155, 4, 20, 28)).toBe(2);
+  });
+
   it("stops at the first tag that does not fit, so shown tags stay a prefix", () => {
     expect(quickNoteTagVisibleCount([40, 200, 10], 100, 4, 30)).toBe(1);
   });

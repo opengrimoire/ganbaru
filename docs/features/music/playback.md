@@ -1,10 +1,10 @@
 # Music playback
 
-This document covers the native Music session, transport and queue, resume, each platform backend, YouTube, and error recovery.
+This document covers the native Music session, transport and queue, resume, each platform backend, YouTube and Spotify, and error recovery.
 
 ## Native session owner
 
-One Rust-owned Music session per device owns the active source, queue, eligibility, listening records, and playback boundaries. The Music panel, title bar, tray, media keys, and Calendar and Focus automation all send commands to it. Browser media (YouTube and local video) only report what they observe and run the session's effects. They never choose the next track.
+One Rust-owned Music session per device owns the active source, queue, eligibility, listening records, and playback boundaries. The Music panel, title bar, tray, media keys, and Calendar and Focus automation all send commands to it. Local video in the webview and the browser tabs only report what they observe and run the session's effects. They never choose the next track.
 
 Playback is native because it must survive closed panels, suspended WebView JavaScript, detached windows, and vault replacement, and automation must not race a second frontend decision.
 
@@ -62,7 +62,7 @@ Saved playback state belongs to one device. It holds only portable item and memb
 
 Windows show the native session state and cannot replay old queue intent. A vault change clears the state they show.
 
-Only the primary window plays browser media. Detached windows show the session and send commands without creating another player. When the primary window is not available, native audio continues, but browser playback pauses and says why. It stays paused when the window returns.
+Only the primary window plays local video. Detached windows show the session and send commands without creating another player. When the primary window is not available, native audio, YouTube, and Spotify continue, but local video pauses and says why. It stays paused when the window returns.
 
 ## Desktop local audio
 
@@ -86,20 +86,60 @@ Android local audio uses ExoPlayer inside a Media3 session service. The service 
 
 See the [Media3 background playback contract](https://developer.android.com/media/media3/session/background-playback) and [Android native services](../../platforms/android/native-services-and-data.md).
 
-## YouTube playback and redesign gap
+## Online playback
 
-YouTube plays through an embedded IFrame player on a host page that supplies the required embedding context. Desktop uses a token-gated loopback host, and Android uses a separate native WebView. Embedding failures and owner restrictions are shown explicitly.
+On desktop, YouTube and Spotify play on their own websites, in one pinned tab of the user's browser for each service. The [Chromium extension](../distractions/browser.md#music-tabs) controls these tabs for the native session. The app shows the picture, the title, and its own controls, and never a page of the service. Only one of the tabs plays at a time. Android does not play YouTube or Spotify.
 
-- A YouTube item is eligible unless it is known to be embedding-blocked or unavailable.
-- Resolution state replicates with the library, so a video resolved on one device plays on another with no refresh.
-- Playlist counts and review issues use the same rule.
-- If the queue reaches a YouTube item while its host window is unavailable, playback pauses on it. The session does not skip it or promise background YouTube playback.
+This design replaces an embedded player. YouTube's rules for embedded players forbid covering or disabling their controls, and an embed cannot play videos whose owner blocks embedding. A normal tab keeps the whole page, with its ads and controls, as YouTube made it.
 
-The current presentation disables pointer input on the embedded frame and places a transparent Ganbaru hit target over it. [YouTube Required Minimum Functionality](https://developers.google.com/youtube/terms/required-minimum-functionality) forbids overlays over the embedded player, so this is an unresolved redesign gap and must not be described as compliant. A redesign must keep usable Ganbaru controls without covering required player interaction, and be reviewed against the current policy. The gap never justifies scraping, proxying, downloading, or bypassing embedding restrictions.
+### Limits that protect the user
+
+- Ganbaru never skips, blocks, mutes, or speeds up an ad. The player shows that an ad plays, and a new position waits until the ad ends. The volume that the user sets applies to the whole tab, ads included.
+- Ganbaru never downloads, proxies, or extracts a stream, and never calls private endpoints of a service.
+- The extension uses only the media element of a YouTube page and the visible controls of a Spotify page. It does not imitate a person and does not hide itself from the page.
+- When YouTube asks if the user still watches, its pause stays a pause.
+
+A service can change its page or its rules, so this playback is best effort. No design can promise that a service accepts it.
+
+### Spotify songs
+
+- The Spotify tab stays open from song to song. The extension opens the next song inside the page, without a reload.
+- The extension changes the song about two seconds before the end, because Spotify then starts a song of its own.
+- Song time comes only from the position that the page shows, so another playback speed in the browser keeps it correct.
+- Spotify has no speed control, so the speed setting does not apply to its songs.
+
+### When the tab cannot play
+
+An online entry needs a supported browser with the extension and an internet connection. Problems with that connection are never saved as a problem of the video or song. Each service has its own state, so a problem of one never stops the other.
+
+- When the player becomes unavailable during an online entry, the session continues with the next track that can play. It stops with an explanation when the queue has none.
+- The queue skips every entry of that service until its player is available again.
+- When playback is paused, the session stays on the entry and shows the problem.
+- When the user selects an online entry while its player is unavailable, current playback continues and the player says what is missing.
+- When a video or song itself is unavailable, the session advances and marks it.
+- When YouTube wants a sign-in for one video, the session advances and does not mark the video.
+- When the browser is signed out of Spotify, the entry waits and the player offers **Show Spotify tab**, where the user can sign in.
+- When an entry makes no progress for about 25 seconds, the session treats it as a player problem and waits a minute before it tries that service again. Ads do not count.
+
+### Turning on a service
+
+The user turns on YouTube music and Spotify music with separate switches in the popup of the extension. The browser then asks for access to that service. The app cannot do this itself, because the browser accepts only a click in the extension. The app shows the way instead, and never opens a page in the browser for it.
+
+- The welcome tour has a step for it, right after the extension step. When no extension has ever connected, the step says to do it after the installation.
+- The add dialog shows the same guide below its link field while the service of the link has no access, or while no service has it and there is no link. A single YouTube video needs no access to be added. YouTube playlists and all Spotify links need it.
+- When an online entry needs the access, the player offers **Turn on**, which opens the guide. The entry starts by itself after the access is on.
+
+### The tabs
+
+- The browser loads no media in a hidden tab that never played any. The tab therefore comes to the front when it opens and stays there until its first video or song plays. Then the user's tab returns.
+- Some browser profiles want one click on the page before they allow sound, and a minimized browser loads no video. The player then offers **Show YouTube tab** or **Show Spotify tab**, which also restores the window.
+- Play, pause, and seek in the tab also change the session. Closing the tab is a pause.
+- A tab closes after 10 minutes without playback, because a video page uses about 300 MB of memory. The next play opens it again at the same position.
+- The tabs close when the app exits, and pause when the connection breaks.
 
 ## Errors and recovery
 
-Errors tell apart missing permission, missing file, unsupported format, decode failure, network failure, embedding restriction, and unavailable source. Retry never duplicates queue items or revives a stale source.
+Errors tell apart missing permission, missing file, unsupported format, decode failure, network failure, unavailable browser player, and unavailable source. Retry never duplicates queue items or revives a stale source.
 
 When part of a playlist is unavailable, the player continues with the playable tracks and quietly marks the others. A non-empty playlist with no playable tracks links to its review workspace. Selecting an empty playlist does not interrupt current playback.
 

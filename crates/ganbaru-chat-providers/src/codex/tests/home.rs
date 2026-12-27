@@ -46,6 +46,35 @@ fn restricted_launches_mark_folders_with_codex_configuration_untrusted() {
 }
 
 #[test]
+fn restricted_launches_mark_repository_parents_with_codex_configuration_untrusted() {
+    let repository = TestDirectory::new("codex-parent-configuration");
+    let folder = repository.path().join("packages/app");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(repository.path().join(".codex")).unwrap();
+    let arguments_for = |access| {
+        let mut arguments = Vec::new();
+        append_project_configuration_arguments(&mut arguments, &folder, access).unwrap();
+        arguments
+    };
+    assert!(arguments_for(ProjectConfigurationAccess::Restricted).is_empty());
+
+    std::fs::create_dir_all(repository.path().join(".git")).unwrap();
+    assert!(arguments_for(ProjectConfigurationAccess::Trusted).is_empty());
+    let key = |path: &Path| serde_json::to_string(path.to_str().unwrap()).unwrap();
+    assert_eq!(
+        arguments_for(ProjectConfigurationAccess::Restricted),
+        vec![
+            "-c".to_string(),
+            format!(
+                "projects={{{}={{trust_level=\"untrusted\"}},{}={{trust_level=\"untrusted\"}}}}",
+                key(&folder),
+                key(repository.path())
+            ),
+        ]
+    );
+}
+
+#[test]
 fn only_confirmed_thread_not_found_errors_allow_fresh_fallback() {
     assert!(confirmed_resume_not_found(&CodexRpcFailure::Remote {
         code: -32602,

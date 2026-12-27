@@ -103,7 +103,7 @@ function idleMusicSnapshot(): Record<string, unknown> {
     soundscapeVersion: null, sessionId: "session", revision: 1, generation: 1, queueRevision: 1, currentIndex: null,
     currentSource: null, backend: "browser", status: "idle", positionMs: 0, durationMs: null, volume: 0.5, muted: false,
     rate: 1, order: "in-order", repeatMode: "off", owner: "manual", context: null, playlistId: null, queueName: "",
-    canPrevious: false, canNext: false, issue: null, error: null, reviewCheckpointId: null, queue: [],
+    ad: false, tabPlayers: { youtube: "waiting", spotify: "waiting" }, canPrevious: false, canNext: false, issue: null, error: null, reviewCheckpointId: null, queue: [],
   };
 }
 

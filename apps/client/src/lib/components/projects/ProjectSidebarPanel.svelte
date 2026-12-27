@@ -9,7 +9,7 @@
   import MobileSidebarPanel from "$lib/components/mobile/MobileSidebarPanel.svelte";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectLifecycleIcon from "$lib/components/projects/ProjectLifecycleIcon.svelte";
-  import ProjectNameDraftForm from "$lib/components/projects/pickers/ProjectNameDraftForm.svelte";
+  import ProjectCreateForm from "$lib/components/projects/pickers/ProjectCreateForm.svelte";
   import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -25,6 +25,7 @@
     type ProjectList,
     type ProjectListKey,
   } from "$lib/projects/lists";
+  import { createDraftPictures } from "$lib/projects/draft-pictures.svelte";
   import { isProjectNameTaken, projectNameKey } from "$lib/projects/text";
   import type { Project } from "$lib/projects/types";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
@@ -75,6 +76,8 @@
 
   let query = $state("");
   let draft = $state<Draft>({ kind: "none" });
+  /** The picture of the open name form. */
+  const draftPictures = createDraftPictures<Exclude<Draft["kind"], "none">>(() => projects.automaticColor());
   /** The list outside every group has no stored group to keep this. */
   let ungroupedCollapsed = $state(false);
 
@@ -148,8 +151,13 @@
     }
   }
 
+  function openDraft(next: Draft): void {
+    if (draft.kind !== "none") draftPictures.clear(draft.kind);
+    draft = next;
+  }
+
   function closeDraft(): void {
-    draft = { kind: "none" };
+    openDraft({ kind: "none" });
   }
 
   function close(): void {
@@ -191,7 +199,7 @@
     draft.phase = "saving";
     const saving = draft;
     try {
-      await projects.addGroup(name);
+      await draftPictures.submit("group", ({ color, ...picture }) => projects.addGroup(name, color, picture));
     } catch (error: unknown) {
       console.error("Failed to create a group from the project sidebar", error);
       if (draft === saving) draft.phase = "failed";
@@ -209,7 +217,7 @@
     draft.phase = "saving";
     const saving = draft;
     try {
-      await projects.addProject(groupId, name);
+      await draftPictures.submit("project", ({ color, ...picture }) => projects.addProject(groupId, name, color, picture));
     } catch (error: unknown) {
       const taken = isProjectNameTakenError(error);
       if (!taken) console.error("Failed to create a project from the project sidebar", error);
@@ -274,15 +282,17 @@
         type="button"
         class="explorer-icon"
         aria-label={t("calendar.eventPanel.newGroup")}
-        onclick={() => { query = ""; draft = { kind: "group", name: "", phase: "editing" }; }}
+        onclick={() => { query = ""; openDraft({ kind: "group", name: "", phase: "editing" }); }}
       >
         <FolderPlus size={ACTION_ICON_SIZE} aria-hidden="true" />
       </button>
     </div>
     {#if draft.kind === "group"}
       <div class="shrink-0 px-2 py-1">
-        <ProjectNameDraftForm
+        <ProjectCreateForm
           bind:name={draft.name}
+          picture={draftPictures.get("group")}
+          onPictureChange={(picture) => draftPictures.set("group", picture)}
           placeholder={t("projects.navigator.groupNamePlaceholder")}
           mobileLayout
           iconStrokeWidth={ICON_STROKE_WIDTH}
@@ -333,7 +343,7 @@
                   class="explorer-icon"
                   aria-label={t("calendar.eventPanel.newProject")}
                   onclick={() => {
-                    draft = { kind: "project", listKey: list.key, name: "", phase: "editing", refusedNameKey: null };
+                    openDraft({ kind: "project", listKey: list.key, name: "", phase: "editing", refusedNameKey: null });
                     if (collapsed) void setCollapsed(list, false);
                   }}
                 >
@@ -343,8 +353,10 @@
             </div>
             {#if !searchActive && draft.kind === "project" && draft.listKey === list.key}
               <div class="py-1">
-                <ProjectNameDraftForm
+                <ProjectCreateForm
                   bind:name={draft.name}
+                  picture={draftPictures.get("project")}
+                  onPictureChange={(picture) => draftPictures.set("project", picture)}
                   placeholder={t("projects.navigator.projectNamePlaceholder")}
                   mobileLayout
                   iconStrokeWidth={ICON_STROKE_WIDTH}

@@ -434,6 +434,11 @@ function formattingFromElement(element: Element, inherited: QuickNoteFormatting)
   };
 }
 
+/** Remove the zero-width spaces that rich text editors put in empty lines, which would stay in the note unseen. */
+export function withoutFillerCharacters(text: string): string {
+  return text.replaceAll("\u200b", "");
+}
+
 export function quickNoteRunsFromHtml(html: string): QuickNoteTextRun[] {
   const document = new DOMParser().parseFromString(html, "text/html");
   const output: QuickNoteTextRun[] = [];
@@ -464,7 +469,8 @@ export function quickNoteRunsFromHtml(html: string): QuickNoteTextRun[] {
   }
 
   for (const child of document.body.childNodes) visit(child, EMPTY_QUICK_NOTE_FORMATTING, 0);
-  const normalized = normalizeQuickNoteRuns(output);
+  // A filler character marks an empty line until here, so its line break is kept.
+  const normalized = normalizeQuickNoteRuns(output.map((run) => ({ ...run, content: withoutFillerCharacters(run.content) })));
   const text = quickNotePlainText(normalized).replace(/\n+$/u, "");
   if (!text) return [];
   return replaceQuickNoteRange(normalized, { start: text.length, end: quickNotePlainText(normalized).length }, []);

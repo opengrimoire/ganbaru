@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeComposerText } from "./hidden-characters";
+import { revealHiddenCharacters, sanitizeComposerText } from "./hidden-characters";
 
 describe("sanitizeComposerText", () => {
   it("keeps ordinary text, tabs, and surrounding whitespace unchanged", () => {
@@ -53,5 +53,50 @@ describe("sanitizeComposerText", () => {
 
   it("returns empty text and the count when the text was only hidden characters", () => {
     expect(sanitizeComposerText("\u{200B}\u{202E}\u{E0041}\u{AD}")).toEqual({ text: "", hiddenCharacters: 4 });
+  });
+});
+
+describe("revealHiddenCharacters", () => {
+  it("returns ordinary text, tabs, and line breaks as they are", () => {
+    const text = "  git log\t--oneline\r\nqu\u{E9} \u{65E5}\u{672C} \u{BF}s\u{ED}?\n";
+    expect(revealHiddenCharacters(text)).toBe(text);
+  });
+
+  it.each([
+    ["a control character", "\u{1B}", "[U+001B]"],
+    ["a C1 control character", "\u{85}", "[U+0085]"],
+    ["a soft hyphen", "\u{AD}", "[U+00AD]"],
+    ["a zero-width space", "\u{200B}", "[U+200B]"],
+    ["a zero-width non-joiner", "\u{200C}", "[U+200C]"],
+    ["a zero-width joiner", "\u{200D}", "[U+200D]"],
+    ["a left-to-right mark", "\u{200E}", "[U+200E]"],
+    ["a right-to-left mark", "\u{200F}", "[U+200F]"],
+    ["an Arabic letter mark", "\u{61C}", "[U+061C]"],
+    ["a direction override", "\u{202E}", "[U+202E]"],
+    ["a word joiner", "\u{2060}", "[U+2060]"],
+    ["a direction isolate", "\u{2066}", "[U+2066]"],
+    ["a variation selector", "\u{FE01}", "[U+FE01]"],
+    ["an emoji presentation selector", "\u{FE0F}", "[U+FE0F]"],
+    ["a byte order mark", "\u{FEFF}", "[U+FEFF]"],
+    ["a tag character", "\u{E0041}", "[U+E0041]"],
+  ])("marks %s between ASCII characters", (_name, character, mark) => {
+    expect(revealHiddenCharacters(`rm${character}x`)).toBe(`rm${mark}x`);
+  });
+
+  it("marks every character of a run and at both ends of the text", () => {
+    expect(revealHiddenCharacters("\u{200F}a\u{200D}\u{200B}\u{200E}b\u{200C}")).toBe("[U+200F]a[U+200D][U+200B][U+200E]b[U+200C]");
+  });
+
+  it("keeps the joiners and direction marks of Persian, Arabic, and Hebrew text", () => {
+    for (const text of [
+      "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
+      "\u{647}\u{200D} (\u{645}\u{200F})",
+      "\u{5E9}\u{5DC}\u{5D5}\u{5DD}\u{200F} abc \u{200E}\u{5D0}",
+    ]) expect(revealHiddenCharacters(text)).toBe(text);
+  });
+
+  it("keeps emoji sequences", () => {
+    const text = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F469}\u{1F3FD}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}\u{200D}\u{1F525} 1\u{FE0F}\u{20E3}";
+    expect(revealHiddenCharacters(text)).toBe(text);
   });
 });

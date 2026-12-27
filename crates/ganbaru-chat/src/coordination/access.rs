@@ -9,6 +9,9 @@ use ganbaru_chat_contracts::models::{
 };
 use sha2::{Digest, Sha256};
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 /// What one agent may do under a requested access level with one provider's enforcement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResolvedAgentAccess {
@@ -181,16 +184,40 @@ pub fn exceeds_access(
         || (uses_scratch && !ceiling.scratch_allowed)
 }
 
+/// A channel or project access level with whose edit it is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StoredAgentAccess {
+    pub level: ChatAgentAccess,
+    /// Whether another person of a shared space may have written the level, as
+    /// [`access_from_other_person_sql`] decides.
+    pub from_other_person: bool,
+}
+
 /// Resolves a channel's access: the channel's own value, else its project's, else the app's.
+///
+/// A value another person wrote only narrows. It applies while it is no wider than what this
+/// person's own settings give, which is the project's value when this person wrote it, else the
+/// app's. A wider one gives way to those settings, and the source names the setting that applies.
 pub fn effective_channel_access(
-    channel: Option<ChatAgentAccess>,
-    project: Option<ChatAgentAccess>,
+    channel: Option<StoredAgentAccess>,
+    project: Option<StoredAgentAccess>,
     app: ChatAgentAccess,
 ) -> (ChatAgentAccess, ChatAgentAccessSource) {
-    match (channel, project) {
-        (Some(level), _) => (level, ChatAgentAccessSource::Channel),
-        (None, Some(level)) => (level, ChatAgentAccessSource::Project),
-        (None, None) => (app, ChatAgentAccessSource::App),
+    let personal = match project {
+        Some(project) if !project.from_other_person => {
+            (project.level, ChatAgentAccessSource::Project)
+        }
+        _ => (app, ChatAgentAccessSource::App),
+    };
+    let (stored, source) = match (channel, project) {
+        (Some(channel), _) => (channel, ChatAgentAccessSource::Channel),
+        (None, Some(project)) => (project, ChatAgentAccessSource::Project),
+        (None, None) => return personal,
+    };
+    if stored.from_other_person && stored.level > personal.0 {
+        personal
+    } else {
+        (stored.level, source)
     }
 }
 
@@ -216,24 +243,120 @@ pub fn granted_request_access(
 /// Id of the single row of app agent settings.
 pub const APP_AGENT_SETTINGS_ID: &str = "vault";
 
+/// The sync table and merge group that hold one scope's access level.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AccessSyncGroup {
+    pub table_id: u16,
+    pub group_id: u8,
+}
+
+/// The merge group of `chat_channels.agent_access`, keyed by the channel's id.
+pub const CHANNEL_ACCESS_SYNC_GROUP: AccessSyncGroup = AccessSyncGroup {
+    table_id: 364,
+    group_id: 4,
+};
+
+/// The merge group of `chat_project_agent_settings.agent_access`, keyed by the project's id.
+pub const PROJECT_ACCESS_SYNC_GROUP: AccessSyncGroup = AccessSyncGroup {
+    table_id: 358,
+    group_id: 1,
+};
+
+/// Returns an SQL condition that holds when another person may have written the access level of
+/// the row whose sync key is the SQL expression `row_key`.
+///
+/// Only a row of a shared space can hold one. Its level is this person's when they edited it here
+/// and the edit is not sealed yet, or when every version the merge still keeps comes from one of
+/// their devices, live or removed, as the personal space lists them. Several kept versions are
+/// concurrent edits, so one version from someone else, or no version at all, makes the condition
+/// hold.
+pub fn access_from_other_person_sql(group: AccessSyncGroup, row_key: &str) -> String {
+    let AccessSyncGroup { table_id, group_id } = group;
+    let group_bit = 1_u64 << group_id;
+    format!(
+        "(EXISTS (
+             SELECT 1 FROM sync_rows access_row
+             JOIN sync_spaces access_space
+               ON access_space.space_id = access_row.space_id AND access_space.kind = 'shared'
+             LEFT JOIN sync_register_versions access_version
+               ON access_version.table_id = access_row.table_id
+              AND access_version.row_key = access_row.row_key
+              AND access_version.group_id = {group_id}
+             WHERE access_row.table_id = {table_id} AND access_row.row_key = {row_key}
+               AND NOT EXISTS (
+                 SELECT 1 FROM sync_writers access_writer
+                 JOIN sync_devices access_device
+                   ON access_device.space_id = access_writer.space_id
+                  AND access_device.device_id = access_writer.device_id
+                 JOIN sync_spaces access_personal ON access_personal.kind = 'personal'
+                 JOIN sync_devices access_own_device
+                   ON access_own_device.space_id = access_personal.space_id
+                  AND access_own_device.device_id = access_device.device_id
+                  AND access_own_device.device_key = access_device.device_key
+                 WHERE access_writer.space_id = access_row.space_id
+                   AND access_writer.writer_id = access_version.writer_id
+               )
+         ) AND NOT EXISTS (
+             SELECT 1 FROM sync_capture access_capture
+             WHERE access_capture.table_id = {table_id} AND access_capture.row_key = {row_key}
+               AND access_capture.mask & {group_bit} <> 0
+         ))"
+    )
+}
+
+/// Returns an SQL expression for the rank of the access level `level`, an SQL expression, in the
+/// order talk, read, ask, own, or `unknown` when it names no level.
+pub(crate) fn access_rank_sql(level: &str, unknown: i64) -> String {
+    let arms = ChatAgentAccess::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(rank, access)| format!("WHEN '{}' THEN {rank}", access.as_str()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("(CASE {level} {arms} ELSE {unknown} END)")
+}
+
 /// Returns an SQL scalar expression for the stored access level of the conversation whose id is
 /// `conversation_id`, a column or parameter of the enclosing query, resolved like
-/// [`effective_channel_access`]: the channel's own value, else its project's, else the app's.
-/// A missing app settings row resolves to talk, so a damaged vault grants nothing.
+/// [`effective_channel_access`]. A missing app settings row resolves to talk, so a damaged vault
+/// grants nothing.
 pub fn effective_access_level_sql(conversation_id: &str) -> String {
+    let channel = "access_channel.agent_access";
+    let project = "access_project.agent_access";
+    let app = "access_app.agent_access";
+    let other_channel =
+        access_from_other_person_sql(CHANNEL_ACCESS_SYNC_GROUP, "access_channel.id");
+    let other_project =
+        access_from_other_person_sql(PROJECT_ACCESS_SYNC_GROUP, "access_project.project_id");
+    let personal =
+        format!("(CASE WHEN {project} IS NULL OR {other_project} THEN {app} ELSE {project} END)");
+    // A level this build does not know ranks lowest, so it stays and grants nothing.
+    let rank = |level: &str| access_rank_sql(level, -1);
     format!(
         "coalesce(
-             (SELECT access_channel.agent_access FROM chat_channels access_channel
-              WHERE access_channel.conversation_id = {conversation_id}),
-             (SELECT access_project.agent_access
-              FROM chat_conversations access_conversation
-              JOIN chat_project_agent_settings access_project
+             (SELECT CASE
+                  WHEN {channel} IS NULL THEN CASE
+                      WHEN {project} IS NULL THEN {app}
+                      WHEN {project_rank} > {app_rank} AND {other_project} THEN {app}
+                      ELSE {project}
+                  END
+                  WHEN {channel_rank} > {personal_rank} AND {other_channel} THEN {personal}
+                  ELSE {channel}
+              END
+              FROM chat_agent_app_settings access_app
+              LEFT JOIN chat_conversations access_conversation
+                ON access_conversation.id = {conversation_id}
+              LEFT JOIN chat_channels access_channel
+                ON access_channel.conversation_id = access_conversation.id
+              LEFT JOIN chat_project_agent_settings access_project
                 ON access_project.project_id = access_conversation.project_id
-              WHERE access_conversation.id = {conversation_id}),
-             (SELECT access_app.agent_access FROM chat_agent_app_settings access_app
               WHERE access_app.id = '{APP_AGENT_SETTINGS_ID}'),
              '{talk}'
          )",
+        project_rank = rank(project),
+        app_rank = rank(app),
+        channel_rank = rank(channel),
+        personal_rank = rank(&personal),
         talk = ChatAgentAccess::Talk.as_str()
     )
 }
@@ -508,15 +631,53 @@ mod tests {
         }
     }
 
+    fn this_person(level: ChatAgentAccess) -> Option<StoredAgentAccess> {
+        Some(StoredAgentAccess {
+            level,
+            from_other_person: false,
+        })
+    }
+
+    fn other_person(level: ChatAgentAccess) -> Option<StoredAgentAccess> {
+        Some(StoredAgentAccess {
+            level,
+            from_other_person: true,
+        })
+    }
+
+    #[test]
+    fn a_level_from_another_person_applies_only_while_it_narrows() {
+        use ChatAgentAccess::{Ask, Own, Read, Talk};
+        use ChatAgentAccessSource::{App, Channel, Project};
+        let cases = [
+            (other_person(Own), None, Read, (Read, App)),
+            (other_person(Talk), None, Read, (Talk, Channel)),
+            (other_person(Read), None, Read, (Read, Channel)),
+            (other_person(Own), this_person(Ask), Read, (Ask, Project)),
+            (other_person(Own), other_person(Own), Read, (Read, App)),
+            (other_person(Ask), other_person(Read), Own, (Ask, Channel)),
+            (this_person(Own), other_person(Talk), Read, (Own, Channel)),
+            (None, other_person(Own), Read, (Read, App)),
+            (None, other_person(Talk), Read, (Talk, Project)),
+        ];
+        for (channel, project, app, expected) in cases {
+            assert_eq!(
+                effective_channel_access(channel, project, app),
+                expected,
+                "{channel:?} {project:?} {app:?}"
+            );
+        }
+    }
+
     #[test]
     fn channel_access_inherits_from_project_then_app() {
         use ChatAgentAccess::{Ask, Own, Read, Talk};
         assert_eq!(
-            effective_channel_access(Some(Talk), Some(Own), Ask),
+            effective_channel_access(this_person(Talk), this_person(Own), Ask),
             (Talk, ChatAgentAccessSource::Channel)
         );
         assert_eq!(
-            effective_channel_access(None, Some(Read), Own),
+            effective_channel_access(None, this_person(Read), Own),
             (Read, ChatAgentAccessSource::Project)
         );
         assert_eq!(

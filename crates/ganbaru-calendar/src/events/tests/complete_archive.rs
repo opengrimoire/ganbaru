@@ -452,3 +452,93 @@ fn changed_task_ownership_prevents_restore_and_keeps_the_complete_archive() {
         assert_eq!(counts, (0, 1, 1));
     });
 }
+
+async fn assignments(pool: &sqlx::SqlitePool) -> Vec<(Option<String>, Option<String>)> {
+    sqlx::query_as("SELECT project_id, project_group_id FROM calendar_events ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn a_group_assignment_replaces_the_project_and_survives_splits_archives_and_restores() {
+    use crate::events::commit::prepare_rows;
+    use crate::events::edit::{EventDraft, prepare};
+    use crate::events::scope::read_snapshot;
+    use crate::recurrence::canonical::{EditScope, ScopeClock, parse_date};
+    use serde_json::json;
+
+    crate::test_support::block_on(async {
+        let pool = super::metadata::seed().await;
+        sqlx::raw_sql(
+            "DELETE FROM project_task_event_links;
+             INSERT INTO project_groups (id, name, order_key) VALUES ('team', 'Team', 'a2');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let project: Option<String> = assignments(&pool).await[0].0.clone();
+        assert!(project.is_some(), "the seeded event starts in a project");
+        let both: Result<EventDraft, _> = serde_json::from_value(json!({"fields":[
+            {"field":"projectId","value":project}, {"field":"projectGroupId","value":"team"}]}));
+        assert!(both.unwrap().validate().is_err());
+
+        let now = ScopeClock {
+            epoch_ms: 4_081_881_600_000,
+            floating_today: None,
+        };
+        let draft = json!({"fields":[{"field":"projectGroupId","value":"team"}]});
+        let mut tx = pool.begin().await.unwrap();
+        let revision = prepare(
+            read_snapshot(&mut tx, "source").await.unwrap(),
+            parse_date("2099-05-10").unwrap(),
+            EditScope::This,
+            now,
+            serde_json::from_value(draft.clone()).unwrap(),
+        )
+        .unwrap()
+        .review_revision;
+        let rows = prepare_rows(
+            read_snapshot(&mut tx, "source").await.unwrap(),
+            parse_date("2099-05-10").unwrap(),
+            EditScope::This,
+            now,
+            serde_json::from_value(draft).unwrap(),
+            "save-1",
+            &revision,
+        )
+        .unwrap();
+        rows.write(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let after = assignments(&pool).await;
+        assert!(after.contains(&(None, Some("team".into()))), "{after:?}");
+        assert!(
+            after
+                .iter()
+                .all(|(project, group)| project.is_none() || group.is_none()),
+            "{after:?}"
+        );
+
+        sqlx::raw_sql("DELETE FROM calendar_events;")
+            .execute(&pool)
+            .await
+            .unwrap();
+        insert_test_event(&pool, "grouped", "").await;
+        sqlx::query("UPDATE calendar_events SET project_group_id = 'team'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        archive_calendar_event_tx(&mut tx, &target("grouped"))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert!(assignments(&pool).await.is_empty());
+        let mut tx = pool.begin().await.unwrap();
+        restore_archived_calendar_event_tx(&mut tx, &target("grouped"))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(assignments(&pool).await, [(None, Some("team".into()))]);
+    });
+}

@@ -68,7 +68,7 @@ These statuses describe the current repository head. The latest published releas
 | **Quick notes** | Lightweight rich-text capture with search, colors, and synchronized windows | Implemented |
 | **Chat** | Durable project channels with optional local Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, Meta, and Pi agent sessions, workspace tools, terminals, checkpoints, and review | Partial |
 | **Distraction blocker** | Chromium website blocking through a registered local host, desktop application blocking, and consent-based selected-application enforcement on Android | Partial |
-| **Music** | Local libraries and playlists, desktop and Android playback, platform media controls, assignments, and YouTube integration | Partial |
+| **Music** | Local libraries and playlists, desktop and Android playback, platform media controls, assignments, and YouTube and Spotify on desktop | Partial |
 | **Themes and localization** | Custom themes plus typed English and Spanish interface catalogs | Partial |
 | **Android** | Adaptive Calendar, Projects, Notes, Chat, Pomodoro, Music, Settings, backup, notifications, and distraction blocker surfaces | Pre-release |
 | **Diary, sleep, and work environments** | Missing parts of the planned anti-burnout and context-preparation loop | Planned |
@@ -77,6 +77,8 @@ These statuses describe the current repository head. The latest published releas
 | **Gamification** | Ethical progress systems that protect recovery and avoid paid chance mechanics | Deferred |
 
 See the [documentation index](docs/README.md), [feature index](docs/features/README.md), and [roadmap](docs/ROADMAP.md) for detailed status and product direction.
+
+Wondering why Ganbaru uses Tauri and Svelte instead of a full Rust interface? See [why, and the plan for GPUI](docs/gpui/README.md).
 
 ## Building from source
 

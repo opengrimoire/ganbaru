@@ -64,6 +64,7 @@
   import ProjectSettingsPrioritiesSection from "./ProjectSettingsPrioritiesSection.svelte";
   import ProjectSettingsStatusesSection from "./ProjectSettingsStatusesSection.svelte";
   import ProjectSettingsTagsSection from "./ProjectSettingsTagsSection.svelte";
+  import ProjectSettingsViewsSection from "./ProjectSettingsViewsSection.svelte";
 
   let {
     projectId,
@@ -817,6 +818,15 @@
             projectEditable={settingsAccess.structure}
             {setLifecycleStatus}
           />
+
+          <div class="h-px bg-border/70" aria-hidden="true"></div>
+          {#key selectedProject.id}
+            <ProjectSettingsViewsSection
+              projectId={selectedProject.id}
+              draftDirty={settingsDirty}
+              onError={(message) => { sessionState.projectSettingsError = message; }}
+            />
+          {/key}
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 

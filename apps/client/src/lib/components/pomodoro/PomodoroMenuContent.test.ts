@@ -14,6 +14,8 @@ const laptopFocusing: FocusOtherDeviceActivity = {
   phaseEndsAtMs: 2_000,
   expiresAtMs: 3_000,
   updatedAtMs: 1_500,
+  runId: "run",
+  segment: null,
 };
 
 const pomodoro = vi.hoisted(() => ({

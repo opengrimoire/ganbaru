@@ -6,7 +6,7 @@ function detail(id: string): MusicInspectorDetail {
   return {
     item: {
       id, identityKey: `local:${id}`, sourceKind: "local-file", mediaKind: "audio",
-      youtubeVideoId: null, originalTitle: id, originalArtist: "", originalAlbum: "",
+      youtubeVideoId: null, spotifyTrackId: null, spotifyImageId: null, originalTitle: id, originalArtist: "", originalAlbum: "",
       originalTrackNumber: null, originalArtworkIdentity: null, youtubeResolutionState: null,
       titleOverride: null, artistOverride: null, albumOverride: null, artworkOverride: null,
       durationMs: null, availability: "available", reviewState: "unreviewed",

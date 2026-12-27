@@ -275,13 +275,7 @@ impl Owner {
         {
             return Ok(());
         }
-        let previous_run = self
-            .projection
-            .snapshot
-            .as_ref()
-            .and_then(|previous| previous.run.as_ref())
-            .map(|run| run.id.as_str());
-        if previous_run != snapshot.run.as_ref().map(|run| run.id.as_str()) {
+        if clock::starts_new_baseline(self.projection.snapshot.as_ref(), &snapshot) {
             self.last_clock = Some(clock::ClockObservation {
                 wall_ms: now,
                 monotonic: Instant::now(),

@@ -13,9 +13,9 @@ use crate::notes;
 
 const SQLITE_OK: c_int = 0;
 const SQLITE_TRACE_STMT: c_uint = 0x01;
-const EMPTY_PROJECTS_SQL_READS: usize = 6;
+const EMPTY_PROJECTS_SQL_READS: usize = 7;
 const EMPTY_PROJECTS_SQL_WRITES: usize = 0;
-const EMPTY_PROJECTS_RESPONSE_BYTES: usize = 403;
+const EMPTY_PROJECTS_RESPONSE_BYTES: usize = 423;
 const EMPTY_NOTES_SQL_READS: usize = 7;
 const EMPTY_NOTES_SQL_WRITES: usize = 0;
 const EMPTY_NOTES_RESPONSE_BYTES: usize = 349;
@@ -386,7 +386,7 @@ fn empty_projects_first_use_has_a_fixed_backend_contract() {
 
         let (response, metrics, statements) = traced_projects_workspace(&pool, None).await;
         assert_eq!(response["resolved_project_id"], serde_json::Value::Null);
-        for rows in ["groups", "projects", "tasks"] {
+        for rows in ["groups", "projects", "event_defaults", "tasks"] {
             assert_eq!(response["snapshot"][rows], serde_json::json!([]), "{rows}");
         }
         assert_no_optional_project_queries(&statements);

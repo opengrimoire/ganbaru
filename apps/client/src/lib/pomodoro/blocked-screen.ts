@@ -1,3 +1,4 @@
+import type { BreakScreenKeyPress } from "./break-music-keys";
 import { formatShortcut } from "$lib/keyboard-shortcuts";
 import { formatDateTime, formatFullDateLabel } from "$lib/i18n/formatters";
 import type { AppLocale } from "$lib/i18n/locales";
@@ -50,14 +51,7 @@ export interface PomodoroBlockedScreenPalette {
 
 export type PomodoroOverlayBlockerAction =
   | { kind: "pointer" }
-  | {
-      kind: "keydown";
-      code: string;
-      key: string;
-      ctrlKey: boolean;
-      metaKey: boolean;
-      shiftKey: boolean;
-    };
+  | ({ kind: "keydown" } & BreakScreenKeyPress);
 
 const BREAK_EXTENSION_SHORTCUT = "Mod + Shift + Space";
 
@@ -102,6 +96,7 @@ export function parsePomodoroOverlayBlockerAction(
       ctrlKey: optionalBoolean(payload.ctrlKey),
       metaKey: optionalBoolean(payload.metaKey),
       shiftKey: optionalBoolean(payload.shiftKey),
+      repeat: optionalBoolean(payload.repeat),
     };
   }
   return null;

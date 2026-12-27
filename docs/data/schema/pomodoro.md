@@ -63,10 +63,10 @@ A decision records the previous and selected value, reason codes, state scores, 
 
 Run history and device activity replicate as the Focus sync domain. Execution, receipts, and adaptive tables stay local.
 
-- A run publishes when `ended_at` is set, together with its rhythm, segments, pauses, and run events. Open runs and heartbeats never leave their device.
+- A run publishes when `ended_at` is set, together with its rhythm, segments, pauses, and run events. The rows of open runs and heartbeats never leave their device.
 - Pauses are keyed by their position in start order within the run.
 - `inherited_from_run_id` is plain text, because the run it names may be absent on some devices.
-- The activity row carries state, occurrence, event title, phase bounds, and an expiry. It is rewritten only when that projection changes on a lifecycle transition, never on heartbeat.
+- The activity row carries state, occurrence, event title, phase bounds, and an expiry. It also carries the phases of the open run with their pauses in `segments_json`, up to the newest 64, so the Calendar of other devices can draw the run before its history replicates. It is rewritten only when these values change on a lifecycle transition, never on heartbeat.
 
 The Focus domain manifest in `crates/ganbaru-sync/` owns the exact merge kinds.
 

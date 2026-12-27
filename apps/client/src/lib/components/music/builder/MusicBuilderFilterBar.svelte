@@ -54,6 +54,7 @@
     { value: null, label: t("music.builder.allSources") },
     { value: "local-file", label: t("music.builder.local") },
     { value: "youtube-video", label: t("music.builder.youtube") },
+    { value: "spotify-track", label: t("music.builder.spotify") },
   ]);
   const availabilityOptions = $derived<Option<MusicItemAvailability | null>[]>([
     { value: null, label: t("music.builder.allAvailability") },

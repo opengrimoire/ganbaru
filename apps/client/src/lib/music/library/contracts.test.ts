@@ -29,7 +29,7 @@ const item = {
   sourceCollectionIds: ["source-1"],
   originalArtworkIdentity: "sidecar:Games/Nier/cover.jpg",
   artworkOverride: null,
-  youtubeResolutionState: null,
+  youtubeResolutionState: null, spotifyImageId: null,
   durationMs: 120_000,
   availability: "available",
   reviewState: "unreviewed",
@@ -92,7 +92,7 @@ describe("music library contracts", () => {
     expect(() => parseInspectorDetail({
       item: {
         id: "item-1", identityKey: "local:item-1", sourceKind: "local-file", mediaKind: "audio",
-        youtubeVideoId: null, originalTitle: "Focus", originalArtist: "", originalAlbum: "",
+        youtubeVideoId: null, spotifyTrackId: null, spotifyImageId: null, originalTitle: "Focus", originalArtist: "", originalAlbum: "",
         originalTrackNumber: null, originalArtworkIdentity: null, youtubeResolutionState: null,
         titleOverride: null, artistOverride: null, albumOverride: null, artworkOverride: null,
         durationMs: null, availability: "available", reviewState: "reviewed", reviewChangedAtMs: null, reviewDeferredUntilMs: null,
@@ -144,7 +144,7 @@ describe("music library contracts", () => {
   it("validates actionable source health and repair context", () => {
     const source = parseSourceSummaries([{
       id: "source-1", kind: "local-root", name: "Soundtracks", refreshState: "partial",
-      lastSuccessfulRefreshAtMs: 10, localRootId: "root-1", youtubePlaylistId: null,
+      lastSuccessfulRefreshAtMs: 10, localRootId: "root-1", youtubePlaylistId: null, spotifyPlaylistId: null,
       itemCount: 5, missingCount: 1, newCount: 2, unreviewedCount: 3,
       unavailableCount: 0, ambiguousCount: 1, openIssueCount: 2,
       health: "issues", discoveryEnabled: true, version: 4,

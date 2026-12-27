@@ -13,8 +13,8 @@ describe("music issue presentation", () => {
     ["missing-local-file", "missing-local-file"],
     ["root-unavailable", "root-unavailable"],
     ["ambiguous-match", "ambiguous-match"],
-    ["youtube-unavailable", "youtube-unavailable"],
-    ["embedding-blocked", "embedding-blocked"],
+    ["youtube-unavailable", "online-unavailable"],
+    ["spotify-unavailable", "online-unavailable"],
     ["refresh-partial", "refresh-incomplete"],
   ] as const)("maps %s to %s", (kind, expected) => {
     expect(musicIssueGroup(issue(kind))).toBe(expected);
@@ -33,7 +33,7 @@ describe("music issue presentation", () => {
     ]);
     expect([...grouped.keys()]).toEqual([
       "missing-local-file",
-      "youtube-unavailable",
+      "online-unavailable",
       "refresh-incomplete",
     ]);
   });
@@ -56,7 +56,6 @@ describe("music issue messages", () => {
 
   it("explains each native issue kind with its own message", () => {
     expect(musicIssueMessageKey("item-missing")).toBe("music.issueMessages.itemMissing");
-    expect(musicIssueMessageKey("youtube-embedding-blocked")).toBe("music.issueMessages.youtubeEmbeddingBlocked");
     expect(musicIssueMessageKey("relink-ambiguous")).toBe("music.issueMessages.relinkAmbiguous");
   });
 

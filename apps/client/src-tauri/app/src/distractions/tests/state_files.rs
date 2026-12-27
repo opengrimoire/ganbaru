@@ -303,6 +303,45 @@ fn stale_extension_status_is_disconnected() {
 }
 
 #[test]
+fn extension_status_keeps_the_last_known_music_access() {
+    let last_seen_at = DateTime::parse_from_rfc3339("2026-05-26T00:00:00.000Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    for (field, expected) in [
+        (
+            r#","youtubeAccess":true,"spotifyAccess":false"#,
+            [Some(true), Some(false)],
+        ),
+        (
+            r#","youtubeAccess":false,"spotifyAccess":true"#,
+            [Some(false), Some(true)],
+        ),
+        (
+            r#","youtubeAccess":null,"spotifyAccess":null"#,
+            [None, None],
+        ),
+        ("", [None, None]),
+    ] {
+        let contents = format!(
+            r#"{{"lastSeenAt":"2026-05-26T00:00:00.000Z","lastMessageType":"get_state"{field}}}"#
+        );
+        for (age_seconds, connected) in [(5, true), (3_600, false)] {
+            let status = extension_status_from_file_contents(
+                &contents,
+                last_seen_at + chrono::Duration::seconds(age_seconds),
+                None,
+            );
+            assert_eq!(status.connected, connected);
+            assert_eq!(
+                [status.youtube_access, status.spotify_access],
+                expected,
+                "{contents}"
+            );
+        }
+    }
+}
+
+#[test]
 fn previous_app_session_extension_status_is_disconnected() {
     let checked_at = DateTime::parse_from_rfc3339("2026-05-26T00:01:00.000Z")
         .unwrap()
@@ -360,4 +399,21 @@ fn an_oversized_extension_status_file_reads_as_disconnected_without_being_read_w
         Some("no extension connection has been recorded")
     );
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn an_extension_contact_needs_a_valid_time_and_a_message_type() {
+    let contact = super::super::state_files::extension_contact(
+        r#"{"lastSeenAt":"2026-05-26T00:00:05.000Z","lastMessageType":"get_state"}"#,
+    )
+    .unwrap();
+    assert_eq!(contact.message_type, "get_state");
+    assert_eq!(contact.at.to_rfc3339(), "2026-05-26T00:00:05+00:00");
+    for contents in [
+        "",
+        r#"{"lastSeenAt":"yesterday","lastMessageType":"get_state"}"#,
+        r#"{"lastSeenAt":"2026-05-26T00:00:05.000Z","lastMessageType":null}"#,
+    ] {
+        assert!(super::super::state_files::extension_contact(contents).is_none());
+    }
 }

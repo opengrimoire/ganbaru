@@ -11,7 +11,9 @@ import type {
   RecurrenceConfig,
   RecurringScope,
 } from "$lib/calendar/types";
-import type { Project } from "$lib/projects/types";
+import { eventPlace, eventPlaceIds, NO_EVENT_PLACE, sameEventPlace, type EventPlace } from "$lib/calendar/event-place";
+import { eventDefaultsForPlace } from "$lib/projects/event-defaults";
+import type { EventDefaults, EventDefaultValues, Project, ProjectGroup } from "$lib/projects/types";
 import type { CalendarTimeFormat } from "$lib/stores/preference-options";
 import {
   projectDefaultIdleTimeoutMinutes,
@@ -44,7 +46,10 @@ type PomodoroPreset = "adaptive" | "creative" | "balanced" | "deep" | "extended"
 const DEFAULT_PRESET_RHYTHM = COUNT_PRESET_RHYTHMS[DEFAULT_POMODORO_PRESET_KEY];
 
 export interface EventPanelSessionProjects {
+  readonly projects: readonly Project[];
+  readonly eventDefaults: readonly EventDefaults[];
   projectById(id: string | undefined): Project | undefined;
+  groupById(id: string | undefined): ProjectGroup | undefined;
 }
 
 export interface EventPanelSessionOptions {
@@ -63,7 +68,7 @@ export interface EventPanelSessionOptions {
 export interface EventPanelHeavyLoadToken {
   generation: number;
   openedEventId: string;
-  projectId: string | undefined;
+  place: EventPlace;
 }
 
 export function eventPanelHeavyLookupId(event: Pick<CalendarEvent, "id" | "recurringParentId">): string {
@@ -78,7 +83,8 @@ export class EventPanelSessionController {
   startDate = $state("");
   endDate = $state("");
   color = $state<EventColor>();
-  projectId = $state<string>();
+  /** Project or group the event belongs to, if any. */
+  place = $state.raw<EventPlace>(NO_EVENT_PLACE);
   environmentId = $state<string>();
   playlistId = $state<string>();
   description = $state("");
@@ -243,7 +249,7 @@ export class EventPanelSessionController {
     this.titleRestored = false;
     this.assignTimes(event.start, event.end);
     this.color = event.color;
-    this.projectId = event.projectId;
+    this.place = eventPlace(event);
     this.environmentId = event.environmentId;
     this.playlistId = event.playlistId;
     this.recurrence = event.recurrence ? { ...event.recurrence } : undefined;
@@ -285,12 +291,14 @@ export class EventPanelSessionController {
     this.title = createData.title ?? "";
     this.assignTimes(initialStart, initialEnd);
     this.color = createData.color;
-    this.projectId = createData.projectId;
+    this.place = eventPlace(createData);
     this.environmentId = createData.environmentId;
     this.playlistId = createData.playlistId;
     this.description = createData.description ?? "";
     this.recurrence = createData.recurrence ? { ...createData.recurrence } : undefined;
-    this.applyPomodoroConfigDraft(createData.pomodoroConfig, true);
+    // A present key without a config means the defaults of the event turn Focus off.
+    const focusChosenOff = "pomodoroConfig" in createData && !(createData.allDay ?? initialAllDay);
+    this.applyPomodoroConfigDraft(createData.pomodoroConfig, !focusChosenOff);
     this.applyNotifications(createData.notifications ?? [0]);
     this.allDay = createData.allDay ?? initialAllDay;
     this.dateTime.resetAllDayStash();
@@ -318,7 +326,7 @@ export class EventPanelSessionController {
     return {
       generation: this.heavyLoadGeneration,
       openedEventId,
-      projectId: this.projectId,
+      place: this.place,
     };
   }
 
@@ -358,11 +366,11 @@ export class EventPanelSessionController {
   completeHeavyLoad(token: EventPanelHeavyLoadToken, fullEvent: CalendarEvent): boolean {
     if (!this.isCurrentHeavyLoad(token)) return false;
     this.fullEvent = fullEvent;
-    this.applyHeavyEvent(fullEvent, this.projectId !== token.projectId);
+    this.applyHeavyEvent(fullEvent, !sameEventPlace(this.place, token.place));
     return true;
   }
 
-  applyHeavyEvent(fullEvent: CalendarEvent, preserveProjectSelection = false): void {
+  applyHeavyEvent(fullEvent: CalendarEvent, preservePlace = false): void {
     if (this.titleShortened) {
       this.titleRestored = fullEvent.title !== this.title;
       this.title = fullEvent.title;
@@ -375,8 +383,8 @@ export class EventPanelSessionController {
     }
     this.locationShortened = false;
     this.description = fullEvent.description ?? "";
-    if (!preserveProjectSelection) {
-      this.projectId = fullEvent.projectId;
+    if (!preservePlace) {
+      this.place = eventPlace(fullEvent);
       this.environmentId = fullEvent.environmentId;
       this.playlistId = fullEvent.playlistId;
     }
@@ -397,51 +405,56 @@ export class EventPanelSessionController {
     this.assignTimes(start, end);
   }
 
-  handleProjectSelect(nextProjectId: string | undefined): void {
-    this.projectId = nextProjectId;
-    const selectedProject = this.options.projects.projectById(nextProjectId);
-    this.environmentId = selectedProject?.workEnvironmentId;
-    this.playlistId = selectedProject?.focusPlaylistId;
-    if (!selectedProject) {
-      this.emitChange();
-      return;
-    }
+  /**
+   * Moves the draft to a project, a group, or neither, and copies the event defaults saved for that place. Taking an
+   * existing event out of its project or group only clears it.
+   */
+  handlePlaceSelect(place: EventPlace): void {
+    const previousDefaultName = this.options.mode() === "create"
+      ? eventDefaultsForPlace(this.options.projects, this.place)?.defaultEventName
+      : undefined;
+    this.place = place;
+    const project = place.kind === "project" ? this.options.projects.projectById(place.id) : undefined;
+    this.environmentId = project?.workEnvironmentId;
+    this.playlistId = project?.focusPlaylistId;
+    const owner = place.kind === "group" ? this.options.projects.groupById(place.id) : project;
+    if (owner) this.color = owner.color;
+    const appliesDefaults = place.kind !== "none" || this.options.mode() === "create";
+    const defaults = appliesDefaults ? eventDefaultsForPlace(this.options.projects, place) : undefined;
+    // A name the previous place filled in was not typed, so the name of the new place takes over.
+    if (defaults?.defaultEventName && this.title === previousDefaultName) this.title = "";
+    if (defaults) this.applyEventDefaults(defaults);
+    this.emitChange();
+  }
+
+  private applyEventDefaults(defaults: EventDefaultValues): void {
     this.title = projectDefaultEventTitleForSelection({
       currentTitle: this.title,
-      defaultEventName: selectedProject.defaultEventName,
+      defaultEventName: defaults.defaultEventName,
     });
-    this.color = selectedProject.color;
+    const activeEdit = this.options.mode() === "edit" && this.options.lockStartControls();
     if (projectAllDayDefaultForSelection({
       mode: this.options.mode(),
       allDay: this.allDay,
-      activeEdit: this.options.mode() === "edit" && this.options.lockStartControls(),
-      defaultEventTimeMode: selectedProject.defaultEventTimeMode,
-      defaultEventDurationMinutes: selectedProject.defaultEventDurationMinutes,
+      activeEdit,
+      defaultEventTimeMode: defaults.defaultEventTimeMode,
+      defaultEventDurationMinutes: defaults.defaultEventDurationMinutes,
     })) {
       this.dateTime.applyAllDayDefault();
     }
-    if (!this.allDay) {
-      const duration = projectDurationDefaultForSelection({
-        mode: this.options.mode(),
-        allDay: this.allDay,
-        activeEdit: this.options.mode() === "edit" && this.options.lockStartControls(),
-        defaultEventTimeMode: selectedProject.defaultEventTimeMode,
-        defaultEventDurationMinutes: selectedProject.defaultEventDurationMinutes,
-      });
-      if (duration !== null) this.addDuration(duration);
-      const idleTimeoutMinutes = projectDefaultIdleTimeoutMinutes(
-        selectedProject,
-        this.globalFocusIdleDefaults(),
-      );
-      this.applyPomodoroConfigDraft(
-        projectDefaultPomodoroConfig(selectedProject, idleTimeoutMinutes),
-        false,
-      );
-      this.idleTimeoutEnabled = idleTimeoutMinutes !== null;
-      this.idleTimeoutMinutesDraft = idleTimeoutMinutes
-        ?? this.options.preferences().idleThresholdMinutes;
-    }
-    this.emitChange();
+    if (this.allDay) return;
+    const duration = projectDurationDefaultForSelection({
+      mode: this.options.mode(),
+      allDay: this.allDay,
+      activeEdit,
+      defaultEventTimeMode: defaults.defaultEventTimeMode,
+      defaultEventDurationMinutes: defaults.defaultEventDurationMinutes,
+    });
+    if (duration !== null) this.addDuration(duration);
+    const idleTimeoutMinutes = projectDefaultIdleTimeoutMinutes(defaults, this.globalFocusIdleDefaults());
+    this.applyPomodoroConfigDraft(projectDefaultPomodoroConfig(defaults, idleTimeoutMinutes), false);
+    this.idleTimeoutEnabled = idleTimeoutMinutes !== null;
+    this.idleTimeoutMinutesDraft = idleTimeoutMinutes ?? this.options.preferences().idleThresholdMinutes;
   }
 
   currentPayloadInput(): EventPanelPayloadInput {
@@ -452,7 +465,7 @@ export class EventPanelSessionController {
       endDate: this.endDate,
       endTime: this.endTime,
       color: this.color,
-      projectId: this.projectId,
+      ...eventPlaceIds(this.place),
       linkedTaskIds: [],
       environmentId: this.environmentId,
       playlistId: this.playlistId,

@@ -39,14 +39,14 @@ SQLite owns structured application records and the Notes graph. Files own format
 
 ### Optional integrations
 
-Native coding-agent providers, browser blocking, YouTube, Android system services, sync, and future BYOK assistants all sit behind explicit adapters. Provider trust, browser installation, operating-system permission, or network reachability never widens application authority on its own. See [Integration boundaries](integrations.md).
+Native coding-agent providers, browser blocking, YouTube, Spotify, Android system services, sync, and future BYOK assistants all sit behind explicit adapters. Provider trust, browser installation, operating-system permission, or network reachability never widens application authority on its own. See [Integration boundaries](integrations.md).
 
 ## Technology choices
 
 - **Svelte 5 with runes** gives local reactive state without an external state manager.
 - **Vite** builds separate desktop and mobile entry graphs from one frontend workspace.
 - **Tailwind CSS and shared primitives in `components/ui/`** give reusable UI foundations. Ganbaru owns its product-specific components.
-- **Tauri v2** supplies the native shell, the command boundary, platform configuration, and desktop or mobile composition.
+- **Tauri v2** supplies the native shell, the command boundary, platform configuration, and desktop or mobile composition. A [GPUI desktop interface](../gpui/README.md) is planned.
 - **Rust** owns SQLite, filesystem safety, provider processes, media playback, native messaging, platform services, and bounded background work.
 - **SQLx with SQLite** gives the canonical structured store and embedded timestamped migrations.
 - **Turborepo over pnpm workspaces** coordinates frontend tasks. Cargo owns the Rust workspace.

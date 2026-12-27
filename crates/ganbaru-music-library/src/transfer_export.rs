@@ -4,6 +4,7 @@ use super::transfer::TransferBinding;
 use super::transfer_codec::{MAX_CHILD_ROWS, MAX_MEMBERSHIPS, MAX_PLAYLISTS, validation};
 use super::transfer_read::{ITEM_TEXT_COLUMNS, TransferReadBudget};
 use super::*;
+use ganbaru_sync::domains::music::spotify_track_id;
 use sqlx::{Sqlite, Transaction};
 use std::collections::{BTreeMap, HashMap};
 
@@ -82,6 +83,7 @@ pub(super) async fn snapshot_with_budget(
                 identity_key: item.identity_key,
                 source_kind: item.source_kind,
                 youtube_video_id: item.youtube_video_id,
+                spotify_image_id: item.spotify_image_id,
                 title: item.title_override.unwrap_or(item.original_title),
                 artist: item.artist_override.unwrap_or(item.original_artist),
                 album: item.album_override.unwrap_or(item.original_album),
@@ -218,6 +220,8 @@ pub(super) fn m3u(
             let item = &membership.item;
             let path = if let Some(video_id) = &item.youtube_video_id {
                 Some(format!("https://www.youtube.com/watch?v={video_id}"))
+            } else if let Some(track_id) = spotify_track_id(&item.identity_key) {
+                Some(format!("https://open.spotify.com/track/{track_id}"))
             } else {
                 item.locations.iter().find_map(|location| {
                     if location.availability != MusicLocationAvailability::Available {

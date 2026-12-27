@@ -197,7 +197,7 @@ Checks:
 
 **Assets per space.** Asset files are stored once per vault. A hub serves an asset for a space only while that space reaches it (see [Spaces and binds](../../algorithms/sync/spaces.md#assets)).
 
-- An asset the space does not reach gets the answer of an absent file. An upload of such a file is received and verified again, so no request can probe another space's files.
+- An asset the space does not reach gets the answer of an absent file. An upload of such a file is received and verified again. So a request cannot list or read files of another space. A member who already has the exact file can learn that the other device has it too.
 - A shared space takes uploads only from devices with an active writer in it.
 - A client or relay pass moves only the assets its space reaches, so a space's relay never holds another space's files.
 

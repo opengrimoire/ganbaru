@@ -1,6 +1,6 @@
 # Anti-distraction browser integration
 
-The Chromium extension is a small enforcement and status client for the local Ganbaru application. A Firefox adapter should later implement the same product behavior.
+The Chromium extension is the browser companion for Ganbaru focus sessions. It blocks distracting websites, shows the session status, and plays YouTube and Spotify focus music in tabs that it opens. All of this stays in one extension, and every part must be allowed in the Chrome Web Store. A Firefox adapter should later implement the same product behavior.
 
 ## Responsibilities
 
@@ -12,15 +12,16 @@ The extension:
 - Redirects blocked top-level navigation to an extension-owned block page.
 - Rechecks open tabs when rules, phase, or budget state changes.
 - Reports bounded diagnostics and normalized block events.
+- Controls one tab for YouTube and one for Spotify, when Music asks for it.
 
-It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. It requests no host access. Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension still cannot read or change page content.
+It does not reproduce the settings editor, inspect all traffic, inject UI into arbitrary pages, or contact a remote Ganbaru service. It installs without access to the content of any site. The only access it can ask for is `https://www.youtube.com/*` and `https://open.spotify.com/*`. Each has its own switch in the popup, so blocking alone never asks, and one service never asks for the other. The extension reports that access to the app, which [guides the user to the switch](../music/playback.md#turning-on-a-service). Tab URLs come from the `tabs` permission and navigation events from `webNavigation`, so a compromised extension cannot read or change the content of any other site.
 
 ## Native messaging
 
 Messages are typed JSON with a 1 MiB request bound, and the host validates every field before use.
 
 - An unknown message type returns an error reason and applies no state.
-- There is no protocol version, because the extension and host ship from the same source. The wire schema lives in source (`crates/ganbaru-native-messaging/`).
+- Blocker messages have no protocol version, because the extension and host ship from the same source. The wire schema lives in source (`crates/ganbaru-native-messaging/`).
 - The extension treats an error or a missing response as not blocked, so a broken connection fails visibly (disconnected status) and open.
 - The host never opens the vault. It writes normalized block events to a bounded device-local spool, and the app validates them and moves them into the vault database when this device may write Distractions.
 
@@ -31,7 +32,7 @@ The desktop app sets up its own side of the connection. When the user opens the 
 - After setup, each app start refreshes both, so an update reaches the browser the next time it loads the extension.
 - Browsers installed through Snap or Flatpak are not supported. Nothing removes the registration on uninstall yet.
 
-The app can tell only whether the extension has connected, not whether a browser holds it. Setup therefore says it is connected, that it connected before, or shows the steps. It never claims the extension is missing and never blocks the tour.
+The app can tell only whether the extension has connected, not whether a browser holds it. Setup therefore says it is connected, that it connected before, or shows the steps. It never claims the extension is missing and never blocks the tour. Settings shows the connection only when the extension is not connected or the status cannot be read.
 
 ## Connection and stale state
 
@@ -45,6 +46,21 @@ If the host is unavailable, the popup says that it cannot connect, and the exten
 - Browser start triggers a fresh state request.
 - The extension polls every 30 seconds, so app start and phase changes arrive without a browser restart.
 - Opening the popup asks for fresh state. Open tabs are reevaluated when the phase or the rules changed.
+
+## Music tabs
+
+The extension plays the YouTube and Spotify entries of the [Music queue](../music/playback.md#online-playback) in one pinned tab for each service. The native Music session decides what plays, and the extension only follows it.
+
+- The extension puts its script only in the tabs that it opened, and in the short-lived tab that reads names. It never touches a YouTube or Spotify tab that the user opened.
+- The scripts run in the isolated world of the browser.
+- On YouTube, the script uses the media element for play, pause, position, volume, and speed. It reads the title, the channel, and the error screen, and never presses a button of the page.
+- Spotify exposes no media element, so the script uses the buttons and sliders that the page shows. It reads the title, the artist, the cover, and the position from the page.
+- During an ad, the scripts only play, pause, and set the volume that the user chose.
+- The extension does not disguise itself. The small footprint lowers the risk of a reaction from a service, but nobody can rule it out.
+- The blocker allows a music tab only while it shows what the app plays. Any other page in that tab follows the normal rules, and other tabs of the service stay blocked.
+- The usage time of a website counts only the focused tab, so music in a background tab uses no limit.
+
+These messages have a protocol version. An older extension gets a clear request to update instead of a silent failure. The connection rules live in [Application security boundaries](../../data/security/application-boundaries.md#music-tab-endpoint).
 
 ## Block page
 
@@ -69,7 +85,7 @@ The extension evaluates only `http` and `https` pages. Its own pages, browser se
 
 The host receives only the origin and path of a page, because the extension removes query strings, fragments, and credentials first. The host stores only normalized hosts. The extension keeps the original URL of a blocked tab in browser session storage, which never goes to disk, so it can restore the tab when the block ends.
 
-Basic blocking collects no page content. A future content script would run only on documented domains and return the minimum local metadata that a user-enabled rule needs. Private browsing stays off unless the user enables the extension there. Multiple browser profiles connect as separate clients.
+Blocking collects no page content. Any content script runs only on documented domains and returns the minimum local metadata that the feature needs. Private browsing stays off unless the user enables the extension there. Multiple browser profiles connect as separate clients.
 
 ## Planned tab actions
 

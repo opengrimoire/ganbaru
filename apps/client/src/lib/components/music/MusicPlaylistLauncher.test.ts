@@ -44,7 +44,7 @@ const playbackEntry: MusicPlaylistPlaybackEntry = {
   itemId: "item-1",
   identityKey: "local:item-1",
   sourceKind: "local-file",
-  youtubeVideoId: null,
+  youtubeVideoId: null, spotifyTrackId: null, spotifyImageId: null,
   youtubeResolutionState: null,
   title: "Track",
   originalArtworkIdentity: null,

@@ -172,6 +172,35 @@ describe("Select floating interaction", () => {
     expect(document.activeElement?.textContent).toContain("Automatic");
   });
 
+  it("keeps an option with an unavailable reason reachable and explained, but never selects it", async () => {
+    const form = createHost();
+    const onChange = vi.fn();
+    component = mount(Select, {
+      target: form,
+      props: {
+        inline: true, ariaLabel: "Language", value: "en", onChange,
+        options: [
+          { value: "en", label: "English" },
+          { value: "fr", label: "French", summary: "Français", unavailableReason: "Bientôt disponible." },
+        ],
+      },
+    });
+    form.querySelector<HTMLButtonElement>("button")?.click();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-selected")).toBe("true"));
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    const french = document.activeElement as HTMLButtonElement;
+
+    expect(french.textContent).toContain("French");
+    expect(french.getAttribute("aria-disabled")).toBe("true");
+    expect(french.dataset.appTooltip).toBe("Bientôt disponible.");
+    expect(french.querySelector("[title]")).toBeNull();
+    expect(document.getElementById(french.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Bientôt disponible.");
+    french.click();
+    await tick();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(root.querySelector('[role="listbox"]')).not.toBeNull();
+  });
+
   it("does not select an unavailable search result with Enter", async () => {
     const form = createHost();
     const onChange = vi.fn();

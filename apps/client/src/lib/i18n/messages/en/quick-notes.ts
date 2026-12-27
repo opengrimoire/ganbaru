@@ -6,7 +6,7 @@ export const quickNotes = {
   clearSearch: "Clear search",
   collection: {
     active: "All",
-    archive: "Archive",
+    archive: "Archived quick notes",
     trash: "Trash",
   },
   defaultTags: {
@@ -116,6 +116,8 @@ export const quickNotes = {
     closeFormatting: "Close text formatting",
     edited: (when: string) => `Edited ${when}`,
     copied: "Now editing the copy",
+    textCopied: "Text copied",
+    copyTextFailed: "Could not copy the text",
   },
   checklist: {
     show: "Show checkboxes",
@@ -248,7 +250,8 @@ export const quickNotes = {
     emptyTrash: "Empty Trash",
     undo: "Undo",
     loadMore: "Load more quick notes",
-    copy: "Make a copy",
+    copyText: "Copy text",
+    duplicate: "Duplicate",
   },
   appearance: {
     label: "Color and background",

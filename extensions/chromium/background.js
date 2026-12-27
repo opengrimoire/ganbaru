@@ -1,6 +1,8 @@
 import { HOST_NAME } from "./host-config.js";
 import { createActiveUsageTracker } from "./active-usage.js";
 import { decisionUrl, hostFromUrl, isSupportedPageUrl } from "./page-url.js";
+import { withMusicAccess } from "./music-access.js";
+import { createMusicPlayer } from "./music-player.js";
 
 const BLOCKED_PAGE_STORAGE_PREFIX = "blockedPage:";
 const ACTIVE_USAGE_STORAGE_KEY = "activeUsage";
@@ -8,10 +10,12 @@ const USAGE_IDLE_THRESHOLD_SECONDS = 60;
 const BLOCKED_PAGE_RELEASE_CONFIRMATION_MS = 3000;
 const recentRedirects = new Map();
 let lastEnforcementStateKey = "";
+const musicPlayer = createMusicPlayer({ browser: chrome, hostName: HOST_NAME });
 
-function sendNativeMessage(message) {
+async function sendNativeMessage(message) {
+  const report = await withMusicAccess(chrome.permissions, message);
   return new Promise((resolve) => {
-    chrome.runtime.sendNativeMessage(HOST_NAME, message, (response) => {
+    chrome.runtime.sendNativeMessage(HOST_NAME, report, (response) => {
       const error = chrome.runtime.lastError;
       if (error) {
         resolve({
@@ -70,11 +74,13 @@ async function clearActiveUsage() {
 }
 
 /**
- * Rechecks the open tabs when the session or the rules changed since the last answer.
+ * Rechecks the open tabs when the session or the rules changed since the last answer, and connects
+ * the music player when the app waits for one.
  *
  * @param {Record<string, unknown> | undefined} status Answer of the native host.
  */
 function applyStatus(status) {
+  if (status?.player_endpoint === true) musicPlayer.connect();
   const nextEnforcementStateKey = [
     status?.active === true ? "1" : "0",
     status?.paused === true ? "1" : "0",
@@ -291,7 +297,7 @@ function blockedPageUrl(blockedPageId) {
 async function decideAndRedirect(tabId, url) {
   if (!isSupportedPageUrl(url)) return;
   const host = hostFromUrl(url);
-  if (!host) return;
+  if (!host || musicPlayer.ownsPage(tabId, url)) return;
   const redirectKey = `${tabId}:${url}`;
   const lastRedirectAtMs = recentRedirects.get(redirectKey);
   if (typeof lastRedirectAtMs === "number" && Date.now() - lastRedirectAtMs < 3000) return;
@@ -300,6 +306,9 @@ async function decideAndRedirect(tabId, url) {
   applyStatus(decision);
 
   if (!decision || decision.blocked !== true) return;
+  // The player may have sent its tab to the next song while the decision was on its way.
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || musicPlayer.ownsPage(tabId, tab.pendingUrl ?? tab.url)) return;
   recentRedirects.set(redirectKey, Date.now());
   if (recentRedirects.size > 100) {
     const cutoff = Date.now() - 10_000;
@@ -400,11 +409,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return false;
 });
 
-void sendNativeMessage({ type: "get_state" }).then(applyStatus);
+/** Tells the app the current state at once instead of at the next poll. */
+function reportState() {
+  void sendNativeMessage({ type: "get_state" }).then(applyStatus);
+}
+
+chrome.permissions.onAdded.addListener(reportState);
+chrome.permissions.onRemoved.addListener(reportState);
+
+reportState();
 void refreshActiveUsage();
 chrome.alarms.create("ganbaru-state-poll", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== "ganbaru-state-poll") return;
   void refreshActiveUsage({ forceFlush: true });
-  void sendNativeMessage({ type: "get_state" }).then(applyStatus);
+  reportState();
 });

@@ -14,6 +14,10 @@ pub const DEFAULT_CATCH_UP_WINDOW: Duration = Duration::from_secs(30 * 24 * 60 *
 /// Longest catch-up window a relay accepts.
 pub const MAX_CATCH_UP_WINDOW: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
+/// Most bytes of key epoch entries a space keeps: 16 of the largest size. The entries of ended
+/// windows are dropped, so this bounds the ones registered within one window.
+pub const MAX_SPACE_EPOCH_ENTRY_BYTES: i64 = 8 * 1024 * 1024;
+
 /// How long a credential outlives its epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EpochPolicy {
@@ -124,9 +128,21 @@ impl RelayStore {
         })
     }
 
-    /// Closes every epoch of `space` whose catch-up window ended by `now_ms`.
+    /// Closes every epoch of `space` whose catch-up window ended by `now_ms`, and drops the
+    /// entries only those epochs read.
     pub(super) async fn close_ended_epochs(&self, space: &SpaceId, now_ms: i64) -> StoreResult<()> {
         let mut connection = self.pool.acquire().await?;
+        self.close_ended_epochs_in(&mut connection, space, now_ms)
+            .await
+    }
+
+    /// [`Self::close_ended_epochs`] on `connection`.
+    pub(super) async fn close_ended_epochs_in(
+        &self,
+        connection: &mut SqliteConnection,
+        space: &SpaceId,
+        now_ms: i64,
+    ) -> StoreResult<()> {
         let ended: Option<i64> = sqlx::query_scalar(
             "SELECT MAX(epoch) - 1 FROM relay_epochs WHERE space_id = ? AND epoch > 1 \
              AND registered_at_ms <= ?",
@@ -135,15 +151,54 @@ impl RelayStore {
         .bind(now_ms.saturating_sub(self.window_ms()))
         .fetch_one(&mut *connection)
         .await?;
-        match ended {
-            Some(ended) => close_through(&mut connection, space, epoch_from_sql(ended)).await,
-            None => Ok(()),
+        if let Some(ended) = ended {
+            close_through(connection, space, epoch_from_sql(ended)).await?;
         }
+        drop_unread_entries(connection, space).await
     }
 
     fn window_ms(&self) -> i64 {
         i64::try_from(self.epochs.catch_up_window.as_millis()).unwrap_or(i64::MAX)
     }
+}
+
+/// Drops the entries of `space` that no credential reads: those of epochs before the current one
+/// whose previous epoch is closed. The current entry stays, because the anchor compares it with
+/// its own. The access keys stay.
+async fn drop_unread_entries(
+    connection: &mut SqliteConnection,
+    space: &SpaceId,
+) -> StoreResult<()> {
+    sqlx::query(
+        "UPDATE relay_epochs SET entry = NULL \
+         WHERE space_id = ?1 AND entry IS NOT NULL \
+           AND epoch < (SELECT current_epoch FROM relay_spaces WHERE space_id = ?1) \
+           AND epoch <= (SELECT closed_through FROM relay_spaces WHERE space_id = ?1) + 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// Refuses when the entries of `space` take more than [`MAX_SPACE_EPOCH_ENTRY_BYTES`].
+pub(super) async fn require_entry_room(
+    connection: &mut SqliteConnection,
+    space: &SpaceId,
+) -> StoreResult<()> {
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(length(entry)), 0) FROM relay_epochs WHERE space_id = ?",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_one(&mut *connection)
+    .await?;
+    if stored > MAX_SPACE_EPOCH_ENTRY_BYTES {
+        return refuse(
+            RelayRefusalCode::AuthorizationFull,
+            "key epoch entries are full",
+        );
+    }
+    Ok(())
 }
 
 async fn close_through(

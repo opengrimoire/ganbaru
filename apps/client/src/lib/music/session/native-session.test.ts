@@ -3,10 +3,10 @@ import { parseNativeMusicEffect, parseNativeMusicFrame, parseNativeMusicNotice, 
 
 const source = { kind: "local-file", identity: "root:music/árbol.flac", originalInput: "árbol.flac", title: "Árbol", path: null, artworkPath: null, startMs: 20, endMs: 90 };
 const entry = { source, itemId: "item", membershipId: "membership", backend: "native-audio", availability: "available",
-  enabled: true, weight: "normal", snoozedUntil: null, snoozedIndefinitely: false, embeddingBlocked: false, bound: false,
+  enabled: true, weight: "normal", snoozedUntil: null, snoozedIndefinitely: false, bound: false,
   phaseAllowed: true, skipRanges: [{ startMs: 30, endMs: 40 }], volume: null, rate: null };
 const snapshot = { sessionId: "session", revision: 2, generation: 1, queueRevision: 1, currentIndex: 0, currentSource: source,
-  backend: "native-audio", status: "paused", positionMs: 20, durationMs: 100, volume: 0.7, muted: false, rate: 1,
+  backend: "native-audio", ad: false, tabPlayers: { youtube: "waiting", spotify: "waiting" }, status: "paused", positionMs: 20, durationMs: 100, volume: 0.7, muted: false, rate: 1,
   order: "mix", repeatMode: "all", owner: "manual", context: null, playlistId: "playlist", queueName: "Music",
   canPrevious: false, canNext: true, issue: "interrupted", error: null, reviewCheckpointId: null, queue: [entry] };
 
@@ -46,10 +46,26 @@ describe("native Music response validation", () => {
   });
 
   it("preserves source generations and explicit browser load intent", () => {
-    expect(parseNativeMusicEffect({ kind: "load", sessionId: "session", generation: 4, source: { ...source, kind: "youtube-video", videoId: "video", playlistId: null },
+    expect(parseNativeMusicEffect({ kind: "load", sessionId: "session", generation: 4, source,
       backend: "browser", positionMs: 20, autoplay: false, volume: 0.5, muted: true, rate: 1 })).toMatchObject({ generation: 4, autoplay: false, muted: true });
     expect(() => parseNativeMusicEffect({ kind: "seek", generation: 4, positionMs: -1 })).toThrow("integer");
     expect(() => parseNativeMusicEffect({ kind: "advance-native-queue", generation: 4 })).toThrow("enum");
+  });
+
+  it("reads the YouTube tab backend with its channel state, advertisement, and issues", () => {
+    const parsed = parseNativeMusicSnapshot({ ...snapshot, backend: "youtube-tab", ad: true, tabPlayers: { youtube: "connected", spotify: "waiting" },
+      issue: "youtube-attention", queue: [{ ...entry, backend: "youtube-tab" }] });
+    expect(parsed).toMatchObject({ backend: "youtube-tab", ad: true, tabPlayers: { youtube: "connected", spotify: "waiting" }, issue: "youtube-attention" });
+    expect(parsed.queue?.[0].backend).toBe("youtube-tab");
+    for (const issue of ["youtube-player-unavailable", "youtube-extension-outdated", "youtube-access-needed", "youtube-player-unresponsive",
+      "spotify-player-unavailable", "spotify-extension-outdated", "spotify-access-needed", "spotify-attention", "spotify-player-unresponsive"]) {
+      expect(parseNativeMusicSnapshot({ ...snapshot, issue }).issue).toBe(issue);
+    }
+    for (const spotify of ["unsupported", "waiting", "outdated", "access-needed", "attention", "cooldown"]) {
+      expect(parseNativeMusicSnapshot({ ...snapshot, tabPlayers: { youtube: "waiting", spotify } }).tabPlayers).toEqual({ youtube: "waiting", spotify });
+    }
+    expect(() => parseNativeMusicSnapshot({ ...snapshot, tabPlayers: { youtube: "waiting", spotify: "ready" } })).toThrow("enum");
+    expect(() => parseNativeMusicSnapshot({ ...snapshot, ad: null })).toThrow();
   });
 
   it("rejects unbounded effects and malformed stream identity, sequence, or snapshot", () => {

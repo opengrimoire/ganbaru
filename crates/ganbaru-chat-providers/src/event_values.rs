@@ -24,6 +24,17 @@ pub(crate) fn bounded_text(value: &str, max_bytes: usize) -> String {
     value[..end].to_string()
 }
 
+/// Largest subject text shown in an approval panel. Longer values are cut and marked.
+const MAX_SUBJECT_BYTES: usize = 16 * 1024;
+
+/// The text of an approval subject and whether it was cut to [`MAX_SUBJECT_BYTES`].
+pub(crate) fn bounded_subject(value: &str) -> (String, bool) {
+    (
+        bounded_text(value, MAX_SUBJECT_BYTES),
+        value.len() > MAX_SUBJECT_BYTES,
+    )
+}
+
 /// A copy of `value` that is safe to keep: bounded in size and depth, and without entries whose
 /// names suggest a secret.
 pub(crate) fn safe_shape(value: &Value) -> VersionedJson {

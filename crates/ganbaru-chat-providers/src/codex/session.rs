@@ -2,6 +2,7 @@
 
 use super::capacity_retry::{CodexRetryResources, begin_capacity_retry};
 use super::normalizer::{CodexEventNormalizer, CodexRouteState};
+use super::permission_subject::permission_subject;
 use super::transport::{
     CodexInboundMessage, CodexRpcClient, CodexRpcFailure, OVERSIZED_MESSAGE_ERROR,
 };
@@ -225,13 +226,11 @@ async fn route_server_request(
             let title = text(object, "command")
                 .map(|value| bounded_text(value, MAX_REQUEST_TEXT_BYTES))
                 .unwrap_or_else(|| "Run command".to_string());
-            let detail =
-                text(object, "reason").map(|value| bounded_text(value, MAX_REQUEST_TEXT_BYTES));
             approval_request(
                 &provider_request_id,
                 CanonicalRequestKind::CommandExecution,
                 title,
-                detail,
+                command_approval_detail(object),
                 approval_display(method, object),
                 CodexApprovalResponse::Decision,
                 json!({
@@ -434,7 +433,8 @@ pub(super) struct CodexApprovalDisplay {
 /// A command shows its text and working directory. A file change that names `grantRoot` asks for
 /// writes under that root for the rest of the session, so the root is shown as the subject and as
 /// the grant Allow for session gives; when the root cannot be shown in full, Allow for session is
-/// not offered.
+/// not offered. A permission request shows each access it asks for, and offers Allow for
+/// session only when the subject states all of them.
 pub(super) fn approval_display(method: &str, object: &Map<String, Value>) -> CodexApprovalDisplay {
     let mut display = CodexApprovalDisplay {
         subject: None,
@@ -471,9 +471,39 @@ pub(super) fn approval_display(method: &str, object: &Map<String, Value>) -> Cod
             }
             Some(_) => display.allow_session = false,
         },
+        "item/permissions/requestApproval" => {
+            display.subject = permission_subject(object);
+            display.allow_session = display
+                .subject
+                .as_ref()
+                .is_none_or(|subject| !subject.truncated);
+        }
         _ => {}
     }
     display
+}
+
+/// The detail of a command approval: the network host it asks for, when it names one, and the
+/// provider's reason.
+pub(super) fn command_approval_detail(object: &Map<String, Value>) -> Option<String> {
+    let network = object
+        .get("networkApprovalContext")
+        .and_then(Value::as_object)
+        .map(|context| {
+            let host = text(context, "host")
+                .filter(|host| !host.is_empty())
+                .unwrap_or("an unnamed host");
+            match text(context, "protocol") {
+                Some(protocol) => format!("Network access to {host} ({protocol})."),
+                None => format!("Network access to {host}."),
+            }
+        });
+    let detail = [network.as_deref(), text(object, "reason")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!detail.is_empty()).then(|| bounded_text(&detail, MAX_REQUEST_TEXT_BYTES))
 }
 
 fn approval_request(

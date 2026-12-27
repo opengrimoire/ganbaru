@@ -59,13 +59,7 @@ The app validates untrusted file and native responses before they become typed f
 
 The app WebView denies every frame source, so no remote or loopback page loads inside the WebView that holds the Tauri bridge.
 
-YouTube playback and link resolution run in separate native WebViews that the mobile media plugin owns:
-
-- They have no JavaScript interface and no injected scripts.
-- They deny file, content, geolocation, pop-up, and permission access.
-- They load only the Rust-built player page from an app-asset origin, and reach the app only through a message listener restricted to that origin and the main frame. Rust validates every command before it reaches the page.
-
-Android does not start the loopback Music server, and has no inline YouTube embed in the playlist builder.
+Android does not start the loopback Music server and does not play YouTube or Spotify.
 
 Release builds restrict the bridge scripts that Tauri injects to the `tauri.localhost` origins, and the build fails if the generated source changes shape. Debug builds keep every origin for the development server, and frame denial keeps those scripts out of embedded content.
 
@@ -75,7 +69,7 @@ The app WebView grants a permission request only for camera capture alone or mic
 
 Services, receivers, providers, and activities are non-exported unless an operating-system integration requires exposure. Internal broadcasts use an app-signature permission.
 
-- The Music playback service stays exported for system media controllers. Only the app and trusted controllers reach the media session. The app holds a binding to the running service, so another app cannot stop playback with `stopService`.
+- The Music playback service stays exported for system media controllers. Android lets every app send media button commands such as play and pause. Only the app and trusted controllers get the full media session. The app holds a binding to the running service, so another app cannot stop playback with `stopService`.
 - Notification actions and taps reach the app through immutable pending intents and non-exported components. The exported launcher ignores routing extras, so other apps cannot steer navigation.
 - The app opens only `content` URIs that another app serves from a document picker result, never file paths or the app's own providers.
 

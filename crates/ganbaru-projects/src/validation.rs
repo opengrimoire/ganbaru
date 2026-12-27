@@ -2,6 +2,7 @@ use super::models::*;
 use ganbaru_sync::domains::projects::{
     IMAGE_MAX_ZOOM, IMAGE_UNIT, MAX_ICON_NAME_CHARS, MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS,
 };
+use ganbaru_sync::manifest::vault::projects::NO_PROJECT_DEFAULTS_KEY;
 
 const PALETTE_SIZE: i64 = 32;
 const MAX_PROJECT_EVENT_DURATION_MINUTES: i64 = 24 * 60;
@@ -107,6 +108,8 @@ pub(super) fn validate_group_create(group: &ProjectGroupCreate) -> Result<(), St
     require_non_empty(&group.id, "id")?;
     require_non_empty(&group.name, "name")?;
     validate_color(group.color)?;
+    validate_image(&group.image)?;
+    validate_picture_icon(&group.icon)?;
     Ok(())
 }
 
@@ -125,6 +128,8 @@ pub(super) fn validate_project_create(project: &ProjectCreate) -> Result<(), Str
     validate_optional_group_id(project.group_id.as_deref())?;
     require_non_empty(&project.name, "name")?;
     validate_color(project.color)?;
+    validate_image(&project.image)?;
+    validate_picture_icon(&project.icon)?;
     validate_optional_text(&project.default_event_name, "default_event_name")?;
     validate_project_event_time_defaults(
         &project.default_event_time_mode,
@@ -171,17 +176,56 @@ pub(super) fn validate_project_update(project: &ProjectUpdate) -> Result<(), Str
     )?;
     validate_optional_identifier(&project.focus_playlist_id, "focus_playlist_id")?;
     validate_optional_identifier(&project.break_playlist_id, "break_playlist_id")?;
-    if project.music_assignments.is_some() != project.music_assignments_updated_at.is_some() {
-        return Err("music assignments and their timestamp must be provided together".to_string());
-    }
-    if project
-        .music_assignments_updated_at
-        .is_some_and(|value| value <= 0)
-    {
-        return Err("music_assignments_updated_at must be positive".to_string());
-    }
+    validate_music_assignments_stamp(
+        project.music_assignments.is_some(),
+        project.music_assignments_updated_at,
+    )?;
     validate_optional_identifier(&project.work_environment_id, "work_environment_id")?;
     validate_optional_identifier(&project.blocker_ruleset_id, "blocker_ruleset_id")?;
+    Ok(())
+}
+
+pub(super) fn validate_event_defaults_save(save: &EventDefaultsSave) -> Result<(), String> {
+    if let Some(group_id) = &save.group_id {
+        require_non_empty(group_id, "group_id")?;
+        if group_id == NO_PROJECT_DEFAULTS_KEY {
+            return Err("group_id names the defaults of events without a project".to_string());
+        }
+    }
+    validate_optional_text(&save.default_event_name, "default_event_name")?;
+    validate_project_event_time_defaults(
+        &save.default_event_time_mode,
+        save.default_event_duration_minutes,
+    )?;
+    validate_project_default_pomodoro(
+        &save.default_pomodoro_mode,
+        save.default_pomodoro_preset_key.as_deref(),
+        save.default_pomodoro_focus_minutes,
+        save.default_pomodoro_short_break_minutes,
+        save.default_pomodoro_long_break_minutes,
+        save.default_pomodoro_long_break_after_focus_count,
+    )?;
+    validate_project_default_idle_settings(
+        &save.default_idle_settings_source,
+        save.default_idle_threshold_minutes,
+    )?;
+    validate_music_assignments_stamp(
+        save.music_assignments.is_some(),
+        save.music_assignments_updated_at,
+    )
+}
+
+/// Music assignments and their positive timestamp arrive together or not at all.
+fn validate_music_assignments_stamp(
+    has_assignments: bool,
+    updated_at: Option<i64>,
+) -> Result<(), String> {
+    if has_assignments != updated_at.is_some() {
+        return Err("music assignments and their timestamp must be provided together".to_string());
+    }
+    if updated_at.is_some_and(|value| value <= 0) {
+        return Err("music_assignments_updated_at must be positive".to_string());
+    }
     Ok(())
 }
 

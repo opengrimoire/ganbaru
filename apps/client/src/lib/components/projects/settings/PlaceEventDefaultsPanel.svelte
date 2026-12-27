@@ -1,0 +1,132 @@
+<!--
+  @component
+  The editor of what a project group gives the events assigned to it, or of what events without a project start with.
+-->
+<script lang="ts">
+  import { onDestroy, untrack } from "svelte";
+  import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { userErrorMessage } from "$lib/i18n/user-errors";
+  import { completeMusicAssignmentDrafts, persistedMusicAssignmentDrafts } from "$lib/music/assignment-draft";
+  import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
+  import {
+    EMPTY_EVENT_DEFAULTS,
+    eventDefaultMusicOwner,
+    eventDefaultsForPlace,
+    type EventDefaultsTarget,
+  } from "$lib/projects/event-defaults";
+  import { createEventDefaultMusic } from "$lib/projects/settings/event-default-music.svelte";
+  import {
+    eventDefaultFieldsFromDraft,
+    eventDefaultsDraft,
+    eventDefaultsDraftDirty,
+  } from "$lib/projects/settings/project-draft";
+  import type { EventDefaultValues } from "$lib/projects/types";
+  import { useProjects } from "$lib/stores/projects.svelte";
+  import EventDefaultsForm from "./EventDefaultsForm.svelte";
+
+  let {
+    place,
+    title,
+    onClose,
+    onDirtyChange,
+  }: {
+    place: Exclude<EventDefaultsTarget, { kind: "project" }>;
+    title: string;
+    onClose: () => void;
+    onDirtyChange: (dirty: boolean) => void;
+  } = $props();
+
+  type SaveState = { phase: "idle" } | { phase: "saving" } | { phase: "failed"; error: string };
+
+  const { t } = getLocalization();
+  const projects = useProjects();
+  const music = createEventDefaultMusic({
+    available: platformHasCapability(BUILD_PLATFORM_PROFILE, "music.context-assignments"),
+    owner: () => eventDefaultMusicOwner(place),
+  });
+
+  const saved = $derived(eventDefaultsForPlace(projects, place) ?? EMPTY_EVENT_DEFAULTS);
+  /** The saved defaults the draft was opened with. */
+  let loaded = $state.raw<EventDefaultValues>(untrack(() => saved));
+  let draft = $state(eventDefaultsDraft(untrack(() => saved)));
+  let saveState = $state.raw<SaveState>({ phase: "idle" });
+
+  const dirty = $derived(eventDefaultsDraftDirty(loaded, draft) || music.dirty);
+
+  void untrack(() => music.load());
+
+  // A change made elsewhere reloads the draft while nothing here is unsaved.
+  $effect(() => {
+    if (saved === loaded || dirty || saveState.phase === "saving") return;
+    const next = saved;
+    untrack(() => {
+      loadDraft(next);
+      void music.load();
+    });
+  });
+
+  /** Reports the unsaved state without tracking what the parent reads while handling it. */
+  $effect(() => {
+    const unsaved = dirty;
+    untrack(() => onDirtyChange(unsaved));
+  });
+
+  onDestroy(() => {
+    music.stop();
+    onDirtyChange(false);
+  });
+
+  function loadDraft(source: EventDefaultValues): void {
+    loaded = source;
+    draft = eventDefaultsDraft(source);
+  }
+
+  function discard(): void {
+    if (saveState.phase === "saving") return;
+    loadDraft(saved);
+    music.discard();
+    saveState = { phase: "idle" };
+  }
+
+  async function save(): Promise<void> {
+    if (saveState.phase === "saving") return;
+    const fields = eventDefaultFieldsFromDraft(draft);
+    if (!fields.ok) {
+      saveState = { phase: "failed", error: t("projects.settings.invalidDuration") };
+      return;
+    }
+    const savedAssignments = music.dirty ? completeMusicAssignmentDrafts(music.assignments) : null;
+    saveState = { phase: "saving" };
+    try {
+      await projects.saveEventDefaults({
+        ...fields.value,
+        groupId: place.kind === "group" ? place.id : null,
+        ...(savedAssignments && {
+          musicAssignments: persistedMusicAssignmentDrafts(savedAssignments),
+          musicAssignmentsUpdatedAt: Date.now(),
+        }),
+      });
+    } catch (error) {
+      console.error("save event defaults failed", error);
+      saveState = { phase: "failed", error: userErrorMessage(error, t("projects.settings.defaultsSaveFailed")) };
+      return;
+    }
+    if (savedAssignments) music.markSaved(savedAssignments);
+    loadDraft(saved);
+    saveState = { phase: "idle" };
+  }
+</script>
+
+<EventDefaultsForm
+  bind:draft
+  draftReady
+  {dirty}
+  saving={saveState.phase === "saving"}
+  error={saveState.phase === "failed" ? saveState.error : null}
+  {title}
+  savedPreset={loaded.defaultPomodoroPresetKey}
+  {music}
+  onDiscard={discard}
+  {onClose}
+  onSave={() => { void save(); }}
+/>

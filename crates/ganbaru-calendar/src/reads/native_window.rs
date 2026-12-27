@@ -406,7 +406,9 @@ struct Selection {
 /// The window columns of a template, except its shortened title and location.
 const EVENT_COLUMNS_SQL: &str = r#"
            ce.id, ce.start_time, ce.end_time, ce.timezone,
-           ce.calendar_id, ce.project_id, ce.environment_id, ce.playlist_id, ce.color, ce.rrule,
+           ce.calendar_id, ce.project_id,
+           CASE WHEN ce.project_id IS NULL THEN ce.project_group_id END AS project_group_id,
+           ce.environment_id, ce.playlist_id, ce.color, ce.rrule,
            NULL AS notifications, NULL AS exceptions, ce.repeat_until,
            ce.all_day, ce.transparency, ce.status,
            CASE WHEN ce.url <> '' THEN 1 ELSE 0 END AS has_call_link,
@@ -489,6 +491,7 @@ fn admission_sql() -> String {
         "ce.timezone",
         "ce.calendar_id",
         "ce.project_id",
+        "ce.project_group_id",
         "ce.environment_id",
         "ce.playlist_id",
         "ce.rrule",

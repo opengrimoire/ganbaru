@@ -49,6 +49,8 @@
   size="large"
   dismissDisabled={controller.busy}
   onDismiss={onClose}
+  onClose={onClose}
+  footer={controller.mode === "export" || ((preview || m3u) && !controller.importResult) ? actions : undefined}
 >
     <div>
       {#if controller.importResult}
@@ -68,17 +70,17 @@
         <div class="mt-4 space-y-2"><label class="flex items-start gap-2 text-xs"><Checkbox bind:checked={controller.replaceItemDescriptions} disabled={controller.busy || controller.retryPending} class="mt-0.5" /><span>{t("music.builder.replaceImportedDescriptions")}</span></label>{#if preview.contextAssignmentCount > 0}<label class="flex items-start gap-2 text-xs"><Checkbox bind:checked={controller.importContextAssignments} disabled={controller.busy || controller.retryPending} class="mt-0.5" /><span>{t("music.builder.importAssignments", preview.contextAssignmentCount)}</span></label>{/if}</div>
       {:else if m3u}
         <p class="rounded-lg border border-warning/20 bg-warning/8 p-2.5 text-xs leading-relaxed text-muted-foreground">{t("music.builder.m3u8LossWarning")}</p>
-        <div class="preview-summary mt-3"><div class="preview-stat"><strong>{m3u.localCount}</strong><span>{t("music.builder.local")}</span></div><div class="preview-stat"><strong>{m3u.youtubeCount}</strong><span>{t("music.builder.youtube")}</span></div><div class="preview-stat"><strong>{controller.unresolvedM3uCount()}</strong><span>{t("music.builder.unresolvedPaths")}</span></div><div class="preview-stat"><strong>{m3u.unsupportedCount}</strong><span>{t("music.builder.unsupportedEntries")}</span></div></div>
+        <div class="preview-summary mt-3"><div class="preview-stat"><strong>{m3u.localCount}</strong><span>{t("music.builder.local")}</span></div><div class="preview-stat"><strong>{m3u.youtubeCount}</strong><span>{t("music.builder.youtube")}</span></div>{#if m3u.spotifyCount > 0}<div class="preview-stat"><strong>{m3u.spotifyCount}</strong><span>{t("music.builder.spotify")}</span></div>{/if}<div class="preview-stat"><strong>{controller.unresolvedM3uCount()}</strong><span>{t("music.builder.unresolvedPaths")}</span></div><div class="preview-stat"><strong>{m3u.unsupportedCount}</strong><span>{t("music.builder.unsupportedEntries")}</span></div></div>
         <label class="mt-4 block text-xs font-semibold" for="music-m3u-name">{t("music.builder.playlistName")}</label><input id="music-m3u-name" bind:value={controller.importPlaylistName} disabled={controller.busy || controller.retryPending} onchange={() => { void controller.refreshPreview(); }} class="field mt-1.5 w-full text-xs" />
         <label class="mt-3 block text-xs font-semibold" for="music-m3u-root">{t("music.builder.relativePathRoot")}</label><div class="mt-1.5"><Select inline value={controller.m3u8RootId} options={rootOptions} onChange={chooseRoot} disabled={controller.busy || controller.retryPending} ariaLabel={t("music.builder.relativePathRoot")} triggerProps={{ id: "music-m3u-root" }} class="w-full" /></div><p class="mt-1 text-xs text-muted-foreground">{t("music.builder.relativePathRootHint")}</p>
       {/if}
       {#if controller.error}<Notice class="mt-3 text-sm" message={controller.error} />{/if}
     </div>
-    {#snippet footer()}
-      <button type="button" onclick={onClose} disabled={controller.busy} class="min-h-10 rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">{controller.importResult ? t("music.builder.close") : t("music.builder.cancel")}</button>
-      {#if controller.mode === "export"}<button type="button" onclick={() => { void controller.exportSelected(); }} disabled={controller.busy || controller.selectedPlaylistIds.size === 0} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{controller.busy ? t("music.builder.exporting") : t("music.builder.exportPlaylists")}</button>{:else if (preview || m3u) && !controller.importResult}<button type="button" onclick={() => { void commit(); }} disabled={controller.busy || (Boolean(m3u) && !controller.importPlaylistName.trim())} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{controller.busy ? t("music.builder.importing") : t("music.builder.importPlaylists")}</button>{/if}
-    {/snippet}
 </MusicBuilderDialog>
+
+{#snippet actions()}
+  {#if controller.mode === "export"}<button type="button" onclick={() => { void controller.exportSelected(); }} disabled={controller.busy || controller.selectedPlaylistIds.size === 0} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{controller.busy ? t("music.builder.exporting") : t("music.builder.exportPlaylists")}</button>{:else if (preview || m3u) && !controller.importResult}<button type="button" onclick={() => { void commit(); }} disabled={controller.busy || (Boolean(m3u) && !controller.importPlaylistName.trim())} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{controller.busy ? t("music.builder.importing") : t("music.builder.importPlaylists")}</button>{/if}
+{/snippet}
 
 <style>
   .format-choice { display: flex; align-items: flex-start; gap: 0.65rem; padding: 0.75rem 0; }

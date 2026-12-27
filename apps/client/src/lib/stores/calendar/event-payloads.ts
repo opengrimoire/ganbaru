@@ -19,6 +19,7 @@ export type CalendarUpdateField =
   | { field: "timezone"; value: string }
   | { field: "calendarId"; value: string }
   | { field: "projectId"; value: string | null }
+  | { field: "projectGroupId"; value: string | null }
   | { field: "environmentId"; value: string | null }
   | { field: "playlistId"; value: string | null }
   | { field: "musicSnapshotAssignments"; value: MusicContextAssignmentDraft[] }
@@ -173,6 +174,9 @@ export function prepareEventUpdatePayload(
         break;
       case "projectId":
         addField({ field: "projectId", value: toUpdate.projectId ?? null });
+        break;
+      case "projectGroupId":
+        addField({ field: "projectGroupId", value: toUpdate.projectGroupId ?? null });
         break;
       case "environmentId":
         addField({ field: "environmentId", value: toUpdate.environmentId ?? null });

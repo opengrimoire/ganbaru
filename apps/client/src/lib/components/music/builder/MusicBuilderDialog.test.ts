@@ -4,7 +4,6 @@ import { mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MusicSourceCollection } from "$lib/music/library/contracts";
 import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
-import MusicAddSourceDialog from "./MusicAddSourceDialog.svelte";
 import MusicNetworkRefreshDialog from "./MusicNetworkRefreshDialog.svelte";
 import MusicSourceRemovalDialog from "./MusicSourceRemovalDialog.svelte";
 
@@ -79,38 +78,6 @@ describe("MusicBuilderDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("starts YouTube setup at the required field without redundant guidance", async () => {
-    target = document.createElement("div");
-    document.body.append(target);
-    const controller = {
-      busy: false,
-      resolving: false,
-      cancelResolution: vi.fn(),
-    } as unknown as MusicSourcesController;
-    component = mount(MusicAddSourceDialog, {
-      target,
-      props: {
-        controller,
-        kind: "youtube",
-        onClose: vi.fn(),
-        onSaved: vi.fn(),
-      },
-    });
-    await tick();
-
-    const dialog = document.body.querySelector<HTMLElement>("[role='dialog']");
-    const input = dialog?.querySelector<HTMLInputElement>(".source-input");
-    const previewButton = [...(dialog?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
-      .find((button) => button.textContent?.includes("Preview"));
-
-    expect(dialog?.textContent).toContain("YouTube");
-    expect(dialog?.textContent).not.toContain("What would you like to add?");
-    expect(dialog?.textContent).not.toContain("contacts YouTube");
-    expect(dialog?.textContent).not.toContain("Add to library");
-    expect(input?.classList.contains("field")).toBe(true);
-    expect(previewButton?.classList.contains("h-(--control-height)")).toBe(true);
-  });
-
   it("presents source removal as one concise choice with an exact action", async () => {
     target = document.createElement("div");
     document.body.append(target);
@@ -132,7 +99,7 @@ describe("MusicBuilderDialog", () => {
       identityKey: "local-root:source-1",
       name: "Music",
       localRootId: "root-1",
-      youtubePlaylistId: null,
+      youtubePlaylistId: null, spotifyPlaylistId: null, spotifyImageId: null, firstItemPictureId: null,
       refreshState: "idle",
       lastSuccessfulRefreshAtMs: null,
       previousSuccessfulRefreshAtMs: null,

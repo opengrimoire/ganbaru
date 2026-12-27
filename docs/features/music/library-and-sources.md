@@ -1,6 +1,6 @@
 # Music library and sources
 
-The Music library records media from local folders and YouTube links, never media bytes. The library, sources, and playlists sync. Folder bindings and availability stay on each device.
+The Music library records media from local folders and from YouTube and Spotify links, never media bytes. The library, sources, and playlists sync. Folder bindings and availability stay on each device.
 
 ## Canonical model
 
@@ -21,12 +21,12 @@ The library stores a stable root plus a relative location and file metadata, to 
 - On desktop, a refresh looks again for a cover for unchanged files without an embedded one, because nearby images can change.
 - Missing files stay visible with a repair path. Relinking previews its effect, can be cancelled, and never silently binds ambiguous matches.
 
-The folder chosen for a root is device-local state, not vault data. A root without a folder on this device, or whose folder is gone, shows a choose-folder action instead of an empty list, and Refresh offers the same action. A root never linked here is bound directly and scanned. A moved folder goes through relink, which also binds the replacement folder. Folders, replacement files, and layer audio files come from the native picker on this device. A typed or pasted local file plays after one native confirmation.
+The folder chosen for a root is device-local state, not vault data. A root without a folder on this device, or whose folder is gone, shows a choose-folder action instead of an empty list, and Refresh offers the same action. A root never linked here is bound directly and scanned. A moved folder goes through relink, which also binds the replacement folder. Folders, replacement files, and layer audio files come from the native picker on this device.
 
 ### Across devices
 
 - Every device records which roots it has a folder linked for, and that record replicates.
-- Sources lists local music in one group per desktop and phone of the vault, even one that links no folder yet. Each group uses the device name from Settings > Sync ("Local music on Laptop", with "(this device)" on this one) and cannot be renamed. Only this device's group adds folders.
+- Sources lists local music in one group per desktop and phone of the vault, even one that links no folder yet. Each group uses the device name from Settings > Sync ("Local (Laptop)", with "(this device)" on this one) and cannot be renamed. Only this device's group adds folders.
 - A root linked on several devices shows under each of them. A root that no device links stays under this device. Tracks whose folder the library no longer has list under Unlinked files.
 - A root linked only on another device shows as Not on this device with a Choose folder action. Its tracks are listed but do not play here.
 - When synced changes bring new or changed locations for a root bound on this desktop, the app refreshes that root shortly after. On Android, availability catches up at the next refresh of that source.
@@ -37,9 +37,33 @@ Android uses the system directory-tree picker and keeps the granted read permiss
 
 ## YouTube sources
 
-Users can add YouTube video and playlist links. Playlist links resolve into canonical video items, so Ganbaru owns queue order without a YouTube Data API key. Resolution has a timeout and explicit ready, unavailable, embedding-blocked, and timed-out states. Missing metadata keeps a stable fallback label.
+On desktop, users can add YouTube video and playlist links. Playlist links resolve into canonical video items, so Ganbaru owns queue order without a YouTube Data API key.
 
-Ganbaru never bypasses owner-disabled embedding by scraping streams, proxying media, impersonating clients, or using download tools. The recovery action opens the video on YouTube.
+- A single video resolves through the keyless oEmbed metadata of YouTube.
+- A playlist resolves in the browser. The [extension](../distractions/browser.md#music-tabs) opens the playlist in a short-lived tab, reads the list that the page shows, and closes the tab. Reading a playlist therefore needs a connected browser.
+- One read returns at most 200 videos. A list with fewer entries than its total adds and updates items but never removes one.
+- A video is resolving, ready, or unavailable. Missing metadata keeps a stable fallback label.
+- A video whose owner blocks embedding is a normal playable video. The keyless metadata omits its name, so the video gets its name when it first plays.
+
+Ganbaru never extracts streams, proxies media, impersonates clients, or uses download tools. The recovery action opens the video on YouTube.
+
+## Spotify sources
+
+On desktop, users can add Spotify song and playlist links. Every Spotify name comes from the page in the user's browser, so adding a link needs the extension with its Spotify access.
+
+- A short `spotify.link` address does not say what it leads to. Ganbaru asks Spotify for the real address once, without the browser, and then reads that page like any other link. When Spotify names no address, the dialog asks the user to open the link and paste the address it leads to.
+- The extension reads a page only when the user adds or refreshes that link. It never reads on a schedule, and it reads one page at a time.
+- Spotify draws the rows of a playlist only in a visible tab. The playlist therefore comes to the front while the extension reads it, and then the user's tab returns.
+- The add dialog explains this when a Spotify link is typed, and shows how many songs are read during a read. Closing the dialog stops the read and closes the tab.
+- A read waits while its page is out of view. When a read stops before the last song, the preview says why and offers to read again. Refreshing a saved playlist shows the same progress, reason, and retry in Sources.
+- The user can scroll the page during a read. If the user searches in the playlist or sorts it, the read continues only when the first list is back, and otherwise ends as incomplete.
+- One read returns at most 5,000 songs. An incomplete read adds and updates songs but never removes one.
+- A playlist cannot be read while Spotify plays, because a second page would stop the music. A single song is then added without its name, and gets it when it first plays.
+- Podcast episodes are not songs, so a playlist read leaves them out.
+
+## Online sources on Android
+
+Android keeps synced YouTube and Spotify items and their playlist memberships, but does not play, add, or refresh them. The queue skips them and says that they play on the computer.
 
 ## Artwork and metadata
 
@@ -54,11 +78,13 @@ An artwork override is a copy of the picked image under `assets/music/artwork/`,
 
 Stored title, artist, and album text is capped at 500 characters, and longer tag or import text is truncated. A crafted file or transfer therefore never blocks a scan or bloats the library.
 
-YouTube thumbnails stay in a size-bounded, device-local cache outside the vault that expires within 30 days. They are not transformed and are excluded from vault backups and transfers.
+A Spotify playlist shows its own cover in the link preview and in Sources. The app learns the cover when it reads the playlist, so a refresh adds or updates it. A YouTube playlist, and a Spotify playlist without a cover of its own, shows the picture of its first item.
+
+YouTube thumbnails and Spotify covers stay in a size-bounded, device-local cache outside the vault that expires within 30 days. They are excluded from vault backups and transfers. YouTube's rules forbid altering a thumbnail, so the app shows it whole and never crops it. The app uses the 16:9 pictures that YouTube publishes, because the 4:3 ones carry black bands.
 
 ## Source health
 
-Sources report refresh state, availability, missing permission, missing files, ambiguous matches, unsupported media, and embedding failures. Refresh and relink belong to source management and do not repeat on every playlist. Repair never removes playlist membership or authored metadata because a source is temporarily offline.
+Sources report refresh state, availability, missing permission, missing files, ambiguous matches, unsupported media, and unavailable videos. Refresh and relink belong to source management and do not repeat on every playlist. Repair never removes playlist membership or authored metadata because a source is temporarily offline.
 
 ## Search
 
@@ -79,4 +105,4 @@ Android uses the bounded system document picker and Downloads adapter.
 
 ## Privacy
 
-Local file names, paths, listening history, and playlist choices stay local. YouTube receives only the requests that its embedded player and metadata surfaces require when the user loads a YouTube source. Ganbaru adds no analytics around them.
+Local file names, paths, listening history, and playlist choices stay local. YouTube receives metadata and thumbnail requests from the app, and Spotify receives cover requests. Both also receive what a normal visit sends when a song plays or a page is read in the browser. The browser uses its own sessions, so songs can appear in the history of the signed-in account. Ganbaru adds no analytics around them.

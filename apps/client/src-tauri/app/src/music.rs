@@ -26,10 +26,22 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 pub(crate) mod library;
 #[cfg(desktop)]
 pub(crate) mod media_controls;
-#[cfg(not(target_os = "ios"))]
+#[cfg(desktop)]
 pub(crate) mod media_server;
+/// Phones play media without a loopback host, so the shared command has nothing to release there.
+#[cfg(target_os = "android")]
+pub(crate) mod media_server {
+    #[tauri::command]
+    pub fn music_retain_hosted_media(media_urls: Vec<String>, generation: u64) {
+        let _ = (media_urls, generation);
+    }
+}
 pub(crate) mod path_authority;
+#[cfg(not(target_os = "ios"))]
+mod picture_cache;
 pub(crate) mod player;
+#[cfg(not(target_os = "ios"))]
+mod response_body;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod root_bindings;
 #[cfg(not(target_os = "ios"))]
@@ -42,12 +54,13 @@ pub(crate) mod soundscape_loops;
 pub(crate) mod soundscape_paths;
 #[cfg(target_os = "android")]
 pub(crate) mod soundscape_service;
+#[cfg(not(target_os = "ios"))]
+pub(crate) mod spotify;
 pub(crate) mod sync;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod youtube;
-
-#[cfg(not(target_os = "ios"))]
-pub(crate) use media_server::setup_youtube_host;
+#[cfg(desktop)]
+pub(crate) mod youtube_tab;
 
 #[cfg(desktop)]
 use ganbaru_music_library::artwork::{
@@ -866,7 +879,6 @@ fn media_title_from_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::media_server::{ByteRange, media_content_type, parse_byte_range};
-    use super::youtube::player_page::youtube_host_html;
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -907,51 +919,6 @@ mod tests {
                 "{command} must move file and parser work to a blocking thread"
             );
         }
-    }
-
-    #[test]
-    fn youtube_host_keeps_its_token_from_youtube_and_targets_the_app_origin() {
-        let host = youtube_host_html();
-
-        assert!(host.contains("widget_referrer: location.origin"));
-        assert!(!host.contains("location.href"));
-        assert!(host.contains("parent.postMessage(payload, parentOrigin)"));
-        assert!(!host.contains("parent.postMessage(payload, \"*\")"));
-        assert!(host.contains("location.ancestorOrigins"));
-    }
-
-    #[test]
-    fn youtube_host_uses_supported_minimal_chrome_parameters() {
-        let host = youtube_host_html();
-
-        assert!(host.contains("controls: 0"));
-        assert!(host.contains("disablekb: 1"));
-        assert!(host.contains("fs: 0"));
-        assert!(host.contains("iv_load_policy: 3"));
-        assert!(host.contains("rel: 0"));
-        assert!(host.contains("function videoMetadata"));
-        assert!(host.contains("data.title"));
-        assert!(host.contains("function applyVolume"));
-        assert!(host.contains("player.unMute()"));
-        assert!(host.contains("function resetPlayerElement"));
-        assert!(host.contains("root.replaceChildren()"));
-        assert!(host.contains("function initialPayloadFromParams"));
-        assert!(host.contains("params.get(\"sourceKind\")"));
-        assert!(host.contains("params.get(\"videoId\")"));
-        assert!(host.contains("params.get(\"playlistId\")"));
-        assert!(host.contains("const initialLoad = initialPayloadFromParams()"));
-        assert!(host.contains("load: loadId"));
-        assert!(host.contains("ganbaru-youtube-playlist-error"));
-        assert!(host.contains("event.source !== parent"));
-        assert!(host.contains("activeSource.kind !== \"youtube-playlist\""));
-        assert!(host.contains("playbackActive = event.data === 1"));
-        assert!(host.contains("if (player && playbackActive) snapshot()"));
-        assert!(host.contains("if (source.kind === \"youtube-video\" || source.videoId)"));
-        assert!(!host.contains("videoId: source.kind"));
-        assert!(!host.contains("modestbranding"));
-        assert!(!host.contains("showinfo"));
-        assert!(!host.contains("autohide"));
-        assert!(!host.contains("theme"));
     }
 
     #[test]

@@ -97,8 +97,9 @@ pub(super) async fn request_push(
         None => None,
         Some(message) => Some(PushRequestCommit {
             message: message.to_string(),
-            worktree: worktree_commit(folder, &target.object_id).await.map_err(
-                |error| match error {
+            worktree: worktree_commit(authorized.git_folder(), &target.object_id)
+                .await
+                .map_err(|error| match error {
                     GitWorktreeCommitError::NothingToCommit => {
                         PushRequestRefusal::NothingToCommit.into_error()
                     }
@@ -106,8 +107,7 @@ pub(super) async fn request_push(
                         PushRequestRefusal::CommitIdentityMissing.into_error()
                     }
                     GitWorktreeCommitError::Failed(error) => error,
-                },
-            )?,
+                })?,
         }),
     };
     let request = PushRequest {

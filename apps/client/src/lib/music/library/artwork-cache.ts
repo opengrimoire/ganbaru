@@ -1,19 +1,26 @@
-import { getYouTubeThumbnail, loadArtworkDataUrl, loadEmbeddedArtworkDataUrl, loadMusicArtworkAssetDataUrl } from "$lib/api/music";
+import { getSpotifyCover, getYouTubeThumbnail, loadArtworkDataUrl, loadEmbeddedArtworkDataUrl, loadMusicArtworkAssetDataUrl, type YouTubeThumbnailSize } from "$lib/api/music";
 import { loadAssetUrl } from "$lib/api/asset-url-cache";
 import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
 
 const MAX_CACHED_ARTWORK = 96;
 const MAX_CACHED_EMBEDDED_ARTWORK = 12;
-const MAX_CACHED_YOUTUBE_THUMBNAILS = 96;
-const YOUTUBE_MEMORY_CACHE_MS = 20 * 60 * 60 * 1000;
-const YOUTUBE_MISSING_RETRY_MS = 10 * 60 * 1000;
+/** Large pictures weigh about ten times a small one, and only the player shows them. */
+const MAX_CACHED_YOUTUBE_THUMBNAILS: Readonly<Record<YouTubeThumbnailSize, number>> = { small: 96, large: 4 };
+const MAX_CACHED_SPOTIFY_COVERS = 96;
+const ONLINE_MEMORY_CACHE_MS = 20 * 60 * 60 * 1000;
+const ONLINE_MISSING_RETRY_MS = 10 * 60 * 1000;
 const artworkCache = new Map<string, Promise<string | null>>();
 const embeddedArtworkCache = new Map<string, Promise<string | null>>();
-interface YouTubeThumbnailCacheEntry {
+interface OnlinePictureCacheEntry {
   promise: Promise<string | null>;
   expiresAt: number;
 }
-const youtubeThumbnailCache = new Map<string, YouTubeThumbnailCacheEntry>();
+type OnlinePictureCache = Map<string, OnlinePictureCacheEntry>;
+const youtubeThumbnailCaches: Readonly<Record<YouTubeThumbnailSize, OnlinePictureCache>> = {
+  small: new Map(),
+  large: new Map(),
+};
+const spotifyCoverCache: OnlinePictureCache = new Map();
 
 /** Loads a validated artwork image once and bounds retained data URLs. */
 export function musicArtworkDataUrl(path: string): Promise<string | null> {
@@ -50,36 +57,59 @@ export function musicArtworkImageDataUrl(pathOrReference: string): Promise<strin
 export function clearMusicArtworkCache(): void {
   artworkCache.clear();
   embeddedArtworkCache.clear();
-  youtubeThumbnailCache.clear();
+  youtubeThumbnailCaches.small.clear();
+  youtubeThumbnailCaches.large.clear();
+  spotifyCoverCache.clear();
 }
 
-/** Reuses visible YouTube thumbnail requests while native storage handles disk expiry. */
-export function musicYouTubeThumbnailDataUrl(videoId: string): Promise<string | null> {
-  const cached = youtubeThumbnailCache.get(videoId);
+
+/** Reuses the requests of pictures already shown, while native storage handles disk expiry. */
+function onlinePictureDataUrl(
+  cache: OnlinePictureCache,
+  limit: number,
+  id: string,
+  load: () => Promise<string | null>,
+): Promise<string | null> {
+  const cached = cache.get(id);
   if (cached && cached.expiresAt > Date.now()) {
-    youtubeThumbnailCache.delete(videoId);
-    youtubeThumbnailCache.set(videoId, cached);
+    cache.delete(id);
+    cache.set(id, cached);
     return cached.promise;
   }
-  const entry: YouTubeThumbnailCacheEntry = {
+  const entry: OnlinePictureCacheEntry = {
     promise: Promise.resolve(null),
-    expiresAt: Date.now() + YOUTUBE_MEMORY_CACHE_MS,
+    expiresAt: Date.now() + ONLINE_MEMORY_CACHE_MS,
   };
-  entry.promise = getYouTubeThumbnail(videoId).then((url) => {
-    entry.expiresAt = Date.now() + (url ? YOUTUBE_MEMORY_CACHE_MS : YOUTUBE_MISSING_RETRY_MS);
+  entry.promise = load().then((url) => {
+    entry.expiresAt = Date.now() + (url ? ONLINE_MEMORY_CACHE_MS : ONLINE_MISSING_RETRY_MS);
     return url;
   }).catch((error: unknown) => {
-    console.warn(`Could not load YouTube thumbnail for ${videoId}`, error);
-    entry.expiresAt = Date.now() + YOUTUBE_MISSING_RETRY_MS;
+    console.warn(`Could not load the picture of ${id}`, error);
+    entry.expiresAt = Date.now() + ONLINE_MISSING_RETRY_MS;
     return null;
   });
-  youtubeThumbnailCache.set(videoId, entry);
-  while (youtubeThumbnailCache.size > MAX_CACHED_YOUTUBE_THUMBNAILS) {
-    const oldest = youtubeThumbnailCache.keys().next().value;
+  cache.set(id, entry);
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value;
     if (typeof oldest !== "string") break;
-    youtubeThumbnailCache.delete(oldest);
+    cache.delete(oldest);
   }
   return entry.promise;
+}
+
+/** Loads the thumbnail of a YouTube video. */
+export function musicYouTubeThumbnailDataUrl(videoId: string, size: YouTubeThumbnailSize): Promise<string | null> {
+  return onlinePictureDataUrl(
+    youtubeThumbnailCaches[size],
+    MAX_CACHED_YOUTUBE_THUMBNAILS[size],
+    videoId,
+    () => getYouTubeThumbnail(videoId, size),
+  );
+}
+
+/** Loads the cover of a Spotify song. */
+export function musicSpotifyCoverDataUrl(imageId: string): Promise<string | null> {
+  return onlinePictureDataUrl(spotifyCoverCache, MAX_CACHED_SPOTIFY_COVERS, imageId, () => getSpotifyCover(imageId));
 }
 
 /** Extracts embedded artwork once and bounds retained builder preview data URLs. */

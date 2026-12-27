@@ -598,6 +598,7 @@ pub const MUSIC: &[TableScope] = &[
 pub const PROJECTS: &[TableScope] = &[
     personal(projects::GROUPS_TABLE),
     personal(projects::PLACEMENTS_TABLE),
+    personal(projects::EVENT_DEFAULTS_TABLE),
     root(
         projects::PROJECTS_TABLE,
         ScopeKind::Project,

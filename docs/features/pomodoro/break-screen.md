@@ -30,6 +30,7 @@ The countdown uses the persisted absolute phase deadline, so a slow WebView does
 
 - `Mod + Shift + Space` extends the break by one minute while the extension allowance remains. Settings allow 1, 3 (default), 5, 10, or 15 extensions, or none. Implementation gap: the native service currently caps total break extension at three minutes regardless of this setting.
 - Repeated `Escape` presses end the break early. Settings require 1, 3, 10 (default), 20, or 50 presses, or disable early ending. The awkward default prevents reflexive dismissal but keeps a deliberate escape.
+- `Space` pauses or resumes the music, and `Up` and `Down` change its volume. The screen does not show these keys yet.
 - The screen has no stop action. The user stops a run from the active event or the main Pomodoro surface.
 - A terminal completion screen accepts one key or click to acknowledge and offers nothing else, because the run has already ended.
 

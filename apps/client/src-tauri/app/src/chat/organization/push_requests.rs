@@ -411,7 +411,8 @@ pub(in crate::chat::organization) async fn read_push_request_states(
 /// commit also needs the working tree to record the same tree, author, signing, and paths; the
 /// commit is made on the recorded commit and pushed, and the local branch then moves to it. Every
 /// run is a confirmed agent request, so it never runs the folder's repository programs or
-/// hooks and needs no trust decision for the folder's Git configuration.
+/// hooks. The folder's trust decision only matters when it keeps its files outside the directory
+/// that holds `.git`.
 ///
 /// `claim` records the commit before it is pushed and marks it pushed after. When `interrupted`
 /// names the commit an earlier attempt was pushing, the remote is asked first, and a commit it
@@ -463,7 +464,7 @@ async fn push_confirmed(
         let now = now_timestamp()?;
         let arrived = recover_interrupted_push(
             pool,
-            folder,
+            authorized.git_folder(),
             claim.item_id,
             claim.token,
             &earlier,
@@ -480,7 +481,7 @@ async fn push_confirmed(
         push_object(folder, &request.target).await?;
         return mark_pushed(pool, claim, &request.target.object_id).await;
     };
-    let worktree = worktree_commit(folder, parent).await.ok();
+    let worktree = worktree_commit(authorized.git_folder(), parent).await.ok();
     if worktree.as_ref() != Some(&commit.worktree) {
         return Err(PushRequestRefusal::TargetChanged.into_error());
     }
@@ -500,7 +501,13 @@ async fn push_confirmed(
     mark_pushed(pool, claim, &target.object_id).await?;
     // The remote holds the commit now, so the confirmation stands even when the local branch
     // cannot follow; the folder then shows the change as uncommitted until a fetch.
-    let _ = advance_branch(folder, &target.local_branch, &target.object_id, parent).await;
+    let _ = advance_branch(
+        authorized.git_folder(),
+        &target.local_branch,
+        &target.object_id,
+        parent,
+    )
+    .await;
     Ok(())
 }
 

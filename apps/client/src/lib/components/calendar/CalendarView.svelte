@@ -13,6 +13,9 @@
   import { getCalendarProjects } from "$lib/stores/calendar-projects.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { calendarIdentityEmail } from "$lib/calendar/display";
+  import { NO_EVENT_PLACE } from "$lib/calendar/event-place";
+  import { eventDefaultsForPlace } from "$lib/projects/event-defaults";
+  import { eventCreateDefaults } from "$lib/projects/scheduling/schedule";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { calendarConflicts } from "$lib/stores/calendar-conflicts.svelte";
@@ -108,7 +111,7 @@
   import { CalendarPinchZoomController } from "$lib/components/calendar/view/mobile-pinch-zoom";
   import { CalendarSwipePager, SETTLE_EASING_POINTS } from "$lib/components/calendar/view/mobile-swipe-pager.svelte";
   import { swipeNowDot } from "$lib/components/calendar/view/mobile-swipe-now-dot";
-  import { DEFAULT_CLICK_EVENT_MINUTES } from "$lib/components/calendar/grid/timed-event-drag-controller.svelte";
+  import { DEFAULT_CLICK_EVENT_MINUTES, type EventCreateOrigin } from "$lib/components/calendar/grid/timed-event-drag-controller.svelte";
   import type { CalendarSwipeDirection } from "$lib/components/calendar/mobile-gestures";
 
   const paneScope = getWorkspacePaneScope();
@@ -385,7 +388,7 @@
   $effect(() => {
     if (!calendarStore.loaded) return;
     if (!calendarStore.hasWindow(viewWindow.start, viewWindow.end)) return;
-    void pomodoro.segmentVersion;
+    void persistedSegments.historyVersion;
     void visibleEvents;
     persistedSegments.refreshForTarget({ mode: viewMode, date: new Date(anchorDate) });
   });
@@ -970,6 +973,8 @@
     });
   });
 
+  onMount(() => persistedSegments.followOtherDevices());
+
   // Reads the open sync conflicts for event badges, and again after sync or a resolution marks them stale.
   $effect(() => {
     void calendarConflicts.revision;
@@ -1067,11 +1072,35 @@
     );
   }
 
-  async function handleEventCreate(start: string, end: string, allDay?: boolean, createAnchor?: PanelAnchor) {
+  /** What a new event without a project starts with, or nothing where no such defaults are saved. */
+  function noProjectCreateDefaults(start: string, end: string, allDay: boolean | undefined, origin: EventCreateOrigin): CalendarCreateDefaults {
+    const defaults = eventDefaultsForPlace(projects, NO_EVENT_PLACE);
+    if (!defaults) return {};
+    return eventCreateDefaults({
+      defaults,
+      start,
+      end,
+      allDay,
+      keepRange: origin === "range",
+      globalIdleDefaults: {
+        idlePauseEnabled: preferences.focusIdlePauseOnEventCreate,
+        idleThresholdMinutes: preferences.focusIdleThresholdMinutes,
+      },
+    });
+  }
+
+  async function handleEventCreate(
+    start: string,
+    end: string,
+    allDay?: boolean,
+    createAnchor?: PanelAnchor,
+    origin: EventCreateOrigin = "click",
+  ) {
     if (panelCommitHidden) return;
 
     const openCreate = async () => {
-      const initialData = createDefaults?.({ start, end, allDay }) ?? {};
+      const initialData = createDefaults?.({ start, end, allDay })
+        ?? noProjectCreateDefaults(start, end, allDay, origin);
       const initialStart = initialData.start ?? start;
       const initialEnd = initialData.end ?? end;
       const initialAllDay = initialData.allDay ?? allDay;
@@ -1116,13 +1145,19 @@
   }
 
   /** Create from a press on the grid; on a touch layout with an open timed draft, the press moves the draft instead. */
-  function handleGridEventCreate(start: string, end: string, allDay?: boolean, createAnchor?: PanelAnchor): Promise<void> {
+  function handleGridEventCreate(
+    start: string,
+    end: string,
+    allDay?: boolean,
+    createAnchor?: PanelAnchor,
+    origin?: EventCreateOrigin,
+  ): Promise<void> {
     if (!allDay && !panelCommitHidden && mobileDraftFollowsGrid()) {
       dragController.markInteractionEnd();
       session.updateChanges({ start, end });
       return Promise.resolve();
     }
-    return handleEventCreate(start, end, allDay, createAnchor);
+    return handleEventCreate(start, end, allDay, createAnchor, origin);
   }
 
   function formatMinuteOfDay(minute: number): string {
@@ -1569,6 +1604,7 @@
         gridMovesEdit={mobileGridMovesEdit}
         {previewedIds}
         persistedSegmentsByEvent={persistedSegments.byEvent}
+        otherDeviceRun={persistedSegments.otherDeviceRun}
         initialScrollMinute={viewportController.scrollMinute}
         onScrollChange={(minute) => { viewportController.scrollMinute = minute; }}
         onEventClick={handleEventClick}
@@ -1599,6 +1635,7 @@
         gridMovesEdit={mobileGridMovesEdit}
         {previewedIds}
         persistedSegmentsByEvent={persistedSegments.byEvent}
+        otherDeviceRun={persistedSegments.otherDeviceRun}
         initialScrollMinute={viewportController.scrollMinute}
         onScrollChange={(minute) => { viewportController.scrollMinute = minute; }}
         onEventClick={handleEventClick}
@@ -1645,6 +1682,7 @@
             timezones={viewportController.timezones}
             timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
             persistedSegmentsByEvent={persistedSegments.byEvent}
+            otherDeviceRun={persistedSegments.otherDeviceRun}
             initialScrollMinute={viewportController.scrollMinute}
             onEventClick={ignoreSwipePeekEvent}
             onEventUpdate={ignoreSwipePeekEvent}
@@ -1663,6 +1701,7 @@
             timezones={viewportController.timezones}
             timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
             persistedSegmentsByEvent={persistedSegments.byEvent}
+            otherDeviceRun={persistedSegments.otherDeviceRun}
             initialScrollMinute={viewportController.scrollMinute}
             onEventClick={ignoreSwipePeekEvent}
             onEventUpdate={ignoreSwipePeekEvent}

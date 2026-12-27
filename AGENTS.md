@@ -19,6 +19,7 @@ All documentation lives in `docs/`. Start with [docs/README.md](docs/README.md),
 - `docs/performance/`: benchmark methodology and recorded measurements.
 - `docs/testing/`: validation gates, infrastructure, test design, and manual matrices.
 - `docs/operations/` and `CONTRIBUTING.md`: branch, PR, ruleset, and release workflow.
+- `docs/gpui/`: why the app uses Tauri and Svelte, and the planned GPUI rewrite of the desktop interface.
 
 Docs describe what the app is meant to be and why, not a transcript of the code. When to update them:
 
@@ -84,7 +85,7 @@ apps/
         src/pomodoro.rs, pomodoro/: Focus command adapters, native execution runtime, idle probes, and timer overlays with enforcement
         src/projects.rs, projects/: Projects command adapters, icon assets, and working-folder device state
         src/distractions.rs, distractions/: browser, desktop, and Android blocking, observation, close authorization, the usage and block event spool ingestion, and replicated usage totals and block history
-        src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube host, soundscapes, and post-apply sync hooks
+        src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata, Spotify covers, and the music tab endpoint, soundscapes, and post-apply sync hooks
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
         src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
         src/contacts.rs, contacts/: person identity storage, contact card assembly, contact and request persistence, and LAN request delivery
@@ -113,6 +114,7 @@ crates/
   ganbaru-music/: Tauri-free Music context assignments per Focus phase and the Music library error shape
   ganbaru-music-library/: Tauri-free Music library persistence, queries, playlists, review, transfer, soundscapes, local media refresh and artwork, and session policy
   ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects
+  ganbaru-youtube-tab/: Tauri-free protocol, private endpoint file, and player state machine of the browser tabs that play YouTube and Spotify for Music
   ganbaru-navigation/: Tauri-free place search for the search tab: Unicode folding, fuzzy matching, the place index with frecency ranking, and bounded search sessions
   ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, and validation
   ganbaru-calendar/: Tauri-free Calendar persistence, iCalendar import and export, native reads, scoped edits, deletion and Undo, and recurrence expansion
@@ -215,7 +217,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.
 - `pnpm --dir apps/client exec vitest run path/to/file.test.ts --maxWorkers=1`: focused frontend test file.
-- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, or `ganbaru-themes`).
+- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, or `ganbaru-themes`).
 - `cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4`: focused Tauri composition or command-adapter test.
 - `cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4`: focused native messaging host test. Use `-p ganbaru-sync-firewall --bin ganbaru-sync-firewall` for the firewall helper.
 - `cargo check -p ganbaru --bin ganbaru -j 4`: focused desktop composition check.
@@ -281,7 +283,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 
 ### Project philosophy
 
-- The project is donation-funded and does not sell a hosted service. Core behavior must not depend on project-operated infrastructure. Optional third-party integrations (YouTube, update delivery, user-configured AI providers) may use their documented services. Product infrastructure such as sync must be user-provisioned and self-hostable, with setup guidance accessible to non-technical users and no project-operated lock-in.
+- The project is donation-funded and does not sell a hosted service. Core behavior must not depend on project-operated infrastructure. Optional third-party integrations (YouTube, Spotify, update delivery, user-configured AI providers) may use their documented services. Product infrastructure such as sync must be user-provisioned and self-hostable, with setup guidance accessible to non-technical users and no project-operated lock-in.
 
 ### Development workflow
 
@@ -296,4 +298,4 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
   - Prefer official packages from standards bodies or well-known maintainers, and native browser APIs (Intl, Temporal, fetch) over libraries when effort is similar.
   - Use the Temporal API (via `@js-temporal/polyfill` until browsers ship it) for date and time handling.
   - Add dependencies only when actually needed and remove unused ones promptly.
-  - No analytics or telemetry. Core local behavior must work offline. Network access is limited to documented feature flows such as update checks, YouTube, remote imports, and user-configured providers.
+  - No analytics or telemetry. Core local behavior must work offline. Network access is limited to documented feature flows such as update checks, YouTube, Spotify, remote imports, and user-configured providers.

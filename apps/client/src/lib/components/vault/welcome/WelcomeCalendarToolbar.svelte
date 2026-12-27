@@ -37,7 +37,8 @@
   const VIEW_DAYS = [1, 5, 7, 31] as const;
   const SHOWN_DAYS = 1;
   const CHEVRON_SIZE = 14;
-  const ICON_SIZE = 13;
+  const ICON_SIZE = 14;
+  const ICON_STROKE_WIDTH = 1.75;
   const BUTTON_CLASS = "flex h-7 w-7 shrink-0 items-center justify-center rounded-md";
 </script>
 
@@ -52,14 +53,14 @@
   <span data-cursor={spaceCursor} class="h-full min-w-0 flex-1"></span>
   <!-- A window too narrow for every control gives up these first, so the options stay in reach. -->
   <div class="flex min-w-0 items-center justify-end gap-0.5 overflow-hidden">
-    <span class={BUTTON_CLASS}><Minus size={ICON_SIZE} /></span>
-    <span class={BUTTON_CLASS}><Plus size={ICON_SIZE} /></span>
+    <span class={BUTTON_CLASS}><Minus size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} /></span>
+    <span class={BUTTON_CLASS}><Plus size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} /></span>
     {#each VIEW_DAYS as days (days)}
       <span class={cn("flex h-6 shrink-0 items-center rounded-md px-2 text-xs font-medium", days === SHOWN_DAYS ? "text-foreground" : "text-muted-foreground")}>{days}d</span>
     {/each}
   </div>
-  <span class={cn(BUTTON_CLASS, "ml-1 text-muted-foreground/30")}><RotateCcw size={ICON_SIZE} /></span>
+  <span class={cn(BUTTON_CLASS, "ml-1 text-muted-foreground/30")}><RotateCcw size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} /></span>
   <span data-cursor={optionsCursor} class={cn(BUTTON_CLASS, "relative ml-1", (optionsOpen || optionsHovered) && "bg-accent")}>
-    <Settings size={ICON_SIZE} />
+    <Settings size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
   </span>
 </div>

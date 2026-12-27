@@ -3,6 +3,7 @@ import {
   applyPlatformProfileToDocument,
   platformHasCapability,
   platformProfileFor,
+  preventOverwriteMode,
   resolveBuildPlatform,
   type PlatformDatasetTarget,
 } from "./platform";
@@ -99,5 +100,22 @@ describe("platform profiles", () => {
       platform: "android",
       shell: "mobile",
     });
+  });
+});
+
+describe("overwrite mode", () => {
+  it("blocks only the plain Insert key", () => {
+    const target = new EventTarget();
+    preventOverwriteMode(target as unknown as Window);
+    const blocked = (key: string, held: Partial<Record<"shiftKey" | "ctrlKey" | "altKey" | "metaKey", boolean>> = {}): boolean => {
+      const event = Object.assign(new Event("keydown", { cancelable: true }), { key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...held });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(blocked("Insert")).toBe(true);
+    expect(blocked("Insert", { shiftKey: true })).toBe(false);
+    expect(blocked("Insert", { ctrlKey: true })).toBe(false);
+    expect(blocked("a")).toBe(false);
   });
 });

@@ -135,6 +135,18 @@ const injectedBuildPlatform = typeof __GANBARU_BUILD_PLATFORM__ === "undefined"
 export const BUILD_PLATFORM = resolveBuildPlatform(injectedBuildPlatform);
 export const BUILD_PLATFORM_PROFILE = platformProfileFor(BUILD_PLATFORM);
 
+/**
+ * Keep the plain Insert key from switching text fields to overwriting, which WebKitGTK does for every field at once and
+ * shows as a block over the character after the caret. Shift+Insert and Ctrl+Insert keep pasting and copying, and the
+ * terminal still receives the key because it reads the event itself.
+ */
+export function preventOverwriteMode(target: Pick<Window, "addEventListener"> = window): void {
+  target.addEventListener("keydown", (event) => {
+    if (event.key !== "Insert" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+  }, { capture: true });
+}
+
 /** Stamp the platform contract onto the root document before the Svelte shell mounts. */
 export function applyPlatformProfileToDocument(
   profile: PlatformProfile = BUILD_PLATFORM_PROFILE,

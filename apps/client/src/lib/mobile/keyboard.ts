@@ -17,6 +17,8 @@ export interface VerticalSpan {
   bottom: number;
 }
 
+const EVEN_REVEAL_MARGINS: VerticalSpan = { top: KEYBOARD_REVEAL_MARGIN_PX, bottom: KEYBOARD_REVEAL_MARGIN_PX };
+
 /** Return whether focusing `element` opens the soft keyboard for typing. */
 export function isTextEntryElement(element: Element | null): element is HTMLElement {
   if (!(element instanceof HTMLElement)) return false;
@@ -28,28 +30,45 @@ export function isTextEntryElement(element: Element | null): element is HTMLElem
 }
 
 /**
- * Return how far to scroll so `target` sits inside `visible` with `margin` to spare: positive scrolls content up,
+ * Return how far to scroll so `target` sits inside `visible` with `margins` to spare: positive scrolls content up,
  * negative scrolls it down, and zero leaves a target that already fits. A target taller than the visible area keeps
  * its top in view.
  */
-export function revealScrollDelta(target: VerticalSpan, visible: VerticalSpan, margin: number): number {
-  const top = visible.top + margin;
-  const bottom = visible.bottom - margin;
+export function revealScrollDelta(target: VerticalSpan, visible: VerticalSpan, margins: VerticalSpan): number {
+  const top = visible.top + margins.top;
+  const bottom = visible.bottom - margins.bottom;
   if (bottom <= top) return 0;
   if (target.top < top) return target.top - top;
   if (target.bottom > bottom) return Math.min(target.bottom - bottom, target.top - top);
   return 0;
 }
 
+/**
+ * Return where the caret of the focused `element` is. A caret on an empty line has no rectangle of its own, so it takes
+ * the line's. A text field only tells its caret's line when the caret is at the end, so elsewhere it is the whole field.
+ */
 function caretSpan(element: HTMLElement): VerticalSpan {
-  if (!(element instanceof HTMLInputElement) && !(element instanceof HTMLTextAreaElement)) {
-    const selection = element.ownerDocument.getSelection();
-    if (selection && selection.rangeCount > 0 && element.contains(selection.focusNode)) {
-      const rect = selection.getRangeAt(0).getBoundingClientRect();
-      if (rect.height > 0) return rect;
-    }
+  const field = element.getBoundingClientRect();
+  if (element instanceof HTMLTextAreaElement) {
+    const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+    const atEnd = element.selectionStart === element.value.length;
+    return atEnd && lineHeight > 0 ? { top: Math.max(field.top, field.bottom - lineHeight), bottom: field.bottom } : field;
   }
-  return element.getBoundingClientRect();
+  if (element instanceof HTMLInputElement) return field;
+  const selection = element.ownerDocument.getSelection();
+  if (!selection || selection.rangeCount === 0 || !element.contains(selection.focusNode)) return field;
+  const range = selection.getRangeAt(0);
+  const rect = range.getBoundingClientRect();
+  if (rect.height > 0) return rect;
+  const { startContainer } = range;
+  const holder = startContainer.childNodes[range.startOffset] ?? startContainer.lastChild ?? startContainer;
+  let line = holder instanceof Element ? holder : holder.parentElement;
+  while (line && line !== element) {
+    const lineRect = line.getBoundingClientRect();
+    if (lineRect.height > 0) return lineRect;
+    line = line.parentElement;
+  }
+  return field;
 }
 
 /** Return the nearest ancestor of `element` that scrolls vertically and has something to scroll. */
@@ -124,8 +143,14 @@ export function keyboardSurfaceShift(dialog: VerticalSpan, keyboardTop: number, 
  * Scroll the focused text field's caret into the area above the soft keyboard, whose top edge is `visibleBottom` in
  * viewport coordinates. The surface holding the field shrinks above the keyboard, and this keeps the caret inside
  * it, including a caret inside a tall editable block.
+ *
+ * @param margins Space to keep between the caret and each edge, which shrinks when the area is too short for it.
  */
-export function revealFocusedTextEntry(doc: Document = document, visibleBottom?: number): void {
+export function revealFocusedTextEntry(
+  doc: Document = document,
+  visibleBottom?: number,
+  margins: VerticalSpan = EVEN_REVEAL_MARGINS,
+): void {
   const element = doc.activeElement;
   if (!isTextEntryElement(element)) return;
   const container = scrollContainerOf(element);
@@ -139,6 +164,11 @@ export function revealFocusedTextEntry(doc: Document = document, visibleBottom?:
       visibleBottom ?? view?.visualViewport?.height ?? view?.innerHeight ?? containerRect.bottom,
     ),
   };
-  const delta = revealScrollDelta(caretSpan(element), visible, KEYBOARD_REVEAL_MARGIN_PX);
+  const caret = caretSpan(element);
+  const room = Math.max(0, (visible.bottom - visible.top - (caret.bottom - caret.top)) / 2);
+  const delta = revealScrollDelta(caret, visible, {
+    top: Math.min(margins.top, room),
+    bottom: Math.min(margins.bottom, room),
+  });
   if (delta !== 0) container.scrollTop += delta;
 }

@@ -6,30 +6,105 @@ import {
   keyboardSurfaceMode,
   keyboardSurfaceOf,
   keyboardSurfaceShift,
+  revealFocusedTextEntry,
   revealScrollDelta,
 } from "./keyboard";
 
 describe("revealScrollDelta", () => {
   const visible = { top: 100, bottom: 500 };
+  const margins = { top: 16, bottom: 16 };
 
   it("leaves a caret that already fits with the margin", () => {
-    expect(revealScrollDelta({ top: 200, bottom: 220 }, visible, 16)).toBe(0);
+    expect(revealScrollDelta({ top: 200, bottom: 220 }, visible, margins)).toBe(0);
   });
 
   it("scrolls a caret hidden under the keyboard up above it with the margin", () => {
-    expect(revealScrollDelta({ top: 600, bottom: 620 }, visible, 16)).toBe(136);
+    expect(revealScrollDelta({ top: 600, bottom: 620 }, visible, margins)).toBe(136);
   });
 
   it("scrolls a caret above the visible area down into it", () => {
-    expect(revealScrollDelta({ top: 40, bottom: 60 }, visible, 16)).toBe(-76);
+    expect(revealScrollDelta({ top: 40, bottom: 60 }, visible, margins)).toBe(-76);
   });
 
   it("keeps the top of a target taller than the visible area in view", () => {
-    expect(revealScrollDelta({ top: 300, bottom: 1200 }, visible, 16)).toBe(184);
+    expect(revealScrollDelta({ top: 300, bottom: 1200 }, visible, margins)).toBe(184);
   });
 
   it("does nothing when the margins leave no visible area", () => {
-    expect(revealScrollDelta({ top: 600, bottom: 620 }, { top: 100, bottom: 120 }, 16)).toBe(0);
+    expect(revealScrollDelta({ top: 600, bottom: 620 }, { top: 100, bottom: 120 }, margins)).toBe(0);
+  });
+});
+
+describe("revealFocusedTextEntry", () => {
+  const margins = { top: 16, bottom: 48 };
+
+  afterEach(() => { document.body.replaceChildren(); });
+
+  function placed<Placed extends Element>(element: Placed, top: number, bottom: number): Placed {
+    element.getBoundingClientRect = () => new DOMRect(0, top, 300, bottom - top);
+    return element;
+  }
+
+  /** A scroller from 0 to 400 that shows the middle of a taller note. */
+  function scrollerWith(content: HTMLElement): HTMLDivElement {
+    const scroller = placed(document.createElement("div"), 0, 400);
+    scroller.style.overflowY = "auto";
+    Object.defineProperties(scroller, { scrollHeight: { value: 2000 }, clientHeight: { value: 400 } });
+    scroller.scrollTop = 500;
+    scroller.append(content);
+    document.body.append(scroller);
+    return scroller;
+  }
+
+  /** An editable note body whose caret sits on an empty line, which gives the caret no rectangle. */
+  function bodyWithEmptyLine(top: number, bottom: number): HTMLDivElement {
+    const body = placed(document.createElement("div"), -500, 1500);
+    Object.defineProperty(body, "isContentEditable", { value: true });
+    body.tabIndex = 0;
+    const line = placed(document.createElement("div"), top, bottom);
+    line.append(document.createElement("br"));
+    body.append(line);
+    return body;
+  }
+
+  function focusLine(body: HTMLElement): void {
+    body.focus();
+    document.getSelection()?.collapse(body.firstChild, 0);
+  }
+
+  it("keeps the space asked for below a caret on an empty line", () => {
+    const body = bodyWithEmptyLine(380, 400);
+    const scroller = scrollerWith(body);
+    focusLine(body);
+    revealFocusedTextEntry(document, 800, margins);
+    expect(scroller.scrollTop).toBe(548);
+  });
+
+  it("stays put while the caret keeps that space", () => {
+    const body = bodyWithEmptyLine(300, 320);
+    const scroller = scrollerWith(body);
+    focusLine(body);
+    revealFocusedTextEntry(document, 800, margins);
+    expect(scroller.scrollTop).toBe(500);
+  });
+
+  it("shrinks the space when the visible part is short", () => {
+    const body = bodyWithEmptyLine(60, 80);
+    const scroller = scrollerWith(body);
+    focusLine(body);
+    revealFocusedTextEntry(document, 60, margins);
+    expect(scroller.scrollTop).toBe(540);
+  });
+
+  it("follows the last line of a text area whose caret is at its end", () => {
+    const field = placed(document.createElement("textarea"), -300, 420);
+    field.style.lineHeight = "20px";
+    field.value = "A long item";
+    const scroller = scrollerWith(field);
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    revealFocusedTextEntry(document, 800, margins);
+    expect(scroller.scrollTop).toBe(568);
   });
 });
 

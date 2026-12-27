@@ -144,10 +144,11 @@
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
   import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
-  import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
+  import { KEYBOARD_REVEAL_MARGIN_PX, OPENING_MAY_FOCUS_TEXT, revealFocusedTextEntry } from "$lib/mobile/keyboard";
 
   let {
     note,
@@ -191,6 +192,7 @@
   } = $props();
 
   const { t } = getLocalization();
+  const viewport = getViewport();
   const mobileBackStack = getMobileBackStack();
   const initialNote = untrack(() => note);
   const initialTagId = untrack(() => defaultTagId);
@@ -239,6 +241,8 @@
   let dialog = $state<HTMLDivElement | null>(null);
   let editor = $state<HTMLDivElement | null>(null);
   let scroller = $state<HTMLDivElement | null>(null);
+  /** The empty space that ends the scrolled note. */
+  let endSpace = $state<HTMLDivElement | null>(null);
   /** The positioned frame of the scroll area, where the desktop formatting row sits. */
   let scrollArea = $state<HTMLDivElement | null>(null);
   let titleInput = $state<HTMLInputElement | null>(null);
@@ -569,6 +573,21 @@
   async function restoreEditorSelection(nextSelection: QuickNoteSelection): Promise<void> {
     await tick();
     if (editor) restoreNotesEditableSelection(editor, nextSelection);
+    if (nextSelection.start === nextSelection.end) followCaret();
+  }
+
+  /**
+   * Scrolls the note with the caret while the person writes, keeping the empty space that ends the note below it. It
+   * waits for the frame, when the written text and a moved focus are in place.
+   */
+  function followCaret(): void {
+    requestAnimationFrame(() => {
+      if (!scroller?.contains(document.activeElement)) return;
+      revealFocusedTextEntry(document, viewport.visibleBottom, {
+        top: KEYBOARD_REVEAL_MARGIN_PX,
+        bottom: KEYBOARD_REVEAL_MARGIN_PX + (endSpace?.offsetHeight ?? 0),
+      });
+    });
   }
 
   async function applyRuns(
@@ -808,7 +827,10 @@
 
   function handleInput(event: Event): void {
     const eventIsComposing = event instanceof InputEvent && event.isComposing;
-    if (composing || eventIsComposing || !editor) return;
+    if (composing || eventIsComposing || !editor) {
+      followCaret();
+      return;
+    }
     const nextSelection = notesTextSelectionFromEditableRoot(editor) ?? selection;
     const next = reconcileQuickNotePlainText(runs, notesPlainTextFromEditableRoot(editor));
     const before = nativeInputSnapshot ?? snapshot();
@@ -858,6 +880,7 @@
     checklist = next;
     checklistLimit = false;
     markDirty();
+    followCaret();
   }
 
   /**
@@ -1608,7 +1631,7 @@
           <!-- Empty space that, with the spacing below the last block, is as tall as the desktop formatting row, so the end
                of a long note never sits against the bar and the row has room above the footer without covering the text. A
                press here continues the text. -->
-          <div class="h-8 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
+          <div bind:this={endSpace} class="h-8 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
         </div>
       </div>
       <div class={mobileLayout ? "mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-5" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>

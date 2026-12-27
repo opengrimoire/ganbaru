@@ -16,7 +16,7 @@
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { pickFixedPopoverTop, type PopoverSide } from "$lib/utils/select-popover-position";
+  import { pickBesidePanelPosition, pickFixedPopoverTop, type PopoverSide } from "$lib/utils/select-popover-position";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { setSheetSurface } from "$lib/components/ui/sheet-surface";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
@@ -68,6 +68,11 @@
   let createError = $state("");
   let nameInput = $state<HTMLInputElement | null>(null);
   let newTagButton = $state<HTMLButtonElement | null>(null);
+  /** Whether the panel with the new tag's color and background shows beside the picker. It stays until the tag is saved. */
+  let appearanceOpen = $state(false);
+  let appearanceButton = $state<HTMLButtonElement | null>(null);
+  let appearancePanel = $state<HTMLDivElement | null>(null);
+  let appearancePosition = $state({ left: 8, top: 8 });
   /** Counts picker closes, so a save that outlives the picker it started in applies nothing. */
   let pickerSession = 0;
   const canCreate = $derived(tags.length < QUICK_NOTE_TAG_LIMIT);
@@ -78,6 +83,24 @@
     const height = picker.getBoundingClientRect().height;
     left = Math.min(Math.max(8, anchor.left), Math.max(8, window.innerWidth - FLOATING_WIDTH.sm - 8));
     top = pickFixedPopoverTop(anchor, height, window.innerHeight, side);
+  }
+
+  /** Places the color panel beside the picker, level with the new tag's row. */
+  function placeAppearance(): void {
+    if (!picker || !appearanceButton || !appearancePanel) return;
+    appearancePosition = pickBesidePanelPosition(
+      picker.getBoundingClientRect(),
+      appearanceButton.getBoundingClientRect().top,
+      appearancePanel.getBoundingClientRect(),
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+  }
+
+  async function toggleAppearance(): Promise<void> {
+    appearanceOpen = !appearanceOpen;
+    await tick();
+    placeAppearance();
+    nameInput?.focus();
   }
 
   async function openPicker(): Promise<void> {
@@ -98,6 +121,7 @@
     pickerSession += 1;
     open = false;
     creating = false;
+    appearanceOpen = false;
     name = "";
     createError = "";
     void tick().then(() => button?.focus());
@@ -113,7 +137,6 @@
     name = "";
     createError = "";
     newColor = pickQuickNoteTagColor(tags.map((tag) => tag.color), defaultColor);
-    await tick();
     newBackground = null;
     await tick();
     place();
@@ -123,6 +146,7 @@
   function cancelCreate(): void {
     if (busy) return;
     creating = false;
+    appearanceOpen = false;
     name = "";
     createError = "";
     void tick().then(() => newTagButton?.focus());
@@ -173,7 +197,8 @@
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    if (creating) cancelCreate();
+    if (appearanceOpen) void toggleAppearance();
+    else if (creating) cancelCreate();
     else closePicker();
   }
 
@@ -187,7 +212,7 @@
     const deactivateFocus = picker
       ? activateModalFocus(picker, firstOption)
       : () => undefined;
-    // The new tag form changes the height, so a picker above its button stays against it.
+    // An error under the new tag's name changes the height, so a picker above its button stays against it.
     const observer = picker ? new ResizeObserver(place) : null;
     if (picker) observer?.observe(picker);
     window.addEventListener("keydown", handlePickerKeydown, true);
@@ -237,25 +262,36 @@
     {/each}
   </div>
   {#if canCreate || creating}
-    <div use:scrollEdgeFadeAction class="surface-floating-body flex {creating ? 'min-h-0 shrink' : 'shrink-0'} flex-col overflow-y-auto overscroll-contain border-t border-border">
+    <div class="surface-floating-body flex shrink-0 flex-col border-t border-border">
       {#if creating}
-        <form class="flex flex-col gap-1.5" onsubmit={(event) => { event.preventDefault(); void submitCreate(); }}>
-          <div class="flex items-center gap-1">
-            <label class="field flex min-w-0 flex-1 items-center gap-1.5" data-invalid={createError ? "" : undefined}>
-              <span class="size-3 shrink-0 rounded-full border border-border" style="background-color: {newColors.bg};" aria-hidden="true"></span>
-              <input
-                bind:this={nameInput}
-                bind:value={name}
-                type="text"
-                maxlength={QUICK_NOTE_TAG_NAME_MAX_CHARS}
-                class="field-bare"
-                placeholder={t("quickNotes.tag.namePlaceholder")}
-                aria-label={t("quickNotes.tag.namePlaceholder")}
-                aria-invalid={createError ? "true" : undefined}
-                disabled={busy}
-                oninput={() => { createError = ""; }}
-              />
-            </label>
+        <form onsubmit={(event) => { event.preventDefault(); void submitCreate(); }}>
+          <!-- The row keeps the height and dot position of the rows above, so naming a tag does not reshape the picker. -->
+          <div class="flex min-h-(--panel-row-height) items-center gap-(--menu-item-gap) pl-2">
+            <button
+              bind:this={appearanceButton}
+              type="button"
+              class="-m-1 flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-accent focus-visible:bg-accent focus-visible:outline-none aria-expanded:bg-accent"
+              aria-label={t("quickNotes.tag.appearance")}
+              title={t("quickNotes.tag.appearance")}
+              aria-haspopup="dialog"
+              aria-expanded={appearanceOpen}
+              disabled={busy}
+              onclick={() => void toggleAppearance()}
+            >
+              <span class="size-3 rounded-full border border-border" style="background-color: {newColors.bg};" aria-hidden="true"></span>
+            </button>
+            <input
+              bind:this={nameInput}
+              bind:value={name}
+              type="text"
+              maxlength={QUICK_NOTE_TAG_NAME_MAX_CHARS}
+              class="field-bare min-w-0 flex-1"
+              placeholder={t("quickNotes.tag.namePlaceholder")}
+              aria-label={t("quickNotes.tag.namePlaceholder")}
+              aria-invalid={createError ? "true" : undefined}
+              disabled={busy}
+              oninput={() => { createError = ""; }}
+            />
             <button
               type="submit"
               class="flex size-7 shrink-0 items-center justify-center rounded-(--floating-item-radius) hover:bg-accent disabled:opacity-50"
@@ -266,22 +302,7 @@
               <Check class="size-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
           </div>
-          {#if createError}<p class="text-panel-detail text-destructive" role="alert">{createError}</p>{/if}
-          <ColorSwatchGrid
-            selected={newColor}
-            {theme}
-            resolveColor={getQuickNoteColor}
-            label={t("quickNotes.tag.color")}
-            swatchLabel={(_entry, index) => `${t("quickNotes.tag.color")} ${index + 1}`}
-            onSelect={chooseNewColor}
-          />
-          <p class="menu-label px-0.5 pt-1">{t("quickNotes.tag.background")}</p>
-          <QuickNoteBackgroundGrid
-            selected={newBackground}
-            colors={newColors}
-            widthRem={swatchWidthRem}
-            onSelect={chooseNewBackground}
-          />
+          {#if createError}<p class="px-2 pt-0.5 text-panel-detail text-destructive" role="alert">{createError}</p>{/if}
         </form>
       {:else}
         <button bind:this={newTagButton} type="button" class="menu-item" onclick={() => void beginCreate()}>
@@ -304,7 +325,7 @@
   <div
     bind:this={picker}
     use:portal
-    class={`surface-floating fixed z-100 flex ${creating ? "max-h-[min(30rem,calc(100vh-1rem))]" : "max-h-75"} w-floating-sm flex-col overflow-hidden`}
+    class="surface-floating fixed z-100 flex max-h-75 w-floating-sm flex-col overflow-hidden"
     style={pickerStyle}
     role="dialog"
     aria-modal="true"
@@ -312,6 +333,33 @@
     aria-label={t("quickNotes.tag.assign")}
   >
     {@render content()}
+    {#if creating && appearanceOpen}
+      <!-- Inside the picker so its Tab order covers both; a fixed panel is not clipped by the picker's overflow. -->
+      <div
+        bind:this={appearancePanel}
+        class="surface-floating fixed max-h-[calc(100vh-1rem)] overflow-y-auto overscroll-contain p-2"
+        style="left: {appearancePosition.left}px; top: {appearancePosition.top}px;"
+        role="dialog"
+        aria-label={t("quickNotes.tag.appearance")}
+      >
+        <p class="menu-label px-0.5 pt-0">{t("quickNotes.appearance.color")}</p>
+        <ColorSwatchGrid
+          selected={newColor}
+          {theme}
+          resolveColor={getQuickNoteColor}
+          label={t("quickNotes.tag.color")}
+          swatchLabel={(_entry, index) => `${t("quickNotes.tag.color")} ${index + 1}`}
+          onSelect={chooseNewColor}
+        />
+        <p class="menu-label px-0.5 pt-3">{t("quickNotes.tag.background")}</p>
+        <QuickNoteBackgroundGrid
+          selected={newBackground}
+          colors={newColors}
+          widthRem={swatchWidthRem}
+          onSelect={chooseNewBackground}
+        />
+      </div>
+    {/if}
   </div>
 {/if}
 

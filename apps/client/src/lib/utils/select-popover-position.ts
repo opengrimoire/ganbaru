@@ -82,6 +82,37 @@ export function pickFixedPopoverTop(
   return Math.max(inset, aboveTop);
 }
 
+/**
+ * Places a fixed panel beside the surface that opened it: on its right when the panel fits there, else on its left, and
+ * otherwise below or above it.
+ *
+ * @param host The surface the panel must not cover.
+ * @param rowTop The top of the row that opened the panel, which the panel lines up with while it stays on screen.
+ * @param panel The panel's rendered size.
+ * @param viewport The size of the area the panel may occupy.
+ * @param gap Space between the panel and the host.
+ * @param inset Space kept between the panel and the viewport edges.
+ * @returns The panel's left and top in viewport pixels.
+ */
+export function pickBesidePanelPosition(
+  host: Pick<SelectPopoverRect, "top" | "right" | "bottom" | "left">,
+  rowTop: number,
+  panel: { width: number; height: number },
+  viewport: { width: number; height: number },
+  gap = 4,
+  inset = 8,
+): { left: number; top: number } {
+  const besideTop = clamp(rowTop, inset, viewport.height - inset - panel.height);
+  const rightLeft = host.right + gap;
+  if (rightLeft + panel.width + inset <= viewport.width) return { left: rightLeft, top: besideTop };
+  const leftLeft = host.left - gap - panel.width;
+  if (leftLeft >= inset) return { left: leftLeft, top: besideTop };
+  return {
+    left: clamp(host.left, inset, viewport.width - inset - panel.width),
+    top: pickFixedPopoverTop(host, panel.height, viewport.height, "below", gap, inset),
+  };
+}
+
 function clamp(value: number, min: number, max: number): number {
   if (max < min) return min;
   return Math.min(Math.max(value, min), max);

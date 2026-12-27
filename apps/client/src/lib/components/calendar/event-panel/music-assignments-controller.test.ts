@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
 import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
 import { completeMusicAssignmentDrafts } from "$lib/music/assignment-draft";
+import { NO_EVENT_PLACE, type EventPlace } from "$lib/calendar/event-place";
+import { NO_PROJECT_EVENT_DEFAULTS_ID } from "$lib/projects/types";
 
 const library = vi.hoisted(() => ({
   getMusicContextAssignments: vi.fn(),
@@ -34,13 +36,13 @@ const playlists: MusicPlaylistSummary[] = [{
   localCount: 2, onlineCount: 0, version: 1,
 }];
 
-function setup(overrides: { eventId?: string | null; projectId?: string; available?: boolean } = {}) {
-  const state = { initKey: "key-1", eventId: overrides.eventId ?? null, projectId: overrides.projectId };
+function setup(overrides: { eventId?: string | null; place?: EventPlace; available?: boolean } = {}) {
+  const state = { initKey: "key-1", eventId: overrides.eventId ?? null, place: overrides.place ?? NO_EVENT_PLACE };
   const controller = new EventPanelMusicAssignmentsController({
     available: overrides.available ?? true,
     initKey: () => state.initKey,
     eventId: () => state.eventId,
-    projectId: () => state.projectId,
+    place: () => state.place,
   });
   return { controller, state };
 }
@@ -55,7 +57,7 @@ describe("EventPanelMusicAssignmentsController", () => {
   it("does nothing where Music assignments are unavailable", async () => {
     const { controller } = setup({ available: false, eventId: "event-1" });
     await controller.initializeMusicAssignments("key-1");
-    await controller.adoptProjectMusicSnapshot("project-1");
+    await controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-1" });
     expect(library.getMusicContextAssignments).not.toHaveBeenCalled();
     expect(controller.musicAssignmentsReadyKey).toBeNull();
   });
@@ -77,7 +79,7 @@ describe("EventPanelMusicAssignmentsController", () => {
 
   it("copies project defaults into the snapshot of a new event", async () => {
     library.getMusicContextAssignments.mockResolvedValue(playlistAssignment("project"));
-    const { controller } = setup({ projectId: "project-1" });
+    const { controller } = setup({ place: { kind: "project", id: "project-1" } });
     await controller.initializeMusicAssignments("key-1");
     expect(library.getMusicContextAssignments).toHaveBeenCalledWith("project-default", "project-1");
     expect(controller.musicSnapshots[0]).toMatchObject({
@@ -130,19 +132,35 @@ describe("EventPanelMusicAssignmentsController", () => {
     const { controller } = setup({ eventId: "event-1" });
     await controller.initializeMusicAssignments("key-1");
     library.getMusicContextAssignments.mockResolvedValue(playlistAssignment("project"));
-    await controller.adoptProjectMusicSnapshot("project-2");
+    await controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-2" });
     expect(controller.musicSnapshots[0]).toMatchObject({ playlistId: "project", provenanceId: "project-2" });
     expect(controller.savedMusicSnapshots[0]!.playlistId).toBeNull();
     expect(controller.musicAssignmentsDirty).toBe(true);
   });
 
-  it("clears the snapshot to unassigned project copies when the project is removed", async () => {
-    const { controller } = setup();
-    await controller.adoptProjectMusicSnapshot(undefined);
+  it("clears the snapshot to unassigned copies when an existing event leaves its project", async () => {
+    const { controller } = setup({ eventId: "event-1" });
+    await controller.adoptPlaceMusicSnapshot(NO_EVENT_PLACE);
     expect(library.getMusicContextAssignments).not.toHaveBeenCalled();
     expect(controller.musicSnapshots.every((assignment) => (
       assignment.provenanceKind === "copied-project" && assignment.provenanceId === null
     ))).toBe(true);
+  });
+
+  it("copies the default music of a group into the snapshot", async () => {
+    library.getMusicContextAssignments.mockResolvedValue(playlistAssignment("group"));
+    const { controller } = setup();
+    await controller.adoptPlaceMusicSnapshot({ kind: "group", id: "group-1" });
+    expect(library.getMusicContextAssignments).toHaveBeenCalledWith("event-default", "group-1");
+    expect(controller.musicSnapshots[0]).toMatchObject({ playlistId: "group", provenanceId: "group-1" });
+  });
+
+  it("copies the default music of events without a project into a new one", async () => {
+    library.getMusicContextAssignments.mockResolvedValue(playlistAssignment("loose"));
+    const { controller } = setup();
+    await controller.initializeMusicAssignments("key-1");
+    expect(library.getMusicContextAssignments).toHaveBeenCalledWith("event-default", NO_PROJECT_EVENT_DEFAULTS_ID);
+    expect(controller.musicSnapshots[0]).toMatchObject({ playlistId: "loose" });
   });
 
   it("lets a newer project adoption win over an older one", async () => {
@@ -151,8 +169,8 @@ describe("EventPanelMusicAssignmentsController", () => {
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce(playlistAssignment("second"));
     const { controller } = setup();
-    const older = controller.adoptProjectMusicSnapshot("project-1");
-    await controller.adoptProjectMusicSnapshot("project-2");
+    const older = controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-1" });
+    await controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-2" });
     first.resolve(playlistAssignment("first"));
     await older;
     expect(controller.musicSnapshots[0]!.playlistId).toBe("second");

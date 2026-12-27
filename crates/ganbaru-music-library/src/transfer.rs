@@ -1,6 +1,7 @@
 //! Native Music transfer preparation and revision-checked, retry-safe import.
 
-use super::transfer_codec::{self as codec, validation};
+use super::identity::{spotify_track_identity_key, youtube_video_identity_key};
+use super::transfer_codec::{self as codec, M3uLink, validation};
 use super::transfer_read::{ALLOWANCE_EXCEEDED, ITEM_TEXT_COLUMNS, TransferReadBudget};
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,7 @@ pub struct MusicTransferPreview {
     pub unsupported: Vec<String>,
     pub local_count: usize,
     pub youtube_count: usize,
+    pub spotify_count: usize,
     pub unsupported_count: usize,
     pub unresolved_local_count: usize,
 }
@@ -249,7 +251,7 @@ async fn prepare(
         .trim_start_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
         .starts_with(['{', '[']);
     let (document, counts) = if json {
-        (codec::parse_json(&source.contents)?, [0; 4])
+        (codec::parse_json(&source.contents)?, M3uCounts::default())
     } else {
         prepare_m3u(transaction, source, bindings, &available_roots, &mut budget).await?
     };
@@ -342,7 +344,11 @@ async fn prepare(
         .iter()
         .filter(|warning| warning.starts_with("Unsupported record skipped:"))
         .collect();
-    let unsupported_count = if json { unsupported.len() } else { counts[2] };
+    let unsupported_count = if json {
+        unsupported.len()
+    } else {
+        counts.unsupported
+    };
     let preview = MusicTransferPreview {
         format: if json {
             MusicTransferFormat::Json
@@ -370,12 +376,23 @@ async fn prepare(
             .take(codec::MAX_DIAGNOSTICS)
             .map(|warning| warning.chars().take(codec::MAX_DIAGNOSTIC_CHARS).collect())
             .collect(),
-        local_count: counts[0],
-        youtube_count: counts[1],
+        local_count: counts.local,
+        youtube_count: counts.youtube,
+        spotify_count: counts.spotify,
         unsupported_count,
-        unresolved_local_count: counts[3],
+        unresolved_local_count: counts.unresolved_local,
     };
     Ok((preview, document))
+}
+
+/// How many M3U entries each kind of source has.
+#[derive(Clone, Copy, Debug, Default)]
+struct M3uCounts {
+    local: usize,
+    youtube: usize,
+    spotify: usize,
+    unsupported: usize,
+    unresolved_local: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -522,18 +539,59 @@ fn resolve_location(
     })
 }
 
+/// The item of an M3U entry that links to online media, described by the library when it has it.
+fn linked_item(
+    link: &M3uLink,
+    title: Option<&str>,
+    prior: Option<&MusicLibraryItem>,
+) -> MusicInterchangeItem {
+    let (media_id, identity_key, source_kind, youtube_video_id) = match link {
+        M3uLink::YouTubeVideo(video_id) => (
+            video_id,
+            youtube_video_identity_key(video_id),
+            MusicLibrarySourceKind::YouTubeVideo,
+            Some(video_id.clone()),
+        ),
+        M3uLink::SpotifyTrack(track_id) => (
+            track_id,
+            spotify_track_identity_key(track_id),
+            MusicLibrarySourceKind::SpotifyTrack,
+            None,
+        ),
+    };
+    MusicInterchangeItem {
+        identity_key: prior.map_or(identity_key, |item| item.identity_key.clone()),
+        source_kind,
+        youtube_video_id,
+        spotify_image_id: prior.and_then(|item| item.spotify_image_id.clone()),
+        title: title
+            .or_else(|| prior.map(|item| item.original_title.as_str()))
+            .unwrap_or(media_id)
+            .to_string(),
+        artist: prior
+            .map(|item| item.original_artist.clone())
+            .unwrap_or_default(),
+        album: prior
+            .map(|item| item.original_album.clone())
+            .unwrap_or_default(),
+        duration_ms: prior.and_then(|item| item.duration_ms),
+        signals: Vec::new(),
+        locations: Vec::new(),
+    }
+}
+
 async fn prepare_m3u(
     transaction: &mut Transaction<'_, Sqlite>,
     source: &MusicTransferSource,
     bindings: &[TransferBinding],
     roots: &[MusicInterchangeRoot],
     budget: &mut TransferReadBudget,
-) -> MusicLibraryResult<(MusicInterchangeDocument, [usize; 4])> {
+) -> MusicLibraryResult<(MusicInterchangeDocument, M3uCounts)> {
     let entries = codec::parse_m3u(&source.contents)?;
     let resolved: Vec<_> = entries
         .iter()
         .map(|entry| {
-            (!entry.unsupported && entry.video_id.is_none())
+            (!entry.unsupported && entry.link.is_none())
                 .then(|| {
                     resolve_location(
                         &entry.value,
@@ -547,19 +605,33 @@ async fn prepare_m3u(
         .collect();
     let video_ids: Vec<_> = entries
         .iter()
-        .filter_map(|entry| entry.video_id.as_ref())
+        .filter_map(|entry| match &entry.link {
+            Some(M3uLink::YouTubeVideo(video_id)) => Some(video_id),
+            _ => None,
+        })
+        .collect();
+    let track_identities: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| match &entry.link {
+            Some(M3uLink::SpotifyTrack(track_id)) => Some(spotify_track_identity_key(track_id)),
+            _ => None,
+        })
         .collect();
     let locations: Vec<_> = resolved.iter().flatten().collect();
     let location_items = matching_locations(transaction, &locations, bindings, budget).await?;
     let candidate_ids: BTreeSet<_> = location_items.values().flatten().collect();
     let item_rows = budget.read::<MusicLibraryItemRow>(transaction,
-        "SELECT * FROM music_library_items WHERE id IN (SELECT value FROM json_each(?)) OR youtube_video_id IN (SELECT value FROM json_each(?)) ORDER BY id", ITEM_TEXT_COLUMNS, &[&serialized(&candidate_ids)?, &serialized(&video_ids)?], codec::MAX_MEMBERSHIPS).await?;
+        "SELECT * FROM music_library_items WHERE id IN (SELECT value FROM json_each(?)) OR youtube_video_id IN (SELECT value FROM json_each(?)) OR identity_key IN (SELECT value FROM json_each(?)) ORDER BY id", ITEM_TEXT_COLUMNS, &[&serialized(&candidate_ids)?, &serialized(&video_ids)?, &serialized(&track_identities)?], codec::MAX_MEMBERSHIPS).await?;
     let mut by_id = HashMap::new();
     let mut youtube = HashMap::new();
+    let mut spotify = HashMap::new();
     for row in item_rows {
         let item = MusicLibraryItem::try_from(row)?;
         if let Some(video) = &item.youtube_video_id {
             youtube.insert(video.clone(), item.id.clone());
+        }
+        if let Some(track) = &item.spotify_track_id {
+            spotify.insert(track.clone(), item.id.clone());
         }
         by_id.insert(item.id.clone(), item);
     }
@@ -574,42 +646,30 @@ async fn prepare_m3u(
     }
     let mut memberships = Vec::new();
     let mut used_roots = BTreeMap::new();
-    let mut counts = [0; 4];
+    let mut counts = M3uCounts::default();
     let mut warnings = vec![codec::M3U_WARNING.to_string()];
     for (index, (entry, location)) in entries.iter().zip(&resolved).enumerate() {
         if entry.unsupported {
-            counts[2] += 1;
+            counts.unsupported += 1;
             continue;
         }
-        let item = if let Some(video_id) = &entry.video_id {
-            counts[1] += 1;
-            let prior = youtube.get(video_id).and_then(|id| by_id.get(id));
-            MusicInterchangeItem {
-                identity_key: prior.map_or_else(
-                    || format!("youtube:{video_id}"),
-                    |item| item.identity_key.clone(),
-                ),
-                source_kind: MusicLibrarySourceKind::YouTubeVideo,
-                youtube_video_id: Some(video_id.clone()),
-                title: entry
-                    .title
-                    .clone()
-                    .or_else(|| prior.map(|item| item.original_title.clone()))
-                    .unwrap_or_else(|| video_id.clone()),
-                artist: prior
-                    .map(|item| item.original_artist.clone())
-                    .unwrap_or_default(),
-                album: prior
-                    .map(|item| item.original_album.clone())
-                    .unwrap_or_default(),
-                duration_ms: prior.and_then(|item| item.duration_ms),
-                signals: Vec::new(),
-                locations: Vec::new(),
+        let item = if let Some(link) = &entry.link {
+            let prior = match link {
+                M3uLink::YouTubeVideo(video_id) => {
+                    counts.youtube += 1;
+                    youtube.get(video_id)
+                }
+                M3uLink::SpotifyTrack(track_id) => {
+                    counts.spotify += 1;
+                    spotify.get(track_id)
+                }
             }
+            .and_then(|id| by_id.get(id));
+            linked_item(link, entry.title.as_deref(), prior)
         } else {
-            counts[0] += 1;
+            counts.local += 1;
             let Some(location) = location else {
-                counts[3] += 1;
+                counts.unresolved_local += 1;
                 continue;
             };
             let key = (
@@ -618,7 +678,7 @@ async fn prepare_m3u(
             );
             let matching = location_items.get(&key);
             if matching.is_some_and(|items| items.len() > 1) {
-                counts[3] += 1;
+                counts.unresolved_local += 1;
                 warnings.push(format!(
                     "Unsupported record skipped: M3U8 entry {} has ambiguous local matches",
                     index + 1
@@ -638,6 +698,7 @@ async fn prepare_m3u(
                 ),
                 source_kind: MusicLibrarySourceKind::LocalFile,
                 youtube_video_id: None,
+                spotify_image_id: None,
                 title: entry
                     .title
                     .clone()

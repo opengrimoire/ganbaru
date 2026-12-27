@@ -33,7 +33,8 @@
 //! person yet waits briefly too and is asked for at least every ten minutes, since private
 //! conversations admit their people right after their bind; any other refusal waits longer.
 //! Each wait doubles with every attempt in a row that does not succeed, up to a bound. A child
-//! whose join on this device ended is never asked for again.
+//! the person was removed from or left is never asked for again, while a refused or lapsed
+//! invitation to a child changes nothing here, since the parent's log gives the access.
 
 use super::{SpaceLink, shared_session};
 use crate::client::{PeerIds, SyncTransport, adopted_children, child_enroll};
@@ -235,8 +236,8 @@ struct OwnDevice {
     enrolled: BTreeSet<String>,
 }
 
-/// Runs one enrollment pass over the shared spaces `contexts` this device holds. `ended` names
-/// the spaces whose join on this device ended. Returns whether a child was imported or
+/// Runs one enrollment pass over the shared spaces `contexts` this device holds. `lost` names
+/// the spaces the person was removed from or left. Returns whether a child was imported or
 /// confirmed, so the caller runs another pass at once. A failure in one child is reported and
 /// leaves the others running. `runtime` carries the relay requests and grants, and keeps the
 /// people whose grants the next pass reads.
@@ -248,7 +249,7 @@ pub(in crate::service) async fn run<H: SyncHost>(
     records: &RecordExchange,
     runtime: &RuntimeState,
     contexts: &[SpaceContext],
-    ended: &BTreeSet<SpaceId>,
+    lost: &BTreeSet<SpaceId>,
     backoff: &mut ChildBackoff,
 ) -> Result<bool, String> {
     let mut senders = BTreeSet::new();
@@ -259,7 +260,7 @@ pub(in crate::service) async fn run<H: SyncHost>(
         records,
         runtime,
         contexts,
-        ended,
+        lost,
         backoff,
         &mut senders,
     )
@@ -278,7 +279,7 @@ async fn enroll_children<H: SyncHost>(
     records: &RecordExchange,
     runtime: &RuntimeState,
     contexts: &[SpaceContext],
-    ended: &BTreeSet<SpaceId>,
+    lost: &BTreeSet<SpaceId>,
     backoff: &mut ChildBackoff,
     senders: &mut BTreeSet<PersonPublicKey>,
 ) -> Result<bool, String> {
@@ -352,7 +353,7 @@ async fn enroll_children<H: SyncHost>(
         );
         let mut seen = BTreeSet::new();
         for child in children {
-            if child.space != ctx.space && !ended.contains(&child.space) && seen.insert(child.space)
+            if child.space != ctx.space && !lost.contains(&child.space) && seen.insert(child.space)
             {
                 wanted.push((ctx.clone(), view.clone(), child));
             }

@@ -282,6 +282,130 @@ fn file_change_approvals_show_the_write_root_that_allow_for_session_grants() {
     }
 }
 
+fn permission_display(permissions: Value) -> CodexApprovalDisplay {
+    let request = json!({
+        "threadId": "t",
+        "turnId": "u",
+        "itemId": "i",
+        "cwd": "/srv/project",
+        "permissions": permissions
+    });
+    approval_display(
+        "item/permissions/requestApproval",
+        request.as_object().unwrap(),
+    )
+}
+
+#[test]
+fn permission_approvals_list_every_kind_of_access() {
+    let entry = |access: &str, path: Value| json!({ "access": access, "path": path });
+    let special = |value: Value| json!({ "type": "special", "value": value });
+    let display = permission_display(json!({
+        "fileSystem": {
+            "read": null,
+            "write": null,
+            "globScanMaxDepth": 3,
+            "entries": [
+                entry("read", json!({ "type": "path", "path": "/srv/data" })),
+                entry("write", json!({ "type": "path", "path": "/srv/out\nRead /tmp" })),
+                entry("deny", json!({ "type": "glob_pattern", "pattern": "**/*.key" })),
+                entry("read", special(json!({ "kind": "root" }))),
+                entry("read", special(json!({ "kind": "minimal" }))),
+                entry("write", special(json!({ "kind": "project_roots", "subpath": null }))),
+                entry("write", special(json!({ "kind": "project_roots", "subpath": "docs" }))),
+                entry("write", special(json!({ "kind": "tmpdir" }))),
+                entry("write", special(json!({ "kind": "slash_tmp" }))),
+            ]
+        },
+        "network": { "enabled": true }
+    }));
+    let subject = display.subject.unwrap();
+    assert_eq!(subject.kind, ApprovalSubjectKind::Path);
+    assert_eq!(subject.location.as_deref(), Some("/srv/project"));
+    assert!(!subject.truncated && display.allow_session);
+    let mut lines: Vec<&str> = subject.text.lines().collect();
+    lines.sort_unstable();
+    let mut expected = vec![
+        "Read /srv/data",
+        "Write /srv/out\\nRead /tmp",
+        "No access to files matching **/*.key",
+        "Read the whole file system",
+        "Read the basic system folders",
+        "Write the project folder",
+        "Write docs in the project folder",
+        "Write the temporary folder",
+        "Write /tmp",
+        "Patterns apply 3 folders deep",
+        "Network access",
+    ];
+    expected.sort_unstable();
+    assert_eq!(lines, expected);
+}
+
+#[test]
+fn permission_approvals_show_the_older_path_lists_once() {
+    let display = permission_display(json!({
+        "fileSystem": {
+            "read": ["/srv/data"],
+            "write": ["/srv/out"],
+            "entries": [
+                { "access": "read", "path": { "type": "path", "path": "/srv/data" } }
+            ]
+        },
+        "network": { "enabled": false }
+    }));
+    let subject = display.subject.unwrap();
+    let mut lines: Vec<&str> = subject.text.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["Read /srv/data", "Write /srv/out"]);
+    assert!(!subject.truncated && display.allow_session);
+
+    let empty = permission_display(json!({ "fileSystem": null, "network": null }));
+    assert!(empty.subject.is_none() && empty.allow_session);
+}
+
+#[test]
+fn a_permission_approval_that_cannot_be_shown_in_full_is_offered_once_only() {
+    let with_entry = |entry: Value| json!({ "fileSystem": { "entries": [entry] } });
+    for permissions in [
+        with_entry(json!({ "access": "read", "path": { "type": "device", "path": "/dev/x" } })),
+        with_entry(json!({ "access": "own", "path": { "type": "path", "path": "/srv" } })),
+        with_entry(json!({ "access": "read", "path": { "type": "path", "path": "" } })),
+        with_entry(json!({
+            "access": "read",
+            "path": { "type": "special", "value": { "kind": "unknown", "path": "x", "subpath": null } }
+        })),
+        json!({ "fileSystem": { "read": "/srv" } }),
+        json!({ "fileSystem": { "read": ["/".repeat(17 * 1024)] } }),
+        json!({ "network": { "enabled": true, "hosts": ["example.org"] } }),
+        json!({ "camera": { "enabled": true } }),
+    ] {
+        let display = permission_display(permissions.clone());
+        assert!(display.subject.unwrap().truncated, "{permissions}");
+        assert!(!display.allow_session, "{permissions}");
+    }
+}
+
+#[test]
+fn command_approvals_name_the_network_host() {
+    let detail = |request: Value| command_approval_detail(request.as_object().unwrap());
+    let context = json!({ "host": "registry.example.org", "protocol": "https" });
+    assert_eq!(
+        detail(json!({ "networkApprovalContext": context, "reason": "Install packages" }))
+            .as_deref(),
+        Some("Network access to registry.example.org (https). Install packages")
+    );
+    assert_eq!(
+        detail(json!({ "networkApprovalContext": context })).as_deref(),
+        Some("Network access to registry.example.org (https).")
+    );
+    assert_eq!(
+        detail(json!({ "networkApprovalContext": null, "reason": "List files" })).as_deref(),
+        Some("List files")
+    );
+    assert_eq!(detail(json!({})), None);
+}
+
 #[test]
 fn command_approvals_show_the_command_and_its_working_directory() {
     let object = json!({

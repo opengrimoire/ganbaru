@@ -37,7 +37,18 @@ impl Metadata {
             match field {
                 Field::Title(value) => assign!(title, value.clone()),
                 Field::CalendarId(value) => assign!(calendar_id, value.clone()),
-                Field::ProjectId(value) => assign!(project_id, value.clone()),
+                Field::ProjectId(value) => {
+                    assign!(project_id, value.clone());
+                    if value.is_some() {
+                        assign!(project_group_id, None);
+                    }
+                }
+                Field::ProjectGroupId(value) => {
+                    assign!(project_group_id, value.clone());
+                    if value.is_some() {
+                        assign!(project_id, None);
+                    }
+                }
                 Field::EnvironmentId(value) => assign!(environment_id, value.clone()),
                 Field::PlaylistId(value) => assign!(playlist_id, value.clone()),
                 Field::Color(value) => assign!(color, *value),

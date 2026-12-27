@@ -25,7 +25,7 @@ import {
   pomodoroBlockedScreenStateFromOverlayKind,
   type PomodoroBlockedScreenState,
 } from "./lib/pomodoro/blocked-screen";
-import { applyPlatformProfileToDocument } from "./lib/platform";
+import { applyPlatformProfileToDocument, preventOverwriteMode } from "./lib/platform";
 import { installModalKeyboardRouter } from "./lib/modal-focus";
 import { finishDesktopReadiness } from "./lib/windows/desktop-readiness";
 import {
@@ -37,6 +37,7 @@ import { appRunRequested } from "$lib/benchmark/app-run/marker";
 import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
 
 applyPlatformProfileToDocument();
+preventOverwriteMode();
 installModalKeyboardRouter();
 
 interface BenchmarkBootProbe {

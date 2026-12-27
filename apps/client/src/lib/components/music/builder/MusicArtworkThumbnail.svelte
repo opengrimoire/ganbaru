@@ -2,7 +2,7 @@
   import Music2 from "@lucide/svelte/icons/eighth-note";
   import SquarePlay from "@lucide/svelte/icons/square-play";
   import type { LocalRootBinding, MusicItemListEntry } from "$lib/music/library/contracts";
-  import { musicArtworkAssetDataUrl, musicArtworkDataUrl, musicEmbeddedArtworkDataUrl, musicYouTubeThumbnailDataUrl } from "$lib/music/library/artwork-cache";
+  import { musicArtworkAssetDataUrl, musicArtworkDataUrl, musicEmbeddedArtworkDataUrl, musicSpotifyCoverDataUrl, musicYouTubeThumbnailDataUrl } from "$lib/music/library/artwork-cache";
   import { musicListArtworkSource } from "$lib/music/builder/list-artwork";
   import { youtubeVideoIdFromIdentity } from "$lib/music/sources";
 
@@ -35,8 +35,10 @@
           ? musicArtworkDataUrl(source.path)
           : musicEmbeddedArtworkDataUrl(source.path, source.identity)
       : youtubeVideoId
-        ? musicYouTubeThumbnailDataUrl(youtubeVideoId)
-        : null;
+        ? musicYouTubeThumbnailDataUrl(youtubeVideoId, "small")
+        : item.spotifyImageId
+          ? musicSpotifyCoverDataUrl(item.spotifyImageId)
+          : null;
     if (!load) return;
     void load.then((url) => {
       if (request !== requestVersion || !url) return;

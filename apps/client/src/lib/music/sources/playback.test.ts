@@ -16,7 +16,7 @@ function item(patch: Partial<MusicItemListEntry>): MusicItemListEntry {
     sourceCollectionIds: [],
     originalArtworkIdentity: null,
     artworkOverride: null,
-    youtubeResolutionState: null,
+    youtubeResolutionState: null, spotifyImageId: null,
     durationMs: 60_000,
     availability: "available",
     reviewState: "reviewed",
@@ -62,11 +62,11 @@ describe("music source playback", () => {
       availability: "unknown", youtubeResolutionState,
     });
     const queue = projectMusicSourceQueue([
-      video("ready", "ready"), video("resolving", "resolving"), video("timed-out", "timed-out"), video("none", null),
-      video("blocked", "embedding-blocked"), video("gone", "unavailable"),
+      video("ready", "ready"), video("resolving", "resolving"), video("none", null),
+      video("gone", "unavailable"),
       { ...video("missing-but-ready", "ready"), availability: "missing" },
     ], []);
-    expect(queue.map((entry) => entry.itemId)).toEqual(["ready", "resolving", "timed-out", "none", "missing-but-ready"]);
+    expect(queue.map((entry) => entry.itemId)).toEqual(["ready", "resolving", "none", "missing-but-ready"]);
   });
 
   it("keeps source queue Snooze indicators for playable rows", () => {

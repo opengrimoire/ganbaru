@@ -19,6 +19,7 @@ pub mod managed_artwork;
 #[cfg(desktop)]
 pub mod media;
 mod models;
+mod online;
 mod order;
 mod playback;
 pub use playback::record_listening_in_transaction;
@@ -36,6 +37,7 @@ pub mod soundscape_presets;
 #[cfg(not(target_os = "ios"))]
 pub mod soundscapes;
 pub mod source_lifecycle;
+pub mod spotify;
 pub mod sync_apply;
 pub mod transfer;
 mod transfer_codec;

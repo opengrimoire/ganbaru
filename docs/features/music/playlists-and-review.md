@@ -41,9 +41,13 @@ Newly discovered items enter review. Review shows source hierarchy, metadata, ar
 - Ignored items are hidden by default, can be revealed, and can return to unreviewed one at a time or in bulk.
 - The Review badge counts unique unreviewed canonical items, not per-source totals, because one item can belong to several collections.
 - The builder shows a complete projection, not a progressively filling list. It keeps its workspace, active item, and drafts while the app shell is alive.
+- The review tree groups tracks by where they come from. Each device has a heading with its local folders, this device first. The Online heading holds YouTube and Spotify. A heading only groups, so it cannot be selected and the search skips its name.
+- The top level of the review tree always stays in view and opens one group at a time, so no group needs a long scroll. A search lists the matches of every group together.
+- A folder linked on several devices shows once, under this device when it is linked here. Review is a list of work, so each track has one place in it.
+- On desktop, YouTube and Spotify always show. One button on the online heading adds a link of either service. Android shows a service only when it has tracks.
 - Review tree search matches folder names, titles, artists, albums, and paths. It keeps the spaces that the user types. Folders show matching and total track counts. Selecting a folder during a search selects only its matches.
 
-Opening the builder does not interrupt current playback unless Review autoplay is on. Review playback suspends the prior player source, queue, position, and play state, and returning to the player restores them. Explicit playback of another playlist, or Calendar or Focus automation, replaces the suspended state instead. YouTube durations learned during playback are stored and used at once.
+Opening the builder does not interrupt current playback unless Review autoplay is on. Review playback suspends the prior player source, queue, position, and play state, and returning to the player restores them. Explicit playback of another playlist, or Calendar or Focus automation, replaces the suspended state instead. YouTube and Spotify durations learned during playback are stored and used at once.
 
 ## Playlist management
 
@@ -53,13 +57,15 @@ Built-in and custom playlists share one stored order. Reordering works with poin
 
 Sources is a library explorer, not a configuration dashboard.
 
-- The top level lists a local music group for each device of the vault (see [library and sources](library-and-sources.md)), then YouTube.
+- The top level lists a local music group for each device of the vault (see [library and sources](library-and-sources.md)), then YouTube, then Spotify. On Android, an online service shows only when the library has items of it.
 - A group is marked when its device links no folder yet.
 - Only this device's group can add a folder. On desktop, each of its folders shows where it lives on disk.
 - Selecting a root, collection, or folder shows its children and tracks.
 
 - Local music mirrors each connected folder's structure without copying or changing files. A fresh vault tries to connect the operating system Music folder. When none is found, the player offers to choose one, and the builder opens only after a folder is chosen.
-- YouTube has one link entry point for videos and playlists. Playlists keep their own collection, and single videos go to Saved videos. Link previews are playable. Names resolve through YouTube's keyless metadata surface when possible.
+- On desktop, one dialog takes the links of both services. It keeps one size while its content changes. Before a link it shows how online music plays in the browser, and a Spotify link shows how the browser reads the songs.
+- YouTube takes videos and playlists, also from YouTube Music links. A video link that names an automatic radio or mix adds only the video, because that list has no page to read. Playlists keep their own collection, and single videos go to Saved videos. A link preview shows the thumbnail and the list before the user adds it. The name of a single video comes from YouTube's keyless metadata, and the names of a playlist and its videos come from the browser.
+- Spotify takes songs and playlists, also from the short `spotify.link` addresses that phones can copy. Single songs go to Saved songs, and all names come from the browser.
 - One failed video never blocks a playlist. Refreshes keep metadata already resolved and any terminal resolution state. Only playback asks to resolve a video again.
 
 Activating a track starts a normal player queue for that source branch. Refresh applies to the selected root or collection. Each source row can remove the source and, when its folder is missing or has issues on this device, repair it. A local source takes its name from its folder and cannot be renamed.

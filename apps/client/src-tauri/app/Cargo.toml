@@ -68,6 +68,7 @@ ganbaru-chat = { workspace = true, features = ["native-runtime"] }
 ganbaru-chat-providers = { workspace = true }
 ganbaru-music-player = { workspace = true }
 ganbaru-package-update = { workspace = true }
+ganbaru-youtube-tab = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 if-addrs = { workspace = true }

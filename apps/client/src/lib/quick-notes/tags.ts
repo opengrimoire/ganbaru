@@ -64,16 +64,19 @@ export function quickNoteTagMoveRequest(
 }
 
 /**
- * Counts how many leading tags fit in a row `available` pixels wide, with `gap` between items. When some do not fit,
- * the row also keeps room for the button that lists the rest, `moreWidth` wide.
+ * Counts how many leading tags fit in a row `available` pixels wide, with `gap` between items. The row ends in one
+ * button: the one that adds a tag, `addWidth` wide (0 for none), when every tag fits, or else the one that lists the
+ * rest, `moreWidth` wide.
  */
 export function quickNoteTagVisibleCount(
   widths: readonly number[],
   available: number,
   gap: number,
   moreWidth: number,
+  addWidth = 0,
 ): number {
-  if (rowWidth(widths, gap) <= available) return widths.length;
+  const items = addWidth > 0 ? [...widths, addWidth] : widths;
+  if (widths.length === 0 || rowWidth(items, gap) <= available) return widths.length;
   let count = 0;
   let used = moreWidth;
   for (const width of widths) {
@@ -81,7 +84,8 @@ export function quickNoteTagVisibleCount(
     if (used > available) break;
     count += 1;
   }
-  return count;
+  // The button for the rest can be narrower than the add button, but it never stands for no tags.
+  return Math.min(count, widths.length - 1);
 }
 
 function rowWidth(widths: readonly number[], gap: number): number {

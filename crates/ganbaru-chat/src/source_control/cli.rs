@@ -56,7 +56,8 @@ impl HostedCliOperation {
     fn git_policy(self, trust: GitFolderTrust) -> GitPolicy {
         match self {
             Self::Read => GitPolicy::internal(GitFolderTrust::Untrusted),
-            Self::Create | Self::Checkout => GitPolicy::user(trust),
+            Self::Create => GitPolicy::user(trust),
+            Self::Checkout => GitPolicy::user(trust).changing_work_tree(),
         }
     }
 
@@ -486,7 +487,7 @@ fn cli_run_error(executable: &str, error: GitRunError) -> ChatError {
             "Source-control command output exceeded the supported limit",
             true,
         ),
-        GitRunError::Cancelled => ChatError::from(error),
+        GitRunError::Cancelled | GitRunError::WorkTreeOutside(_) => ChatError::from(error),
         GitRunError::Unavailable | GitRunError::Configuration => ChatError::new(
             ChatErrorCode::DriverUnavailable,
             "Source-control command could not be started",

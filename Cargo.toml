@@ -41,6 +41,7 @@ members = [
   "crates/ganbaru-themes",
   "crates/ganbaru-voice-capture",
   "crates/ganbaru-working-folders",
+  "crates/ganbaru-youtube-tab",
 ]
 
 [workspace.package]
@@ -106,6 +107,7 @@ ganbaru-themes = { path = "crates/ganbaru-themes" }
 ganbaru-voice-capture = { path = "crates/ganbaru-voice-capture" }
 ganbaru-navigation = { path = "crates/ganbaru-navigation" }
 ganbaru-working-folders = { path = "crates/ganbaru-working-folders" }
+ganbaru-youtube-tab = { path = "crates/ganbaru-youtube-tab" }
 # Official GStreamer bindings; the Linux voice capture links the system GStreamer that WebKitGTK already loads.
 gstreamer = "0.25.4"
 # Pure Rust RNNoise; the Linux voice capture suppresses steady background noise with it.

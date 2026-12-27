@@ -1,152 +1,110 @@
-// @vitest-environment jsdom
-
 import { describe, expect, it, vi } from "vitest";
+import type { MusicTabPage, YouTubeVideoMetadata } from "$lib/api/music";
+import { parseMusicSourceInput, youtubeVideoSourceFromId, type YouTubePlaylistSource } from "$lib/music/sources";
 import { resolveMusicYouTubeSource, type MusicYouTubeResolverDependencies } from "./youtube-source-resolver";
-import { parseMusicSourceInput, youtubeVideoSourceFromId } from "$lib/music/sources";
 
-function dependencies(
-  message: Record<string, unknown>,
-): Partial<MusicYouTubeResolverDependencies> {
-  let listener: ((event: MessageEvent<unknown>) => void) | null = null;
-  return {
-    hostUrl: async () => "https://resolver.local/host",
-    token: () => "token-1",
-    createFrame: () => document.createElement("iframe"),
-    addMessageListener: (next) => { listener = next; },
-    removeMessageListener: () => { listener = null; },
-    mountFrame: (frame) => {
-      document.body.append(frame);
-      const load = new URL(frame.src).searchParams.get("load");
-      queueMicrotask(() => listener?.(new MessageEvent("message", {
-        source: frame.contentWindow,
-        data: { token: "token-1", load, ...message },
-      })));
-    },
-    removeFrame: (frame) => frame.remove(),
-    metadata: async () => ({ playlist: null, videos: [], truncated: false }),
-  };
+const VIDEO = youtubeVideoSourceFromId("abcDEF_1234");
+
+function playlistSource(): YouTubePlaylistSource {
+  const parsed = parseMusicSourceInput("https://youtube.com/playlist?list=PLdR7m7PFLzQ5uOyE0psTM3pCleLxeKaCj");
+  if (parsed.source?.kind !== "youtube-playlist") throw new Error("Expected a playlist source");
+  return parsed.source;
 }
 
-describe("YouTube source resolver", () => {
-  it("resolves video metadata through the isolated trusted host", async () => {
-    const source = youtubeVideoSourceFromId("abcDEF_1234");
-    const preview = await resolveMusicYouTubeSource(source, new AbortController().signal, 1_000, dependencies({
-      type: "ganbaru-youtube-state",
-      status: "paused",
-      positionMs: 0,
-      durationMs: 95_000,
-      videoId: "abcDEF_1234",
-      title: "Resolved title",
-      channel: "Composer",
-    }));
-    expect(preview).toMatchObject({
-      kind: "youtube-video",
-      title: "Resolved title",
-      channel: "Composer",
-      videoIds: ["abcDEF_1234"],
-    });
-    expect(document.querySelector("iframe")).toBeNull();
+function metadata(answer: YouTubeVideoMetadata): Partial<MusicYouTubeResolverDependencies> {
+  return { metadata: async () => answer };
+}
+
+function resolveVideo(overrides: Partial<MusicYouTubeResolverDependencies>) {
+  return resolveMusicYouTubeSource(VIDEO, new AbortController().signal, undefined, overrides);
+}
+
+function resolvePlaylist(read: MusicTabPage) {
+  return resolveMusicYouTubeSource(playlistSource(), new AbortController().signal, undefined, { readPlaylist: async () => read });
+}
+
+describe("YouTube video resolver", () => {
+  it("uses the public metadata of the video", async () => {
+    const preview = await resolveVideo(metadata({ status: "found", title: " Resolved title ", channel: "Composer" }));
+    expect(preview).toMatchObject({ title: "Resolved title", channel: "Composer", videoIds: ["abcDEF_1234"], partial: false });
+    expect(preview.videos[0]?.metadataResolved).toBe(true);
   });
 
-  it("enriches playlist ids with playlist and video names", async () => {
-    const parsed = parseMusicSourceInput("https://youtube.com/playlist?list=PLdR7m7PFLzQ5uOyE0psTM3pCleLxeKaCj");
-    if (parsed.source?.kind !== "youtube-playlist") throw new Error("Expected a playlist source");
-    const preview = await resolveMusicYouTubeSource(parsed.source, new AbortController().signal, 1_000, {
-      ...dependencies({
-        type: "ganbaru-youtube-playlist",
-        playlistId: "PLdR7m7PFLzQ5uOyE0psTM3pCleLxeKaCj",
-        videoIds: ["01L4CFQdrWA", "O4iot2Jy_D0"],
-        index: 0,
-      }),
-      metadata: async () => ({
-        playlist: { videoId: null, title: "Made in Abyss complete OST", channel: "AsK_0" },
-        videos: [
-          { videoId: "01L4CFQdrWA", title: "Endless Embrace", channel: "MYTH & ROID - Topic" },
-        ],
-        truncated: false,
-      }),
-    });
+  it("accepts a video whose owner blocks embedding, without a title of its own", async () => {
+    const preview = await resolveVideo(metadata({ status: "restricted" }));
+    expect(preview.videos).toEqual([expect.objectContaining({ videoId: "abcDEF_1234", metadataResolved: false })]);
+  });
 
+  it("rejects a missing video", async () => {
+    await expect(resolveVideo(metadata({ status: "missing" }))).rejects.toThrow("removed or is private");
+  });
+
+  it("asks to check the connection when YouTube gave no answer", async () => {
+    await expect(resolveVideo(metadata({ status: "unknown" }))).rejects.toThrow("check your connection");
+    await expect(resolveVideo({ metadata: async () => { throw new Error("offline"); } })).rejects.toThrow("check your connection");
+  });
+});
+
+describe("YouTube playlist resolver", () => {
+  it("keeps the order, texts, and durations that the browser read", async () => {
+    const preview = await resolvePlaylist({
+      title: "Made in Abyss complete OST",
+      imageId: null,
+      total: 2,
+      end: null,
+      items: [
+        { mediaId: "01L4CFQdrWA", title: "Endless Embrace", creator: "MYTH & ROID - Topic", imageId: null, durationMs: 95_000 },
+        { mediaId: "O4iot2Jy_D0", title: null, creator: null, imageId: null, durationMs: null },
+      ],
+    });
     expect(preview.title).toBe("Made in Abyss complete OST");
-    expect(preview.channel).toBe("AsK_0");
+    expect(preview.partial).toBe(false);
     expect(preview.videos).toEqual([
-      expect.objectContaining({ videoId: "01L4CFQdrWA", title: "Endless Embrace", metadataResolved: true }),
-      expect.objectContaining({ videoId: "O4iot2Jy_D0", title: "O4iot2Jy_D0", metadataResolved: false }),
+      { videoId: "01L4CFQdrWA", title: "Endless Embrace", channel: "MYTH & ROID - Topic", durationMs: 95_000, metadataResolved: true },
+      { videoId: "O4iot2Jy_D0", title: "O4iot2Jy_D0", channel: "", durationMs: null, metadataResolved: false },
     ]);
   });
 
-  it("reports embedding restrictions and always removes the resolver frame", async () => {
-    const source = youtubeVideoSourceFromId("abcDEF_1234");
-    await expect(resolveMusicYouTubeSource(source, new AbortController().signal, 1_000, dependencies({
-      type: "ganbaru-youtube-error",
-      code: 150,
-    }))).rejects.toThrow("does not allow playback outside YouTube");
-    expect(document.querySelector("iframe")).toBeNull();
+  it("lists a repeated video once without calling the playlist partial", async () => {
+    const video = { mediaId: "01L4CFQdrWA", title: "Endless Embrace", creator: null, imageId: null, durationMs: null };
+    const preview = await resolvePlaylist({ title: null, imageId: null, total: 2, end: null, items: [video, video] });
+    expect(preview.videoIds).toEqual(["01L4CFQdrWA"]);
+    expect(preview.partial).toBe(false);
   });
 
-  it("does not mount a frame when already cancelled", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    const mountFrame = vi.fn();
-    await expect(resolveMusicYouTubeSource(
-      youtubeVideoSourceFromId("abcDEF_1234"),
-      controller.signal,
-      1_000,
-      { ...dependencies({}), mountFrame },
-    )).rejects.toThrow("cancelled");
-    expect(mountFrame).not.toHaveBeenCalled();
-  });
-
-  it("resolves through a hidden native host without mounting a frame", async () => {
-    const source = youtubeVideoSourceFromId("abcDEF_1234");
-    const mountFrame = vi.fn();
-    const addMessageListener = vi.fn();
-    const close = vi.fn(async () => undefined);
-    let openedUrl = "";
-    let visible: boolean | null = null;
-    const preview = await resolveMusicYouTubeSource(source, new AbortController().signal, 1_000, {
-      ...dependencies({}),
-      mountFrame,
-      addMessageListener,
-      nativeHost: (onData) => ({
-        open: async (url, bounds) => {
-          openedUrl = url;
-          visible = bounds.visible;
-          const load = new URL(url).searchParams.get("load");
-          queueMicrotask(() => {
-            onData({ token: "token-1", load: "0", type: "ganbaru-youtube-state", status: "paused", positionMs: 0, durationMs: 1, videoId: "abcDEF_1234", title: "Stale", channel: "" });
-            onData({ token: "token-1", load, type: "ganbaru-youtube-state", status: "paused", positionMs: 0, durationMs: 95_000, videoId: "abcDEF_1234", title: "Native title", channel: "Composer" });
-          });
-        },
-        setBounds: async () => undefined,
-        post: () => undefined,
-        close,
-      }),
+  it.each([5, null])("marks a read as partial when YouTube states a total of %s", async (total) => {
+    const preview = await resolvePlaylist({
+      title: null, imageId: null, total, end: null, items: [{ mediaId: "01L4CFQdrWA", title: "One", creator: null, imageId: null, durationMs: null }],
     });
-    expect(preview).toMatchObject({ title: "Native title", durationMs: 95_000 });
-    expect(new URL(openedUrl).searchParams.get("token")).toBe("token-1");
-    expect(visible).toBe(false);
-    expect(close).toHaveBeenCalledOnce();
-    expect(mountFrame).not.toHaveBeenCalled();
-    expect(addMessageListener).not.toHaveBeenCalled();
+    expect(preview.partial).toBe(true);
   });
 
-  it("rejects when the native host cannot open", async () => {
-    const close = vi.fn(async () => undefined);
-    await expect(resolveMusicYouTubeSource(
-      youtubeVideoSourceFromId("abcDEF_1234"),
-      new AbortController().signal,
-      1_000,
-      {
-        ...dependencies({}),
-        nativeHost: () => ({
-          open: async () => { throw new Error("WebView messaging is unavailable"); },
-          setBounds: async () => undefined,
-          post: () => undefined,
-          close,
-        }),
-      },
-    )).rejects.toThrow("The YouTube link could not be checked, so check your connection and try again.");
-    expect(close).toHaveBeenCalledOnce();
+  it("treats a playlist without videos as unavailable", async () => {
+    await expect(resolvePlaylist({ title: null, imageId: null, total: 0, end: null, items: [] })).rejects.toThrow("unavailable, private, or empty");
+  });
+
+  it.each([
+    ["player-unavailable", "Ganbaru extension"],
+    ["extension-outdated", "too old"],
+    ["access-needed", "Turn on YouTube music"],
+    ["not-found", "unavailable, private, or empty"],
+    ["timeout", "did not respond in time"],
+    ["failed", "could not be checked"],
+    ["something else", "could not be checked"],
+  ])("explains the failure %s", async (code, text) => {
+    await expect(resolveMusicYouTubeSource(playlistSource(), new AbortController().signal, undefined, {
+      readPlaylist: () => Promise.reject(code),
+    })).rejects.toThrow(text);
+  });
+
+  it("starts nothing when already cancelled and stops waiting when cancelled later", async () => {
+    const controller = new AbortController();
+    const readPlaylist = vi.fn(() => new Promise<MusicTabPage>(() => undefined));
+    const pending = resolveMusicYouTubeSource(playlistSource(), controller.signal, undefined, { readPlaylist });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    readPlaylist.mockClear();
+    await expect(resolveMusicYouTubeSource(playlistSource(), controller.signal, undefined, { readPlaylist })).rejects.toThrow("cancelled");
+    expect(readPlaylist).not.toHaveBeenCalled();
   });
 });

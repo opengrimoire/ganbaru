@@ -286,8 +286,8 @@ fn spaces_start_unreached_and_late_change_resolutions_are_constrained() {
         sqlx::raw_sql(
             "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms)
              VALUES (zeroblob(16), 'vault-a', 1);
-             INSERT INTO sync_late_changes (removal_revision, table_id, row_key, change)
-             VALUES (2, 1, 'row-a', 'created');",
+             INSERT INTO sync_late_changes (space_id, removal_revision, table_id, row_key, change)
+             VALUES (zeroblob(16), 2, 1, 'row-a', 'created');",
         )
         .execute(&pool)
         .await
@@ -751,6 +751,127 @@ fn only_operations_held_as_invalid_name_an_exclusion() {
                 .await
                 .is_err(),
             "releasing an operation clears its exclusion"
+        );
+    });
+}
+
+#[test]
+fn late_changes_belong_to_one_space() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms)
+             VALUES (zeroblob(16), 'vault-a', 1);
+             INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+             VALUES (x'01010101010101010101010101010101', 'vault-a', 'shared', zeroblob(16), 1);
+             INSERT INTO sync_late_changes (space_id, removal_revision, table_id, row_key, change)
+             SELECT space_id, 2, 1, 'row-a', 'created' FROM sync_spaces;",
+        )
+        .execute(&pool)
+        .await
+        .expect("two spaces keep one row under equal revisions");
+        for (space, case) in [
+            (
+                "zeroblob(16)",
+                "one space keeps one entry per removal and row",
+            ),
+            ("zeroblob(15)", "a space id has 16 bytes"),
+            ("randomblob(16)", "an entry names a recorded space"),
+            ("NULL", "an entry names its space"),
+        ] {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO sync_late_changes
+                     (space_id, removal_revision, table_id, row_key, change)
+                 VALUES ({space}, 2, 1, 'row-a', 'created')"
+            )))
+            .execute(&pool)
+            .await
+            .expect_err(case);
+        }
+
+        sqlx::query("DELETE FROM sync_spaces WHERE kind = 'shared'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT space_id FROM sync_late_changes")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, vec![vec![0; 16]], "the entries go with their space");
+    });
+}
+
+#[test]
+fn late_changes_recorded_without_a_space_take_the_home_of_their_row() {
+    super::block_on(async {
+        const BEFORE: i64 = 20_261_222_213_329;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::MIGRATOR.run_to(BEFORE, &pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms)
+             VALUES (zeroblob(16), 'vault-a', 1);
+             INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (1, 'row-a', zeroblob(16), 'live');
+             INSERT INTO sync_late_changes
+                 (removal_revision, table_id, row_key, change, mask, groups, resolved_revision,
+                  resolution)
+             VALUES (2, 1, 'row-a', 'values', 5, x'0102', 3, 'restore'),
+                    (4, 1, 'row-a', 'created', 0, NULL, NULL, NULL),
+                    (2, 1, 'row-b', 'created', 0, NULL, NULL, NULL);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        crate::MIGRATOR.run(&pool).await.unwrap();
+
+        type Kept = (
+            Vec<u8>,
+            i64,
+            String,
+            String,
+            i64,
+            Option<Vec<u8>>,
+            Option<i64>,
+            Option<String>,
+        );
+        let kept: Vec<Kept> = sqlx::query_as(
+            "SELECT space_id, removal_revision, row_key, change, mask, groups, resolved_revision,
+                 resolution
+             FROM sync_late_changes ORDER BY removal_revision",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let row = || "row-a".to_owned();
+        assert_eq!(
+            kept,
+            vec![
+                (
+                    vec![0; 16],
+                    2,
+                    row(),
+                    "values".to_owned(),
+                    5,
+                    Some(vec![1, 2]),
+                    Some(3),
+                    Some("restore".to_owned())
+                ),
+                (
+                    vec![0; 16],
+                    4,
+                    row(),
+                    "created".to_owned(),
+                    0,
+                    None,
+                    None,
+                    None
+                ),
+            ]
         );
     });
 }

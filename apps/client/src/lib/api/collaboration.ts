@@ -24,6 +24,7 @@ export const COLLABORATION_ERROR_CODES = [
   "code_expired",
   "code_already_used",
   "own_code",
+  "already_owned",
   "invalid_request",
   "key_unavailable",
   "mailbox_exists",

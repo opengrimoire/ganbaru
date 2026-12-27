@@ -6,6 +6,13 @@ import type { LocalRootBinding } from "$lib/music/library/contracts";
 import type { MusicSourceBrowserNode } from "$lib/music/sources/browser";
 import MusicSourceContentList from "./MusicSourceContentList.svelte";
 
+/** Names each picture in its address, and fails for one id. */
+vi.mock("$lib/music/library/artwork-cache", async (importOriginal) => ({
+  ...await importOriginal<typeof import("$lib/music/library/artwork-cache")>(),
+  musicSpotifyCoverDataUrl: async (id: string) => id === "missing" ? null : `data:cover,${id}`,
+  musicYouTubeThumbnailDataUrl: async (id: string) => `data:thumbnail,${id}`,
+}));
+
 function node(patch: Partial<MusicSourceBrowserNode> & Pick<MusicSourceBrowserNode, "id" | "kind" | "name">): MusicSourceBrowserNode {
   return {
     pathName: patch.name,
@@ -17,6 +24,7 @@ function node(patch: Partial<MusicSourceBrowserNode> & Pick<MusicSourceBrowserNo
     directItems: [],
     itemIds: [],
     children: [],
+    pictureIds: [],
     issueCount: 0,
     ...patch,
   };
@@ -86,6 +94,20 @@ describe("MusicSourceContentList", () => {
     const rows = [...view.querySelectorAll('[role="listitem"]')].map((row) => row.textContent ?? "");
     expect(rows[0]).toContain("OST (/media/disk/OST)");
     expect(rows[1]).not.toContain("/media/disk/OST");
+  });
+
+  it("shows the picture of an online playlist, and a folder for a source without one", async () => {
+    const view = await render([
+      node({ id: "mix", kind: "collection", name: "Mix", sourceType: "spotify", pictureIds: ["missing", "first-song"] }),
+      node({ id: "videos", kind: "collection", name: "Videos", sourceType: "youtube", pictureIds: ["first-video"] }),
+      node({ id: "lost", kind: "collection", name: "Lost", sourceType: "spotify", pictureIds: ["missing"] }),
+      node({ id: "saved", kind: "collection", name: "Saved songs", sourceType: "spotify" }),
+    ], [], null);
+    const rows = [...view.querySelectorAll('[role="listitem"]')];
+    const pictures = (): (string | null)[] => rows.map((row) => row.querySelector("img")?.getAttribute("src") ?? null);
+
+    await vi.waitFor(() => expect(pictures()).toEqual(["data:cover,first-song", "data:thumbnail,first-video", null, null]));
+    expect(rows.map((row) => row.querySelector(".lucide-folder") !== null)).toEqual([false, false, true, true]);
   });
 
   it("ends with a row to add a folder, worded for the first folder when there is none", async () => {

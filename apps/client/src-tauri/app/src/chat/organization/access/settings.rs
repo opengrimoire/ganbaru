@@ -26,8 +26,13 @@ use ganbaru_chat::sync_effects::{
     revoke_lapsed_remembered_approvals,
 };
 use ganbaru_projects::agents::project_has_agent;
+use ganbaru_sync::Engine;
 use ganbaru_sync::domains::chat::MAX_INSTRUCTIONS_CHARS;
+use ganbaru_sync::manifest::vault::chat::{
+    CHANNELS_TABLE, PROJECT_SETTINGS_TABLE, channel_group, project_settings_group,
+};
 use ganbaru_sync_contracts::chat_agents::published_agent_key;
+use ganbaru_sync_contracts::{GroupId, TableId};
 use sqlx::{SqliteConnection, SqlitePool};
 
 /// The providers of a phone, which runs none.
@@ -128,6 +133,49 @@ pub async fn chat_update_project_agent_settings(
     Ok(settings)
 }
 
+fn claim_error(error: impl std::fmt::Display) -> ChatError {
+    eprintln!("Chat agent access could not be recorded for sync: {error}");
+    ChatError::new(
+        ChatErrorCode::Persistence,
+        "Chat data could not be saved or read",
+        true,
+    )
+}
+
+/// Records this person as the author of the access level that row `key` of `table` now holds, when
+/// a shared space holds the row. A level another person wrote only narrows, so choosing the same
+/// level again has to count as this person's own choice, although the stored value does not
+/// change. Call it inside the transaction that saved the level. A shared space holds no agent
+/// instructions, so every save there that names a level chooses it.
+async fn claim_access_choice(
+    connection: &mut SqliteConnection,
+    table: TableId,
+    key: &str,
+    group: GroupId,
+) -> ChatResult<()> {
+    let shared: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM sync_rows
+             JOIN sync_spaces ON sync_spaces.space_id = sync_rows.space_id
+             WHERE sync_rows.table_id = ? AND sync_rows.row_key = ?
+               AND sync_rows.state = 'live' AND sync_spaces.kind = 'shared'
+         )",
+    )
+    .bind(i64::from(table.0))
+    .bind(key)
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    if !shared {
+        return Ok(());
+    }
+    let now_ms = crate::sync::now_ms().map_err(claim_error)?;
+    Engine::vault()
+        .restate_group(connection, table, key, group, now_ms)
+        .await
+        .map_err(claim_error)
+}
+
 /// Saves the project scope at `expectedRevision`, creating its row on the first save, when
 /// `expectedRevision` is 0, and revokes what the saved settings no longer cover.
 pub(in crate::chat::organization) async fn save_project_settings(
@@ -170,6 +218,15 @@ pub(in crate::chat::organization) async fn save_project_settings(
     .map_err(persistence_error)?;
     if written.rows_affected() != 1 {
         return Err(stale_settings_error());
+    }
+    if request.access.is_some() {
+        claim_access_choice(
+            connection,
+            PROJECT_SETTINGS_TABLE,
+            &request.project_id,
+            project_settings_group::ACCESS,
+        )
+        .await?;
     }
     revoke_uncovered(connection, now).await?;
     read_project_agent_settings(connection, &request.project_id).await
@@ -239,6 +296,15 @@ pub(in crate::chat::organization) async fn save_channel_settings(
     .map_err(persistence_error)?;
     if updated.rows_affected() != 1 {
         return Err(stale_settings_error());
+    }
+    if request.access.is_some() {
+        claim_access_choice(
+            connection,
+            CHANNELS_TABLE,
+            request.channel_id.as_str(),
+            channel_group::AGENT_ACCESS,
+        )
+        .await?;
     }
     revoke_uncovered(connection, now).await
 }

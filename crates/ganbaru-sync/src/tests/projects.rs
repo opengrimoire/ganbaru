@@ -660,6 +660,77 @@ fn projects_a_project_created_in_a_concurrently_deleted_group_ends_outside_every
 }
 
 #[test]
+fn projects_events_of_a_concurrently_deleted_group_end_outside_every_group() {
+    block_on(async {
+        let event = |id: &str| {
+            format!(
+                "{} UPDATE calendar_events SET project_group_id = {} WHERE id = {};",
+                super::calendar::event_sql(id, id, "Class"),
+                quoted(GROUP),
+                quoted(id),
+            )
+        };
+        let sql = format!("{}{}", super::calendar::calendar_sql(), event("event-old"));
+        let mut replicas = shared(2, &sql).await;
+        replicas[0]
+            .exec(&format!(
+                "DELETE FROM project_groups WHERE id = {}",
+                quoted(GROUP)
+            ))
+            .await;
+        replicas[1].exec(&event("event-late")).await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            assert_eq!(
+                texts(
+                    replica,
+                    "SELECT id || ':' || coalesce(project_group_id, 'none') FROM calendar_events
+                     ORDER BY id"
+                )
+                .await,
+                ["event-late:none", "event-old:none"]
+            );
+            assert_eq!(surfaced(replica).await, (0, 0));
+        }
+    });
+}
+
+#[test]
+fn projects_event_defaults_first_saved_on_two_devices_settle_on_one_row() {
+    block_on(async {
+        let mut replicas = shared(2, "").await;
+        for (replica, name, minutes) in [(0, "Errand", 30), (1, "Chore", 45)] {
+            replicas[replica]
+                .exec(&format!(
+                    "INSERT INTO event_defaults
+                         (id, default_event_name, default_event_duration_minutes,
+                          default_event_time_mode, default_pomodoro_mode,
+                          default_idle_settings_source, default_idle_pause_enabled,
+                          default_idle_threshold_minutes, created_at, updated_at)
+                     VALUES ('no-project', '{name}', {minutes}, 'timed', 'none', 'global', 1, 5,
+                             {at}, {at});",
+                    at = quoted(EDITED),
+                ))
+                .await;
+        }
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            let rows = texts(
+                replica,
+                "SELECT default_event_name || ':' || default_event_duration_minutes
+                 FROM event_defaults",
+            )
+            .await;
+            assert!(
+                rows == ["Errand:30"] || rows == ["Chore:45"],
+                "the name and duration must come from one device: {rows:?}"
+            );
+        }
+    });
+}
+#[test]
 fn projects_a_project_deleted_while_a_task_is_added_to_it_is_offered_for_recovery() {
     block_on(async {
         let mut replicas = shared(2, "").await;

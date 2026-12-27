@@ -41,6 +41,8 @@ export const vaultSetup = {
     headline: "Your playlists start automatically",
     sceneDescription:
       "A short animation of the playlist builder: a track from Local music is added to the Work (focus) playlist, then a video from YouTube to Break (calm). In the Calendar, an event gets the Thesis project, which has no music of its own, and its Music section sets Work (focus) for focus and Break (calm) for short breaks. When the event's Pomodoro starts on its own, a notification shows a local track from Work (focus) playing automatically, and when the break starts, another shows the YouTube video from Break (calm).",
+    phoneSceneDescription:
+      "A short animation of the playlist builder: a track from Local music is added to the Work (focus) playlist, then another to Break (calm). In the Calendar, an event gets the Thesis project, which has no music of its own, and its Music section sets Work (focus) for focus and Break (calm) for short breaks. When the event's Pomodoro starts on its own, a notification shows a track from Work (focus) playing automatically, and when the break starts, another shows the track from Break (calm).",
     playingNotice: (track: string, playlist: string) => `Playing ${track} from ${playlist}`,
   },
   projects: {
@@ -196,6 +198,11 @@ export const vaultSetup = {
       showFullUrls: "Always show full URLs",
     },
   },
+  musicTabs: {
+    headline: "Play YouTube and Spotify in your browser",
+    installFirst: "After you install the extension, turn on YouTube or Spotify music in it.",
+    turnOn: "Turn on YouTube or Spotify music in the Ganbaru extension.",
+  },
   agents: {
     headline: "Use the AI agents you already have",
     listLabel: "AI agents on this computer",
@@ -278,8 +285,6 @@ export const language = {
   preferenceLabel: "Language",
   preferenceDescription: "Choose the app language.",
   systemOption: "System language",
-  englishOption: "English",
-  spanishOption: "Spanish",
 } as const;
 
 export const syncDevices = {

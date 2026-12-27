@@ -74,6 +74,9 @@
   let showCloseConfirm = $state(false);
   let showPomodoroMenu = $state(false);
   let showQuickNotes = $state(false);
+  /** Whether a new Quick note shows without the panel. */
+  let showNewQuickNote = $state(false);
+  let overlayHost = $state<ReturnType<typeof TitleBarOverlayHost> | null>(null);
   let showMusicPanel = $state(false);
   let showResetSequenceConfirm = $state(false);
   let showResetConfirm = $state(false);
@@ -154,6 +157,11 @@
 
   /** Opens Quick notes once its first snapshot is loaded, unless a toggle or another surface cancels it meanwhile. */
   async function openQuickNotes(): Promise<void> {
+    // The panel replaces a new note opened on its own, unless that note cannot be saved.
+    if (showNewQuickNote) {
+      if (!(await overlayHost?.settleNewQuickNote())) return;
+      showNewQuickNote = false;
+    }
     const request = startQuickNotesOpen(openSurfaces());
     pendingQuickNotesOpen = request;
     try {
@@ -174,6 +182,28 @@
     showThemeQuickSwitcher = false;
     settingsLauncher.close();
   }
+
+  /** Opens a new Quick note on its own. The open panel and an open note handle the shortcut themselves. */
+  function openNewQuickNote(): void {
+    if (showQuickNotes || showNewQuickNote || lockedByBenchmark || lockedByThemeEditor) return;
+    pendingQuickNotesOpen = null;
+    showNotifications = false;
+    showMusicPanel = false;
+    showPomodoroMenu = false;
+    showPerfMenu = false;
+    showTitleBarMenu = false;
+    showTabContextMenu = false;
+    tabContextId = null;
+    showUtilityOverflowMenu = false;
+    showThemeQuickSwitcher = false;
+    settingsLauncher.close();
+    showNewQuickNote = true;
+  }
+
+  // A surface opened over a new Quick note takes its place; closing the note saves it.
+  $effect(() => {
+    if (showNewQuickNote && Object.values(openSurfaces()).includes(true)) showNewQuickNote = false;
+  });
 
   // A summary system notification asks for the notifications list; the list opens like its button would.
   $effect(() => {
@@ -381,6 +411,7 @@
     resetZoom: () => zoom.reset(),
     toggleMusic: toggleMusicPanel,
     toggleQuickNotes: () => { void toggleQuickNotes(); },
+    newQuickNote: openNewQuickNote,
     toggleNotifications,
     toggleDiagnostics: togglePerfMenu,
     openShortcutHelp: () => { if (!lockedByThemeEditor) openSettings("shortcuts"); },
@@ -686,10 +717,12 @@
 </div>
 
 <TitleBarOverlayHost
+  bind:this={overlayHost}
   bind:showPerformance={showPerfMenu}
   bind:performancePinned={perfPinned}
   bind:showThemeQuickSwitcher
   bind:showQuickNotes
+  bind:showNewQuickNote
   bind:showMusic={showMusicPanel}
   {shellStartupMs}
   {startupMemorySnapshot}

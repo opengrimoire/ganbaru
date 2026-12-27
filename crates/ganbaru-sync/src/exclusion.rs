@@ -46,8 +46,8 @@ mod late;
 
 pub use late::{LateChange, LateKind};
 pub(crate) use late::{
-    any_late, created_late, decode_groups, defer_stale, fold, has_creation, hides, mark_stale,
-    stale_rows_listed, take_stale,
+    any_late, created_late, created_late_anywhere, decode_groups, defer_stale, fold, has_creation,
+    hides, mark_stale, stale_rows_listed, take_stale,
 };
 use late::{rebuild_late, tracks_creation};
 

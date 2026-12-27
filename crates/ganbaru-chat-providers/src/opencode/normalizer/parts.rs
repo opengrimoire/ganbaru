@@ -100,7 +100,10 @@ impl OpenCodeEventNormalizer {
         let part_type = text(part, "type").ok_or_else(|| protocol_error("part type"))?;
         match part_type {
             "text" | "reasoning" => self.text_part(state, part, part_type),
-            "tool" => self.tool_part(state, part),
+            "tool" => {
+                state.observe_read_part(part);
+                self.tool_part(state, part)
+            }
             "file" => self.file_part(state, part),
             "patch" => self.patch_part(state, part),
             "step-finish" => self.step_finish(state, part),

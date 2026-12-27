@@ -3,11 +3,10 @@
 //! The approval panel shows the subject and the grants built here, and an allow-for-session
 //! decision forwards exactly these grants, so what the user sees is what Claude receives.
 
+use crate::event_values::bounded_subject;
 use crate::events::{ApprovalSubject, ApprovalSubjectKind, SessionPermissionGrant};
 use serde_json::{Map, Value, json};
 
-/// Largest subject text shown in an approval panel. Longer values are cut and marked.
-const MAX_SUBJECT_BYTES: usize = 16 * 1024;
 /// Most session grants one approval forwards. Later suggestions are not offered.
 const MAX_SESSION_GRANTS: usize = 32;
 /// Largest tool name, rule, or directory a session grant accepts. Longer ones are not offered.
@@ -26,7 +25,7 @@ pub(super) fn approval_subject(tool_name: &str, input: &Value) -> Option<Approva
         "WebFetch" => (ApprovalSubjectKind::Url, "url"),
         "WebSearch" => (ApprovalSubjectKind::Query, "query"),
         name if name.starts_with("mcp__") => {
-            let (text, truncated) = bounded(name);
+            let (text, truncated) = bounded_subject(name);
             return Some(ApprovalSubject {
                 kind: ApprovalSubjectKind::Tool,
                 text,
@@ -36,11 +35,11 @@ pub(super) fn approval_subject(tool_name: &str, input: &Value) -> Option<Approva
         }
         _ => return None,
     };
-    let (text, text_truncated) = bounded(non_empty_text(input, key)?);
+    let (text, text_truncated) = bounded_subject(non_empty_text(input, key)?);
     let location = (kind == ApprovalSubjectKind::Pattern)
         .then(|| non_empty_text(input, "path"))
         .flatten()
-        .map(bounded);
+        .map(bounded_subject);
     let location_truncated = location.as_ref().is_some_and(|(_, truncated)| *truncated);
     Some(ApprovalSubject {
         kind,
@@ -166,15 +165,4 @@ fn non_empty_text<'a>(input: &'a Map<String, Value>, key: &str) -> Option<&'a st
         .get(key)
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
-}
-
-fn bounded(value: &str) -> (String, bool) {
-    if value.len() <= MAX_SUBJECT_BYTES {
-        return (value.to_string(), false);
-    }
-    let mut end = MAX_SUBJECT_BYTES;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    (value[..end].to_string(), true)
 }

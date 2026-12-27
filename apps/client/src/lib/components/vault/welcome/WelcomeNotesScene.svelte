@@ -45,6 +45,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Scissors from "@lucide/svelte/icons/scissors";
   import Search from "@lucide/svelte/icons/search";
+  import Settings from "@lucide/svelte/icons/settings";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import Share2 from "@lucide/svelte/icons/share-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
@@ -76,7 +77,7 @@
   import WelcomePhoneBottomBar from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneDrawers from "$lib/components/vault/welcome/WelcomePhoneDrawers.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
-  import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
+  import WelcomeProjectViewCrumb from "$lib/components/vault/welcome/WelcomeProjectViewCrumb.svelte";
   import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -879,6 +880,7 @@
             <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
             <span class="truncate">{t("vaultSetup.projects.project")}</span>
           </span>
+          <WelcomeProjectViewCrumb view="notes" />
           <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
           <span
             bind:this={breadcrumb}
@@ -892,12 +894,12 @@
           </span>
         </span>
         <span class="flex-1"></span>
-        <WelcomeProjectViews active="notes" />
         <span class="flex shrink-0 items-center gap-1">
           <span class={PAGE_ACTION_CLASS}><Share2 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           <span class={PAGE_ACTION_CLASS}><Star class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           <span class={PAGE_ACTION_CLASS}><Ellipsis class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings2 size={14} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings size={14} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
         </span>
       </div>
     {/if}

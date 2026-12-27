@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { dbUrl } from "$lib/api/db";
 import type { CalendarEvent, CalendarViewMode, PersistedSegment } from "$lib/calendar/types";
 import { computeViewWindow } from "$lib/calendar/utils";
+import type { OtherDeviceRunLookup } from "$lib/pomodoro/segments";
 import {
   mapPomodoroSegmentRows,
   parsePomodoroSegmentRows,
@@ -34,10 +35,36 @@ export function createPersistedPomodoroSegmentsController({
   let snapshotKey = $state("");
   let unavailable = $state(false);
   let requestSeq = 0;
+  /** Counts the Focus changes sync applied, so history another device recorded is read again. */
+  let syncVersion = $state(0);
+  let otherDeviceRun = $state.raw<OtherDeviceRunLookup | undefined>();
+
+  const historyVersion = (): number => getSegmentVersion() + syncVersion;
+
+  /**
+   * Follows the runs of other devices until the returned function is called.
+   *
+   * The code that reads them loads on demand, because the Calendar is part of the Android startup bundle.
+   * @returns A function that stops following.
+   */
+  function followOtherDevices(): () => void {
+    let stopped = false;
+    let stop: (() => void) | undefined;
+    import("$lib/api/focus-device-activity")
+      .then(({ followOtherDeviceRuns }) => {
+        if (stopped) return;
+        stop = followOtherDeviceRuns((lookup) => { otherDeviceRun = lookup; }, () => { syncVersion += 1; });
+      })
+      .catch((error: unknown) => console.warn("[CalendarView] Failed to follow Focus of other devices:", error));
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  }
 
   async function loadForEvents(events: readonly CalendarEvent[]): Promise<SegmentSnapshot> {
     const visibleIds = visiblePomodoroEventIds(events);
-    const key = pomodoroSegmentSnapshotKey(getSegmentVersion(), visibleIds);
+    const key = pomodoroSegmentSnapshotKey(historyVersion(), visibleIds);
     if (key === snapshotKey) {
       return { key, map: byEvent, unavailable: false };
     }
@@ -93,6 +120,15 @@ export function createPersistedPomodoroSegmentsController({
     get unavailable() {
       return unavailable;
     },
+    /** Changes whenever recorded history may have changed. */
+    get historyVersion() {
+      return historyVersion();
+    },
+    /** Finds the run open on another device, from the last read. */
+    get otherDeviceRun() {
+      return otherDeviceRun;
+    },
+    followOtherDevices,
     ensureForTarget,
     applySnapshot,
     refreshForTarget,

@@ -1,5 +1,8 @@
 use super::*;
-use crate::coordination::access::APP_AGENT_SETTINGS_ID;
+use crate::coordination::access::test_support::{
+    AccessAuthor, record_shared_access, seed_access_authors,
+};
+use crate::coordination::access::{APP_AGENT_SETTINGS_ID, CHANNEL_ACCESS_SYNC_GROUP};
 use crate::models::UtcTimestamp;
 use crate::project_defaults::{default_channel_ids, ensure_project_chat_defaults};
 use sqlx::SqlitePool;
@@ -537,6 +540,45 @@ async fn a_channel_narrowing_revokes_work_above_the_new_level_and_a_widening_kee
         vec!["authorization:folder".to_string()]
     );
     assert_eq!(queued_jobs(&pool).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_channel_level_another_person_raises_leaves_running_work_at_this_persons_level() {
+    let pool = migrated_pool().await;
+    seed_organization(&pool).await;
+    seed_access_authors(&pool).await;
+    set_app_access(&pool, "ask").await;
+    let conversation = conversation_id();
+    let channel = channel_id();
+    set_applying(&pool, true).await;
+    let level = async || -> String {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {}",
+            effective_access_level_sql("?1")
+        )))
+        .bind(&conversation)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+
+    set_channel_access(&pool, &conversation, Some("own")).await;
+    record_shared_access(
+        &pool,
+        CHANNEL_ACCESS_SYNC_GROUP,
+        &channel,
+        &[AccessAuthor::OtherPerson],
+    )
+    .await;
+    let raised = run_hook(&pool, CHANNELS_TABLE, &[&channel]).await;
+    assert!(raised.is_empty(), "{raised:?}");
+    assert_eq!(level().await, "ask");
+
+    set_channel_access(&pool, &conversation, Some("read")).await;
+    seed_folder_authorization(&pool, "edit", "ask").await;
+    let narrowed = run_hook(&pool, CHANNELS_TABLE, &[&channel]).await;
+    assert_eq!(level().await, "read");
+    assert_eq!(narrowed.revoked_agents, agents());
 }
 
 #[tokio::test]

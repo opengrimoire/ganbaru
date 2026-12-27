@@ -7,6 +7,8 @@
 use super::epoch::{entry_after, entry_of, records_of, settled};
 use super::*;
 use ganbaru_sync::Engine;
+use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_network::protocol::relay::MAX_RELAY_EPOCH_ENTRY_BYTES;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
@@ -318,12 +320,24 @@ async fn register(
     access: &RelayAccessKeyPair,
     entry: &[u8],
 ) {
-    let space = keyed.replica.ctx.space;
+    let own = keyed.access(at).await;
+    let answer = register_with(relay, keyed.replica.ctx.space, (at, &own), access, entry).await;
+    assert_eq!(answer, RelayResponse::EpochRegistered { epoch: at + 1 });
+}
+
+/// The relay's answer when the holder of `own`, the credential of epoch `at`, registers the epoch
+/// after it with `access` and `entry`.
+async fn register_with(
+    relay: &TestRelay,
+    space: SpaceId,
+    (at, own): (u32, &RelayAccessKeyPair),
+    access: &RelayAccessKeyPair,
+    entry: &[u8],
+) -> RelayResponse {
     let mut connection = Connection::open(&relay.target, space, LoopbackPolicy::Allow)
         .await
         .expect("connect");
     connection.hello().await.expect("hello");
-    let own = keyed.access(at).await;
     let signature = own.sign(RELAY_AUTH_DOMAIN, &connection.binding().auth_payload(at));
     let answer = connection
         .request(&RelayRequest::Auth {
@@ -335,7 +349,7 @@ async fn register(
     assert!(matches!(answer, RelayResponse::Authenticated { .. }));
     let epoch = at + 1;
     let payload = connection.binding().epoch_payload(epoch);
-    let answer = connection
+    connection
         .request(&RelayRequest::RegisterEpoch {
             epoch,
             access_key: encode_relay_bytes(access.public_key().as_bytes()),
@@ -343,8 +357,7 @@ async fn register(
             signature: encode_relay_bytes(&access.sign(RELAY_EPOCH_DOMAIN, &payload)),
         })
         .await
-        .expect("register");
-    assert_eq!(answer, RelayResponse::EpochRegistered { epoch });
+        .expect("register")
 }
 
 /// Registers an epoch after `at` under a key only the caller of this function knows.
@@ -489,6 +502,60 @@ fn a_pass_that_moves_the_relay_back_pushes_nothing() {
         let next = hub_device.pass(&relay).await;
         assert_eq!((next.problem, next.repaired), (None, None), "{next:?}");
         assert!(next.pushed > 0, "{next:?}");
+        pool.close().await;
+        close_all([hub_device, phone, tablet]).await;
+    });
+}
+
+/// The relay is at its limit of key epoch entries, none of which the chain explains.
+#[test]
+fn a_removal_brings_a_relay_with_full_epoch_entries_back_to_the_chain() {
+    block_on(async {
+        let relay = start_relay("relay-full-epochs").await;
+        let (mut hub_device, phone, tablet) = settled(&relay, "full-epochs").await;
+        let space = tablet.replica.ctx.space;
+        let entry = vec![7; MAX_RELAY_EPOCH_ENTRY_BYTES];
+        let mut at = 1;
+        let mut own = tablet.access(at).await;
+        loop {
+            let access = SpaceKey::generate(at + 1)
+                .expect("key")
+                .relay_access_key(&space)
+                .expect("access key");
+            match register_with(&relay, space, (at, &own), &access, &entry).await {
+                RelayResponse::EpochRegistered { epoch } => (at, own) = (epoch, access),
+                RelayResponse::Refused { code, .. } => {
+                    assert_eq!(code, RelayRefusalCode::AuthorizationFull);
+                    break;
+                }
+                other => panic!("unexpected answer {other:?}"),
+            }
+        }
+        let pool = relay_database(&relay).await;
+        assert_eq!(relay_epoch(&pool).await, i64::from(at));
+
+        remove_and_rotate(&mut hub_device, TABLET_DEVICE).await;
+        let repaired = hub_device.pass(&relay).await;
+        assert!(repaired.repaired.is_some(), "{repaired:?}");
+        let next = hub_device.pass(&relay).await;
+        assert_eq!((next.problem, next.epoch), (None, 2), "{next:?}");
+        assert_eq!(relay_epoch(&pool).await, 2);
+        let genuine = {
+            let mut conn = acquire(&hub_device.replica.pool).await;
+            let replica = &hub_device.replica;
+            replica
+                .engine
+                .key_epoch_entry(&mut conn, &replica.ctx, 2)
+                .await
+                .expect("read the record")
+        };
+        assert_eq!(entry_of(&pool, 2).await, genuine);
+        let caught_up = phone.pass(&relay).await;
+        assert_eq!(
+            (caught_up.problem, caught_up.epoch),
+            (None, 2),
+            "{caught_up:?}"
+        );
         pool.close().await;
         close_all([hub_device, phone, tablet]).await;
     });

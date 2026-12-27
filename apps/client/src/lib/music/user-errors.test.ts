@@ -63,7 +63,7 @@ describe("musicErrorMessage", () => {
 
 describe("musicSourceInputErrorMessage", () => {
   it("explains each source input error", () => {
-    expect(musicSourceInputErrorMessage("not-absolute")).toBe(en.music.errors.sourceInputNotAbsolute);
+    expect(musicSourceInputErrorMessage("not-absolute")).toBe(en.music.errors.onlineLinkRequired);
   });
 });
 

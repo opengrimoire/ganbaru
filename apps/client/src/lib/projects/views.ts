@@ -106,16 +106,3 @@ export function reorderedProjectViewIds(
   const next = [...remaining.slice(0, targetIndex), viewId, ...remaining.slice(targetIndex)];
   return next.every((id, index) => id === current[index]) ? null : next;
 }
-
-/** Returns the full view order after moving a view one step past its visible neighbor, or null at either end. */
-export function projectViewIdsMovedByStep(
-  views: readonly ProjectView[],
-  visibleViews: readonly ProjectView[],
-  viewId: string,
-  step: -1 | 1,
-): string[] | null {
-  const index = visibleViews.findIndex((view) => view.id === viewId);
-  const neighbor = index < 0 ? undefined : visibleViews[index + step];
-  if (!neighbor) return null;
-  return reorderedProjectViewIds(views, neighbor.projectId, viewId, neighbor.id, step < 0 ? "before" : "after");
-}

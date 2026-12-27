@@ -2,6 +2,7 @@
 
 use rodio::{
     ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source,
+    mixer::Mixer,
 };
 use std::io::Cursor;
 use std::sync::{
@@ -15,6 +16,10 @@ use tokio::sync::oneshot;
 
 const APP_SOUND_COMMAND_QUEUE_LIMIT: usize = 32;
 const APP_SOUND_PLAYER_QUEUE_LIMIT: usize = 8;
+/// How late a queued sound may end before its device counts as stopped.
+const APP_SOUND_STALL_GRACE: Duration = Duration::from_secs(3);
+/// The assumed length of a sound that does not report one.
+const APP_SOUND_MAX_LENGTH: Duration = Duration::from_secs(15);
 const APP_SOUND_OUTPUT_SAMPLE_RATE_HZ: u32 = 48_000;
 const APP_SOUND_OUTPUT_CHANNELS: u16 = 2;
 
@@ -285,9 +290,65 @@ impl<S: Source> Drop for CompletionSource<S> {
     }
 }
 
+/// The sounds waiting on one mixer, played one after another.
+///
+/// Sounds are replaced by swapping the player. `Player::clear` waits for the current sound without a time limit and leaves the player paused, which silences every later sound.
+struct AppSoundQueue {
+    mixer: Mixer,
+    player: Player,
+    /// When the last queued sound ends on a device that still plays.
+    ends_by: Option<Instant>,
+}
+
+impl AppSoundQueue {
+    fn new(mixer: &Mixer) -> Self {
+        Self {
+            mixer: mixer.clone(),
+            player: Player::connect_new(mixer),
+            ends_by: None,
+        }
+    }
+
+    /// Reports a device that stopped taking samples without an error.
+    fn is_stalled(&self, now: Instant) -> bool {
+        !self.player.empty()
+            && self
+                .ends_by
+                .is_some_and(|ends_by| now > ends_by + APP_SOUND_STALL_GRACE)
+    }
+
+    /// Plays a sound after the ones already queued, or instead of them when too many wait.
+    fn append<S>(&mut self, source: S, now: Instant)
+    where
+        S: Source<Item = f32> + Send + 'static,
+    {
+        if self.player.len() >= APP_SOUND_PLAYER_QUEUE_LIMIT {
+            self.discard();
+        }
+        let length = source.total_duration().unwrap_or(APP_SOUND_MAX_LENGTH);
+        let starts_at = self.ends_by.map_or(now, |ends_by| ends_by.max(now));
+        self.ends_by = Some(starts_at + length);
+        self.player.append(source);
+    }
+
+    /// Plays a sound now and drops the queued ones.
+    fn replace<S>(&mut self, source: S, now: Instant)
+    where
+        S: Source<Item = f32> + Send + 'static,
+    {
+        self.discard();
+        self.append(source, now);
+    }
+
+    fn discard(&mut self) {
+        self.player = Player::connect_new(&self.mixer);
+        self.ends_by = None;
+    }
+}
+
 struct AppSoundOutput {
     _sink: MixerDeviceSink,
-    player: Player,
+    queue: AppSoundQueue,
     stream_failed: Arc<AtomicBool>,
 }
 
@@ -308,16 +369,16 @@ impl AppSoundOutput {
             .and_then(|builder| builder.open_sink_or_fallback())
             .map_err(|e| format!("open audio output for app sounds: {e}"))?;
         sink.log_on_drop(false);
-        let player = Player::connect_new(sink.mixer());
+        let queue = AppSoundQueue::new(sink.mixer());
         Ok(Self {
             _sink: sink,
-            player,
+            queue,
             stream_failed,
         })
     }
 
-    fn should_reopen(&self) -> bool {
-        self.stream_failed.load(Ordering::Acquire)
+    fn should_reopen(&self, now: Instant) -> bool {
+        self.stream_failed.load(Ordering::Acquire) || self.queue.is_stalled(now)
     }
 }
 
@@ -338,34 +399,26 @@ fn app_sound_worker(receiver: Receiver<AppSoundMessage>) {
                 expires_at,
                 reply,
             } => {
-                let prepared = (|| {
-                    if Instant::now() >= expires_at
-                        || !crate::pomodoro::native_runtime::presentation_is_current(
-                            &app, scope.0, scope.1,
-                        )
-                    {
-                        return Err("Focus completion audio was superseded or expired".into());
-                    }
-                    if output.as_ref().is_some_and(AppSoundOutput::should_reopen) {
-                        output = None;
-                    }
-                    if output.is_none() {
-                        output = Some(AppSoundOutput::open()?);
-                    }
-                    let decoder = Decoder::try_from(Cursor::new(sound.bytes()))
-                        .map_err(|error| format!("Decode Focus completion audio: {error}"))?;
-                    Ok::<_, String>(decoder)
-                })();
+                let now = Instant::now();
+                let is_current = now < expires_at
+                    && crate::pomodoro::native_runtime::presentation_is_current(
+                        &app, scope.0, scope.1,
+                    );
+                let prepared = if is_current {
+                    decode_app_sound(sound)
+                        .and_then(|source| Ok((source, ready_output(&mut output, now)?)))
+                } else {
+                    Err("Focus completion audio was superseded or expired".into())
+                };
                 match prepared {
-                    Ok(source) => {
-                        let player = &output.as_ref().expect("prepared audio output").player;
-                        // Completion replaces queued reminders instead of waiting behind them.
-                        player.clear();
-                        player.append(CompletionSource {
+                    // Completion replaces queued reminders instead of waiting behind them.
+                    Ok((source, output)) => output.queue.replace(
+                        CompletionSource {
                             source,
                             reply: Some(reply),
-                        });
-                    }
+                        },
+                        now,
+                    ),
                     Err(error) => {
                         eprintln!("Focus completion audio: {error}");
                         let _ = reply.send(Err(error));
@@ -378,29 +431,33 @@ fn app_sound_worker(receiver: Receiver<AppSoundMessage>) {
 }
 
 fn queue_app_sound(output: &mut Option<AppSoundOutput>, sound: AppSound) -> Result<(), String> {
-    if output.as_ref().is_some_and(AppSoundOutput::should_reopen) {
+    let now = Instant::now();
+    let source = decode_app_sound(sound)?;
+    ready_output(output, now)?.queue.append(source, now);
+    Ok(())
+}
+
+/// Returns the open output, or opens a new one when there is none or it stopped playing.
+fn ready_output(
+    output: &mut Option<AppSoundOutput>,
+    now: Instant,
+) -> Result<&mut AppSoundOutput, String> {
+    if output
+        .as_ref()
+        .is_some_and(|output| output.should_reopen(now))
+    {
+        eprintln!("Reopening the app sound output because it stopped playing");
         *output = None;
     }
-
-    if output.is_none() {
-        *output = Some(AppSoundOutput::open()?);
+    match output {
+        Some(output) => Ok(output),
+        None => Ok(output.insert(AppSoundOutput::open()?)),
     }
+}
 
-    let output = output
-        .as_ref()
-        .expect("app sound output should exist after opening");
-    if output.player.len() >= APP_SOUND_PLAYER_QUEUE_LIMIT {
-        eprintln!(
-            "Dropped app sound {} because too many sounds are queued",
-            sound.id()
-        );
-        return Ok(());
-    }
-
-    let decoder = Decoder::try_from(Cursor::new(sound.bytes()))
-        .map_err(|e| format!("decode app sound {}: {e}", sound.id()))?;
-    output.player.append(decoder);
-    Ok(())
+fn decode_app_sound(sound: AppSound) -> Result<Decoder<Cursor<&'static [u8]>>, String> {
+    Decoder::try_from(Cursor::new(sound.bytes()))
+        .map_err(|e| format!("decode app sound {}: {e}", sound.id()))
 }
 
 fn nonzero_sample_rate(value: u32) -> SampleRate {
@@ -462,5 +519,77 @@ mod completion_tests {
                 .unwrap_err()
                 .contains("interrupted")
         );
+    }
+
+    fn tone(level: f32) -> rodio::buffer::SamplesBuffer {
+        rodio::buffer::SamplesBuffer::new(
+            nonzero_channels(1),
+            nonzero_sample_rate(1_000),
+            vec![level; 100],
+        )
+    }
+
+    fn queue_and_device() -> (AppSoundQueue, rodio::mixer::MixerSource) {
+        let (mixer, device) = rodio::mixer::mixer(nonzero_channels(1), nonzero_sample_rate(1_000));
+        (AppSoundQueue::new(&mixer), device)
+    }
+
+    fn loudest(device: &mut rodio::mixer::MixerSource, samples: usize) -> f32 {
+        device.take(samples).fold(0.0, |peak, s| peak.max(s.abs()))
+    }
+
+    #[test]
+    fn sounds_after_a_completion_still_play() {
+        let (mut queue, mut device) = queue_and_device();
+        let now = Instant::now();
+        let (reply, mut response) = oneshot::channel();
+        queue.append(tone(0.25), now);
+        queue.replace(
+            CompletionSource {
+                source: tone(0.5),
+                reply: Some(reply),
+            },
+            now,
+        );
+        assert!(loudest(&mut device, 1_000) >= 0.5);
+        assert_eq!(response.try_recv(), Ok(Ok(())));
+
+        queue.append(tone(0.75), now + Duration::from_secs(60));
+        assert!(loudest(&mut device, 1_000) >= 0.75);
+        assert!(queue.player.empty());
+    }
+
+    #[test]
+    fn replacing_sounds_never_waits_for_a_device_that_stopped() {
+        let (mut queue, _device) = queue_and_device();
+        let now = Instant::now();
+        queue.append(tone(0.25), now);
+        queue.replace(tone(0.5), now);
+        assert_eq!(queue.player.len(), 1);
+    }
+
+    #[test]
+    fn a_full_queue_plays_the_newest_sound() {
+        let (mut queue, mut device) = queue_and_device();
+        let now = Instant::now();
+        for _ in 0..APP_SOUND_PLAYER_QUEUE_LIMIT {
+            queue.append(tone(0.25), now);
+        }
+        queue.append(tone(0.75), now);
+        assert_eq!(queue.player.len(), 1);
+        assert!(loudest(&mut device, 1_000) >= 0.75);
+    }
+
+    #[test]
+    fn a_queue_that_outlives_its_sounds_is_stalled() {
+        let (mut queue, mut device) = queue_and_device();
+        let now = Instant::now();
+        let late = now + APP_SOUND_STALL_GRACE + Duration::from_secs(1);
+        assert!(!queue.is_stalled(late));
+        queue.append(tone(0.25), now);
+        assert!(!queue.is_stalled(now));
+        assert!(queue.is_stalled(late));
+        loudest(&mut device, 1_000);
+        assert!(!queue.is_stalled(late));
     }
 }

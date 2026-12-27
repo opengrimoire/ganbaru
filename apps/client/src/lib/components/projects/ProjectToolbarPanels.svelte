@@ -357,8 +357,7 @@
 {#if settingsScope !== null && projectId}
   {#key `${projectId}:${settingsScope}`}
     <ProjectSettingsDialog
-      {projectId}
-      scope={settingsScope}
+      subject={{ scope: settingsScope, projectId }}
       initialSection={projectToolbarPanelSettingsSection(panel)}
       {mobileLayout}
       {onClose}

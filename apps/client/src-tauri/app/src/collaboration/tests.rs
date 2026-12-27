@@ -4,7 +4,7 @@
 use super::CollaborationError;
 use super::commands::{
     capability_names, invitation_id_text, invitation_views, inviter_trust, join_view,
-    parse_invitation_id, time_text,
+    parse_invitation_id, refuse_owned_space, time_text,
 };
 use super::mailbox::{self, PersonMailbox};
 use super::pass::{
@@ -776,6 +776,56 @@ async fn invitation_views_show_the_inviter_and_the_join_this_device_drives() {
         blocked["inviterVerificationCode"],
         world.owner.public_key().verification_code(),
         "the verification code derives from the key alone"
+    );
+}
+
+#[tokio::test]
+async fn an_invitation_to_a_space_is_refused_only_when_this_person_owns_it() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    let personal = SpaceId::from_slice(&[1; 16]).unwrap();
+    let shared = SpaceId::from_slice(&[2; 16]).unwrap();
+    let owner = world.owner.public_key();
+    let guest = world.guest.public_key();
+    assert_eq!(refuse_owned_space(&pool, shared, &owner).await, Ok(()));
+
+    sqlx::query(
+        "INSERT INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, membership, created_at_ms,
+             anchor_device_id, local_device_id)
+         VALUES (?1, 'vault-1', 'personal', NULL, 'explicit', 0, 'desktop', 'desktop'),
+                (?2, 'vault-1', 'shared', ?1, 'explicit', 0, 'desktop', 'desktop')",
+    )
+    .bind(personal.as_bytes().as_slice())
+    .bind(shared.as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (person, is_owner) in [(&owner, true), (&guest, false)] {
+        sqlx::query(
+            "INSERT INTO sync_people
+                (space_id, person_key, is_owner, direct_capabilities, admitted_revision)
+             VALUES (?, ?, ?, ?, 1)",
+        )
+        .bind(shared.as_bytes().as_slice())
+        .bind(person.as_bytes().as_slice())
+        .bind(is_owner)
+        .bind((!is_owner).then_some(i64::from(Capabilities::COMMENT.bits())))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    for space in [shared, personal] {
+        assert!(matches!(
+            refuse_owned_space(&pool, space, &owner).await,
+            Err(CollaborationError::AlreadyOwned(_))
+        ));
+    }
+    assert_eq!(
+        refuse_owned_space(&pool, shared, &guest).await,
+        Ok(()),
+        "a member may still accept a direct invitation"
     );
 }
 

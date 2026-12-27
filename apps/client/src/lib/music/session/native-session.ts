@@ -1,11 +1,20 @@
+import type { MusicTabService } from "$lib/api/music";
 import type { MusicItemAvailability, MusicPlaybackMode, MusicRepeatMode, MusicWeight } from "$lib/music/library/contracts";
 import type { PlaybackStatus } from "$lib/music/playback";
 import type { MusicSource } from "$lib/music/sources";
 import type { MusicActivityPhase, MusicAssignmentBehavior, MusicAssignmentSource } from "$lib/music/context-assignment";
 
-export type NativeMusicBackend = "native-audio" | "browser";
+/** What plays a source: the native decoder, the WebView (local video only), or a tab in the browser of the user. */
+export type NativeMusicBackend = "native-audio" | "browser" | "youtube-tab" | "spotify-tab";
 export type NativeMusicOwner = "manual" | "review" | "calendar-event" | "pomodoro";
-export type NativeMusicIssue = "browser-host-unavailable" | "no-eligible-items" | "source-failure" | "persistence-failure" | "interrupted" | "restored";
+export type NativeMusicIssue = (typeof ISSUES)[number];
+/**
+ * State of the tab that plays a service: no support on this platform, no browser connected, an old extension, a tab that
+ * waits for the user, a pause after a tab that did not respond, or ready to play.
+ */
+export type NativeMusicTabPlayer = (typeof TAB_PLAYERS)[number];
+
+export type NativeMusicTabPlayers = Readonly<Record<MusicTabService, NativeMusicTabPlayer>>;
 
 export interface NativeMusicQueueEntry {
   itemId: string | null;
@@ -17,7 +26,6 @@ export interface NativeMusicQueueEntry {
   weight: MusicWeight;
   snoozedUntil: number | null;
   snoozedIndefinitely: boolean;
-  embeddingBlocked: boolean;
   bound: boolean;
   phaseAllowed: boolean;
   skipRanges: { startMs: number; endMs: number }[];
@@ -34,6 +42,9 @@ export interface NativeMusicSnapshot {
   currentIndex: number | null;
   currentSource: MusicSource | null;
   backend: NativeMusicBackend | null;
+  /** Whether an advertisement plays in the browser tab, while position and duration stay at the song. */
+  ad: boolean;
+  tabPlayers: NativeMusicTabPlayers;
   status: PlaybackStatus;
   positionMs: number;
   durationMs: number | null;
@@ -87,7 +98,6 @@ export type NativeMusicIntent =
 export type NativeMusicQueueIntent =
   | { kind: "saved-playlist"; playlistId: string; explicitItemId: string | null; avoidItemId: string | null }
   | { kind: "library-items"; itemIds: string[]; selectedItemId: string | null; name: string }
-  | { kind: "sources"; sources: MusicSource[]; selectedIndex: number | null; name: string }
   | { kind: "review-item"; itemId: string };
 
 export interface NativeMusicStart {
@@ -140,7 +150,15 @@ export function parseNativeMusicNotice(value: unknown): NativeMusicNotice {
 }
 
 const STATUSES = ["idle", "loading", "ready", "playing", "paused", "ended", "error"] as const;
-const BACKENDS = ["native-audio", "browser"] as const;
+const BACKENDS = ["native-audio", "browser", "youtube-tab", "spotify-tab"] as const;
+const ISSUES = [
+  "browser-host-unavailable", "no-eligible-items", "source-failure", "persistence-failure", "interrupted", "restored",
+  "youtube-player-unavailable", "youtube-extension-outdated", "youtube-access-needed", "youtube-attention",
+  "youtube-player-unresponsive",
+  "spotify-player-unavailable", "spotify-extension-outdated", "spotify-access-needed", "spotify-attention",
+  "spotify-player-unresponsive",
+] as const;
+const TAB_PLAYERS = ["unsupported", "waiting", "outdated", "access-needed", "attention", "cooldown", "connected"] as const;
 const ORDERS = ["in-order", "shuffle", "mix"] as const;
 
 function record(value: unknown): Record<string, unknown> {
@@ -180,14 +198,19 @@ function choice<const T extends readonly string[]>(value: unknown, values: T): T
   return value as T[number];
 }
 
+function parseTabPlayers(value: unknown): NativeMusicTabPlayers {
+  const raw = record(value);
+  return { youtube: choice(raw.youtube, TAB_PLAYERS), spotify: choice(raw.spotify, TAB_PLAYERS) };
+}
+
 /** Validates the platform source contract without accepting arbitrary response casts. */
 export function parseNativeMusicSource(value: unknown): MusicSource {
   const raw = record(value);
   const common = { identity: text(raw.identity), originalInput: text(raw.originalInput), title: text(raw.title), artist: optional(raw.artist, text), album: optional(raw.album, text), startMs: optional(raw.startMs, integer), endMs: optional(raw.endMs, integer) };
-  const kind = choice(raw.kind, ["local-file", "youtube-video", "youtube-playlist"] as const);
+  const kind = choice(raw.kind, ["local-file", "youtube-video", "spotify-track"] as const);
   if (kind === "local-file") return { ...common, kind, path: optional(raw.path, text) ?? "", artworkPath: optional(raw.artworkPath, text) };
-  if (kind === "youtube-video") return { ...common, kind, videoId: text(raw.videoId), playlistId: optional(raw.playlistId, text) };
-  return { ...common, kind, playlistId: text(raw.playlistId), videoId: optional(raw.videoId, text) };
+  if (kind === "spotify-track") return { ...common, kind, trackId: text(raw.trackId), imageId: optional(raw.imageId, text) };
+  return { ...common, kind, videoId: text(raw.videoId) };
 }
 
 function parseEntry(value: unknown): NativeMusicQueueEntry {
@@ -198,7 +221,7 @@ function parseEntry(value: unknown): NativeMusicQueueEntry {
     backend: choice(raw.backend, BACKENDS), availability: choice(raw.availability, ["available", "missing", "unavailable", "ambiguous", "unknown"] as const),
     enabled: boolean(raw.enabled), weight: choice(raw.weight, ["rarely", "less-often", "normal", "more-often", "much-more-often"] as const),
     snoozedUntil: optional(raw.snoozedUntil, integer), snoozedIndefinitely: boolean(raw.snoozedIndefinitely),
-    embeddingBlocked: boolean(raw.embeddingBlocked), bound: boolean(raw.bound), phaseAllowed: boolean(raw.phaseAllowed),
+    bound: boolean(raw.bound), phaseAllowed: boolean(raw.phaseAllowed),
     skipRanges: raw.skipRanges.map((value) => { const range = record(value); return { startMs: integer(range.startMs), endMs: integer(range.endMs) }; }),
     volume: optional(raw.volume, volume), rate: optional(raw.rate, rate),
   };
@@ -218,13 +241,13 @@ export function parseNativeMusicSnapshot(value: unknown): NativeMusicSnapshot {
   return {
     sessionId: text(raw.sessionId), revision: integer(raw.revision), generation: integer(raw.generation), queueRevision: integer(raw.queueRevision),
     currentIndex, currentSource: optional(raw.currentSource, parseNativeMusicSource),
-    backend: optional(raw.backend, (value) => choice(value, BACKENDS)), status: choice(raw.status, STATUSES),
+    backend: optional(raw.backend, (value) => choice(value, BACKENDS)), ad: boolean(raw.ad), tabPlayers: parseTabPlayers(raw.tabPlayers), status: choice(raw.status, STATUSES),
     positionMs: integer(raw.positionMs), durationMs: optional(raw.durationMs, integer), volume: volume(raw.volume), muted: boolean(raw.muted), rate: rate(raw.rate),
     order: choice(raw.order, ORDERS), repeatMode: choice(raw.repeatMode, ["off", "one", "all"] as const),
     soundscapeVersion: optional(raw.soundscapeVersion, integer),
     owner: choice(raw.owner, ["manual", "review", "calendar-event", "pomodoro"] as const), context: optional(raw.context, parseContext), playlistId: optional(raw.playlistId, text), queueName: text(raw.queueName),
     canPrevious: boolean(raw.canPrevious), canNext: boolean(raw.canNext),
-    issue: optional(raw.issue, (value) => choice(value, ["browser-host-unavailable", "no-eligible-items", "source-failure", "persistence-failure", "interrupted", "restored"] as const)),
+    issue: optional(raw.issue, (value) => choice(value, ISSUES)),
     error: optional(raw.error, text), reviewCheckpointId: optional(raw.reviewCheckpointId, text), queue,
   };
 }

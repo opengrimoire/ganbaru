@@ -69,6 +69,7 @@
     quickNoteReminderChanges,
     sameQuickNoteReminders,
   } from "$lib/quick-notes/reminders";
+  import { quickNotesBodyText } from "$lib/quick-notes/body-text";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import type { Drawing, DrawingEditorResult } from "$lib/quick-notes/drawing";
   import { createQuickNoteDrawingProbe } from "$lib/quick-notes/drawing-probe";
@@ -91,6 +92,7 @@
     quickNoteHeadingForSelection,
     quickNotePlainText,
     quickNoteRunsFromHtml,
+    withoutFillerCharacters,
     reconcileQuickNotePlainText,
     pasteQuickNoteRuns,
     setQuickNoteHeading,
@@ -142,9 +144,11 @@
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
   import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
+  import { getViewport } from "$lib/stores/viewport.svelte";
+  import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
-  import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
+  import { KEYBOARD_REVEAL_MARGIN_PX, OPENING_MAY_FOCUS_TEXT, revealFocusedTextEntry } from "$lib/mobile/keyboard";
 
   let {
     note,
@@ -188,6 +192,7 @@
   } = $props();
 
   const { t } = getLocalization();
+  const viewport = getViewport();
   const mobileBackStack = getMobileBackStack();
   const initialNote = untrack(() => note);
   const initialTagId = untrack(() => defaultTagId);
@@ -236,6 +241,8 @@
   let dialog = $state<HTMLDivElement | null>(null);
   let editor = $state<HTMLDivElement | null>(null);
   let scroller = $state<HTMLDivElement | null>(null);
+  /** The empty space that ends the scrolled note. */
+  let endSpace = $state<HTMLDivElement | null>(null);
   /** The positioned frame of the scroll area, where the desktop formatting row sits. */
   let scrollArea = $state<HTMLDivElement | null>(null);
   let titleInput = $state<HTMLInputElement | null>(null);
@@ -313,7 +320,8 @@
   let menuOpen = $state(false);
   /** Whether the phone's add sheet shows. */
   let addOpen = $state(false);
-  let copyNotice = $state(false);
+  /** What the last copy action did, shown until the note changes or the notice is dismissed. */
+  let copyNotice = $state<"duplicated" | "text-copied" | "text-failed" | null>(null);
   const overlayStyle = $derived(mobileLayout
     ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height);"
     : "");
@@ -373,7 +381,7 @@
   function markDirty(): void {
     dirtyVersion += 1;
     status = "idle";
-    copyNotice = false;
+    copyNotice = null;
     scheduleSave();
   }
 
@@ -565,6 +573,21 @@
   async function restoreEditorSelection(nextSelection: QuickNoteSelection): Promise<void> {
     await tick();
     if (editor) restoreNotesEditableSelection(editor, nextSelection);
+    if (nextSelection.start === nextSelection.end) followCaret();
+  }
+
+  /**
+   * Scrolls the note with the caret while the person writes, keeping the empty space that ends the note below it. It
+   * waits for the frame, when the written text and a moved focus are in place.
+   */
+  function followCaret(): void {
+    requestAnimationFrame(() => {
+      if (!scroller?.contains(document.activeElement)) return;
+      revealFocusedTextEntry(document, viewport.visibleBottom, {
+        top: KEYBOARD_REVEAL_MARGIN_PX,
+        bottom: KEYBOARD_REVEAL_MARGIN_PX + (endSpace?.offsetHeight ?? 0),
+      });
+    });
   }
 
   async function applyRuns(
@@ -762,7 +785,7 @@
     event.preventDefault();
     syncSelection();
     const html = event.clipboardData?.getData("text/html") ?? "";
-    const plainText = event.clipboardData?.getData("text/plain") ?? "";
+    const plainText = withoutFillerCharacters(event.clipboardData?.getData("text/plain") ?? "");
     const replacement = html.trim()
       ? quickNoteRunsFromHtml(html)
       : plainText ? [{ content: plainText.replace(/\r\n?/gu, "\n"), ...typingFormatting }] : [];
@@ -804,7 +827,10 @@
 
   function handleInput(event: Event): void {
     const eventIsComposing = event instanceof InputEvent && event.isComposing;
-    if (composing || eventIsComposing || !editor) return;
+    if (composing || eventIsComposing || !editor) {
+      followCaret();
+      return;
+    }
     const nextSelection = notesTextSelectionFromEditableRoot(editor) ?? selection;
     const next = reconcileQuickNotePlainText(runs, notesPlainTextFromEditableRoot(editor));
     const before = nativeInputSnapshot ?? snapshot();
@@ -854,6 +880,7 @@
     checklist = next;
     checklistLimit = false;
     markDirty();
+    followCaret();
   }
 
   /**
@@ -1181,6 +1208,26 @@
     }
   }
 
+  /** Whether this is a new note that holds nothing yet. */
+  export function isBlank(): boolean {
+    return persisted === null && !meaningful();
+  }
+
+  /** Saves every edit, returning whether the editor can close now: not under a dialog, while closing, or after a failed save. */
+  export async function settle(): Promise<boolean> {
+    if (covered || transitionPending) return false;
+    transitionPending = true;
+    try {
+      await flushAll();
+      return true;
+    } catch {
+      // The visible save error keeps the editor open.
+      return false;
+    } finally {
+      transitionPending = false;
+    }
+  }
+
   async function requestLifecycle(action: (saved: QuickNote) => void): Promise<void> {
     if (transitionPending) return;
     transitionPending = true;
@@ -1254,11 +1301,32 @@
     try {
       await flushAll();
       await saveAsCopy();
-      copyNotice = true;
+      copyNotice = "duplicated";
     } catch {
       // The visible save error keeps the editor on the note.
     } finally {
       transitionPending = false;
+    }
+  }
+
+  const copyNoticeText = $derived({
+    duplicated: t("quickNotes.editor.copied"),
+    "text-copied": t("quickNotes.editor.textCopied"),
+    "text-failed": t("quickNotes.editor.copyTextFailed"),
+  });
+
+  /** The note's text as edited, without its title. */
+  function bodyText(): string {
+    return quickNotesBodyText([{ runs, checklist }]);
+  }
+
+  async function copyText(): Promise<void> {
+    try {
+      await writeTextToClipboard(bodyText());
+      copyNotice = "text-copied";
+    } catch (error: unknown) {
+      console.warn("Copying quick note text failed:", error);
+      copyNotice = "text-failed";
     }
   }
 
@@ -1274,12 +1342,31 @@
     toolbar = "actions";
   }
 
-  function handleDialogKeydown(event: KeyboardEvent): void {
+  /** Whether a key belongs to a menu, sheet, or dialog above the note. */
+  function keyBelongsAbove(event: KeyboardEvent): boolean {
     // The more actions menu and the add sheet handle their own keys; on desktop the menu sits outside the dialog.
-    if (covered || menuOpen || addOpen) return;
+    if (covered || menuOpen || addOpen) return true;
     const target = event.target instanceof Element ? event.target : null;
     const targetDialog = target?.closest("[role='dialog']") ?? null;
-    if (targetDialog !== null && targetDialog !== dialog) return;
+    return targetDialog !== null && targetDialog !== dialog;
+  }
+
+  /** Closes the note on an Escape that nothing above it keeps, returning whether it took the key. */
+  export function handleEscape(event: KeyboardEvent): boolean {
+    // The formatting panel closes on Escape before the note does.
+    if (keyBelongsAbove(event) || formattingOpen) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    void requestClose();
+    return true;
+  }
+
+  function handleDialogKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      handleEscape(event);
+      return;
+    }
+    if (keyBelongsAbove(event)) return;
     if (event.key === "Tab" && dialog) {
       const focusable = [...dialog.querySelectorAll<HTMLElement>(
         "button:not([disabled]), input:not([disabled]), [contenteditable='true'], [tabindex]:not([tabindex='-1'])",
@@ -1297,13 +1384,7 @@
         event.preventDefault();
         first.focus();
       }
-      return;
     }
-    // The formatting panel closes on Escape before the note does.
-    if (event.key !== "Escape" || formattingOpen) return;
-    event.preventDefault();
-    event.stopPropagation();
-    void requestClose();
   }
 
   onMount(() => {
@@ -1345,7 +1426,8 @@
       stopFileDrags?.();
       unregister();
       deactivateMobileBack();
-      if (saveTimer) clearTimeout(saveTimer);
+      // An editor closed from outside, such as by its shortcut, still saves the last edits.
+      void flushAll().catch((error: unknown) => console.warn("Quick note edits could not be saved on close:", error));
       window.removeEventListener("keydown", handleDialogKeydown, true);
       queueMicrotask(() => {
         if (restoreTriggerFocus) returnFocus?.focus();
@@ -1409,7 +1491,8 @@
     {mobileLayout}
     disabled={transitionPending}
     bind:open={menuOpen}
-    onCopy={persisted ? () => void makeCopy() : undefined}
+    onCopyText={menuOpen && bodyText().length > 0 ? () => void copyText() : undefined}
+    onDuplicate={persisted ? () => void makeCopy() : undefined}
     onTrash={() => void requestLifecycle(onTrash)}
   />
 {/snippet}
@@ -1548,7 +1631,7 @@
           <!-- Empty space that, with the spacing below the last block, is as tall as the desktop formatting row, so the end
                of a long note never sits against the bar and the row has room above the footer without covering the text. A
                press here continues the text. -->
-          <div class="h-8 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
+          <div bind:this={endSpace} class="h-8 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
         </div>
       </div>
       <div class={mobileLayout ? "mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-5" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>
@@ -1565,7 +1648,7 @@
         {/if}
         {#if copyNotice}
           <div class="mb-2 text-xs" data-quick-note-notice>
-            <Notice message={t("quickNotes.editor.copied")} role="status" copy={false} onDismiss={() => { copyNotice = false; }} />
+            <Notice message={copyNoticeText[copyNotice]} role={copyNotice === "text-failed" ? "alert" : "status"} copy={false} onDismiss={() => { copyNotice = null; }} />
           </div>
         {/if}
         {#if recordingNotice?.kind === "removed"}
@@ -1727,10 +1810,6 @@
     --foreground: var(--quick-editor-fg);
     --muted-foreground: color-mix(in srgb, var(--quick-editor-fg) 64%, transparent);
     --accent: color-mix(in srgb, var(--quick-editor-fg) 10%, transparent);
-  }
-
-  .quick-note-content :global([data-notes-editor-sentinel="empty-line"]) {
-    caret-color: var(--quick-editor-fg);
   }
 
   .quick-note-content[data-empty="true"]::before {

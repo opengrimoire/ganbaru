@@ -215,7 +215,34 @@ export interface Project {
   updatedAt: string;
 }
 
-/** Settings every new project starts with; the person chooses only its name at creation. */
+/** Settings a new event copies from the project, the group, or the lack of a project it belongs to. */
+export type EventDefaultValues = Pick<
+  Project,
+  | "defaultEventName"
+  | "defaultEventTimeMode"
+  | "defaultEventDurationMinutes"
+  | "defaultPomodoroMode"
+  | "defaultPomodoroPresetKey"
+  | "defaultPomodoroFocusMinutes"
+  | "defaultPomodoroShortBreakMinutes"
+  | "defaultPomodoroLongBreakMinutes"
+  | "defaultPomodoroLongBreakAfterFocusCount"
+  | "defaultIdleSettingsSource"
+  | "defaultIdlePauseEnabled"
+  | "defaultIdleThresholdMinutes"
+>;
+
+/** Id of the event defaults that events without a project use; every other row is keyed by its group. */
+export const NO_PROJECT_EVENT_DEFAULTS_ID = "no-project";
+
+/** Saved event defaults of a project group, or of events without a project. */
+export interface EventDefaults extends EventDefaultValues {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Settings every new project starts with; the person chooses only its name, picture, and color at creation. */
 export const PROJECT_CREATE_DEFAULTS = {
   color: null,
   defaultEventName: null,
@@ -230,7 +257,7 @@ export const PROJECT_CREATE_DEFAULTS = {
   defaultIdleSettingsSource: "global",
   defaultIdlePauseEnabled: DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
   defaultIdleThresholdMinutes: DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
-} satisfies Omit<ProjectCreate, "id" | "groupId" | "name" | "placement">;
+} satisfies Omit<ProjectCreate, "id" | "groupId" | "name" | "placement" | "image" | "icon">;
 
 export interface ProjectSection {
   id: string;
@@ -765,6 +792,7 @@ export interface ProjectCustomFieldValueUpdate {
 export interface ProjectsSnapshot {
   groups: ProjectGroup[];
   projects: Project[];
+  eventDefaults: EventDefaults[];
   sections: ProjectSection[];
   statuses: ProjectStatus[];
   priorities: ProjectPriorityConfig[];
@@ -842,6 +870,8 @@ export interface ProjectsOptionalData {
 export interface ProjectGroupCreate {
   id: string;
   name: string;
+  image: ProjectImageUpdate;
+  icon: ProjectIconUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
 }
@@ -856,13 +886,8 @@ export interface ProjectGroupUpdate {
   collapsed: boolean;
 }
 
-export interface ProjectCreate {
-  id: string;
-  /** The group to create the project in, or `null` to create it outside every group. */
-  groupId: string | null;
-  name: string;
-  color: EventColor | null;
-  placement?: ProjectOrderPlacement;
+/** The event defaults a save writes, with null for a value that is not set. */
+export interface EventDefaultFields {
   defaultEventName: string | null;
   defaultEventTimeMode: ProjectDefaultEventTimeMode;
   defaultEventDurationMinutes: number | null;
@@ -875,6 +900,25 @@ export interface ProjectCreate {
   defaultIdleSettingsSource: ProjectDefaultIdleSettingsSource;
   defaultIdlePauseEnabled: boolean;
   defaultIdleThresholdMinutes: FocusIdleThresholdMinutes;
+}
+
+export interface ProjectCreate extends EventDefaultFields {
+  id: string;
+  /** The group to create the project in, or `null` to create it outside every group. */
+  groupId: string | null;
+  name: string;
+  image: ProjectImageUpdate;
+  icon: ProjectIconUpdate;
+  color: EventColor | null;
+  placement?: ProjectOrderPlacement;
+}
+
+/** New event defaults of a project group, or of events without a project when `groupId` is null. */
+export interface EventDefaultsSave extends EventDefaultFields {
+  groupId: string | null;
+  musicAssignments?: MusicContextAssignmentDraft[];
+  /** Unix milliseconds the music choice was made; required with `musicAssignments`. */
+  musicAssignmentsUpdatedAt?: number;
 }
 
 /** A project lifecycle move, refused by Rust when the project no longer has `expected`. */

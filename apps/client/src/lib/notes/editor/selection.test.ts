@@ -353,6 +353,25 @@ describe("notes editor selection helpers", () => {
     root.remove();
   });
 
+  it("restores and reads the caret in empty lines that hold a line break", () => {
+    const root = document.createElement("div");
+    root.innerHTML = [
+      "<div data-notes-editor-line=\"true\"><span>Hello</span></div>",
+      "<div data-notes-editor-line=\"true\"><span data-notes-editor-sentinel=\"empty-line\"><br></span></div>",
+      "<div data-notes-editor-line=\"true\"><span>world</span></div>",
+    ].join("");
+    document.body.append(root);
+
+    expect(notesPlainTextFromEditableRoot(root)).toBe("Hello\n\nworld");
+    for (const offset of [5, 6, 7, 12]) {
+      expect(restoreNotesEditableSelection(root, { start: offset, end: offset })).toBe(true);
+      expect(notesTextSelectionFromEditableRoot(root)).toEqual({ start: offset, end: offset });
+    }
+    restoreNotesEditableSelection(root, { start: 6, end: 6 });
+    expect(document.getSelection()?.anchorNode).toBe(root.querySelector("[data-notes-editor-sentinel]"));
+    root.remove();
+  });
+
   it("restores remembered selections after rich editable markup is replaced", () => {
     const root = document.createElement("div");
     root.innerHTML = "<span>Alpha </span><span><strong>beta</strong></span>";

@@ -3,7 +3,7 @@
   import { profileImageAssetUrl } from "$lib/api/profile-image";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
+  import PictureCropper from "$lib/components/ui/PictureCropper.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { createProfileEditor } from "$lib/profile/profile-editor.svelte";
   import {
@@ -157,7 +157,7 @@
 {#if profile.cropEditor}
   {@const editor = profile.cropEditor}
   {#key editor.image.path}
-    <PictureCropDialog
+    <PictureCropper
       imagePath={editor.image.path}
       loadImageUrl={profileImageAssetUrl}
       initialCrop={editor.crop}

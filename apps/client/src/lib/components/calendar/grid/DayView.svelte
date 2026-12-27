@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { CalendarEvent, PersistedSegment, PositionedEvent } from "$lib/calendar/types";
   import type { DayNameFormat, TimezoneAbbrMode } from "$lib/calendar/utils";
+  import type { OtherDeviceRunLookup } from "$lib/pomodoro/segments";
   import {
     formatDatePart,
     formatDayName,
@@ -16,7 +17,7 @@
   import TimezoneSelector from "./TimezoneSelector.svelte";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
   import AllDayEventChip from "./AllDayEventChip.svelte";
-  import { createTimedEventDragController } from "./timed-event-drag-controller.svelte";
+  import { createTimedEventDragController, type EventCreateOrigin } from "./timed-event-drag-controller.svelte";
   import { eventMatchesActiveOccurrence } from "$lib/components/calendar/occurrence-protection";
   import { hasCalendarEventStarted } from "$lib/components/calendar/event-edit-permissions";
   import type { PanelAnchor } from "$lib/components/calendar/edit-session.svelte";
@@ -46,6 +47,7 @@
     gridMovesEdit = false,
     previewedIds,
     persistedSegmentsByEvent = new Map<string, PersistedSegment[]>(),
+    otherDeviceRun,
     initialScrollMinute = -1,
     onScrollChange,
     onAddTimezone,
@@ -71,12 +73,14 @@
     onEventClick: (event: CalendarEvent, rect?: DOMRect) => void;
     onEventPrefetch?: (event: CalendarEvent) => void;
     onEventUpdate: (event: CalendarEvent) => void;
-    onEventCreate: (start: string, end: string, allDay?: boolean, anchor?: PanelAnchor) => void;
+    onEventCreate: (start: string, end: string, allDay?: boolean, anchor?: PanelAnchor, origin?: EventCreateOrigin) => void;
     editingId?: string;
     /** Whether a touch on the grid moves the open draft or event instead of being ignored while the panel is open. */
     gridMovesEdit?: boolean;
     previewedIds?: Set<string>;
     persistedSegmentsByEvent?: ReadonlyMap<string, PersistedSegment[]>;
+    /** Finds the run open on another device, drawn while this device has none. */
+    otherDeviceRun?: OtherDeviceRunLookup;
     initialScrollMinute?: number;
     onScrollChange?: (minute: number) => void;
     onAddTimezone?: (tz: string) => void;
@@ -381,7 +385,7 @@
     getColumnDate: () => dateStr,
     getScrollContainer: () => scrollContainer ?? null,
     onEventUpdate: (e) => onEventUpdate(e),
-    onEventCreate: (s, e, anchor) => onEventCreate(s, e, false, anchor),
+    onEventCreate: (s, e, origin, anchor) => onEventCreate(s, e, false, anchor, origin),
     canDrag: (id) => editingId ? id === editingId : !previewedIds || !previewedIds.has(id),
     openEventId: () => editingId,
     isActiveEvent: isActiveCalendarEvent,
@@ -557,6 +561,7 @@
           {gridMovesEdit}
           {previewedIds}
           {persistedSegmentsByEvent}
+          {otherDeviceRun}
           draggingEventId={drag.draggingEventId}
           grabbingId={drag.grabbingId ?? undefined}
           didDrag={drag.didDrag}

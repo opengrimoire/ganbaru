@@ -2,9 +2,10 @@
 
 import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
 import ProjectCreatePrompt from "./ProjectCreatePrompt.svelte";
 
-const store = vi.hoisted(() => ({ projects: [], addProject: vi.fn() }));
+const store = vi.hoisted(() => ({ projects: [], automaticColor: () => 18, addProject: vi.fn() }));
 
 vi.mock("$lib/stores/projects.svelte", () => ({ useProjects: () => store }));
 
@@ -46,7 +47,28 @@ describe("ProjectCreatePrompt", () => {
 
     await vi.waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
     expect(store.addProject).toHaveBeenCalledOnce();
-    expect(store.addProject.mock.calls[0]?.slice(0, 2)).toEqual([null, "Garden"]);
+    expect(store.addProject).toHaveBeenCalledWith(null, "Garden", 18, { image: undefined, icon: undefined });
+  });
+
+  it("creates the project with the color chosen from its picture", async () => {
+    store.addProject.mockResolvedValue(undefined);
+    target.querySelector("button")?.click();
+    await tick();
+    const picture = target.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    picture?.click();
+    await tick();
+    const swatch = document.querySelector<HTMLButtonElement>('[data-color-index="4"]');
+    if (!swatch) throw new Error("The color swatches are missing");
+    swatch.click();
+    await tick();
+    const input = target.querySelector<HTMLInputElement>("form input");
+    if (!input) throw new Error("The name field is missing");
+    input.value = "Garden";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => expect(store.addProject).toHaveBeenCalledOnce());
+    expect(store.addProject.mock.calls[0]?.[2]).toBe(EVENT_COLOR_OPTIONS[4]);
   });
 
   it("keeps the typed name and offers a retry after a failure", async () => {

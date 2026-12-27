@@ -182,6 +182,7 @@ export const collaboration = {
       code_expired: "Ese código de invitación expiró; pide uno nuevo",
       code_already_used: "Ya usaste este código; espera su aprobación",
       own_code: "Ese código es tuyo; envíalo a la persona que quieres invitar",
+      already_owned: "Esto ya es tuyo, así que no hay nada a lo que unirse",
       invalid_request: "Ese cambio no es válido",
       key_unavailable: "Este dispositivo aún no está listo para compartir; intenta de nuevo en un minuto",
       mailbox_exists: "Las invitaciones ya están activadas en este dispositivo",

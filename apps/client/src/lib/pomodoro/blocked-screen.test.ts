@@ -117,6 +117,7 @@ describe("blocked pomodoro screen helpers", () => {
         key: " ",
         ctrlKey: true,
         metaKey: true,
+        repeat: true,
       }),
     ).toEqual({
       kind: "keydown",
@@ -125,6 +126,7 @@ describe("blocked pomodoro screen helpers", () => {
       ctrlKey: true,
       metaKey: true,
       shiftKey: false,
+      repeat: true,
     });
     expect(parsePomodoroOverlayBlockerAction({ kind: "keydown", code: "Space" })).toBeNull();
     expect(parsePomodoroOverlayBlockerAction(null)).toBeNull();

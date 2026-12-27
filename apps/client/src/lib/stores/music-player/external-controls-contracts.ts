@@ -24,7 +24,6 @@ export interface MusicExternalControlsContext {
   setVolume(volume: number): Promise<void>;
   setRate(rate: number): Promise<void>;
   toggleShuffle(): void;
-  handleWindowMessage(event: MessageEvent<unknown>): void;
 }
 
 export interface MusicExternalControls {

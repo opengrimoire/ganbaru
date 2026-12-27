@@ -1,4 +1,5 @@
 use super::helpers::{insert_event, insert_open_run, migrated_memory_pool};
+use super::music::table_rows;
 
 #[test]
 fn schema_creates_normalized_calendar_archive_tables() {
@@ -228,5 +229,88 @@ fn deleting_a_calendar_deletes_its_events_and_imported_objects() {
         .await
         .unwrap();
         assert_eq!(remaining, 0);
+    });
+}
+
+const EVENT_GROUPS_VERSION: i64 = 20_261_226_230_500;
+
+#[test]
+fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured() {
+    super::block_on(async {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let earlier = sqlx::migrate::Migrator::with_migrations(
+            crate::up_migrations()
+                .filter(|migration| migration.version < EVENT_GROUPS_VERSION)
+                .cloned()
+                .collect(),
+        );
+        earlier.run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO projects (id, name) VALUES ('project', 'Project');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        insert_event(&pool).await;
+        sqlx::raw_sql(
+            "UPDATE calendar_events SET project_id = 'project' WHERE id = 'event-1';
+             INSERT INTO music_context_assignments
+                 (owner_kind, owner_id, phase, sync_key, behavior, playlist_id, provenance_kind,
+                  updated_at_ms)
+             VALUES ('project-default', 'project', 'focus', 'key', 'play-automatically', 'list',
+                     'explicit', 7);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = (
+            table_rows(&pool, "music_context_").await,
+            table_rows(&pool, "sync_").await,
+        );
+
+        crate::run_migrations(&pool).await.unwrap();
+
+        // Every device runs the migration itself, so none of it is captured as a change.
+        let after = (
+            table_rows(&pool, "music_context_").await,
+            table_rows(&pool, "sync_").await,
+        );
+        assert_eq!(after, before);
+        let event: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT project_id, project_group_id FROM calendar_events WHERE id = 'event-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(event, (Some("project".into()), None));
+
+        // The rebuilt table admits the new owner kind, and removing a group only clears it.
+        sqlx::raw_sql(
+            "INSERT INTO music_context_assignments
+                 (owner_kind, owner_id, phase, sync_key, behavior, provenance_kind, updated_at_ms)
+             VALUES ('event-default', 'no-project', 'focus', 'other', 'pause-music', 'explicit', 8);
+             INSERT INTO project_groups (id, name, order_key) VALUES ('group', 'Group', 'a0');
+             UPDATE calendar_events SET project_id = NULL, project_group_id = 'group'
+             WHERE id = 'event-1';
+             DELETE FROM project_groups WHERE id = 'group';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let group: Option<String> =
+            sqlx::query_scalar("SELECT project_group_id FROM calendar_events WHERE id = 'event-1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(group, None);
     });
 }

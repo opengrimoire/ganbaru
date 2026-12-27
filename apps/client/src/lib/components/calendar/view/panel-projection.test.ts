@@ -174,7 +174,7 @@ describe("calendar panel projection", () => {
     expect(session.dirty).toBe(false);
 
     const panel = new EventPanelSessionController({
-      projects: { projectById: () => undefined },
+      projects: { projects: [], eventDefaults: [], projectById: () => undefined, groupById: () => undefined },
       controlsDisabled: () => false,
       lockStartControls: () => false,
       timeFormat: () => "24h",

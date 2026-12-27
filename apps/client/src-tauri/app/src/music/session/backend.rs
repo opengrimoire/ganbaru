@@ -72,7 +72,8 @@ pub(super) async fn apply(
     effect: SessionEffect,
     #[cfg(not(target_os = "ios"))] authority: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
 ) -> Result<(), Failure> {
-    if backend == Some(SessionBackend::Browser) {
+    if backend.is_some_and(|backend| backend != SessionBackend::NativeAudio) {
+        // Their own channels carry the effect. Only the native decoder has to give way here.
         if matches!(effect, SessionEffect::Load { .. }) {
             stop_native(
                 app,
@@ -226,6 +227,7 @@ pub(super) async fn observe(
             position_ms: snapshot.position_ms,
             duration_ms: snapshot.duration_ms,
             error: snapshot.error,
+            ad: false,
         }))
     }
     #[cfg(mobile)]
@@ -283,7 +285,8 @@ mod tests {
                 path: path.map(str::to_string),
                 artwork_path: None,
                 video_id: None,
-                playlist_id: None,
+                track_id: None,
+                image_id: None,
                 start_ms: None,
                 end_ms: None,
             }),

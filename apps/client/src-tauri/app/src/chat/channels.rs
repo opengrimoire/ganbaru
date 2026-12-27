@@ -14,6 +14,7 @@ use ganbaru_chat_contracts::models::{
     UtcTimestamp,
 };
 use ganbaru_sync::manifest::scopes::Capability;
+use ganbaru_sync::manifest::vault::chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use icu_properties::CodePointMapData;
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
@@ -574,9 +575,31 @@ pub async fn chat_delete_channel(
     delete_channel_and_wake(&pool, &channel_id, expected_revision, &app).await
 }
 
+/// Deletes the conversation of archived channel `?1` at revision `?2` when both live in one
+/// space. `?3` and `?4` are the sync table ids of channels and conversations.
+const DELETE_CHANNEL_WITH_CONVERSATION_SQL: &str = "DELETE FROM chat_conversations
+     WHERE id = (
+         SELECT channel.conversation_id FROM chat_channels AS channel
+         WHERE channel.id = ?1 AND channel.revision = ?2 AND channel.archived_at IS NOT NULL
+           AND (SELECT space_id FROM sync_rows WHERE table_id = ?3 AND row_key = channel.id)
+            IS (SELECT space_id FROM sync_rows
+                WHERE table_id = ?4 AND row_key = channel.conversation_id)
+     )";
+
+/// Deletes archived channel `?1` at revision `?2` alone when its conversation lives in another
+/// space, with the parameters of [`DELETE_CHANNEL_WITH_CONVERSATION_SQL`].
+const DELETE_CHANNEL_OF_OTHER_CONVERSATION_SQL: &str = "DELETE FROM chat_channels
+     WHERE id = ?1 AND revision = ?2 AND archived_at IS NOT NULL
+       AND (SELECT space_id FROM sync_rows WHERE table_id = ?3 AND row_key = chat_channels.id)
+        IS NOT (SELECT space_id FROM sync_rows
+                WHERE table_id = ?4 AND row_key = chat_channels.conversation_id)";
+
 /// Deletes an archived channel's conversation, whose cascade takes the channel, its messages, and
 /// its runs, then wakes the revocation drain, which stops those runs and removes what they leave
 /// on this device.
+///
+/// A synced channel can name a conversation of another space. Deleting it then removes only the
+/// channel. Two rows without a recorded space yet count as one space.
 ///
 /// The default channel stays, because its id derives from the project and a deleted id is never
 /// used again, so the project could not have one afterwards. A channel shared on its own stays
@@ -617,17 +640,26 @@ async fn delete_channel_and_wake(
         ));
         return Err(error);
     }
-    let deleted = sqlx::query(
-        "DELETE FROM chat_conversations
-         WHERE id = (SELECT conversation_id FROM chat_channels
-                     WHERE id = ? AND revision = ? AND archived_at IS NOT NULL)",
-    )
-    .bind(channel_id.as_str())
-    .bind(i64_value(expected_revision)?)
-    .execute(pool)
-    .await
-    .map_err(persistence_error)?;
-    if deleted.rows_affected() != 1 {
+    let revision = i64_value(expected_revision)?;
+    let mut deleted = 0;
+    for statement in [
+        DELETE_CHANNEL_WITH_CONVERSATION_SQL,
+        DELETE_CHANNEL_OF_OTHER_CONVERSATION_SQL,
+    ] {
+        deleted = sqlx::query(statement)
+            .bind(channel_id.as_str())
+            .bind(revision)
+            .bind(i64::from(CHANNELS_TABLE.0))
+            .bind(i64::from(CONVERSATIONS_TABLE.0))
+            .execute(pool)
+            .await
+            .map_err(persistence_error)?
+            .rows_affected();
+        if deleted > 0 {
+            break;
+        }
+    }
+    if deleted != 1 {
         return Err(ChatError::new(
             ChatErrorCode::StaleRevision,
             "The channel changed before it was deleted",

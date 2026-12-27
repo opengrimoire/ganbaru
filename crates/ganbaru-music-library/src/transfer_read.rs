@@ -15,6 +15,7 @@ pub(super) const ITEM_TEXT_COLUMNS: &[&str] = &[
     "source_kind",
     "media_kind",
     "youtube_video_id",
+    "spotify_image_id",
     "original_title",
     "original_artist",
     "original_album",

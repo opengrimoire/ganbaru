@@ -22,6 +22,7 @@ export const PROJECTS_SYNC_TABLES: ReadonlySet<string> = new Set([
   "project_views",
   "project_view_preferences",
   "project_custom_emojis",
+  "event_defaults",
 ]);
 
 /** Tells this window's Projects store that sync recovery changed rows outside it. */

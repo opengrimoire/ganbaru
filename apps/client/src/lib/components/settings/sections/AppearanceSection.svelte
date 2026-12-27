@@ -7,6 +7,8 @@
     FONT_SCALE_LEVELS,
     isLanguagePreference,
   } from "$lib/stores/preference-options";
+  import { languageOptions } from "$lib/i18n/language-options";
+  import { browserLocaleCandidates } from "$lib/i18n/pre-vault-language";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import ThemeList from "$lib/components/themes/ThemeList.svelte";
@@ -40,17 +42,7 @@
     return { value: percentString(percent), label: `${percent}%` };
   });
 
-  const languageOptions = $derived<SelectOption[]>(
-    preferences.languagePreferences.map((language) => {
-      if (language === "system") {
-        return { value: language, label: t("language.systemOption") };
-      }
-      if (language === "en") {
-        return { value: language, label: t("language.englishOption") };
-      }
-      return { value: language, label: t("language.spanishOption") };
-    }),
-  );
+  const languages = $derived(languageOptions(browserLocaleCandidates(navigator), t("language.systemOption")));
 
   const baseFontScaleOptions: readonly SelectOption[] = FONT_SCALE_LEVELS.map((level) => {
     const percent = Math.round(level * 100);
@@ -135,7 +127,9 @@
         label={t("language.preferenceLabel")}
         description={t("language.preferenceDescription")}
         value={preferences.languagePreference}
-        options={languageOptions}
+        options={languages}
+        alignOptionSummaryEnd
+        showSelectedSummary={false}
         onChange={(value) => {
           if (isLanguagePreference(value)) void preferences.setLanguagePreference(value);
         }}

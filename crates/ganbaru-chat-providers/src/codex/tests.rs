@@ -8,8 +8,9 @@ use super::normalizer::{CodexEventNormalizer, CodexRouteState};
 use super::organizational::*;
 use super::protocol::*;
 use super::session::{
-    CodexApprovalResponse, PendingCodexRequest, PendingCodexRequestKind, PendingCodexRequests,
-    approval_display, organizational_approval_denial, provider_request_id, resolve_codex_approval,
+    CodexApprovalDisplay, CodexApprovalResponse, PendingCodexRequest, PendingCodexRequestKind,
+    PendingCodexRequests, approval_display, command_approval_detail,
+    organizational_approval_denial, provider_request_id, resolve_codex_approval,
     resolve_codex_user_input,
 };
 use super::transport::{

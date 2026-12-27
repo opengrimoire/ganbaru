@@ -13,7 +13,7 @@ Run the desktop app with a development vault. Record the operating system, the d
 - On Linux and Windows, in a thread of working folder A, preview a local page that sets a cookie, a `localStorage` key, and a service worker. Log in to an external site there.
   - In a thread of working folder B on the same port, none of them is present.
   - Restart the app. All of them are still present for A.
-  - The login does not appear in the main window, a detached window, or the Music YouTube embed.
+  - The login does not appear in the main window or a detached window.
 - Unbind folder A and bind it again, or use Clear preview data in Chat permission settings.
   - A's preview starts logged out, with no storage and no service worker.
   - An open preview tab keeps working.

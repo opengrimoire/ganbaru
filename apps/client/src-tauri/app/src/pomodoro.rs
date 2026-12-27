@@ -30,6 +30,8 @@ pub struct FocusOtherDeviceActivity {
     pub phase_ends_at_ms: Option<i64>,
     pub expires_at_ms: i64,
     pub updated_at_ms: i64,
+    pub run_id: Option<String>,
+    pub segment: Option<FocusActivitySegment>,
 }
 
 /// Names each activity row with the device `devices` knows it as.
@@ -47,6 +49,8 @@ fn name_activity(
             phase_ends_at_ms: row.phase_ends_at_ms,
             expires_at_ms: row.expires_at_ms,
             updated_at_ms: row.updated_at_ms,
+            run_id: row.run_id,
+            segment: row.segment,
         })
         .collect()
 }
@@ -107,6 +111,24 @@ mod tests {
             phase_ends_at_ms: Some(2_000),
             expires_at_ms: 3_000,
             updated_at_ms: 1_500,
+            run_id: Some("run".to_string()),
+            segment: Some(FocusActivitySegment {
+                id: "segment".to_string(),
+                event_date: "2027-01-05".to_string(),
+                rhythm_position: 2,
+                phase: FocusPhase::ShortBreak,
+                status: FocusSegmentStatus::Active,
+                planned_start_ms: 1_000,
+                planned_end_ms: 2_000,
+                actual_start_ms: 1_000,
+                actual_end_ms: None,
+                chosen_duration_ms: 900,
+                pauses: vec![FocusActivityPause {
+                    started_at_ms: 1_100,
+                    ended_at_ms: Some(1_200),
+                    reason: "manual".to_string(),
+                }],
+            }),
         };
         let named = name_activity(vec![row("laptop"), row("phone")], &devices);
         assert_eq!(
@@ -120,6 +142,20 @@ mod tests {
                 "phaseEndsAtMs": 2_000,
                 "expiresAtMs": 3_000,
                 "updatedAtMs": 1_500,
+                "runId": "run",
+                "segment": {
+                    "id": "segment",
+                    "eventDate": "2027-01-05",
+                    "rhythmPosition": 2,
+                    "phase": "short_break",
+                    "status": "active",
+                    "plannedStartMs": 1_000,
+                    "plannedEndMs": 2_000,
+                    "actualStartMs": 1_000,
+                    "actualEndMs": null,
+                    "chosenDurationMs": 900,
+                    "pauses": [{ "startedAtMs": 1_100, "endedAtMs": 1_200, "reason": "manual" }],
+                },
             })
         );
         assert_eq!(named[1].device.device_label, None);

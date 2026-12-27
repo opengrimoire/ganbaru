@@ -6,7 +6,7 @@
 
 Planned translations, in order: Brazilian Portuguese, French, German, Italian, Japanese, Korean, Simplified Chinese, Russian, Hindi, Arabic (the first right-to-left locale), Turkish, Indonesian, Traditional Chinese, Vietnamese, Polish, Ukrainian, Dutch, Persian, Thai, Bengali, Swedish, Czech, Filipino, Urdu, European Portuguese, Catalan, Romanian, Greek, Hungarian, Malay, Hebrew, and Tamil.
 
-The welcome language screen lists them dimmed after the available languages. Touching one shows, in that language, that it is coming soon. A planned language cannot be chosen until its catalog ships.
+The welcome language screen and the Appearance language selector list them dimmed after the available languages. Touching one, or hovering it in the selector, shows in that language that it is coming soon. A planned language cannot be chosen until its catalog ships.
 
 ## Language preference
 
@@ -20,9 +20,9 @@ The preference is `system`, `en`, or `es`. It is the portable vault preference `
 
 Selectors serve someone who looks for their language even when they cannot read the current UI.
 
-- Explicit languages always appear as autonyms (`English`, `Español`), never translated into the current UI language.
+- Explicit languages always show their autonym (`English`, `Español`) and are never translated into the current UI language.
 - Non-language options are localized. The system option shows the resolved language in parentheses, such as `System language (Español)`.
-- The welcome language screen is the exception. It names each language in English with its autonym underneath, so the alphabetical order (after the system option) is the same in every UI language. It keeps every name left-aligned, right-to-left autonyms included.
+- The welcome language screen and the Appearance selector name each language in English with its autonym beside or below it, so the alphabetical order (after the system option) is the same in every UI language. The welcome screen keeps every name left-aligned, right-to-left autonyms included.
 - Search matches the autonym, the name in the current UI language, locale IDs, and useful aliases, so both `Spanish` and `Español` find Spanish.
 
 ## Before a vault exists

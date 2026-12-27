@@ -1,6 +1,8 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { describe, expect, it } from "vitest";
+import { EMPTY_EVENT_DEFAULTS } from "$lib/projects/event-defaults";
 import {
+  eventCreateDefaults,
   formatProjectScheduleWindowStart,
   projectCalendarCreateDefaults,
   projectCalendarEventRootId,
@@ -133,6 +135,32 @@ describe("project scheduling helpers", () => {
       end: "2026-06-21 00:00",
       allDay: true,
       pomodoroConfig: undefined,
+    });
+  });
+
+  describe("event defaults without a project", () => {
+    const slot = {
+      start: "2026-06-21 09:00",
+      end: "2026-06-21 09:20",
+      globalIdleDefaults: { idlePauseEnabled: false, idleThresholdMinutes: 5 },
+    };
+
+    it("gives a clicked event the default name, duration, and rhythm, and no place", () => {
+      const created = eventCreateDefaults({
+        ...slot,
+        defaults: { ...EMPTY_EVENT_DEFAULTS, defaultEventName: "Errand", defaultEventDurationMinutes: 45, defaultPomodoroMode: "none" },
+      });
+      expect(created).toEqual({
+        title: "Errand", start: slot.start, end: "2026-06-21 09:45", allDay: undefined, pomodoroConfig: undefined,
+      });
+    });
+
+    it("keeps a drawn range whatever the default duration or time mode is", () => {
+      const defaults = { ...EMPTY_EVENT_DEFAULTS, defaultEventName: "Errand", defaultEventDurationMinutes: 45 };
+      const range = { start: slot.start, end: slot.end, allDay: undefined, title: "Errand" };
+      expect(eventCreateDefaults({ ...slot, defaults, keepRange: true })).toMatchObject(range);
+      expect(eventCreateDefaults({ ...slot, defaults: { ...defaults, defaultEventTimeMode: "all_day" }, keepRange: true }))
+        .toMatchObject(range);
     });
   });
 

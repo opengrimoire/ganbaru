@@ -1,6 +1,7 @@
 use super::*;
 use crate::project_commands::{create_project, update_project};
 use crate::structure_commands::{create_group, update_group};
+use crate::validation::{validate_group_create, validate_project_create};
 use ganbaru_sync::domains::projects::{IMAGE_MAX_ZOOM, IMAGE_UNIT};
 use std::fs;
 
@@ -25,6 +26,17 @@ fn shown(path: &str) -> ProjectImage {
         center_y: 7_500,
         zoom: 20_000,
         enabled: false,
+    }
+}
+
+fn group_create(image: ProjectImage, icon: ProjectPictureIcon) -> ProjectGroupCreate {
+    ProjectGroupCreate {
+        id: "group-image".to_string(),
+        name: "Work".to_string(),
+        color: Some(4),
+        image,
+        icon,
+        placement: crate::order::OrderPlacement::End,
     }
 }
 
@@ -61,12 +73,8 @@ fn a_group_image_is_stored_with_its_size_and_crop_and_can_be_removed() {
         let vault_root = vault_with_image("group-image");
         create_group(
             &pool,
-            ProjectGroupCreate {
-                id: "group-image".to_string(),
-                name: "Work".to_string(),
-                color: Some(4),
-                placement: crate::order::OrderPlacement::End,
-            },
+            &vault_root,
+            group_create(ProjectImage::default(), ProjectPictureIcon::default()),
         )
         .await
         .unwrap();
@@ -198,12 +206,8 @@ fn an_icon_stays_chosen_next_to_the_image_while_either_is_switched_off() {
         let vault_root = vault_with_image("picture-icon");
         create_group(
             &pool,
-            ProjectGroupCreate {
-                id: "group-image".to_string(),
-                name: "Work".to_string(),
-                color: Some(4),
-                placement: crate::order::OrderPlacement::End,
-            },
+            &vault_root,
+            group_create(ProjectImage::default(), ProjectPictureIcon::default()),
         )
         .await
         .unwrap();
@@ -286,4 +290,93 @@ fn an_icon_name_that_is_neither_a_lucide_name_nor_an_emoji_is_refused() {
         };
         assert!(validate_group_update(&update).is_err(), "{name:?}");
     }
+}
+
+#[test]
+fn a_group_and_a_project_are_created_with_their_picture() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        let vault_root = vault_with_image("created-picture");
+        let group = create_group(
+            &pool,
+            &vault_root,
+            group_create(shown(IMAGE), chosen("rocket", true)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(group.groups[0].image_path.as_deref(), Some(IMAGE));
+        let project = |id: &str, image: ProjectImage| ProjectCreate {
+            name: id.to_string(),
+            image,
+            icon: chosen("emoji:🎧", true),
+            ..project_working_folders::project_create(id)
+        };
+        create_project(&pool, &vault_root, project("project-image", shown(IMAGE)))
+            .await
+            .unwrap();
+
+        let stored = (Some(IMAGE.to_string()), Some(12), 2_500, 7_500, 20_000, 0);
+        assert_eq!(
+            stored_image(&pool, "project_groups", "group-image").await,
+            stored
+        );
+        assert_eq!(
+            stored_image(&pool, "projects", "project-image").await,
+            stored
+        );
+        assert_eq!(
+            stored_icon(&pool, "project_groups", "group-image").await,
+            (Some("rocket".to_string()), 1)
+        );
+        assert_eq!(
+            stored_icon(&pool, "projects", "project-image").await,
+            (Some("emoji:🎧".to_string()), 1)
+        );
+
+        assert!(
+            create_project(
+                &pool,
+                &vault_root,
+                project("project-missing", shown(MISSING))
+            )
+            .await
+            .is_err(),
+            "a new image needs its file"
+        );
+        let projects: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE id = ?")
+            .bind("project-missing")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(projects, 0);
+        fs::remove_dir_all(&vault_root).unwrap();
+    });
+}
+
+#[test]
+fn a_picture_that_an_update_refuses_is_refused_on_creation() {
+    let escaping = || ProjectImage {
+        path: Some("project-icons/../escape.png".to_string()),
+        ..no_image()
+    };
+    assert!(validate_group_create(&group_create(escaping(), no_icon())).is_err());
+    assert!(validate_group_create(&group_create(no_image(), chosen("Rocket", true))).is_err());
+    let project = |image: ProjectImage, icon: ProjectPictureIcon| ProjectCreate {
+        image,
+        icon,
+        ..project_working_folders::project_create("project-image")
+    };
+    assert!(validate_project_create(&project(escaping(), no_icon())).is_err());
+    assert!(validate_project_create(&project(no_image(), chosen("Rocket", true))).is_err());
+    assert!(validate_project_create(&project(shown(IMAGE), chosen("rocket", true))).is_ok());
+}
+
+#[test]
+fn a_creation_that_names_no_picture_has_none() {
+    let group: ProjectGroupCreate =
+        serde_json::from_str(r#"{"id":"group","name":"Work","color":4}"#).unwrap();
+    assert_eq!(group.image.path, None);
+    assert_eq!(group.image.zoom, IMAGE_UNIT);
+    assert_eq!(group.icon.name, None);
+    assert!(validate_group_create(&group).is_ok());
 }

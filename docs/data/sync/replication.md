@@ -51,7 +51,7 @@ Device-local state never replicates. This is a privacy boundary as well as a des
 
 ### Projects
 
-- Projects replicates, including group deletion. Project, group, and custom emoji images travel as the `project-icons` asset class.
+- Projects replicates, including group deletion and the event defaults of groups and of events without a project. Project, group, and custom emoji images travel as the `project-icons` asset class.
 - A deleted project, section, status, or task with edits the deletion missed is offered for recovery. A deleted group is not offered, because its projects stay.
 - A restored row comes back with its deleted descendants and its links to Calendar events that still exist.
 - A restored project brings back the Notes pages and folders deleted with it. It gets a new managed working folder, which takes back the old directory when its name is still free.

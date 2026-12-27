@@ -93,6 +93,431 @@ fn internal_policy_disables_hooks_fsmonitor_signing_and_ext_transport() {
     );
 }
 
+fn config_values<'a>(hardening: &'a GitHardening, key: &str) -> Vec<&'a str> {
+    hardening
+        .config
+        .iter()
+        .filter(|(candidate, _)| candidate == key)
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
+#[test]
+fn runs_that_silence_hooks_disable_every_configured_hook() {
+    let entries = [
+        entry(GitConfigScope::Global, "hook.Mine.command", Some("notify")),
+        entry(
+            GitConfigScope::Local,
+            "hook.a.b=c.event",
+            Some("post-commit"),
+        ),
+        entry(GitConfigScope::Worktree, "HOOK.tree.COMMAND", Some("./run")),
+        entry(GitConfigScope::Local, "hook.idle.enabled", Some("true")),
+    ];
+    for policy in [
+        INTERNAL_TRUSTED,
+        INTERNAL_UNTRUSTED,
+        GitPolicy::requested().untrusted(),
+    ] {
+        let hardening = hardening_for(
+            policy,
+            &entries,
+            &GitInheritedEnvironment::default(),
+            hooks(),
+        );
+        for name in ["Mine", "a.b=c", "tree"] {
+            assert_eq!(
+                config_values(&hardening, &format!("hook.{name}.enabled")),
+                ["false"],
+                "{name}"
+            );
+        }
+        assert!(config_values(&hardening, "hook.idle.enabled").is_empty());
+    }
+}
+
+#[test]
+fn internal_runs_never_start_automatic_maintenance() {
+    for policy in [INTERNAL_TRUSTED, INTERNAL_UNTRUSTED] {
+        let hardening = hardening_for(policy, &[], &GitInheritedEnvironment::default(), hooks());
+        assert_eq!(config_values(&hardening, "maintenance.auto"), ["false"]);
+        assert_eq!(config_values(&hardening, "gc.auto"), ["0"]);
+    }
+}
+
+#[test]
+fn untrusted_user_runs_skip_maintenance_only_when_the_repository_names_a_program_for_it() {
+    let maintenance = |scope| {
+        let hardening = hardening_for(
+            USER_UNTRUSTED,
+            &[entry(scope, "gc.recentObjectsHook", Some("./recent"))],
+            &GitInheritedEnvironment::default(),
+            hooks(),
+        );
+        (
+            config_value(&hardening, "maintenance.auto").map(str::to_string),
+            config_value(&hardening, "gc.auto").map(str::to_string),
+        )
+    };
+    assert_eq!(
+        maintenance(GitConfigScope::Local),
+        (Some("false".to_string()), Some("0".to_string()))
+    );
+    assert_eq!(maintenance(GitConfigScope::Global), (None, None));
+}
+
+#[test]
+fn untrusted_user_runs_keep_only_the_users_own_configured_hooks() {
+    let entries = [
+        entry(GitConfigScope::Global, "hook.lint.command", Some("my-lint")),
+        entry(
+            GitConfigScope::Global,
+            "hook.lint.event",
+            Some("pre-commit"),
+        ),
+        entry(GitConfigScope::Global, "hook.lint.event", Some("pre-push")),
+        entry(GitConfigScope::Global, "hook.own.command", Some("notify")),
+        entry(
+            GitConfigScope::Global,
+            "hook.own.event",
+            Some("post-commit"),
+        ),
+        entry(GitConfigScope::Global, "hook.off.command", Some("notify")),
+        entry(GitConfigScope::Global, "hook.off.enabled", Some("false")),
+        entry(GitConfigScope::Local, "hook.lint.command", Some("./run")),
+        entry(GitConfigScope::Local, "hook.lint.event", Some("post-merge")),
+        entry(GitConfigScope::Local, "hook.lint.enabled", Some("false")),
+        entry(GitConfigScope::Local, "hook.off.event", Some("post-merge")),
+        entry(GitConfigScope::Local, "hook.repo.command", Some("./run")),
+        entry(GitConfigScope::Local, "hook.repo.event", Some("post-merge")),
+    ];
+    let hardening = hardening_for(
+        USER_UNTRUSTED,
+        &entries,
+        &GitInheritedEnvironment::default(),
+        hooks(),
+    );
+    assert_eq!(config_values(&hardening, "hook.lint.command"), ["my-lint"]);
+    assert_eq!(
+        config_values(&hardening, "hook.lint.event"),
+        ["", "pre-commit", "pre-push"]
+    );
+    assert_eq!(config_values(&hardening, "hook.lint.enabled"), ["true"]);
+    assert_eq!(
+        config_value(&hardening, "hook.off.enabled"),
+        Some("false"),
+        "a hook the user turned off stays off"
+    );
+    assert_eq!(config_values(&hardening, "hook.repo.enabled"), ["false"]);
+    assert!(
+        !hardening
+            .config
+            .iter()
+            .any(|(key, _)| key.starts_with("hook.own.")),
+        "a hook the repository does not touch needs no override"
+    );
+
+    let trusted = hardening_for(
+        USER_TRUSTED,
+        &entries,
+        &GitInheritedEnvironment::default(),
+        hooks(),
+    );
+    assert!(
+        !trusted
+            .config
+            .iter()
+            .any(|(key, _)| key.starts_with("hook."))
+    );
+}
+
+fn untrusted_connection(
+    entries: &[GitConfigEntry],
+    inherited: &GitInheritedEnvironment,
+) -> GitHardening {
+    hardening_for(USER_UNTRUSTED, entries, inherited, hooks())
+}
+
+/// Every setting that chooses how Git connects, with one repository value.
+const CONNECTION_KEYS: &[&str] = &[
+    "credential.helper",
+    "credential.https://example.invalid.helper",
+    "core.sshCommand",
+    "core.askPass",
+    "core.gitProxy",
+    "http.proxy",
+    "http.https://example.invalid.proxy",
+    "remote.origin.proxy",
+    "http.sslVerify",
+    "http.https://example.invalid.sslVerify",
+    "http.curloptResolve",
+    "http.sslCAInfo",
+    "http.sslCAPath",
+    "http.pinnedPubkey",
+    "http.cookieFile",
+    "http.https://example.invalid.cookieFile",
+    "http.saveCookies",
+    "http.https://example.invalid.saveCookies",
+];
+
+#[test]
+fn connection_settings_share_one_classification_and_count_in_the_digest() {
+    let repository = TestRepository::new();
+    let digest = |entries: &[GitConfigEntry]| {
+        super::digest::git_configuration(&repository.root, entries, &[], TEST_DEADLINE, None)
+            .expect("digest should compute")
+    };
+    for key in CONNECTION_KEYS {
+        let entries = [entry(GitConfigScope::Local, key, Some("true"))];
+        assert!(
+            super::classify_key(key).is_some_and(super::CommandKey::chooses_connection),
+            "{key}"
+        );
+        assert!(
+            super::digest::requested_configuration_of(&entries).repository_connection,
+            "{key}"
+        );
+        let outcome = digest(&entries);
+        assert!(!outcome.is_empty, "{key}");
+        assert_ne!(outcome.digest, digest(&[]).digest, "{key}");
+        let trusted = hardening_for(
+            USER_TRUSTED,
+            &entries,
+            &GitInheritedEnvironment::default(),
+            hooks(),
+        );
+        assert_eq!(config_value(&trusted, key), None, "{key}");
+    }
+}
+
+#[test]
+fn repository_connection_settings_fall_back_to_neutral_values() {
+    const URL: &str = "https://example.invalid/Org";
+    for prefix in ["http".to_string(), format!("http.{URL}")] {
+        let key = |name: &str| format!("{prefix}.{name}");
+        let entries = [
+            entry(GitConfigScope::Local, &key("cookieFile"), Some("../jar")),
+            entry(GitConfigScope::Local, &key("saveCookies"), Some("true")),
+            entry(GitConfigScope::Local, &key("sslVerify"), Some("false")),
+            entry(GitConfigScope::Local, &key("proxy"), Some("http://p:1")),
+            entry(
+                GitConfigScope::Local,
+                &key("curloptResolve"),
+                Some("example.invalid:443:127.0.0.1"),
+            ),
+            entry(GitConfigScope::Local, &key("sslCAInfo"), Some("ca.pem")),
+            entry(
+                GitConfigScope::Local,
+                &key("pinnedPubkey"),
+                Some("sha256//x"),
+            ),
+        ];
+        let hardening = untrusted_connection(&entries, &GitInheritedEnvironment::default());
+        assert_eq!(config_values(&hardening, &key("cookieFile")), [""]);
+        assert_eq!(config_values(&hardening, &key("saveCookies")), ["false"]);
+        assert_eq!(config_values(&hardening, &key("sslVerify")), ["true"]);
+        assert_eq!(config_values(&hardening, &key("proxy")), [""]);
+        assert_eq!(config_values(&hardening, &key("curloptResolve")), [""]);
+        assert!(config_values(&hardening, &key("sslCAInfo")).is_empty());
+        assert!(config_values(&hardening, &key("pinnedPubkey")).is_empty());
+    }
+}
+
+#[test]
+fn repository_connection_settings_fall_back_to_the_users_value_for_the_same_url() {
+    let user = |key: &str, value: &str| entry(GitConfigScope::Global, key, Some(value));
+    let local = |key: &str| entry(GitConfigScope::Local, key, Some("other"));
+    let entries = [
+        user("http.cookieFile", "/home/u/jar"),
+        user(
+            "http.https://Example.invalid/.cookieFile",
+            "/home/u/example",
+        ),
+        user("http.saveCookies", "true"),
+        user("http.sslVerify", "false"),
+        user("http.sslCAInfo", "/etc/ca.pem"),
+        user("http.curloptResolve", "a.invalid:443:192.0.2.1"),
+        user(
+            "http.https://example.invalid.curloptResolve",
+            "example.invalid:443:192.0.2.2",
+        ),
+        local("http.cookieFile"),
+        local("http.https://example.invalid/org.cookieFile"),
+        local("http.https://example.invalid.org.cookieFile"),
+        local("http.https://example.invalid.saveCookies"),
+        local("http.https://example.invalid.sslVerify"),
+        local("http.https://example.invalid.sslCAInfo"),
+        local("http.curloptResolve"),
+        local("http.https://example.invalid/org.curloptResolve"),
+    ];
+    let hardening = untrusted_connection(&entries, &GitInheritedEnvironment::default());
+    for (key, values) in [
+        ("http.cookieFile", vec!["/home/u/jar"]),
+        (
+            "http.https://example.invalid/org.cookieFile",
+            vec!["/home/u/example"],
+        ),
+        (
+            "http.https://example.invalid.org.cookieFile",
+            vec!["/home/u/jar"],
+        ),
+        ("http.https://example.invalid.saveCookies", vec!["true"]),
+        ("http.https://example.invalid.sslVerify", vec!["false"]),
+        (
+            "http.https://example.invalid.sslCAInfo",
+            vec!["/etc/ca.pem"],
+        ),
+        ("http.curloptResolve", vec!["", "a.invalid:443:192.0.2.1"]),
+        (
+            "http.https://example.invalid/org.curloptResolve",
+            vec![
+                "",
+                "a.invalid:443:192.0.2.1",
+                "example.invalid:443:192.0.2.2",
+            ],
+        ),
+    ] {
+        assert_eq!(config_values(&hardening, key), values, "{key}");
+    }
+}
+
+#[test]
+fn repository_proxies_fall_back_to_the_users_proxy_and_then_the_environment() {
+    let inherited = GitInheritedEnvironment {
+        http_proxy: Some("http://plain:1".into()),
+        https_proxy: Some("http://secure:1".into()),
+        all_proxy: Some("http://all:1".into()),
+        ..GitInheritedEnvironment::default()
+    };
+    let local = |key: &str, value: &str| entry(GitConfigScope::Local, key, Some(value));
+    let mut entries = vec![
+        local("remote.origin.url", "https://example.invalid/repo.git"),
+        local("remote.old.url", "http://old.invalid/repo.git"),
+        local("http.proxy", "http://other:1"),
+        local("http.http://old.invalid.proxy", "http://other:1"),
+        local("remote.origin.proxy", "http://other:1"),
+        local("remote.old.proxy", "http://other:1"),
+    ];
+    let hardening = untrusted_connection(&entries, &inherited);
+    for (key, value) in [
+        ("http.proxy", "http://secure:1"),
+        ("http.http://old.invalid.proxy", "http://plain:1"),
+        ("remote.origin.proxy", "http://secure:1"),
+        ("remote.old.proxy", "http://plain:1"),
+    ] {
+        assert_eq!(config_value(&hardening, key), Some(value), "{key}");
+    }
+
+    let plain_only = untrusted_connection(&entries[1..3], &inherited);
+    assert_eq!(
+        config_value(&plain_only, "http.proxy"),
+        Some("http://plain:1")
+    );
+    let shared = untrusted_connection(
+        &entries,
+        &GitInheritedEnvironment {
+            all_proxy: Some("http://all:1".into()),
+            ..GitInheritedEnvironment::default()
+        },
+    );
+    assert_eq!(config_value(&shared, "http.proxy"), Some("http://all:1"));
+
+    let user = |key: &str, value: &str| entry(GitConfigScope::Global, key, Some(value));
+    entries.extend([
+        user("http.proxy", "http://mine:1"),
+        user("http.http://old.invalid.proxy", "http://mine:2"),
+        user("remote.origin.proxy", ""),
+    ]);
+    let hardening = untrusted_connection(&entries, &inherited);
+    for (key, value) in [
+        ("http.proxy", "http://mine:1"),
+        ("http.http://old.invalid.proxy", "http://mine:2"),
+        ("remote.old.proxy", "http://mine:2"),
+        ("remote.origin.proxy", ""),
+    ] {
+        assert_eq!(config_value(&hardening, key), Some(value), "{key}");
+    }
+}
+
+#[test]
+fn listings_reject_only_command_keys_that_are_not_utf8() {
+    assert_eq!(
+        parse_config_listing(b"local\0hook.\xff.command\n./run\0"),
+        None
+    );
+    assert!(parse_config_listing(b"local\0branch.\xff.remote\norigin\0").is_some());
+    assert!(parse_config_listing(b"local\0hook.a.command\n./\xff\0").is_some());
+}
+
+#[test]
+fn digest_covers_configured_hooks_and_maintenance_programs() {
+    for key in [
+        "hook.build.command",
+        "hook.build.event",
+        "gc.recentObjectsHook",
+    ] {
+        let repository = TestRepository::new();
+        repository.git(&["config", key, "first"]);
+        let first = repository.configuration();
+        assert!(!first.git_is_empty, "{key}");
+        repository.git(&["config", key, "second"]);
+        assert_ne!(repository.configuration().git, first.git, "{key}");
+    }
+}
+
+#[test]
+fn runs_that_silence_hooks_read_those_of_populated_submodules() {
+    let repository = TestRepository::new();
+    let inner = repository.root.join("sub");
+    fs::create_dir(&inner).expect("submodule directory should be created");
+    repository.git(&["-C", "sub", "init", "--quiet"]);
+    repository.git(&[
+        "-C",
+        "sub",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "test: x",
+    ]);
+    repository.git(&["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
+    repository.git(&["-C", "sub", "config", "hook.nested.command", "./run"]);
+    repository.git(&["-C", "sub", "config", "core.editor", "./edit"]);
+    let trust = GitFolderTrust::Trusted(repository.configuration().git);
+    let resolve = |policy| {
+        super::resolve_policy(
+            &repository.root,
+            policy,
+            &repository.environment(),
+            TEST_DEADLINE,
+            None,
+        )
+        .expect("configuration should resolve")
+    };
+
+    let (policy, entries) = resolve(GitPolicy::internal(trust));
+    assert_eq!(policy.trust, trust);
+    let hardening = hardening_for(
+        policy,
+        &entries,
+        &GitInheritedEnvironment::default(),
+        hooks(),
+    );
+    assert_eq!(config_values(&hardening, "hook.nested.enabled"), ["false"]);
+    assert!(!entries.iter().any(|entry| entry.key == "core.editor"));
+
+    let (_, entries) = resolve(INTERNAL_UNTRUSTED);
+    assert!(entries.iter().any(|entry| entry.key == "core.editor"));
+
+    let (policy, entries) = resolve(GitPolicy::user(trust));
+    assert_eq!(policy.trust, trust);
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.key.starts_with("hook.nested."))
+    );
+}
+
 #[test]
 fn repository_programs_fall_back_to_the_users_value_or_a_neutral_value() {
     let entries = [
@@ -1024,6 +1449,16 @@ fn digest_ignores_ordinary_keys_and_command_scope_entries() {
         "origin",
         "https://example.invalid/repo.git",
     ]);
+    for (key, value) in [
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.partialCloneFilter", "blob:none"),
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+        ("maintenance.strategy", "incremental"),
+        ("hook.idle.enabled", "false"),
+    ] {
+        repository.git(&["config", key, value]);
+    }
     assert_eq!(repository.configuration().git, initial.git);
     assert!(repository.configuration().git_is_empty);
 
@@ -1266,11 +1701,11 @@ fn provider_configuration_overflow_blocks_only_its_provider() {
     assert!(!entries.is_empty());
     assert_eq!(
         entries.exceeded_paths(OPENCODE).collect::<Vec<_>>(),
-        vec![Path::OpenCode]
+        vec![Path::OpenCode.relative_path()]
     );
     assert_eq!(
         entries.exceeded_paths(CURSOR).collect::<Vec<_>>(),
-        vec![Path::Cursor]
+        vec![Path::Cursor.relative_path()]
     );
     assert_eq!(entries.exceeded_paths(CLAUDE).count(), 0);
 
@@ -1284,7 +1719,7 @@ fn provider_configuration_overflow_blocks_only_its_provider() {
             .expect("entries should read")
             .exceeded_paths(OPENCODE)
             .collect::<Vec<_>>(),
-        vec![Path::OpenCode],
+        vec![Path::OpenCode.relative_path()],
         "a changed plugin stays refused for OpenCode"
     );
     write(".claude/settings.json", "{\"hooks\":{}}\n");
@@ -1323,4 +1758,167 @@ fn trust_for_an_older_configuration_runs_untrusted() {
         assert!(output.status.success(), "git {arguments:?} should succeed");
     }
     assert!(!marker.exists(), "a changed configuration kept its trust");
+}
+
+/// Creates another repository beside the fixture, with one commit.
+fn second_repository(repository: &TestRepository, name: &str) -> PathBuf {
+    let root = repository.base().join(name);
+    fs::create_dir_all(&root).expect("second repository directory should be created");
+    let target = root.to_string_lossy().into_owned();
+    repository.git(&["-C", &target, "init", "--quiet"]);
+    fs::write(root.join("file.txt"), "content\n").expect("file should write");
+    repository.git(&["-C", &target, "add", "-A"]);
+    repository.git(&["-C", &target, "commit", "-q", "-m", "test: inner"]);
+    root
+}
+
+#[test]
+fn usual_repository_layouts_and_settings_have_nothing_to_decide() {
+    let repository = TestRepository::new();
+    let inner = second_repository(&repository, "inner");
+    repository.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "--quiet",
+        &inner.to_string_lossy(),
+        "sub",
+    ]);
+    fs::create_dir_all(repository.root.join("packages/app")).expect("subfolder should be created");
+    fs::write(repository.root.join("packages/app/file.txt"), "content\n")
+        .expect("file should write");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "test: layout"]);
+    let linked = repository.base().join("linked");
+    repository.git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "linked",
+        &linked.to_string_lossy(),
+    ]);
+    for (key, value) in [
+        ("remote.origin.url", "https://example.invalid/repo.git"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.partialCloneFilter", "blob:none"),
+        ("branch.main.remote", "origin"),
+        ("user.name", "Another name"),
+        ("lfs.repositoryformatversion", "0"),
+        (
+            "lfs.https://example.invalid/repo.git/info/lfs.access",
+            "basic",
+        ),
+    ] {
+        repository.git(&["config", key, value]);
+    }
+    for (key, value) in [
+        ("filter.lfs.clean", "git-lfs clean -- %f"),
+        ("filter.lfs.smudge", "git-lfs smudge -- %f"),
+        ("filter.lfs.process", "git-lfs filter-process"),
+        ("filter.lfs.required", "true"),
+    ] {
+        repository.git(&["config", "--global", key, value]);
+    }
+
+    for folder in [
+        repository.root.clone(),
+        repository.root.join("sub"),
+        repository.root.join("packages/app"),
+        linked,
+    ] {
+        let configuration =
+            folder_configuration_blocking(&folder).expect("configuration should digest");
+        assert!(configuration.git_is_empty, "{}", folder.display());
+        assert!(configuration.provider_is_empty, "{}", folder.display());
+        let arguments = [OsStr::new("add"), OsStr::new("--all")];
+        let environment = repository.environment();
+        let output = run_blocking(GitRun {
+            root: &folder,
+            arguments: &arguments,
+            policy: USER_UNTRUSTED.changing_work_tree(),
+            deadline: TEST_DEADLINE,
+            input: None,
+            stdout: GitStdout::Memory(TEST_OUTPUT_BYTES),
+            environment: &environment,
+            cancel: None,
+        })
+        .expect("staging should run");
+        assert!(output.status.success(), "{}", folder.display());
+    }
+}
+
+#[test]
+fn a_work_tree_kept_elsewhere_is_part_of_the_digest() {
+    let repository = TestRepository::new();
+    let initial = repository.configuration();
+    let first = repository.base().join("first");
+    let second = repository.base().join("second");
+    for directory in [&first, &second] {
+        fs::create_dir_all(directory).expect("work tree should be created");
+    }
+    let configured = |path: &Path| {
+        repository.git(&["config", "core.worktree", &path.to_string_lossy()]);
+        repository.configuration()
+    };
+
+    let at_first = configured(&first);
+    let at_second = configured(&second);
+    assert!(!at_first.git_is_empty && !at_second.git_is_empty);
+    assert_ne!(at_first.git, initial.git);
+    assert_ne!(at_first.git, at_second.git);
+    assert!(!configured(&repository.base().join("missing")).git_is_empty);
+
+    let in_place = configured(&repository.root);
+    assert!(in_place.git_is_empty);
+}
+
+#[test]
+fn a_submodule_work_tree_kept_elsewhere_needs_a_decision() {
+    let repository = TestRepository::new();
+    let inner = second_repository(&repository, "inner");
+    repository.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "--quiet",
+        &inner.to_string_lossy(),
+        "sub",
+    ]);
+    let before = repository.configuration();
+    assert!(before.git_is_empty);
+    let elsewhere = repository.base().join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("work tree should be created");
+    let elsewhere = fs::canonicalize(elsewhere).expect("work tree should resolve");
+    repository.git(&[
+        "config",
+        "--file",
+        ".git/modules/sub/config",
+        "core.worktree",
+        &elsewhere.to_string_lossy(),
+    ]);
+
+    let after = repository.configuration();
+    assert!(!after.git_is_empty);
+    assert_ne!(before.git, after.git);
+    let changing = |trust| {
+        repository.run(
+            GitPolicy::user(trust).changing_work_tree(),
+            &["add", "--all", "--", "."],
+            None,
+            TEST_DEADLINE,
+        )
+    };
+    for trust in [
+        GitFolderTrust::Untrusted,
+        GitFolderTrust::Trusted(before.git),
+    ] {
+        assert!(matches!(
+            changing(trust),
+            Err(GitRunError::WorkTreeOutside(path)) if path == elsewhere
+        ));
+    }
+    changing(GitFolderTrust::Trusted(after.git)).expect("a trusted folder should run");
 }

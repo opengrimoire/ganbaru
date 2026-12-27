@@ -1,11 +1,12 @@
 <!--
   @component
   The Quick notes editor's more actions: a bottom sheet on phones and a menu above its button elsewhere. It names when
-  the note was last edited above its actions, which are making a copy and moving the note to Trash.
+  the note was last edited above its actions, which are copying its text, duplicating it, and moving it to Trash.
 -->
 <script lang="ts">
   import { tick } from "svelte";
   import Copy from "@lucide/svelte/icons/copy";
+  import CopyPlus from "@lucide/svelte/icons/copy-plus";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Trash2 from "@lucide/svelte/icons/trash";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
@@ -22,7 +23,8 @@
     mobileLayout = false,
     disabled = false,
     open = $bindable(false),
-    onCopy,
+    onCopyText,
+    onDuplicate,
     onTrash,
   }: {
     /** When the note was last saved, or null while it has not been saved yet. */
@@ -33,8 +35,10 @@
     disabled?: boolean;
     /** Whether the actions show, bindable so the editor leaves Escape and Back to them while they do. */
     open?: boolean;
+    /** Copies the text of the note; the row is left out while the note has none. */
+    onCopyText?: () => void;
     /** Makes a copy of the note; the row is left out while the note has not been saved. */
-    onCopy?: () => void;
+    onDuplicate?: () => void;
     onTrash: () => void;
   } = $props();
 
@@ -86,10 +90,16 @@
 
 {#snippet rows()}
   {#if editedTime}<p class="px-3 pt-1 pb-1.5 text-panel-detail text-muted-foreground">{t("quickNotes.editor.edited", editedTime)}</p>{/if}
-  {#if onCopy}
-    {@const copy = onCopy}
-    <button type="button" role="menuitem" class="menu-item" onclick={() => choose(copy)}>
-      <Copy strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.action.copy")}</span>
+  {#if onCopyText}
+    {@const copyText = onCopyText}
+    <button type="button" role="menuitem" class="menu-item" onclick={() => choose(copyText)}>
+      <Copy strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.action.copyText")}</span>
+    </button>
+  {/if}
+  {#if onDuplicate}
+    {@const duplicate = onDuplicate}
+    <button type="button" role="menuitem" class="menu-item" onclick={() => choose(duplicate)}>
+      <CopyPlus strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.action.duplicate")}</span>
     </button>
   {/if}
   <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onTrash)}>

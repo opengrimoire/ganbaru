@@ -139,9 +139,17 @@ A project owns shared metadata, shared lifecycle state (active or archived), vie
 Where a person puts a project (group, order, hidden, pinned) is personal. It lives in that person's own `collaboration_placements` row, so arranging a shared project never reaches another person.
 
 - A project with no placement row sits outside every group, visible, unpinned, and after every placed sibling.
-- Deleting a group clears the placements that named it, so its projects keep everything they own.
+- Deleting a group clears the placements that named it, so its projects keep everything they own. It also takes the group off its Calendar events, and removes its event defaults and their music.
 - Project names are unique per group and among projects with no group, read through each person's own placement.
 - Hidden is personal and archived is shared. Hiding never changes the shared status.
+
+### Event defaults
+
+A project keeps what its new Calendar events copy in its own row. `event_defaults` holds the same fields for each group, and one row under a fixed id for events without a project or group.
+
+- A missing row means that nothing is saved, so new events start as if the feature did not exist.
+- A project never inherits the defaults of its group.
+- Default music belongs to the `project-default` or `event-default` owner kind.
 
 ### Lifecycle
 

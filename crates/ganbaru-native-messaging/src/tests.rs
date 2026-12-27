@@ -439,6 +439,8 @@ fn retried_browser_usage_keeps_the_same_device_sample_id() {
         elapsed_seconds: Some(30),
         started_at_ms: Some(1_700_000_000_000),
         local_date: Some("2026-06-10".to_string()),
+        youtube_access: None,
+        spotify_access: None,
     };
     let first = super::normalize_usage_sample(&request).unwrap();
     let retry = super::normalize_usage_sample(&request).unwrap();
@@ -1238,6 +1240,40 @@ fn host_created_configuration_directories_are_private() {
 }
 
 #[test]
+fn every_message_records_the_music_access_that_it_carries() {
+    let root = std::env::temp_dir().join(format!(
+        "ganbaru-native-connection-{}-{}",
+        std::process::id(),
+        super::now_epoch_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    for (message, expected) in [
+        (
+            r#"{"type":"get_state","youtubeAccess":false,"spotifyAccess":true}"#,
+            [serde_json::json!(false), serde_json::json!(true)],
+        ),
+        (
+            r#"{"type":"decide_url","host":"example.com","youtubeAccess":true,"spotifyAccess":false}"#,
+            [serde_json::json!(true), serde_json::json!(false)],
+        ),
+        (
+            r#"{"type":"get_state"}"#,
+            [serde_json::Value::Null, serde_json::Value::Null],
+        ),
+    ] {
+        let request: super::NativeRequest = serde_json::from_str(message).unwrap();
+        super::record_extension_connection(Some(&root), &request).unwrap();
+        let contents =
+            std::fs::read_to_string(root.join(super::EXTENSION_CONNECTION_FILE)).unwrap();
+        let record: serde_json::Value = serde_json::from_str(&contents).unwrap();
+        assert_eq!(record["youtubeAccess"], expected[0], "{message}");
+        assert_eq!(record["spotifyAccess"], expected[1], "{message}");
+        assert_eq!(record["lastMessageType"], request.message_type);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn published_rules_apply_only_to_the_vault_they_were_read_from() {
     let root = std::env::temp_dir().join(format!(
         "ganbaru-native-rules-{}-{}",
@@ -1415,4 +1451,22 @@ fn popup_state_answers_with_the_wire_names_the_popup_reads() {
             }
         })
     );
+}
+
+#[test]
+fn only_an_answer_to_get_state_names_the_player_endpoint() {
+    let snapshot = StateSnapshot {
+        config_dir: None,
+        vault_path: None,
+        config: config(),
+        limit_state: None,
+        runtime: None,
+    };
+    let status = super::runtime_status(&snapshot);
+    let mut response = super::response_from_snapshot(&snapshot, &status);
+    let value = serde_json::to_value(&response).unwrap();
+    assert!(value.get("player_endpoint").is_none());
+    response.player_endpoint = Some(false);
+    let value = serde_json::to_value(&response).unwrap();
+    assert_eq!(value["player_endpoint"], false);
 }

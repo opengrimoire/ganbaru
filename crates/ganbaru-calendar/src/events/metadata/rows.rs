@@ -9,13 +9,14 @@ use sqlx::SqliteConnection;
 impl Event {
     /// Update the existing row without deleting its dependent durable history.
     pub(super) async fn update(&self, connection: &mut SqliteConnection) -> Result<(), String> {
-        let result = sqlx::query("UPDATE calendar_events SET title = ?, start_time = ?, end_time = ?, timezone = ?, calendar_id = ?, project_id = ?, color = ?, description = ?, rrule = ?, repeat_until = ?, environment_id = ?, playlist_id = ?, all_day = ?, location = ?, url = ?, transparency = ?, status = ?, source_uid = ?, visibility = ?, priority = ?, geo_lat = ?, geo_lng = ?, sequence = ?, guest_can_modify = ?, guest_can_invite_others = ?, guest_can_see_other_guests = ?, created_at = ?, updated_at = ?, icalendar_component_id = ?, local_rsvp_status = ?, meeting_enabled = ? WHERE id = ?")
+        let result = sqlx::query("UPDATE calendar_events SET title = ?, start_time = ?, end_time = ?, timezone = ?, calendar_id = ?, project_id = ?, project_group_id = ?, color = ?, description = ?, rrule = ?, repeat_until = ?, environment_id = ?, playlist_id = ?, all_day = ?, location = ?, url = ?, transparency = ?, status = ?, source_uid = ?, visibility = ?, priority = ?, geo_lat = ?, geo_lng = ?, sequence = ?, guest_can_modify = ?, guest_can_invite_others = ?, guest_can_see_other_guests = ?, created_at = ?, updated_at = ?, icalendar_component_id = ?, local_rsvp_status = ?, meeting_enabled = ? WHERE id = ?")
             .bind(&self.title)
             .bind(&self.start_time)
             .bind(&self.end_time)
             .bind(&self.timezone)
             .bind(&self.calendar_id)
             .bind(&self.project_id)
+            .bind(&self.project_group_id)
             .bind(self.color)
             .bind(&self.description)
             .bind(&self.rrule)
@@ -100,6 +101,7 @@ stored_row!(Event, "calendar_events", "id = ?1", (id), {
     timezone: String,
     calendar_id: String,
     project_id: Option<String>,
+    project_group_id: Option<String>,
     color: Option<i64>,
     description: String,
     rrule: Option<String>,

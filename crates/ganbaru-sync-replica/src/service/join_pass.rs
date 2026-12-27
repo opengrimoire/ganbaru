@@ -14,7 +14,7 @@
 
 use super::host::SyncHost;
 use super::join::{
-    AnchorEndpoints, AnchorJoinSteps, JoinProgress, RelayGrantSource, advance, ended_spaces, leave,
+    AnchorEndpoints, AnchorJoinSteps, JoinProgress, RelayGrantSource, advance, leave,
     purge_held_space,
 };
 use super::{RELAY_LOOPBACK, Session, blocking};
@@ -220,7 +220,7 @@ impl Joins {
     }
 }
 
-/// Purges each space whose join on `device_id` ended, see [`ended_spaces`], that this device
+/// Purges each space whose join on `device_id` ended, see [`super::join::EndedSpaces`], that this device
 /// still holds as a sync space or as installation files, so a purge an earlier pass could not
 /// finish, or a crash interrupted after the record was saved, runs again.
 async fn purge_ended<H: SyncHost>(
@@ -228,7 +228,15 @@ async fn purge_ended<H: SyncHost>(
     stored: &CollaborationRecords,
     device_id: &str,
 ) -> Result<Vec<(SpaceId, Result<Option<PurgeRefusal>, String>)>, String> {
-    let ended = ended_spaces(stored, device_id);
+    let ended = super::join::ended_spaces(
+        stored,
+        &session.pool,
+        &session.engine,
+        &session.files.vault_id,
+        device_id,
+    )
+    .await?
+    .all();
     if ended.is_empty() {
         return Ok(Vec::new());
     }

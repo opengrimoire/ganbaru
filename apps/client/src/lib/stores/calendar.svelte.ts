@@ -684,7 +684,7 @@ function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions)
         const projectId = projectIdByEventId.get(event.id);
         if (!projectId || event.projectId === projectId) return event;
         changed = true;
-        return { ...event, projectId };
+        return { ...event, projectId, projectGroupId: undefined };
       });
       if (changed) await invalidate();
     },

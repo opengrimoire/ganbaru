@@ -7,7 +7,7 @@ import {
 import type { MusicBuilderInspectorController } from "$lib/music/builder/inspector.svelte";
 import type { MusicLibraryController } from "$lib/music/library/controller.svelte";
 import { nextMusicWeight } from "$lib/music/review";
-import { musicItemCountsAsPlayable } from "$lib/music/youtube-eligibility";
+import { musicItemCountsAsPlayable } from "$lib/music/online-eligibility";
 import type {
   MusicPlaylistMembership,
   MusicPlaylistSummary,

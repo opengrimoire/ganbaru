@@ -15,7 +15,7 @@
       "roots": [
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxSourceModules": 286
+      "maxSourceModules": 291
     },
     {
       "name": "projects",
@@ -23,14 +23,14 @@
         "src/lib/components/projects/ProjectsView.svelte",
         "src/lib/components/projects/list/ProjectListView.svelte"
       ],
-      "maxSourceModules": 416
+      "maxSourceModules": 437
     },
     {
       "name": "notes",
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 580
+      "maxSourceModules": 611
     },
     {
       "name": "quick-notes",
@@ -45,18 +45,18 @@
         "src/lib/components/music/MusicPanel.svelte",
         "src/lib/components/music/MusicPlaybackHost.svelte"
       ],
-      "maxSourceModules": 282
+      "maxSourceModules": 288
     },
     {
       "name": "chat",
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 547
+      "maxSourceModules": 577
     }
   ],
-  "maxTotalSourceModules": 2003,
-  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the side drawers, the phone notification text, and the page copies for tab previews, and Calendar gained the bottom sheets of its pickers. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged. Calendar gained the project visibility that its first screen applies to events, and the build gained the Calendar options panel, the provider model lines, and the channel members and sharing surfaces, which load on demand. Calendar gained the calendar import of its options, Projects, Notes, and Music gained the pictures drawn in the first frame of a project, and Music gained selects that stay in place while the page scrolls. The build gained the Contacts page, the server setup steps, the software credits, the distraction categories with their website list, and the focus access guide, which load on demand. The server setup steps gained the questions about where the server runs, what it runs with, where the devices sync, and which mesh VPN connects them, with a help mark.",
+  "maxTotalSourceModules": 2031,
+  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the side drawers, the phone notification text, and the page copies for tab previews, and Calendar gained the bottom sheets of its pickers. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged. Calendar gained the project visibility that its first screen applies to events, and the build gained the Calendar options panel, the provider model lines, and the channel members and sharing surfaces, which load on demand. Calendar gained the calendar import of its options, Projects, Notes, and Music gained the pictures drawn in the first frame of a project, and Music gained selects that stay in place while the page scrolls. The build gained the Contacts page, the server setup steps, the software credits, the distraction categories with their website list, and the focus access guide, which load on demand. The server setup steps gained the questions about where the server runs, what it runs with, where the devices sync, and which mesh VPN connects them, with a help mark. Music gained the shared cover selection of its player and the empty phone stand-in of the YouTube access guide. The build gained the text copy of quick notes.",
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",
@@ -139,6 +139,7 @@
     "src/lib/stores/music-player/external-controls.mobile.ts",
     "src/lib/stores/music-player/device-volume.mobile.ts",
     "src/lib/stores/music-player/track-artwork.mobile.ts",
+    "src/lib/components/music/MusicTabAccessGuide.mobile.svelte",
     "src/lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte",
     "src/lib/components/quick-notes/QuickNotesPanel.svelte"
   ],
@@ -152,6 +153,10 @@
     "src/lib/stores/music-player/external-controls.ts",
     "src/lib/stores/music-player/device-volume.ts",
     "src/lib/stores/music-player/track-artwork.ts",
+    "src/lib/components/music/MusicTabAccessGuide.svelte",
+    "src/lib/components/music/builder/MusicOnlineLinkGuide.svelte",
+    "src/lib/components/music/builder/MusicPlaylistReadProgress.svelte",
+    "src/lib/components/vault/welcome/WelcomeMusicTabStep.svelte",
     "src/lib/windows/sync-transport.ts",
     "src/lib/stores/mobile-back-stack.desktop.ts",
     "src/lib/stores/zoom.svelte.ts",

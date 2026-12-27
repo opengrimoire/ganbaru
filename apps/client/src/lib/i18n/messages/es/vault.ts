@@ -49,6 +49,8 @@ export const vaultSetup = {
     headline: "Tus playlists empiezan automáticamente",
     sceneDescription:
       "Una breve animación del creador de playlists: una canción de Música local se agrega a la playlist Trabajo (concentración) y luego un video de YouTube a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción local de Trabajo (concentración), y cuando empieza el descanso, otra muestra el video de YouTube de Descanso (tranquilo).",
+    phoneSceneDescription:
+      "Una breve animación del creador de playlists: una canción de Música local se agrega a la playlist Trabajo (concentración) y luego otra a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción de Trabajo (concentración), y cuando empieza el descanso, otra muestra la canción de Descanso (tranquilo).",
     playingNotice: (track: string, playlist: string) => `Reproduciendo ${track} de ${playlist}`,
   },
   projects: {
@@ -204,6 +206,11 @@ export const vaultSetup = {
       showFullUrls: "Mostrar siempre URLs completas",
     },
   },
+  musicTabs: {
+    headline: "Reproduce YouTube y Spotify en tu navegador",
+    installFirst: "Después de instalar la extensión, activa la música de YouTube o de Spotify en ella.",
+    turnOn: "Activa la música de YouTube o de Spotify en la extensión de Ganbaru.",
+  },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",
     listLabel: "Agentes de IA en esta computadora",
@@ -286,8 +293,6 @@ export const language = {
   preferenceLabel: "Idioma",
   preferenceDescription: "Elige el idioma de la aplicación.",
   systemOption: "Idioma del sistema",
-  englishOption: "Inglés",
-  spanishOption: "Español",
 } as const satisfies MessageShape<typeof enLanguage>;
 
 export const syncDevices = {

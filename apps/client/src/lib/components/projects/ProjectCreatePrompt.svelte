@@ -1,9 +1,10 @@
 <script lang="ts">
   import Plus from "@lucide/svelte/icons/plus";
   import { isProjectNameTakenError } from "$lib/api/projects";
-  import ProjectNameDraftForm from "$lib/components/projects/pickers/ProjectNameDraftForm.svelte";
+  import ProjectCreateForm from "$lib/components/projects/pickers/ProjectCreateForm.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { createDraftPictures } from "$lib/projects/draft-pictures.svelte";
   import { isProjectNameTaken } from "$lib/projects/text";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
@@ -28,6 +29,7 @@
 
   let createState = $state.raw<CreateState>({ phase: "idle" });
   let name = $state("");
+  const draftPictures = createDraftPictures<"project">(() => projects.automaticColor());
   const failure = $derived(createState.phase === "editing" ? createState.failure : null);
   const nameTaken = $derived(failure === "name_taken" || isProjectNameTaken(projects.projects, null, name));
 
@@ -35,7 +37,8 @@
     if (createState.phase !== "editing" || !name.trim() || isProjectNameTaken(projects.projects, null, name)) return;
     createState = { phase: "creating" };
     try {
-      await projects.addProject(null, name.trim());
+      await draftPictures.submit("project", ({ color, ...picture }) =>
+        projects.addProject(null, name.trim(), color, picture));
     } catch (error: unknown) {
       console.error("Failed to create the first project", error);
       createState = { phase: "editing", failure: isProjectNameTakenError(error) ? "name_taken" : "failed" };
@@ -65,7 +68,9 @@
     </button>
   {:else}
     <div class="w-full text-left" inert={createState.phase === "creating"}>
-      <ProjectNameDraftForm
+      <ProjectCreateForm
+        picture={draftPictures.get("project")}
+        onPictureChange={(picture) => draftPictures.set("project", picture)}
         bind:name={() => name, (value) => {
           name = value;
           if (failure) createState = { phase: "editing", failure: null };

@@ -231,6 +231,21 @@ describe("QuickNoteEditorModal", () => {
     expect(titleInput().value).toBe("Local title");
   });
 
+  it("copies the body as edited, without the title, from the more actions menu", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    mountEditor({ note: { ...note, runs: [{ content: "Bring the charger", bold: true, italic: false, underline: false }] } });
+
+    buttonWithLabel("More note actions").click();
+    flushSync();
+    buttonWithText("Copy text").click();
+    await vi.advanceTimersByTimeAsync(0);
+    flushSync();
+
+    expect(writeText).toHaveBeenCalledWith("Bring the charger");
+    expect(target.textContent).toContain("Text copied");
+  });
+
   it("makes a copy from the more actions menu after saving the original, then keeps editing the copy", async () => {
     vi.mocked(updateQuickNote).mockImplementation((input) => Promise.resolve({ ...note, title: input.title, revision: 2 }));
     vi.mocked(createQuickNote).mockImplementation((input) => Promise.resolve({ ...note, id: input.id, title: input.title, revision: 1 }));
@@ -240,7 +255,7 @@ describe("QuickNoteEditorModal", () => {
     buttonWithLabel("More note actions").click();
     flushSync();
     expect(document.querySelector("[role='menu']")?.textContent).toContain("Edited");
-    buttonWithText("Make a copy").click();
+    buttonWithText("Duplicate").click();
     await vi.advanceTimersByTimeAsync(0);
     flushSync();
 

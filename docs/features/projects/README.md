@@ -20,7 +20,7 @@ Group
 - Sections organize tasks without becoming task parents.
 - Tasks can nest and can link to scheduled Calendar events.
 
-Settings > Projects lists the groups with their project counts and renames or deletes them. Deleting a group keeps its projects with everything they own and moves them outside every group.
+Settings > Projects lists the groups with their project counts and renames or deletes them. Deleting a group keeps its projects with everything they own and moves them outside every group. Calendar events assigned to the group itself stay without a project.
 
 Deleting a project from its project settings asks for confirmation, and the confirmation says how many notes go with it. The deletion removes the project's tasks, structure, views, Notes pages, and Chat history. Its Calendar events stay without a project, and its managed folder stays on disk.
 

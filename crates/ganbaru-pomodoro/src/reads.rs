@@ -87,6 +87,9 @@ impl_sqlite_from_row!(PomodoroAdaptiveHistorySegmentRow {
 ///
 /// Current run aliases take precedence over original occurrence identities. Device-day
 /// dates remain execution evidence and never determine a Calendar occurrence's identity.
+///
+/// Phases that another device finished in a run that is still open there are included from its
+/// published activity, because their history rows arrive only when the run closes.
 pub async fn pomodoro_load_segments_for_events(
     pool: SqlitePool,
     event_ids: Vec<String>,
@@ -130,17 +133,24 @@ pub async fn pomodoro_load_segments_for_events(
         .begin()
         .await
         .map_err(|error| format!("begin Focus Calendar history snapshot: {error}"))?;
-    let mut rows = q
+    let rows = q
         .fetch_all(&mut *tx)
         .await
         .map_err(|e| format!("load pomodoro event segments: {e}"))?;
-    if rows.is_empty() {
+    let mut open_run_segments = load_open_run_segments_tx(&mut tx, &event_ids)
+        .await
+        .map_err(|error| error.message)?;
+    if rows.is_empty() && open_run_segments.is_empty() {
         return Ok(Vec::new());
     }
     if rows.len() > MAX_CALENDAR_HISTORY_ROWS {
         return Err("Focus Calendar segments exceed their row budget".into());
     }
-    rows.sort_by(|a, b| (&a.planned_start, &a.id).cmp(&(&b.planned_start, &b.id)));
+    let mut known = rows
+        .iter()
+        .map(|row| row.id.clone())
+        .collect::<HashSet<_>>();
+    open_run_segments.retain(|segment| known.insert(segment.id.clone()));
 
     let segment_ids = rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
     let placeholders = std::iter::repeat_n("?", segment_ids.len())
@@ -189,7 +199,7 @@ pub async fn pomodoro_load_segments_for_events(
         .await
         .map_err(|error| format!("finish Focus Calendar history snapshot: {error}"))?;
 
-    Ok(rows
+    let mut segments = rows
         .into_iter()
         .map(|row| {
             let pauses = pauses_by_segment.remove(&row.id).unwrap_or_default();
@@ -208,7 +218,10 @@ pub async fn pomodoro_load_segments_for_events(
                 pauses,
             }
         })
-        .collect())
+        .chain(open_run_segments)
+        .collect::<Vec<_>>();
+    segments.sort_by(|a, b| (&a.planned_start, &a.id).cmp(&(&b.planned_start, &b.id)));
+    Ok(segments)
 }
 
 /// Reads adaptive replay evidence in its own transaction, as an adaptive run start does inside

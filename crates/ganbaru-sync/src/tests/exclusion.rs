@@ -8,16 +8,19 @@ use std::collections::BTreeSet;
 use ganbaru_sync_contracts::bounds::MAX_WRITERS_PER_DEVICE;
 use ganbaru_sync_contracts::hlc::MAX_ADOPTION_AHEAD_MS;
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Entry, Envelope, Field, GroupValue, Hlc, LateResolution, LateRow,
-    ResolveLate, RowKey, Value, WriterId, derived_key,
+    Change, ChangeAction, DeviceRole, Entry, Envelope, Field, GroupValue, Hlc, LateResolution,
+    LateRow, Proposal, ResolveLate, RowKey, SpaceId, Value, WriterId, derived_key, sign_proposal,
 };
 
-use super::authorization::{admin_entry, remove_entry, superseded};
+use super::authorization::{admin_entry, head, remove_entry, superseded};
+use super::bind::{share_with_member, vault};
 use super::block_on;
 use super::engine::{text_field, with_group};
 use super::holds::sealed_create;
+use super::projects::PROJECT;
 use super::replica::{
-    Replica, converge, device_admin, forge_change, forge_changes, quoted, rank, sealed_change,
+    Replica, anchor_admin, converge, device_admin, enroll_entry, forge_change, forge_changes,
+    quoted, rank, sealed_change,
 };
 use crate::acknowledge::ACKNOWLEDGEMENT_INTERVAL_MS;
 use crate::domains::themes::PALETTE_SIZE;
@@ -27,6 +30,7 @@ use crate::manifest::vault::distractions::{
     HOST_RULE_KEY_PREFIX, HOST_RULES_TABLE, SETTINGS_KEY, SETTINGS_TABLE, host_group,
 };
 use crate::manifest::vault::music::PLAYLISTS_TABLE;
+use crate::manifest::vault::projects::SECTIONS_TABLE;
 use crate::manifest::vault::quick_notes::{NOTES_TABLE, note_group};
 use crate::provenance::row_creating_devices;
 use crate::{HoldReason, LateChange, LateKind, MAX_EXCLUDED_PER_WRITER, StoreOutcome, SyncError};
@@ -420,8 +424,9 @@ fn a_late_tombstone_of_a_never_deleted_row_is_neither_listed_nor_restored() {
         // The seal boundary refuses a listing that reaches it anyway.
         anchor
             .exec(&format!(
-                "INSERT INTO sync_late_changes (removal_revision, table_id, row_key, change, mask)
-                 VALUES ({removal}, {table}, {key}, 'tombstone', 0)",
+                "INSERT INTO sync_late_changes
+                     (space_id, removal_revision, table_id, row_key, change, mask)
+                 SELECT space_id, {removal}, {table}, {key}, 'tombstone', 0 FROM sync_spaces",
                 table = SETTINGS_TABLE.0,
                 key = quoted(SETTINGS_KEY),
             ))
@@ -2920,5 +2925,232 @@ fn dropping_past_the_bound_finds_creations_of_compacted_bodies() {
             assert_eq!(replica.domain_dump().await, expected);
             replica.check_invariants().await;
         }
+    });
+}
+
+/// A vault whose personal space and shared project both removed one device at the same revision
+/// of their logs, each with a row that the device created past its cutoff.
+struct LateInTwoSpaces {
+    anchor: Replica,
+    personal: SpaceId,
+    shared: SpaceId,
+    removal: u64,
+}
+
+const LATE_NOTE: &str = "note-late";
+const LATE_SECTION: &str = "section-late";
+
+/// Sequences `entry` in the space that `anchor` acts in, whichever charter founded it.
+async fn sequence_here(anchor: &mut Replica, entry: Entry) -> u64 {
+    let charter = anchor
+        .engine
+        .charter(&mut anchor.conn, &anchor.ctx)
+        .await
+        .unwrap()
+        .expect("the space has a charter")
+        .hash();
+    let admin = anchor_admin(&anchor.person);
+    let proposal = sign_proposal(
+        &Proposal {
+            space: anchor.ctx.space,
+            charter,
+            author: admin.public_key(),
+            created_at_ms: i64::try_from(anchor.now_ms).unwrap(),
+            entry,
+        },
+        &admin,
+    )
+    .unwrap();
+    anchor
+        .sequence_signed(&proposal)
+        .await
+        .unwrap()
+        .unwrap_or_else(|rejection| panic!("entry rejected: {rejection:?}"))
+}
+
+async fn section_name(replica: &mut Replica) -> Option<String> {
+    replica
+        .scalar_text(&format!(
+            "SELECT name FROM project_sections WHERE id = '{LATE_SECTION}'"
+        ))
+        .await
+}
+
+impl LateInTwoSpaces {
+    async fn new(salt: u8) -> Self {
+        let (mut anchor, members) = vault(u64::from(salt), 1).await;
+        let mut removed = members.into_iter().next().unwrap();
+        let personal = anchor.ctx.space;
+        let shared = share_with_member(&mut anchor, &mut removed, salt).await;
+        assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+        removed.pull(&mut anchor).await;
+        removed
+            .exec(&format!(
+                "{}INSERT INTO project_sections
+                     (id, project_id, name, created_at, updated_at, order_key)
+                 VALUES ('{LATE_SECTION}', '{PROJECT}', 'Late', '{CREATED_AT}', '{CREATED_AT}',
+                         {order});",
+                note(LATE_NOTE, "Late", 1),
+                order = quoted(&rank(9)),
+            ))
+            .await;
+        for space in [personal, shared] {
+            removed.enter(space);
+            let sealed = removed.seal().await.unwrap();
+            assert!(sealed.invalid_rows.is_empty(), "{sealed:?}");
+        }
+
+        let mut revisions = Vec::new();
+        for space in [personal, shared] {
+            anchor.enter(space);
+            revisions.push(head(&mut anchor).await.1);
+        }
+        let level = revisions.iter().copied().max().unwrap();
+        let mut removals = Vec::new();
+        for (space, revision) in [personal, shared].into_iter().zip(revisions) {
+            anchor.enter(space);
+            for (index, _) in (revision..level).enumerate() {
+                let entry = enroll_entry(&anchor.person, 60 + index, DeviceRole::Member);
+                sequence_here(&mut anchor, entry).await;
+            }
+            removals.push(sequence_here(&mut anchor, remove_entry(&removed.device_id)).await);
+            anchor.apply_all().await.unwrap();
+            removed.enter(space);
+            anchor.pull(&mut removed).await;
+        }
+        assert_eq!(removals[0], removals[1], "both spaces use one revision");
+        Self {
+            anchor,
+            personal,
+            shared,
+            removal: removals[0],
+        }
+    }
+
+    /// The late changes that `space` lists.
+    async fn listed(&mut self, space: SpaceId) -> Vec<LateChange> {
+        self.anchor.enter(space);
+        late_changes(&mut self.anchor).await
+    }
+
+    async fn restore(
+        &mut self,
+        space: SpaceId,
+        late: &LateChange,
+    ) -> Result<crate::SealReport, SyncError> {
+        self.anchor.enter(space);
+        self.anchor
+            .engine
+            .restore_late_change(
+                &mut self.anchor.conn,
+                &self.anchor.ctx,
+                late,
+                &mut self.anchor.identity.local(),
+                self.anchor.now_ms,
+            )
+            .await
+    }
+
+    /// Sequences a decision about one late row of `space` and applies it.
+    async fn decide(&mut self, space: SpaceId, late: &LateChange, resolution: LateResolution) {
+        self.anchor.enter(space);
+        let entry = Entry::ResolveLate(ResolveLate {
+            removal_revision: self.removal,
+            rows: vec![LateRow {
+                table: late.table,
+                row: RowKey::new(late.row_key.clone()).unwrap(),
+                resolution,
+            }],
+        });
+        sequence_here(&mut self.anchor, entry).await;
+        self.anchor.apply_all().await.unwrap();
+    }
+}
+
+#[test]
+fn each_space_lists_and_restores_only_its_own_late_changes() {
+    block_on(async {
+        let mut vault = LateInTwoSpaces::new(211).await;
+        let (personal, shared) = (vault.personal, vault.shared);
+        let notes = vault.listed(personal).await;
+        let sections = vault.listed(shared).await;
+        for (listed, table, key) in [
+            (&notes, NOTES_TABLE, LATE_NOTE),
+            (&sections, SECTIONS_TABLE, LATE_SECTION),
+        ] {
+            assert_eq!(listed.len(), 1, "{listed:?}");
+            assert_eq!((listed[0].table, listed[0].row_key.as_str()), (table, key));
+            assert_eq!(listed[0].kind, LateKind::Created);
+            assert_eq!(listed[0].removal_revision, vault.removal);
+        }
+
+        let elsewhere = vault.restore(personal, &sections[0]).await;
+        assert!(
+            matches!(elsewhere, Err(SyncError::InvalidRequest(_))),
+            "{elsewhere:?}"
+        );
+        assert!(vault.restore(personal, &notes[0]).await.unwrap().sealed_ops > 0);
+        vault
+            .decide(personal, &notes[0], LateResolution::Restore)
+            .await;
+        assert_eq!(
+            title(&mut vault.anchor, LATE_NOTE).await.as_deref(),
+            Some("Late")
+        );
+        assert_eq!(section_name(&mut vault.anchor).await, None);
+        assert_eq!(vault.listed(personal).await, Vec::new());
+        assert_eq!(vault.listed(shared).await, sections);
+
+        assert!(
+            vault
+                .restore(shared, &sections[0])
+                .await
+                .unwrap()
+                .sealed_ops
+                > 0
+        );
+        vault
+            .decide(shared, &sections[0], LateResolution::Restore)
+            .await;
+        assert_eq!(
+            section_name(&mut vault.anchor).await.as_deref(),
+            Some("Late")
+        );
+        assert_eq!(vault.listed(shared).await, Vec::new());
+        vault.anchor.check_invariants().await;
+    });
+}
+
+#[test]
+fn a_rebuild_of_one_space_keeps_the_late_changes_and_decisions_of_the_other() {
+    block_on(async {
+        let mut vault = LateInTwoSpaces::new(212).await;
+        let (personal, shared) = (vault.personal, vault.shared);
+        let notes = vault.listed(personal).await;
+        let sections = vault.listed(shared).await;
+
+        // Each decision derives the late changes of its own space again.
+        vault
+            .decide(shared, &sections[0], LateResolution::Discard)
+            .await;
+        assert_eq!(vault.listed(personal).await, notes);
+        assert_eq!(title(&mut vault.anchor, LATE_NOTE).await, None);
+        vault
+            .decide(personal, &notes[0], LateResolution::Discard)
+            .await;
+        for space in [personal, shared] {
+            assert_eq!(vault.listed(space).await, Vec::new());
+        }
+        assert_eq!(
+            vault
+                .anchor
+                .count("SELECT count(*) FROM sync_late_changes WHERE resolution = 'discard'")
+                .await,
+            2,
+            "both decisions stay recorded"
+        );
+        assert_eq!(title(&mut vault.anchor, LATE_NOTE).await, None);
+        assert_eq!(section_name(&mut vault.anchor).await, None);
+        vault.anchor.check_invariants().await;
     });
 }

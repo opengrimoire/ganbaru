@@ -936,7 +936,7 @@ const STANDALONE_IDLE: Ledger = [
 /// The heartbeats of an open run stay. The sync passes they wake have no device to reach, and the
 /// other owners have the targets of [`STANDALONE_IDLE`].
 const STANDALONE_FOCUS: Ledger = [
-    cost(240, 9_906, 482, 0, 0, 2),
+    cost(240, 9_916, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
     cost(720, 7, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
@@ -961,11 +961,11 @@ const PAIRED_IDLE: Ledger = [
 
 /// Target: 60 sync passes or fewer.
 const PAIRED_FOCUS: Ledger = [
-    cost(240, 9_906, 482, 0, 0, 2),
+    cost(240, 9_916, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
     cost(720, 7, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
-    cost(49, 8_877, 6, 0, 536, 49),
+    cost(49, 8_889, 6, 0, 536, 49),
     cost(60, 120, 0, 0, 0, 0),
     cost(60, 540, 0, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),

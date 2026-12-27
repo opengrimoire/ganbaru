@@ -1,4 +1,5 @@
 use super::*;
+use ganbaru_sync::domains::music::{is_spotify_image_id, spotify_track_id};
 #[cfg(test)]
 use sqlx::SqlitePool;
 use sqlx::{Sqlite, Transaction};
@@ -229,6 +230,12 @@ fn validate_item(
                 .youtube_video_id
                 .as_deref()
                 .is_some_and(|value| !value.trim().is_empty())
+        || (item.source_kind == MusicLibrarySourceKind::SpotifyTrack)
+            != spotify_track_id(&item.identity_key).is_some()
+        || item.spotify_image_id.as_deref().is_some_and(|image_id| {
+            item.source_kind != MusicLibrarySourceKind::SpotifyTrack
+                || !is_spotify_image_id(image_id)
+        })
     {
         return Err(MusicLibraryError::validation(
             "items",
@@ -368,11 +375,10 @@ async fn import_item(
     let item_id = match existing {
         Some(item_id) => item_id,
         None => {
-            let base = match &item.youtube_video_id {
-                Some(video_id) if item.source_kind == MusicLibrarySourceKind::YouTubeVideo => {
-                    super::identity::youtube_item_id(video_id)
-                }
-                _ => super::identity::import_item_id(&item.identity_key),
+            let base = match (&item.youtube_video_id, spotify_track_id(&item.identity_key)) {
+                (Some(video_id), _) => super::identity::youtube_item_id(video_id),
+                (None, Some(track_id)) => super::identity::spotify_item_id(track_id),
+                (None, None) => super::identity::import_item_id(&item.identity_key),
             };
             super::identity::creatable_key(
                 transaction,
@@ -385,15 +391,16 @@ async fn import_item(
     if is_new {
         sqlx::query(
             "INSERT INTO music_library_items
-                (id, identity_key, source_kind, media_kind, youtube_video_id, original_title,
+                (id, identity_key, source_kind, media_kind, youtube_video_id, spotify_image_id, original_title,
                  original_artist, original_album, duration_ms, availability, review_state,
                  discovered_at_ms, updated_at_ms, version)
-             VALUES (?, ?, ?, 'unknown', ?, ?, ?, ?, ?, ?, 'unreviewed', ?, ?, 1)",
+             VALUES (?, ?, ?, 'unknown', ?, ?, ?, ?, ?, ?, ?, 'unreviewed', ?, ?, 1)",
         )
         .bind(&item_id)
         .bind(&item.identity_key)
         .bind(item.source_kind.as_ref())
         .bind(&item.youtube_video_id)
+        .bind(&item.spotify_image_id)
         .bind(bounded_item_description(&item.title))
         .bind(bounded_item_description(&item.artist))
         .bind(bounded_item_description(&item.album))

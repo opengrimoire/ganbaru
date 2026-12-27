@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import { translate } from "$lib/i18n/translator.svelte";
 import {
   focusActivityChanged,
-  focusActivityLine,
-  focusActivityLines,
   parseFocusDeviceActivity,
   type FocusOtherDeviceActivity,
 } from "./device-activity";
+import { focusActivityLine, focusActivityLines } from "./device-activity-text";
 
 function wire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -18,6 +17,8 @@ function wire(overrides: Record<string, unknown> = {}): Record<string, unknown> 
     phaseEndsAtMs: 2_000,
     expiresAtMs: 3_000,
     updatedAtMs: 1_500,
+    runId: "run",
+    segment: null,
     ...overrides,
   };
 }
@@ -41,9 +42,31 @@ describe("parseFocusDeviceActivity", () => {
       phaseEndsAtMs: 2_000,
       expiresAtMs: 3_000,
       updatedAtMs: 1_500,
+      runId: "run",
+      segment: null,
     });
     expect(rows[1].device.deviceLabel).toBeNull();
     expect(rows[1].eventTitle).toBeNull();
+  });
+
+  it("accepts the newest phase and rejects one it cannot draw", () => {
+    const segment = {
+      id: "segment",
+      eventDate: "2026-03-21",
+      rhythmPosition: 1,
+      phase: "short_break",
+      status: "active",
+      plannedStartMs: 1_000,
+      plannedEndMs: 2_000,
+      actualStartMs: 1_000,
+      actualEndMs: null,
+      chosenDurationMs: 1_000,
+      pauses: [{ startedAtMs: 1_200, endedAtMs: null, reason: "manual" }],
+    };
+    expect(parseFocusDeviceActivity([wire({ segment })])[0].segment).toEqual(segment);
+    expect(() => parseFocusDeviceActivity([wire({ segment: { ...segment, phase: "nap" } })])).toThrow("phase");
+    expect(() => parseFocusDeviceActivity([wire({ segment: { ...segment, actualStartMs: 9e15 } })])).toThrow("actualStartMs");
+    expect(() => parseFocusDeviceActivity([wire({ segment: { ...segment, pauses: null } })])).toThrow("pauses");
   });
 
   it("rejects idle rows, unknown states, and malformed fields", () => {

@@ -16,6 +16,8 @@
   } from "$lib/music/sources/navigation-history";
   import type { MusicSnoozePreset } from "$lib/music/session/snooze";
   import type { UnlinkedMusicSource } from "$lib/music/sources/controller.svelte";
+  import type { MusicSourceRefreshStatus } from "$lib/music/sources/refresh";
+  import MusicPlaylistReadProgress from "$lib/components/music/builder/MusicPlaylistReadProgress.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { middleTruncate } from "$lib/utils/middle-truncate";
   import MusicSourceContentList from "./MusicSourceContentList.svelte";
@@ -38,6 +40,9 @@
     onRefresh,
     refreshDisabled = false,
     refreshing = false,
+    playlistRefreshes = [],
+    onCancelRefresh,
+    onRetryRefresh,
     onTogglePlayback,
     onShowLocation,
     onSnooze,
@@ -65,6 +70,10 @@
     onRefresh: () => void;
     refreshDisabled?: boolean;
     refreshing?: boolean;
+    /** The last refresh of each online playlist, whose read in the browser is followed here. */
+    playlistRefreshes?: readonly MusicSourceRefreshStatus[];
+    onCancelRefresh: (collectionId: string) => void;
+    onRetryRefresh: (collectionId: string) => void;
     onTogglePlayback: (item: MusicItemListEntry) => void;
     onShowLocation: (item: MusicItemListEntry) => Promise<void>;
     onSnooze: (item: MusicItemListEntry, duration: MusicSnoozePreset, everywhere: boolean) => Promise<void>;
@@ -143,6 +152,27 @@
     </nav>
   </header>
 
+  {#each playlistRefreshes as refresh (refresh.collectionId)}
+    {#if refresh.state === "running"}
+      <div class="flex shrink-0 items-end gap-4 border-b border-border/55 px-4 py-2 text-xs">
+        <div class="min-w-0 flex-1">
+          <p class="truncate font-medium">{refresh.name}</p>
+          <MusicPlaylistReadProgress class="mt-0.5" progress={refresh.tabProgress} />
+        </div>
+        <button type="button" class="shrink-0 rounded-md px-1.5 py-0.5 font-medium transition-colors hover:bg-accent" onclick={() => onCancelRefresh(refresh.collectionId)}>{t("music.builder.cancel")}</button>
+      </div>
+    {:else if refresh.error !== null}
+      <Notice
+        class="shrink-0 border-b border-border/55 px-4 py-2 text-xs"
+        role="status"
+        title={refresh.name}
+        message={refresh.error}
+        copy={false}
+        onRetry={refreshing ? undefined : () => onRetryRefresh(refresh.collectionId)}
+      />
+    {/if}
+  {/each}
+
   {#each unlinkedSources as unlinked (unlinked.collection.id)}
     <Notice
       class="shrink-0 border-b border-border/55 px-4 py-2 text-xs"
@@ -162,6 +192,7 @@
       <div>
         <h2 class="text-sm font-medium">{t("music.builder.noSourceItems")}</h2>
         {#if selectedNode?.sourceType === "youtube"}<p class="mt-1 text-xs text-muted-foreground">{t("music.builder.addYouTubeLinkHint")}</p>
+        {:else if selectedNode?.sourceType === "spotify"}<p class="mt-1 text-xs text-muted-foreground">{t("music.builder.addSpotifyLinkHint")}</p>
         {:else if selectedNode?.kind === "group" && selectedNode.deviceId}<p class="mt-1 text-xs text-muted-foreground">{t("music.builder.otherDeviceFoldersHint")}</p>{/if}
       </div>
     </div>

@@ -318,6 +318,8 @@ pub(super) fn disconnected_extension_status(
         connected: false,
         last_seen_at: None,
         last_message_type: None,
+        youtube_access: None,
+        spotify_access: None,
         checked_at: checked_at.to_rfc3339_opts(SecondsFormat::Millis, true),
         stale_seconds: EXTENSION_CONNECTION_STALE_SECONDS,
         reason: Some(reason.into()),
@@ -345,6 +347,8 @@ pub(super) fn extension_status_from_file_contents(
         connected: age_seconds <= EXTENSION_CONNECTION_STALE_SECONDS && !before_current_app_session,
         last_seen_at: Some(record.last_seen_at),
         last_message_type: record.last_message_type,
+        youtube_access: record.youtube_access,
+        spotify_access: record.spotify_access,
         checked_at: checked_at.to_rfc3339_opts(SecondsFormat::Millis, true),
         stale_seconds: EXTENSION_CONNECTION_STALE_SECONDS,
         reason: if before_current_app_session {
@@ -390,6 +394,30 @@ pub(super) fn write_text_file_atomically(
         let _ = remove_file_if_exists(&temporary_path);
     }
     write_result
+}
+
+/// The last message that the messaging host got from the browser extension.
+pub(crate) struct ExtensionContact {
+    pub at: DateTime<Utc>,
+    pub message_type: String,
+}
+
+/// Returns the last contact, or `None` when no valid record of one exists.
+pub(crate) fn last_extension_contact<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Option<ExtensionContact> {
+    let contents = read_bounded_state(&extension_connection_path(app).ok()?)?;
+    extension_contact(&contents)
+}
+
+pub(super) fn extension_contact(contents: &str) -> Option<ExtensionContact> {
+    let record: DistractionsExtensionConnectionFile = serde_json::from_str(contents).ok()?;
+    Some(ExtensionContact {
+        at: DateTime::parse_from_rfc3339(&record.last_seen_at)
+            .ok()?
+            .with_timezone(&Utc),
+        message_type: record.last_message_type?,
+    })
 }
 
 /// Extension connection status recorded at `path` by the native messaging host. An oversized or

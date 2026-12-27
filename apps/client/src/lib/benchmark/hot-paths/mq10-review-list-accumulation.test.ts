@@ -41,7 +41,7 @@ function reviewItem(index: number): MusicItemListEntry {
     sourceCollectionIds: ["source-1"],
     originalArtworkIdentity: null,
     artworkOverride: null,
-    youtubeResolutionState: null,
+    youtubeResolutionState: null, spotifyImageId: null,
     durationMs: 180_000 + (index % 60) * 1_000,
     availability: "available",
     reviewState: "unreviewed",

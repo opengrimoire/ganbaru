@@ -20,7 +20,7 @@ const updatedAt = "2026-07-11T01:00:00.000Z";
 
 function emptySnapshot(): ProjectsSnapshot {
   return {
-    groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
+    groups: [], projects: [], eventDefaults: [], sections: [], statuses: [], priorities: [], tasks: [],
     checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
@@ -63,6 +63,7 @@ function nestedFixture(): ProjectsSnapshot {
       project("project-a", "group-a", "active", "2000"),
       project("project-c", "group-b", "active", "1000"),
     ],
+    eventDefaults: [],
     sections: [
       { id: "section-hidden", projectId: "project-a", name: "Hidden", orderKey: "0500", collapsed: false, hiddenAt: updatedAt, createdAt, updatedAt },
       { id: "section-b", projectId: "project-a", name: "Later", orderKey: "2000", collapsed: false, createdAt, updatedAt },

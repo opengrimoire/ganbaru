@@ -6,6 +6,7 @@
   import SettingsModal from "$lib/components/settings/SettingsModal.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import MusicPanel from "$lib/components/music/MusicPanel.svelte";
+  import NewQuickNoteHost from "$lib/components/quick-notes/NewQuickNoteHost.svelte";
   import QuickNotesPanel from "$lib/components/quick-notes/QuickNotesPanel.svelte";
   import { preloadQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
   import { startMusicFirstUsePreload } from "$lib/music/first-use-preload";
@@ -20,6 +21,7 @@
     performancePinned = $bindable(),
     showThemeQuickSwitcher = $bindable(),
     showQuickNotes = $bindable(),
+    showNewQuickNote = $bindable(),
     showMusic = $bindable(),
     shellStartupMs,
     startupMemorySnapshot,
@@ -29,6 +31,8 @@
     performancePinned: boolean;
     showThemeQuickSwitcher: boolean;
     showQuickNotes: boolean;
+    /** Whether a new Quick note shows without the Quick notes panel. */
+    showNewQuickNote: boolean;
     showMusic: boolean;
     shellStartupMs: number | null;
     startupMemorySnapshot: StartupMemorySnapshot;
@@ -45,6 +49,12 @@
   let editorLoad: Promise<void> | null = null;
   let switcherLoad: Promise<void> | null = null;
   let musicMounted = $state(false);
+  let newQuickNoteHost = $state<ReturnType<typeof NewQuickNoteHost> | null>(null);
+
+  /** Saves the new Quick note, returning whether its editor can close. */
+  export async function settleNewQuickNote(): Promise<boolean> {
+    return newQuickNoteHost ? newQuickNoteHost.settle() : true;
+  }
 
   $effect(() => {
     if (showMusic) musicMounted = true;
@@ -123,6 +133,8 @@
 {#if showQuickNotes}
   <QuickNotesPanel onClose={() => { showQuickNotes = false; }} />
 {/if}
+
+<NewQuickNoteHost bind:this={newQuickNoteHost} bind:open={showNewQuickNote} />
 
 {#if musicMounted}
   <MusicPanel visible={showMusic} onClose={() => { showMusic = false; }} />

@@ -16,7 +16,7 @@ vi.mock("$lib/api/sync", () => sync);
 function mutation(changed: Partial<ProjectsSnapshot>): ProjectMutation {
   return {
     changed: {
-      groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
+      groups: [], projects: [], eventDefaults: [], sections: [], statuses: [], priorities: [], tasks: [],
       checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [], customFieldOptions: [],
       customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
       taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],

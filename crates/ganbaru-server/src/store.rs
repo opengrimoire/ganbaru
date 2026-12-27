@@ -14,7 +14,10 @@ mod proposal;
 
 pub use authorization::{AuthorizationPage, AuthorizationPolicy};
 
-pub use epoch::{DEFAULT_CATCH_UP_WINDOW, EpochPolicy, EpochStanding, MAX_CATCH_UP_WINDOW};
+pub use epoch::{
+    DEFAULT_CATCH_UP_WINDOW, EpochPolicy, EpochStanding, MAX_CATCH_UP_WINDOW,
+    MAX_SPACE_EPOCH_ENTRY_BYTES,
+};
 
 pub use head::MAX_RELAY_HEADS;
 
@@ -1265,7 +1268,8 @@ impl RelayStore {
 
     /// Registers `new_epoch` with its access key and key epoch entry. The registering
     /// credential must hold the current epoch and `new_epoch` must be the current epoch plus
-    /// one; repeating a registration that already happened with the same key succeeds.
+    /// one; repeating a registration that already happened with the same key succeeds. A space
+    /// keeps a bounded amount of entries, and a registration past it is refused.
     pub async fn register_epoch(
         &self,
         space: &SpaceId,
@@ -1326,6 +1330,9 @@ impl RelayStore {
             .bind(space_bytes)
             .execute(&mut *transaction)
             .await?;
+        self.close_ended_epochs_in(&mut transaction, space, now_ms)
+            .await?;
+        epoch::require_entry_room(&mut transaction, space).await?;
         // Whoever the new epoch leaves out deposits nothing more, and what it left goes with the
         // epoch it was sealed in. A member deposits its pending proposals again, a joining device
         // asks for a head again, and a checkpoint, which carries the key of its epoch, is
@@ -1897,7 +1904,8 @@ async fn set_admins(
 /// Makes `epoch` with `access_key` the newest epoch of a space and deletes everything stored
 /// above it. When the stored key of `epoch` differs, its entry, records, and chunks were written
 /// by whoever registered that wrong key, so they go too. `entry` becomes the entry of `epoch` when
-/// given, and every epoch up to `revoked_through` closes.
+/// given, and every epoch up to `revoked_through` closes. An admin's entry is stored whatever the
+/// space already keeps.
 ///
 /// A writer's records never move to a lower epoch as its sequence grows, so the deleted records
 /// of each writer are a suffix of its stored range: its next sequence becomes the first deleted

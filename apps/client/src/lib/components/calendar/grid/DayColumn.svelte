@@ -12,7 +12,7 @@
     getEventColor,
     formatTimeRange,
   } from "$lib/calendar/utils";
-  import { computeDayTimelineBands } from "$lib/pomodoro/segments";
+  import { computeDayTimelineBands, type ActivePomodoroState, type OtherDeviceRunLookup } from "$lib/pomodoro/segments";
   import { BreakMarkMotion, type BreakMark, type BreakMarkOwner } from "$lib/pomodoro/break-mark-motion";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { isPendingCreateEventId, PENDING_CREATE_ID } from "$lib/components/calendar/display-events";
@@ -58,6 +58,7 @@
     grabbingId,
     didDrag = false,
     persistedSegmentsByEvent = new Map<string, PersistedSegment[]>(),
+    otherDeviceRun,
     visibleStartMinute = 0,
     visibleEndMinute = 1440,
     allowPointerEditing = true,
@@ -79,6 +80,8 @@
     grabbingId?: string;
     didDrag?: boolean;
     persistedSegmentsByEvent?: ReadonlyMap<string, PersistedSegment[]>;
+    /** Finds the run open on another device, drawn while this device has none. */
+    otherDeviceRun?: OtherDeviceRunLookup;
     visibleStartMinute?: number;
     visibleEndMinute?: number;
     allowPointerEditing?: boolean;
@@ -291,7 +294,7 @@
       });
     }
 
-    const bands = computeDayTimelineBands(pomodoroEvents, {
+    const localState: ActivePomodoroState = {
       activeOccurrenceId: pomodoro.activeOccurrenceId,
       segments: pomodoro.segments,
       remainingSeconds: pomodoro.remainingSeconds,
@@ -299,7 +302,11 @@
       phaseWorkDurationSeconds: pomodoro.phaseWorkDurationSeconds,
       currentConfig: pomodoro.currentConfig,
       breakOvertimeSeconds: pomodoro.breakOvertimeSeconds,
-    }, dayStartMs, nowMs, persistedSegmentsByEvent);
+    };
+    const activeState = localState.activeOccurrenceId
+      ? localState
+      : otherDeviceRun?.(pomodoroEvents, nowMs) ?? null;
+    const bands = computeDayTimelineBands(pomodoroEvents, activeState, dayStartMs, nowMs, persistedSegmentsByEvent);
     const owners = new Map<string, BreakMarkOwner>(pomodoroEvents.map((event) => [
       event.id, { startMinute: event.startMinute, endMinute: event.endMinute },
     ]));

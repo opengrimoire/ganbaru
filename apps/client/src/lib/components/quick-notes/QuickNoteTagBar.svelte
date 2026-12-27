@@ -6,20 +6,21 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { quickNoteChipClass, quickNoteTagVisibleCount, quickNoteViewShortcut } from "$lib/quick-notes/tags";
-  import type { QuickNoteBackground, QuickNoteTag } from "$lib/quick-notes/types";
+  import { QUICK_NOTE_TAG_LIMIT, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
   import { touchHoldScrollGuard } from "$lib/utils/touch-hold";
   import QuickNoteTagChip from "./QuickNoteTagChip.svelte";
+  import QuickNoteTagManager from "./QuickNoteTagManager.svelte";
   import QuickNoteTagMenu from "./QuickNoteTagMenu.svelte";
 
   type TagOverflowComponent = typeof import("./QuickNoteTagOverflow.svelte").default;
 
   /**
-   * The Quick notes view row: All, then each tag in its color, then the control that adds a tag. On desktop, tags that do
-   * not fit collapse into a button that lists every tag; on phones the row shows them all and scrolls sideways. Chips drag
-   * along the row to reorder.
+   * The Quick notes view row: All, then each tag in its color. On desktop the button that adds a tag follows the last one,
+   * and tags that do not fit collapse into a button that lists every tag and adds new ones there; on phones the row shows
+   * them all and scrolls sideways. Chips drag along the row to reorder.
    */
   let {
     tags,
@@ -37,6 +38,8 @@
     onDelete,
     onDefaultColor,
     onDefaultBackground,
+    onCreate,
+    creating = $bindable(false),
     mobileLayout = false,
   }: {
     tags: readonly QuickNoteTag[];
@@ -61,6 +64,10 @@
     onDelete: (tag: QuickNoteTag) => void;
     onDefaultColor: (color: EventColor) => void;
     onDefaultBackground: (background: QuickNoteBackground | null) => void;
+    /** Creates the tag, or rejects with an error whose message is shown. */
+    onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
+    /** Whether the name field for a new tag is showing at the end of the desktop row. */
+    creating?: boolean;
     mobileLayout?: boolean;
   } = $props();
 
@@ -70,7 +77,24 @@
   let allChip = $state<HTMLButtonElement | null>(null);
   let measurer = $state<HTMLDivElement | null>(null);
   let moreButton = $state<HTMLButtonElement | null>(null);
-  let visibleCount = $state(Number.POSITIVE_INFINITY);
+  /** The measured widths the row is fitted from, or null before it has laid out. */
+  let fit = $state.raw<{
+    widths: readonly number[];
+    available: number;
+    gap: number;
+    moreWidth: number;
+    addWidth: number;
+    nameWidth: number;
+  } | null>(null);
+  /**
+   * How many leading tags fit beside All and the add button, or the overflow button when some do not fit. While a new tag
+   * is being named, its field keeps its full width beside either.
+   */
+  const visibleCount = $derived.by(() => {
+    if (!fit) return Number.POSITIVE_INFINITY;
+    const available = creating ? fit.available - fit.nameWidth - fit.gap : fit.available;
+    return quickNoteTagVisibleCount(fit.widths, available, fit.gap, fit.moreWidth, creating ? 0 : fit.addWidth);
+  });
   let allMenuOpen = $state(false);
   let overflowOpen = $state(false);
   // The full tag list is needed only when tags overflow the row, so it stays out of the resident panel bundle.
@@ -104,14 +128,15 @@
     return formatNumber(localization.locale, count, { signDisplay: "always" });
   }
 
-  /** Fits the leading tags beside All and the add control, leaving room for the overflow button when some do not fit. */
   function measure(): void {
     if (!row || !measurer) return;
     const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
     const widths = [...measurer.querySelectorAll<HTMLElement>("[data-measure-tag]")].map((element) => element.offsetWidth);
     const moreWidth = measurer.querySelector<HTMLElement>("[data-measure-more]")?.offsetWidth ?? 0;
-    const fixed = (allChip?.offsetWidth ?? 0) + gap;
-    visibleCount = quickNoteTagVisibleCount(widths, row.clientWidth - fixed, gap, moreWidth);
+    const addWidth = measurer.querySelector<HTMLElement>("[data-measure-add]")?.offsetWidth ?? 0;
+    const nameWidth = measurer.querySelector<HTMLElement>("[data-measure-name]")?.offsetWidth ?? 0;
+    const available = row.clientWidth - (allChip?.offsetWidth ?? 0) - gap;
+    fit = { widths, available, gap, moreWidth, addWidth, nameWidth };
   }
 
   function closeAllMenu(restoreFocus: boolean): void {
@@ -257,6 +282,17 @@
         <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
       </button>
     {/if}
+    {#if creating || hiddenCount === 0}
+      <QuickNoteTagManager
+        tagCount={tags.length}
+        usedColors={tags.map((tag) => tag.color)}
+        {defaultColor}
+        {theme}
+        {onCreate}
+        bind:creating
+        buttonClass="flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60"
+      />
+    {/if}
 
     <!-- Chips measured at their natural width decide how many fit; the clip keeps the copies out of the layout. -->
     <div class="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true" inert>
@@ -268,6 +304,9 @@
           <span class="tabular-nums">{moreLabel(tags.length)}</span>
           <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} />
         </span>
+        {#if tags.length < QUICK_NOTE_TAG_LIMIT}<span class="w-7 shrink-0" data-measure-add></span>{/if}
+        <!-- As wide as the name field of a new tag can grow. -->
+        <span class="w-32 shrink-0" data-measure-name></span>
       </div>
     </div>
   </div>
@@ -294,8 +333,10 @@
     anchor={moreButton}
     {tags}
     {selectedTagId}
+    {defaultColor}
     {theme}
     canMove={!moving}
+    {onCreate}
     onSelect={(tagId) => { closeOverflow(true); onSelect(tagId); }}
     {onRename}
     {onColor}

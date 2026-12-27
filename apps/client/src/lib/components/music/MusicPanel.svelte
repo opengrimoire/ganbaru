@@ -4,6 +4,7 @@
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import ListMusic from "@lucide/svelte/icons/list-music";
   import MonitorPlay from "@lucide/svelte/icons/monitor-play";
+  import SquareArrowOutUpRight from "@lucide/svelte/icons/square-arrow-out-up-right";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
@@ -19,8 +20,10 @@
   import MusicSnoozeButton from "./MusicSnoozeButton.svelte";
   import MusicPlaybackModeControl from "./MusicPlaybackModeControl.svelte";
   import MusicContextNotice from "./MusicContextNotice.svelte";
-  import MusicMobileSheet from "./mobile/MusicMobileSheet.svelte";
+  import MusicMobileSheet from "$lib/components/music/mobile/MusicMobileSheet.svelte";
   import MusicSoundscapeControl from "$lib/components/music/soundscape/MusicSoundscapeControl.svelte";
+  import MusicTabAccessGuide from "$lib/components/music/MusicTabAccessGuide.svelte";
+  import MusicBuilderDialog from "$lib/components/music/builder/MusicBuilderDialog.svelte";
   import MusicPreparationActivity from "$lib/components/music/builder/MusicPreparationActivity.svelte";
   import { revealLocalFile } from "$lib/api/music";
   import { getMusicInspectorDetail, removeMusicSnooze } from "$lib/api/music-library";
@@ -33,6 +36,7 @@
     musicPlaylistWindow,
   } from "$lib/music/playlists/window";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
+  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { cn } from "$lib/utils";
@@ -46,7 +50,8 @@
     type MusicBuilderInitialAction,
   } from "$lib/music/builder/loader";
   import { getMusicSourcesController } from "$lib/music/sources/controller.svelte";
-  import { musicPlaybackErrorMessage } from "$lib/music/playback-errors";
+  import type { MusicTabService } from "$lib/api/music";
+  import { musicPlaybackErrorMessage, nativeMusicIssueAction } from "$lib/music/playback-errors";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import { technicalErrorDetail } from "$lib/i18n/user-errors";
 
@@ -61,10 +66,26 @@
   } = $props();
 
   const player = getMusicPlayer();
+  const settingsLauncher = getSettingsLauncher();
   const sources = getMusicSourcesController();
+  const issueAction = $derived(player.snapshot.error ? null : nativeMusicIssueAction(player.issue, player.tabPlayers));
   const { t } = getLocalization();
   const supportsLocalFileReveal = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-file-reveal");
   const supportsSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
+
+  function showTabLabel(service: MusicTabService): string {
+    return service === "youtube" ? t("music.nativeSession.showYouTubeTab") : t("music.nativeSession.showSpotifyTab");
+  }
+
+  const issueActionLabel = $derived(
+    issueAction?.kind === "show-tab"
+      ? showTabLabel(issueAction.service)
+      : issueAction?.kind === "turn-on"
+        ? t("music.nativeSession.turnOn")
+        : t("music.nativeSession.setUpExtension"),
+  );
+  /** The music service that the dialog over the player turns on. */
+  let accessService = $state<MusicTabService | null>(null);
 
   let musicHeader = $state<HTMLElement | null>(null);
   let mediaSurface = $state<HTMLElement | null>(null);
@@ -498,6 +519,13 @@
 
   function handleKeydown(event: KeyboardEvent): void {
     if (!visible) return;
+    if (accessService) {
+      // The guide replaces its steps by itself, which can leave the focus outside the dialog.
+      if (event.key !== "Escape") return;
+      claimKeyboardShortcut(event);
+      accessService = null;
+      return;
+    }
     if (event.target instanceof HTMLElement && event.target.closest("[data-music-track-preferences-open]")) return;
     if (event.key === "Escape" && !mediaSurfaceFullscreen) {
       if (builderOpen) return;
@@ -642,6 +670,16 @@
     volumeMenuOpen = false;
   }
 
+  function runIssueAction(): void {
+    if (issueAction?.kind === "show-tab") void player.showTab(issueAction.service);
+    else if (issueAction?.kind === "turn-on") accessService = issueAction.service;
+    else openExtensionSettings();
+  }
+
+  function openExtensionSettings(): void {
+    onClose();
+    settingsLauncher.open("distractions", { distractionsTab: "browser" });
+  }
 
   function showMainWindow(): void {
     void openMusicInHostWindow().catch((error: unknown) => {
@@ -861,12 +899,19 @@
           {/if}
         {/if}
       </div>
-      {#if player.parseError || player.playerError}
+      {#if player.playerError}
         <div class="relative z-10 ml-auto flex min-w-0 items-center gap-2">
-          <div class="flex min-w-0 max-w-28 items-center gap-1.5 text-[0.733333rem] text-foreground min-[720px]:max-w-56" role="alert" title={player.parseError ?? player.playerError ?? undefined}>
+          <div class="flex min-w-0 max-w-28 items-center gap-1.5 text-[0.733333rem] text-foreground min-[720px]:max-w-56" role="alert" title={player.playerError}>
             <AlertCircle class="shrink-0 text-muted-foreground" size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
-            <span class="truncate">{player.parseError ?? player.playerError}</span>
+            <span class="truncate">{player.playerError}</span>
           </div>
+          {#if issueAction}
+            <button
+              type="button"
+              onclick={runIssueAction}
+              class="shrink-0 text-[0.733333rem] font-medium text-primary hover:underline"
+            >{issueActionLabel}</button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -946,7 +991,7 @@
               class="text-[0.733333rem] font-medium text-primary hover:underline"
             >{t("music.nativeSession.showMainWindow")}</button>
           </div>
-        {:else if player.currentSource?.kind === "local-file" && (!player.localHasVideo || player.snapshot.error)}
+        {:else if player.currentSource && (player.currentSource.kind !== "local-file" || !player.localHasVideo || player.snapshot.error)}
           <div class="absolute inset-0 flex items-center justify-center text-muted-foreground" style="background-color: var(--cal-bg);">
             {#if player.currentArtworkUrl && !player.snapshot.error}
               <img
@@ -963,6 +1008,21 @@
                 <AlertCircle size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
                 <span class="max-w-full truncate">{musicPlaybackErrorMessage(player.snapshot.error)}</span>
               </div>
+            {/if}
+            {#if player.isAdPlaying}
+              <span class="absolute bottom-2 left-2 rounded-md bg-background/80 px-1.5 py-0.5 text-[0.733333rem] font-medium text-foreground" role="status">{t("music.nativeSession.ad")}</span>
+            {/if}
+            {#if player.tabService && !mediaSurfaceFullscreen}
+              {@const service = player.tabService}
+              <button
+                type="button"
+                onclick={(event) => { event.stopPropagation(); void player.showTab(service); }}
+                onmousedown={(event) => event.stopPropagation()}
+                onkeydown={(event) => event.stopPropagation()}
+                class="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md bg-background/80 text-foreground transition-colors hover:bg-background"
+                title={showTabLabel(service)}
+                aria-label={showTabLabel(service)}
+              ><SquareArrowOutUpRight size={14} strokeWidth={musicIconStrokeWidth} /></button>
             {/if}
           </div>
         {/if}
@@ -983,12 +1043,6 @@
               </div>
               <div class="text-[0.733333rem] text-muted-foreground">{t("music.tracks", player.queue.length)}</div>
             </div>
-
-            {#if player.folderScanTruncated}
-              <div class="mx-4 mt-3 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-[0.733333rem] text-warning">
-                {t("music.scanTruncated")}
-              </div>
-            {/if}
 
             <div class="relative isolate min-h-0 flex-1">
               <div
@@ -1077,12 +1131,12 @@
           <button
             type="button"
             onclick={() => { void player.togglePlay(); }}
-            disabled={!player.currentSource || player.youtubePlaybackStarting}
+            disabled={!player.currentSource || player.tabLoading}
             class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
-            title={player.youtubePlaybackStarting ? t("music.builder.loading") : player.isPlaying ? t("music.pauseShortcut") : t("music.playShortcut")}
-            aria-label={player.youtubePlaybackStarting ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
+            title={player.tabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pauseShortcut") : t("music.playShortcut")}
+            aria-label={player.tabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
           >
-            {#if player.youtubePlaybackStarting}
+            {#if player.tabLoading}
               <LoaderCircle size={musicIconSize} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />
             {:else if player.isPlaying}
               <Pause size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
@@ -1280,6 +1334,18 @@
       {/if}
     </div>
   </div>
+{/if}
+
+{#if visible && accessService}
+  <MusicBuilderDialog
+    title={t(`music.tabAccess.${accessService}.title`)}
+    titleId="music-tab-access-title"
+    size="large"
+    onDismiss={() => { accessService = null; }}
+    onClose={() => { accessService = null; }}
+  >
+    <MusicTabAccessGuide service={accessService} onGranted={() => { accessService = null; }} />
+  </MusicBuilderDialog>
 {/if}
 
 <style>

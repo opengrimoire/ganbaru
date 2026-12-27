@@ -28,6 +28,8 @@ impl Owner {
                 self.state.issue = Some(SessionIssue::SourceFailure);
                 let source_failure = error.is_source_failure();
                 self.state.error = Some(error.to_string());
+                #[cfg(desktop)]
+                self.tab.leave_all(std::time::Instant::now());
                 if self
                     .state
                     .current_entry()
@@ -68,18 +70,34 @@ impl Owner {
                                 position_ms: self.state.position_ms,
                                 duration_ms: self.state.duration_ms,
                                 error: self.state.error.clone(),
+                                ad: false,
                             });
                     }
                 }
                 #[cfg(not(target_os = "ios"))]
                 if !source_failure {
                     let error = self.state.error.take();
+                    #[cfg(desktop)]
+                    let wanted = self.state.autoplay_requested;
                     // A lost execution result does not prove the decoder is
                     // stopped. Revoke old observations and retain one Stop to
                     // drain before any later playback effect can be delivered.
                     self.state.interrupt_backend();
                     self.state.error = error;
                     self.native_drain_generation = Some(self.state.generation);
+                    #[cfg(desktop)]
+                    {
+                        let target = wanted
+                            .then(|| automatic_start::StartTarget::of(&self.state))
+                            .flatten();
+                        let retried = self
+                            .automatic_start
+                            .interrupted(target, std::time::Instant::now());
+                        eprintln!(
+                            "Music delivery interrupted (automatic retry: {retried}): {}",
+                            self.state.error.as_deref().unwrap_or_default()
+                        );
+                    }
                 }
                 #[cfg(target_os = "ios")]
                 {
@@ -92,6 +110,10 @@ impl Owner {
         #[cfg(not(target_os = "ios"))]
         self.follow_music_with_soundscape(prior_status).await;
         self.publish(queue_changed)?;
+        #[cfg(desktop)]
+        if queue_changed {
+            self.open_tab_for_queue().await;
+        }
         Ok(())
     }
 
@@ -109,20 +131,41 @@ impl Owner {
         {
             return Err("Music playback delivery is revoked while the vault is changing".into());
         }
+        let target = self.state.current_entry().map(|entry| entry.backend);
+        let target_tab = target.and_then(SessionBackend::tab_service);
+        let browser = target == Some(SessionBackend::Browser);
+        #[cfg(desktop)]
+        let silences = matches!(
+            effect,
+            SessionEffect::Pause { .. } | SessionEffect::Stop { .. }
+        );
+        // The tabs fall silent before anything that can fail, and before anything else starts.
+        #[cfg(desktop)]
+        for service in TabService::ALL {
+            if target_tab == Some(service) {
+                if silences {
+                    self.tab
+                        .apply(service, &effect, std::time::Instant::now())
+                        .map_err(backend::Failure::Source)?;
+                }
+            } else if matches!(
+                effect,
+                SessionEffect::Load { .. } | SessionEffect::Stop { .. }
+            ) {
+                self.tab.leave(service, std::time::Instant::now());
+            }
+        }
         #[cfg(not(target_os = "ios"))]
         self.drain_native_delivery().await?;
-        let browser = self
-            .state
-            .current_entry()
-            .is_some_and(|entry| entry.backend == SessionBackend::Browser);
         #[cfg(not(target_os = "ios"))]
-        let authority = if browser && matches!(effect, SessionEffect::Load { .. }) {
-            self.native_delivery_authority(&SessionEffect::Stop {
-                generation: backend::effect_generation(&effect),
-            })?
-        } else {
-            self.native_delivery_authority(&effect)?
-        };
+        let authority =
+            if (browser || target_tab.is_some()) && matches!(effect, SessionEffect::Load { .. }) {
+                self.native_delivery_authority(&SessionEffect::Stop {
+                    generation: backend::effect_generation(&effect),
+                })?
+            } else {
+                self.native_delivery_authority(&effect)?
+            };
         if browser {
             backend::apply(
                 &self.app,
@@ -158,14 +201,33 @@ impl Owner {
                     )
                     .map_err(|error| error.to_string())?;
             }
+            #[cfg(desktop)]
+            let tab = match target_tab.filter(|_| !silences) {
+                Some(service) => Some((
+                    service,
+                    self.native_delivery_authority(&effect)?,
+                    effect.clone(),
+                )),
+                None => None,
+            };
             backend::apply(
                 &self.app,
-                self.state.current_entry().map(|entry| entry.backend),
+                target,
                 effect,
                 #[cfg(not(target_os = "ios"))]
                 authority,
             )
-            .await
+            .await?;
+            #[cfg(desktop)]
+            if let Some((service, admitted, effect)) = tab {
+                if !admitted() {
+                    return Err("Music playback authority ended before the tab got it".into());
+                }
+                self.tab
+                    .apply(service, &effect, std::time::Instant::now())
+                    .map_err(backend::Failure::Source)?;
+            }
+            Ok(())
         }
     }
 
@@ -206,12 +268,7 @@ impl Owner {
         let focus = if !draining && self.state.owner == SessionOwner::Pomodoro {
             let (proof, deadline) = crate::pomodoro::native_runtime::capture_music_delivery(&app)
                 .ok_or("Committed Focus music authority is unavailable")?;
-            let key = format!(
-                "{}:{}:{}",
-                proof.run_id.as_deref().unwrap_or_default(),
-                proof.segment_id.as_deref().unwrap_or_default(),
-                proof.event_id.as_deref().unwrap_or_default()
-            );
+            let key = super::focus::activation_key(&proof);
             if self
                 .state
                 .context

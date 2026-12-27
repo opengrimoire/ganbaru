@@ -1153,7 +1153,11 @@ fn an_external_working_folder_stays_personal_through_the_share() {
 /// Shares [`PROJECT`] from `anchor`, which also anchors the space, with the sharer's other
 /// device `member`, which pulls the bind, enrolled, and enters the space on both. The baseline
 /// is left to the caller.
-async fn share_with_member(anchor: &mut Replica, member: &mut Replica, salt: u8) -> SpaceId {
+pub(super) async fn share_with_member(
+    anchor: &mut Replica,
+    member: &mut Replica,
+    salt: u8,
+) -> SpaceId {
     let mut shared = Shared::found(anchor, PROJECT, salt).await;
     let space = shared.ctx.space;
     anchor

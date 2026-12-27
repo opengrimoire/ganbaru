@@ -3,11 +3,35 @@
 import { describe, expect, it } from "vitest";
 import {
   measureNaturalWidth,
+  pickBesidePanelPosition,
   pickFixedPopoverTop,
   pickRoomierHorizontalAlign,
   pickSelectPopoverGeometry,
   type SelectPopoverRect,
 } from "./select-popover-position";
+
+describe("pickBesidePanelPosition", () => {
+  const viewport = { width: 1000, height: 600 };
+  const panel = { width: 200, height: 250 };
+
+  it("opens on the right, level with the row that opened it", () => {
+    expect(pickBesidePanelPosition({ top: 100, right: 400, bottom: 300, left: 160 }, 260, panel, viewport))
+      .toEqual({ left: 404, top: 260 });
+  });
+
+  it("opens on the left when the right has no room, and moves up to stay on screen", () => {
+    expect(pickBesidePanelPosition({ top: 300, right: 900, bottom: 580, left: 660 }, 550, panel, viewport))
+      .toEqual({ left: 456, top: 342 });
+  });
+
+  it("opens below or above the host when neither side has room", () => {
+    const narrow = { width: 300, height: 600 };
+    expect(pickBesidePanelPosition({ top: 20, right: 270, bottom: 200, left: 30 }, 170, panel, narrow))
+      .toEqual({ left: 30, top: 204 });
+    expect(pickBesidePanelPosition({ top: 300, right: 290, bottom: 590, left: 150 }, 560, panel, narrow))
+      .toEqual({ left: 92, top: 46 });
+  });
+});
 
 const boundary: SelectPopoverRect = {
   top: 100,

@@ -165,7 +165,7 @@ The thread shows which model ran. The composer has no other model control, so a 
 
 ## Data consequences
 
-An agent channel membership holds only presence. Access and instructions sync with the rest of Chat, and concurrent access edits keep the narrower level. Each assignment freezes its model and composed instructions when it is created, and records the model that ran. [Chat schema](../../data/schema/chat.md) owns the tables.
+An agent channel membership holds only presence. Access and instructions sync with the rest of Chat, and concurrent access edits keep the narrower level. In a shared project, a level that another person set can only narrow this person's own. Each assignment freezes its model and composed instructions when it is created, and records the model that ran. [Chat schema](../../data/schema/chat.md) owns the tables.
 
 ## Decisions
 

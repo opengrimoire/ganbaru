@@ -3,9 +3,14 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EventColor } from "$lib/calendar/types";
+import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
 import type { QuickNoteTag } from "$lib/quick-notes/types";
 import { lightTheme } from "$lib/themes";
 import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
+
+// Only the phone tests open the create dialog, so the whole file uses its phone variant.
+vi.mock("$lib/components/quick-notes/QuickNoteTagCreateDialog.svelte", () =>
+  import("$lib/components/quick-notes/QuickNoteTagCreateDialog.mobile.svelte"));
 
 const existingTag: QuickNoteTag = {
   id: "work",
@@ -114,6 +119,59 @@ describe("QuickNoteTagPicker", () => {
 
     await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith("home"));
     expect(onSelect).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the color panel of a new tag separate and open until the tag is saved", async () => {
+    const onCreate = vi.fn(async (name: string, color: EventColor) => ({ ...existingTag, id: "home", name, color }));
+    const host = mountPicker({ onSelect: vi.fn(), onCreate });
+    host.querySelector<HTMLButtonElement>("button")?.click();
+    await vi.waitFor(() => expect(buttonWithText("New tag")).toBeDefined());
+    buttonWithText("New tag")?.click();
+    await vi.waitFor(() => expect(document.querySelector("form input")).not.toBeNull());
+    const panel = (): Element | null => document.querySelector("[role='dialog'][aria-label='Tag color and background']");
+    expect(panel()).toBeNull();
+
+    document.querySelector<HTMLButtonElement>("form button[aria-label='Tag color and background']")?.click();
+    await vi.waitFor(() => expect(panel()).not.toBeNull());
+    expect(panel()?.closest("form")).toBeNull();
+    panel()?.querySelector<HTMLButtonElement>("[data-color-index='4']")?.click();
+    flushSync();
+    expect(panel()).not.toBeNull();
+    const input = document.querySelector<HTMLInputElement>("form input");
+    if (!input) throw new Error("Missing tag name input");
+    expect(document.activeElement).toBe(input);
+
+    input.value = "Home";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    expect(panel()).not.toBeNull();
+    document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => expect(document.querySelector("[role='dialog']")).toBeNull());
+    expect(onCreate).toHaveBeenCalledWith("Home", EVENT_COLOR_OPTIONS[4], null);
+  });
+
+  it("closes the color panel, then the name, then the picker with Escape", async () => {
+    const host = mountPicker({ onSelect: vi.fn(), onCreate: vi.fn() });
+    host.querySelector<HTMLButtonElement>("button")?.click();
+    await vi.waitFor(() => expect(buttonWithText("New tag")).toBeDefined());
+    buttonWithText("New tag")?.click();
+    await vi.waitFor(() => expect(document.querySelector("form input")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>("form button[aria-haspopup]")?.click();
+    await vi.waitFor(() => expect(document.querySelectorAll("[role='dialog']")).toHaveLength(2));
+    const escape = (): void => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      flushSync();
+    };
+
+    escape();
+    expect(document.querySelectorAll("[role='dialog']")).toHaveLength(1);
+    expect(document.querySelector("form")).not.toBeNull();
+    escape();
+    expect(document.querySelector("form")).toBeNull();
+    expect(document.querySelector("[role='dialog']")).not.toBeNull();
+    escape();
+    expect(document.querySelector("[role='dialog']")).toBeNull();
   });
 
   it("does not override a tag chosen while the new tag was still saving", async () => {

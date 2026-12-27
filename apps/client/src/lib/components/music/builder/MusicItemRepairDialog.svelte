@@ -53,6 +53,8 @@
   size="small"
   dismissDisabled={busy}
   onDismiss={onClose}
+  onClose={onClose}
+  footer={controller.itemRepairPreview && !controller.itemRepairApplied ? actions : undefined}
 >
     <div>
       {#if controller.itemRepairApplied}
@@ -68,11 +70,11 @@
       {/if}
       {#if error}<Notice class="mt-3 text-sm" message={error} />{/if}
     </div>
-    {#snippet footer()}
-      <button type="button" onclick={onClose} disabled={busy} class="min-h-10 rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">{t("music.builder.close")}</button>
-      {#if controller.itemRepairPreview && !controller.itemRepairApplied}<button type="button" onclick={() => { void apply(); }} disabled={busy || (controller.itemRepairPreview.matchStrength === "weak" && !acceptedWeak)} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{t("music.builder.bindLocation")}</button>{/if}
-    {/snippet}
 </MusicBuilderDialog>
+
+{#snippet actions()}
+  <button type="button" onclick={() => { void apply(); }} disabled={busy || (controller.itemRepairPreview?.matchStrength === "weak" && !acceptedWeak)} class="min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{t("music.builder.bindLocation")}</button>
+{/snippet}
 
 <style>
   .match-summary { margin-top: 0.75rem; color: var(--muted-foreground); }

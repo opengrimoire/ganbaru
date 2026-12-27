@@ -37,6 +37,7 @@ impl Metadata {
                 timezone: timing.timezone,
                 calendar_id: LOCAL_CALENDAR_ID.into(),
                 project_id: None,
+                project_group_id: None,
                 color: None,
                 description: String::new(),
                 rrule: draft.recurrence.for_creation()?,

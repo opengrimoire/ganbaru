@@ -52,7 +52,7 @@ A private Chat channel moves its anchor between its admins instead. A channel ca
 - Only an admin whose grant never ends takes the anchor. Every desktop in the channel offers its own admin key, so that admin's desktop takes the anchor without an offer from the current anchor.
 - An admin takes the anchor when the owner names them on leaving. When the owner left the project without naming anyone, the first such admin in key order with a live desktop that offered a key takes it.
 - The last admin who could take over cannot leave the channel, or the project, without naming another. Nobody else takes the anchor, so a channel whose admins all lost their desktops stays frozen.
-- The new anchor then repoints the project's bind at itself. See [Spaces and binds](../../algorithms/sync/spaces.md#model).
+- The project's bind then follows the anchor. After a step-down, a device of the previous admin repoints the bind. When the previous admin left the project, the new anchor repoints it at itself. See [Spaces and binds](../../algorithms/sync/spaces.md#model).
 
 ## Person device entries
 

@@ -170,7 +170,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::organization::chat_steer_assignment_input,
             chat::organization::chat_reorder_assignment_inputs,
             music::player::media_player_probe,
-            music::path_authority::music_confirm_local_sources,
             music::session::runtime::music_session_start,
             music::session::runtime::music_session_command,
             music::session::runtime::music_session_snapshot,
@@ -227,13 +226,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::music_artwork_asset_data_url,
             music::music_embedded_artwork_data_url,
             music::media_server::music_retain_hosted_media,
-            music::media_server::music_youtube_host_url,
-            music::youtube::native_host::commands::music_youtube_native_open,
-            music::youtube::native_host::commands::music_youtube_native_bounds,
-            music::youtube::native_host::commands::music_youtube_native_post,
-            music::youtube::native_host::commands::music_youtube_native_close,
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
+            music::spotify::music_spotify_cover,
             music::root_bindings::music_local_root_bindings,
             music::root_bindings::music_local_root_devices,
             music::root_bindings::music_set_local_root_binding,
@@ -244,7 +239,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_upsert_youtube_video,
             music::library::commands::music_library_youtube_duplicate_count,
             music::library::commands::music_library_apply_youtube_playlist_snapshot,
-            music::library::commands::music_library_report_youtube_source_failure,
+            music::library::commands::music_library_upsert_spotify_track,
+            music::library::commands::music_library_spotify_duplicate_count,
+            music::library::commands::music_library_apply_spotify_playlist_snapshot,
             music::library::commands::music_library_source_removal_impact,
             music::library::commands::music_library_remove_source,
             music::library::commands::music_library_create_playlist,
@@ -339,6 +336,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::structure_commands::projects_create_group,
             projects::structure_commands::projects_update_group,
             projects::structure_commands::projects_delete_group,
+            projects::structure_commands::projects_save_event_defaults,
             projects::structure_commands::projects_set_group_collapsed,
             projects::structure_commands::projects_reorder_groups,
             projects::structure_commands::projects_reorder_group_projects,
@@ -740,7 +738,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::setup(app.handle());
             crate::collaboration::forward_sync_changes(app.handle());
             vault::automatic_backup::start(app.handle());
-            music::setup_youtube_host(app.handle())?;
             #[cfg(target_os = "android")]
             {
                 tauri::Manager::manage(app, music::soundscape::SoundscapeEngineState::default());

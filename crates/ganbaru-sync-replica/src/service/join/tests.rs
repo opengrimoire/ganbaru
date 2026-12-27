@@ -58,6 +58,8 @@ struct Scripted {
     exchanged_with: RefCell<Vec<LogAnchor>>,
     confirmed: RefCell<Vec<(ReportedHead, JoinRecord)>>,
     saved: RefCell<Vec<JoinRecord>>,
+    /// Whether the device holds the space through its parent.
+    through_parent: bool,
     purged: RefCell<Vec<SpaceId>>,
 }
 
@@ -129,6 +131,10 @@ impl JoinSteps for Scripted {
     async fn save(&self, record: &JoinRecord) -> Result<(), String> {
         self.saved.borrow_mut().push(record.clone());
         Ok(())
+    }
+
+    async fn held_through_parent(&self, _space: SpaceId) -> Result<bool, String> {
+        Ok(self.through_parent)
     }
 
     async fn purge(&self, space: SpaceId) -> Result<(), String> {
@@ -400,7 +406,138 @@ fn a_space_is_ended_only_when_no_open_join_names_it() {
     ] {
         stored.joins.insert(join.invitation, join);
     }
-    assert_eq!(ended_spaces(&stored, DEVICE), BTreeSet::from([space()]));
+    assert_eq!(ended_without_logs(&stored), BTreeSet::from([space()]));
+}
+
+/// The spaces whose join ended on [`DEVICE`] while it holds none of them.
+fn ended_without_logs(stored: &CollaborationRecords) -> BTreeSet<SpaceId> {
+    let lost = lost_spaces(stored);
+    let failed = ended_by_failure(failed_spaces(stored, DEVICE), &BTreeMap::new(), &lost);
+    EndedSpaces { lost, failed }.all()
+}
+
+/// The confirmed spaces a device holds, each with whether its log names the device and its
+/// parent.
+fn held(spaces: &[(SpaceId, bool, Option<SpaceId>)]) -> BTreeMap<SpaceId, HeldSpace> {
+    spaces
+        .iter()
+        .map(|(space, live, parent)| {
+            (
+                *space,
+                HeldSpace {
+                    live: *live,
+                    vouched: true,
+                    parent: *parent,
+                },
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_failed_join_ends_a_space_only_without_access_through_its_parent() {
+    let personal = SpaceId::personal("own-vault");
+    let project = SpaceId::personal("project-stand-in");
+    let child = space();
+    let failed = || BTreeSet::from([child]);
+    let none = BTreeSet::new();
+    let through_project = held(&[
+        (personal, true, None),
+        (project, true, Some(personal)),
+        (child, true, Some(project)),
+    ]);
+    assert!(ended_by_failure(failed(), &through_project, &none).is_empty());
+    // The space is not held, or its log never admitted this device.
+    let project_only = held(&[(personal, true, None), (project, true, Some(personal))]);
+    assert_eq!(ended_by_failure(failed(), &project_only, &none), failed());
+    let not_admitted = held(&[
+        (personal, true, None),
+        (project, true, Some(personal)),
+        (child, false, Some(project)),
+    ]);
+    assert_eq!(ended_by_failure(failed(), &not_admitted, &none), failed());
+    // The copy waits for its confirmation and the project does not bind it.
+    let mut unconfirmed = through_project.clone();
+    unconfirmed.get_mut(&child).unwrap().vouched = false;
+    assert_eq!(ended_by_failure(failed(), &unconfirmed, &none), failed());
+    // The space is held, but not its parent.
+    let alone = held(&[(personal, true, None), (child, true, Some(project))]);
+    assert_eq!(ended_by_failure(failed(), &alone, &none), failed());
+    // The person left the project.
+    assert_eq!(
+        ended_by_failure(failed(), &through_project, &BTreeSet::from([project])),
+        failed()
+    );
+}
+
+#[test]
+fn a_failed_join_of_a_parent_ends_the_spaces_that_follow_it_alone() {
+    let project = SpaceId::personal("project-stand-in");
+    let elsewhere = SpaceId::personal("parent-of-the-project");
+    let child = space();
+    let both = BTreeSet::from([project, child]);
+    let orphaned = held(&[
+        (project, true, Some(elsewhere)),
+        (child, true, Some(project)),
+    ]);
+    assert_eq!(
+        ended_by_failure(both.clone(), &orphaned, &BTreeSet::new()),
+        both
+    );
+}
+
+#[test]
+fn a_removed_or_left_join_ends_a_space_whatever_its_parent_gives() {
+    for end in [JoinEnd::Removed, JoinEnd::Left] {
+        let record = JoinRecord {
+            status: JoinStatus::Ended(end),
+            ..waiting()
+        };
+        let mut stored = CollaborationRecords::default();
+        stored.joins.insert(record.invitation, record);
+        assert_eq!(lost_spaces(&stored), BTreeSet::from([space()]));
+        assert!(failed_spaces(&stored, DEVICE).is_empty());
+    }
+}
+
+#[test]
+fn a_refused_join_purges_no_space_held_through_its_parent() {
+    let refused = |through_parent: bool| {
+        let mut join = fresh();
+        let steps = Scripted {
+            through_parent,
+            ..Scripted::default()
+        };
+        steps.fetches.borrow_mut().push_back(Ok(b"forged".to_vec()));
+        steps
+            .imports
+            .borrow_mut()
+            .push_back(Err(StepFailure::Final("forged".to_string())));
+        assert_eq!(run(&mut join, &steps), JoinProgress::Ended);
+        steps.purged.into_inner()
+    };
+    assert!(refused(true).is_empty());
+    assert_eq!(refused(false), vec![space()]);
+}
+
+#[test]
+fn leaving_or_a_removal_purges_a_space_held_through_its_parent() {
+    let steps = Scripted {
+        through_parent: true,
+        ..Scripted::default()
+    };
+    steps
+        .fetches
+        .borrow_mut()
+        .push_back(Ok(b"checkpoint".to_vec()));
+    let mut join = fresh();
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
+    let mut left = join.clone();
+    block_on(leave(&mut left, &steps)).unwrap();
+    assert_eq!(*steps.purged.borrow(), vec![space()]);
+    *steps.removed.borrow_mut() = true;
+    assert_eq!(run(&mut join, &steps), JoinProgress::Ended);
+    assert_eq!(*steps.purged.borrow(), vec![space(), space()]);
 }
 
 /// The record names whichever device last drove the join: a sibling's removal or leave ends
@@ -416,7 +553,7 @@ fn a_sibling_ends_the_join_here_only_when_the_person_lost_access() {
         };
         let mut stored = CollaborationRecords::default();
         stored.joins.insert(record.invitation, record);
-        ended_spaces(&stored, DEVICE)
+        ended_without_logs(&stored)
     };
     assert_eq!(
         ended_by_sibling(JoinEnd::Removed),

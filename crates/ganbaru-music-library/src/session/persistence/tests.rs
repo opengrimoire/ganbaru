@@ -375,7 +375,8 @@ fn queued(count: usize, order: PlaybackOrder) -> SessionPolicy {
                     path: Some(format!("/music/{index}.flac")),
                     artwork_path: None,
                     video_id: None,
-                    playlist_id: None,
+                    track_id: None,
+                    image_id: None,
                     start_ms: None,
                     end_ms: None,
                 },
@@ -385,7 +386,6 @@ fn queued(count: usize, order: PlaybackOrder) -> SessionPolicy {
                 weight: crate::MusicWeight::Normal,
                 snoozed_until: None,
                 snoozed_indefinitely: false,
-                embedding_blocked: false,
                 bound: true,
                 phase_allowed: true,
                 skip_ranges: Vec::new(),
@@ -530,6 +530,54 @@ fn native_music_restored_browser_selection_reloads_once_its_host_is_available() 
         );
         assert_eq!(restored.issue, None);
         let play = restored.apply(SessionIntent::Play, 700);
+        assert_eq!(
+            play.effects,
+            vec![SessionEffect::Play {
+                generation: restored.generation
+            }]
+        );
+    }
+}
+
+#[test]
+fn native_music_restored_tab_selection_waits_for_a_browser_and_then_plays() {
+    for selection in [
+        persistence::RestoreSelection::Next,
+        persistence::RestoreSelection::Saved,
+    ] {
+        let mut state = queued(2, PlaybackOrder::InOrder);
+        for (index, entry) in std::sync::Arc::make_mut(&mut state.queue)
+            .iter_mut()
+            .enumerate()
+        {
+            entry.backend = SessionBackend::YoutubeTab;
+            entry.source.kind = SourceKind::YoutubeVideo;
+            entry.source.video_id = Some(format!("video-{index:05}"));
+        }
+        state.tab_players = TabPlayers::same(TabPlayer::Connected);
+        state.initial(Some("item-0"), None, true, 100);
+        let (mut restored, transition) = relaunch(&state, selection);
+        assert!(
+            loaded_index(&restored, &transition).is_some(),
+            "{selection:?}"
+        );
+        assert_eq!(restored.tab_players.youtube, TabPlayer::Waiting);
+        assert_eq!(restored.status, SessionStatus::Paused);
+        assert_eq!(restored.issue, Some(SessionIssue::Restored));
+
+        restored.apply(SessionIntent::Play, 600);
+        assert_eq!(restored.status, SessionStatus::Paused);
+        assert_eq!(restored.issue, Some(SessionIssue::YoutubePlayerUnavailable));
+
+        restored.apply(
+            SessionIntent::TabPlayer {
+                service: TabService::Youtube,
+                player: TabPlayer::Connected,
+            },
+            700,
+        );
+        assert_eq!(restored.issue, None);
+        let play = restored.apply(SessionIntent::Play, 800);
         assert_eq!(
             play.effects,
             vec![SessionEffect::Play {

@@ -32,7 +32,7 @@
     iconStrokeWidth = 1.6,
     onChannelSelected,
     onChannelOpenInNewTab = undefined,
-    onCreateChannel,
+    onCreateChannel = undefined,
     onLayoutChange = undefined,
     onPointerEnter = undefined,
     onPointerLeave = undefined,
@@ -52,7 +52,8 @@
     onChannelSelected: (channel: ChatChannelRead) => MaybePromise<void>;
     /** Opens an active channel in a new workspace tab; rows leave out the gesture without it. */
     onChannelOpenInNewTab?: (channel: ChatChannelRead, intent: OpenInNewTabIntent) => void;
-    onCreateChannel: () => MaybePromise<void>;
+    /** Starts a new channel; without it the panel has no button for one. */
+    onCreateChannel?: () => MaybePromise<void>;
     onLayoutChange?: () => void;
     onPointerEnter?: (event: PointerEvent) => void;
     onPointerLeave?: (event: PointerEvent) => void;
@@ -242,17 +243,19 @@
     <CalendarScrollbar scrollContainer={scrollElement} stickyTop={4} stickyBottom={4} wheelPassthrough />
   </div>
 
-  <div class="relative z-10 shrink-0 bg-popover p-1.5">
-    <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
-    <button
-      type="button"
-      class="menu-item justify-center gap-1.5 text-popover-foreground"
-      onclick={() => { void onCreateChannel(); }}
-    >
-      <Plus size={iconSize} strokeWidth={iconStrokeWidth} />
-      <span>{t("chat.channels.createTitle")}</span>
-    </button>
-  </div>
+  {#if onCreateChannel}
+    <div class="relative z-10 shrink-0 bg-popover p-1.5">
+      <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
+      <button
+        type="button"
+        class="menu-item justify-center gap-1.5 text-popover-foreground"
+        onclick={() => { void onCreateChannel?.(); }}
+      >
+        <Plus size={iconSize} strokeWidth={iconStrokeWidth} />
+        <span>{t("chat.channels.createTitle")}</span>
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>

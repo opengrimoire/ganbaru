@@ -36,7 +36,7 @@ function workspace(resolvedProjectId: string): ProjectsWorkspaceSnapshot {
       createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     }],
     projects: [project("project-1"), project("project-2"), project("project-3"), project("project-4")],
-    sections: [], statuses: [], priorities: [], tasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [],
+    eventDefaults: [], sections: [], statuses: [], priorities: [], tasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [],
     customFields: [], customFieldOptions: [], customFieldValues: [], customFieldOptionValues: [], dependencies: [],
     eventLinks: [], taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };

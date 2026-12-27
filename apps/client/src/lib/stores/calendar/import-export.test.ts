@@ -21,7 +21,7 @@ const calendar: Calendar = {
 function event(id: string): DbFullEvent {
   return {
     id, title: `Current ${id}`, start_time: "2026-10-02T15:00:00Z", end_time: "2026-10-02T16:00:00Z",
-    timezone: "UTC", calendar_id: "calendar", project_id: null, environment_id: null, playlist_id: null,
+    timezone: "UTC", calendar_id: "calendar", project_id: null, project_group_id: null, environment_id: null, playlist_id: null,
     color: null, rrule: null, notifications: null, exceptions: null, repeat_until: null, all_day: 0,
     location: "Room", meeting_enabled: 0, transparency: "opaque", status: "confirmed", local_rsvp_status: null,
     created_at: "2026-10-01T00:00:00Z", rdate: null, rhythm_kind: null, rhythm_source: null,

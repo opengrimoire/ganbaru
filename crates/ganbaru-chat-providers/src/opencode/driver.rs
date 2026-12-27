@@ -5,7 +5,7 @@ use super::config::*;
 use super::event_stream::OpenCodeEventStream;
 use super::http_client::*;
 use super::local_server::{OwnedOpenCodeServer, OwnedServerStop};
-use super::normalizer::{OpenCodeEventNormalizer, OpenCodeRouteState};
+use super::normalizer::{OpenCodeEventNormalizer, OpenCodeReadLookup, OpenCodeRouteState};
 use super::permissions::{
     OpenCodeOrganizationalPolicy, OpenCodePermissionRule, organizational_permission_error,
     organizational_rules, permission_override, permission_reply,
@@ -407,8 +407,11 @@ impl OpenCodeProviderDriver {
             organizational_scope,
             self.configuration.internal_mcp.as_ref(),
         ) {
-            route_state = route_state
-                .with_organizational(OpenCodeOrganizationalPolicy::new(scope, &server.name));
+            route_state = route_state.with_organizational(OpenCodeOrganizationalPolicy::new(
+                scope,
+                &server.name,
+                workspace.clone(),
+            ));
         }
         let route = Arc::new(Mutex::new(route_state));
         let normalizer = Arc::new(OpenCodeEventNormalizer::new(
@@ -766,13 +769,7 @@ fn spawn_event_pump(mut resources: EventPumpResources) -> JoinHandle<()> {
                         .map_err(|_| driver_state_error())
                         .and_then(|mut state| resources.normalizer.normalize(&mut state, envelope));
                     let events = match events {
-                        Ok(events) => {
-                            let events = answer_from_session_rules(&resources, events).await;
-                            match reject_outside_scope(&resources, events).await {
-                                Ok(events) => reject_unprompted_questions(&resources, events).await,
-                                Err(error) => Err(error),
-                            }
-                        }
+                        Ok(events) => answer_automatically(&resources, events).await,
                         Err(error) => Err(error),
                     };
                     let guard_check = events
@@ -810,7 +807,17 @@ fn spawn_event_pump(mut resources: EventPumpResources) -> JoinHandle<()> {
                         tokio::time::sleep(reconnect_delay(reconnect_attempt)).await;
                     }
                     match resources.client.subscribe_events().await {
-                        Ok(response) => stream = OpenCodeEventStream::new(response),
+                        Ok(response) => {
+                            stream = OpenCodeEventStream::new(response);
+                            // The new stream is open first, so a request asked after this listing
+                            // arrives as an event.
+                            for attempt in 1..=MAX_RECONNECT_ATTEMPTS {
+                                if reconcile_permissions(&resources).await.is_ok() {
+                                    break;
+                                }
+                                tokio::time::sleep(reconnect_delay(attempt)).await;
+                            }
+                        }
                         Err(_) => {
                             tokio::time::sleep(reconnect_delay(reconnect_attempt)).await;
                         }
@@ -819,6 +826,44 @@ fn spawn_event_pump(mut resources: EventPumpResources) -> JoinHandle<()> {
             }
         }
     })
+}
+
+/// Sends every answer the last normalization decided without the person: session rules, file
+/// requests of an organizational session, requests outside its scope, and unprompted questions.
+async fn answer_automatically(
+    resources: &EventPumpResources,
+    events: Vec<CanonicalRuntimeEvent>,
+) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
+    let events = answer_from_session_rules(resources, events).await;
+    look_up_read_paths(resources).await?;
+    let events = answer_scope_requests(resources, events).await?;
+    reject_unprompted_questions(resources, events).await
+}
+
+/// Fetches the message of each `read` request that arrived before its path, so the request can be
+/// answered. A message that cannot be fetched leaves no path to check, which rejects the request.
+async fn look_up_read_paths(resources: &EventPumpResources) -> ChatResult<()> {
+    let lookups = resources
+        .route
+        .lock()
+        .map_err(|_| driver_state_error())?
+        .take_read_lookups();
+    for (request_id, call) in lookups {
+        let lookup = match resources
+            .client
+            .message(&resources.session_id, &call.message_id)
+            .await
+        {
+            Ok(message) => OpenCodeReadLookup::from_message(&message, &call),
+            Err(_) => OpenCodeReadLookup::Unavailable,
+        };
+        resources
+            .route
+            .lock()
+            .map_err(|_| driver_state_error())?
+            .resolve_read(&request_id, lookup);
+    }
+    Ok(())
 }
 
 /// Rejects at OpenCode the questions it asked while no turn ran, so its run does not wait on an
@@ -851,35 +896,77 @@ async fn reject_unprompted_questions(
     Ok(events)
 }
 
-/// Rejects at OpenCode the permission requests an organizational scope cannot need, which never
-/// reach the person.
+/// An answer the organizational policy gives without the person.
+#[derive(Clone, Copy, Debug)]
+enum ScopeAnswer {
+    Allow,
+    Reject,
+}
+
+impl ScopeAnswer {
+    fn decision(self) -> ApprovalDecisionKind {
+        match self {
+            Self::Allow => ApprovalDecisionKind::AllowOnce,
+            Self::Reject => ApprovalDecisionKind::Deny,
+        }
+    }
+
+    fn source(self) -> &'static str {
+        match self {
+            Self::Allow => "permission/allow",
+            Self::Reject => "permission/reject",
+        }
+    }
+
+    fn failure_code(self) -> &'static str {
+        match self {
+            Self::Allow => "opencode_scope_allow_failed",
+            Self::Reject => "opencode_scope_reject_failed",
+        }
+    }
+
+    fn failure_title(self) -> &'static str {
+        match self {
+            Self::Allow => "OpenCode did not accept the answer to a file request",
+            Self::Reject => "OpenCode kept a request outside the agent scope",
+        }
+    }
+}
+
+/// Answers at OpenCode the permission requests of an organizational session that never reach the
+/// person: file requests inside the working directory are allowed, and requests the scope cannot
+/// need are rejected.
 ///
-/// A rejection OpenCode refuses adds a warning, because the tool call then waits there.
-async fn reject_outside_scope(
+/// An answer OpenCode refuses adds a warning, because the tool call then waits there.
+async fn answer_scope_requests(
     resources: &EventPumpResources,
     mut events: Vec<CanonicalRuntimeEvent>,
 ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
-    let rejections = resources
-        .route
-        .lock()
-        .map_err(|_| driver_state_error())?
-        .take_auto_rejections();
-    for request_id in rejections {
+    let (allowances, rejections) = {
+        let mut state = resources.route.lock().map_err(|_| driver_state_error())?;
+        (state.take_auto_allowances(), state.take_auto_rejections())
+    };
+    let answers = allowances
+        .into_iter()
+        .map(|request_id| (request_id, ScopeAnswer::Allow))
+        .chain(
+            rejections
+                .into_iter()
+                .map(|request_id| (request_id, ScopeAnswer::Reject)),
+        );
+    for (request_id, answer) in answers {
         if let Err(error) = resources
             .client
-            .reply_permission(
-                request_id.as_str(),
-                permission_reply(ApprovalDecisionKind::Deny),
-            )
+            .reply_permission(request_id.as_str(), permission_reply(answer.decision()))
             .await
         {
             let state = resources.route.lock().map_err(|_| driver_state_error())?;
             events.push(resources.normalizer.external_event(
                 &state,
-                "permission/reject",
+                answer.source(),
                 CanonicalEvent::RuntimeWarning(NotificationEvent {
-                    code: "opencode_scope_reject_failed".to_string(),
-                    title: "OpenCode kept a request outside the agent scope".to_string(),
+                    code: answer.failure_code().to_string(),
+                    title: answer.failure_title().to_string(),
                     detail: Some(error.message),
                 }),
             )?);
@@ -959,6 +1046,29 @@ async fn reconcile_messages(resources: &EventPumpResources) -> ChatResult<()> {
                 .and_then(|mut state| resources.normalizer.normalize(&mut state, envelope));
             emit_events(&resources.sink, events).await?;
         }
+    }
+    Ok(())
+}
+
+/// Handles every permission request that OpenCode lists as open for an organizational session after
+/// a reconnect, because a lost event would otherwise leave a file tool waiting for its answer.
+async fn reconcile_permissions(resources: &EventPumpResources) -> ChatResult<()> {
+    let organizational = resources
+        .route
+        .lock()
+        .map_err(|_| driver_state_error())?
+        .is_organizational();
+    if !organizational {
+        return Ok(());
+    }
+    for request in resources.client.open_permissions().await? {
+        let events = resources
+            .route
+            .lock()
+            .map_err(|_| driver_state_error())
+            .and_then(|mut state| resources.normalizer.open_permission(&mut state, &request))?;
+        let events = answer_automatically(resources, events).await;
+        emit_events(&resources.sink, events).await?;
     }
     Ok(())
 }

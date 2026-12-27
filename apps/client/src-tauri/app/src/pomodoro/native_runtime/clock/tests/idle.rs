@@ -1,7 +1,7 @@
 use super::*;
 use ganbaru_pomodoro::FocusModeState;
 
-fn idle() -> FocusExecutionSnapshot {
+pub(super) fn idle() -> FocusExecutionSnapshot {
     serde_json::from_value(serde_json::json!({
         "revision": 1, "observedAtMs": 100_000, "mode": "idle_pause",
         "run": {"id": "run", "eventId": "event", "occurrenceId": "event", "eventDate": "2026-10-03",

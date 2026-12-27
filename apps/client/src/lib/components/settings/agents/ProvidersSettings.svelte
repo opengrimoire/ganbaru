@@ -29,7 +29,7 @@
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import type { Component, ComponentProps } from "svelte";
   import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
-  import CustomAgentDialog from "./CustomAgentDialog.svelte";
+  import DeferredDialog from "$lib/components/ui/DeferredDialog.svelte";
   import type GlobalInstructionsDialogComponent from "./GlobalInstructionsDialog.svelte";
   import ProviderHeading, { type ProviderDisplayState } from "./ProviderHeading.svelte";
   import ProviderInstallSteps from "./ProviderInstallSteps.svelte";
@@ -863,7 +863,13 @@
 {/if}
 
 {#if customAgentOpen && selectedProvider}
-  <CustomAgentDialog provider={selectedProvider} onClose={() => { customAgentOpen = false; }} />
+  {@const closeCustomAgent = () => { customAgentOpen = false; }}
+  <DeferredDialog
+    load={() => import("./CustomAgentDialog.svelte")}
+    dialogProps={{ provider: selectedProvider, onClose: closeCustomAgent }}
+    label={t("settings.agents.roster.dialogTitle")}
+    onClose={closeCustomAgent}
+  />
 {/if}
 
 {#if globalInstructionsProvider && GlobalInstructionsDialog}

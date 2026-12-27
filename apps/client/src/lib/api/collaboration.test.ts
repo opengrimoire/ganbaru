@@ -111,6 +111,13 @@ describe("collaboration client", () => {
     expect(normalizeCollaborationError("plain").message).toBe("plain");
   });
 
+  it("names an invitation to something this person owns", async () => {
+    invokeMock.mockRejectedValueOnce({ code: "already_owned", message: "owned" });
+    const { acceptInvitation } = await import("./collaboration");
+    await expect(acceptInvitation(invitation.id)).rejects.toMatchObject({ code: "already_owned" });
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
   it("tells this window's subscribers after an accepted change, not after a read or a refused change", async () => {
     const { acceptInvitation, createPersonMailbox, listInvitations, revokeInvitationCode } = await import("./collaboration");
     invokeMock.mockResolvedValueOnce([]);

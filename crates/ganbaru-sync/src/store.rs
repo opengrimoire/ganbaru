@@ -677,6 +677,7 @@ async fn store_next(
                     exclusion::fold(
                         engine,
                         conn,
+                        ctx.space,
                         removal,
                         writer.id,
                         envelope.seq,

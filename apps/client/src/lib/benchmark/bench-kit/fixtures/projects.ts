@@ -104,7 +104,7 @@ interface TaskState {
 
 /** Collection keys every Projects snapshot wire row carries. */
 const SNAPSHOT_COLLECTION_KEYS = [
-  "groups", "projects", "sections", "statuses", "priorities", "tasks", "checklist_items", "tags", "task_tag_links",
+  "groups", "projects", "event_defaults", "sections", "statuses", "priorities", "tasks", "checklist_items", "tags", "task_tag_links",
   "task_people", "custom_fields", "custom_field_options", "custom_field_values", "custom_field_option_values",
   "dependencies", "event_links", "task_change_events", "view_preferences", "views", "custom_emojis",
 ] as const;

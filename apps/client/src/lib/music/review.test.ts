@@ -40,7 +40,7 @@ function detail(sourceKind: "local-file" | "youtube-video"): MusicInspectorDetai
   return {
     item: {
       id: "item", identityKey: "item", sourceKind, mediaKind: "audio",
-      youtubeVideoId: sourceKind === "youtube-video" ? "abc12345" : null,
+      youtubeVideoId: sourceKind === "youtube-video" ? "abc12345" : null, spotifyTrackId: null, spotifyImageId: null,
       originalTitle: "Title", originalArtist: "Artist", originalAlbum: "Album",
       originalTrackNumber: null, originalArtworkIdentity: null, youtubeResolutionState: null,
       titleOverride: null, artistOverride: null, albumOverride: null, artworkOverride: null,
@@ -57,12 +57,10 @@ function detail(sourceKind: "local-file" | "youtube-video"): MusicInspectorDetai
 }
 
 describe("music review helpers", () => {
-  it("uses the duration learned on first playback before a stale Review item refreshes", () => {
-    expect(musicReviewDurationMs(null, 96_000, null)).toBe(96_000);
-    expect(musicReviewDurationMs(null, 96_000, 94_000)).toBe(96_000);
-    expect(musicReviewDurationMs(97_000, 96_000, 94_000)).toBe(97_000);
-    expect(musicReviewDurationMs(null, null, 94_000)).toBe(94_000);
-    expect(musicReviewDurationMs(null, null, null)).toBe(0);
+  it("prefers the live duration over the saved one", () => {
+    expect(musicReviewDurationMs(null, 96_000)).toBe(96_000);
+    expect(musicReviewDurationMs(97_000, 96_000)).toBe(97_000);
+    expect(musicReviewDurationMs(null, null)).toBe(0);
   });
 
   it("defaults unsafe stored autoplay values", () => {
@@ -93,7 +91,7 @@ describe("music review helpers", () => {
     youtubeDetail.item.youtubeVideoId = "abcDEF_1234";
 
     expect(await musicReviewArtworkDataUrl(youtubeDetail, [])).toBe("youtube:abcDEF_1234");
-    expect(musicYouTubeThumbnailDataUrl).toHaveBeenCalledWith("abcDEF_1234");
+    expect(musicYouTubeThumbnailDataUrl).toHaveBeenCalledWith("abcDEF_1234", "small");
 
     youtubeDetail.item.artworkOverride = managedArtwork;
     expect(await musicReviewArtworkDataUrl(youtubeDetail, [])).toBe(`asset:${managedArtwork}`);

@@ -34,6 +34,7 @@
   import PanelRight from "@lucide/svelte/icons/panel-right";
   import Plus from "@lucide/svelte/icons/plus";
   import Search from "@lucide/svelte/icons/search";
+  import Settings from "@lucide/svelte/icons/settings";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import Smile from "@lucide/svelte/icons/smile";
   import UserRound from "@lucide/svelte/icons/user-round";
@@ -56,7 +57,7 @@
   import WelcomePhoneGroupDialog from "$lib/components/vault/welcome/WelcomePhoneGroupDialog.svelte";
   import WelcomePhoneTabs from "$lib/components/vault/welcome/WelcomePhoneTabs.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
-  import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
+  import WelcomeProjectViewCrumb from "$lib/components/vault/welcome/WelcomeProjectViewCrumb.svelte";
   import WelcomeTabMenus from "$lib/components/vault/welcome/WelcomeTabMenus.svelte";
   import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { getEventColor } from "$lib/calendar/utils";
@@ -148,8 +149,8 @@
   const MESSAGE_AVATAR_SIZE = 34;
   const PICKER_AVATAR_SIZE = 28;
   const STRIP_AVATAR_SIZE = 20;
-  /** The width the workspace's global actions keep at the top right, as `--chat-global-actions-width` sets it. */
-  const GLOBAL_ACTIONS_REM = 6.5;
+  /** The width the workspace's global actions keep at the top right, as `--chat-global-actions-width` sets it inside a project. */
+  const GLOBAL_ACTIONS_REM = 8.5;
   /** A header action button, the gap between header actions, their icons, and the header's end padding beside a thread column. */
   const HEADER_ACTION_REM = 1.75;
   const HEADER_ACTION_GAP_REM = 0.25;
@@ -525,6 +526,7 @@
               <ProjectAvatar place={{ name: projectName, color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
               <span class="truncate">{projectName}</span>
             </span>
+            <WelcomeProjectViewCrumb view="chat" />
             <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
             <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:channel") && "bg-accent")} data-scene-hover="crumb:channel">
               <Hash size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
@@ -533,7 +535,6 @@
             </span>
           </span>
           <span class="flex-1"></span>
-          <WelcomeProjectViews active="chat" />
           <span class={cn("header-button", hovered("folder") && "hovered")} data-scene-hover="folder"><FolderOpen size={HEADER_ACTION_ICON_SIZE} /></span>
           <span class={cn("members h-7 rounded-md", hovered("members") && "hovered")} data-scene-hover="members">
             {@render membersIcon()}
@@ -626,6 +627,7 @@
           ><SquareArrowOutUpRight size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
         {/if}
         <span class={cn("header-button", hovered("action:settings") && "hovered")} data-scene-hover="action:settings"><Settings2 size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
+        <span class="header-button"><Settings size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
       </span>
     {/if}
   </div>

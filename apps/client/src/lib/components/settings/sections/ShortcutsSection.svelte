@@ -45,7 +45,7 @@
 <div class="flex h-full min-h-0 flex-col gap-4">
   <div class="shrink-0">
     <label class="relative block">
-      <span class="sr-only">{t("settings.shortcuts.search")}</span>
+      <span class="sr-only">{t("shortcutList.search")}</span>
       <Search
         size={14}
         strokeWidth={1.8}
@@ -57,13 +57,13 @@
         type="search"
         bind:value={search}
         data-shortcuts-search-input="true"
-        placeholder={t("settings.shortcuts.search")}
+        placeholder={t("shortcutList.search")}
         class="field w-full pl-8 pr-8 text-[0.866667rem] text-foreground"
       />
       {#if hasSearch}
         <button
           type="button"
-          aria-label={t("settings.shortcuts.clearSearch")}
+          aria-label={t("shortcutList.clearSearch")}
           onclick={() => { search = ""; }}
           class="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
@@ -77,7 +77,7 @@
     <div bind:this={shortcutsScrollEl} use:scrollEdgeFadeAction class="hide-scrollbar h-full overflow-y-auto pr-1">
       {#if filteredGroups.length === 0}
         <div class="px-1 py-6 text-[0.866667rem] text-muted-foreground">
-          {t("settings.shortcuts.noResults")}
+          {t("shortcutList.noResults")}
         </div>
       {/if}
 

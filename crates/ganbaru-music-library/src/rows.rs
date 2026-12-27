@@ -1,11 +1,21 @@
 use super::models::*;
 use ganbaru_music::error::{MusicLibraryError, MusicLibraryResult};
+use ganbaru_sync::domains::music::spotify_track_id;
 
 fn parse_enum<T>(value: &str, field: &str) -> MusicLibraryResult<T>
 where
     T: for<'a> TryFrom<&'a str, Error = String>,
 {
     T::try_from(value).map_err(|message| MusicLibraryError::validation(field, message))
+}
+
+pub(crate) fn resolution_state(
+    stored: Option<&str>,
+) -> MusicLibraryResult<Option<MusicYouTubeResolutionState>> {
+    stored
+        .map(MusicYouTubeResolutionState::from_stored)
+        .transpose()
+        .map_err(|message| MusicLibraryError::validation("youtubeResolutionState", message))
 }
 
 fn parse_bool(value: i64, field: &str) -> MusicLibraryResult<bool> {
@@ -26,6 +36,7 @@ pub(crate) struct MusicLibraryItemRow {
     pub source_kind: String,
     pub media_kind: String,
     pub youtube_video_id: Option<String>,
+    pub spotify_image_id: Option<String>,
     pub original_title: String,
     pub original_artist: String,
     pub original_album: String,
@@ -52,23 +63,18 @@ impl TryFrom<MusicLibraryItemRow> for MusicLibraryItem {
     fn try_from(row: MusicLibraryItemRow) -> MusicLibraryResult<Self> {
         Ok(Self {
             id: row.id,
+            spotify_track_id: spotify_track_id(&row.identity_key).map(str::to_string),
             identity_key: row.identity_key,
             source_kind: parse_enum(&row.source_kind, "sourceKind")?,
             media_kind: parse_enum(&row.media_kind, "mediaKind")?,
             youtube_video_id: row.youtube_video_id,
+            spotify_image_id: row.spotify_image_id,
             original_title: row.original_title,
             original_artist: row.original_artist,
             original_album: row.original_album,
             original_track_number: row.original_track_number,
             original_artwork_identity: row.original_artwork_identity,
-            youtube_resolution_state: row
-                .youtube_resolution_state
-                .as_deref()
-                .map(MusicYouTubeResolutionState::try_from)
-                .transpose()
-                .map_err(|message| {
-                    MusicLibraryError::validation("youtubeResolutionState", message)
-                })?,
+            youtube_resolution_state: resolution_state(row.youtube_resolution_state.as_deref())?,
             title_override: row.title_override,
             artist_override: row.artist_override,
             album_override: row.album_override,
@@ -162,6 +168,7 @@ pub(crate) struct MusicPlaylistPlaybackRow {
     pub identity_key: String,
     pub source_kind: String,
     pub youtube_video_id: Option<String>,
+    pub spotify_image_id: Option<String>,
     pub youtube_resolution_state: Option<String>,
     pub title: String,
     pub original_artwork_identity: Option<String>,
@@ -188,14 +195,12 @@ impl TryFrom<MusicPlaylistPlaybackRow> for MusicPlaylistPlaybackEntry {
         Ok(Self {
             membership_id: row.membership_id,
             item_id: row.item_id,
+            spotify_track_id: spotify_track_id(&row.identity_key).map(str::to_string),
             identity_key: row.identity_key,
             source_kind: parse_enum(&row.source_kind, "sourceKind")?,
             youtube_video_id: row.youtube_video_id,
-            youtube_resolution_state: row
-                .youtube_resolution_state
-                .as_deref()
-                .map(|value| parse_enum(value, "youtubeResolutionState"))
-                .transpose()?,
+            spotify_image_id: row.spotify_image_id,
+            youtube_resolution_state: resolution_state(row.youtube_resolution_state.as_deref())?,
             title: row.title,
             original_artwork_identity: row.original_artwork_identity,
             artwork_override: row.artwork_override,
@@ -260,6 +265,7 @@ pub(crate) struct MusicItemListRow {
     pub source_collection_ids_json: String,
     pub original_artwork_identity: Option<String>,
     pub artwork_override: Option<String>,
+    pub spotify_image_id: Option<String>,
     pub youtube_resolution_state: Option<String>,
     pub duration_ms: Option<i64>,
     pub availability: String,
@@ -316,11 +322,8 @@ impl TryFrom<MusicItemListRow> for MusicItemListEntry {
             )?,
             original_artwork_identity: row.original_artwork_identity,
             artwork_override: row.artwork_override,
-            youtube_resolution_state: row
-                .youtube_resolution_state
-                .as_deref()
-                .map(|value| parse_enum(value, "youtubeResolutionState"))
-                .transpose()?,
+            spotify_image_id: row.spotify_image_id,
+            youtube_resolution_state: resolution_state(row.youtube_resolution_state.as_deref())?,
             duration_ms: row.duration_ms,
             availability: parse_enum(&row.availability, "availability")?,
             review_state: parse_enum(&row.review_state, "reviewState")?,

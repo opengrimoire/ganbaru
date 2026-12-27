@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ApprovalSubject, ApprovalSubjectKind } from "$lib/chat/contracts";
+  import { revealHiddenCharacters } from "$lib/chat/composer/hidden-characters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
   /** The exact command, path, or other target an approval acts on, shown before any decision. */
@@ -21,8 +22,8 @@
 
 <div class="approval-subject" data-testid="approval-subject">
   <small>{subjectLabel(subject.kind)}</small>
-  <pre>{subject.text}</pre>
-  {#if subject.location}<small>{t("chat.composer.approvalSubjectLocation", subject.location)}</small>{/if}
+  <pre>{revealHiddenCharacters(subject.text)}</pre>
+  {#if subject.location}<small>{t("chat.composer.approvalSubjectLocation", revealHiddenCharacters(subject.location))}</small>{/if}
   {#if subject.truncated}<small>{t("chat.composer.approvalSubjectTruncated")}</small>{/if}
 </div>
 

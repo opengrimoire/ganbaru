@@ -20,7 +20,7 @@ const request: CalendarPreviewRequest = {
 function response() {
   const event: DbCalendarEvent = {
     id: "edited", title: "Edited", start_time: "2024-03-11T13:00:00Z", end_time: "2024-03-11T14:00:00Z",
-    timezone: "America/New_York", calendar_id: "calendar", project_id: null, environment_id: null, playlist_id: null,
+    timezone: "America/New_York", calendar_id: "calendar", project_id: null, project_group_id: null, environment_id: null, playlist_id: null,
     color: null, rrule: null, notifications: null, exceptions: null, repeat_until: null,
     all_day: 0, location: "", has_call_link: 0, meeting_enabled: 0, transparency: "opaque", status: "confirmed",
     local_rsvp_status: null, created_at: "2024-03-01T09:00:00Z", rdate: null, rhythm_kind: null,

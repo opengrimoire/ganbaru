@@ -47,7 +47,10 @@ fn music_transfer_m3u_preserves_titles_unicode_and_rejects_external_urls() {
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0].title.as_deref(), Some("Quiet rain"));
     assert_eq!(entries[0].value, "Álbum/Rain.flac");
-    assert_eq!(entries[1].video_id.as_deref(), Some("abcdefghi01"));
+    assert_eq!(
+        entries[1].link,
+        Some(codec::M3uLink::YouTubeVideo("abcdefghi01".to_string()))
+    );
     assert!(entries[2].unsupported);
     assert_eq!(
         codec::local_identity("root", "Album\\Rain.flac"),
@@ -57,6 +60,85 @@ fn music_transfer_m3u_preserves_titles_unicode_and_rejects_external_urls() {
         codec::local_identity("root", "Album/Rain.flac"),
         codec::local_identity("root", "album/rain.flac")
     );
+}
+
+#[test]
+fn music_transfer_m3u_reads_song_links_of_spotify_and_refuses_its_other_pages() {
+    let song = codec::M3uLink::SpotifyTrack("4uLU6hMCjMI75M1A2tKUQC".to_string());
+    for line in [
+        "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
+        "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=0123456789abcdef",
+        "https://open.spotify.com/intl-es/track/4uLU6hMCjMI75M1A2tKUQC",
+    ] {
+        let entries = codec::parse_m3u(line).unwrap();
+        assert_eq!(entries[0].link.as_ref(), Some(&song), "{line}");
+        assert!(!entries[0].unsupported);
+    }
+    for line in [
+        "https://open.spotify.com/album/4uLU6hMCjMI75M1A2tKUQC",
+        "https://open.spotify.com/track/short",
+        "https://open.spotify.com/track",
+        "https://open.spotify.com.example.org/track/4uLU6hMCjMI75M1A2tKUQC",
+    ] {
+        let entries = codec::parse_m3u(line).unwrap();
+        assert_eq!(entries[0].link, None, "{line}");
+        assert!(entries[0].unsupported, "{line}");
+    }
+}
+
+#[test]
+fn music_transfer_carries_spotify_songs_through_both_formats() {
+    crate::test_support::block_on(async {
+        const SONG: &str = "4uLU6hMCjMI75M1A2tKUQC";
+        const COVER: &str = "ab67616d00001e0215ebbedaacef61af244262a8";
+        const LINK: &str = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC";
+        let from = super::pool().await;
+        let list = MusicTransferSource {
+            contents: format!("#EXTM3U\n#EXTINF:-1,Named here\n{LINK}\n"),
+            ..source()
+        };
+        let preview = transfer::preview(&from, &list, &[]).await.unwrap();
+        assert_eq!((preview.spotify_count, preview.youtube_count), (1, 0));
+        assert_eq!(preview.unsupported_count, 0);
+        let commit = reviewed(&from, list, "list").await;
+        transfer::commit(&from, commit, &[]).await.unwrap();
+        let playlist_id: String = sqlx::query_scalar("SELECT id FROM music_playlists")
+            .fetch_one(&from)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE music_library_items SET spotify_image_id = ?")
+            .bind(COVER)
+            .execute(&from)
+            .await
+            .unwrap();
+
+        let export = |format| MusicTransferExport {
+            playlist_ids: vec![playlist_id.clone()],
+            format,
+        };
+        let m3u = transfer::export(&from, &export(MusicTransferFormat::M3u8), &[])
+            .await
+            .unwrap();
+        assert!(m3u.contains(LINK), "{m3u}");
+        let json = transfer::export(&from, &export(MusicTransferFormat::Json), &[])
+            .await
+            .unwrap();
+
+        let to = super::pool().await;
+        let document = MusicTransferSource {
+            contents: json,
+            ..source()
+        };
+        let commit = reviewed(&to, document, "document").await;
+        transfer::commit(&to, commit, &[]).await.unwrap();
+        let item = super::queries::inspector_detail(&to, &format!("music-spotify-{SONG}"))
+            .await
+            .unwrap()
+            .item;
+        assert_eq!(item.spotify_track_id.as_deref(), Some(SONG));
+        assert_eq!(item.spotify_image_id.as_deref(), Some(COVER));
+        assert_eq!(item.original_title, "Named here");
+    });
 }
 
 #[test]

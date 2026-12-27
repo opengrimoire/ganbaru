@@ -8,13 +8,14 @@ import {
   musicArtworkAssetDataUrl,
   musicArtworkImageDataUrl,
   musicEmbeddedArtworkDataUrl,
+  musicSpotifyCoverDataUrl,
   musicYouTubeThumbnailDataUrl,
 } from "$lib/music/library/artwork-cache";
 import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
 import { orderMusicPlaylists } from "$lib/music/playlists/order";
 import { sidecarArtworkRelativePath } from "$lib/music/artwork-identity";
 import { resolveLocalMusicPath } from "$lib/music/platform-paths";
-import { localFileSourceFromPath, parseMusicSourceInput, type MusicSource } from "./sources";
+import { localFileSourceFromPath, spotifyTrackSourceFromId, youtubeVideoSourceFromId, type MusicSource } from "./sources";
 
 export function parseMusicReviewAutoplay(value: unknown): boolean {
   return value === true;
@@ -23,10 +24,9 @@ export function parseMusicReviewAutoplay(value: unknown): boolean {
 /** Uses newly learned playback metadata while a retained Review item is still stale. */
 export function musicReviewDurationMs(
   liveDurationMs: number | null,
-  learnedDurationMs: number | null,
   savedDurationMs: number | null,
 ): number {
-  for (const durationMs of [liveDurationMs, learnedDurationMs, savedDurationMs]) {
+  for (const durationMs of [liveDurationMs, savedDurationMs]) {
     if (durationMs !== null && Number.isFinite(durationMs) && durationMs > 0) return durationMs;
   }
   return 0;
@@ -38,7 +38,10 @@ export function musicReviewSource(
 ): MusicSource | null {
   const item = detail.item;
   if (item.sourceKind === "youtube-video" && item.youtubeVideoId) {
-    return parseMusicSourceInput(`https://www.youtube.com/watch?v=${item.youtubeVideoId}`).source;
+    return youtubeVideoSourceFromId(item.youtubeVideoId);
+  }
+  if (item.sourceKind === "spotify-track" && item.spotifyTrackId) {
+    return spotifyTrackSourceFromId(item.spotifyTrackId, { imageId: item.spotifyImageId });
   }
   const availableLocation = detail.locations.find((location) => location.availability === "available");
   if (!availableLocation) return null;
@@ -63,8 +66,9 @@ export function musicReviewArtworkDataUrl(
     return musicArtworkAssetDataUrl(detail.item.artworkOverride);
   }
   if (detail.item.sourceKind === "youtube-video" && detail.item.youtubeVideoId) {
-    return musicYouTubeThumbnailDataUrl(detail.item.youtubeVideoId);
+    return musicYouTubeThumbnailDataUrl(detail.item.youtubeVideoId, "small");
   }
+  if (detail.item.spotifyImageId) return musicSpotifyCoverDataUrl(detail.item.spotifyImageId);
   const source = musicReviewSource(detail, bindings);
   if (!source || source.kind !== "local-file") return Promise.resolve(null);
   if (source.artworkPath) return musicArtworkImageDataUrl(source.artworkPath);

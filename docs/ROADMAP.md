@@ -14,7 +14,7 @@ The repository has a substantial local desktop and Android foundation:
 - Notes with pages, blocks, databases, templates, links, comments, assets, history, and transfer workflows.
 - Quick notes, English and Spanish localization, profiles, and customizable themes.
 - Project channels over durable native coding-agent sessions, with workspace tools, terminals, checkpoints, review, and per-channel agent access.
-- Local Music libraries and playlists with desktop and Android playback, plus YouTube integration.
+- Local Music libraries and playlists with desktop and Android playback, plus YouTube and Spotify on desktop.
 - Chromium website blocking, desktop application blocking, and consented Android application enforcement.
 - An adaptive Android shell covering the main features, portable backup and restore, and notifications.
 - Device sync between one person's desktop and Android devices, with physical multi-device acceptance pending:
@@ -93,7 +93,7 @@ See [Chat](features/chat/README.md), [AI integration](features/ai/README.md), an
 ### Music and the distraction blocker
 
 - Complete local library repair and assignment workflows and Android background playback reliability.
-- Redesign YouTube interaction so Ganbaru never obscures or disables required embedded-player controls.
+- Finish physical acceptance of YouTube and Spotify playback in browser tabs, then decide how Android plays them.
 - Complete blocking rule coverage, diagnostics, and false-positive recovery across platforms.
 
 See [Music](features/music/README.md) and [Distraction blocker](features/distractions/README.md).
@@ -119,6 +119,10 @@ Reviewable planning proposals, task-linked agent runs, assignment and review wor
 ### General BYOK assistants and external access
 
 Hosted and local BYOK assistants use the same agent, permission, and provenance model. A separately authorized external MCP service follows the same model. Native coding-provider trust is never reused as general Ganbaru authority. See [AI integration](features/ai/README.md).
+
+### Native desktop interface
+
+A rewrite of the desktop interface in Rust with GPUI, on the existing domain crates and vault format. A prototype of the Notes editor and the Chat timeline comes first, and the goal is to start it in the months after December 2026. Android stays on Tauri and Svelte until its path is decided. See [the GPUI plan](gpui/README.md).
 
 ### Additional platforms and interoperability
 

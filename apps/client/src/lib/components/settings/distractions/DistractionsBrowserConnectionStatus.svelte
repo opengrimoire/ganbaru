@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import CircleCheck from "@lucide/svelte/icons/circle-check";
   import BrowserExtensionSteps from "./BrowserExtensionSteps.svelte";
-  import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { appSessionStartedAt } from "$lib/stores/app-session";
   import { getDistractionsExtensionConnection } from "$lib/stores/distractions-extension-status.svelte";
+
+  /** Shows only while the browser extension is not connected, or when Ganbaru cannot tell. */
 
   const EXTENSION_STARTUP_GRACE_MS = 45_000;
   const EXTENSION_STARTUP_PENDING_REASONS = new Set([
@@ -22,8 +22,8 @@
   let stepsOpen = $state(false);
 
   const extensionStatus = $derived(extensionConnection.status);
-  const extensionStatusLoading = $derived(extensionConnection.loading);
   const extensionStatusError = $derived(extensionConnection.error);
+  /** The extension reports every 30 seconds, so a silent one is not a problem yet right after the app starts. */
   const extensionStatusWaitingForFirstConnection = $derived.by(() => {
     if (!extensionStatus || extensionStatus.connected) return false;
     if (!extensionStatus.reason || !EXTENSION_STARTUP_PENDING_REASONS.has(extensionStatus.reason)) {
@@ -64,19 +64,7 @@
     copy={`${t("settings.distractions.extension.unavailable")}: ${extensionStatusError}`}
     onRetry={retryExtensionStatus}
   />
-{:else if !extensionStatus && extensionStatusLoading}
-  <div class={NOTICE_CLASS}><Loading layout="inline" showLabel label={t("settings.distractions.extension.checking")} /></div>
-{:else if extensionStatusWaitingForFirstConnection}
-  <div class={NOTICE_CLASS}><Loading layout="inline" showLabel label={t("settings.distractions.extension.waiting")} /></div>
-{:else if extensionStatus?.connected}
-  <Notice
-    class={NOTICE_CLASS}
-    icon={CircleCheck}
-    role="status"
-    copy={false}
-    message={t("settings.distractions.extension.connected")}
-  />
-{:else if extensionStatus}
+{:else if extensionStatus && !extensionStatus.connected && !extensionStatusWaitingForFirstConnection}
   <Notice
     class={NOTICE_CLASS}
     tone="warning"

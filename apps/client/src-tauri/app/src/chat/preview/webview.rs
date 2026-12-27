@@ -4,6 +4,23 @@ use super::navigation::*;
 use super::persistence::{bounded_preview_title, bounded_preview_url, spawn_tab_persister};
 use super::*;
 use std::collections::BTreeSet;
+use tauri::webview::PageLoadEvent;
+
+/// The address of the document a tab shows after a page load event.
+///
+/// `Started` arrives when the new document replaces the old one, so its address is the document on
+/// screen. `Finished` can report the address of a navigation that is still pending, so it leaves
+/// `committed` as it is. This follows the event order of wry 0.57; check it when wry is updated.
+pub(super) fn committed_page(
+    event: PageLoadEvent,
+    reported: &reqwest::Url,
+    committed: &reqwest::Url,
+) -> reqwest::Url {
+    match event {
+        PageLoadEvent::Started => reported.clone(),
+        PageLoadEvent::Finished => committed.clone(),
+    }
+}
 
 pub(super) async fn create_child_browser_webview(
     app: &tauri::AppHandle,
@@ -12,7 +29,7 @@ pub(super) async fn create_child_browser_webview(
     url: reqwest::Url,
     bounds: BrowserTabBounds,
 ) -> ChatResult<BrowserTabRead> {
-    use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+    use tauri::webview::{NewWindowResponse, WebviewBuilder};
     let label = preview_label(&request.tab_id);
     let (working_folder_id, data_directory) =
         super::data_store::preview_data_directory(app, pool, &request.thread_id).await?;
@@ -59,13 +76,14 @@ pub(super) async fn create_child_browser_webview(
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .on_page_load(move |_, payload| {
-            if payload.event() == PageLoadEvent::Finished
-                && let Ok(mut committed) = loaded_url.lock()
-            {
-                *committed = payload.url().clone();
-            }
+            let Ok(shown) = loaded_url.lock().map(|mut committed| {
+                *committed = committed_page(payload.event(), payload.url(), &committed);
+                committed.clone()
+            }) else {
+                return;
+            };
             manager.update_from_page(&loading_tab, |read| {
-                read.current_url = bounded_preview_url(payload.url());
+                read.current_url = bounded_preview_url(&shown);
                 read.loading = payload.event() == PageLoadEvent::Started;
             });
         })

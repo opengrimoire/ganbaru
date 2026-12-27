@@ -10,7 +10,9 @@ The title-bar control opens the collection as a centered modal on desktop. The b
 
 The collection has the views All, one per tag in order, search, Archive, and Trash. Archive and Trash do not filter by tag.
 
-In the collection, a digit selects All or one of the first nine tag views, and the workspace tab stepping shortcuts step through them. The new item shortcut (Ctrl+N, Cmd+N on macOS) opens a new note. Workspace shortcuts behind the open panel stay inactive.
+In the collection, a digit selects All or one of the first nine tag views, and the workspace tab stepping shortcuts step through them. Workspace shortcuts behind the open panel stay inactive.
+
+Ctrl+Q opens a new note from anywhere in the app. With the collection closed, only the editor of the new note shows, over the current view. With a note open, the shortcut saves that note and starts another. A future macOS build needs another shortcut, because Cmd+Q quits apps there.
 
 ### Tags
 
@@ -22,7 +24,7 @@ A note has at most one tag. Tag names are unique without regard to case. Each ta
 - Tags can be renamed, recolored, given another background, reordered, or deleted after confirmation.
 - Deleting a tag keeps its notes and clears the tag from them.
 
-The view row shows All first, then each tag in its color. Tags reorder by drag or from their menu. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
+The view row shows All first, then each tag in its color. On desktop, a button after the last tag adds one. Tags that do not fit the row collapse into a button that lists every tag and adds new ones. Tags reorder by drag or from their menu. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
 
 The tag picker on a card or in the editor can also create a tag and assign it at once. Tag colors apply as follows:
 
@@ -51,11 +53,13 @@ Several notes can be selected to act on them together, with a touch hold on phon
 
 Search uses a local, rebuildable full-text index of titles, bodies, and checklist items. A note matches when every typed word starts a word in it, ignoring case and accents.
 
+On desktop, typing in the open collection starts a search without opening the field first, except for digits, which select views. Ctrl+F also opens the search. While the search field is open, it takes the room of the Archive, Trash, and close buttons, and Escape closes it.
+
 ## Editor
 
 The editor has an optional title and one multiline body. The body supports two heading sizes, bold, italic, underline, and clear formatting. Headings apply to whole lines. Paste keeps supported text and formatting, and flattens or drops links, lists, media, and raw HTML.
 
-On phones the editor fills the screen in the note color, with a toolbar above the keyboard. On desktop the editor is a dialog with the same actions in its footer. A copy action saves the note first, then continues editing an unpinned copy.
+On phones the editor fills the screen in the note color, with a toolbar above the keyboard. On desktop the editor is a dialog with the same actions in its footer. Duplicate saves the note first, then continues editing an unpinned copy. Copy text puts the body and checklist text on the clipboard, without the title. Cards and the selection bar have the same action; several notes are separated by a blank line.
 
 ### Checklists
 

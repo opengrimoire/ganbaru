@@ -39,6 +39,7 @@ use crate::exclusion;
 use crate::log::{self, seq_i64, stored_u64};
 use crate::records;
 
+mod child_pointer;
 mod contest;
 mod contest_view;
 mod engine;
@@ -411,6 +412,8 @@ pub(crate) struct ChildAnchorPointer {
     pub(crate) device_id: String,
     /// The child's epoch its handover opened.
     pub(crate) epoch: u32,
+    /// The revision of this log that recorded the pointer.
+    pub(crate) recorded: u64,
 }
 
 /// The person and device that founded a member child space.
@@ -1665,9 +1668,10 @@ impl AuthState {
         Ok(())
     }
 
-    /// Whether `record`, a child anchor entry, follows: a live device of a live member points a
-    /// member child space this log binds at itself, for a child epoch above the one the bind
-    /// points at. Whether the child's log hands its anchor to that device is the anchor's
+    /// Whether `record`, a child anchor entry, follows: a member child space this log binds is
+    /// pointed at a live device of a live member, for a child epoch above the one the bind points
+    /// at, by that device or by a live device of the person the bind points at now. Whether the
+    /// child's log hands its anchor to the device, and which of the two signs, is the anchor's
     /// question when it sequences the entry, see [`verify_child_anchor_claim`].
     fn check_child_anchor(
         &self,
@@ -1677,13 +1681,19 @@ impl AuthState {
         if record.sequencing != Sequencing::Empty {
             return Err(ProposalRejection::Malformed);
         }
-        let (device_id, _) = self.signing_device(&record.proposal.proposal)?;
-        if device_id != pointer.device_id {
-            return Err(ProposalRejection::NotOwnDevice);
-        }
+        let (device_id, signer) = self.signing_device(&record.proposal.proposal)?;
         let bind = self
             .member_child_bind(&pointer.space)
             .ok_or(ProposalRejection::ChildNotBound)?;
+        let by_holder = self
+            .child_holder(&pointer.space)
+            .is_some_and(|(holder, _)| holder == signer.person);
+        if device_id != pointer.device_id && !by_holder {
+            return Err(ProposalRejection::NotOwnDevice);
+        }
+        if self.member_device(&pointer.device_id).is_none() {
+            return Err(ProposalRejection::HandoverConflict);
+        }
         if bind
             .anchor
             .as_ref()
@@ -2081,6 +2091,7 @@ impl AuthState {
                     bind.anchor = Some(ChildAnchorPointer {
                         device_id: pointer.device_id.clone(),
                         epoch: pointer.epoch,
+                        recorded: record.revision,
                     });
                 }
             }
@@ -2426,8 +2437,15 @@ fn kind_text(kind: DeviceKind) -> &'static str {
 /// sequences in, and returns the child anchor proposal to sequence. The claim and the proposal
 /// share one space, charter, and author; the proof's charter is the one the member child bind
 /// names; every record follows from that charter under the child's own rules; and the last one
-/// is the handover the pointer names, to a device the child holds with the key that signs the
-/// pointer. The proof is read here and kept nowhere, so the log never names the child's people.
+/// is the handover the pointer names, to a device that the child and the parent hold with the
+/// same key and that is live in the parent.
+///
+/// A log cut short at an older handover also follows from the charter, so the proof alone does
+/// not tell who anchors the child now. The signer therefore has to be one that
+/// [`AuthState::may_point_child`] names. A claim of another person who held the child in the
+/// proof conflicts with the pointer and waits, because the holder's own claim or departure can
+/// settle it. The proof is read here and kept nowhere, so the log never names the child's
+/// people.
 pub(crate) fn verify_child_anchor_claim<'a>(
     parent: &AuthState,
     claim: &'a SignedProposal,
@@ -2473,12 +2491,27 @@ pub(crate) fn verify_child_anchor_claim<'a>(
     {
         return Err(ProposalRejection::NotPermitted);
     }
+    let target = parent
+        .member_device(&pointer.device_id)
+        .ok_or(ProposalRejection::HandoverConflict)?;
     let held = child
         .devices
         .get(&pointer.device_id)
-        .is_some_and(|device| Some(device.device_key) == anchor.proposal.device_author());
+        .is_some_and(|device| device.device_key == target.device_key);
     if !held {
         return Err(ProposalRejection::NotOwnDevice);
+    }
+    let (signer_id, signer) = parent.signing_device(&anchor.proposal)?;
+    if !parent.may_point_child(&pointer.space, signer_id, &pointer.device_id) {
+        let held_child = child
+            .owners
+            .iter()
+            .any(|(_, owner)| *owner == signer.person);
+        return Err(if held_child {
+            ProposalRejection::HandoverConflict
+        } else {
+            ProposalRejection::NotOwnDevice
+        });
     }
     Ok(anchor)
 }

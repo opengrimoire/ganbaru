@@ -3,12 +3,14 @@ use crate::order::OrderPlacement;
 use crate::person::ParticipantKind;
 use crate::task_people::TaskPersonRole;
 use ganbaru_db::impl_sqlite_from_row;
+use ganbaru_sync::domains::projects::IMAGE_UNIT;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 #[derive(Default, Serialize)]
 pub struct ProjectsMutationRows {
     pub(crate) groups: Vec<ProjectGroupRow>,
+    pub(crate) event_defaults: Vec<EventDefaultsRow>,
     pub(crate) projects: Vec<ProjectRow>,
     pub(crate) sections: Vec<ProjectSectionRow>,
     pub(crate) statuses: Vec<ProjectStatusRow>,
@@ -130,6 +132,43 @@ impl_sqlite_from_row!(ProjectGroupRow {
     icon_enabled,
     order_key,
     collapsed,
+    created_at,
+    updated_at,
+});
+
+/// Event defaults of a project group, or of events without a project under a reserved id.
+#[derive(Serialize)]
+pub struct EventDefaultsRow {
+    pub(crate) id: String,
+    pub(crate) default_event_name: Option<String>,
+    pub(crate) default_event_time_mode: String,
+    pub(crate) default_event_duration_minutes: Option<i64>,
+    pub(crate) default_pomodoro_mode: String,
+    pub(crate) default_pomodoro_preset_key: Option<String>,
+    pub(crate) default_pomodoro_focus_minutes: Option<i64>,
+    pub(crate) default_pomodoro_short_break_minutes: Option<i64>,
+    pub(crate) default_pomodoro_long_break_minutes: Option<i64>,
+    pub(crate) default_pomodoro_long_break_after_focus_count: Option<i64>,
+    pub(crate) default_idle_settings_source: String,
+    pub(crate) default_idle_pause_enabled: i64,
+    pub(crate) default_idle_threshold_minutes: i64,
+    pub(crate) created_at: String,
+    pub(crate) updated_at: String,
+}
+impl_sqlite_from_row!(EventDefaultsRow {
+    id,
+    default_event_name,
+    default_event_time_mode,
+    default_event_duration_minutes,
+    default_pomodoro_mode,
+    default_pomodoro_preset_key,
+    default_pomodoro_focus_minutes,
+    default_pomodoro_short_break_minutes,
+    default_pomodoro_long_break_minutes,
+    default_pomodoro_long_break_after_focus_count,
+    default_idle_settings_source,
+    default_idle_pause_enabled,
+    default_idle_threshold_minutes,
     created_at,
     updated_at,
 });
@@ -803,6 +842,7 @@ impl_sqlite_from_row!(ProjectLinkableEventTaskRow {
 #[derive(Serialize)]
 pub struct ProjectsSnapshot {
     pub(crate) groups: Vec<ProjectGroupRow>,
+    pub(crate) event_defaults: Vec<EventDefaultsRow>,
     pub(crate) projects: Vec<ProjectRow>,
     pub(crate) sections: Vec<ProjectSectionRow>,
     pub(crate) statuses: Vec<ProjectStatusRow>,
@@ -1074,7 +1114,7 @@ pub struct ProjectsOptionalData {
     pub(crate) custom_emojis: Vec<ProjectCustomEmojiRow>,
 }
 
-/// The image of a project or group and the square shown from it. A new project or group has none, and shows its
+/// The image of a project or group and the square shown from it. Without one, the project or group shows its icon or its
 /// initials on its color.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1091,8 +1131,21 @@ pub struct ProjectImage {
     pub(crate) enabled: bool,
 }
 
+/// No image, with the crop an image starts from.
+impl Default for ProjectImage {
+    fn default() -> Self {
+        Self {
+            path: None,
+            center_x: IMAGE_UNIT / 2,
+            center_y: IMAGE_UNIT / 2,
+            zoom: IMAGE_UNIT,
+            enabled: true,
+        }
+    }
+}
+
 /// The icon a project or group can show on its color instead of its initials. A shown image wins over it.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectPictureIcon {
     /// A Lucide name, or `emoji:` followed by an emoji; `None` for none.
@@ -1107,6 +1160,10 @@ pub struct ProjectGroupCreate {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) color: Option<i64>,
+    #[serde(default)]
+    pub(crate) image: ProjectImage,
+    #[serde(default)]
+    pub(crate) icon: ProjectPictureIcon,
     #[serde(default)]
     pub(crate) placement: OrderPlacement,
 }
@@ -1133,6 +1190,10 @@ pub struct ProjectCreate {
     pub(crate) name: String,
     pub(crate) color: Option<i64>,
     #[serde(default)]
+    pub(crate) image: ProjectImage,
+    #[serde(default)]
+    pub(crate) icon: ProjectPictureIcon,
+    #[serde(default)]
     pub(crate) placement: OrderPlacement,
     pub(crate) default_event_name: Option<String>,
     pub(crate) default_event_time_mode: String,
@@ -1146,6 +1207,28 @@ pub struct ProjectCreate {
     pub(crate) default_idle_settings_source: String,
     pub(crate) default_idle_pause_enabled: bool,
     pub(crate) default_idle_threshold_minutes: i64,
+}
+
+/// New event defaults of a project group, or of events without a project when no group is named.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventDefaultsSave {
+    pub(crate) group_id: Option<String>,
+    pub(crate) default_event_name: Option<String>,
+    pub(crate) default_event_time_mode: String,
+    pub(crate) default_event_duration_minutes: Option<i64>,
+    pub(crate) default_pomodoro_mode: String,
+    pub(crate) default_pomodoro_preset_key: Option<String>,
+    pub(crate) default_pomodoro_focus_minutes: Option<i64>,
+    pub(crate) default_pomodoro_short_break_minutes: Option<i64>,
+    pub(crate) default_pomodoro_long_break_minutes: Option<i64>,
+    pub(crate) default_pomodoro_long_break_after_focus_count: Option<i64>,
+    pub(crate) default_idle_settings_source: String,
+    pub(crate) default_idle_pause_enabled: bool,
+    pub(crate) default_idle_threshold_minutes: i64,
+    pub(crate) music_assignments:
+        Option<Vec<ganbaru_music::assignments::MusicContextAssignmentDraft>>,
+    pub(crate) music_assignments_updated_at: Option<i64>,
 }
 
 /// A project field edit. The lifecycle status moves only through

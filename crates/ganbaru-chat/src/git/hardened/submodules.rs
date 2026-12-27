@@ -207,13 +207,13 @@ fn gitlink_paths(records: &[u8]) -> Result<BTreeSet<Vec<u8>>, GitRunError> {
 }
 
 #[cfg(unix)]
-fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, GitRunError> {
+pub(in crate::git) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, GitRunError> {
     use std::os::unix::ffi::OsStrExt;
     Ok(PathBuf::from(OsStr::from_bytes(bytes)))
 }
 
 #[cfg(not(unix))]
-fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, GitRunError> {
+pub(in crate::git) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, GitRunError> {
     std::str::from_utf8(bytes)
         .map(PathBuf::from)
         .map_err(|_| GitRunError::Configuration)

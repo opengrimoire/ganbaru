@@ -5,6 +5,8 @@ use super::{
 use crate::chat::revocation::tests::RecordingWake;
 use ganbaru_chat_contracts::models::ChatErrorCode;
 use ganbaru_chat_contracts::models::{ChatChannelId, ChatConversationId};
+use ganbaru_sync::manifest::vault::chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE};
+use ganbaru_sync_contracts::TableId;
 
 mod listing;
 mod memberships;
@@ -773,6 +775,102 @@ async fn deleting_an_archived_channel_takes_its_messages_and_wakes_the_drain() {
     .unwrap();
     assert_eq!(messages, 0);
     project_channel(&pool).await;
+}
+
+/// Records the space of one row, as its first sync does.
+async fn record_home(pool: &sqlx::SqlitePool, table: TableId, key: &str, space: &[u8; 16]) {
+    sqlx::query(
+        "INSERT OR IGNORE INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, membership, created_at_ms)
+         VALUES (?1, 'vault-1', 'personal', NULL, 'explicit', 0)",
+    )
+    .bind([1_u8; 16].as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT OR IGNORE INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, membership, created_at_ms)
+         VALUES (?1, 'vault-1', 'shared', ?2, 'explicit', 0)",
+    )
+    .bind(space.as_slice())
+    .bind([1_u8; 16].as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state) VALUES (?, ?, ?, 'live')",
+    )
+    .bind(i64::from(table.0))
+    .bind(key)
+    .bind(space.as_slice())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn deleting_a_synced_channel_takes_its_conversation() {
+    let pool = crate::chat::tests::repository::pool_with_thread().await;
+    let channel_id = design_channel(&pool, true).await;
+    record_home(&pool, CHANNELS_TABLE, channel_id.as_str(), &[2; 16]).await;
+    record_home(&pool, CONVERSATIONS_TABLE, "conversation:design", &[2; 16]).await;
+
+    delete_channel_and_wake(&pool, &channel_id, 1, &RecordingWake::default())
+        .await
+        .unwrap();
+
+    let conversations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_conversations WHERE id = 'conversation:design'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(conversations, 0);
+}
+
+#[tokio::test]
+async fn deleting_a_channel_keeps_a_conversation_of_another_space() {
+    let pool = crate::chat::tests::repository::pool_with_thread().await;
+    let design = design_channel(&pool, false).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE sync_apply_state SET applying = 1 WHERE singleton = 1;
+         INSERT INTO chat_channels
+            (id, project_id, conversation_id, name, archived_at, created_at, updated_at)
+         VALUES ('channel:extra', 'project-chat', 'conversation:design', 'extra', '{NOW}',
+                 '{NOW}', '{NOW}');
+         UPDATE sync_apply_state SET applying = 0 WHERE singleton = 1;"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    record_home(&pool, CHANNELS_TABLE, "channel:extra", &[2; 16]).await;
+    record_home(&pool, CHANNELS_TABLE, design.as_str(), &[3; 16]).await;
+    record_home(&pool, CONVERSATIONS_TABLE, "conversation:design", &[3; 16]).await;
+    let extra = ChatChannelId::new("channel:extra").unwrap();
+    let wake = RecordingWake::default();
+
+    let stale = delete_channel_and_wake(&pool, &extra, 2, &wake)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code, ChatErrorCode::StaleRevision);
+    delete_channel_and_wake(&pool, &extra, 1, &wake)
+        .await
+        .unwrap();
+
+    assert!(wake.woken());
+    assert_eq!(
+        read_channel(&pool, &extra).await.unwrap_err().code,
+        ChatErrorCode::NotFound
+    );
+    read_channel(&pool, &design).await.unwrap();
+    let messages: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_communication_messages WHERE item_id = 'item:design'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(messages, 1);
 }
 
 #[tokio::test]

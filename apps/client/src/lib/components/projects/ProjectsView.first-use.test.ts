@@ -3,6 +3,7 @@
 import { mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectsWorkspaceSnapshot } from "$lib/projects/types";
+import ProjectsView from "./ProjectsView.svelte";
 
 const backend = vi.hoisted(() => {
   let calls = 0;
@@ -81,7 +82,6 @@ describe("ProjectsView first use", () => {
   it("renders its header and stable frame while data is unresolved", async () => {
     target = document.createElement("div");
     document.body.append(target);
-    const { default: ProjectsView } = await import("./ProjectsView.svelte");
 
     component = mount(ProjectsView, { target });
     await tick();
@@ -98,5 +98,5 @@ describe("ProjectsView first use", () => {
       .not.toContain("No projects");
     expect(deferredComponents.viewCalls).toBe(0);
     expect(deferredComponents.optionalCalls).toBe(0);
-  }, 15_000);
+  });
 });

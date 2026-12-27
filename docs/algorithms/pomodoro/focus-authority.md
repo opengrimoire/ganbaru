@@ -74,6 +74,7 @@ Each device runs its own native owner and writes only its own runs, so Focus wor
 - A running row expires 10 minutes after its planned phase end. A paused row expires 30 minutes after the pause began. A device that goes silent thus stops blocking admission elsewhere.
 - The reading device compares expiry with its own clock, so clock skew between devices shortens or lengthens that window.
 - Activity is advisory. It never counts as activity evidence for this device.
+- The activity row carries the phases of the open run. The Calendar of other devices draws the run from them and counts its remaining time itself. It stops counting when the row expires.
 - There is no controller ownership and no remote control. A device never starts, stops, or retargets another device's run, and replication never causes native execution.
 
 ## Planned: companion freshness

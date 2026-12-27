@@ -74,6 +74,8 @@ pub enum CollaborationError {
     CodeAlreadyUsed(String),
     /// The pasted invitation code is the person's own.
     OwnCode(String),
+    /// The invitation names a space this person already owns.
+    AlreadyOwned(String),
     /// The request is malformed, for example an invitation id that is not 32 lowercase hex
     /// digits.
     InvalidRequest(String),

@@ -6,7 +6,6 @@ import {
   isProjectTaskViewType,
   isProjectViewType,
   projectViewAddOptions,
-  projectViewIdsMovedByStep,
   projectViewForType,
   projectViewsFor,
   resolveActiveProjectView,
@@ -104,13 +103,5 @@ describe("project views", () => {
     expect(reorderedProjectViewIds(VIEWS, "project-a", "list", "list", "before")).toBeNull();
     expect(reorderedProjectViewIds(VIEWS, "project-a", "other-list", "list", "before")).toBeNull();
     expect(reorderedProjectViewIds(VIEWS, "project-a", "removed", "list", "before")).toBeNull();
-  });
-
-  it("moves a view past its visible neighbor while hidden content views keep their place in the full order", () => {
-    const visible = projectViewsFor(VIEWS, "project-a", []);
-    expect(projectViewIdsMovedByStep(VIEWS, visible, "week", -1)).toEqual(["overview", "week", "list", "notes", "chat"]);
-    expect(projectViewIdsMovedByStep(VIEWS, visible, "list", 1)).toEqual(["overview", "notes", "week", "list", "chat"]);
-    expect(projectViewIdsMovedByStep(VIEWS, visible, "overview", -1)).toBeNull();
-    expect(projectViewIdsMovedByStep(VIEWS, visible, "week", 1)).toBeNull();
   });
 });

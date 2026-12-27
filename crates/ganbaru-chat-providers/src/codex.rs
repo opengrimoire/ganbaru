@@ -6,6 +6,7 @@ mod family;
 mod home;
 mod normalizer;
 mod organizational;
+mod permission_subject;
 mod protocol;
 mod sandbox_check;
 mod session;

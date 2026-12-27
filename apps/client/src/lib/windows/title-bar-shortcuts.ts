@@ -31,6 +31,7 @@ export type TitleBarShortcutAction =
   | "music-toggle"
   | "notifications-toggle"
   | "quick-notes-toggle"
+  | "quick-note-new"
   | "diagnostics-toggle"
   | "shortcut-help";
 
@@ -99,5 +100,6 @@ export function titleBarShortcutAction(
   if (key === "=" || key === "+") return "zoom-in";
   if (key === "-") return "zoom-out";
   if (key === "0") return "zoom-reset";
+  if (key === "q") return "quick-note-new";
   return null;
 }

@@ -7,7 +7,9 @@ use super::{
     DAY_MS, TempDir, access, admin, claimed_store, code_of, open_store, record, space_id, writer_id,
 };
 use crate::store::EpochStanding::{self, CatchUp, Closed, Current};
-use crate::store::{AdminChange, EpochPolicy, RelayStore, RetentionPolicy, StoreError};
+use crate::store::{
+    AdminChange, EpochPolicy, MAX_SPACE_EPOCH_ENTRY_BYTES, RelayStore, RetentionPolicy, StoreError,
+};
 use ganbaru_sync_contracts::{AdminKeyPair, RelayAccessKeyPair, RelayAccessPublicKey, SpaceId};
 use ganbaru_sync_network::protocol::relay::{
     MAX_RELAY_EPOCH_ENTRY_BYTES, RelayRefusalCode, RelayRepairDirection,
@@ -15,6 +17,8 @@ use ganbaru_sync_network::protocol::relay::{
 use std::time::Duration;
 
 const WINDOW_MS: i64 = 30 * DAY_MS;
+/// How many epochs of a test space have an access key, more than any test registers.
+const EPOCH_KEYS: u32 = 128;
 
 /// A space at epoch 1, its admin, and the access keys of its epochs.
 struct Space {
@@ -31,7 +35,9 @@ impl Space {
         let dir = TempDir::new();
         let space = space_id(1);
         let owner = admin();
-        let keys: Vec<RelayAccessKeyPair> = (1..=6).map(|epoch| access(&space, epoch)).collect();
+        let keys: Vec<RelayAccessKeyPair> = (1..=EPOCH_KEYS)
+            .map(|epoch| access(&space, epoch))
+            .collect();
         let store = claimed_store(&dir, RetentionPolicy::default(), space, &owner, &keys[0]).await;
         Self {
             dir,
@@ -59,6 +65,49 @@ impl Space {
             )
             .await
             .unwrap();
+    }
+
+    /// Registers `epoch` with `entry`.
+    async fn register_entry(
+        &self,
+        epoch: u32,
+        entry: &[u8],
+        now_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.store
+            .register_epoch(
+                &self.space,
+                epoch - 1,
+                epoch,
+                &self.key(epoch),
+                entry,
+                now_ms,
+            )
+            .await
+    }
+
+    /// Fills the space with entries of the largest size and returns the newest epoch.
+    async fn fill(&self, now_ms: i64) -> u32 {
+        let largest = vec![7; MAX_RELAY_EPOCH_ENTRY_BYTES];
+        let room = usize::try_from(MAX_SPACE_EPOCH_ENTRY_BYTES).unwrap() / largest.len();
+        let newest = u32::try_from(room).unwrap() + 1;
+        for epoch in 2..=newest {
+            self.register_entry(epoch, &largest, now_ms).await.unwrap();
+        }
+        newest
+    }
+
+    /// The epochs whose entries the relay keeps.
+    async fn kept(&self) -> Vec<u32> {
+        let mut kept = Vec::new();
+        loop {
+            let after = kept.last().copied().unwrap_or(0);
+            let page = self.store.epochs(&self.space, after).await.unwrap();
+            kept.extend(page.entries.into_iter().map(|(epoch, _)| epoch));
+            if !page.more {
+                return kept;
+            }
+        }
     }
 
     async fn repair(
@@ -188,6 +237,105 @@ async fn each_rotation_of_a_quick_series_has_its_own_window() {
             "{epoch}"
         );
     }
+}
+
+#[tokio::test]
+async fn an_entry_goes_once_no_credential_reads_it_and_its_access_key_stays() {
+    let mut space = Space::new().await;
+    space.register(2, 100).await;
+    space.register(3, 200).await;
+    space.register(4, 300).await;
+    space.store.sweep(100 + WINDOW_MS - 1).await.unwrap();
+    assert_eq!(space.kept().await, [2, 3, 4]);
+    space.store.sweep(100 + WINDOW_MS).await.unwrap();
+    assert_eq!(space.kept().await, [3, 4]);
+    for epoch in [2, 3] {
+        assert_eq!(
+            space.standing(epoch, 100 + WINDOW_MS).await,
+            CatchUp,
+            "{epoch}"
+        );
+        let page = space
+            .store
+            .catch_up_entry(&space.space, epoch, 0)
+            .await
+            .unwrap();
+        let next = epoch + 1;
+        assert_eq!(page.entries, [(next, format!("entry {next}").into_bytes())]);
+    }
+    space.store.sweep(300 + 2 * WINDOW_MS).await.unwrap();
+    assert_eq!(space.kept().await, [4]);
+    // A repair that keeps the stored key deletes nothing written under it, so the key is known.
+    let writer = writer_id(1);
+    let bytes = record(space.space, writer, 1, 4, 1, 32);
+    super::push_one(&space.store, &bytes, 400).await;
+    let key = space.key(4);
+    space.repair(4, &key, None, 0, 500).await.unwrap();
+    assert_eq!(
+        space
+            .store
+            .pull(&space.space, 4, &Default::default())
+            .await
+            .unwrap()
+            .records,
+        [bytes]
+    );
+    let key = space.key(2);
+    space.repair(2, &key, None, 0, 600).await.unwrap();
+    assert_eq!(space.standing(2, 600).await, Current);
+}
+
+#[tokio::test]
+async fn a_registration_past_the_entry_limit_is_refused_and_a_repeated_one_succeeds() {
+    let space = Space::new().await;
+    let newest = space.fill(100).await;
+    assert_eq!(
+        code_of(space.register_entry(newest + 1, b"one more", 200).await),
+        RelayRefusalCode::AuthorizationFull
+    );
+    assert_eq!(space.standing(newest, 200).await, Current);
+    assert_eq!(space.kept().await.len(), newest as usize - 1);
+    space.register_entry(newest, b"again", 200).await.unwrap();
+    // The ended windows make room again.
+    space
+        .register_entry(newest + 1, b"one more", 100 + WINDOW_MS)
+        .await
+        .unwrap();
+    assert_eq!(space.kept().await, [newest + 1]);
+}
+
+#[tokio::test]
+async fn an_admin_repairs_a_space_at_its_entry_limit() {
+    let mut space = Space::new().await;
+    let newest = space.fill(100).await;
+    let largest = vec![9; MAX_RELAY_EPOCH_ENTRY_BYTES];
+    let next = access(&space.space, newest + 1).public_key();
+    space
+        .repair(newest + 1, &next, Some(&largest), 0, 200)
+        .await
+        .unwrap();
+    assert_eq!(space.standing(newest + 1, 200).await, Current);
+    let key = space.key(2);
+    space
+        .repair(2, &key, Some(b"entry 2"), 0, 300)
+        .await
+        .unwrap();
+    assert_eq!(space.kept().await, [2]);
+    space.register(3, 400).await;
+    assert_eq!(space.kept().await, [2, 3]);
+}
+
+#[tokio::test]
+async fn ordinary_rotations_over_several_windows_are_never_refused() {
+    let space = Space::new().await;
+    let entry = vec![5; 128 * 1024];
+    for epoch in 2..=120_u32 {
+        space
+            .register_entry(epoch, &entry, i64::from(epoch) * DAY_MS)
+            .await
+            .unwrap();
+    }
+    assert_eq!(space.standing(119, 120 * DAY_MS).await, CatchUp);
 }
 
 #[tokio::test]

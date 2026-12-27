@@ -406,10 +406,7 @@ fn refuse_exceeded_project_configuration(
     launch: &ProviderConfigurationEntries,
     reads: &[ProviderConfigurationPath],
 ) -> ChatResult<()> {
-    let exceeded = launch
-        .exceeded_paths(reads)
-        .map(ProviderConfigurationPath::relative_path)
-        .collect::<Vec<_>>();
+    let exceeded = launch.exceeded_paths(reads).collect::<Vec<_>>();
     if exceeded.is_empty() {
         Ok(())
     } else {

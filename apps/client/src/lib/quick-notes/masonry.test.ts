@@ -3,6 +3,7 @@ import type { QuickNote } from "./types";
 import {
   applyQuickNoteGroupOrder,
   moveQuickNoteId,
+  quickNoteElementOrder,
   quickNoteMobileMasonryDensity,
   quickNoteMasonryInsertion,
   quickNoteMasonryLayout,
@@ -96,5 +97,16 @@ describe("Quick note group ordering", () => {
   it("moves keyboard reorders one slot and clamps at the edges", () => {
     expect(moveQuickNoteId(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
     expect(moveQuickNoteId(["a", "b", "c"], "c", 1)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("Quick note element order", () => {
+  it("keeps elements in place when only the visual order changes", () => {
+    expect(quickNoteElementOrder(["a", "b", "c"], ["c", "a", "b"])).toEqual(["a", "b", "c"]);
+  });
+
+  it("drops removed cards and enters new ones after their visual predecessor", () => {
+    expect(quickNoteElementOrder(["a", "b", "c"], ["new", "c", "a", "next"])).toEqual(["new", "a", "next", "c"]);
+    expect(quickNoteElementOrder([], ["a", "b"])).toEqual(["a", "b"]);
   });
 });

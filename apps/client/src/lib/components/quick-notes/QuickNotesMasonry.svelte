@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { EventColor } from "$lib/calendar/types";
   import type { QuickNote, QuickNotesCollection, QuickNoteTag } from "$lib/quick-notes/types";
   import {
     QUICK_NOTE_DESKTOP_MASONRY_DENSITY,
     QUICK_NOTE_MASONRY_MIN_CARD_WIDTH,
+    quickNoteElementOrder,
     quickNoteMasonryInsertion,
     quickNoteMasonryLayout,
     quickNoteMobileMasonryDensity,
@@ -85,6 +86,9 @@
     onToggleSelect?: (noteId: string) => void;
   } = $props();
 
+  /** How long cards need to come to rest after a layout change; a little over their 200 ms transition. */
+  const LAYOUT_REST_MS = 240;
+
   interface PendingPointer {
     pointerId: number;
     pointerType: string;
@@ -121,6 +125,8 @@
   let container = $state<HTMLDivElement | null>(null);
   let width = $state(0);
   let visualOrder = $state<string[]>([]);
+  /** The document order of the cards, which follows `visualOrder` only while no card moves. */
+  let elementOrder = $state<string[]>([]);
   let positions = $state<Record<string, MasonryPosition>>({});
   let layoutHeight = $state(0);
   let drag = $state<ActiveDrag | null>(null);
@@ -152,12 +158,15 @@
     if (changed) applyLayout();
   });
   let layoutScheduled = false;
-  const orderedNotes = $derived.by(() => {
+  const orderedNotes = $derived(notesInOrder(visualOrder));
+  const elementNotes = $derived(notesInOrder(elementOrder));
+
+  function notesInOrder(order: readonly string[]): QuickNote[] {
     const byId = new Map(notes.map((note) => [note.id, note]));
-    return visualOrder
+    return order
       .map((id) => byId.get(id))
       .filter((note): note is QuickNote => note !== undefined);
-  });
+  }
 
   function layoutWidth(): number {
     return width || container?.clientWidth || QUICK_NOTE_MASONRY_MIN_CARD_WIDTH;
@@ -487,6 +496,16 @@
     suppressClickFor = null;
   }
 
+  /** Puts the cards in the document in their visual order. A moved element loses focus, so focus is put back. */
+  async function alignElementOrder(): Promise<void> {
+    const focused = document.activeElement;
+    elementOrder = [...visualOrder];
+    await tick();
+    if (focused instanceof HTMLElement && container?.contains(focused) && document.activeElement !== focused) {
+      focused.focus({ preventScroll: true });
+    }
+  }
+
   function keyboardMove(noteId: string, direction: -1 | 1): void {
     const next = moveQuickNoteId(visualOrder, noteId, direction);
     if (next.every((id, index) => id === visualOrder[index])) return;
@@ -549,6 +568,15 @@
   $effect.pre(() => {
     const sourceOrder = notes.map((note) => note.id);
     if (!drag && sourceOrder.join("|") !== visualOrder.join("|")) visualOrder = sourceOrder;
+    const visual = visualOrder;
+    untrack(() => { elementOrder = quickNoteElementOrder(elementOrder, visual); });
+  });
+
+  // Keyboard and screen reader order follow the document, so it catches up as soon as the cards rest.
+  $effect(() => {
+    if (drag || settling || elementOrder.every((id, index) => id === visualOrder[index])) return;
+    const timer = setTimeout(() => void alignElementOrder(), LAYOUT_REST_MS);
+    return () => clearTimeout(timer);
   });
 
   $effect(() => {
@@ -558,11 +586,11 @@
 </script>
 
 <div bind:this={container} class="relative w-full" style="height: {layoutHeight}px;" role="list" oncontextmenu={blockMobileContextMenu}>
-  {#each orderedNotes as note (note.id)}
+  {#each elementNotes as note (note.id)}
     {@const position = positions[note.id]}
     <div
       use:measure={note.id}
-      class={`absolute left-0 top-0 ${animateLayout || drag || settling ? "will-change-transform" : ""} ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl outline-2 outline-offset-2 outline-primary" : ""}`}
+      class={`absolute left-0 top-0 ${animateLayout || drag || settling ? "will-change-transform" : ""} ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag || settling) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl outline-2 outline-offset-2 outline-primary" : ""}`}
       data-quick-note-id={note.id}
       data-quick-note-dragged={suppressClickFor === note.id || undefined}
       style={wrapperStyle(note.id, position)}

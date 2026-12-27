@@ -9,6 +9,6 @@ export const musicPlaylistRead = {
     total === null
       ? `${read} ${read === 1 ? "canción leída" : "canciones leídas"}`
       : `${read} de ${total} ${total === 1 ? "canción leída" : "canciones leídas"}`,
-  hidden: "Mantén la página de Spotify a la vista para continuar.",
+  hidden: "La lectura está en pausa hasta que abras tu navegador y dejes visible la página de Spotify.",
   shortLinkFailed: "No se pudo leer este enlace corto, así que ábrelo en tu navegador y pega la dirección a la que lleva.",
 } as const;

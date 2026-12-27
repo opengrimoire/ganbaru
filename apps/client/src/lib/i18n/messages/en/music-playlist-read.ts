@@ -7,6 +7,6 @@ export const musicPlaylistRead = {
   opening: "Opening the playlist…",
   reading: (read: number, total: number | null) =>
     total === null ? `${read} ${read === 1 ? "song" : "songs"} read` : `${read} of ${total} ${total === 1 ? "song" : "songs"} read`,
-  hidden: "Keep the Spotify page in view to go on.",
+  hidden: "Reading is paused until you open your browser and leave the Spotify page visible.",
   shortLinkFailed: "This short link could not be read, so open it in your browser and paste the address it leads to.",
 } as const;

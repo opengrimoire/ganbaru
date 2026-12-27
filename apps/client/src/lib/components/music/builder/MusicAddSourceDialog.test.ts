@@ -28,6 +28,12 @@ vi.mock("$lib/api/distractions", async (importOriginal) => ({
   })),
 }));
 
+/** Names each picture in its address, and fails for one id. */
+vi.mock("$lib/music/library/artwork-cache", () => ({
+  musicSpotifyCoverDataUrl: async (id: string) => id === "missing" ? null : `data:cover,${id}`,
+  musicYouTubeThumbnailDataUrl: async (id: string) => `data:thumbnail,${id}`,
+}));
+
 /** An observer that never reports, for the scene that jsdom cannot lay out. */
 class InertObserver {
   observe(): void {}
@@ -300,6 +306,24 @@ describe("MusicAddSourceDialog", () => {
     expect(dialog.textContent).toContain("Add to library");
   });
 
+  it("shows the picture of every song in view and the number of songs under the name", async () => {
+    const [first] = playlistPreview().tracks;
+    if (!first) throw new Error("missing song");
+    const tracks = Array.from({ length: 200 }, (_, index) => ({ ...first, trackId: `song-${index}`, imageId: index === 1 ? null : `cover-${index}` }));
+    const dialog = await openDialog(sourcesController({ resolveOnline: vi.fn(async () => playlistPreview({ tracks })) }));
+    typeLink(dialog, PLAYLIST_LINK);
+    clickButton(dialog, "Preview");
+    await vi.waitFor(() => expect(dialog.querySelector(".online-track img")).not.toBeNull());
+
+    expect(dialog.querySelector("[data-preview-details]")?.textContent).toBe("200 tracks");
+    expect(dialog.querySelector(".online-summary img")?.getAttribute("src")).toBe("data:cover,cover-0");
+    const rows = [...dialog.querySelectorAll(".online-track")];
+    expect(rows.length).toBeLessThan(20);
+    expect(rows.slice(0, 3).map((row) => row.querySelector("img")?.getAttribute("src") ?? null))
+      .toEqual(["data:cover,cover-0", null, "data:cover,cover-2"]);
+    expect(rows[1]?.querySelector("[data-online-picture] svg")).not.toBeNull();
+  });
+
   it("opens on the final content, never on a check of the browser", async () => {
     native.youtubeAccess = false;
     native.spotifyAccess = false;
@@ -335,7 +359,8 @@ describe("MusicAddSourceDialog", () => {
     [{ phase: "connecting" }, "Waiting for a browser", null],
     [{ phase: "reading", read: 0, total: null, hidden: false }, "Opening the playlist", null],
     [{ phase: "reading", read: 30, total: 60, hidden: false }, "30 of 60 songs read", "50"],
-    [{ phase: "reading", read: 30, total: 60, hidden: true }, "Keep the Spotify page in view", "50"],
+    [{ phase: "reading", read: 30, total: 60, hidden: true }, "leave the Spotify page visible", "50"],
+    [{ phase: "reading", read: 0, total: null, hidden: true }, "leave the Spotify page visible", "0"],
   ] as const)("follows the read at %j", async (resolutionProgress, text, value) => {
     const controller = sourcesController({ resolving: true, resolutionProgress });
     const dialog = await openDialog(controller);

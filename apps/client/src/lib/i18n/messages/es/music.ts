@@ -349,7 +349,7 @@ export const music = {
     addToLibrary: "Agregar a la biblioteca",
     knownDuplicates: (count: number) => `${count} ya ${count === 1 ? "existe" : "existen"} en tu biblioteca y se vincularán, no se duplicarán`,
     playlistReadStopped: {
-      hidden: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque la página de Spotify no estaba a la vista.`,
+      hidden: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque la página de Spotify no estaba visible.`,
       closed: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque la página de Spotify se cerró.`,
       changed: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque la lista de la página de Spotify cambió.`,
       stalled: (read: number, total: number) => `Solo se leyeron ${read} de ${total} canciones porque Spotify no mostró más.`,
@@ -628,7 +628,7 @@ export const music = {
     spotifySignIn: "Inicia sesión en Spotify en tu navegador e inténtalo de nuevo.",
     spotifyBusy: "Las playlists no se pueden leer mientras Spotify suena, así que ponlo en pausa e inténtalo de nuevo.",
     spotifyTimedOut: "Spotify no respondió a tiempo, así que revisa tu conexión e inténtalo de nuevo.",
-    spotifyReadHidden: "La página de Spotify no estaba a la vista, así que inténtalo de nuevo y mantenla a la vista hasta que se cierre.",
+    spotifyReadHidden: "La página de Spotify no estaba visible, así que inténtalo de nuevo y deja tu navegador al frente hasta que la página se cierre.",
     spotifyReadClosed: "La página de Spotify se cerró antes de leerla, así que inténtalo de nuevo y deja que se cierre sola.",
     spotifyResolveFailed: "No se pudo comprobar el enlace de Spotify, así que inténtalo de nuevo en un minuto.",
     sourceNameRequired: "Introduce un nombre para la fuente.",

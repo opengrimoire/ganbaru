@@ -346,7 +346,7 @@ export const music = {
     addToLibrary: "Add to library",
     knownDuplicates: (count: number) => `${count} already ${count === 1 ? "exists" : "exist"} in your library and will be linked, not duplicated`,
     playlistReadStopped: {
-      hidden: (read: number, total: number) => `Only ${read} of ${total} songs were read because the Spotify page was out of view.`,
+      hidden: (read: number, total: number) => `Only ${read} of ${total} songs were read because the Spotify page was not visible.`,
       closed: (read: number, total: number) => `Only ${read} of ${total} songs were read because the Spotify page was closed.`,
       changed: (read: number, total: number) => `Only ${read} of ${total} songs were read because the list on the Spotify page changed.`,
       stalled: (read: number, total: number) => `Only ${read} of ${total} songs were read because Spotify showed no more.`,
@@ -618,7 +618,7 @@ export const music = {
     spotifySignIn: "Sign in to Spotify in your browser, then try again.",
     spotifyBusy: "Playlists cannot be read while Spotify plays, so pause it and try again.",
     spotifyTimedOut: "Spotify did not respond in time, so check your connection and try again.",
-    spotifyReadHidden: "The Spotify page was out of view, so try again and keep it in view until it closes.",
+    spotifyReadHidden: "The Spotify page was not visible, so try again and leave your browser in front until the page closes.",
     spotifyReadClosed: "The Spotify page was closed before it was read, so try again and let it close by itself.",
     spotifyResolveFailed: "The Spotify link could not be checked, so try again in a minute.",
     sourceNameRequired: "Enter a source name.",

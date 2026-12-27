@@ -122,160 +122,160 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
 ]);
 
 function localizedGroupTitle(title: string, t: Translate): string {
-  if (title === "General") return t("settings.shortcuts.group.general");
-  if (title === "Calendar") return t("settings.shortcuts.group.calendar");
-  if (title === "Projects") return t("settings.shortcuts.group.projects");
-  if (title === "Chat") return t("settings.shortcuts.group.chat");
-  if (title === "Music") return t("settings.shortcuts.group.music");
+  if (title === "General") return t("shortcutList.group.general");
+  if (title === "Calendar") return t("shortcutList.group.calendar");
+  if (title === "Projects") return t("shortcutList.group.projects");
+  if (title === "Chat") return t("shortcutList.group.chat");
+  if (title === "Music") return t("shortcutList.group.music");
   return title;
 }
 
 function localizedAction(action: string, t: Translate): string {
   switch (action) {
     case "New tab":
-      return t("settings.shortcuts.action.newTab");
+      return t("shortcutList.action.newTab");
     case "Close tab":
-      return t("settings.shortcuts.action.closeTab");
+      return t("shortcutList.action.closeTab");
     case "Reopen closed tab":
-      return t("settings.shortcuts.action.reopenClosedTab");
+      return t("shortcutList.action.reopenClosedTab");
     case "Next tab":
-      return t("settings.shortcuts.action.nextView");
+      return t("shortcutList.action.nextView");
     case "Previous tab":
-      return t("settings.shortcuts.action.previousView");
+      return t("shortcutList.action.previousView");
     case "Go to a place in this tab":
-      return t("settings.shortcuts.action.addressTab");
+      return t("shortcutList.action.addressTab");
     case "Reload tab":
-      return t("settings.shortcuts.action.reloadTab");
+      return t("shortcutList.action.reloadTab");
     case "Go to tab by position":
-      return t("settings.shortcuts.action.goToTab");
+      return t("shortcutList.action.goToTab");
     case "Go to last tab":
-      return t("settings.shortcuts.action.goToLastTab");
+      return t("shortcutList.action.goToLastTab");
     case "New channel":
-      return t("settings.shortcuts.action.newChat");
+      return t("shortcutList.action.newChat");
     case "Focus channel search":
-      return t("settings.shortcuts.action.focusThreadSearch");
+      return t("shortcutList.action.focusThreadSearch");
     case "Focus composer":
-      return t("settings.shortcuts.action.focusComposer");
+      return t("shortcutList.action.focusComposer");
     case "Previous or next channel":
-      return t("settings.shortcuts.action.previousNextThread");
+      return t("shortcutList.action.previousNextThread");
     case "Toggle sidebar":
-      return t("settings.shortcuts.action.toggleSidebar");
+      return t("shortcutList.action.toggleSidebar");
     case "Toggle Chat inspector":
-      return t("settings.shortcuts.action.toggleChatInspector");
+      return t("shortcutList.action.toggleChatInspector");
     case "Stop active turn":
-      return t("settings.shortcuts.action.stopActiveTurn");
+      return t("shortcutList.action.stopActiveTurn");
     case "Send Chat message":
-      return t("settings.shortcuts.action.sendChatMessage");
+      return t("shortcutList.action.sendChatMessage");
     case "Queue Chat reply while an agent works":
-      return t("settings.shortcuts.action.queueChatReply");
+      return t("shortcutList.action.queueChatReply");
     case "Steer the working agent":
-      return t("settings.shortcuts.action.steerChatTurn");
+      return t("shortcutList.action.steerChatTurn");
     case "Insert Chat newline":
-      return t("settings.shortcuts.action.insertChatNewline");
+      return t("shortcutList.action.insertChatNewline");
     case "Bold Chat text":
-      return t("settings.shortcuts.action.boldChatText");
+      return t("shortcutList.action.boldChatText");
     case "Italicize Chat text":
-      return t("settings.shortcuts.action.italicChatText");
+      return t("shortcutList.action.italicChatText");
     case "Strike through Chat text":
-      return t("settings.shortcuts.action.strikeChatText");
+      return t("shortcutList.action.strikeChatText");
     case "Format Chat text as code":
-      return t("settings.shortcuts.action.codeChatText");
+      return t("shortcutList.action.codeChatText");
     case "Numbered list in Chat":
-      return t("settings.shortcuts.action.orderedChatList");
+      return t("shortcutList.action.orderedChatList");
     case "Bulleted list in Chat":
-      return t("settings.shortcuts.action.bulletedChatList");
+      return t("shortcutList.action.bulletedChatList");
     case "Quote in Chat":
-      return t("settings.shortcuts.action.quoteChatText");
+      return t("shortcutList.action.quoteChatText");
     case "Code block in Chat":
-      return t("settings.shortcuts.action.chatCodeBlock");
+      return t("shortcutList.action.chatCodeBlock");
     case "Focus Chat formatting toolbar":
-      return t("settings.shortcuts.action.focusChatFormattingToolbar");
+      return t("shortcutList.action.focusChatFormattingToolbar");
     case "Open Chat command menu":
-      return t("settings.shortcuts.action.openChatCommandMenu");
+      return t("shortcutList.action.openChatCommandMenu");
     case "Toggle Quick notes":
-      return t("settings.shortcuts.action.toggleQuickNotes");
+      return t("shortcutList.action.toggleQuickNotes");
     case "Toggle notifications":
-      return t("settings.shortcuts.action.toggleNotifications");
+      return t("shortcutList.action.toggleNotifications");
     case "Toggle music panel":
-      return t("settings.shortcuts.action.toggleMusicPanel");
+      return t("shortcutList.action.toggleMusicPanel");
     case "Open or close settings":
-      return t("settings.shortcuts.action.openOrCloseSettings");
+      return t("shortcutList.action.openOrCloseSettings");
     case "Zoom in":
-      return t("settings.shortcuts.action.zoomIn");
+      return t("shortcutList.action.zoomIn");
     case "Zoom out":
-      return t("settings.shortcuts.action.zoomOut");
+      return t("shortcutList.action.zoomOut");
     case "Reset zoom":
-      return t("settings.shortcuts.action.resetZoom");
+      return t("shortcutList.action.resetZoom");
     case "Toggle light/dark mode":
-      return t("settings.shortcuts.action.toggleTheme");
+      return t("shortcutList.action.toggleTheme");
     case "Open theme picker":
-      return t("settings.shortcuts.action.openThemePicker");
+      return t("shortcutList.action.openThemePicker");
     case "Toggle diagnostics panel":
-      return t("settings.shortcuts.action.toggleDiagnostics");
+      return t("shortcutList.action.toggleDiagnostics");
     case "Toggle DevTools (dev only)":
-      return t("settings.shortcuts.action.toggleDevtools");
+      return t("shortcutList.action.toggleDevtools");
     case "Close app":
-      return t("settings.shortcuts.action.closeApp");
+      return t("shortcutList.action.closeApp");
     case "Open shortcuts":
-      return t("settings.shortcuts.action.openShortcuts");
+      return t("shortcutList.action.openShortcuts");
     case "Go to today":
-      return t("settings.shortcuts.action.goToToday");
+      return t("shortcutList.action.goToToday");
     case "Day view":
-      return t("settings.shortcuts.action.dayView");
+      return t("shortcutList.action.dayView");
     case "Work cycle view":
-      return t("settings.shortcuts.action.workCycleView");
+      return t("shortcutList.action.workCycleView");
     case "Week view":
-      return t("settings.shortcuts.action.weekView");
+      return t("shortcutList.action.weekView");
     case "Month view":
-      return t("settings.shortcuts.action.monthView");
+      return t("shortcutList.action.monthView");
     case "Previous or next date range":
-      return t("settings.shortcuts.action.previousNextDateRange");
+      return t("shortcutList.action.previousNextDateRange");
     case "Scroll timeline":
-      return t("settings.shortcuts.action.scrollTimeline");
+      return t("shortcutList.action.scrollTimeline");
     case "Zoom in the calendar timeline":
-      return t("settings.shortcuts.action.zoomInCalendar");
+      return t("shortcutList.action.zoomInCalendar");
     case "Zoom out the calendar timeline":
-      return t("settings.shortcuts.action.zoomOutCalendar");
+      return t("shortcutList.action.zoomOutCalendar");
     case "Reset calendar timeline zoom":
-      return t("settings.shortcuts.action.resetCalendarZoom");
+      return t("shortcutList.action.resetCalendarZoom");
     case "Save event":
-      return t("settings.shortcuts.action.saveEvent");
+      return t("shortcutList.action.saveEvent");
     case "Delete event":
-      return t("settings.shortcuts.action.deleteEvent");
+      return t("shortcutList.action.deleteEvent");
     case "Dashboard view":
-      return t("settings.shortcuts.action.dashboardView");
+      return t("shortcutList.action.dashboardView");
     case "List view":
-      return t("settings.shortcuts.action.projectListView");
+      return t("shortcutList.action.projectListView");
     case "Kanban view":
-      return t("settings.shortcuts.action.kanbanView");
+      return t("shortcutList.action.kanbanView");
     case "Project calendar view":
-      return t("settings.shortcuts.action.projectCalendarView");
+      return t("shortcutList.action.projectCalendarView");
     case "Gantt view":
-      return t("settings.shortcuts.action.ganttView");
+      return t("shortcutList.action.ganttView");
     case "Project notes":
-      return t("settings.shortcuts.action.projectNotes");
+      return t("shortcutList.action.projectNotes");
     case "Project Chat":
-      return t("settings.shortcuts.action.projectChat");
+      return t("shortcutList.action.projectChat");
     case "Play or pause":
-      return t("settings.shortcuts.action.playPause");
+      return t("shortcutList.action.playPause");
     case "Show or hide playlist":
-      return t("settings.shortcuts.action.showHidePlaylist");
+      return t("shortcutList.action.showHidePlaylist");
     case "Mute or unmute":
-      return t("settings.shortcuts.action.muteUnmute");
+      return t("shortcutList.action.muteUnmute");
     case "Toggle shuffle":
-      return t("settings.shortcuts.action.toggleShuffle");
+      return t("shortcutList.action.toggleShuffle");
     case "Jump to playback position":
-      return t("settings.shortcuts.action.jumpPlaybackPosition");
+      return t("shortcutList.action.jumpPlaybackPosition");
     case "Jump 10 seconds":
-      return t("settings.shortcuts.action.jump10Seconds");
+      return t("shortcutList.action.jump10Seconds");
     case "Adjust volume":
-      return t("settings.shortcuts.action.adjustVolume");
+      return t("shortcutList.action.adjustVolume");
     case "Last track":
-      return t("settings.shortcuts.action.lastTrack");
+      return t("shortcutList.action.lastTrack");
     case "Next track":
-      return t("settings.shortcuts.action.nextTrack");
+      return t("shortcutList.action.nextTrack");
     case "Adjust playback speed":
-      return t("settings.shortcuts.action.adjustPlaybackSpeed");
+      return t("shortcutList.action.adjustPlaybackSpeed");
     default:
       return action;
   }

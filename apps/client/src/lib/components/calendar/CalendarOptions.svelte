@@ -112,7 +112,7 @@
     aria-haspopup="dialog"
     aria-expanded={isOpen}
   >
-    <Settings size={13} />
+    <Settings size={14} strokeWidth={1.75} />
   </button>
 </div>
 

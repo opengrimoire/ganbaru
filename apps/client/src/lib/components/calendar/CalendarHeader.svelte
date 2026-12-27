@@ -324,7 +324,7 @@
       : 'text-foreground hover:bg-accent'}"
     title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
   >
-    <RotateCcw size={13} />
+    <RotateCcw size={14} strokeWidth={1.75} />
   </button>
   {/snippet}
   {#if mobileLayout}
@@ -396,7 +396,7 @@
       title={t("calendar.toolbar.zoomOutTitle")}
       aria-label={t("calendar.toolbar.zoomOut")}
     >
-      <Minus size={13} />
+      <Minus size={14} strokeWidth={1.75} />
     </button>
     <button
       onclick={() => calendarZoom.zoomStep(1)}
@@ -407,7 +407,7 @@
       title={t("calendar.toolbar.zoomInTitle")}
       aria-label={t("calendar.toolbar.zoomIn")}
     >
-      <Plus size={13} />
+      <Plus size={14} strokeWidth={1.75} />
     </button>
     {#each viewOptions as option}
       <button

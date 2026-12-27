@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { CalendarEvent, PersistedSegment, PositionedAllDayEvent, PositionedEvent } from "$lib/calendar/types";
   import type { DayNameFormat, TimezoneAbbrMode } from "$lib/calendar/utils";
+  import type { OtherDeviceRunLookup } from "$lib/pomodoro/segments";
   import {
     dayNameFormatForWidth,
     formatDayName,
@@ -56,6 +57,7 @@
     gridMovesEdit = false,
     previewedIds,
     persistedSegmentsByEvent = new Map<string, PersistedSegment[]>(),
+    otherDeviceRun,
     initialScrollMinute = -1,
     onScrollChange,
     onAddTimezone,
@@ -87,6 +89,8 @@
     gridMovesEdit?: boolean;
     previewedIds?: Set<string>;
     persistedSegmentsByEvent?: ReadonlyMap<string, PersistedSegment[]>;
+    /** Finds the run open on another device, drawn while this device has none. */
+    otherDeviceRun?: OtherDeviceRunLookup;
     initialScrollMinute?: number;
     onScrollChange?: (minute: number) => void;
     onAddTimezone?: (tz: string) => void;
@@ -757,6 +761,7 @@
               {gridMovesEdit}
               {previewedIds}
               {persistedSegmentsByEvent}
+              {otherDeviceRun}
               draggingEventId={drag.draggingEventId}
               grabbingId={drag.grabbingId ?? undefined}
               didDrag={drag.didDrag}

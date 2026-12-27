@@ -13,9 +13,8 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { PlaybackStatus } from "$lib/music/playback";
-  import {
-    focusActivityChanged, focusActivityLines, type FocusOtherDeviceActivity,
-  } from "$lib/pomodoro/device-activity";
+  import { focusActivityChanged, type FocusOtherDeviceActivity } from "$lib/pomodoro/device-activity";
+  import { focusActivityLines } from "$lib/pomodoro/device-activity-text";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
 

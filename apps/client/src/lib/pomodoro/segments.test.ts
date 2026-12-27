@@ -8,6 +8,12 @@ import {
 import type { PersistedSegment, PomodoroConfig } from "$lib/calendar/types";
 import type { TimelineEvent, ActivePomodoroState } from "./segments";
 import {
+  otherDevicePomodoroState,
+  type FocusActivityPause,
+  type FocusActivitySegment,
+  type FocusOtherDeviceActivity,
+} from "./device-activity";
+import {
   createCustomCountPomodoroConfig,
   createPresetPomodoroConfig,
 } from "./rhythm";
@@ -1216,5 +1222,116 @@ describe("computeDayTimelineBands", () => {
     // Second band: 8:25 to the actual end at 8:40 (15 min).
     expect(focusBands[1].topMinute).toBe(505);
     expect(focusBands[1].heightMinutes).toBe(15);
+  });
+});
+
+describe("otherDevicePomodoroState", () => {
+  const MINUTE_MS = 60_000;
+  const START_MS = DAY_MS + 8 * 60 * MINUTE_MS;
+  const event = makeEvent("A", 8, 11);
+
+  function activity(
+    segment: Partial<FocusActivitySegment>,
+    overrides: Partial<FocusOtherDeviceActivity> = {},
+  ): FocusOtherDeviceActivity {
+    return {
+      device: { deviceId: "laptop", deviceLabel: "Laptop", ownDevice: false },
+      state: "focus",
+      occurrenceId: "A",
+      eventTitle: "Write",
+      phaseStartedAtMs: START_MS,
+      phaseEndsAtMs: null,
+      expiresAtMs: START_MS + 300 * MINUTE_MS,
+      updatedAtMs: START_MS,
+      runId: "r1",
+      segment: {
+        id: "s3",
+        eventDate: "2026-03-21",
+        rhythmPosition: 2,
+        phase: "focus",
+        status: "active",
+        plannedStartMs: START_MS + 45 * MINUTE_MS,
+        plannedEndMs: START_MS + 85 * MINUTE_MS,
+        actualStartMs: START_MS + 45 * MINUTE_MS,
+        actualEndMs: null,
+        chosenDurationMs: 40 * MINUTE_MS,
+        pauses: [],
+        ...segment,
+      },
+      ...overrides,
+    };
+  }
+
+  function recorded(
+    id: string, phase: PersistedSegment["phase"], startMinute: number, endMinute: number | null,
+    pauses: readonly FocusActivityPause[] = [], plannedMinutes = 40,
+  ): PersistedSegment {
+    const at = (minute: number): string => new Date(START_MS + minute * MINUTE_MS).toISOString();
+    return {
+      id, eventId: "A", eventDate: "2026-03-21", runId: "r1", rhythmPosition: id === "s3" ? 2 : 1, phase,
+      plannedStart: at(startMinute),
+      plannedEnd: at(startMinute + plannedMinutes),
+      actualStart: at(startMinute),
+      actualEnd: endMinute === null ? null : at(endMinute),
+      status: endMinute === null ? "active" : "completed",
+      pauseLog: pauses.map((pause) => ({
+        startedAt: new Date(pause.startedAtMs).toISOString(),
+        endedAt: pause.endedAtMs === null ? null : new Date(pause.endedAtMs).toISOString(),
+        reason: pause.reason,
+      })),
+    };
+  }
+
+  const finished = [recorded("s1", "focus", 0, 40), recorded("s2", "short_break", 40, 45, [], 5)];
+
+  it.each<{ name: string; pauses: FocusActivityPause[]; elapsedMinutes: number }>([
+    { name: "running", pauses: [], elapsedMinutes: 15 },
+    {
+      name: "running after a pause",
+      pauses: [{ startedAtMs: START_MS + 50 * MINUTE_MS, endedAtMs: START_MS + 54 * MINUTE_MS, reason: "manual" }],
+      elapsedMinutes: 11,
+    },
+    {
+      name: "paused",
+      pauses: [{ startedAtMs: START_MS + 55 * MINUTE_MS, endedAtMs: null, reason: "manual" }],
+      elapsedMinutes: 10,
+    },
+  ])("draws a $name focus as the device that runs it does", ({ pauses, elapsedMinutes }) => {
+    const nowMs = START_MS + 60 * MINUTE_MS;
+    const local: ActivePomodoroState = {
+      activeOccurrenceId: "A",
+      segments: [...finished, recorded("s3", "focus", 45, null, pauses)],
+      remainingSeconds: (40 - elapsedMinutes) * 60,
+      phaseElapsedSeconds: elapsedMinutes * 60,
+      phaseWorkDurationSeconds: 40 * 60,
+      currentConfig: event.config,
+      breakOvertimeSeconds: 0,
+    };
+    const remote = otherDevicePomodoroState([activity({ pauses })], [event], nowMs);
+    const history = new Map([["A", finished]]);
+    const bands = computeDayTimelineBands([event], remote, DAY_MS, nowMs, history);
+    expect(remote?.remainingSeconds).toBe(local.remainingSeconds);
+    expect(bands).toEqual(computeDayTimelineBands([event], local, DAY_MS, nowMs, history));
+    expect(bands.some((band) => band.status === "active")).toBe(true);
+  });
+
+  it("counts no more than the chosen duration once the phase is due", () => {
+    const state = otherDevicePomodoroState([activity({})], [event], START_MS + 200 * MINUTE_MS);
+    expect(state?.remainingSeconds).toBe(0);
+    expect(state?.phaseElapsedSeconds).toBe(40 * 60);
+  });
+
+  it("draws nothing for a run that expired, is of another event, or has no published phase", () => {
+    const nowMs = START_MS + 60 * MINUTE_MS;
+    expect(otherDevicePomodoroState([activity({}, { expiresAtMs: nowMs })], [event], nowMs)).toBeNull();
+    expect(otherDevicePomodoroState([activity({}, { occurrenceId: "B" })], [event], nowMs)).toBeNull();
+    expect(otherDevicePomodoroState([activity({}, { segment: null })], [event], nowMs)).toBeNull();
+    expect(otherDevicePomodoroState([], [event], nowMs)).toBeNull();
+  });
+
+  it("follows the most recently updated device", () => {
+    const newer = activity({ id: "newer" }, { updatedAtMs: START_MS + MINUTE_MS });
+    const state = otherDevicePomodoroState([activity({}), newer, activity({})], [event], START_MS + 60 * MINUTE_MS);
+    expect(state?.segments[0].id).toBe("newer");
   });
 });

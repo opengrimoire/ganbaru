@@ -20,7 +20,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 5;
+pub const VAULT_MANIFEST_VERSION: u16 = 6;
 
 /// Oldest vault manifest version whose operations this build applies. It never rises to get past
 /// a removal, which is a [`Retirement`] instead; it rises only in a planned release that requires
@@ -53,6 +53,12 @@ pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
         table: calendar::ARCHIVES_TABLE,
         group: calendar::archive_group::PROJECT_GROUP,
         since: 4,
+        defaults: &[DefaultField::Null],
+    },
+    GroupAddition {
+        table: focus::DEVICE_ACTIVITY_TABLE,
+        group: focus::activity_group::SEGMENTS,
+        since: 6,
         defaults: &[DefaultField::Null],
     },
 ];

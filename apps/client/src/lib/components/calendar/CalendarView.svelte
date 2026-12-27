@@ -388,7 +388,7 @@
   $effect(() => {
     if (!calendarStore.loaded) return;
     if (!calendarStore.hasWindow(viewWindow.start, viewWindow.end)) return;
-    void pomodoro.segmentVersion;
+    void persistedSegments.historyVersion;
     void visibleEvents;
     persistedSegments.refreshForTarget({ mode: viewMode, date: new Date(anchorDate) });
   });
@@ -972,6 +972,8 @@
       handle: handlePanelClose,
     });
   });
+
+  onMount(() => persistedSegments.followOtherDevices());
 
   // Reads the open sync conflicts for event badges, and again after sync or a resolution marks them stale.
   $effect(() => {
@@ -1602,6 +1604,7 @@
         gridMovesEdit={mobileGridMovesEdit}
         {previewedIds}
         persistedSegmentsByEvent={persistedSegments.byEvent}
+        otherDeviceRun={persistedSegments.otherDeviceRun}
         initialScrollMinute={viewportController.scrollMinute}
         onScrollChange={(minute) => { viewportController.scrollMinute = minute; }}
         onEventClick={handleEventClick}
@@ -1632,6 +1635,7 @@
         gridMovesEdit={mobileGridMovesEdit}
         {previewedIds}
         persistedSegmentsByEvent={persistedSegments.byEvent}
+        otherDeviceRun={persistedSegments.otherDeviceRun}
         initialScrollMinute={viewportController.scrollMinute}
         onScrollChange={(minute) => { viewportController.scrollMinute = minute; }}
         onEventClick={handleEventClick}
@@ -1678,6 +1682,7 @@
             timezones={viewportController.timezones}
             timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
             persistedSegmentsByEvent={persistedSegments.byEvent}
+            otherDeviceRun={persistedSegments.otherDeviceRun}
             initialScrollMinute={viewportController.scrollMinute}
             onEventClick={ignoreSwipePeekEvent}
             onEventUpdate={ignoreSwipePeekEvent}
@@ -1696,6 +1701,7 @@
             timezones={viewportController.timezones}
             timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
             persistedSegmentsByEvent={persistedSegments.byEvent}
+            otherDeviceRun={persistedSegments.otherDeviceRun}
             initialScrollMinute={viewportController.scrollMinute}
             onEventClick={ignoreSwipePeekEvent}
             onEventUpdate={ignoreSwipePeekEvent}

@@ -675,6 +675,53 @@ fn focus_device_activity_seals_one_operation_per_transition_and_converges() {
     });
 }
 
+/// The published phases of an open run: one finished phase and, after it, the active one.
+const PUBLISHED_PHASES: &str = r#"[{"id":"segment-1","eventDate":"2027-01-05","rhythmPosition":1,"phase":"focus","status":"completed","plannedStartMs":1000,"plannedEndMs":2000,"actualStartMs":1000,"actualEndMs":2000,"chosenDurationMs":1000,"pauses":[]},{"id":"segment-2","eventDate":"2027-01-05","rhythmPosition":2,"phase":"short_break","status":"active","plannedStartMs":2000,"plannedEndMs":3000,"actualStartMs":2000,"actualEndMs":null,"chosenDurationMs":1000,"pauses":[]}]"#;
+
+#[test]
+fn focus_device_activity_phases_replicate_and_clear_with_the_run() {
+    block_on(async {
+        let mut replicas = shared(2).await;
+        let read = "SELECT coalesce(segments_json, '-') FROM pomodoro_device_activity";
+        replicas[0]
+            .exec(&activity_sql(&device_id(0), "focus", Some(RUN), 5000))
+            .await;
+        let report = replicas[0].seal().await.unwrap();
+        assert!(report.invalid_rows.is_empty(), "{:?}", report.invalid_rows);
+        for (phases, expected) in [
+            (quoted(PUBLISHED_PHASES), PUBLISHED_PHASES),
+            ("NULL".to_owned(), "-"),
+        ] {
+            replicas[0]
+                .exec(&format!(
+                    "UPDATE pomodoro_device_activity SET segments_json = {phases};"
+                ))
+                .await;
+            let report = replicas[0].seal().await.unwrap();
+            assert!(report.invalid_rows.is_empty(), "{:?}", report.invalid_rows);
+            assert_eq!((report.sealed_ops, report.changes), (1, 1));
+            converge(&mut replicas).await;
+            assert_converged(&mut replicas).await;
+            assert_eq!(texts(&mut replicas[1], read).await, [expected]);
+        }
+    });
+}
+
+#[test]
+fn focus_device_activity_with_unreadable_phases_stays_captured() {
+    block_on(async {
+        let mut replicas = shared(1).await;
+        replicas[0]
+            .exec(&activity_sql(&device_id(0), "focus", Some(RUN), 5000))
+            .await;
+        replicas[0]
+            .exec("UPDATE pomodoro_device_activity SET segments_json = '[{}]';")
+            .await;
+        let report = replicas[0].seal().await.unwrap();
+        assert_eq!(report.invalid_rows.len(), 1);
+    });
+}
+
 #[test]
 fn focus_device_activity_with_a_running_state_and_no_run_stays_captured() {
     block_on(async {

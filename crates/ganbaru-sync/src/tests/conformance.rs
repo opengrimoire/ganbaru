@@ -2261,7 +2261,7 @@ fn manifests_are_well_formed() {
         [
             63, 2047, 15, 1, 7, 127, 31, 7, 3, 7, 2047, 7, 127, 31, 127, 15, 63, 2047, 15, 31, 31,
             15, 255, 3, 251, 262101, 31, 7, 31, 127, 127, 31, 8191, 31, 15, 7, 31, 15, 15, 1, 15,
-            15, 31, 7, 63, 7, 31, 31, 15, 63, 268435455, 131071, 3, 15, 63, 15, 7, 1, 63, 3, 7, 31,
+            15, 31, 7, 63, 7, 31, 31, 15, 63, 268435455, 131071, 3, 15, 63, 15, 7, 3, 63, 3, 7, 31,
             31, 31, 7, 15, 1, 15, 1023, 127, 255, 255, 31, 7, 31, 127, 7, 7, 63, 31, 15, 15, 31, 7,
             7, 3, 15, 7, 1, 7, 15, 31, 31, 63, 7, 7, 127, 31, 3, 31, 15, 3, 1, 1, 1, 1, 1, 1, 1, 1,
             7, 15, 15, 15, 63, 63, 127, 1, 15, 15, 7, 3, 7, 7, 7, 7
@@ -2941,6 +2941,7 @@ const RECORDED_MANIFESTS: &[(u16, &str)] = &[
     (3, include_str!("fixtures/vault_manifest_v3.txt")),
     (4, include_str!("fixtures/vault_manifest_v4.txt")),
     (5, include_str!("fixtures/vault_manifest_v5.txt")),
+    (6, include_str!("fixtures/vault_manifest_v6.txt")),
 ];
 
 /// Where `recorded` breaks the snapshot rule for `manifest`: it must hold every version from the

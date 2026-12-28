@@ -39,6 +39,8 @@ Android uses the system directory-tree picker and keeps the granted read permiss
 
 On desktop, users can add YouTube video and playlist links. Playlist links resolve into canonical video items, so Ganbaru owns queue order without a YouTube Data API key.
 
+One native reader decides what a typed link and an M3U8 line lead to. It does not use the network. A link without `https://` works too.
+
 - A single video resolves through the keyless oEmbed metadata of YouTube.
 - A playlist resolves in the browser. The [extension](../distractions/browser.md#music-tabs) opens the playlist in a short-lived tab, reads the list that the page shows, and closes the tab. Reading a playlist therefore needs a connected browser.
 - One read returns at most 200 videos. A list with fewer entries than its total adds and updates items but never removes one.

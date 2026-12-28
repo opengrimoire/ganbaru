@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { parseMusicLinkReading, type MusicLinkReading } from "$lib/music/sources";
 
 export interface MediaFolderTrack {
   path: string;
@@ -254,6 +255,11 @@ export async function getYouTubeThumbnail(videoId: string, size: YouTubeThumbnai
 /** Loads a validated Spotify cover from the device-local image cache. */
 export async function getSpotifyCover(imageId: string): Promise<string | null> {
   return invoke("music_spotify_cover", { imageId });
+}
+
+/** Reads what a typed YouTube or Spotify link leads to, without using the network. */
+export async function readMusicLink(input: string): Promise<MusicLinkReading> {
+  return parseMusicLinkReading(await invoke("music_link_read", { input }), input);
 }
 
 /**

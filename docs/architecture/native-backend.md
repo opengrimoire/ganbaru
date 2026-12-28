@@ -19,7 +19,7 @@ Each core crate owns its domain logic and persistence. The app keeps the device,
 | Crate | The crate owns | The app keeps |
 | --- | --- | --- |
 | `ganbaru-db` | The SQLite pool registry, connection configuration, embedded migrations, and schema tests | Active-folder path authorization |
-| `ganbaru-music-library` | Music library persistence, desktop local media refresh and artwork, and the deterministic Music session policy | Device-local root bindings, Android storage refresh, Android and browser playback backends, and the native Music session runtime |
+| `ganbaru-music-library` | Music library persistence, the reading of typed and imported links, desktop local media refresh and artwork, and the deterministic Music session policy | Device-local root bindings, Android storage refresh, Android and browser playback backends, and the native Music session runtime |
 | `ganbaru-projects` | Projects persistence, including managed working folders and the task rows that Calendar scheduling uses | Project icon asset files |
 | `ganbaru-calendar` | Calendar persistence, iCalendar import and export, native window reads, scoped edits, deletion and Undo, and recurrence expansion | The injected device date, vault identity, and Focus owner clock. The Focus owner serializes Calendar Save with Focus publication. |
 | `ganbaru-distractions` | Wire contracts, host and application name rules, usage limit budgets, usage and block event normalization, and elapsed accounting | Observation, process control, close authorization, state files, the device-local event spool, and the Android Guardian runtime |

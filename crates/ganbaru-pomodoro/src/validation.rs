@@ -1,11 +1,32 @@
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use super::time::iso_seconds_between;
 use super::*;
 
-const MAX_FOCUS_DURATION_MINUTES: i64 = 120;
-const MAX_SHORT_BREAK_DURATION_MINUTES: i64 = 30;
-const MAX_LONG_BREAK_DURATION_MINUTES: i64 = 60;
+const RHYTHM_LIMITS_JSON: &str =
+    include_str!("../../../apps/client/src/lib/pomodoro/rhythm-limits.json");
+
+/// The accepted lengths of a rhythm. The frontend's `pomodoro/rhythm.ts` reads the same table.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RhythmLimits {
+    focus_minutes: RhythmLimit,
+    short_break_minutes: RhythmLimit,
+    long_break_minutes: RhythmLimit,
+    rhythm_positions: RhythmLimit,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RhythmLimit {
+    min: i64,
+    max: i64,
+}
+
+static RHYTHM_LIMITS: LazyLock<RhythmLimits> = LazyLock::new(|| {
+    serde_json::from_str(RHYTHM_LIMITS_JSON).expect("the embedded rhythm limits are valid")
+});
 
 pub(super) fn validate_run_adaptive_snapshot_for_segment(
     run: &PomodoroRunWrite,
@@ -357,23 +378,24 @@ pub(super) fn validate_run_rhythm(rhythm: &PomodoroRunRhythm) -> Result<(), Stri
             long_break_minutes,
             long_break_after_focus_count,
         } => {
-            validate_config_minutes(
+            validate_rhythm_value(
                 *focus_duration_minutes,
-                MAX_FOCUS_DURATION_MINUTES,
+                RHYTHM_LIMITS.focus_minutes,
                 "focus_duration_minutes",
             )?;
-            validate_config_minutes(
+            validate_rhythm_value(
                 *short_break_minutes,
-                MAX_SHORT_BREAK_DURATION_MINUTES,
+                RHYTHM_LIMITS.short_break_minutes,
                 "short_break_minutes",
             )?;
-            validate_config_minutes(
+            validate_rhythm_value(
                 *long_break_minutes,
-                MAX_LONG_BREAK_DURATION_MINUTES,
+                RHYTHM_LIMITS.long_break_minutes,
                 "long_break_minutes",
             )?;
-            validate_rhythm_position_count(
+            validate_rhythm_value(
                 *long_break_after_focus_count,
+                RHYTHM_LIMITS.rhythm_positions,
                 "long_break_after_focus_count",
             )
         }
@@ -381,34 +403,30 @@ pub(super) fn validate_run_rhythm(rhythm: &PomodoroRunRhythm) -> Result<(), Stri
             if steps.is_empty() {
                 return Err("sequence rhythm must include at least one step".to_string());
             }
-            validate_rhythm_position_count(steps.len() as i64, "sequence step count")?;
+            validate_rhythm_value(
+                steps.len() as i64,
+                RHYTHM_LIMITS.rhythm_positions,
+                "sequence step count",
+            )?;
             for (index, step) in steps.iter().enumerate() {
-                validate_config_minutes(
+                validate_rhythm_value(
                     step.focus_duration_minutes,
-                    MAX_FOCUS_DURATION_MINUTES,
+                    RHYTHM_LIMITS.focus_minutes,
                     &format!("sequence step {index} focus_duration_minutes"),
                 )?;
                 validate_phase(&step.break_phase)?;
-                validate_config_minutes(
+                validate_rhythm_value(
                     step.break_duration_minutes,
                     if step.break_phase == "long_break" {
-                        MAX_LONG_BREAK_DURATION_MINUTES
+                        RHYTHM_LIMITS.long_break_minutes
                     } else {
-                        MAX_SHORT_BREAK_DURATION_MINUTES
+                        RHYTHM_LIMITS.short_break_minutes
                     },
                     &format!("sequence step {index} break_duration_minutes"),
                 )?;
             }
             Ok(())
         }
-    }
-}
-
-fn validate_rhythm_position_count(value: i64, field: &str) -> Result<(), String> {
-    if !(1..=12).contains(&value) {
-        Err(format!("{field} must be between 1 and 12"))
-    } else {
-        Ok(())
     }
 }
 
@@ -747,9 +765,10 @@ pub(super) fn validate_pause_reason(reason: &str) -> Result<(), String> {
     }
 }
 
-fn validate_config_minutes(value: i64, maximum: i64, field: &str) -> Result<(), String> {
-    if !(1..=maximum).contains(&value) {
-        Err(format!("{field} must be between 1 and {maximum}"))
+fn validate_rhythm_value(value: i64, limit: RhythmLimit, field: &str) -> Result<(), String> {
+    let RhythmLimit { min, max } = limit;
+    if !(min..=max).contains(&value) {
+        Err(format!("{field} must be between {min} and {max}"))
     } else {
         Ok(())
     }

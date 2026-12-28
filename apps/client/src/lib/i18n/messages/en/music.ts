@@ -604,6 +604,7 @@ export const music = {
     youtubeVideoIdInvalid: "The YouTube video ID is not valid, so check the link and try again.",
     youtubeIdMissing: "The YouTube link has no video or playlist, so check the link and try again.",
     onlineLinkRequired: "Enter a YouTube or Spotify link.",
+    linkReadFailed: "The link could not be read, so try again.",
     youtubePlaylistUnavailable: "This playlist is unavailable, private, or empty, so check the link and try again.",
     youtubeAccessNeeded: "Turn on YouTube music in the Ganbaru extension, then try again.",
     youtubePlaylistNeedsBrowser: "Playlists are read in your browser, so open one that has the Ganbaru extension and try again.",

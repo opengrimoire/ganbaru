@@ -1,7 +1,8 @@
 //! Native Music transfer preparation and revision-checked, retry-safe import.
 
 use super::identity::{spotify_track_identity_key, youtube_video_identity_key};
-use super::transfer_codec::{self as codec, M3uLink, validation};
+use super::source_link::LinkedMedia;
+use super::transfer_codec::{self as codec, validation};
 use super::transfer_read::{ALLOWANCE_EXCEEDED, ITEM_TEXT_COLUMNS, TransferReadBudget};
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -541,18 +542,18 @@ fn resolve_location(
 
 /// The item of an M3U entry that links to online media, described by the library when it has it.
 fn linked_item(
-    link: &M3uLink,
+    link: &LinkedMedia,
     title: Option<&str>,
     prior: Option<&MusicLibraryItem>,
 ) -> MusicInterchangeItem {
     let (media_id, identity_key, source_kind, youtube_video_id) = match link {
-        M3uLink::YouTubeVideo(video_id) => (
+        LinkedMedia::YouTubeVideo(video_id) => (
             video_id,
             youtube_video_identity_key(video_id),
             MusicLibrarySourceKind::YouTubeVideo,
             Some(video_id.clone()),
         ),
-        M3uLink::SpotifyTrack(track_id) => (
+        LinkedMedia::SpotifyTrack(track_id) => (
             track_id,
             spotify_track_identity_key(track_id),
             MusicLibrarySourceKind::SpotifyTrack,
@@ -606,14 +607,14 @@ async fn prepare_m3u(
     let video_ids: Vec<_> = entries
         .iter()
         .filter_map(|entry| match &entry.link {
-            Some(M3uLink::YouTubeVideo(video_id)) => Some(video_id),
+            Some(LinkedMedia::YouTubeVideo(video_id)) => Some(video_id),
             _ => None,
         })
         .collect();
     let track_identities: Vec<_> = entries
         .iter()
         .filter_map(|entry| match &entry.link {
-            Some(M3uLink::SpotifyTrack(track_id)) => Some(spotify_track_identity_key(track_id)),
+            Some(LinkedMedia::SpotifyTrack(track_id)) => Some(spotify_track_identity_key(track_id)),
             _ => None,
         })
         .collect();
@@ -655,11 +656,11 @@ async fn prepare_m3u(
         }
         let item = if let Some(link) = &entry.link {
             let prior = match link {
-                M3uLink::YouTubeVideo(video_id) => {
+                LinkedMedia::YouTubeVideo(video_id) => {
                     counts.youtube += 1;
                     youtube.get(video_id)
                 }
-                M3uLink::SpotifyTrack(track_id) => {
+                LinkedMedia::SpotifyTrack(track_id) => {
                     counts.spotify += 1;
                     spotify.get(track_id)
                 }

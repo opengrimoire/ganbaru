@@ -610,6 +610,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_start_local_refresh,
             music::library::commands::music_library_refresh_progress,
             music::library::commands::music_library_cancel_refresh,
+            music::library::commands::music_link_read,
             music::library::commands::music_library_upsert_youtube_video,
             music::library::commands::music_library_youtube_duplicate_count,
             music::library::commands::music_library_apply_youtube_playlist_snapshot,

@@ -12,7 +12,8 @@ use std::collections::{HashMap, HashSet};
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const BLOCK_FRONTIER_PARENT_BATCH_SIZE: usize = 400;
 /// Most parent block IDs one frontier read accepts. Far above a page's nested parents per level;
-/// the frontend sends larger levels in several reads.
+/// the frontend sends larger levels in several reads and takes the value from
+/// `apps/client/src/lib/api/notes/read-limits.json`.
 pub const MAX_BLOCK_FRONTIER_PARENT_IDS: usize = 2_000;
 const SUMMARY_WINDOW_SIZE: i64 = 50;
 const MAX_SUMMARY_WINDOW_SIZE: i64 = 100;

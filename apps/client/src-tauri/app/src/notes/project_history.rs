@@ -7,7 +7,7 @@ pub use ganbaru_notes::project_history::{
     NotesProjectHistoryVersionDto, NotesProjectHistoryVersionListDto,
 };
 pub(crate) use ganbaru_notes::project_history::{
-    create_safety_checkpoint_for_page, ensure_page_baseline_for_mutation, mutation_result,
+    ensure_page_baseline_for_mutation, mutation_result,
 };
 
 pub mod commands {

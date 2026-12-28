@@ -67,7 +67,13 @@ pub async fn distractions_rules_set_enabled<R: Runtime>(
     edit(&app, RuleEdit::SetEnabled { target, enabled }).await
 }
 
-/// Adds hosts to the blocked, exception, or allowed list.
+/// Lists the hosts that typed or pasted text names, for a form that shows them before it saves.
+#[tauri::command]
+pub async fn distractions_hosts_parse(text: String) -> Vec<String> {
+    ganbaru_distractions::config::parse_hosts(&[text])
+}
+
+/// Adds the hosts that each typed or pasted text names to the blocked, exception, or allowed list.
 #[tauri::command]
 pub async fn distractions_rules_add_hosts<R: Runtime>(
     app: AppHandle<R>,

@@ -267,7 +267,7 @@ fn stored_tab(thread_id: &str, url: &str) -> BrowserTabRead {
 
 #[tokio::test]
 async fn a_thread_cannot_overwrite_a_stored_tab_that_another_thread_owns() {
-    let pool = crate::chat::tests::repository::pool_with_thread().await;
+    let pool = crate::chat::test_support::pool_with_thread().await;
     sqlx::query(
         "INSERT INTO chat_threads
             (id, project_id, working_folder_id, title, provider_family_id, provider_instance_id,

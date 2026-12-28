@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-postNotice"
+description = "Enables the postNotice command without any pre-configured scope."
+commands.allow = ["postNotice"]
+
+[[permission]]
+identifier = "deny-postNotice"
+description = "Denies the postNotice command without any pre-configured scope."
+commands.deny = ["postNotice"]

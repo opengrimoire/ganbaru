@@ -1,83 +1,32 @@
 //! A vault written and read again by a process without a user interface runtime.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+mod support;
 
 use ganbaru_notes::{NoteAppendBlockChildren, NoteBlockWrite, NotePageCreate, NoteParent};
-use ganbaru_notes::{reads, writes};
+use ganbaru_notes::{guarded, reads, writes};
 use ganbaru_people::identity::LocalPerson;
-use ganbaru_people::keys::PersonKeyStore;
 use ganbaru_sync_network::pairing::PairingManager;
 use ganbaru_vault::access::VaultAccess;
 use ganbaru_vault::db::DatabaseState;
-use ganbaru_vault::test_support::{activate_test_vault, unique_path};
 use ganbaru_vault::write_fence::VaultWriteFence;
 use serde_json::{Value, json};
+use support::{DATABASE_URL, TemporaryDevice};
 use tokio::runtime::Handle;
 
-const VAULT_ID: &str = "headless-vault";
-const DATABASE_URL: &str = "sqlite:ganbaru.sqlite";
-
-/// The person keys of a test process, so that a test never reaches the operating-system keyring.
-#[derive(Default)]
-struct MemoryPersonKeys(Mutex<HashMap<String, Vec<u8>>>);
-
-impl PersonKeyStore for MemoryPersonKeys {
-    fn read(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.0.lock().expect("person keys").get(vault_id).cloned())
-    }
-
-    fn write(&self, vault_id: &str, pkcs8: &[u8]) -> Result<(), String> {
-        let mut keys = self.0.lock().expect("person keys");
-        keys.insert(vault_id.to_string(), pkcs8.to_vec());
-        Ok(())
-    }
-
-    fn remove(&self, vault_id: &str) -> Result<(), String> {
-        self.0.lock().expect("person keys").remove(vault_id);
-        Ok(())
-    }
-}
-
-/// A device whose config directory and active vault are temporary folders, removed on drop.
-struct TemporaryDevice {
-    config_dir: PathBuf,
-    keys: Arc<MemoryPersonKeys>,
-}
-
-impl TemporaryDevice {
-    fn new() -> Self {
-        let config_dir = unique_path("headless-host");
-        activate_test_vault(&config_dir, &config_dir.join("vault"), VAULT_ID, "device")
-            .expect("activate the temporary vault");
-        Self {
-            config_dir,
-            keys: Arc::default(),
-        }
-    }
-
-    /// The vault access and local person of one process run on this device.
-    fn start(&self) -> (DatabaseState, LocalPerson) {
-        let pools = DatabaseState::default();
-        let vault = VaultAccess::new(
-            &self.config_dir,
-            pools.clone(),
-            VaultWriteFence::default(),
-            Handle::current(),
-        );
-        let pairing = PairingManager::default();
-        pairing
-            .initialize(self.config_dir.clone())
-            .expect("load the pairing state");
-        (pools, LocalPerson::new(vault, pairing, self.keys.clone()))
-    }
-}
-
-impl Drop for TemporaryDevice {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.config_dir);
-    }
+/// The vault access and local person of one process run on this device.
+fn start(device: &TemporaryDevice) -> (DatabaseState, LocalPerson) {
+    let pools = DatabaseState::default();
+    let vault = VaultAccess::new(
+        &device.config_dir,
+        pools.clone(),
+        VaultWriteFence::default(),
+        Handle::current(),
+    );
+    let pairing = PairingManager::default();
+    pairing
+        .initialize(device.config_dir.clone())
+        .expect("load the pairing state");
+    (pools, LocalPerson::new(vault, pairing, device.keys.clone()))
 }
 
 fn block(id: &str, block_type: &str, payload: Value) -> NoteBlockWrite {
@@ -94,7 +43,7 @@ async fn a_page_survives_closing_and_reopening_the_vault() {
     let heading_id = "0f6e1c1a-5b0e-4a53-9f0c-2d1f6a7b8c03".to_string();
     let paragraph_id = "0f6e1c1a-5b0e-4a53-9f0c-2d1f6a7b8c04".to_string();
 
-    let (pools, person) = device.start();
+    let (pools, person) = start(&device);
     let pool = person
         .connect(DATABASE_URL)
         .await
@@ -105,7 +54,7 @@ async fn a_page_survives_closing_and_reopening_the_vault() {
         .expect("read the person identity")
         .expect("the first open creates the person");
     assert!(created.key.is_some());
-    writes::create_page(
+    guarded::create_page(
         &pool,
         NotePageCreate {
             id: page_id.clone(),
@@ -120,7 +69,7 @@ async fn a_page_survives_closing_and_reopening_the_vault() {
     )
     .await
     .expect("create the page");
-    writes::append_block_children(
+    guarded::append_block_children(
         &pool,
         NoteAppendBlockChildren {
             parent: NoteParent::PageId {
@@ -146,7 +95,7 @@ async fn a_page_survives_closing_and_reopening_the_vault() {
     drop(pool);
     pools.close_all().await.expect("close the vault");
 
-    let (pools, person) = device.start();
+    let (pools, person) = start(&device);
     let pool = person
         .connect(DATABASE_URL)
         .await

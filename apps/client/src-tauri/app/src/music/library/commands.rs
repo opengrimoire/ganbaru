@@ -132,6 +132,12 @@ pub async fn music_library_upsert_spotify_track(
     Ok(written)
 }
 
+/// Reads what a typed link leads to, without using the network.
+#[tauri::command]
+pub fn music_link_read(input: String) -> ganbaru_music_library::source_link::MusicLinkReading {
+    ganbaru_music_library::source_link::read_music_link(&input).into()
+}
+
 #[tauri::command]
 pub async fn music_library_spotify_duplicate_count(
     app: tauri::AppHandle,

@@ -14,8 +14,9 @@ use super::store::{
     read,
 };
 use super::{
-    DistractionsConfig, MAX_GUARDIAN_USAGE_LIMITS, MAX_HOST_CHARS, MAX_LIMIT_ENTRIES,
-    MAX_MOBILE_APP_RULES, MAX_USAGE_LIMITS,
+    DistractionsConfig, MAX_CATEGORY_NAME_CHARS, MAX_GUARDIAN_USAGE_LIMITS, MAX_HOST_CHARS,
+    MAX_LIMIT_ENTRIES, MAX_MOBILE_APP_RULES, MAX_USAGE_LIMITS, normalize_app_name,
+    normalize_match_names, normalize_name, normalize_package, parse_host, parse_hosts,
 };
 use crate::test_support::block_on;
 
@@ -226,7 +227,7 @@ fn rule_writers_refuse_what_blockers_cannot_enforce() {
             &pool,
             &RuleEdit::AddHosts {
                 list: HostList::Blocked,
-                hosts: vec!["fine.example.com".to_string(), long_host],
+                hosts: vec![long_host],
             },
             NOW_MS,
         )
@@ -943,5 +944,250 @@ fn desktop_rules_sharing_a_display_name_stay_separately_addressable() {
         .expect("remove one rule");
         assert_eq!(desktop_rule_enabled(&pool, "first").await, None);
         assert_eq!(desktop_rule_enabled(&pool, "second").await, Some(1));
+    });
+}
+
+#[test]
+fn typed_hosts_and_copied_addresses_give_the_host_a_rule_stores() {
+    for (typed, host) in [
+        ("https://WWW.Reddit.com/r/all?x=1", "www.reddit.com"),
+        ("reddit.com/r/all", "reddit.com"),
+        ("*.youtube.com", "youtube.com"),
+        ("https://*.youtube.com/watch", "youtube.com"),
+        ("HTTP://Example.com:8080/path", "example.com"),
+        ("example.com:3000", "example.com"),
+        ("example.com.", "example.com"),
+        ("example.com?q=1", "example.com"),
+        ("example.com#part", "example.com"),
+        ("  example.com  ", "example.com"),
+        ("localhost", "localhost"),
+        ("http://localhost:5173/", "localhost"),
+        ("192.168.1.10", "192.168.1.10"),
+        ("256.1.1.1", "256.1.1.1"),
+        ("m\u{fc}nchen.de", "xn--mnchen-3ya.de"),
+        ("https://m\u{fc}nchen.de/stadt", "xn--mnchen-3ya.de"),
+    ] {
+        assert_eq!(parse_host(typed).as_deref(), Some(host), "{typed}");
+    }
+    for typed in [
+        "",
+        "   ",
+        "*",
+        "*.",
+        "https://",
+        "https://user@example.com",
+        "someone@example.com",
+        "reddit",
+        "foo bar.com",
+        "-bad.example.com",
+        "under_score.example.com",
+        "[::1]",
+    ] {
+        assert_eq!(parse_host(typed), None, "{typed}");
+    }
+}
+
+#[test]
+fn typed_host_lists_keep_distinct_hosts_in_first_seen_order_and_skip_the_rest() {
+    let texts = [
+        "reddit.com, https://reddit.com/r/all\nnews.ycombinator.com".to_string(),
+        "*;nope; example.com\tREDDIT.com".to_string(),
+    ];
+    assert_eq!(
+        parse_hosts(&texts),
+        ["reddit.com", "news.ycombinator.com", "example.com"]
+    );
+    assert!(parse_hosts(&[" ,; ".to_string()]).is_empty());
+}
+
+#[test]
+fn typed_names_and_packages_are_trimmed_and_checked() {
+    assert_eq!(
+        normalize_app_name("  Visual   Studio Code  ").as_deref(),
+        Some("Visual Studio Code")
+    );
+    assert_eq!(normalize_app_name("   "), None);
+    assert_eq!(
+        normalize_name("  Research   traps  ", MAX_CATEGORY_NAME_CHARS).as_deref(),
+        Some("Research traps")
+    );
+    assert_eq!(
+        normalize_name(
+            &"a".repeat(MAX_CATEGORY_NAME_CHARS + 5),
+            MAX_CATEGORY_NAME_CHARS
+        )
+        .map(|name| name.len()),
+        Some(MAX_CATEGORY_NAME_CHARS)
+    );
+    assert_eq!(
+        normalize_package("  com.example.video_app  ").as_deref(),
+        Some("com.example.video_app")
+    );
+    for refused in ["YouTube", "1com.example.video", "com.example-video"] {
+        assert_eq!(normalize_package(refused), None, "{refused}");
+    }
+    assert_eq!(normalize_match_names("FreeTube", &[]), ["FreeTube"]);
+    assert_eq!(
+        normalize_match_names(
+            "Steam",
+            &[
+                " steam ".to_string(),
+                "tmux".to_string(),
+                "steamwebhelper".to_string()
+            ]
+        ),
+        ["Steam", "steamwebhelper"]
+    );
+}
+
+#[test]
+fn adding_typed_hosts_stores_the_valid_ones_and_keeps_the_lists_apart() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let add = |list, text: &str| RuleEdit::AddHosts {
+            list,
+            hosts: vec![text.to_string()],
+        };
+        apply(
+            &pool,
+            &add(HostList::Exception, "music.youtube.com"),
+            NOW_MS,
+        )
+        .await
+        .expect("add an exception");
+        let config = apply(
+            &pool,
+            &add(HostList::Allowed, "https://github.com/explore, *"),
+            NOW_MS,
+        )
+        .await
+        .expect("add an allowed host");
+        assert!(config.blocked_hosts.is_empty());
+        assert_eq!(config.exception_hosts[0].host, "music.youtube.com");
+        assert_eq!(config.allowed_hosts.len(), 1);
+        assert_eq!(config.allowed_hosts[0].host, "github.com");
+        assert_eq!(
+            refusal(apply(&pool, &add(HostList::Blocked, "*, reddit"), NOW_MS).await),
+            RuleRefusal::InvalidHosts
+        );
+    });
+}
+
+#[test]
+fn custom_categories_store_the_typed_name_and_hosts_normalized() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let save = |id: Option<&str>, name: &str, hosts: &[&str]| RuleEdit::SaveCustomCategory {
+            id: id.map(str::to_string),
+            name: name.to_string(),
+            hosts: hosts.iter().map(|host| (*host).to_string()).collect(),
+        };
+        let hosts = [
+            "news.ycombinator.com",
+            "https://reddit.com/r/programming",
+            "*",
+        ];
+        let config = apply(&pool, &save(None, "  \u{c1}rea   lenta  ", &hosts), NOW_MS)
+            .await
+            .expect("save a category");
+        let category = &config.custom_category_stacks[0];
+        assert_eq!(category.name, "\u{c1}rea lenta");
+        let mut saved: Vec<&str> = category
+            .hosts
+            .iter()
+            .map(|rule| rule.host.as_str())
+            .collect();
+        saved.sort_unstable();
+        assert_eq!(saved, ["news.ycombinator.com", "reddit.com"]);
+
+        for (edit, expected) in [
+            (
+                save(None, "\u{e1}rea lenta", &["example.com"]),
+                RuleRefusal::DuplicateName,
+            ),
+            (save(None, "  ", &["*"]), RuleRefusal::InvalidName),
+            (save(None, "Other", &["*"]), RuleRefusal::InvalidHosts),
+            (
+                save(Some("gone"), "Other", &["example.com"]),
+                RuleRefusal::Missing,
+            ),
+        ] {
+            assert_eq!(refusal(apply(&pool, &edit, NOW_MS).await), expected);
+        }
+        apply(
+            &pool,
+            &save(Some(&category.id), "\u{e1}rea lenta", &hosts),
+            NOW_MS,
+        )
+        .await
+        .expect("a category can change the letter case of its own name");
+    });
+}
+
+#[test]
+fn usage_limits_store_typed_sources_normalized() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let mut main = entry("youtube-main", "https://youtube.com/watch?v=1", "FreeTube");
+        main.name = "  YouTube main  ".to_string();
+        main.mobile_app_name = "YouTube".to_string();
+        main.mobile_app_package = "com.google.android.youtube".to_string();
+        let config = apply(&pool, &limit("  YouTube  ", vec![main]), NOW_MS)
+            .await
+            .expect("save a limit");
+        let saved = &config.limits.items[0];
+        assert_eq!(saved.name, "YouTube");
+        assert_eq!(saved.minutes_per_day, Some(30));
+        let source = &saved.entries[0];
+        assert_eq!(source.name.as_deref(), Some("YouTube main"));
+        assert_eq!(source.website_host.as_deref(), Some("youtube.com"));
+        assert_eq!(
+            source.mobile_app_package.as_deref(),
+            Some("com.google.android.youtube")
+        );
+        assert_eq!(source.desktop_app_match_names, ["FreeTube"]);
+
+        let two = |name: &str, second: &str| {
+            limit(
+                name,
+                vec![entry("e1", "youtube.com", ""), entry("e2", second, "")],
+            )
+        };
+        let mut zero_minutes = limit("Bad", vec![entry("e1", "youtube.com", "")]);
+        if let RuleEdit::SaveUsageLimit { draft, .. } = &mut zero_minutes {
+            draft.minutes_per_day = Some(0);
+        }
+        for (edit, expected) in [
+            (zero_minutes, RuleRefusal::InvalidMinutes),
+            (two("   ", "reddit.com"), RuleRefusal::InvalidName),
+            (
+                two("Same", "https://youtube.com/watch?v=1"),
+                RuleRefusal::DuplicateSource,
+            ),
+            (
+                limit("Protected", vec![entry("e1", "", "Terminal")]),
+                RuleRefusal::ProtectedSource,
+            ),
+        ] {
+            assert_eq!(refusal(apply(&pool, &edit, NOW_MS).await), expected);
+        }
+    });
+}
+
+#[test]
+fn assembly_skips_replicated_mobile_rules_that_blockers_cannot_enforce() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        set_applying(&pool, true).await;
+        insert_mobile_rule(&pool, "COM.google.android.youtube", true).await;
+        insert_mobile_rule(&pool, "YouTube", true).await;
+        insert_mobile_rule(&pool, "com.google.android.youtube", false).await;
+        set_applying(&pool, false).await;
+        let config = read(&pool).await.expect("read rules");
+        assert_eq!(config.mobile.blocked_apps.len(), 1);
+        assert_eq!(
+            config.mobile.blocked_apps[0].package_name,
+            "COM.google.android.youtube"
+        );
     });
 }

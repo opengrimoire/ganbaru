@@ -9,7 +9,7 @@
 //! reports when it finishes a statement, on the worker thread that owns the connection. Bytes read
 //! come from what the kernel reports for that thread, after the page cache was emptied.
 
-use crate::first_use_contracts::SqlTrace;
+use ganbaru_db::test_support::sql_trace::SqlTrace;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::fmt::Debug;

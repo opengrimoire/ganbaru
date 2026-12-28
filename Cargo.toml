@@ -8,6 +8,7 @@ members = [
   "crates/ganbaru-chat",
   "crates/ganbaru-chat-contracts",
   "crates/ganbaru-chat-providers",
+  "crates/ganbaru-chat-services",
   "crates/ganbaru-civil-time",
   "crates/ganbaru-collaboration",
   "crates/ganbaru-db",
@@ -77,6 +78,7 @@ ganbaru-atomic-files = { path = "crates/ganbaru-atomic-files" }
 ganbaru-calendar = { path = "crates/ganbaru-calendar" }
 ganbaru-chat = { path = "crates/ganbaru-chat", default-features = false }
 ganbaru-chat-contracts = { path = "crates/ganbaru-chat-contracts" }
+ganbaru-chat-services = { path = "crates/ganbaru-chat-services" }
 ganbaru-chat-providers = { path = "crates/ganbaru-chat-providers" }
 ganbaru-civil-time = { path = "crates/ganbaru-civil-time" }
 ganbaru-db = { path = "crates/ganbaru-db" }

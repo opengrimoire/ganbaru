@@ -1,0 +1,23 @@
+//! Chat change events for the webviews.
+
+use crate::chat::context::{ChatEvent, ChatEvents, EventNotDelivered};
+use crate::chat::ingestion::{CHAT_CHANGE_EVENT, CHAT_ORGANIZATION_CHANGE_EVENT};
+use crate::chat::settings::CHAT_PROVIDER_ACTIVITY_EVENT;
+use crate::chat::terminal::CHAT_TERMINAL_STATE_EVENT;
+use crate::chat::workspace::observer::CHAT_WORKSPACE_CHANGE_EVENT;
+use tauri::{AppHandle, Emitter};
+
+pub(super) struct AppEvents(pub(super) AppHandle);
+
+impl ChatEvents for AppEvents {
+    fn emit(&self, event: ChatEvent<'_>) -> Result<(), EventNotDelivered> {
+        match event {
+            ChatEvent::ThreadChanged(notification) => self.0.emit(CHAT_CHANGE_EVENT, notification),
+            ChatEvent::OrganizationChanged => self.0.emit(CHAT_ORGANIZATION_CHANGE_EVENT, ()),
+            ChatEvent::ProviderActivity => self.0.emit(CHAT_PROVIDER_ACTIVITY_EVENT, ()),
+            ChatEvent::TerminalState(terminal) => self.0.emit(CHAT_TERMINAL_STATE_EVENT, terminal),
+            ChatEvent::WorkspaceChanged(batch) => self.0.emit(CHAT_WORKSPACE_CHANGE_EVENT, batch),
+        }
+        .map_err(|_| EventNotDelivered)
+    }
+}

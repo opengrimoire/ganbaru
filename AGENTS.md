@@ -49,7 +49,7 @@ apps/
         components/: Svelte components grouped by feature (calendar, chat, collections, contacts, diagnostics, icon-picker, invitations, mobile, music, notes, notifications, pomodoro, projects, quick-notes, settings, sharing, sync, themes, title-bar, vault, and others), with subfolders that mirror lib/ domains (for example calendar/grid/, chat/timeline/, notes/blocks/, projects/list/); ui/ holds handwritten shared primitives
         benchmark/: benchmark runner, samplers, output, and scenarios, plus the app run driver, stability probe, frontend idle hour, and the count and hot path tests with their bench kit
         build/: build-time CSS transforms used by the Vite config
-        calendar/: shared Calendar logic, types, recurrence rules, navigation helpers, and iCalendar parser/serializer
+        calendar/: shared Calendar logic, types, recurrence rules, and navigation helpers
         chat/: Chat contracts, runtime validation of untrusted responses, and interaction models and controllers
         color/: color math and display helpers
         contacts/: contact trust mapping and presentation helpers
@@ -81,7 +81,7 @@ apps/
         src/db.rs, vault.rs, vault/: SQLite and vault command adapters, folder pickers, preference commands, document transfer, encrypted backup and restore
         src/people.rs, people/: shorthands that resolve the local person of the running app
         src/calendar.rs, calendar/: Calendar command adapters and the platform device-date source
-        src/chat.rs, chat/: Chat command adapters, coordination, channel access, internal MCP tools, checkpoints, previews, provider settings, and the working-Markdown composition that agents read
+        src/chat.rs, chat/: Chat command adapters over ganbaru-chat-services, and the browser preview tabs
         src/notes.rs, notes/: Notes command adapters and asset authorization
         src/pomodoro.rs, pomodoro/: Focus command adapters, native execution runtime, idle probes, and timer overlays with enforcement
         src/projects.rs, projects/: Projects command adapters and icon assets
@@ -128,6 +128,7 @@ crates/
   ganbaru-notes/: Notes domain, persistence, transfers, history, assets, and bounded filesystem operations
   ganbaru-chat-contracts/: provider-neutral Chat IDs, commands, events, DTOs, errors, model line and recommendation rules, and protected workspace path rules
   ganbaru-chat-providers/: provider processes, transports, drivers, cancellation, and registry
+  ganbaru-chat-services/: Tauri-free Chat services of a host: provider settings and secrets, workspaces and terminals, agent runs, internal MCP tools, channels and organization, and background work
   ganbaru-chat/: Chat persistence, runtime, Git workspaces, checkpoints, review, and application services
   ganbaru-voice-capture/: Tauri-free Linux microphone listing and Ogg Opus voice capture through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably
   ganbaru-working-folders/: Tauri-free working-folder IDs, bindings, and device-state operations
@@ -222,7 +223,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.
 - `pnpm --dir apps/client exec vitest run path/to/file.test.ts --maxWorkers=1`: focused frontend test file.
-- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-focus-services`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-people`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
+- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-pomodoro`, `ganbaru-focus-services`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-people`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
 - `cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4`: focused Tauri composition or command-adapter test.
 - `cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4`: focused native messaging host test. Use `-p ganbaru-sync-firewall --bin ganbaru-sync-firewall` for the firewall helper.
 - `cargo check -p ganbaru --bin ganbaru -j 4`: focused desktop composition check.

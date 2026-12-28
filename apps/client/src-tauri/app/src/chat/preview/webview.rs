@@ -4,7 +4,7 @@ use super::navigation::*;
 use super::persistence::{bounded_preview_title, bounded_preview_url, spawn_tab_persister};
 use super::*;
 use std::collections::BTreeSet;
-use tauri::webview::PageLoadEvent;
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 
 /// The address of the document a tab shows after a page load event.
 ///
@@ -29,7 +29,6 @@ pub(super) async fn create_child_browser_webview(
     url: reqwest::Url,
     bounds: BrowserTabBounds,
 ) -> ChatResult<BrowserTabRead> {
-    use tauri::webview::{NewWindowResponse, WebviewBuilder};
     let label = preview_label(&request.tab_id);
     let (working_folder_id, data_directory) =
         super::data_store::preview_data_directory(app, pool, &request.thread_id).await?;

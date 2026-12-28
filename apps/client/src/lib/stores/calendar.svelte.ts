@@ -1,7 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { untrack } from "svelte";
 import type {
-  Calendar, CalendarEvent, CalendarViewMode,
+  CalendarEvent, CalendarViewMode,
 } from "$lib/calendar/types";
 import { computeViewWindow } from "$lib/calendar/utils";
 import {
@@ -24,7 +24,7 @@ import {
   type WindowLoadEvent,
   type WindowLoadOutcome,
 } from "$lib/stores/calendar/window-load-coordinator";
-import type { IcsImportSummary } from "$lib/calendar/ics/types";
+import type { CalendarImportSummary } from "$lib/api/calendar-import";
 import { mark as perfMark } from "./perf-log.svelte";
 import { getPreferences } from "$lib/stores/preferences.svelte";
 import { onCalendarSyncChanged } from "$lib/calendar/sync-events";
@@ -34,11 +34,6 @@ import {
   initCalendarWindowSync,
   publishCalendarWindowSync,
 } from "$lib/stores/calendar/window-sync";
-import {
-  bulkImportCalendarEvents,
-  exportCalendarAsIcs as exportCalendarIcs,
-  type CalendarBulkImportOptions,
-} from "$lib/stores/calendar/import-export";
 import {
   clearPanelEventCache,
   loadFullEvent,
@@ -853,39 +848,12 @@ function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions)
       return resolveToTemplate(event);
     },
 
-    /**
-     * Insert or update a batch of events into a target calendar, deduplicated
-     * by (calendar_id, source_uid). Newer revisions (higher SEQUENCE) win;
-     * equal SEQUENCE counts as an update so re-importing the same file leaves
-     * the DB clean. Child rows (attendees, alarms, overrides) are replaced.
-     *
-     * The whole batch ships as a typed payload to the Rust
-     * `calendar_bulk_import` command. Rust deduplicates by UID, compares
-     * SEQUENCE, replaces child rows, and commits once.
-     */
-    async bulkImport(
-      events: CalendarEvent[],
-      targetCalendarId: string,
-      options: CalendarBulkImportOptions = {},
-    ): Promise<IcsImportSummary> {
-      const result = await bulkImportCalendarEvents(events, targetCalendarId, options);
-      if (!result.applied) return result.summary;
-
-      totalEventCount += result.added;
-      if (result.refreshWindow) {
-        await refreshPanes(pane);
-      }
+    /** Shows the events an iCalendar import wrote, in this window and the other ones. */
+    async showImported(summary: CalendarImportSummary): Promise<void> {
+      if (!summary.changed) return;
+      totalEventCount += summary.added;
+      await refreshPanes(pane);
       publishCalendarWindowSync();
-      return result.summary;
-    },
-
-    /**
-     * Serialize every event of `calendar` into a `.ics` string ready to write
-     * to disk. Rust reads the calendar, full events, and preservation in one
-     * bounded SQLite snapshot; the frontend owns iCalendar serialization.
-     */
-    async exportCalendarAsIcs(calendar: Calendar): Promise<string> {
-      return exportCalendarIcs(calendar);
     },
 
   };

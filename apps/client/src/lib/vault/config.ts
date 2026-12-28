@@ -14,7 +14,7 @@
  * objects of the view.
  *
  * The vault path itself is owned by the Rust side (see
- * `src-tauri/app/src/vault.rs`). This module only reads cached values and
+ * `crates/ganbaru-vault`). This module only reads cached values and
  * requests patches, and never talks to the filesystem directly.
  */
 

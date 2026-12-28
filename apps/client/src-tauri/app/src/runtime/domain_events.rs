@@ -83,11 +83,15 @@ struct ChatAuthority(AppHandle);
 
 impl AuthorityChanges for ChatAuthority {
     fn scope_changed(&self) {
-        crate::chat::authority_epoch::bump_authority_epoch(&self.0);
+        if let Some(store) = crate::chat::handles::try_store(&self.0) {
+            crate::chat::authority_epoch::bump_authority_epoch(store);
+        }
     }
 
     fn authorizations_removed(&self) {
-        self.0.wake_revocation_drain();
+        if let Some(store) = crate::chat::handles::try_store(&self.0) {
+            store.wake_revocation_drain();
+        }
     }
 
     fn memberships_removed<'a>(
@@ -95,7 +99,9 @@ impl AuthorityChanges for ChatAuthority {
         pool: &'a SqlitePool,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
-            crate::chat::organization::access::revoke_after_membership_removal(&self.0, pool)
+            let runs = crate::chat::handles::try_runs(&self.0)
+                .ok_or("Chat is still starting; retry in a moment")?;
+            crate::chat::organization::access::revoke_after_membership_removal(runs, pool)
                 .await
                 .map_err(|error| error.message)
         })

@@ -31,7 +31,7 @@
     title: string;
     existingPackages: readonly string[];
     single?: boolean;
-    onAdd?: (app: DistractionsMobileAppSelection) => boolean;
+    onAdd?: (app: DistractionsMobileAppSelection) => void;
     onRemove?: (packageName: string) => void;
     onSelect?: (app: DistractionsMobileAppSelection) => void;
     onCancel: () => void;

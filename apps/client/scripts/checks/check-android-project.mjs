@@ -132,6 +132,8 @@ const [
   mobileUpdatesBuild,
   mobileUpdatesManifest,
   mobileUpdatesPlugin,
+  mobileUpdatesFilePaths,
+  mobileUpdatesFileProvider,
 ] =
   await Promise.all([
     readAndroidFile("build.gradle.kts"),
@@ -189,6 +191,12 @@ const [
     readClientFile("../../crates/ganbaru-mobile-updates/android/src/main/AndroidManifest.xml"),
     readClientFile(
       "../../crates/ganbaru-mobile-updates/android/src/main/java/org/opengrimoire/ganbaru/mobile/updates/MobileUpdatesPlugin.kt",
+    ),
+    readClientFile(
+      "../../crates/ganbaru-mobile-updates/android/src/main/res/xml/ganbaru_update_file_paths.xml",
+    ),
+    readClientFile(
+      "../../crates/ganbaru-mobile-updates/android/src/main/java/org/opengrimoire/ganbaru/mobile/updates/UpdateFileProvider.kt",
     ),
   ]);
 
@@ -553,7 +561,8 @@ for (const [source, label] of [
 }
 
 // The APK updater is the only source of the install permission, and only the direct APK
-// channel includes it; it must keep its receiver private and redirects under Rust's control.
+// channel includes it; it must keep its receiver private and redirects under Rust's control. Its one
+// provider hands the verified APK to Android's install screen, for phones that refuse sessions.
 requireText(
   mobileUpdatesManifest,
   '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
@@ -563,9 +572,33 @@ requireText(
 if (countText(mobileUpdatesManifest, "<uses-permission ") !== 1) {
   failures.push("mobile updates manifest must declare only the REQUEST_INSTALL_PACKAGES permission");
 }
-for (const forbidden of ["<receiver", "<activity", "<service", "<provider", 'android:exported="true"']) {
+for (const forbidden of ["<receiver", "<activity", "<service", 'android:exported="true"']) {
   rejectText(mobileUpdatesManifest, forbidden, "mobile updates manifest", failures);
 }
+if (countText(mobileUpdatesManifest, "<provider") !== 1) {
+  failures.push("mobile updates manifest must declare only the update file provider");
+}
+for (const expected of [
+  'android:name=".UpdateFileProvider"',
+  'android:authorities="${applicationId}.updates.fileprovider"',
+  'android:exported="false"',
+  'android:resource="@xml/ganbaru_update_file_paths"',
+]) {
+  requireText(mobileUpdatesManifest, expected, "mobile updates manifest", failures);
+}
+const sharedUpdatePaths = mobileUpdatesFilePaths.match(/<[a-z-]+-path\b[^>]*>/gu) ?? [];
+if (
+  sharedUpdatePaths.length !== 1
+  || sharedUpdatePaths[0] !== '<cache-path name="apk_update" path="apk-update/" />'
+) {
+  failures.push("the update file provider must share only the update download folder");
+}
+requireText(
+  mobileUpdatesFileProvider,
+  "internal class UpdateFileProvider : FileProvider()\n",
+  "update file provider",
+  failures,
+);
 for (const expected of [
   "ContextCompat.RECEIVER_NOT_EXPORTED",
   "instanceFollowRedirects = false",
@@ -573,7 +606,10 @@ for (const expected of [
 ]) {
   requireText(mobileUpdatesPlugin, expected, "mobile updates plugin", failures);
 }
-for (const forbidden of ["ACTION_INSTALL_PACKAGE", "ACTION_VIEW"]) {
+if (countText(mobileUpdatesPlugin, "ACTION_INSTALL_PACKAGE") !== 1) {
+  failures.push("mobile updates plugin must open Android's install screen from one place");
+}
+for (const forbidden of ["ACTION_VIEW", "FLAG_GRANT_WRITE_URI_PERMISSION"]) {
   rejectText(mobileUpdatesPlugin, forbidden, "mobile updates plugin", failures);
 }
 requireText(

@@ -29,9 +29,7 @@
     description: string;
     placeholder: string;
     emptyText: string;
-    errorText: string;
     apps: () => readonly DistractionsAppRule[];
-    add: (text: string) => boolean;
     remove: (identity: string) => void;
     setEnabled: (identity: string, enabled: boolean) => void;
   }
@@ -67,9 +65,7 @@
       description: t("settings.distractions.desktop.blockedAppsDescription"),
       placeholder: t("settings.distractions.desktop.enterApp"),
       emptyText: t("settings.distractions.desktop.noBlockedApps"),
-      errorText: t("settings.distractions.desktop.invalidApp"),
       apps: () => distractions.blockedApps,
-      add: (text: string) => distractions.addBlockedAppsText(text),
       remove: (identity: string) => distractions.removeBlockedApp(identity),
       setEnabled: (identity: string, enabled: boolean) => distractions.setBlockedAppEnabled(identity, enabled),
     },
@@ -106,9 +102,8 @@
     appPickerSection = null;
   }
 
-  function addPickedApp(app: DistractionsAppSelection): boolean {
-    const section = pickerSection();
-    return section ? distractions.addBlockedApp(app.name, app.matchNames) : false;
+  function addPickedApp(app: DistractionsAppSelection): void {
+    if (pickerSection()) distractions.addBlockedApp(app.name, app.matchNames);
   }
 
   /** The picker lists apps by name, so it removes every row showing that name. */
@@ -282,9 +277,7 @@
         description={appSections.blocked.description}
         placeholder={appSections.blocked.placeholder}
         emptyText={appSections.blocked.emptyText}
-        errorText={appSections.blocked.errorText}
         items={appItems(appSections.blocked)}
-        onAdd={appSections.blocked.add}
         onOpenSelector={() => openAppPicker("blocked")}
         selectorLabel={t("settings.distractions.desktop.addApp")}
         onEnabledChange={(identity, enabled) => requestAppEnabledChange(appSections.blocked, identity, enabled)}

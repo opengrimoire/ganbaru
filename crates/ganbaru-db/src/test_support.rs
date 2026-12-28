@@ -12,6 +12,7 @@ use std::path::Path;
 use tokio::sync::OnceCell;
 
 pub mod plan_guard;
+pub mod sql_trace;
 
 /// Serialized in-memory database with every embedded migration applied.
 static MIGRATED_TEMPLATE: OnceCell<Vec<u8>> = OnceCell::const_new();

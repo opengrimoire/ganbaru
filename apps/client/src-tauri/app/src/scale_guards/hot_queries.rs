@@ -20,10 +20,10 @@ use super::actions::{self, Clock, TaskViewQuery, done, next_cursor, text};
 use crate::benchmark::seeded_vault::{
     SEEDED_VAULT_ID, SeedOptions, SeedProfile, names, seeded_database,
 };
-use crate::first_use_contracts::SqlTrace;
 use ganbaru_db::test_support::plan_guard::{
     self, GROWING_TABLES, ObservedScan, RegisteredScan, ScanVerdict,
 };
+use ganbaru_db::test_support::sql_trace::SqlTrace;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use tauri::async_runtime::block_on;

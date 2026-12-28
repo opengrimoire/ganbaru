@@ -8,6 +8,7 @@ pub mod conflicts;
 pub mod description;
 pub mod events;
 pub mod geo;
+pub mod ics;
 pub mod import;
 pub mod keys;
 pub mod reads;

@@ -102,7 +102,7 @@ New unsafe code therefore needs an inventory entry in the same reviewed change.
 
 ### Descriptor-relative Unix filesystem operations
 
-**Owned modules:** `crates/ganbaru-chat/src/workspace/files/platform/unix.rs` and `apps/client/src-tauri/app/src/chat/execution_environment.rs`.
+**Owned modules:** `crates/ganbaru-chat/src/workspace/files/platform/unix.rs` and `crates/ganbaru-chat-services/src/execution_environment.rs`.
 
 **Contract:** These modules use the POSIX [`openat`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html), directory-stream, metadata, unlink, and rename families, plus the Linux, Android, and Apple atomic no-replace and exchange extensions, so authorization stays relative to already-open directory descriptors. Stable `std` lacks descriptor-relative traversal, no-follow inspection, and atomic replacement, and path prechecks would bring back symlink and rename races. Android calls the `renameat2` system call directly, because the bionic symbol is newer than the minimum API level. On an unsupported kernel the change fails closed and never falls back to a weaker path sequence.
 
@@ -131,7 +131,7 @@ Closing these gaps needs an opened-root capability, plus an exact-object deletio
 
 ### Windows filesystem identity and atomic replacement
 
-**Owned modules:** `crates/ganbaru-chat/src/workspace.rs`, `crates/ganbaru-chat/src/workspace/files/platform/windows.rs`, and `apps/client/src-tauri/app/src/chat/execution_environment.rs`.
+**Owned modules:** `crates/ganbaru-chat/src/workspace.rs`, `crates/ganbaru-chat/src/workspace/files/platform/windows.rs`, and `crates/ganbaru-chat-services/src/execution_environment.rs`.
 
 **Contract:** These Win32 calls have no safe equivalent. Safe by-handle metadata is still [unstable](https://github.com/rust-lang/rust/issues/63010), and no safe operation keeps the replacement contract.
 
@@ -163,7 +163,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Provider process trees and native process probes
 
-**Owned modules:** `crates/ganbaru-chat-providers/src/process.rs`, `crates/ganbaru-chat-providers/src/opencode/tests.rs`, `apps/client/src-tauri/app/src/chat/tests/process.rs`, and `apps/client/src-tauri/app/src/chat/tests/process_windows.rs`.
+**Owned modules:** `crates/ganbaru-chat-providers/src/process.rs`, `crates/ganbaru-chat-providers/src/opencode/tests.rs`, `crates/ganbaru-chat-services/src/tests/process.rs`, and `crates/ganbaru-chat-services/src/tests/process_windows.rs`.
 
 **Contract:** Unix process-group methods are [unstable](https://github.com/rust-lang/rust/issues/141975), and stable Windows `Child` does not expose the [main-thread handle](https://github.com/rust-lang/rust/issues/96723).
 
@@ -257,7 +257,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Unix hostname
 
-**Owned module:** `apps/client/src-tauri/app/src/chat/terminal.rs`.
+**Owned module:** `crates/ganbaru-chat-services/src/terminal.rs`.
 
 **Contract:** Terminal labels call POSIX [`gethostname`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/gethostname.html) through libc while the standard-library hostname API is [unstable](https://github.com/rust-lang/rust/issues/135142).
 
@@ -269,14 +269,14 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Test-only SQLite statement tracing
 
-**Owned module:** `apps/client/src-tauri/app/src/first_use_contracts.rs`, compiled only for tests.
+**Owned module:** `crates/ganbaru-db/src/test_support/sql_trace.rs`, compiled only for tests and the `test-support` feature.
 
-**Contract:** First-use contract tests and the query plan guard install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html), because SQLx exposes no safe statement-trace hook. The plan guard calls the same wrapper from a sibling test module and adds no unsafe code. This boundary must never enter production behavior.
+**Contract:** First-use contract tests, the scale guards, and the Chat read tests install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html), because SQLx exposes no safe statement-trace hook. They call one wrapper and add no unsafe code. This boundary must never enter production behavior.
 
 **Safety invariants:**
 
 - SQLx holds the connection lock while the hook changes.
-- Every traced pool holds at most one connection and installs and removes the hook through it. The traced pools are the in-memory first-use fixture and the seeded vault of the plan guard. This is not a general pool-safe abstraction.
+- Every traced pool holds at most one connection and installs and removes the hook through it. The traced pools are in-memory fixtures and the seeded vault of the plan guard. This is not a general pool-safe abstraction.
 - On normal completion, the context outlives unregistration, and the raw `Arc` reference is balanced once. Cancellation leaks that reference on purpose, because SQLite can still hold the pointer.
 - The callback checks every pointer before borrowing and copies SQL before the native lifetime ends. It synchronizes shared state, ignores a poisoned counter instead of unwinding, and contains every panic.
 

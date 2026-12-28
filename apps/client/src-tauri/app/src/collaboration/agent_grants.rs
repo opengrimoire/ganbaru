@@ -137,6 +137,13 @@ pub async fn collaboration_publish_agent<R: Runtime>(
     published
 }
 
+/// Lets Chat stop work a changed grant no longer allows.
+fn wake_revocation_drain<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(store) = crate::chat::handles::try_store(app) {
+        store.wake_revocation_drain();
+    }
+}
+
 /// Grants work from one of this person's published agents.
 #[tauri::command]
 pub async fn collaboration_set_agent_grant<R: Runtime>(
@@ -147,7 +154,7 @@ pub async fn collaboration_set_agent_grant<R: Runtime>(
     let (own, _) = super::scoped::own_person(&app, &pool).await?;
     let set = set_agent_grant(&pool, &own, &request, super::scoped::now_ms()).await;
     super::emit_changed(&app);
-    app.wake_revocation_drain();
+    wake_revocation_drain(&app);
     set
 }
 
@@ -161,7 +168,7 @@ pub async fn collaboration_revoke_agent_grant<R: Runtime>(
     let (own, _) = super::scoped::own_person(&app, &pool).await?;
     let revoked = revoke_agent_grant(&pool, &own, &request, super::scoped::now_ms()).await;
     super::emit_changed(&app);
-    app.wake_revocation_drain();
+    wake_revocation_drain(&app);
     revoked
 }
 

@@ -96,6 +96,9 @@
       {/if}
 
       {#if updates.status === "available"}
+        {#if updates.errorMessage}
+          <p class="mt-1 wrap-break-word text-[0.8rem] leading-5 text-destructive" role="alert">{updates.errorMessage}</p>
+        {/if}
         <div class="mt-2 flex flex-wrap gap-1.5">
           {#if updates.primaryAction === "self-updater" || updates.primaryAction === "package-update"}
             <button

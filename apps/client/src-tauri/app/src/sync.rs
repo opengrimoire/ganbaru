@@ -9,7 +9,7 @@ pub(crate) mod anchor_server;
 mod authority;
 #[cfg(any(mobile, test))]
 mod background_changes;
-#[cfg(any(mobile, test))]
+#[cfg(mobile)]
 pub(crate) mod chat_live;
 pub(crate) mod commands;
 #[cfg(desktop)]

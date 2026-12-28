@@ -7,18 +7,11 @@
   import { BUILD_REF, GITHUB_REPOSITORY } from "$lib/build-info";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
-  import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
+  import { formatDateTime } from "$lib/i18n/formatters";
   import { latestReleasePageUrl } from "$lib/stores/update-policy";
   import { getMobileUpdateManager } from "$lib/stores/mobile-updates.svelte";
-  import {
-    mobileUpdateDownloadFraction,
-    type MobileUpdateInstallState,
-  } from "$lib/stores/mobile-update-install-flow";
   import { cn } from "$lib/utils";
-  import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-
-  const BYTES_PER_MEGABYTE = 1_000_000;
 
   const { t, locale } = getLocalization();
   const releasePageUrl = latestReleasePageUrl(GITHUB_REPOSITORY);
@@ -62,46 +55,13 @@
     });
   }
 
-  async function confirmAndInstall(): Promise<void> {
-    const confirmed = await requestConfirmation({
-      title: t("updates.restartConfirmTitle"),
-      message: t("mobile.settings.installConfirmMessage"),
-      confirmLabel: t("updates.restartConfirmAction"),
-    });
-    if (confirmed) await updates.installLatest();
-  }
-
-  function installProgressCopy(state: MobileUpdateInstallState): string | null {
-    switch (state.phase) {
-      case "preparing":
-        return t("mobile.settings.installPreparing");
-      case "permission":
-        return t("mobile.settings.installPermission");
-      case "downloading": {
-        const fraction = mobileUpdateDownloadFraction(state);
-        const progress = fraction === null
-          ? formatNumber(locale, state.receivedBytes / BYTES_PER_MEGABYTE, {
-            style: "unit",
-            unit: "megabyte",
-            maximumFractionDigits: 0,
-          })
-          : formatNumber(locale, fraction, { style: "percent", maximumFractionDigits: 0 });
-        return t("mobile.settings.installDownloading", progress);
-      }
-      case "verifying":
-        return t("mobile.settings.installVerifying");
-      case "installing":
-        return t("mobile.settings.installInstalling");
-      default:
-        return null;
-    }
-  }
-
-  const installProgress = $derived(installProgressCopy(updates.install));
+  /** A release found earlier keeps its section, and its install, while another check runs or fails. */
+  const releaseShown = $derived(updates.status === "available" || updates.offeredVersion !== null);
 
   onMount(() => {
     void updates.checkForUpdates();
     void updates.loadInstallAvailability();
+    return updates.claimInstallDetails();
   });
 </script>
 
@@ -150,7 +110,7 @@
     </div>
   </section>
 
-  {#if updates.status === "available"}
+  {#if releaseShown}
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.updates.availableUpdateHeading")}</h2>
 
@@ -170,9 +130,9 @@
                 {t("mobile.settings.androidLatestPublished", formatPublishedAt(updates.publishedAt))}
               </div>
             {/if}
-            {#if installProgress}
+            {#if updates.installProgress}
               <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground" role="status">
-                {installProgress}
+                {updates.installProgress}
               </div>
             {/if}
           </div>
@@ -183,7 +143,7 @@
                 class={primaryButtonClass}
                 disabled={updates.installInFlight}
                 onclick={() => {
-                  void confirmAndInstall();
+                  void updates.installOffered();
                 }}
               >
                 <Download size={14} strokeWidth={1.9} class="shrink-0" />

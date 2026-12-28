@@ -273,7 +273,6 @@ export const distractions = {
       "Block selected apps when desktop blocking is active. Example: Steam",
     enterApp: "Enter an app...",
     noBlockedApps: "No blocked apps yet",
-    invalidApp: "Enter an app name. Example: Steam",
     desktopConfiguration: "Desktop app configuration",
     enableDesktopBlocking: "Enable desktop app blocking",
     enableDesktopBlockingDescription:

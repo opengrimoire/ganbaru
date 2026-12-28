@@ -125,9 +125,7 @@
         description={t("settings.distractions.mobile.blockedAppsDescription")}
         placeholder=""
         emptyText={t("settings.distractions.mobile.noBlockedApps")}
-        errorText=""
         items={appItems}
-        onAdd={() => false}
         onOpenSelector={() => { pickerOpen = true; }}
         selectorUnavailable={phoneApps.unavailable ? t("settings.distractions.mobile.noPhoneApps") : null}
         selectorLabel={t("settings.distractions.mobile.addApp")}

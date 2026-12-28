@@ -45,6 +45,7 @@ export const quickNotes = {
     delete: "Delete tag",
     manage: (name: string) => `Manage tag ${name}`,
     duplicateName: "A tag with that name already exists",
+    limitReached: "You have reached the maximum number of tags",
     notFound: "This tag no longer exists",
     updateFailed: "Could not save tag",
     moveFailed: "Could not move tag",

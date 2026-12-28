@@ -86,7 +86,9 @@ struct DomainReactions(AppHandle);
 impl AppliedReactions for DomainReactions {
     fn tables_applied(&self, tables: &[String]) {
         crate::distractions::rule_store::on_sync_changes(&self.0, tables);
-        crate::chat::authority_epoch::on_sync_changes(&self.0, tables);
+        if let Some(store) = crate::chat::handles::try_store(&self.0) {
+            crate::chat::authority_epoch::on_sync_changes(store, tables);
+        }
         #[cfg(desktop)]
         crate::collaboration::on_sync_changes(&self.0, tables);
     }
@@ -107,7 +109,9 @@ impl AppliedReactions for DomainReactions {
             #[cfg(desktop)]
             crate::music::sync::on_sync_notices(app, notices).await;
             #[cfg(desktop)]
-            crate::chat::sync::on_sync_notices(app, notices);
+            if let Some(runs) = crate::chat::handles::try_runs(app) {
+                crate::chat::sync::on_sync_notices(runs, notices);
+            }
         })
     }
 

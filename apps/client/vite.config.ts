@@ -93,9 +93,6 @@ function chunkNameForModule(id: string): string | undefined {
   ) {
     return "vendor-temporal";
   }
-  if (moduleId.includes("/node_modules/ical.js/")) {
-    return "vendor-ical";
-  }
   if (moduleId.includes("/node_modules/@tauri-apps/")) {
     return "vendor-tauri";
   }
@@ -605,6 +602,12 @@ export default defineConfig({
         isMobileBuild
           ? "src/lib/components/notes/NotesProjectSettingsPanel.mobile.svelte"
           : "src/lib/components/notes/NotesProjectSettingsPanel.svelte",
+      ),
+      "$lib/notifications/device-updates": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/notifications/device-updates.mobile.ts"
+          : "src/lib/notifications/device-updates.ts",
       ),
       $lib: path.resolve("./src/lib"),
       "virtual:ganbaru-platform-entry": path.resolve(

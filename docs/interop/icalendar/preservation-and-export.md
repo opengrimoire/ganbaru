@@ -34,7 +34,7 @@ The schema accepts `lossless`, `partial`, `unsupported`, `needs-review`, `regene
 ## Import flow
 
 1. Read the `.ics` file or the `.ics.zip` entries through the native size and path checks.
-2. Parse with `ical.js` into jCal within the parser limits below.
+2. Parse the text natively within the parser limits below. The same transaction then finds or creates the calendar and writes steps 3 and 4. File text does not reach the frontend.
 3. Store the accepted object and component tree in the preservation tables.
 4. Project supported `VEVENT` components into linked calendar rows. Preserve other components without projecting them.
 5. Emit warnings for narrowed projections, unsupported semantics, and repaired input.
@@ -129,7 +129,7 @@ Rendering loads only projected rows in the requested window and the slim recurre
 | --- | --- |
 | Plain `.ics` file and each zip entry | 25 MiB |
 | Zip archive | 1,024 entries and 64 MiB total, counted from decompressed bytes; entries larger than their declared size, unsafe paths, encrypted entries, and wrong extensions are rejected |
-| Parser | 2 MiB per unfolded line, 50,000 components, 500,000 properties, nesting depth 32, 1 MiB per inline binary `ATTACH` |
+| Parser | 2 MiB per unfolded line, 50,000 components, 500,000 properties, 1,000 parameters per line, nesting depth 32, 1 MiB per inline binary `ATTACH` |
 | Preserved jCal | Depth 32 and 64 MiB per import |
 | Native import | 250,000 events per import, or the import is rejected. An event with more than 10,000 attendees, 1,000 alarms, 50,000 overrides, or 50,000 excluded or added dates, or with dates that expansion cannot read, is skipped with a warning |
 | Export snapshot | 500,000 records and 64 MiB of text, checked before allocation |

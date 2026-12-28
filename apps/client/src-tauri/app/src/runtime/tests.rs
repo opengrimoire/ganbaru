@@ -25,15 +25,15 @@ fn no_runtime_registers_removed_path_authority_commands() {
 #[test]
 fn mobile_runtime_registers_portable_core_commands() {
     for command in [
-        "chat::organization::access::chat_read_app_agent_settings",
-        "chat::organization::access::chat_update_app_agent_settings",
-        "chat::organization::access::chat_read_project_agent_settings",
-        "chat::organization::access::chat_update_project_agent_settings",
-        "chat::organization::access::chat_read_channel_agent_settings",
-        "chat::organization::access::chat_update_channel_agent_settings",
-        "chat::organization::access::chat_add_channel_agent",
-        "chat::organization::access::chat_remove_channel_agent",
-        "chat::organization::access::chat_preview_channel_membership_removal",
+        "chat::commands::organization::access::chat_read_app_agent_settings",
+        "chat::commands::organization::access::chat_update_app_agent_settings",
+        "chat::commands::organization::access::chat_read_project_agent_settings",
+        "chat::commands::organization::access::chat_update_project_agent_settings",
+        "chat::commands::organization::access::chat_read_channel_agent_settings",
+        "chat::commands::organization::access::chat_update_channel_agent_settings",
+        "chat::commands::organization::access::chat_add_channel_agent",
+        "chat::commands::organization::access::chat_remove_channel_agent",
+        "chat::commands::organization::access::chat_preview_channel_membership_removal",
         "vault::vault_use_default",
         "vault::vault_pick_open",
         "vault::vault_lock_status",
@@ -158,40 +158,40 @@ fn mobile_runtime_registers_portable_core_commands() {
         "navigation::navigation_search_query",
         "navigation::navigation_search_close",
         "navigation::navigation_filter_names",
-        "chat::channels::chat_list_navigation_channels",
-        "chat::channels::chat_search_reference_items",
-        "chat::conflicts::chat_conflicts",
-        "chat::conflicts::chat_resolve_conflict",
-        "chat::provenance::chat_message_provenance",
-        "chat::organization::chat_post_message",
-        "chat::organization::chat_read_project_primary_working_folder",
-        "chat::attachment_commands::chat_import_image",
-        "chat::attachment_commands::chat_import_text_snippet",
-        "chat::attachment_commands::chat_read_attachments",
-        "chat::attachment_commands::chat_attachment_data_url",
-        "chat::organization::chat_read_channel_page",
-        "chat::organization::direct::chat_read_direct_conversation_page",
-        "chat::organization::direct::chat_post_direct_message",
-        "chat::organization::direct::chat_schedule_direct_message",
-        "chat::organization::direct::chat_list_scheduled_direct_messages",
-        "chat::organization::direct::chat_set_direct_conversation_read",
-        "chat::organization::message_edits::chat_edit_message",
-        "chat::organization::message_edits::chat_delete_message",
-        "chat::organization::reactions::chat_toggle_message_reaction",
-        "chat::organization::people::chat_list_conversation_people",
-        "chat::organization::chat_read_reply_thread_page",
-        "chat::organization::chat_cancel_assignment",
-        "chat::organization::chat_list_assignment_inputs",
-        "chat::organization::notices::chat_list_personal_notices",
-        "chat::organization::chat_list_review_queue",
-        "chat::organization::chat_edit_assignment_input",
-        "chat::organization::chat_cancel_assignment_input",
-        "chat::organization::chat_set_assignment_input_held",
-        "chat::organization::chat_steer_assignment_input",
-        "chat::organization::chat_reorder_assignment_inputs",
-        "chat::settings_commands::chat_read_settings",
-        "chat::live_execution::follow::chat_read_live_execution",
-        "chat::live_execution::answer::chat_resolve_remote_approval",
+        "chat::commands::channels::chat_list_navigation_channels",
+        "chat::commands::channels::chat_search_reference_items",
+        "chat::commands::conflicts::chat_conflicts",
+        "chat::commands::conflicts::chat_resolve_conflict",
+        "chat::commands::provenance::chat_message_provenance",
+        "chat::commands::organization::chat_post_message",
+        "chat::commands::organization::chat_read_project_primary_working_folder",
+        "chat::commands::attachment_commands::chat_import_image",
+        "chat::commands::attachment_commands::chat_import_text_snippet",
+        "chat::commands::attachment_commands::chat_read_attachments",
+        "chat::commands::attachment_commands::chat_attachment_data_url",
+        "chat::commands::organization::chat_read_channel_page",
+        "chat::commands::organization::direct::chat_read_direct_conversation_page",
+        "chat::commands::organization::direct::chat_post_direct_message",
+        "chat::commands::organization::direct::chat_schedule_direct_message",
+        "chat::commands::organization::direct::chat_list_scheduled_direct_messages",
+        "chat::commands::organization::direct::chat_set_direct_conversation_read",
+        "chat::commands::organization::message_edits::chat_edit_message",
+        "chat::commands::organization::message_edits::chat_delete_message",
+        "chat::commands::organization::reactions::chat_toggle_message_reaction",
+        "chat::commands::organization::people::chat_list_conversation_people",
+        "chat::commands::organization::chat_read_reply_thread_page",
+        "chat::commands::organization::chat_cancel_assignment",
+        "chat::commands::organization::chat_list_assignment_inputs",
+        "chat::commands::organization::notices::chat_list_personal_notices",
+        "chat::commands::organization::chat_list_review_queue",
+        "chat::commands::organization::chat_edit_assignment_input",
+        "chat::commands::organization::chat_cancel_assignment_input",
+        "chat::commands::organization::chat_set_assignment_input_held",
+        "chat::commands::organization::chat_steer_assignment_input",
+        "chat::commands::organization::chat_reorder_assignment_inputs",
+        "chat::commands::settings_commands::chat_read_settings",
+        "chat::commands::live_execution::follow::chat_read_live_execution",
+        "chat::commands::live_execution::answer::chat_resolve_remote_approval",
     ] {
         assert!(
             MOBILE_RUNTIME.contains(command),
@@ -233,15 +233,15 @@ fn mobile_runtime_answers_every_soundscape_command() {
 #[test]
 fn mobile_runtime_excludes_desktop_only_commands() {
     for command in [
-        "chat::send_commands::",
-        "chat::terminal_commands::",
-        "chat::git::",
-        "chat::workspace::commands::",
-        "chat::interaction_commands::",
+        "chat::commands::send_commands::",
+        "chat::commands::terminal_commands::",
+        "chat::commands::git::",
+        "chat::commands::workspace::commands::",
+        "chat::commands::interaction_commands::",
         "chat::preview::",
-        "chat::organization::chat_review_assignment",
-        "chat::organization::chat_remove_custom_agent",
-        "chat::organization::chat_restore_custom_agent",
+        "chat::commands::organization::chat_review_assignment",
+        "chat::commands::organization::chat_remove_custom_agent",
+        "chat::commands::organization::chat_restore_custom_agent",
         "distractions::commands::",
         "crate::sync::commands::sync_take_anchor",
         "crate::sync::commands::sync_promote_device",
@@ -279,7 +279,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "vault::vault_pick_create",
         "sync::lan::sync_respond_enrollment",
         "notes::notes_pick_",
-        "chat::working_markdown::",
+        "chat::commands::working_markdown::",
         "notes::notes_import_notion_export_folder",
         "profile_images::profile_image_pick_file",
         "quick_notes::quick_notes_pick_images",
@@ -629,25 +629,10 @@ fn desktop_runtime_registers_the_app_navigation_guard() {
 }
 
 #[test]
-fn desktop_runtime_starts_the_chat_cleanup_service() {
+fn desktop_runtime_starts_the_background_loops_of_chat() {
     assert!(
-        DESKTOP_RUNTIME.contains("chat::cleanup_service::start(app.handle());"),
-        "permanently deleted Chat files are removed only while the cleanup service runs"
-    );
-}
-
-#[test]
-fn desktop_runtime_starts_the_chat_usage_summary_flush() {
-    assert!(
-        DESKTOP_RUNTIME.contains("chat::usage_summaries::start(app.handle());"),
-        "agent usage reaches other devices only while the flush loop runs"
-    );
-}
-
-#[test]
-fn desktop_runtime_starts_the_chat_provider_status_publisher() {
-    assert!(
-        DESKTOP_RUNTIME.contains("chat::provider_status::start(app.handle());"),
-        "enrolled phones see this desktop's providers only while the publish loop runs"
+        DESKTOP_RUNTIME.contains("chat::background::start("),
+        "revoked runs stop, deleted files go away, and phones see usage and providers only while \
+         the loops run"
     );
 }

@@ -2,40 +2,39 @@
 //!
 //! The secret-like classifier only drives warnings and display masking. Plaintext values stay valid because
 //! name matching cannot tell a credential from an ordinary setting with a similar name.
+//!
+//! The names live in `apps/client/src/lib/chat/secret-names.json`, which the frontend's
+//! `chat/provider-setup.ts` reads too.
 
-/// Name segments that mark a variable as secret-like when they appear as a whole segment.
-///
-/// Plural forms such as `TOKENS` are left out so limits like `MAX_THINKING_TOKENS` stay ordinary.
-pub const SECRET_NAME_SEGMENTS: &[&str] = &[
-    "APIKEY",
-    "AUTH",
-    "CREDENTIAL",
-    "CREDENTIALS",
-    "KEY",
-    "PASSPHRASE",
-    "PASSWD",
-    "PASSWORD",
-    "PAT",
-    "SECRET",
-    "TOKEN",
-];
+use serde::Deserialize;
+use std::sync::LazyLock;
 
-/// Variables that carry a vendor account's sign-in token rather than an API key.
-///
-/// Vendors do not let other programs collect or store these tokens, so Ganbaru accepts them only as
-/// inherited entries that name the person's own environment.
-pub const VENDOR_SIGN_IN_TOKEN_VARIABLES: &[&str] = &[
-    "ANTHROPIC_OAUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CURSOR_AUTH_TOKEN",
-    "GROK_AUTH",
-];
+const TABLE_JSON: &str = include_str!("../../../apps/client/src/lib/chat/secret-names.json");
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SecretNameTable {
+    /// Name segments that mark a variable as secret-like when they appear as a whole segment.
+    ///
+    /// Plural forms such as `TOKENS` are left out so limits like `MAX_THINKING_TOKENS` stay ordinary.
+    secret_segments: Vec<String>,
+    /// Variables that carry a vendor account's sign-in token rather than an API key.
+    ///
+    /// Vendors do not let other programs collect or store these tokens, so Ganbaru accepts them only
+    /// as inherited entries that name the person's own environment.
+    vendor_sign_in_token_variables: Vec<String>,
+}
+
+static TABLE: LazyLock<SecretNameTable> = LazyLock::new(|| {
+    serde_json::from_str(TABLE_JSON).expect("the embedded secret name table is valid")
+});
 
 /// Whether a variable carries a vendor account's sign-in token.
 ///
 /// The comparison ignores case because Windows resolves variable names that way.
 pub fn is_vendor_sign_in_token_variable(name: &str) -> bool {
-    VENDOR_SIGN_IN_TOKEN_VARIABLES
+    TABLE
+        .vendor_sign_in_token_variables
         .iter()
         .any(|known| name.eq_ignore_ascii_case(known))
 }
@@ -45,7 +44,8 @@ pub fn is_vendor_sign_in_token_variable(name: &str) -> bool {
 /// Names are split on underscores and compared per segment without regard to case.
 pub fn is_secret_like_environment_name(name: &str) -> bool {
     name.split('_').any(|segment| {
-        SECRET_NAME_SEGMENTS
+        TABLE
+            .secret_segments
             .iter()
             .any(|known| segment.eq_ignore_ascii_case(known))
     })

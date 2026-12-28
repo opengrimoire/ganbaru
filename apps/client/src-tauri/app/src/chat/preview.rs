@@ -34,7 +34,6 @@ mod webview;
 
 use artifacts::{persist_browser_artifact, persist_browser_artifact_with_pool};
 use capture::{capture_browser_png, capture_recording_frames, recording_archive};
-pub(crate) use model_access::{mcp_model_tab, mcp_require_tab_access, mcp_status_reads};
 pub(crate) use navigation::PREVIEW_LABEL_PREFIX;
 #[cfg(test)]
 use navigation::navigation_allowed;
@@ -516,13 +515,13 @@ pub async fn chat_browser_discover_servers(
 ) -> ChatResult<Vec<DiscoveredPreviewServer>> {
     let pool = chat_pool(&app, db_url).await?;
     super::terminal_commands::authorize_channel_workspace(
-        &app,
+        crate::chat::handles::store(&app),
         &pool,
         &channel_id,
         &working_folder_id,
     )
     .await?;
-    let registry = app.state::<super::terminal::ChatTerminalRegistry>();
+    let registry = crate::chat::handles::workspaces(&app).terminals();
     let terminals = registry.list(&channel_id, &working_folder_id)?;
     let mut candidates = HashMap::<String, String>::new();
     for terminal in terminals {

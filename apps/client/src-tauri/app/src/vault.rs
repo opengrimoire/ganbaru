@@ -28,7 +28,6 @@ pub(crate) mod devices;
 pub(crate) mod encrypted_backup;
 pub(crate) mod kept_folders;
 pub(crate) mod replaced_vaults;
-pub(crate) mod working_folders;
 
 #[cfg(target_os = "android")]
 const MOBILE_VAULT_IMPORT_MAX_FILES: u32 = 100_000;

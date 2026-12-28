@@ -1,18 +1,10 @@
+import type { PickedCalendarFile } from "$lib/api/calendar-import";
 import {
   failAsyncRequest,
   resolveAsyncRequest,
   startAsyncRequest,
   type AsyncResource,
 } from "$lib/utils/async-resource";
-
-/** One `.ics` entry the import command read: a basename and its UTF-8 body. */
-export interface CalendarImportEntry {
-  readonly name: string;
-  readonly contents: string;
-}
-
-/** How the import names its entries to the backend: one picked file, or one entry of a picked `.zip`. */
-export type CalendarImportSourceKind = "import-file" | "import-zip-entry";
 
 /** Counters folded over every entry an import has committed so far. */
 export interface CalendarImportTotals {
@@ -47,10 +39,10 @@ export type CalendarImportPhase =
 
 /** What the import needs from the picker and the Calendar stores. */
 export interface CalendarImportDependencies {
-  /** Opens the picker and reads its entries, or resolves `null` when the user cancels. */
-  pick(): Promise<readonly CalendarImportEntry[] | null>;
-  /** Parses and commits one entry. */
-  importEntry(entry: CalendarImportEntry, sourceKind: CalendarImportSourceKind): Promise<CalendarImportEntryResult>;
+  /** Opens the picker and names its entries, or resolves `null` when the user cancels. */
+  pick(): Promise<readonly PickedCalendarFile[] | null>;
+  /** Commits the entry at a zero-based position. */
+  importEntry(position: number): Promise<CalendarImportEntryResult>;
   /** Receives every phase the import moves through, ending with the returned one. */
   onPhase(phase: CalendarImportPhase): void;
 }
@@ -109,10 +101,9 @@ export async function runCalendarImport(deps: CalendarImportDependencies): Promi
   try {
     const entries = await deps.pick();
     if (!entries) return settle({ phase: "idle" });
-    const sourceKind: CalendarImportSourceKind = entries.length > 1 ? "import-zip-entry" : "import-file";
     for (const [position, entry] of entries.entries()) {
       deps.onPhase({ phase: "importing", index: position + 1, total: entries.length, label: entry.name, totals });
-      totals = addCalendarImportTotals(totals, await deps.importEntry(entry, sourceKind));
+      totals = addCalendarImportTotals(totals, await deps.importEntry(position));
     }
     return settle({ phase: "done", entryCount: entries.length, totals });
   } catch (error) {

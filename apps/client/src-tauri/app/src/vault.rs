@@ -18,23 +18,14 @@ mod documents;
 
 // Keep Tauri commands and their generated wrappers at the vault facade.
 use access::VaultAccess;
-pub(crate) use backup_context::VaultBackups;
 pub(crate) use backup_host::{RestoreRebuild, backups};
 pub use config::*;
 pub use documents::*;
 pub(crate) use ganbaru_vault::*;
 
-pub(crate) mod automatic_backup;
-pub(crate) mod backup;
-mod backup_context;
 mod backup_host;
-pub(crate) mod backup_keys;
 pub(crate) mod commands;
-pub(crate) mod database_rollback;
 pub(crate) mod devices;
-pub(crate) mod encrypted_backup;
-pub(crate) mod kept_folders;
-pub(crate) mod replaced_vaults;
 
 #[cfg(target_os = "android")]
 const MOBILE_VAULT_IMPORT_MAX_FILES: u32 = 100_000;

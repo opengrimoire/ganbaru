@@ -57,7 +57,6 @@ use crate::pomodoro::{
     FocusIntent, FocusObservation, FocusPlatform, focus_execute_command_tx,
 };
 use crate::runtime::sync_domains::SYNC_DOMAINS;
-use crate::vault::automatic_backup;
 use chrono::{DateTime, Utc};
 use ganbaru_calendar::reads::focus_context;
 use ganbaru_calendar::recurrence::canonical::Window;
@@ -67,6 +66,7 @@ use ganbaru_peers::contacts::requests;
 use ganbaru_peers::sync::hub::WAIT_TIMEOUT;
 use ganbaru_peers::test_support::{LedgerService, PairedVault};
 use ganbaru_sync_replica::service::test_support::{COMMIT_DEBOUNCE, FALLBACK_INTERVAL, PassEnd};
+use ganbaru_vault_backup::automatic_backup;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

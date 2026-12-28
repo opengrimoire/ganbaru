@@ -1,18 +1,18 @@
 //! What this app gives backup, restore, and vault replacement: folders, pickers, and events.
 
-use super::backup_context::{BackupDocuments, BackupPlaces, DocumentAnswer, VaultBackups};
-#[cfg(target_os = "android")]
-use super::backup_context::{PickedBackupFolder, SharedBackupFolder};
-use super::encrypted_backup::StagedRebuild;
-#[cfg(not(target_os = "ios"))]
-use super::encrypted_backup::{BACKUP_EXTENSION, BACKUP_FILE_KIND};
-use super::replaced_vaults::REPLACED_VAULTS_DIRECTORY;
 use super::{default_vault_path, transitions};
 #[cfg(target_os = "android")]
 use ganbaru_mobile_documents::{BackupFolder, MobileDocumentsExt};
 #[cfg(target_os = "android")]
 use ganbaru_sync_contracts::backup::MAX_BACKUP_FILE_BYTES;
 use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_vault_backup::context::{BackupDocuments, BackupPlaces, DocumentAnswer, VaultBackups};
+#[cfg(target_os = "android")]
+use ganbaru_vault_backup::context::{PickedBackupFolder, SharedBackupFolder};
+use ganbaru_vault_backup::encrypted_backup::StagedRebuild;
+#[cfg(not(target_os = "ios"))]
+use ganbaru_vault_backup::encrypted_backup::{BACKUP_EXTENSION, BACKUP_FILE_KIND};
+use ganbaru_vault_backup::replaced_vaults::REPLACED_VAULTS_DIRECTORY;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
@@ -131,7 +131,7 @@ impl BackupDocuments for AppBackupDocuments {
             let destination_text = super::path_to_string(&destination, "picked backup")?;
             // The picker accepts any document, since Android document providers do not report a
             // stable type for this extension. The magic check of the header tells a backup apart.
-            let picked = super::encrypted_backup::blocking(move || {
+            let picked = ganbaru_vault_backup::encrypted_backup::blocking(move || {
                 app.mobile_documents().pick_document_to_path(
                     &destination_text,
                     MAX_BACKUP_FILE_BYTES,

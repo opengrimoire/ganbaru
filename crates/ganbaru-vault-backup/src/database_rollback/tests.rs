@@ -1,7 +1,7 @@
 use super::*;
-use crate::vault::rollbacks::{move_database_to_rollback, retain_other_vault, rollback_root};
-use crate::vault::{VAULT_MANIFEST_FILE, test_support::unique_path};
 use chrono::{DateTime, TimeZone, Utc};
+use ganbaru_vault::rollbacks::{move_database_to_rollback, retain_other_vault, rollback_root};
+use ganbaru_vault::{VAULT_MANIFEST_FILE, test_support::unique_path};
 use sqlx::Row;
 use std::fs;
 use std::path::PathBuf;
@@ -56,7 +56,7 @@ fn write_manifest(vault: &Path, vault_id: &str) {
 
 #[tokio::test]
 async fn another_vault_rollback_is_refused_while_enrolled_on_android() {
-    use crate::vault::encrypted_backup::{ENROLLED_ANDROID_RESTORE_ERROR, RestorePlatform};
+    use crate::encrypted_backup::{ENROLLED_ANDROID_RESTORE_ERROR, RestorePlatform};
     use ganbaru_peers::sync::lan::receiver::test_enrolled_phone;
     let vault = test_vault("other-vault-enrolled");
     write_manifest(&vault, "vault-a");

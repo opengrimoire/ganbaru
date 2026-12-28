@@ -4,12 +4,12 @@ use ganbaru_peers::Collaboration;
 use ganbaru_peers::context::PeersHost;
 use ganbaru_sync_network::pairing::PairingManager;
 use ganbaru_vault::participants::TransitionParticipants;
+use ganbaru_vault_backup::vault_copies::LocalVaultCopies;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
 pub(crate) mod events;
 mod platform;
-mod vault_copies;
 
 /// Loads the device pairing, or disables pairing when it cannot be loaded. Runs during setup before [`compose`].
 pub(super) fn load_pairing(app: &AppHandle) {
@@ -40,7 +40,7 @@ pub(super) fn compose(app: &AppHandle) -> Result<(), String> {
         focus: crate::focus_phase::of(app),
         events: Arc::new(events::AppEvents(app.clone())),
         platform: Arc::new(platform::AppPlatform(app.clone())),
-        copies: Arc::new(vault_copies::AppVaultCopies(crate::vault::backups(app)?)),
+        copies: Arc::new(LocalVaultCopies::new(crate::vault::backups(app)?)),
         app_version: app.package_info().version.to_string(),
         coordinator_port: ganbaru_peers::sync::lan::coordinator_port(&app.config().identifier),
         pairing: app.state::<PairingManager>().inner().clone(),

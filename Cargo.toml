@@ -44,6 +44,7 @@ members = [
   "crates/ganbaru-server",
   "crates/ganbaru-themes",
   "crates/ganbaru-vault",
+  "crates/ganbaru-vault-backup",
   "crates/ganbaru-voice-capture",
   "crates/ganbaru-working-folders",
   "crates/ganbaru-youtube-tab",
@@ -113,6 +114,7 @@ ganbaru-sync-replica = { path = "crates/ganbaru-sync-replica" }
 ganbaru-server = { path = "crates/ganbaru-server" }
 ganbaru-themes = { path = "crates/ganbaru-themes" }
 ganbaru-vault = { path = "crates/ganbaru-vault" }
+ganbaru-vault-backup = { path = "crates/ganbaru-vault-backup" }
 ganbaru-voice-capture = { path = "crates/ganbaru-voice-capture" }
 ganbaru-navigation = { path = "crates/ganbaru-navigation" }
 ganbaru-working-folders = { path = "crates/ganbaru-working-folders" }

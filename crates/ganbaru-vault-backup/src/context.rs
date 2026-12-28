@@ -1,39 +1,38 @@
 //! What backup, restore, and vault replacement need from their host.
 
-use super::access::VaultAccess;
-use super::encrypted_backup::StagedRebuild;
-use super::transitions::VaultTransitions;
+use crate::encrypted_backup::StagedRebuild;
 use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_vault::access::VaultAccess;
+use ganbaru_vault::transitions::VaultTransitions;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
 /// A later answer of the person or of the platform's document storage.
-pub(crate) type DocumentAnswer<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+pub type DocumentAnswer<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
 /// The folders of this installation that backups use. Each keeps the reason it is unknown, which
 /// only the operation that needs the folder reports.
 #[derive(Clone)]
-pub(crate) struct BackupPlaces {
+pub struct BackupPlaces {
     /// The folder a vault uses when the person chose none.
     #[cfg_attr(target_os = "ios", allow(dead_code))]
-    pub(crate) default_vault: Result<PathBuf, String>,
+    pub default_vault: Result<PathBuf, String>,
     /// The folder for files the system may delete.
-    pub(crate) app_cache: Result<PathBuf, String>,
+    pub app_cache: Result<PathBuf, String>,
     /// The private folder with the backups of replaced vaults.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub(crate) replaced_vaults: Result<PathBuf, String>,
+    pub replaced_vaults: Result<PathBuf, String>,
     /// The identifier of the build, which names its own staging folders.
     #[cfg_attr(not(desktop), allow(dead_code))]
-    pub(crate) build: String,
+    pub build: String,
 }
 
 /// A folder of the shared Android storage that holds automatic backups.
 #[cfg(target_os = "android")]
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum SharedBackupFolder<'a> {
+pub enum SharedBackupFolder<'a> {
     /// This subfolder of the shared Documents folder.
     Documents(&'a str),
     /// The folder the person picked, by its document tree URI.
@@ -43,13 +42,13 @@ pub(crate) enum SharedBackupFolder<'a> {
 /// A folder the person picked for automatic backups on Android.
 #[cfg(target_os = "android")]
 #[derive(Clone, Debug)]
-pub(crate) struct PickedBackupFolder {
-    pub(crate) tree_uri: String,
-    pub(crate) display_name: String,
+pub struct PickedBackupFolder {
+    pub tree_uri: String,
+    pub display_name: String,
 }
 
 /// The pickers and the document storage of the platform.
-pub(crate) trait BackupDocuments: Send + Sync {
+pub trait BackupDocuments: Send + Sync {
     /// Asks for a backup file to restore. A platform without readable paths copies the picked
     /// document into `transfer`, reading no more than the largest backup.
     fn pick_backup<'a>(&'a self, transfer: &'a Path) -> DocumentAnswer<'a, Option<PathBuf>>;
@@ -110,39 +109,39 @@ pub(crate) trait BackupDocuments: Send + Sync {
 
 /// Backup, restore, and replacement of the active vault. Clones share the same vault access.
 #[derive(Clone)]
-pub(crate) struct VaultBackups {
-    pub(crate) transitions: VaultTransitions,
-    pub(crate) pairing: PairingManager,
-    pub(crate) places: BackupPlaces,
+pub struct VaultBackups {
+    pub transitions: VaultTransitions,
+    pub pairing: PairingManager,
+    pub places: BackupPlaces,
     /// Rebuilds the derived state of a restored vault, `None` until the host registered it.
-    pub(crate) rebuild: Option<StagedRebuild>,
-    pub(crate) documents: Arc<dyn BackupDocuments>,
+    pub rebuild: Option<StagedRebuild>,
+    pub documents: Arc<dyn BackupDocuments>,
     /// Tells the interface that the state of automatic backups changed.
-    pub(crate) automatic_backup_changed: Arc<dyn Fn() + Send + Sync>,
+    pub automatic_backup_changed: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl VaultBackups {
     /// The active vault.
-    pub(crate) fn vault(&self) -> &VaultAccess {
+    pub fn vault(&self) -> &VaultAccess {
         self.transitions.vault()
     }
 
     /// The folder a vault uses when the person chose none.
     #[cfg(any(desktop, target_os = "android"))]
-    pub(crate) fn default_vault_path(&self) -> Result<PathBuf, String> {
+    pub fn default_vault_path(&self) -> Result<PathBuf, String> {
         self.places.default_vault.clone()
     }
 
     /// Whether the active vault is the untouched Android starter vault. Desktop never has one.
-    pub(crate) fn untouched_starter_vault(&self) -> Result<bool, String> {
+    pub fn untouched_starter_vault(&self) -> Result<bool, String> {
         if !cfg!(mobile) {
             return Ok(false);
         }
-        super::active_vault_is_untouched_starter_in(self.vault().config_dir())
+        ganbaru_vault::active_vault_is_untouched_starter_in(self.vault().config_dir())
     }
 
     /// The rebuild of a restored vault.
-    pub(crate) fn staged_rebuild(&self) -> Result<StagedRebuild, String> {
+    pub fn staged_rebuild(&self) -> Result<StagedRebuild, String> {
         self.rebuild
             .ok_or_else(|| "restoring a backup is not ready yet".to_string())
     }

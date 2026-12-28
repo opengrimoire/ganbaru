@@ -10,7 +10,7 @@ use ganbaru_sync_replica::backup::BackupSealKeys;
 use ganbaru_sync_replica::backup::seal_keys::{self, opened_space_keys, space_state};
 use sqlx::SqliteConnection;
 
-use super::access::VaultAccess;
+use ganbaru_vault::access::VaultAccess;
 
 /// The space of a vault and how many devices other than this one its log enrolled.
 #[derive(Clone, Debug, PartialEq, Eq)]

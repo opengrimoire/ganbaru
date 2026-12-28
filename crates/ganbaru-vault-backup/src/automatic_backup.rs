@@ -14,15 +14,15 @@
 //! Android document tree the app keeps write access to.
 
 #[cfg(target_os = "android")]
-use super::backup_context::SharedBackupFolder;
-use super::backup_context::VaultBackups;
-use super::encrypted_backup::{
+use crate::context::SharedBackupFolder;
+use crate::context::VaultBackups;
+use crate::encrypted_backup::{
     BACKUP_EXTENSION, active_seal_keys, stamped_file_name, transfer_root,
 };
-use super::preferences::AUTOMATIC_BACKUP_DEVICE_ENTRY;
-use super::{now_utc, quiescence};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use ganbaru_sync_replica::backup::{ArchiveGate, BackupSealKeys, create_encrypted_backup};
+use ganbaru_vault::preferences::AUTOMATIC_BACKUP_DEVICE_ENTRY;
+use ganbaru_vault::{now_utc, quiescence};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -42,10 +42,10 @@ const FILE_STEM: &str = "ganbaru-auto-backup";
 /// sharing a folder never prune each other's backups.
 const VAULT_TAG_BYTES: usize = 4;
 /// Time after startup before the first scheduled backup, so it never competes with startup work.
-pub(crate) const STARTUP_DELAY: Duration = Duration::from_secs(60);
+pub const STARTUP_DELAY: Duration = Duration::from_secs(60);
 /// Longest wait before the schedule is read again, which also bounds how late a backup runs after
 /// the system clock jumps or the device sleeps.
-pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
+pub const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
 /// Wait before a due backup is tried again after another vault operation held the vault.
 const BUSY_RETRY: Duration = Duration::from_secs(5 * 60);
 /// Seconds after a failed attempt before a scheduled backup is tried again.
@@ -489,7 +489,7 @@ fn wait_until_due(backups: &VaultBackups) -> Option<Duration> {
 }
 
 /// Starts the loop that writes automatic backups once they are due, for whichever vault is active.
-pub(crate) fn start(backups: &VaultBackups) {
+pub fn start(backups: &VaultBackups) {
     let backups = backups.clone();
     let runtime = backups.vault().runtime().clone();
     runtime.spawn(async move {
@@ -513,7 +513,7 @@ pub(crate) fn start(backups: &VaultBackups) {
 }
 
 /// The automatic backup settings and state of the active vault on this device.
-pub(crate) async fn vault_automatic_backup_status(
+pub async fn vault_automatic_backup_status(
     backups: &VaultBackups,
 ) -> Result<AutomaticBackupStatus, String> {
     current_status(backups, &read_schedule(backups)?)
@@ -521,7 +521,7 @@ pub(crate) async fn vault_automatic_backup_status(
 
 /// Turns automatic backups on or off and sets how often they are written. Turning them on is
 /// refused while the vault has no recovery kit.
-pub(crate) async fn vault_automatic_backup_configure(
+pub async fn vault_automatic_backup_configure(
     backups: &VaultBackups,
     enabled: bool,
     interval: BackupInterval,
@@ -548,7 +548,7 @@ pub(crate) async fn vault_automatic_backup_configure(
 }
 
 /// Lets the user pick the folder automatic backups go to. A folder inside the vault is refused.
-pub(crate) async fn vault_automatic_backup_choose_folder(
+pub async fn vault_automatic_backup_choose_folder(
     backups: &VaultBackups,
 ) -> Result<AutomaticBackupUpdate, String> {
     let vault_root = backups.vault().vault_path()?;
@@ -577,7 +577,7 @@ pub(crate) async fn vault_automatic_backup_choose_folder(
 }
 
 /// Sends automatic backups to the default folder again.
-pub(crate) async fn vault_automatic_backup_reset_folder(
+pub async fn vault_automatic_backup_reset_folder(
     backups: &VaultBackups,
 ) -> Result<AutomaticBackupStatus, String> {
     let schedule = update_schedule(backups, true, |schedule| {
@@ -589,7 +589,7 @@ pub(crate) async fn vault_automatic_backup_reset_folder(
 }
 
 /// Writes an automatic backup now, whether or not one is due, and returns the status after it.
-pub(crate) async fn vault_automatic_backup_run_now(
+pub async fn vault_automatic_backup_run_now(
     backups: &VaultBackups,
 ) -> Result<AutomaticBackupStatus, String> {
     let transition = quiescence::reserve_vault_transition()?;
@@ -658,7 +658,7 @@ async fn pick_custom_folder(
         return Ok(Picked::InsideVault);
     }
     Ok(Picked::Chosen(CustomFolder::Folder {
-        path: super::path_to_string(&path, "backup folder")?,
+        path: ganbaru_vault::path_to_string(&path, "backup folder")?,
     }))
 }
 
@@ -746,7 +746,7 @@ async fn write_to_folder(
     .await
     .map_err(|error| AttemptError::Failed(format!("write encrypted backup: {error}")))?;
     let prefix = names.prefix.clone();
-    let pruned = super::encrypted_backup::blocking(move || prune_directory(&directory, &prefix))
+    let pruned = crate::encrypted_backup::blocking(move || prune_directory(&directory, &prefix))
         .await
         .and_then(|pruned| pruned);
     if let Err(error) = pruned {
@@ -781,7 +781,7 @@ async fn pick_custom_folder(
 ) -> Result<Picked, String> {
     let documents = backups.documents.clone();
     let picked =
-        super::encrypted_backup::blocking(move || documents.pick_shared_backup_folder()).await??;
+        crate::encrypted_backup::blocking(move || documents.pick_shared_backup_folder()).await??;
     Ok(picked.map_or(Picked::Cancelled, |tree| {
         Picked::Chosen(CustomFolder::Tree {
             uri: tree.tree_uri,
@@ -798,7 +798,7 @@ async fn write_to_folder(
     folder: Option<&CustomFolder>,
     names: &BackupNames,
 ) -> Result<(), AttemptError> {
-    use super::encrypted_backup::{SAVE_TRANSFER_PREFIX, blocking, remove_stale_transfers};
+    use crate::encrypted_backup::{SAVE_TRANSFER_PREFIX, blocking, remove_stale_transfers};
     let target = match folder {
         None => {
             AndroidFolder::Documents(default_folder_name(vault_root).map_err(AttemptError::Failed)?)
@@ -833,7 +833,7 @@ async fn write_to_folder(
         create_encrypted_backup(&ArchiveGate::process(), vault_root, &root, keys, &sealed)
             .await
             .map_err(|error| format!("write encrypted backup: {error}"))?;
-        let source = super::path_to_string(&sealed, "backup file")?;
+        let source = ganbaru_vault::path_to_string(&sealed, "backup file")?;
         let file_name = stamped_file_name(&names.stem);
         let documents = backups.documents.clone();
         let save_target = target.clone();

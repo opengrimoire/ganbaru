@@ -1,16 +1,16 @@
 //! Whole-vault snapshots and activation.
 
-#[cfg(any(test, desktop))]
-use super::VAULT_MANIFEST_FILE;
-use super::backup_context::VaultBackups;
-use super::rollbacks;
-use super::{APP_SQLITE_FILE, VaultInfo, database_path, holds_vault, vault_info_from_path};
+use crate::context::VaultBackups;
 #[cfg(test)]
 use ganbaru_sync_replica::backup::ArchiveGate;
 use ganbaru_sync_replica::backup::{
     BACKUP_MAX_ENTRIES, DIFFERENT_VAULT_ERROR, is_bundle_layout_entry, is_database_sidecar,
 };
-pub(super) use ganbaru_sync_replica::backup::{SkippedEntries, extract_backup_archive};
+pub(crate) use ganbaru_sync_replica::backup::{SkippedEntries, extract_backup_archive};
+#[cfg(any(test, desktop))]
+use ganbaru_vault::VAULT_MANIFEST_FILE;
+use ganbaru_vault::rollbacks;
+use ganbaru_vault::{APP_SQLITE_FILE, VaultInfo, database_path, holds_vault, vault_info_from_path};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -208,7 +208,7 @@ fn finish_replacement(target: &Path, rollback: &Path) -> Result<(), String> {
                 let directory = child.file_type().is_ok_and(|kind| kind.is_dir());
                 if is_bundle_layout_entry(&name, directory)
                     || is_database_sidecar(&name)
-                    || name == Path::new(super::vault_lock::VAULT_LOCK_FILE)
+                    || name == Path::new(ganbaru_vault::vault_lock::VAULT_LOCK_FILE)
                 {
                     continue;
                 }
@@ -229,7 +229,7 @@ fn finish_replacement(target: &Path, rollback: &Path) -> Result<(), String> {
         return fs::remove_dir_all(rollback)
             .map_err(|error| format!("remove completed restore rollback: {error}"));
     }
-    let kept = super::kept_folders::kept_folder_path(target)?;
+    let kept = crate::kept_folders::kept_folder_path(target)?;
     fs::rename(rollback, &kept)
         .map_err(|error| format!("keep files from before the replacement: {error}"))?;
     stranded.report(
@@ -302,7 +302,7 @@ const MAX_LINK_FOLDER_SUFFIX: u32 = 100;
 pub(super) fn is_free_folder(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-        Ok(metadata) => metadata.is_dir() && super::folder_is_empty(path).unwrap_or(false),
+        Ok(metadata) => metadata.is_dir() && ganbaru_vault::folder_is_empty(path).unwrap_or(false),
     }
 }
 
@@ -568,9 +568,11 @@ async fn activate_snapshot_at_path(
             return Err("active vault changed while preparing snapshot activation".to_string());
         }
         if staging.exists() {
-            super::vault_lock::process_vault_lock().replace_with(&staging, &target, || {
-                run_swap(&swap, &staging, &target, flagged)
-            })?;
+            ganbaru_vault::vault_lock::process_vault_lock().replace_with(
+                &staging,
+                &target,
+                || run_swap(&swap, &staging, &target, flagged),
+            )?;
         }
         let info = vault_info_from_path(&target)?;
         if info.vault_id != expected_vault_id {
@@ -690,7 +692,7 @@ async fn prepare_replacement(
     {
         let now_ms = i64::try_from(ganbaru_sync_replica::now_ms()?)
             .map_err(|_| "current time is out of range".to_string())?;
-        super::replaced_vaults::write_replaced_vault_backup(root, target, now_ms).await?;
+        crate::replaced_vaults::write_replaced_vault_backup(root, target, now_ms).await?;
     }
     Ok(())
 }
@@ -841,7 +843,7 @@ fn recover_startup_restore(target: &Path) {
     if !rollbacks::has_unfinished_restore(target) {
         return;
     }
-    if let Err(error) = super::vault_lock::process_vault_lock().acquire(target) {
+    if let Err(error) = ganbaru_vault::vault_lock::process_vault_lock().acquire(target) {
         eprintln!("Rollback restore recovery waits for the vault lock: {error}");
         return;
     }
@@ -857,10 +859,8 @@ fn recover_startup_restore(target: &Path) {
 /// Repairs an interrupted swap of the selected vault at startup. Reads the selected path
 /// without validating it, since an interrupted swap can leave that folder missing.
 #[cfg(desktop)]
-pub(crate) fn recover_interrupted_replacements_for_app(
-    backups: &VaultBackups,
-) -> Result<(), String> {
-    let _transition = super::quiescence::reserve_vault_transition()?;
+pub fn recover_interrupted_replacements_for_app(backups: &VaultBackups) -> Result<(), String> {
+    let _transition = ganbaru_vault::quiescence::reserve_vault_transition()?;
     let Some(target) = backups.vault().app_state()?.active_vault_path.clone() else {
         return Ok(());
     };
@@ -869,15 +869,15 @@ pub(crate) fn recover_interrupted_replacements_for_app(
 
 /// Repairs an interrupted swap of the app-private vault at startup.
 #[cfg(target_os = "android")]
-pub(crate) fn recover_interrupted_restore_for_app(backups: &VaultBackups) -> Result<(), String> {
+pub fn recover_interrupted_restore_for_app(backups: &VaultBackups) -> Result<(), String> {
     recover_startup_swap(&backups.default_vault_path()?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::APP_SQLITE_FILE;
     use ganbaru_sync_replica::backup::{extract_backup_archive_within, safe_archive_path};
+    use ganbaru_vault::APP_SQLITE_FILE;
     use std::io::Write;
     use zip::ZipArchive;
     use zip::write::{SimpleFileOptions, ZipWriter};
@@ -923,7 +923,7 @@ mod tests {
         assert!(!replaces_independent_vault(&target, "vault-enrolled"));
 
         fs::create_dir_all(&target).unwrap();
-        let enrolled = crate::vault::initialize_vault(&target).unwrap();
+        let enrolled = ganbaru_vault::initialize_vault(&target).unwrap();
         assert!(!replaces_independent_vault(&target, &enrolled.vault_id));
         assert!(replaces_independent_vault(&target, "vault-other"));
 
@@ -1000,7 +1000,7 @@ mod tests {
         let default = parent.join("Ganbaru");
         let vault = parent.join("Vault");
         fs::create_dir_all(&vault).unwrap();
-        crate::vault::initialize_vault(&vault).unwrap();
+        ganbaru_vault::initialize_vault(&vault).unwrap();
 
         let empty_inside = vault.join("projects").join("Joined");
         fs::create_dir_all(&empty_inside).unwrap();
@@ -1048,7 +1048,7 @@ mod tests {
         let target = parent.join("Ganbaru");
         let staging = parent.join("staging");
         fs::create_dir_all(&target).unwrap();
-        crate::vault::initialize_vault(&target).unwrap();
+        ganbaru_vault::initialize_vault(&target).unwrap();
         let discards = |previous: ReplacedVault| {
             let placement = SnapshotPlacement::Replace {
                 target: target.clone(),
@@ -1072,7 +1072,7 @@ mod tests {
         let parent = unique_test_path("replaced-starter");
         let target = parent.join("Ganbaru");
         fs::create_dir_all(&target).unwrap();
-        crate::vault::initialize_vault(&target).unwrap();
+        ganbaru_vault::initialize_vault(&target).unwrap();
 
         assert!(!replaced_vault_needs_backup(true, &target));
         assert!(
@@ -1168,7 +1168,7 @@ mod tests {
 
     #[test]
     fn bundle_layout_admits_the_vault_skeleton_and_project_folders_only() {
-        for directory in crate::vault::VAULT_SKELETON_DIRECTORIES {
+        for directory in ganbaru_vault::VAULT_SKELETON_DIRECTORIES {
             let path = Path::new(directory);
             for ancestor in path
                 .ancestors()
@@ -1204,7 +1204,7 @@ mod tests {
             ("notes/daily/2026-10-18.md", false),
             ("diary", true),
             ("vault.json", true),
-            (super::super::vault_lock::VAULT_LOCK_FILE, false),
+            (ganbaru_vault::vault_lock::VAULT_LOCK_FILE, false),
             ("projects/stray-file", false),
             ("unknown/file.txt", false),
         ] {
@@ -1220,7 +1220,7 @@ mod tests {
         let parent = unique_test_path("lock-file");
         let target = parent.join("Ganbaru");
         let rollback = parent.join(".ganbaru.rollback");
-        let lock_file = super::super::vault_lock::VAULT_LOCK_FILE;
+        let lock_file = ganbaru_vault::vault_lock::VAULT_LOCK_FILE;
         fs::create_dir_all(&target).unwrap();
         fs::create_dir_all(&rollback).unwrap();
         fs::write(target.join(lock_file), b"").unwrap();
@@ -1759,7 +1759,7 @@ mod tests {
     /// Initializes a vault at `path` whose database holds the shared migrated template, so
     /// opening it skips the migration chain.
     async fn initialize_migrated_vault(path: &Path) -> VaultInfo {
-        let info = super::super::initialize_vault(path).unwrap();
+        let info = ganbaru_vault::initialize_vault(path).unwrap();
         ganbaru_db::test_support::write_migrated_database(database_path(path))
             .await
             .unwrap();
@@ -1773,13 +1773,13 @@ mod carry_tests;
 #[cfg(test)]
 mod retention_tests {
     use super::*;
-    use crate::vault::rollbacks::{RollbackOrigin, list_rollbacks, restore_rollback};
+    use ganbaru_vault::rollbacks::{RollbackOrigin, list_rollbacks, restore_rollback};
 
     const PREVIOUS_MARKER: i64 = 1;
     const REPLACEMENT_MARKER: i64 = 2;
 
     fn unique_parent(name: &str) -> PathBuf {
-        let parent = crate::vault::test_support::unique_path(name);
+        let parent = ganbaru_vault::test_support::unique_path(name);
         fs::create_dir_all(&parent).unwrap();
         parent
     }
@@ -1817,7 +1817,7 @@ mod retention_tests {
     async fn same_vault_pair(parent: &Path) -> (PathBuf, PathBuf) {
         let target = parent.join("Ganbaru");
         fs::create_dir_all(&target).unwrap();
-        crate::vault::initialize_vault(&target).unwrap();
+        ganbaru_vault::initialize_vault(&target).unwrap();
         write_marker(&target, PREVIOUS_MARKER).await;
         let staging = parent.join(".ganbaru.snapshot-transfer.staging");
         fs::create_dir_all(&staging).unwrap();
@@ -1913,7 +1913,7 @@ mod retention_tests {
         fs::remove_file(staging.join(VAULT_MANIFEST_FILE)).unwrap();
         let other = parent.join("other");
         fs::create_dir_all(&other).unwrap();
-        crate::vault::initialize_vault(&other).unwrap();
+        ganbaru_vault::initialize_vault(&other).unwrap();
         fs::copy(
             other.join(VAULT_MANIFEST_FILE),
             staging.join(VAULT_MANIFEST_FILE),
@@ -1954,7 +1954,7 @@ mod retention_tests {
         let (target, _staging) = same_vault_pair(&parent).await;
         let sibling = parent.join("Sibling");
         fs::create_dir_all(&sibling).unwrap();
-        crate::vault::initialize_vault(&sibling).unwrap();
+        ganbaru_vault::initialize_vault(&sibling).unwrap();
         let same = leftover_rollback(
             &parent,
             ".ganbaru.rollback",
@@ -2043,7 +2043,7 @@ mod retention_tests {
         fs::remove_file(staging.join(VAULT_MANIFEST_FILE)).unwrap();
         let other = parent.join("other");
         fs::create_dir_all(&other).unwrap();
-        crate::vault::initialize_vault(&other).unwrap();
+        ganbaru_vault::initialize_vault(&other).unwrap();
         fs::rename(
             other.join(VAULT_MANIFEST_FILE),
             staging.join(VAULT_MANIFEST_FILE),

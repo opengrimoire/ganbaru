@@ -16,18 +16,13 @@
 //! The picked file never travels back from the webview: inspection keeps it behind a random
 //! token, and only that token selects it for the restore.
 
-use super::backup::swap_journal::{self, Replacement};
-use super::backup::{
+use crate::backup::swap_journal::{self, Replacement};
+use crate::backup::{
     SkippedEntries, extract_backup_archive, move_into_new_folder, replacement_shrinks_drastically,
     validate_restored_vault,
 };
-use super::backup_context::VaultBackups;
-use super::backup_keys::{self, EnrollmentSummary, RestoreKeys};
-use super::quiescence::{self, RunningTerminals, VaultTransition};
-use super::{
-    VaultInfo, database_path, manifest_path, new_vault_id, now_utc, read_vault_manifest,
-    vault_info_from_path, write_text_file_atomically,
-};
+use crate::backup_keys::{self, EnrollmentSummary, RestoreKeys};
+use crate::context::VaultBackups;
 use chrono::SecondsFormat;
 use ganbaru_atomic_files::FileAccess;
 use ganbaru_sync_contracts::backup::{BackupError, BackupHeader, FileKey};
@@ -38,6 +33,11 @@ use ganbaru_sync_replica::backup::{
     ArchiveGate, BackupFileError, BackupSealKeys, VaultManifest, create_encrypted_backup,
     decrypt_backup, read_backup_header, sweep_backup_staging, sweep_staging_entries,
 };
+use ganbaru_vault::quiescence::{self, RunningTerminals, VaultTransition};
+use ganbaru_vault::{
+    VaultInfo, database_path, manifest_path, new_vault_id, now_utc, read_vault_manifest,
+    vault_info_from_path, write_text_file_atomically,
+};
 use serde::Serialize;
 use sqlx::Connection;
 use std::fs;
@@ -47,9 +47,9 @@ use std::pin::Pin;
 use std::sync::Mutex;
 
 /// File extension of encrypted backups.
-pub(crate) const BACKUP_EXTENSION: &str = "ganbaru-backup";
+pub const BACKUP_EXTENSION: &str = "ganbaru-backup";
 /// Name of the backup file kind in pickers and Android Downloads.
-pub(super) const BACKUP_FILE_KIND: &str = "Ganbaru backup";
+pub const BACKUP_FILE_KIND: &str = "Ganbaru backup";
 /// App cache directory that holds backup staging and picked backups.
 const TRANSFER_ROOT: &str = "vault-backups";
 /// Prefix of the private directory one inspected backup lives in; the rest is its token.
@@ -484,7 +484,7 @@ pub(super) fn remove_stale_transfers(root: &Path, prefix: &str) {
 ///
 /// Restore staging below a parent chosen for an earlier independent copy is not known here;
 /// the next restore into that parent sweeps it.
-pub(crate) fn sweep_interrupted_backups(backups: &VaultBackups) -> Result<(), String> {
+pub fn sweep_interrupted_backups(backups: &VaultBackups) -> Result<(), String> {
     let _transition = quiescence::reserve_vault_transition()?;
     sweep_interrupted_backups_at(
         &transfer_root(backups)?,
@@ -614,7 +614,7 @@ impl Drop for StagedFolder {
     }
 }
 
-pub(super) async fn blocking<T: Send + 'static>(
+pub async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(work)
@@ -665,7 +665,7 @@ struct OpenedVault {
 fn opened_or_lost<T>(opened: Result<T, String>) -> Result<Option<T>, String> {
     match opened {
         Ok(pool) => Ok(Some(pool)),
-        Err(error) if error == super::VAULT_DATABASE_MISSING => Ok(None),
+        Err(error) if error == ganbaru_vault::VAULT_DATABASE_MISSING => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -796,9 +796,7 @@ pub(super) fn stamped_file_name(stem: &str) -> String {
 
 /// Writes an encrypted backup of the active vault to a file the user chooses.
 #[cfg(desktop)]
-pub(crate) async fn vault_backup_to_file(
-    backups: &VaultBackups,
-) -> Result<BackupSaveOutcome, String> {
+pub async fn vault_backup_to_file(backups: &VaultBackups) -> Result<BackupSaveOutcome, String> {
     use ganbaru_atomic_files::picked_files::require_extension;
     let transition = quiescence::reserve_vault_transition()?;
     let vault_root = backups.vault().vault_path()?;
@@ -822,7 +820,7 @@ pub(crate) async fn vault_backup_to_file(
 
 /// Writes an encrypted backup of the active vault to Android Downloads.
 #[cfg(target_os = "android")]
-pub(crate) async fn vault_backup_to_downloads(
+pub async fn vault_backup_to_downloads(
     backups: &VaultBackups,
 ) -> Result<BackupSaveOutcome, String> {
     let transition = quiescence::reserve_vault_transition()?;
@@ -848,7 +846,7 @@ pub(super) async fn export_replaced_backup(
     backups: &VaultBackups,
     archive: &Path,
 ) -> Result<BackupSaveOutcome, String> {
-    use super::replaced_vaults::{
+    use crate::replaced_vaults::{
         archived_vault_id, replaced_export_seal_keys, seal_replaced_backup,
     };
     let _transition = quiescence::reserve_vault_transition()?;
@@ -890,7 +888,7 @@ where
     let destination = transfer.join(format!("backup.{BACKUP_EXTENSION}"));
     let result = async {
         seal(destination.clone()).await?;
-        let source = super::path_to_string(&destination, "backup file")?;
+        let source = ganbaru_vault::path_to_string(&destination, "backup file")?;
         let documents = backups.documents.clone();
         let saved =
             blocking(move || documents.save_backup_to_downloads(&source, &file_name)).await??;
@@ -905,9 +903,7 @@ where
 
 /// Lets the user pick a backup and reports whether it can be restored here and whether the
 /// restore needs the recovery kit. The file stays held behind the returned token.
-pub(crate) async fn vault_inspect_backup(
-    backups: &VaultBackups,
-) -> Result<BackupInspection, String> {
+pub async fn vault_inspect_backup(backups: &VaultBackups) -> Result<BackupInspection, String> {
     let _transition = quiescence::reserve_vault_transition()?;
     hold_pending(None)?;
     let (token, transfer) = new_restore_transfer(backups)?;
@@ -956,7 +952,7 @@ pub(crate) async fn vault_inspect_backup(
 /// Restores the backup inspection held behind `token`, opening it with the kit code `kit` or,
 /// without one, with the active space's epoch key. A refusal that a kit code can fix keeps the
 /// file held for another try.
-pub(crate) async fn vault_restore_backup(
+pub async fn vault_restore_backup(
     backups: &VaultBackups,
     token: String,
     kit: Option<String>,
@@ -993,13 +989,13 @@ fn restore_outcome(
 /// replaced-vault folder. It is placed like a restored backup, so the active vault is kept as a
 /// rollback copy, and a phone synced with other devices refuses.
 #[cfg(target_os = "android")]
-pub(crate) async fn vault_restore_replaced_backup(
+pub async fn vault_restore_replaced_backup(
     backups: &VaultBackups,
     id: String,
 ) -> Result<BackupRestoreOutcome, String> {
     let transition = quiescence::reserve_vault_transition()?;
-    let root = super::replaced_vaults::replaced_vaults_root(backups)?;
-    let archive = super::replaced_vaults::replaced_vault_backup_path(&root, &id)?;
+    let root = crate::replaced_vaults::replaced_vaults_root(backups)?;
+    let archive = crate::replaced_vaults::replaced_vault_backup_path(&root, &id)?;
     let result = async {
         let active = active_vault_with(backups, None).await?;
         refuse_enrolled_active(active.as_ref())?;
@@ -1070,8 +1066,7 @@ async fn restore_pending(
 }
 
 /// Rebuilds the derived state of the vault staged in a folder with the hooks of every domain.
-pub(crate) type StagedRebuild =
-    fn(&Path) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+pub type StagedRebuild = fn(&Path) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
 
 /// Extracts the archive into the new folder `staging` and checks that it is a whole vault
 /// whose schema is exactly the one the current migrations create, before any row is read or
@@ -1274,10 +1269,12 @@ async fn replace_active_vault(
             if active != expected_active {
                 return Err("the active vault changed while preparing the restore".to_string());
             }
-            super::ensure_vault_skeleton(&staging)?;
-            super::vault_lock::process_vault_lock().replace_with(&staging, &target, || {
-                swap_journal::swap(&staging, &target, replacement)
-            })?;
+            ganbaru_vault::ensure_vault_skeleton(&staging)?;
+            ganbaru_vault::vault_lock::process_vault_lock().replace_with(
+                &staging,
+                &target,
+                || swap_journal::swap(&staging, &target, replacement),
+            )?;
             let info = vault_info_from_path(&target)?;
             owner.transitions.select_quiesced(&info, &quiescence)?;
             Ok(info)
@@ -1349,15 +1346,15 @@ async fn restore_in_new_folder(
     archive: &Path,
     origin: ArchiveOrigin,
 ) -> Result<VaultInfo, RestoreError> {
-    use super::backup::{is_free_folder, resolve_join_folder, vault_folder_name};
+    use crate::backup::{is_free_folder, resolve_join_folder, vault_folder_name};
     let Some(chosen) = backups.documents.pick_new_vault_folder().await? else {
         return Err(RestoreError::Cancelled);
     };
     let target = if is_free_folder(&chosen) {
         chosen
     } else {
-        let default = chosen.join(vault_folder_name("", super::default_vault_name()));
-        resolve_join_folder(None, &default, super::default_vault_name())?
+        let default = chosen.join(vault_folder_name("", ganbaru_vault::default_vault_name()));
+        resolve_join_folder(None, &default, ganbaru_vault::default_vault_name())?
     };
     let parent = target
         .parent()
@@ -1376,7 +1373,7 @@ async fn restore_in_new_folder(
     detach_restored_copy(&staging).await?;
     let (move_staging, move_target) = (staging.clone(), target.clone());
     blocking(move || {
-        super::ensure_vault_skeleton(&move_staging)?;
+        ganbaru_vault::ensure_vault_skeleton(&move_staging)?;
         move_into_new_folder(&move_staging, &move_target)
     })
     .await??;
@@ -1420,10 +1417,10 @@ async fn place_restored_backup(
     if other_vault {
         detach_restored_copy(&staging).await?;
     }
-    let restored = if active.is_none() && super::backup::is_free_folder(&target) {
+    let restored = if active.is_none() && crate::backup::is_free_folder(&target) {
         let (move_staging, move_target) = (staging.clone(), target.clone());
         blocking(move || {
-            super::ensure_vault_skeleton(&move_staging)?;
+            ganbaru_vault::ensure_vault_skeleton(&move_staging)?;
             move_into_new_folder(&move_staging, &move_target)
         })
         .await??;

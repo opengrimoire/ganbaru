@@ -1,7 +1,7 @@
-//! Received vault copies on the backup and restore code of the shell, which owns the staging
-//! folders, the swap journal, and the switch of the vault in use.
+//! The vault copies that sync receives, on the staging folders, the swap journal, and the switch
+//! of the vault in use that restore has.
 
-use crate::vault::{VaultBackups, backup};
+use crate::{VaultBackups, backup};
 use ganbaru_peers::host::HostAnswer;
 use ganbaru_peers::vault_copies::{ActivationDisk, ReplacedVault, StagedCopy, VaultCopies};
 use std::path::{Path, PathBuf};
@@ -9,13 +9,20 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "ios")]
 const UNAVAILABLE: &str = "LAN sync is not available on iOS";
 
+/// Stages and activates received copies with the vault folders of this device.
 #[cfg_attr(target_os = "ios", allow(dead_code))]
-pub(super) struct AppVaultCopies(pub(super) VaultBackups);
+pub struct LocalVaultCopies(VaultBackups);
 
-impl VaultCopies for AppVaultCopies {
+impl LocalVaultCopies {
+    pub fn new(backups: VaultBackups) -> Self {
+        Self(backups)
+    }
+}
+
+impl VaultCopies for LocalVaultCopies {
     fn replaced_vault_policy(&self) -> Result<ReplacedVault, String> {
         #[cfg(target_os = "android")]
-        return crate::vault::replaced_vaults::replaced_vaults_root(&self.0)
+        return crate::replaced_vaults::replaced_vaults_root(&self.0)
             .map(ReplacedVault::BackUpUnlessStarter);
         #[cfg(not(target_os = "android"))]
         Ok(ReplacedVault::KeepOther)

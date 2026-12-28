@@ -1,6 +1,6 @@
 use super::*;
-use crate::runtime::sync_domains::rebuild_staged_vault;
-use crate::vault::backup_keys::LogAuthority;
+use crate::backup_keys::LogAuthority;
+use ganbaru_peers::test_support::rebuild_staged_vault;
 use ganbaru_sync_contracts::RecoverySeed;
 
 fn summary(vault: &str, other_devices: usize) -> EnrollmentSummary {
@@ -238,11 +238,11 @@ async fn count_rows(root: &Path, table: &str) -> i64 {
 
 #[tokio::test]
 async fn staging_a_backup_file_clears_forged_local_rows() {
-    use super::super::replaced_vaults::{replaced_vault_backup_path, write_replaced_vault_backup};
+    use crate::replaced_vaults::{replaced_vault_backup_path, write_replaced_vault_backup};
     let root = unique_test_path("forged-local");
     let vault = root.join("Ganbaru");
     fs::create_dir_all(&vault).unwrap();
-    let original = crate::vault::initialize_vault(&vault).unwrap();
+    let original = ganbaru_vault::initialize_vault(&vault).unwrap();
     let registry = ganbaru_db::DatabasePoolRegistry::default();
     let pool = registry.connect_path(database_path(&vault)).await.unwrap();
     {
@@ -336,7 +336,7 @@ async fn staging_a_backup_file_clears_forged_local_rows() {
 /// its id.
 async fn founded_vault(vault: &Path, seed: u8) -> String {
     fs::create_dir_all(vault).unwrap();
-    let info = crate::vault::initialize_vault(vault).unwrap();
+    let info = ganbaru_vault::initialize_vault(vault).unwrap();
     let registry = ganbaru_db::DatabasePoolRegistry::default();
     let pool = registry.connect_path(database_path(vault)).await.unwrap();
     {
@@ -401,7 +401,7 @@ async fn active_vault(vault: &Path, vault_id: &str, device_id: &str) -> ActiveVa
 fn only_a_lost_database_reads_as_a_lost_active_vault() {
     assert_eq!(opened_or_lost(Ok(7)), Ok(Some(7)));
     assert_eq!(
-        opened_or_lost::<()>(Err(crate::vault::VAULT_DATABASE_MISSING.to_string())),
+        opened_or_lost::<()>(Err(ganbaru_vault::VAULT_DATABASE_MISSING.to_string())),
         Ok(None)
     );
     let damaged = "run database migrations: file is not a database".to_string();
@@ -740,7 +740,7 @@ fn startup_sweep_clears_transfers_and_restore_staging() {
     let other_copy = documents.join(format!(".ganbaru.restore-copy.{BUILD}.dev.{suffix}"));
     let not_random = documents.join(format!(".ganbaru.restore-copy.{BUILD}.kept"));
     // Snapshot staging is named by its transfer and removed only by the pairing that owns it.
-    let snapshot = crate::vault::backup::snapshot_staging_path_in(&documents, "transfer-0123");
+    let snapshot = crate::backup::snapshot_staging_path_in(&documents, "transfer-0123");
     // A vault folder kept whole after a lost database or a restore is never swept.
     let kept_whole = documents.join("Ganbaru before replacement 1761700000");
     for folder in [
@@ -807,7 +807,7 @@ fn a_staged_folder_is_removed_unless_kept() {
 async fn an_independent_copy_drops_identity_kit_and_sync_state_but_keeps_domain_rows() {
     let root = unique_test_path("detach");
     fs::create_dir_all(&root).unwrap();
-    let original = crate::vault::initialize_vault(&root).unwrap();
+    let original = ganbaru_vault::initialize_vault(&root).unwrap();
     let registry = ganbaru_db::DatabasePoolRegistry::default();
     let pool = registry.connect_path(database_path(&root)).await.unwrap();
     let stamp = "2026-10-30T12:00:00.000Z";
@@ -883,11 +883,11 @@ async fn an_independent_copy_drops_identity_kit_and_sync_state_but_keeps_domain_
 
 #[tokio::test]
 async fn a_replaced_vault_copy_stages_as_the_vault_it_was_and_detaches_into_a_new_one() {
-    use super::super::replaced_vaults::{replaced_vault_backup_path, write_replaced_vault_backup};
+    use crate::replaced_vaults::{replaced_vault_backup_path, write_replaced_vault_backup};
     let root = unique_test_path("replaced-restore");
     let vault = root.join("Ganbaru");
     fs::create_dir_all(&vault).unwrap();
-    let original = crate::vault::initialize_vault(&vault).unwrap();
+    let original = ganbaru_vault::initialize_vault(&vault).unwrap();
     let registry = ganbaru_db::DatabasePoolRegistry::default();
     let pool = registry.connect_path(database_path(&vault)).await.unwrap();
     let themes_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM themes")
@@ -933,7 +933,7 @@ async fn a_replaced_vault_copy_stages_as_the_vault_it_was_and_detaches_into_a_ne
 
 #[test]
 fn a_replaced_vault_restore_reads_only_known_copies_in_the_private_folder() {
-    use super::super::replaced_vaults::replaced_vault_backup_path;
+    use crate::replaced_vaults::replaced_vault_backup_path;
     let root = unique_test_path("replaced-unknown");
     let kept = root.join("replaced-vaults");
     fs::create_dir_all(&kept).unwrap();

@@ -6,15 +6,15 @@
 //! Data lists them with restore, export to Downloads sealed to the recovery kit of the vault in
 //! use, and delete. When the backup cannot be written, the replacement is refused.
 
-use super::VAULT_MANIFEST_FILE;
 #[cfg(target_os = "android")]
-use super::backup_context::VaultBackups;
-use super::encrypted_backup::BackupRefusal;
+use crate::context::VaultBackups;
+use crate::encrypted_backup::BackupRefusal;
 use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_replica::backup::{
     ArchiveGate, BackupSealKeys, MAX_VAULT_MANIFEST_BYTES, VaultManifest, create_backup_archive,
     parse_vault_manifest, seal_archive,
 };
+use ganbaru_vault::VAULT_MANIFEST_FILE;
 use serde::Serialize;
 use std::fs;
 use std::io::{ErrorKind, Read};
@@ -27,7 +27,7 @@ pub(crate) const REPLACED_VAULT_BACKUP_FAILED: &str =
 
 /// Folder under the private application data folder that holds the backups.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const REPLACED_VAULTS_DIRECTORY: &str = "replaced-vaults";
+pub const REPLACED_VAULTS_DIRECTORY: &str = "replaced-vaults";
 
 /// Most backups kept. Writing another one removes the oldest.
 pub(crate) const MAX_REPLACED_VAULT_BACKUPS: usize = 2;
@@ -39,7 +39,7 @@ const PARTIAL_PREFIX: &str = ".partial-";
 /// One kept backup of a replaced vault.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ReplacedVaultBackup {
+pub struct ReplacedVaultBackup {
     /// File name, which is also the identifier commands accept.
     pub id: String,
     /// Display name of the replaced vault, when its marker in the backup is readable.
@@ -118,7 +118,7 @@ async fn write_backup(
 async fn archive_vault(vault_root: &Path, snapshot: &Path, archive: &Path) -> Result<(), String> {
     let registry = ganbaru_db::DatabasePoolRegistry::default();
     let pool = registry
-        .connect_path(super::database_path(vault_root))
+        .connect_path(ganbaru_vault::database_path(vault_root))
         .await?;
     let result = create_backup_archive(
         &ArchiveGate::process(),
@@ -297,29 +297,24 @@ pub(crate) fn replaced_vaults_root(backups: &VaultBackups) -> Result<PathBuf, St
 
 /// Lists the backups of vaults a first enrollment replaced on this device, newest first.
 #[cfg(target_os = "android")]
-pub(crate) fn vault_replaced_backups(
-    backups: &VaultBackups,
-) -> Result<Vec<ReplacedVaultBackup>, String> {
+pub fn vault_replaced_backups(backups: &VaultBackups) -> Result<Vec<ReplacedVaultBackup>, String> {
     list_replaced_vault_backups(&replaced_vaults_root(backups)?)
 }
 
 /// Saves one backup of a replaced vault to Android Downloads, sealed to the recovery kit of the
 /// vault in use. Refused while that vault has no kit.
 #[cfg(target_os = "android")]
-pub(crate) async fn vault_export_replaced_backup(
+pub async fn vault_export_replaced_backup(
     backups: &VaultBackups,
     id: String,
-) -> Result<super::encrypted_backup::BackupSaveOutcome, String> {
+) -> Result<crate::encrypted_backup::BackupSaveOutcome, String> {
     let path = replaced_vault_backup_path(&replaced_vaults_root(backups)?, &id)?;
-    super::encrypted_backup::export_replaced_backup(backups, &path).await
+    crate::encrypted_backup::export_replaced_backup(backups, &path).await
 }
 
 /// Deletes one backup of a replaced vault.
 #[cfg(target_os = "android")]
-pub(crate) fn vault_delete_replaced_backup(
-    backups: &VaultBackups,
-    id: String,
-) -> Result<(), String> {
+pub fn vault_delete_replaced_backup(backups: &VaultBackups, id: String) -> Result<(), String> {
     delete_replaced_vault_backup(&replaced_vaults_root(backups)?, &id)
 }
 
@@ -330,13 +325,13 @@ mod tests {
     use ganbaru_sync_replica::backup::{decrypt_backup, read_backup_header};
 
     fn unique_root(name: &str) -> PathBuf {
-        crate::vault::test_support::unique_path(name)
+        ganbaru_vault::test_support::unique_path(name)
     }
 
     fn vault_at(parent: &Path, name: &str) -> PathBuf {
         let vault = parent.join(name);
         fs::create_dir_all(&vault).unwrap();
-        crate::vault::initialize_vault(&vault).unwrap();
+        ganbaru_vault::initialize_vault(&vault).unwrap();
         vault
     }
 
@@ -419,8 +414,8 @@ mod tests {
     async fn a_failed_backup_is_reported_and_leaves_nothing_behind() {
         let parent = unique_root("replaced-failed");
         let vault = vault_at(&parent, "Ganbaru");
-        fs::remove_file(crate::vault::database_path(&vault)).unwrap();
-        fs::create_dir(crate::vault::database_path(&vault)).unwrap();
+        fs::remove_file(ganbaru_vault::database_path(&vault)).unwrap();
+        fs::create_dir(ganbaru_vault::database_path(&vault)).unwrap();
         let root = parent.join(REPLACED_VAULTS_DIRECTORY);
 
         let error = write_replaced_vault_backup(&root, &vault, 1_000)

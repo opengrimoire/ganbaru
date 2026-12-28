@@ -6,9 +6,9 @@
 //! sets the old folder aside the same way. On Android these siblings live in application-private
 //! storage, where no file manager reaches them, so Settings > Data lists them.
 
-use super::backup::swap_journal::{self, Replacement};
+use crate::backup::swap_journal::{self, Replacement};
 #[cfg(target_os = "android")]
-use super::backup_context::VaultBackups;
+use crate::context::VaultBackups;
 use ganbaru_sync_replica::backup::{MAX_VAULT_MANIFEST_BYTES, parse_vault_manifest};
 use serde::Serialize;
 use std::fs;
@@ -26,7 +26,7 @@ const MILLIS_PER_SECOND: i64 = 1000;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct KeptVaultFolder {
+pub struct KeptVaultFolder {
     /// Folder name, which is also the identifier.
     pub id: String,
     /// Display name of the kept vault, when its marker is readable.
@@ -142,7 +142,7 @@ pub(crate) fn list_kept_vault_folders(target: &Path) -> Result<Vec<KeptVaultFold
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn kept_display_name(folder: &Path) -> Option<String> {
     let contents = ganbaru_atomic_files::read_regular_file_capped(
-        &super::manifest_path(folder),
+        &ganbaru_vault::manifest_path(folder),
         MAX_VAULT_MANIFEST_BYTES,
         ganbaru_atomic_files::FinalSymlink::Refuse,
     )
@@ -210,13 +210,13 @@ fn new_vault_staging_path(target: &Path) -> Result<PathBuf, String> {
 /// no unfinished rollback restore still needs it.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn refuse_unless_lost(target: &Path) -> Result<(), String> {
-    match super::refuse_lost_database(target) {
-        Err(error) if error == super::VAULT_DATABASE_MISSING => {}
+    match ganbaru_vault::refuse_lost_database(target) {
+        Err(error) if error == ganbaru_vault::VAULT_DATABASE_MISSING => {}
         Err(error) => return Err(error),
         Ok(()) => return Err(VAULT_NOT_LOST.to_string()),
     }
-    if super::rollbacks::has_unfinished_restore(target) {
-        return Err(super::backup::swap_journal::SWAP_RECOVERY_PENDING.to_string());
+    if ganbaru_vault::rollbacks::has_unfinished_restore(target) {
+        return Err(crate::backup::swap_journal::SWAP_RECOVERY_PENDING.to_string());
     }
     Ok(())
 }
@@ -241,11 +241,13 @@ fn holds_only_an_unopened_vault(staging: &Path) -> Result<bool, String> {
             }
             let at_root = directory == staging;
             let name = entry.file_name();
-            if at_root && name == super::vault_lock::VAULT_LOCK_FILE {
+            if at_root && name == ganbaru_vault::vault_lock::VAULT_LOCK_FILE {
                 continue;
             }
-            if at_root && name == super::VAULT_MANIFEST_FILE {
-                if super::read_vault_manifest(staging).is_ok_and(|manifest| !manifest.has_data) {
+            if at_root && name == ganbaru_vault::VAULT_MANIFEST_FILE {
+                if ganbaru_vault::read_vault_manifest(staging)
+                    .is_ok_and(|manifest| !manifest.has_data)
+                {
                     continue;
                 }
                 return Ok(false);
@@ -280,7 +282,7 @@ fn clear_leftover_staging(staging: &Path) -> Result<(), String> {
 #[derive(Debug)]
 pub(crate) struct StartedVault {
     /// The new vault, now at the place of the lost one.
-    pub info: super::VaultInfo,
+    pub info: ganbaru_vault::VaultInfo,
     /// Name of the kept folder that holds the lost vault whole.
     pub kept: String,
 }
@@ -306,8 +308,10 @@ pub(crate) fn start_new_vault_at(
     clear_leftover_staging(&staging)?;
     ganbaru_atomic_files::create_private_directories(&staging)
         .map_err(|error| format!("create the new vault folder: {error}"))?;
-    let staged =
-        super::initialize_named_vault(&staging, Some(super::display_name_from_path(target)))?;
+    let staged = ganbaru_vault::initialize_named_vault(
+        &staging,
+        Some(ganbaru_vault::display_name_from_path(target)),
+    )?;
     let kept = kept_folder_path_at(target, seconds)?;
     let kept_name = kept
         .file_name()
@@ -326,7 +330,7 @@ pub(crate) fn start_new_vault_at(
     if let swap_journal::Recovery::Pending(reason) = swap_journal::recover(target)? {
         eprintln!("New vault start cleanup: {reason}");
     }
-    let info = super::vault_info_from_path(target)?;
+    let info = ganbaru_vault::vault_info_from_path(target)?;
     if info.vault_id != staged.vault_id {
         return Err("the new vault did not take the place of the lost one".to_string());
     }
@@ -370,8 +374,8 @@ pub(crate) fn put_back_kept_folder_at(
 ) -> Result<StartedVault, String> {
     swap_journal::recover_or_refuse(target)?;
     let folder = kept_folder_named(target, id)?;
-    let kept_vault = super::vault_info_from_path(&folder)?;
-    if super::rollbacks::has_unfinished_restore(&folder) {
+    let kept_vault = ganbaru_vault::vault_info_from_path(&folder)?;
+    if ganbaru_vault::rollbacks::has_unfinished_restore(&folder) {
         return Err(swap_journal::SWAP_RECOVERY_PENDING.to_string());
     }
     let aside = kept_folder_path_at(target, seconds)?;
@@ -392,7 +396,7 @@ pub(crate) fn put_back_kept_folder_at(
     if let swap_journal::Recovery::Pending(reason) = swap_journal::recover(target)? {
         eprintln!("Kept vault put-back cleanup: {reason}");
     }
-    let info = super::vault_info_from_path(target)?;
+    let info = ganbaru_vault::vault_info_from_path(target)?;
     if info.vault_id != kept_vault.vault_id {
         return Err("the kept vault did not take the place of the vault in use".to_string());
     }
@@ -412,10 +416,10 @@ pub(crate) const ENROLLED_ANDROID_NEW_VAULT_ERROR: &str =
 /// since the enrolled devices still expect the lost vault here.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn refuse_new_vault_while_enrolled(
-    platform: super::encrypted_backup::RestorePlatform,
+    platform: crate::encrypted_backup::RestorePlatform,
     enrolled: bool,
 ) -> Result<(), String> {
-    if platform == super::encrypted_backup::RestorePlatform::Android && enrolled {
+    if platform == crate::encrypted_backup::RestorePlatform::Android && enrolled {
         return Err(ENROLLED_ANDROID_NEW_VAULT_ERROR.to_string());
     }
     Ok(())
@@ -423,9 +427,7 @@ fn refuse_new_vault_while_enrolled(
 
 /// Lists the whole vault folders kept beside the one vault this Android device keeps.
 #[cfg(target_os = "android")]
-pub(crate) async fn vault_kept_folders(
-    backups: &VaultBackups,
-) -> Result<Vec<KeptVaultFolder>, String> {
+pub async fn vault_kept_folders(backups: &VaultBackups) -> Result<Vec<KeptVaultFolder>, String> {
     let target = backups.default_vault_path()?;
     tokio::task::spawn_blocking(move || list_kept_vault_folders(&target))
         .await
@@ -437,12 +439,12 @@ pub(crate) async fn vault_kept_folders(
 /// a starter vault, so a first enrollment backs it up like any other vault. An enrolled phone is refused
 /// before anything moves.
 #[cfg(target_os = "android")]
-pub(crate) async fn vault_start_new_after_lost_database(
+pub async fn vault_start_new_after_lost_database(
     backups: &VaultBackups,
-) -> Result<super::VaultInfo, String> {
-    let transition = super::quiescence::reserve_vault_transition()?;
+) -> Result<ganbaru_vault::VaultInfo, String> {
+    let transition = ganbaru_vault::quiescence::reserve_vault_transition()?;
     refuse_new_vault_while_enrolled(
-        super::encrypted_backup::PLATFORM,
+        crate::encrypted_backup::PLATFORM,
         backups.pairing.is_enrolled()?,
     )?;
     backups.vault().close_pools().await?;
@@ -453,9 +455,11 @@ pub(crate) async fn vault_start_new_after_lost_database(
         let started =
             start_new_vault_at(&target, unix_seconds()?, |staging, target, replacement| {
                 // The lock moves with the swapped folders, so the new vault is fenced throughout.
-                super::vault_lock::process_vault_lock().replace_with(staging, target, || {
-                    swap_journal::swap(staging, target, replacement)
-                })
+                ganbaru_vault::vault_lock::process_vault_lock().replace_with(
+                    staging,
+                    target,
+                    || swap_journal::swap(staging, target, replacement),
+                )
             })?;
         eprintln!(
             "Vault with a lost database kept whole as '{}'",
@@ -474,19 +478,22 @@ pub(crate) async fn vault_start_new_after_lost_database(
 /// runtimes are paused first, and an enrolled phone is refused before anything moves, since its
 /// enrolled devices expect the vault in use here.
 #[cfg(target_os = "android")]
-pub(crate) async fn vault_put_back_kept_folder(
+pub async fn vault_put_back_kept_folder(
     backups: &VaultBackups,
     id: String,
-) -> Result<super::VaultInfo, String> {
-    let transition = super::quiescence::reserve_vault_transition()?;
-    super::encrypted_backup::refuse_other_vault_while_enrolled(
-        super::encrypted_backup::PLATFORM,
+) -> Result<ganbaru_vault::VaultInfo, String> {
+    let transition = ganbaru_vault::quiescence::reserve_vault_transition()?;
+    crate::encrypted_backup::refuse_other_vault_while_enrolled(
+        crate::encrypted_backup::PLATFORM,
         backups.pairing.is_enrolled()?,
     )?;
     let target = backups.default_vault_path()?;
     let quiescence = backups
         .transitions
-        .begin(transition, super::quiescence::RunningTerminals::Block)
+        .begin(
+            transition,
+            ganbaru_vault::quiescence::RunningTerminals::Block,
+        )
         .await?;
     let owner = backups.clone();
     tokio::task::spawn_blocking(move || {
@@ -498,9 +505,11 @@ pub(crate) async fn vault_put_back_kept_folder(
                 |staging, target, replacement| {
                     // The lock moves with the swapped folders, so the kept vault is fenced
                     // throughout.
-                    super::vault_lock::process_vault_lock().replace_with(staging, target, || {
-                        swap_journal::swap(staging, target, replacement)
-                    })
+                    ganbaru_vault::vault_lock::process_vault_lock().replace_with(
+                        staging,
+                        target,
+                        || swap_journal::swap(staging, target, replacement),
+                    )
                 },
             )?;
             eprintln!("Vault in use kept whole as '{}'", put.kept);
@@ -527,7 +536,7 @@ mod tests {
 
     #[test]
     fn only_an_enrolled_android_device_is_refused_a_new_vault() {
-        use crate::vault::encrypted_backup::RestorePlatform;
+        use crate::encrypted_backup::RestorePlatform;
         assert_eq!(
             refuse_new_vault_while_enrolled(RestorePlatform::Android, true).unwrap_err(),
             ENROLLED_ANDROID_NEW_VAULT_ERROR
@@ -537,17 +546,17 @@ mod tests {
     }
 
     fn vault_in(name: &str) -> PathBuf {
-        let parent = crate::vault::test_support::unique_path(name);
+        let parent = ganbaru_vault::test_support::unique_path(name);
         fs::create_dir_all(&parent).unwrap();
         let target = parent.join("Ganbaru");
         fs::create_dir_all(&target).unwrap();
-        crate::vault::initialize_vault(&target).unwrap();
+        ganbaru_vault::initialize_vault(&target).unwrap();
         target
     }
 
     fn lose_database(target: &Path) {
-        crate::vault::record_vault_data(target, true).unwrap();
-        let database = crate::vault::database_path(target);
+        ganbaru_vault::record_vault_data(target, true).unwrap();
+        let database = ganbaru_vault::database_path(target);
         if database.exists() {
             fs::remove_file(database).unwrap();
         }
@@ -583,10 +592,10 @@ mod tests {
     /// Asserts that `target` holds a new empty vault named after its folder and that nothing a
     /// start leaves while unfinished remains beside it.
     fn assert_new_vault_in_place(target: &Path) {
-        let info = crate::vault::vault_info_from_path(target).unwrap();
+        let info = ganbaru_vault::vault_info_from_path(target).unwrap();
         assert_eq!(info.display_name, "Ganbaru");
-        assert!(!crate::vault::read_vault_manifest(target).unwrap().has_data);
-        assert!(crate::vault::refuse_lost_database(target).is_ok());
+        assert!(!ganbaru_vault::read_vault_manifest(target).unwrap().has_data);
+        assert!(ganbaru_vault::refuse_lost_database(target).is_ok());
         assert!(!swap_journal::has_unfinished_swap(target));
         assert!(!new_vault_staging_path(target).unwrap().exists());
     }
@@ -597,7 +606,7 @@ mod tests {
         lose_database(&target);
         fs::create_dir_all(target.join("assets/profile")).unwrap();
         fs::write(target.join("assets/profile/avatar.png"), b"image").unwrap();
-        let lost_id = crate::vault::vault_info_from_path(&target)
+        let lost_id = ganbaru_vault::vault_info_from_path(&target)
             .unwrap()
             .vault_id;
         let before = inventory(&target);
@@ -650,8 +659,8 @@ mod tests {
 
         assert_eq!(start_new(&target, 7).unwrap_err(), VAULT_NOT_LOST);
 
-        fs::write(crate::vault::database_path(&target), b"SQLite format 3\0").unwrap();
-        crate::vault::record_vault_data(&target, true).unwrap();
+        fs::write(ganbaru_vault::database_path(&target), b"SQLite format 3\0").unwrap();
+        ganbaru_vault::record_vault_data(&target, true).unwrap();
         assert_eq!(
             start_new(&target, 7).unwrap_err(),
             VAULT_NOT_LOST,
@@ -669,7 +678,7 @@ mod tests {
 
     #[test]
     fn a_folder_without_a_vault_marker_is_refused() {
-        let parent = crate::vault::test_support::unique_path("kept-folders-unmarked");
+        let parent = ganbaru_vault::test_support::unique_path("kept-folders-unmarked");
         let target = parent.join("Ganbaru");
         fs::create_dir_all(&target).unwrap();
 
@@ -700,7 +709,7 @@ mod tests {
         let before = inventory(&target);
         let staging = new_vault_staging_path(&target).unwrap();
         fs::create_dir_all(staging.join("assets")).unwrap();
-        fs::write(crate::vault::database_path(&staging), b"SQLite format 3\0").unwrap();
+        fs::write(ganbaru_vault::database_path(&staging), b"SQLite format 3\0").unwrap();
         fs::write(staging.join("assets/photo.png"), b"image").unwrap();
         let staged = inventory(&staging);
 
@@ -710,8 +719,8 @@ mod tests {
         assert_eq!(inventory(&target), before);
         fs::remove_dir_all(&staging).unwrap();
         fs::create_dir_all(&staging).unwrap();
-        crate::vault::initialize_vault(&staging).unwrap();
-        crate::vault::record_vault_data(&staging, true).unwrap();
+        ganbaru_vault::initialize_vault(&staging).unwrap();
+        ganbaru_vault::record_vault_data(&staging, true).unwrap();
         assert_eq!(
             start_new(&target, 3).unwrap_err(),
             STAGING_HOLDS_DATA,
@@ -764,7 +773,7 @@ mod tests {
     fn the_listing_never_follows_links() {
         let target = vault_in("kept-folders-links");
         let parent = target.parent().unwrap();
-        let outside = crate::vault::test_support::unique_path("kept-folders-links-outside");
+        let outside = ganbaru_vault::test_support::unique_path("kept-folders-links-outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("large"), vec![0_u8; 4096]).unwrap();
         std::os::unix::fs::symlink(&outside, parent.join("Ganbaru before replacement 3")).unwrap();
@@ -799,7 +808,7 @@ mod tests {
         if let CrashWindow::StagingPartial = window {
             fs::create_dir_all(staging.join("assets")).unwrap();
             fs::create_dir_all(staging.join("projects")).unwrap();
-            fs::write(crate::vault::database_path(&staging), b"").unwrap();
+            fs::write(ganbaru_vault::database_path(&staging), b"").unwrap();
             return;
         }
         let crashed = start_new_vault_at(target, 20, |staging, target, replacement| {
@@ -846,7 +855,7 @@ mod tests {
             );
 
             assert!(
-                crate::vault::vault_info_from_path(&target).is_ok(),
+                ganbaru_vault::vault_info_from_path(&target).is_ok(),
                 "{window:?} leaves a vault in place"
             );
             if swapped {
@@ -903,7 +912,7 @@ mod tests {
     fn a_kept_vault_is_put_back_and_the_vault_in_use_is_kept_whole() {
         let fixture = put_back_fixture("kept-folders-put-back");
         let lost_id =
-            crate::vault::vault_info_from_path(&kept_path(&fixture.target, &fixture.kept))
+            ganbaru_vault::vault_info_from_path(&kept_path(&fixture.target, &fixture.kept))
                 .unwrap()
                 .vault_id;
 
@@ -925,8 +934,8 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![put.kept.clone()]);
         assert_eq!(
-            crate::vault::refuse_lost_database(&fixture.target).unwrap_err(),
-            crate::vault::VAULT_DATABASE_MISSING,
+            ganbaru_vault::refuse_lost_database(&fixture.target).unwrap_err(),
+            ganbaru_vault::VAULT_DATABASE_MISSING,
             "the lost-database view opens, so its rollback copies are reachable"
         );
 
@@ -990,7 +999,7 @@ mod tests {
     fn a_kept_folder_without_a_vault_marker_is_never_put_back() {
         let fixture = put_back_fixture("kept-folders-put-back-unmarked");
         let kept = kept_path(&fixture.target, &fixture.kept);
-        fs::remove_file(kept.join(crate::vault::VAULT_MANIFEST_FILE)).unwrap();
+        fs::remove_file(kept.join(ganbaru_vault::VAULT_MANIFEST_FILE)).unwrap();
 
         assert!(put_back(&fixture.target, &fixture.kept, 100).is_err());
         assert_eq!(inventory(&fixture.target), fixture.current);

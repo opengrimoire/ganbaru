@@ -7,9 +7,9 @@
 //! merged, or deleted.
 
 use super::{discard_replaced_folder, finish_replacement};
-use crate::vault::kept_folders::kept_folder_path;
-use crate::vault::{holds_vault, journal_file, rollbacks, vault_info_from_path};
+use crate::kept_folders::kept_folder_path;
 pub(crate) use ganbaru_peers::vault_copies::Recovery;
+use ganbaru_vault::{holds_vault, journal_file, rollbacks, vault_info_from_path};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -431,7 +431,7 @@ impl SwapRecord {
                 Step::Finish => {
                     finish_replacement(&self.target, &rollback)?;
                     if let Err(error) =
-                        rollbacks::prune_after_replacement(&self.target, crate::vault::now_utc())
+                        rollbacks::prune_after_replacement(&self.target, ganbaru_vault::now_utc())
                     {
                         eprintln!("Vault replacement cleanup: {error}");
                     }
@@ -455,7 +455,7 @@ impl SwapRecord {
     /// Keeps the replaced folder as a rollback copy inside itself, returning the copy, or `None`
     /// when a replaced copy of the same vault holds no database to keep.
     fn retain(&self, rollback: &Path) -> Result<Option<String>, String> {
-        let now = crate::vault::now_utc();
+        let now = ganbaru_vault::now_utc();
         match self.journal.replaced {
             Replaced::SameVault { flagged } => {
                 rollbacks::retain_replaced_vault(rollback, &self.journal.vault, flagged, now)

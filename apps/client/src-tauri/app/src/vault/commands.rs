@@ -2,15 +2,21 @@
 
 #[cfg(any(test, mobile))]
 use super::VaultInfo;
-use super::automatic_backup::{self, AutomaticBackupStatus, AutomaticBackupUpdate, BackupInterval};
 use super::backup_host::backups;
-use super::database_rollback;
-use super::encrypted_backup::{self, BackupInspection, BackupRestoreOutcome, BackupSaveOutcome};
-#[cfg(any(test, mobile))]
-use super::kept_folders::KeptVaultFolder;
-#[cfg(any(test, mobile))]
-use super::replaced_vaults::ReplacedVaultBackup;
 use super::rollbacks::RollbackListing;
+use ganbaru_vault_backup::automatic_backup::{
+    self, AutomaticBackupStatus, AutomaticBackupUpdate, BackupInterval,
+};
+use ganbaru_vault_backup::database_rollback;
+use ganbaru_vault_backup::encrypted_backup::{
+    self, BackupInspection, BackupRestoreOutcome, BackupSaveOutcome,
+};
+#[cfg(any(test, mobile))]
+use ganbaru_vault_backup::kept_folders::KeptVaultFolder;
+#[cfg(any(test, mobile))]
+use ganbaru_vault_backup::replaced_vaults::ReplacedVaultBackup;
+#[cfg(target_os = "android")]
+use ganbaru_vault_backup::{kept_folders, replaced_vaults};
 use tauri::AppHandle;
 
 /// Saves an encrypted backup of the active vault to a file the user picks. Refused while the
@@ -135,7 +141,7 @@ pub async fn vault_restore_database_rollback(app: AppHandle, id: String) -> Resu
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub fn vault_replaced_backups(app: AppHandle) -> Result<Vec<ReplacedVaultBackup>, String> {
-    super::replaced_vaults::vault_replaced_backups(&backups(&app)?)
+    replaced_vaults::vault_replaced_backups(&backups(&app)?)
 }
 
 /// Reports that replaced vault backups exist only on Android.
@@ -153,7 +159,7 @@ pub async fn vault_export_replaced_backup(
     app: AppHandle,
     id: String,
 ) -> Result<BackupSaveOutcome, String> {
-    super::replaced_vaults::vault_export_replaced_backup(&backups(&app)?, id).await
+    replaced_vaults::vault_export_replaced_backup(&backups(&app)?, id).await
 }
 
 /// Reports that replaced vault backups exist only on Android.
@@ -168,7 +174,7 @@ pub async fn vault_export_replaced_backup(id: String) -> Result<BackupSaveOutcom
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub fn vault_delete_replaced_backup(app: AppHandle, id: String) -> Result<(), String> {
-    super::replaced_vaults::vault_delete_replaced_backup(&backups(&app)?, id)
+    replaced_vaults::vault_delete_replaced_backup(&backups(&app)?, id)
 }
 
 /// Reports that replaced vault backups exist only on Android.
@@ -183,7 +189,7 @@ pub fn vault_delete_replaced_backup(id: String) -> Result<(), String> {
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn vault_kept_folders(app: AppHandle) -> Result<Vec<KeptVaultFolder>, String> {
-    super::kept_folders::vault_kept_folders(&backups(&app)?).await
+    kept_folders::vault_kept_folders(&backups(&app)?).await
 }
 
 /// Reports that kept vault folders are listed only on Android.
@@ -197,7 +203,7 @@ pub fn vault_kept_folders() -> Result<Vec<KeptVaultFolder>, String> {
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn vault_start_new_after_lost_database(app: AppHandle) -> Result<VaultInfo, String> {
-    super::kept_folders::vault_start_new_after_lost_database(&backups(&app)?).await
+    kept_folders::vault_start_new_after_lost_database(&backups(&app)?).await
 }
 
 /// Reports that starting a new vault after a lost database is offered only on Android.
@@ -211,7 +217,7 @@ pub fn vault_start_new_after_lost_database() -> Result<VaultInfo, String> {
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn vault_put_back_kept_folder(app: AppHandle, id: String) -> Result<VaultInfo, String> {
-    super::kept_folders::vault_put_back_kept_folder(&backups(&app)?, id).await
+    kept_folders::vault_put_back_kept_folder(&backups(&app)?, id).await
 }
 
 /// Reports that putting back a kept vault folder is offered only on Android.

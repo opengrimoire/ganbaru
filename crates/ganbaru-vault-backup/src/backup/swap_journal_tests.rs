@@ -1,6 +1,6 @@
 use super::*;
-use crate::vault::rollbacks::{RollbackOrigin, list_rollbacks, restore_rollback};
-use crate::vault::{VAULT_MANIFEST_FILE, database_path};
+use ganbaru_vault::rollbacks::{RollbackOrigin, list_rollbacks, restore_rollback};
+use ganbaru_vault::{VAULT_MANIFEST_FILE, database_path};
 
 const PREVIOUS_MARKER: i64 = 1;
 const REPLACEMENT_MARKER: i64 = 2;
@@ -418,12 +418,12 @@ const ASSET: &str = "assets/kept.bin";
 
 impl Fixture {
     async fn new(name: &str, same_vault: bool) -> Self {
-        let parent = crate::vault::test_support::unique_path(name);
+        let parent = ganbaru_vault::test_support::unique_path(name);
         let target = parent.join("Ganbaru");
         let staging = parent.join(STAGING);
         fs::create_dir_all(&target).unwrap();
         fs::create_dir_all(&staging).unwrap();
-        crate::vault::initialize_vault(&target).unwrap();
+        ganbaru_vault::initialize_vault(&target).unwrap();
         write_marker(&target, PREVIOUS_MARKER).await;
         let asset = vec![7_u8; 2 * 1024 * 1024];
         fs::create_dir_all(target.join("assets")).unwrap();
@@ -436,7 +436,7 @@ impl Fixture {
             )
             .unwrap();
         } else {
-            crate::vault::initialize_vault(&staging).unwrap();
+            ganbaru_vault::initialize_vault(&staging).unwrap();
         }
         write_marker(&staging, REPLACEMENT_MARKER).await;
         Self {
@@ -629,7 +629,7 @@ async fn a_crash_after_retaining_finishes_only_while_the_copy_is_there() {
             2,
         );
         let copy =
-            rollbacks::retain_replaced_vault(&rollback, &vault, true, crate::vault::now_utc())
+            rollbacks::retain_replaced_vault(&rollback, &vault, true, ganbaru_vault::now_utc())
                 .unwrap()
                 .unwrap();
         let mut record = SwapRecord::load(&fixture.target).unwrap().unwrap().unwrap();
@@ -736,13 +736,9 @@ fn settle_activation(
     vault_id: &str,
     active: Option<&Path>,
 ) -> ganbaru_peers::sync::lan::receiver::ActivationResolution {
-    let disk = crate::vault::backup::observe_activation_at(
-        &fixture.target,
-        &fixture.staging,
-        vault_id,
-        active,
-    )
-    .unwrap();
+    let disk =
+        crate::backup::observe_activation_at(&fixture.target, &fixture.staging, vault_id, active)
+            .unwrap();
     ganbaru_peers::sync::lan::receiver::resolve_activation(&disk)
 }
 
@@ -894,13 +890,13 @@ fn files_named(root: &Path, name: &str) -> Vec<PathBuf> {
 async fn another_vault_replacing_one_whose_database_is_lost_keeps_its_files() {
     for empty_database in [false, true] {
         let fixture = Fixture::new("swap-lost-database", false).await;
-        crate::vault::record_vault_data(&fixture.target, true).unwrap();
+        ganbaru_vault::record_vault_data(&fixture.target, true).unwrap();
         if empty_database {
             fs::write(database_path(&fixture.target), b"").unwrap();
         } else {
             fs::remove_file(database_path(&fixture.target)).unwrap();
         }
-        assert!(crate::vault::refuse_lost_database(&fixture.target).is_err());
+        assert!(ganbaru_vault::refuse_lost_database(&fixture.target).is_err());
 
         swap(&fixture.staging, &fixture.target, Replacement::OtherVault).unwrap();
 

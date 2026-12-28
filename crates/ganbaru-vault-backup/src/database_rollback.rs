@@ -1,30 +1,28 @@
 //! The rollback copy commands behind Settings, and the anchor check before a restore.
 
-use super::backup_context::VaultBackups;
-use super::rollbacks::{
-    Retention, RollbackListing, database_file, dismiss_rollback, restore_rollback,
-    validate_rollback, vault_id_at, visible_rollbacks,
-};
+use crate::context::VaultBackups;
 use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::Digest32;
 use ganbaru_sync_replica::backup::seal_keys::space_state;
+use ganbaru_vault::rollbacks::{
+    Retention, RollbackListing, database_file, dismiss_rollback, restore_rollback,
+    validate_rollback, vault_id_at, visible_rollbacks,
+};
 use std::path::Path;
 
 /// Lists the active vault's database rollbacks, newest first, with the copies that cannot be read.
-pub(crate) async fn vault_database_rollbacks(
-    backups: &VaultBackups,
-) -> Result<RollbackListing, String> {
-    let (vault, _) = super::active_vault_in(backups.vault().config_dir())?;
+pub async fn vault_database_rollbacks(backups: &VaultBackups) -> Result<RollbackListing, String> {
+    let (vault, _) = ganbaru_vault::active_vault_in(backups.vault().config_dir())?;
     visible_rollbacks(&vault)
 }
 
 /// Dismisses the review notice of a flagged rollback of the active vault. The
 /// rollback directory is device-local, so a read-only copy may dismiss it too.
-pub(crate) async fn vault_dismiss_database_rollback(
+pub async fn vault_dismiss_database_rollback(
     backups: &VaultBackups,
     id: String,
 ) -> Result<(), String> {
-    let (vault, _) = super::active_vault_in(backups.vault().config_dir())?;
+    let (vault, _) = ganbaru_vault::active_vault_in(backups.vault().config_dir())?;
     tokio::task::spawn_blocking(move || dismiss_rollback(&vault, &id))
         .await
         .map_err(|error| format!("database rollback dismiss worker failed: {error}"))?
@@ -33,14 +31,14 @@ pub(crate) async fn vault_dismiss_database_rollback(
 /// Refuses restoring the copy described by `retention` when it is another vault and this
 /// Android device is `enrolled` now, as a restored backup is refused there.
 fn refuse_other_vault_rollback(
-    platform: super::encrypted_backup::RestorePlatform,
+    platform: crate::encrypted_backup::RestorePlatform,
     retention: &Retention,
     enrolled: bool,
 ) -> Result<(), String> {
     if !retention.is_other_vault() {
         return Ok(());
     }
-    super::encrypted_backup::refuse_other_vault_while_enrolled(platform, enrolled)
+    crate::encrypted_backup::refuse_other_vault_while_enrolled(platform, enrolled)
 }
 
 /// The head of a vault's selected authorization log, seen from one device.
@@ -147,16 +145,16 @@ async fn refuse_anchor_rewind(
 /// Restores a database rollback of the active vault under the shared vault
 /// transition guard. The caller reloads the app afterwards so every runtime
 /// reopens the restored data from a clean state.
-pub(crate) async fn vault_restore_database_rollback(
+pub async fn vault_restore_database_rollback(
     backups: &VaultBackups,
     id: String,
 ) -> Result<(), String> {
-    let transition = super::quiescence::reserve_vault_transition()?;
+    let transition = ganbaru_vault::quiescence::reserve_vault_transition()?;
     let writable_vault = backups.vault().writable_vault_path()?;
     let (copy_dir, retention) = validate_rollback(writable_vault.as_ref(), &id).await?;
     if retention.is_other_vault() {
         refuse_other_vault_rollback(
-            super::encrypted_backup::PLATFORM,
+            crate::encrypted_backup::PLATFORM,
             &retention,
             backups.pairing.is_enrolled()?,
         )?;
@@ -164,18 +162,21 @@ pub(crate) async fn vault_restore_database_rollback(
     let device_id = backups.vault().device_id()?;
     let quiescence = backups
         .transitions
-        .begin(transition, super::quiescence::RunningTerminals::Block)
+        .begin(
+            transition,
+            ganbaru_vault::quiescence::RunningTerminals::Block,
+        )
         .await?;
     let vault: &Path = writable_vault.as_ref();
     let restored = async {
         if !retention.is_other_vault() {
             refuse_anchor_rewind(vault, &copy_dir, &device_id).await?;
         }
-        restore_rollback(vault, &id, super::now_utc()).await
+        restore_rollback(vault, &id, ganbaru_vault::now_utc()).await
     }
     .await
     .and_then(|other_vault| match other_vault {
-        true => super::vault_info_from_path(vault)
+        true => ganbaru_vault::vault_info_from_path(vault)
             .and_then(|info| backups.transitions.select_quiesced(&info, &quiescence)),
         false => Ok(()),
     });

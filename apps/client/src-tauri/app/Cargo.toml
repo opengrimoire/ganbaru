@@ -45,6 +45,7 @@ ganbaru-sync-contracts = { workspace = true }
 ganbaru-sync-replica = { workspace = true }
 ganbaru-themes = { workspace = true }
 ganbaru-vault = { workspace = true }
+ganbaru-vault-backup = { workspace = true }
 jiff = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }

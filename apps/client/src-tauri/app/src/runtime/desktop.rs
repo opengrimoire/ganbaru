@@ -1235,12 +1235,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             let peers = collaboration.sync();
             peers.serve_chat(chat::handles::runs(app.handle()).clone());
             if let Err(error) = vault::backups(app.handle()).and_then(|backups| {
-                vault::backup::recover_interrupted_replacements_for_app(&backups)
+                ganbaru_vault_backup::backup::recover_interrupted_replacements_for_app(&backups)
             }) {
                 eprintln!("interrupted vault replacement is not recovered: {error}");
             }
             if let Err(error) = vault::backups(app.handle())
-                .and_then(|backups| vault::encrypted_backup::sweep_interrupted_backups(&backups))
+                .and_then(|backups| ganbaru_vault_backup::encrypted_backup::sweep_interrupted_backups(&backups))
             {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
@@ -1254,7 +1254,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "linux")]
             app.manage(ganbaru_voice_capture::VoiceCaptures::default());
             chat::background::start(chat::handles::runs(app.handle()));
-            vault::automatic_backup::start(&vault::backups(app.handle())?);
+            ganbaru_vault_backup::automatic_backup::start(&vault::backups(app.handle())?);
             #[cfg(target_os = "linux")]
             tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
             music::media_server::setup_media_host(app.handle())?;

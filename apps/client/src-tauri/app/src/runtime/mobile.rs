@@ -744,17 +744,19 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             let peers = crate::peers::sync(app.handle());
             peers.serve_chat(crate::chat::handles::runs(app.handle()).clone());
             #[cfg(target_os = "android")]
-            vault::backup::recover_interrupted_restore_for_app(&vault::backups(app.handle())?)?;
-            if let Err(error) = vault::backups(app.handle())
-                .and_then(|backups| vault::encrypted_backup::sweep_interrupted_backups(&backups))
-            {
+            ganbaru_vault_backup::backup::recover_interrupted_restore_for_app(&vault::backups(
+                app.handle(),
+            )?)?;
+            if let Err(error) = vault::backups(app.handle()).and_then(|backups| {
+                ganbaru_vault_backup::encrypted_backup::sweep_interrupted_backups(&backups)
+            }) {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
             #[cfg(target_os = "android")]
             ganbaru_peers::sync::headless::configure_background_at_start(peers);
             ganbaru_peers::sync::setup(peers);
             ganbaru_peers::collaboration::forward_sync_changes(peers);
-            vault::automatic_backup::start(&vault::backups(app.handle())?);
+            ganbaru_vault_backup::automatic_backup::start(&vault::backups(app.handle())?);
             #[cfg(target_os = "android")]
             {
                 tauri::Manager::manage(app, music::soundscape::SoundscapeEngineState::default());

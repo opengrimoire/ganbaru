@@ -28,7 +28,6 @@ pub(crate) fn workspaces<R: Runtime>(app: &AppHandle<R>) -> &super::context::Wor
 /// # Panics
 ///
 /// Panics before setup composed Chat.
-#[cfg(desktop)]
 pub(crate) fn runs<R: Runtime>(app: &AppHandle<R>) -> &AgentRuns {
     app.state::<AgentRuns>().inner()
 }

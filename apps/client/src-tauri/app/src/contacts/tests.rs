@@ -3,9 +3,6 @@ use super::mailbox::{self, MailboxRequestOutcome};
 use super::requests::{
     self, CARD_REVOKED_CODE, INVALID_REQUEST_CODE, MAX_PENDING_RECEIVED, PeerReply, StatusOutcome,
 };
-use crate::people::ContactsError;
-use crate::people::identity::LocalIdentity;
-use crate::people::store::{self, ContactState, NewContact, RequestDirection, TrustGrant};
 use crate::sync::lan::protocol::{ContactRequestOutcome, ControlMessage};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -16,6 +13,9 @@ use ganbaru_contacts::{
     status_signature_payload,
 };
 use ganbaru_db::test_support::migrated_memory_pool;
+use ganbaru_people::ContactsError;
+use ganbaru_people::identity::LocalIdentity;
+use ganbaru_people::store::{self, ContactState, NewContact, RequestDirection, TrustGrant};
 use ganbaru_sync_contracts::mailbox::{ContactRequestBody, MailboxMessage, MailboxMessageKind};
 use sqlx::SqlitePool;
 
@@ -1959,7 +1959,7 @@ async fn contact_reads_carry_the_full_name_of_the_stored_card() {
     )
     .await;
 
-    let full_names = |views: Vec<crate::people::ContactView>| {
+    let full_names = |views: Vec<ganbaru_people::ContactView>| {
         views
             .into_iter()
             .map(|view| (view.display_name, view.full_name))

@@ -7,6 +7,7 @@
 //! merged, or deleted.
 
 use super::{discard_replaced_folder, finish_replacement};
+pub(crate) use crate::peers::vault_copies::Recovery;
 use crate::vault::kept_folders::kept_folder_path;
 use crate::vault::{holds_vault, journal_file, rollbacks, vault_info_from_path};
 use serde::{Deserialize, Serialize};
@@ -289,15 +290,6 @@ fn next_step(phase: &Phase, replaced: Replaced, observed: Observed) -> Step {
         (Phase::Retained { .. }, _) if copy_kept => Step::Finish,
         (Phase::Retained { .. }, _) => Step::KeepWhole,
     }
-}
-
-/// How recovery left a swap.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Recovery {
-    /// No swap of the target is unfinished.
-    Settled,
-    /// A swap of the target is left as found, for the reason given.
-    Pending(String),
 }
 
 /// The journal of `target` and the folders it names, persisted on every phase change.

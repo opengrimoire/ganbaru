@@ -18,8 +18,6 @@ use crate::contacts::mailbox::{
     DepositError, MailboxRequestOutcome, MailboxResponseOutcome, contact_address,
     receive_mailbox_request, receive_mailbox_response,
 };
-use crate::people::identity::LocalIdentity;
-use crate::people::store::{self, ContactState, RequestDirection, TrustGrant};
 use chrono::{DateTime, Utc};
 #[cfg(desktop)]
 use ganbaru_collaboration::child_checkpoint_grant_message;
@@ -29,6 +27,8 @@ use ganbaru_collaboration::{
     mailbox_body_is_newer, read_acceptance, read_child_enroll_request,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
+use ganbaru_people::identity::LocalIdentity;
+use ganbaru_people::store::{self, ContactState, RequestDirection, TrustGrant};
 use ganbaru_sync_contracts::DeviceCertificate;
 use ganbaru_sync_contracts::mailbox::{
     MailboxId, MailboxMessage, MailboxMessageKind, OpenedMailboxMessage, SealedMailboxMessage,
@@ -654,7 +654,7 @@ async fn answer_acceptance(
     let outcome = context
         .runtime
         .request_proposal(ProposalOrigin::Enrollment, enrollment.clone())?;
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         match outcome.await {
             Ok(Ok(Ok(_))) => {}
             Ok(Ok(Err(rejection))) => {

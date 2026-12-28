@@ -1,16 +1,13 @@
 //! What the domains of the app give sync: the hooks that finish applied rows, the checks of
-//! received asset files, and the reactions to rows a pass applied. The composition root registers
-//! them once, so sync names no domain. A host without them refuses to build an engine or open the
-//! asset store, because rows applied without the reactions could leave a revoked authorization in
-//! use.
+//! received asset files, and the reactions to rows a pass applied. The host supplies them when it
+//! builds the contexts, so sync names no domain and never applies rows without the reactions,
+//! which could leave a revoked authorization in use.
 
 use ganbaru_sync::assets::AssetClass;
 use ganbaru_sync::{ChangeNotice, Hooks};
 use ganbaru_sync_replica::assets::AssetCheck;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
-use tauri::{AppHandle, Manager, Runtime};
 
 /// The parts every host shares, with or without a window.
 pub(crate) struct SyncDomains {
@@ -36,38 +33,4 @@ pub(crate) trait AppliedReactions: Send + Sync {
     /// Writes out what a domain still buffers outside the database before a vault snapshot.
     #[cfg(desktop)]
     fn before_snapshot(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
-}
-
-/// The registered parts, as managed state.
-struct RegisteredDomains {
-    domains: &'static SyncDomains,
-    reactions: Arc<dyn AppliedReactions>,
-}
-
-/// Registers what the domains give sync. Runs during setup, before anything syncs.
-pub(crate) fn register<R: Runtime>(
-    app: &AppHandle<R>,
-    domains: &'static SyncDomains,
-    reactions: Arc<dyn AppliedReactions>,
-) {
-    app.manage(RegisteredDomains { domains, reactions });
-}
-
-/// The parts the composition root registered.
-pub(super) fn of<R: Runtime>(app: &AppHandle<R>) -> Result<&'static SyncDomains, String> {
-    registered(app).map(|registered| registered.domains)
-}
-
-/// The reactions the composition root registered.
-pub(super) fn reactions<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<Arc<dyn AppliedReactions>, String> {
-    registered(app).map(|registered| Arc::clone(&registered.reactions))
-}
-
-fn registered<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<tauri::State<'_, RegisteredDomains>, String> {
-    app.try_state::<RegisteredDomains>()
-        .ok_or_else(|| "the domains that sync serves are not registered".to_string())
 }

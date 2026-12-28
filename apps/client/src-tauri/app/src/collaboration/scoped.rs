@@ -12,15 +12,15 @@
 //! deliver run on a desktop, so the mobile build compiles them out.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
-use super::commands::{capability_names, invitation_id_text, parse_invitation_id, time_text};
+use super::invitations::{capability_names, invitation_id_text, parse_invitation_id, time_text};
 use super::member_cards::published_card_text;
 use super::{CollaborationError, emit_changed};
-use crate::chat::organization::review_queue::project_picture_from_row;
-use crate::chat::private_standing::{shared_home, space_parent_link, space_standing};
 use crate::contacts::collaboration as records_store;
-use crate::people::sources::people_sources;
+use crate::peers::{Collaboration, PeersStore, SyncServices};
 use delivery::{ScopeDeliveryView, with_delivery};
 use ganbaru_chat_contracts::models::ChatProjectPictureRead;
+use ganbaru_chat_services::organization::review_queue::project_picture_from_row;
+use ganbaru_chat_services::private_standing::{shared_home, space_parent_link, space_standing};
 use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
 use ganbaru_collaboration::{
     Adoption, AnchorAddress, ChildSpaces, CollaborationRecords, EarlierShare, GrantSource,
@@ -30,6 +30,7 @@ use ganbaru_collaboration::{
     members_of_space, space_of_scope,
 };
 use ganbaru_contacts::{PersonPublicKey, SignedCard};
+use ganbaru_people::sources::people_sources;
 use ganbaru_sync::domains::collaboration::MAX_MEMBER_FULL_NAME_CHARS;
 use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
@@ -43,7 +44,6 @@ use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use std::collections::BTreeMap;
-use tauri::{AppHandle, Manager, Runtime};
 
 /// Most characters a published member name keeps, as the directory table allows.
 const MAX_MEMBER_NAME_CHARS: usize = 40;
@@ -866,14 +866,16 @@ pub(super) async fn active_shared_spaces(pool: &SqlitePool) -> Result<Vec<SpaceI
 }
 
 /// The caller's person key and profile name, refused without a person identity.
-pub(super) async fn own_person<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn own_person(
+    peers: &PeersStore,
     pool: &SqlitePool,
 ) -> Result<(PersonPublicKey, Option<String>), CollaborationError> {
-    let identity = crate::people::load_identity(app, pool)
+    let identity = peers
+        .person()
+        .load_identity(pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
-    let name = crate::people::read_profile(app)
+    let name = ganbaru_people::profile::read_profile(peers.preferences())
         .await
         .ok()
         .map(|profile| profile.display_name);
@@ -883,24 +885,24 @@ pub(super) async fn own_person<R: Runtime>(
 /// Publishes this person's member rows from the current profile and, on a device holding the
 /// person key, the current signed card. Without a vault, an identity, or a profile name there is
 /// nothing to publish, and without a shared space nothing is signed.
-pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
-    let Ok(pool) = crate::contacts::contacts_pool(app).await else {
+pub(super) async fn reconcile_member_rows(peers: &SyncServices) -> Result<bool, String> {
+    let Ok(pool) = peers.vault().connect().await else {
         return Ok(false);
     };
     if active_shared_spaces(&pool).await?.is_empty() {
         return Ok(false);
     }
-    let Some(identity) = crate::people::identity::load_identity_row(&pool).await? else {
+    let Some(identity) = ganbaru_people::identity::load_identity_row(&pool).await? else {
         return Ok(false);
     };
     let Ok(own) = PersonPublicKey::from_text(&identity.public_key) else {
         return Ok(false);
     };
-    let Ok(profile) = crate::people::read_profile(app).await else {
+    let Ok(profile) = ganbaru_people::profile::read_profile(peers.preferences()).await else {
         return Ok(false);
     };
-    let card = signed_member_card(app, &pool).await;
-    let now_ms = crate::vault::now_utc().timestamp_millis();
+    let card = signed_member_card(peers, &pool).await;
+    let now_ms = ganbaru_vault::now_utc().timestamp_millis();
     publish_member_rows(
         &pool,
         &own,
@@ -914,11 +916,8 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
 
 /// The current card signed for the member rows, or `None` on a device without the person key.
 /// A key that cannot be read is logged, and the rows keep the card they hold.
-async fn signed_member_card<R: Runtime>(
-    app: &AppHandle<R>,
-    pool: &SqlitePool,
-) -> Option<SignedCard> {
-    let identity = match crate::people::load_identity(app, pool).await {
+async fn signed_member_card(peers: &SyncServices, pool: &SqlitePool) -> Option<SignedCard> {
+    let identity = match peers.person().load_identity(pool).await {
         Ok(Some(identity)) if identity.key.is_some() => identity,
         Ok(_) => return None,
         Err(error) => {
@@ -926,7 +925,7 @@ async fn signed_member_card<R: Runtime>(
             return None;
         }
     };
-    match crate::contacts::card::sign_local_card(app, &identity).await {
+    match crate::contacts::card::sign_local_card(peers, &identity).await {
         Ok(card) => Some(card),
         Err(error) => {
             eprintln!("collaboration: sign the member card: {error:?}");
@@ -936,19 +935,18 @@ async fn signed_member_card<R: Runtime>(
 }
 
 pub(super) fn now_ms() -> i64 {
-    crate::vault::now_utc().timestamp_millis()
+    ganbaru_vault::now_utc().timestamp_millis()
 }
 
 /// How the scope is shared, its members with resolved people, and the invitations issued for
 /// it.
-#[tauri::command]
-pub async fn collaboration_scope_access<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_scope_access(
+    peers: &SyncServices,
     scope: ScopeRequest,
 ) -> Result<ScopeAccessView, CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, name) = own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, name) = own_person(peers, &pool).await?;
     let now_ms = now_ms();
     let space = space_of_scope(&pool, target.kind, &target.root_key)
         .await
@@ -965,7 +963,7 @@ pub async fn collaboration_scope_access<R: Runtime>(
         now_ms,
     )
     .await?;
-    Ok(with_delivery(&app, &pool, space, &people, now_ms, view).await)
+    Ok(with_delivery(peers, &pool, space, &people, now_ms, view).await)
 }
 
 /// What a share did: to each share made earlier inside a project, and how many Chat agents it
@@ -1040,9 +1038,8 @@ fn unjoined_effect(adoption: Adoption) -> EarlierShareEffect {
 /// Proposes a new access for a member of the scope. The anchor applies it when it sequences
 /// the proposal; the view changes once the log carries it.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_set_access<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_set_access(
+    peers: &SyncServices,
     request: ScopeAccessRequest,
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
@@ -1050,98 +1047,91 @@ pub async fn collaboration_set_access<R: Runtime>(
     let capabilities = parse_capabilities(&request.capabilities)?;
     let now_ms = now_ms();
     let expires_at_ms = parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
-    set_access(&app, &target, &person, capabilities, expires_at_ms, now_ms).await
+    set_access(peers, &target, &person, capabilities, expires_at_ms, now_ms).await
 }
 
 /// Proposes `capabilities` until `expires_at_ms` as the access of `person` in `target`.
 #[cfg(desktop)]
-pub(super) async fn set_access<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn set_access(
+    peers: &SyncServices,
     target: &ScopeTarget,
     person: &PersonPublicKey,
     capabilities: Capabilities,
     expires_at_ms: Option<i64>,
     now_ms: i64,
 ) -> Result<(), CollaborationError> {
-    let pool = crate::contacts::contacts_pool(app).await?;
-    let (own, _) = own_person(app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = own_person(peers, &pool).await?;
     let caller =
         require_capability(&pool, target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
     let entry = plan_set_access(&caller, person, capabilities, expires_at_ms)?;
-    app.state::<SyncRuntime>()
+    peers
+        .runtime()
         .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
-    emit_changed(app);
+    emit_changed(peers);
     Ok(())
 }
 
 /// Proposes removing a person from the scope, or the caller leaving it.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_remove_person<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_remove_person(
+    peers: &SyncServices,
     request: ScopePersonRequest,
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
     let person = parse_person_key(&request.person_key)?;
-    remove_person(&app, &target, &person, now_ms()).await
+    remove_person(peers, &target, &person, now_ms()).await
 }
 
 /// Proposes removing `person` from `target`, handing over or leaving the caller's channels
 /// first when the caller removes themselves.
 #[cfg(desktop)]
-pub(super) async fn remove_person<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn remove_person(
+    peers: &SyncServices,
     target: &ScopeTarget,
     person: &PersonPublicKey,
     now_ms: i64,
 ) -> Result<(), CollaborationError> {
-    let pool = crate::contacts::contacts_pool(app).await?;
-    let (own, _) = own_person(app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = own_person(peers, &pool).await?;
     let caller = require_capability(&pool, target, &own, Capabilities::NONE, now_ms).await?;
     if *person == own {
         if target.kind == ScopeKind::ChatChannel
             && space_standing(&pool, &caller.space).await?.child_membership
                 == Some(SpaceMembership::Explicit)
         {
-            return super::channel_admins::leave_channel(app, &caller, None).await;
+            return super::channel_admins::leave_channel(peers, &caller, None).await;
         }
-        super::channel_admins::hand_over_channels(app, &pool, &caller.space, &own, &[]).await?;
+        super::channel_admins::hand_over_channels(peers, &pool, &caller.space, &own, &[]).await?;
     }
     let entry = plan_remove(&caller, person)?;
-    app.state::<SyncRuntime>()
+    peers
+        .runtime()
         .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
-    emit_changed(app);
+    emit_changed(peers);
     Ok(())
 }
 
 /// Withdraws a pending invitation issued for the scope: the ledger marks it revoked, so its
 /// acceptance is refused, and the removal of the invitee's admission is proposed.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_withdraw_invitation<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_withdraw_invitation(
+    peers: &SyncServices,
     request: ScopeInvitationRequest,
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
     let id = parse_invitation_id(&request.id)?;
     let now_ms = now_ms();
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = own_person(peers, &pool).await?;
     let caller =
         require_capability(&pool, &target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
     let mut records = records_store::load(&pool).await?;
-    let vault_id = crate::vault::active_vault_id(&app)?;
-    let (device, _) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
+    let vault_id = peers.vault().vault_id()?;
+    let (device, _) = crate::sync::accepting_device_keys(peers, &vault_id).await?;
     let remove = plan_withdraw(&mut records, &id, caller.space, &device, now_ms)?;
-    withdraw(
-        &pool,
-        app.state::<SyncRuntime>().inner(),
-        caller.space,
-        &records,
-        remove,
-    )
-    .await?;
-    emit_changed(&app);
+    withdraw(&pool, peers.runtime(), caller.space, &records, remove).await?;
+    emit_changed(peers);
     Ok(())
 }
 
@@ -1205,26 +1195,25 @@ pub(super) fn plan_withdraw(
 /// off the project because the space cannot resolve them. Without a person mailbox nobody could be
 /// invited, so the share is refused before anything is founded.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_share<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_share(
+    peers: &SyncServices,
     scope: ScopeRequest,
 ) -> Result<ShareOutcomeView, CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     super::mailbox::require(&pool).await?;
-    let (own, _) = own_person(&app, &pool).await?;
-    super::ensure_syncing(&app).await?;
+    let (own, _) = own_person(peers, &pool).await?;
+    super::ensure_syncing(peers).await?;
     let shared = share(
         &pool,
-        app.state::<SyncRuntime>().inner(),
+        peers.runtime(),
         &target,
         &own,
         &ShareableScopes::released(),
         ChildSpaces::released(),
     )
     .await;
-    emit_changed(&app);
+    emit_changed(peers);
     shared
 }
 
@@ -1548,24 +1537,16 @@ pub struct AdoptEarlierShareRequest {
 /// owner asks, and a share that has joined or cannot join is answered with its effect as the
 /// space logs say, without asking anything.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_adopt_earlier_share<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_adopt_earlier_share(
+    peers: &SyncServices,
     request: AdoptEarlierShareRequest,
 ) -> Result<EarlierShareView, CollaborationError> {
     let project = ScopeTarget::parse(&request.project)?;
     let share = ScopeTarget::parse(&request.share)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
-    let adopted = adopt_earlier_share(
-        &pool,
-        app.state::<SyncRuntime>().inner(),
-        &project,
-        &share,
-        &own,
-    )
-    .await;
-    emit_changed(&app);
+    let pool = peers.vault().connect().await?;
+    let (own, _) = own_person(peers, &pool).await?;
+    let adopted = adopt_earlier_share(&pool, peers.runtime(), &project, &share, &own).await;
+    emit_changed(peers);
     adopted
 }
 
@@ -1867,18 +1848,17 @@ async fn publish_context(pool: &SqlitePool, charter: &SignedCharter) {
 /// be founded as one with the requested membership, which no build does yet: see
 /// [`ChildSpaces`]. Returns the scope access afterwards.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_set_restricted<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_set_restricted(
+    peers: &SyncServices,
     request: ScopeRestrictedRequest,
 ) -> Result<ScopeAccessView, CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     super::mailbox::require(&pool).await?;
-    let (own, name) = own_person(&app, &pool).await?;
+    let (own, name) = own_person(peers, &pool).await?;
     let changed = set_restricted(
         &pool,
-        app.state::<SyncRuntime>().inner(),
+        peers.runtime(),
         &target,
         request.restricted,
         &own,
@@ -1886,7 +1866,7 @@ pub async fn collaboration_set_restricted<R: Runtime>(
         ChildSpaces::released(),
     )
     .await;
-    emit_changed(&app);
+    emit_changed(peers);
     changed?;
     let now_ms = now_ms();
     let space = space_of_scope(&pool, target.kind, &target.root_key)
@@ -1904,7 +1884,7 @@ pub async fn collaboration_set_restricted<R: Runtime>(
         now_ms,
     )
     .await?;
-    Ok(with_delivery(&app, &pool, space, &people, now_ms, view).await)
+    Ok(with_delivery(peers, &pool, space, &people, now_ms, view).await)
 }
 
 /// A request to make a scope restricted or have it follow its parent's members.
@@ -2107,9 +2087,8 @@ pub(super) struct InvitingDevice<'a> {
 /// one, and returns it either way. Only the desktop that polls the person mailbox and anchors
 /// the space issues, since only it answers the acceptance.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_issue_invitation<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_issue_invitation(
+    peers: &Collaboration,
     request: ScopeInviteRequest,
 ) -> Result<IssuedInvitationView, CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
@@ -2117,19 +2096,19 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
     let capabilities = parse_capabilities(&request.capabilities)?;
     let now_ms = now_ms();
     let access_end_ms = parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = crate::people::load_identity(&app, &pool)
+    let pool = peers.vault().connect().await?;
+    let identity = peers
+        .person()
+        .load_identity(&pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
     let person = identity
         .signing_key()
         .map_err(|error| CollaborationError::KeyUnavailable(error.into_message()))?;
-    let vault_id = crate::vault::active_vault_id(&app)?;
-    let (device, encryption_key) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
-    let (device_id, tls) = app
-        .state::<crate::sync::lan::pairing::PairingManager>()
-        .identity()?;
-    let certificate = super::commands::desktop_certificate(
+    let vault_id = peers.vault().vault_id()?;
+    let (device, encryption_key) = crate::sync::accepting_device_keys(peers, &vault_id).await?;
+    let (device_id, tls) = peers.pairing().identity()?;
+    let certificate = super::invitations::desktop_certificate(
         person,
         device_id,
         &device,
@@ -2148,11 +2127,11 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
         person,
         device: &device,
         certificate,
-        endpoints: crate::sync::lan::sync_listener_endpoints(&app)?,
+        endpoints: crate::sync::lan::sync_listener_endpoints(peers)?,
     };
     let invitation = issue_invitation(
         &pool,
-        app.state::<SyncRuntime>().inner(),
+        peers.runtime(),
         &vault_id,
         &offer,
         inviter,
@@ -2160,9 +2139,9 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
         now_ms,
     )
     .await?;
-    emit_changed(&app);
+    emit_changed(peers);
     let delivered = deliver_invitation(&pool, person, &invitation, now_ms).await;
-    app.state::<super::CollaborationPass>().wake();
+    peers.pass().wake();
     Ok(IssuedInvitationView {
         id: invitation_id_text(&invitation.invitation.id),
         expires_at: time_text(invitation.invitation.expires_at_ms),
@@ -2320,24 +2299,22 @@ pub(super) async fn deliver_invitation(
 /// withdrawn, then the owner asks the anchoring device's sync pass to remove everyone the space
 /// admitted. The space stays open to its owner, so inviting somebody shares it again.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_stop_sharing<R: Runtime>(
-    app: AppHandle<R>,
-    pass: tauri::State<'_, super::CollaborationPass>,
+pub async fn collaboration_stop_sharing(
+    peers: &Collaboration,
     scope: ScopeRequest,
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = own_person(peers, &pool).await?;
     let space = stop_sharing_space(&pool, &target, &own, now_ms()).await?;
-    let device_id = super::codes::own_device_id(&app)?;
-    super::codes::revoke_scope_codes(&pool, &pass, &target, &device_id, now_ms()).await?;
-    let vault_id = crate::vault::active_vault_id(&app)?;
-    let (device, _) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
-    let runtime = app.state::<SyncRuntime>();
-    let withdrawn = withdraw_pending(&pool, runtime.inner(), space, &device, now_ms()).await;
+    let device_id = super::codes::own_device_id(peers)?;
+    super::codes::revoke_scope_codes(&pool, peers.pass(), &target, &device_id, now_ms()).await?;
+    let vault_id = peers.vault().vault_id()?;
+    let (device, _) = crate::sync::accepting_device_keys(peers, &vault_id).await?;
+    let runtime = peers.runtime();
+    let withdrawn = withdraw_pending(&pool, runtime, space, &device, now_ms()).await;
     let stopped = runtime.request_stop_sharing(space);
-    emit_changed(&app);
+    emit_changed(peers);
     withdrawn?;
     stopped?;
     Ok(())

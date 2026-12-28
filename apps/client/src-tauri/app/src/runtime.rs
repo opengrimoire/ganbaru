@@ -13,6 +13,7 @@ mod mobile;
 
 mod chat_host;
 mod domain_events;
+pub(crate) mod peers_host;
 pub(crate) mod sync_domains;
 mod vault_participants;
 

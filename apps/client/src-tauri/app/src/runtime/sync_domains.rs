@@ -11,7 +11,6 @@ use ganbaru_sync::manifest::vault::quick_notes::{IMAGES_CLASS, RECORDINGS_CLASS}
 use ganbaru_sync::{ChangeNotice, Hooks};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
 /// The hooks and asset checks of every domain with synced rows.
@@ -65,9 +64,8 @@ fn vault_hooks() -> Hooks {
     ))
 }
 
-/// Registers the domains with sync and with the restore that rebuilds a staged vault.
+/// Registers the domains with the restore that rebuilds a staged vault.
 pub(super) fn register(app: &AppHandle) {
-    crate::sync::domains::register(app, &SYNC_DOMAINS, Arc::new(DomainReactions(app.clone())));
     app.manage(RestoreRebuild(rebuild_staged_vault));
 }
 
@@ -81,7 +79,8 @@ pub(crate) fn rebuild_staged_vault(
     ))
 }
 
-struct DomainReactions(AppHandle);
+/// What the app does with rows that sync applied.
+pub(super) struct DomainReactions(pub(super) AppHandle);
 
 impl AppliedReactions for DomainReactions {
     fn tables_applied(&self, tables: &[String]) {
@@ -90,7 +89,9 @@ impl AppliedReactions for DomainReactions {
             crate::chat::authority_epoch::on_sync_changes(store, tables);
         }
         #[cfg(desktop)]
-        crate::collaboration::on_sync_changes(&self.0, tables);
+        if let Some(peers) = crate::peers::handles::try_collaboration(&self.0) {
+            crate::collaboration::on_sync_changes(peers, tables);
+        }
     }
 
     fn rows_applied<'a>(

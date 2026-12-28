@@ -2,17 +2,16 @@
 //! desktop. The anchor server then runs a companion relay beside itself, and the log names it.
 
 use super::authority;
-use super::commands::run_authority;
+use super::controls::run_authority;
 use super::server::{SyncServerError, admin_context};
 use super::service::{AuthorityAction, RELAY_LOOPBACK, SyncRuntime};
-use crate::sync::lan::pairing::PairingManager;
+use crate::peers::SyncServices;
 use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::{Server, ServerMode};
 use ganbaru_sync_network::protocol::anchor::CompanionReason;
 use ganbaru_sync_replica::companion_setup::{CompanionSetupError, PublicAddress, try_companion};
 use serde::Serialize;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Runtime, State};
 
 /// How long a call waits for the anchor to sequence the change before it answers that it waits.
 const LOG_WAIT: Duration = Duration::from_secs(20);
@@ -112,8 +111,8 @@ fn full_copy(view: &AuthorizationView) -> Result<&Server, SyncCompanionError> {
 }
 
 /// Proposes `server` and waits until the log names exactly it.
-async fn propose<R: Runtime>(
-    app: &AppHandle<R>,
+async fn propose(
+    peers: &SyncServices,
     runtime: &SyncRuntime,
     server: Server,
 ) -> Result<SyncCompanionStep, SyncCompanionError> {
@@ -122,7 +121,7 @@ async fn propose<R: Runtime>(
     loop {
         runtime.sync_now();
         tokio::time::sleep(LOG_POLL).await;
-        let view = authority::authorization(app).await?;
+        let view = authority::authorization(peers).await?;
         if view.is_some_and(|view| view.server.as_ref() == Some(&server)) {
             return Ok(SyncCompanionStep::Done);
         }
@@ -134,11 +133,10 @@ async fn propose<R: Runtime>(
 
 /// The host of the full copy when this desktop can turn delivery on there, `None` otherwise.
 /// Reads only local state.
-#[tauri::command]
-pub async fn sync_companion_available<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn sync_companion_available(
+    peers: &SyncServices,
 ) -> Result<Option<String>, SyncCompanionError> {
-    let view = match admin_context(&app).await {
+    let view = match admin_context(peers).await {
         Ok((view, _)) => view,
         Err(SyncServerError::NotSyncing | SyncServerError::NotAdmin) => return Ok(None),
         Err(error) => return Err(error.into()),
@@ -158,19 +156,17 @@ fn host(server: &Server) -> Option<String> {
 /// On a live admin desktop, makes the full copy deliver to other people at `address`. The server
 /// starts its companion on trial, this device checks the address, and only then the log names it,
 /// so a failure leaves nothing on. Repeat the call after `WaitingForAnchor` or a failure.
-#[tauri::command]
-pub async fn sync_turn_on_companion<R: Runtime>(
-    app: AppHandle<R>,
-    runtime: State<'_, SyncRuntime>,
+pub async fn sync_turn_on_companion(
+    peers: &SyncServices,
     address: String,
 ) -> Result<SyncCompanionOn, SyncCompanionError> {
     let address = PublicAddress::parse(&address).ok_or(SyncCompanionError::InvalidAddress)?;
-    let (view, _) = admin_context(&app).await?;
+    let (view, _) = admin_context(peers).await?;
     let asked = full_copy(&view)?.clone();
-    let manager = app.state::<PairingManager>().inner().clone();
+    let manager = peers.pairing().clone();
     let offer = try_companion(&manager, &asked, &address, RELAY_LOOPBACK).await?;
     // The check can take a while, so the log may name something else by now.
-    let (view, _) = admin_context(&app).await?;
+    let (view, _) = admin_context(peers).await?;
     let current = full_copy(&view)?;
     if !current.same_server(&asked) {
         return Err(SyncCompanionError::NoServer);
@@ -178,7 +174,7 @@ pub async fn sync_turn_on_companion<R: Runtime>(
     let step = if *current == offer.server {
         SyncCompanionStep::Done
     } else {
-        propose(&app, &runtime, offer.server).await?
+        propose(peers, peers.runtime(), offer.server).await?
     };
     Ok(SyncCompanionOn {
         step,
@@ -188,12 +184,10 @@ pub async fn sync_turn_on_companion<R: Runtime>(
 
 /// On a live admin desktop, stops the delivery to other people. The server keeps what it holds
 /// for them, so turning it on again resumes every share.
-#[tauri::command]
-pub async fn sync_turn_off_companion<R: Runtime>(
-    app: AppHandle<R>,
-    runtime: State<'_, SyncRuntime>,
+pub async fn sync_turn_off_companion(
+    peers: &SyncServices,
 ) -> Result<SyncCompanionStep, SyncCompanionError> {
-    let (view, _) = admin_context(&app).await?;
+    let (view, _) = admin_context(peers).await?;
     let current = full_copy(&view)?;
     if current.companion.is_none() {
         return Ok(SyncCompanionStep::Done);
@@ -202,7 +196,7 @@ pub async fn sync_turn_off_companion<R: Runtime>(
         companion: None,
         ..current.clone()
     };
-    propose(&app, &runtime, server).await
+    propose(peers, peers.runtime(), server).await
 }
 
 #[cfg(test)]

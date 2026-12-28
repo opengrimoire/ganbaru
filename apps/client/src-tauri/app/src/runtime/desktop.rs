@@ -273,13 +273,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(vault::write_fence::VaultWriteFence::default())
         .manage(Arc::<vault::preferences::PreferencesState>::default())
         .manage(sync::lan::pairing::PairingManager::default())
-        .manage(sync::lan::CoordinatorLifecycle::default())
-        .manage(sync::lan::MemberListenerLifecycle::default())
-        .manage(sync::lan::enrollment_approval::EnrollmentApprovals::default())
-        .manage(sync::lan::receiver::ReceiverLifecycle::default())
-        .manage(crate::sync::SyncRuntime::default())
-        .manage(crate::sync::SyncSubscribers::default())
-        .manage(crate::collaboration::CollaborationPass::default())
+        .manage(super::peers_host::events::SyncSubscribers::default())
         .manage(notes::notion_api_import::NotionApiImportCancellations::default())
         .manage(ganbaru_navigation::NavigationSessions::default())
         .manage(calendar::import::PickedIcsFiles::default())
@@ -727,24 +721,24 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::database_rollback::vault_restore_database_rollback,
             vault::database_rollback::vault_dismiss_database_rollback,
             vault::vault_lock_status,
-            sync::lan::sync_create_pairing_invitation,
+            sync::commands::lan::sync_create_pairing_invitation,
             #[cfg(target_os = "linux")]
-            sync::lan::sync_grant_network_access,
+            sync::commands::lan::sync_grant_network_access,
             #[cfg(target_os = "linux")]
-            sync::lan::sync_revoke_network_access,
-            sync::lan::sync_decode_pairing_qr,
-            sync::lan::sync_enroll,
-            sync::lan::sync_enrollment_code,
-            sync::lan::sync_suggested_device_name,
-            sync::lan::sync_pairing_status,
-            sync::lan::sync_leave,
-            sync::lan::sync_respond_enrollment,
-            sync::lan::receiver::sync_request_snapshot,
-            sync::lan::sync_recover_local_copy,
-            sync::lan::receiver::sync_device_status,
-            sync::lan::receiver::sync_cancel_join,
-            sync::lan::receiver::sync_pick_join_folder,
-            sync::lan::receiver::sync_reset_join_folder,
+            sync::commands::lan::sync_revoke_network_access,
+            sync::commands::lan::sync_decode_pairing_qr,
+            sync::commands::lan::sync_enroll,
+            sync::commands::lan::sync_enrollment_code,
+            sync::commands::lan::sync_suggested_device_name,
+            sync::commands::lan::sync_pairing_status,
+            sync::commands::lan::sync_leave,
+            sync::commands::lan::sync_respond_enrollment,
+            sync::commands::receiver::sync_request_snapshot,
+            sync::commands::lan::sync_recover_local_copy,
+            sync::commands::receiver::sync_device_status,
+            sync::commands::receiver::sync_cancel_join,
+            sync::commands::receiver::sync_pick_join_folder,
+            sync::commands::receiver::sync_reset_join_folder,
             vault::vault_pick_create,
             vault::vault_pick_open,
             vault::vault_reveal_active,
@@ -1076,9 +1070,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_quarantine_list,
             crate::sync::commands::sync_quarantine_device,
             crate::sync::commands::sync_quarantine_lift,
-            crate::sync::server_join::sync_recover_through_server,
-            crate::sync::server_join::sync_decode_server_qr,
-            crate::sync::server_join::sync_join_through_server,
+            crate::sync::commands::server_join::sync_recover_through_server,
+            crate::sync::commands::server_join::sync_decode_server_qr,
+            crate::sync::commands::server_join::sync_join_through_server,
             crate::sync::commands::sync_take_anchor,
             crate::sync::commands::sync_promote_device,
             crate::sync::commands::sync_regenerate_recovery_kit,
@@ -1097,83 +1091,83 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_late_changes,
             crate::sync::commands::sync_late_change_restore,
             crate::sync::commands::sync_late_change_discard,
-            crate::sync::server::sync_add_server,
-            crate::sync::server::sync_remove_server,
-            crate::sync::server::sync_server_delivers,
-            crate::sync::server::sync_server_status,
-            crate::sync::companion::sync_companion_available,
-            crate::sync::companion::sync_turn_off_companion,
-            crate::sync::companion::sync_turn_on_companion,
+            crate::sync::commands::server::sync_add_server,
+            crate::sync::commands::server::sync_remove_server,
+            crate::sync::commands::server::sync_server_delivers,
+            crate::sync::commands::server::sync_server_status,
+            crate::sync::commands::companion::sync_companion_available,
+            crate::sync::commands::companion::sync_turn_off_companion,
+            crate::sync::commands::companion::sync_turn_on_companion,
             crate::sync::commands::sync_remove_device,
-            crate::collaboration::collaboration_create_mailbox,
-            crate::collaboration::collaboration_create_mailbox_on_vault_relay,
-            crate::collaboration::collaboration_vault_relay,
+            crate::collaboration::commands::collaboration_create_mailbox,
+            crate::collaboration::commands::collaboration_create_mailbox_on_vault_relay,
+            crate::collaboration::commands::collaboration_vault_relay,
             crate::collaboration::commands::collaboration_mailbox,
             crate::collaboration::commands::collaboration_invitations,
             crate::collaboration::commands::collaboration_accept,
             crate::collaboration::commands::collaboration_decline,
             crate::collaboration::commands::collaboration_leave,
-            crate::collaboration::scoped::collaboration_scope_access,
-            crate::collaboration::scoped::collaboration_set_access,
-            crate::collaboration::scoped::delivery::collaboration_send_lapsed_again,
-            crate::collaboration::scoped::collaboration_set_restricted,
-            crate::collaboration::scoped::collaboration_remove_person,
-            crate::collaboration::channel_admins::collaboration_set_channel_admin,
-            crate::collaboration::channel_admins::collaboration_leave_private_channel,
-            crate::collaboration::channel_admins::collaboration_leave_blockers,
-            crate::collaboration::scoped::collaboration_withdraw_invitation,
-            crate::collaboration::scoped::collaboration_share,
-            crate::collaboration::scoped::collaboration_adopt_earlier_share,
-            crate::collaboration::private_chat::collaboration_private_conversations,
-            crate::collaboration::private_chat::starts::collaboration_start_direct_conversation,
-            crate::collaboration::private_chat::starts::collaboration_start_private_channel,
-            crate::collaboration::private_chat::starts::collaboration_retry_private_start,
-            crate::collaboration::private_chat::starts::collaboration_discard_private_start,
-            crate::collaboration::agent_grants::collaboration_agent_access,
-            crate::collaboration::agent_grants::collaboration_agent_grants,
-            crate::collaboration::agent_grants::collaboration_publish_agent,
-            crate::collaboration::agent_grants::collaboration_set_agent_grant,
-            crate::collaboration::agent_grants::collaboration_revoke_agent_grant,
-            crate::collaboration::private_chat::collaboration_create_private_channel,
-            crate::collaboration::private_chat::collaboration_open_direct_conversation,
-            crate::collaboration::private_chat::collaboration_finish_private_conversation,
-            crate::collaboration::private_chat::collaboration_discard_private_conversation,
-            crate::collaboration::shared::collaboration_shared_scopes,
-            crate::collaboration::shared::collaboration_delivered_scopes,
-            crate::collaboration::scoped::collaboration_issue_invitation,
-            crate::collaboration::scoped::collaboration_stop_sharing,
-            crate::collaboration::transfer::collaboration_transfer_ownership,
-            crate::collaboration::transfer::collaboration_transfer_offers,
-            crate::collaboration::transfer::collaboration_answer_transfer,
-            crate::collaboration::transfer::collaboration_withdraw_transfer,
-            crate::collaboration::codes::collaboration_create_code,
-            crate::collaboration::codes::collaboration_redeem_code,
-            crate::collaboration::codes::collaboration_pending_approvals,
-            crate::collaboration::codes::collaboration_approve,
-            crate::collaboration::codes::collaboration_scope_codes,
-            crate::collaboration::codes::collaboration_revoke_code,
-            crate::collaboration::codes::collaboration_set_code_access,
-            crate::collaboration::codes::collaboration_set_code_expiry,
-            crate::collaboration::hidden::collaboration_hide_invitations,
-            crate::collaboration::waiting::collaboration_waiting_codes,
-            crate::collaboration::waiting::collaboration_forget_waiting_code,
-            crate::collaboration::notices::collaboration_claim_invitation_notices,
-            contacts::contacts_list,
-            contacts::contacts_local_card,
-            contacts::contacts_regenerate_card,
-            contacts::contacts_parse_card,
-            contacts::contacts_decode_card_qr,
-            contacts::contacts_send_request,
-            contacts::contacts_send_member_request,
-            contacts::contacts_accept_request,
-            contacts::contacts_decline_request,
-            contacts::contacts_cancel_request,
-            contacts::contacts_block,
-            contacts::contacts_unblock,
-            contacts::contacts_remove,
-            contacts::contacts_update_trust,
-            contacts::contacts_sync_requests,
-            contacts::contacts_save_card_image,
+            crate::collaboration::commands::scoped::collaboration_scope_access,
+            crate::collaboration::commands::scoped::collaboration_set_access,
+            crate::collaboration::commands::delivery::collaboration_send_lapsed_again,
+            crate::collaboration::commands::scoped::collaboration_set_restricted,
+            crate::collaboration::commands::scoped::collaboration_remove_person,
+            crate::collaboration::commands::channel_admins::collaboration_set_channel_admin,
+            crate::collaboration::commands::channel_admins::collaboration_leave_private_channel,
+            crate::collaboration::commands::channel_admins::collaboration_leave_blockers,
+            crate::collaboration::commands::scoped::collaboration_withdraw_invitation,
+            crate::collaboration::commands::scoped::collaboration_share,
+            crate::collaboration::commands::scoped::collaboration_adopt_earlier_share,
+            crate::collaboration::commands::private_chat::collaboration_private_conversations,
+            crate::collaboration::commands::starts::collaboration_start_direct_conversation,
+            crate::collaboration::commands::starts::collaboration_start_private_channel,
+            crate::collaboration::commands::starts::collaboration_retry_private_start,
+            crate::collaboration::commands::starts::collaboration_discard_private_start,
+            crate::collaboration::commands::agent_grants::collaboration_agent_access,
+            crate::collaboration::commands::agent_grants::collaboration_agent_grants,
+            crate::collaboration::commands::agent_grants::collaboration_publish_agent,
+            crate::collaboration::commands::agent_grants::collaboration_set_agent_grant,
+            crate::collaboration::commands::agent_grants::collaboration_revoke_agent_grant,
+            crate::collaboration::commands::private_chat::collaboration_create_private_channel,
+            crate::collaboration::commands::private_chat::collaboration_open_direct_conversation,
+            crate::collaboration::commands::private_chat::collaboration_finish_private_conversation,
+            crate::collaboration::commands::private_chat::collaboration_discard_private_conversation,
+            crate::collaboration::commands::shared::collaboration_shared_scopes,
+            crate::collaboration::commands::shared::collaboration_delivered_scopes,
+            crate::collaboration::commands::scoped::collaboration_issue_invitation,
+            crate::collaboration::commands::scoped::collaboration_stop_sharing,
+            crate::collaboration::commands::transfer::collaboration_transfer_ownership,
+            crate::collaboration::commands::transfer::collaboration_transfer_offers,
+            crate::collaboration::commands::transfer::collaboration_answer_transfer,
+            crate::collaboration::commands::transfer::collaboration_withdraw_transfer,
+            crate::collaboration::commands::codes::collaboration_create_code,
+            crate::collaboration::commands::codes::collaboration_redeem_code,
+            crate::collaboration::commands::codes::collaboration_pending_approvals,
+            crate::collaboration::commands::codes::collaboration_approve,
+            crate::collaboration::commands::codes::collaboration_scope_codes,
+            crate::collaboration::commands::codes::collaboration_revoke_code,
+            crate::collaboration::commands::codes::collaboration_set_code_access,
+            crate::collaboration::commands::codes::collaboration_set_code_expiry,
+            crate::collaboration::commands::hidden::collaboration_hide_invitations,
+            crate::collaboration::commands::waiting::collaboration_waiting_codes,
+            crate::collaboration::commands::waiting::collaboration_forget_waiting_code,
+            crate::collaboration::commands::notices::collaboration_claim_invitation_notices,
+            contacts::commands::contacts_list,
+            contacts::commands::contacts_local_card,
+            contacts::commands::contacts_regenerate_card,
+            contacts::commands::contacts_parse_card,
+            contacts::commands::contacts_decode_card_qr,
+            contacts::commands::contacts_send_request,
+            contacts::commands::contacts_send_member_request,
+            contacts::commands::contacts_accept_request,
+            contacts::commands::contacts_decline_request,
+            contacts::commands::contacts_cancel_request,
+            contacts::commands::contacts_block,
+            contacts::commands::contacts_unblock,
+            contacts::commands::contacts_remove,
+            contacts::commands::contacts_update_trust,
+            contacts::commands::contacts_sync_requests,
+            contacts::commands::contacts_save_card_image,
             profile_images::profile_image_pick_file,
             profile_images::profile_image_save_data_url,
             profile_images::profile_image_asset_data_url,
@@ -1220,8 +1214,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             super::domain_events::register(app.handle());
             super::listen_for_preference_changes(app.handle());
             app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
-            sync::lan::initialize(app.handle());
+            super::peers_host::load_pairing(app.handle());
+            super::peers_host::compose(app.handle())?;
             super::chat_host::compose(app.handle())?;
+            let collaboration = crate::peers::handles::collaboration(app.handle());
+            let peers = collaboration.sync();
+            peers.serve_chat(chat::handles::runs(app.handle()).clone());
             if let Err(error) =
                 vault::backup::recover_interrupted_replacements_for_app(app.handle())
             {
@@ -1230,9 +1228,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             if let Err(error) = vault::encrypted_backup::sweep_interrupted_backups(app.handle()) {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
-            crate::sync::setup(app.handle());
-            crate::collaboration::setup(app.handle());
-            if let Err(error) = sync::lan::start_desktop(app.handle()) {
+            crate::sync::setup(peers);
+            crate::collaboration::setup(collaboration);
+            if let Err(error) = sync::lan::start_desktop(peers) {
                 eprintln!("sync coordinator is unavailable: {error}");
             }
             clear_distractions_enforcement_state_best_effort(app.handle(), "during startup");
@@ -1253,7 +1251,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             }
             tray::setup_tray(app.handle())?;
             pomodoro::setup(app.handle());
-            contacts::requests::start_request_polling(app.handle().clone());
+            contacts::requests::start_request_polling(peers);
             Ok(())
         })
         .build(context)
@@ -1311,10 +1309,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 .state::<chat::preview::ChatBrowserManager>()
                 .close_all(app_handle);
             tauri::async_runtime::block_on(music::youtube_tab::finish(app_handle));
-            app_handle.state::<sync::lan::CoordinatorLifecycle>().stop();
-            app_handle
-                .state::<sync::lan::MemberListenerLifecycle>()
-                .stop_now();
+            if let Some(peers) = crate::peers::handles::try_sync(app_handle) {
+                peers.coordinator().stop();
+                peers.member_listener().stop_now();
+            }
             clear_distractions_enforcement_state_best_effort(app_handle, "before app exit");
             if let Err(error) = tauri::async_runtime::block_on(
                 distractions::runtime::stop_for_vault_replacement(app_handle),

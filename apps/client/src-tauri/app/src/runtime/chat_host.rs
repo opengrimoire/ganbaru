@@ -33,7 +33,9 @@ pub(super) fn compose(app: &AppHandle) -> Result<(), String> {
         #[cfg(desktop)]
         browser: std::sync::Arc::new(browser::AppBrowser(app.clone())),
         #[cfg(mobile)]
-        remote_live_work: Some(crate::sync::chat_live::remote_live_work(app)),
+        remote_live_work: Some(crate::sync::chat_live::remote_live_work(
+            crate::peers::handles::sync(app),
+        )),
     });
     app.manage(runs.store().clone());
     #[cfg(desktop)]

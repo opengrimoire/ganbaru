@@ -4,8 +4,8 @@ mod outgoing;
 
 use super::pairing::{EnrolledPeer, PairingManager};
 use super::protocol::{BundleMetadata, SyncCompatibility};
+use crate::peers::SyncServices;
 use ganbaru_sync_replica::serve::bundles::BundlePreparationWindows;
-use tauri::Runtime;
 
 #[derive(Debug)]
 pub(crate) enum CoordinatorOperation {
@@ -63,19 +63,19 @@ pub(crate) struct CoordinatorRequest {
 
 pub(crate) type CoordinatorSender = tokio::sync::mpsc::Sender<CoordinatorRequest>;
 
-struct CoordinatorState<R: Runtime> {
-    app: tauri::AppHandle<R>,
+struct CoordinatorState {
+    peers: SyncServices,
     pairing: PairingManager,
     bundle_preparations: BundlePreparationWindows,
 }
 
-pub(crate) async fn run<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub(crate) async fn run(
+    peers: SyncServices,
     pairing: PairingManager,
     mut receiver: tokio::sync::mpsc::Receiver<CoordinatorRequest>,
 ) {
     let mut state = CoordinatorState {
-        app,
+        peers,
         pairing,
         bundle_preparations: BundlePreparationWindows::default(),
     };
@@ -91,7 +91,7 @@ pub(crate) async fn run<R: Runtime>(
     }
 }
 
-impl<R: Runtime> CoordinatorState<R> {
+impl CoordinatorState {
     async fn handle(
         &mut self,
         operation: CoordinatorOperation,
@@ -103,7 +103,7 @@ impl<R: Runtime> CoordinatorState<R> {
                 device_id,
             } => {
                 super::protocol::ensure_compatible_served(
-                    &super::current_compatibility(&self.app),
+                    &super::current_compatibility(&self.peers),
                     &compatibility,
                 )?;
                 self.prepare(vault_id, device_id).await
@@ -131,9 +131,9 @@ impl<R: Runtime> CoordinatorState<R> {
         vault_id: String,
         device_id: String,
     ) -> Result<CoordinatorResponse, String> {
-        require_active_vault(&crate::vault::active_vault_id(&self.app)?, &vault_id)?;
+        require_active_vault(&self.peers.vault().vault_id()?, &vault_id)?;
         require_enrolled_for(self.pairing.enrolled_peer(&device_id)?.as_ref(), &vault_id)?;
-        crate::contacts::key_release::release_key_for_coordinator(&self.app, &vault_id).await
+        crate::contacts::key_release::release_key_for_coordinator(&self.peers, &vault_id).await
     }
 }
 

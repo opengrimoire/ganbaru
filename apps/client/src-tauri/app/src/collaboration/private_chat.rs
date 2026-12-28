@@ -23,6 +23,7 @@
 //! see [`starts`]. Finishing and discarding a held setup run on the desktop that holds it.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
+use crate::peers::{Collaboration, SyncServices};
 use std::collections::HashSet;
 
 mod retries;
@@ -35,15 +36,15 @@ use starts::{PrivateStartView, StartRoute};
 
 use super::CollaborationError;
 use super::scoped::{ShareBlock, SharedParent, member_block, parse_person_key, shared_parent};
-use crate::chat::channels::{
+use ganbaru_chat_contracts::models::{ChatChannelId, ChatChannelRead, ChatError, ChatErrorCode};
+use ganbaru_chat_services::channels::{
     NewConversationRows, insert_conversation_rows, new_channel_details, normalized_channel_name,
     read_channel,
 };
-use crate::chat::private_standing::{
+use ganbaru_chat_services::private_standing::{
     PrivateStateView, Standing, StandingError, active_members, conversation_standing, root_held,
     scope_root, stop_waiting, waiting_people,
 };
-use ganbaru_chat_contracts::models::{ChatChannelId, ChatChannelRead, ChatError, ChatErrorCode};
 use ganbaru_collaboration::{
     ChildSpaces, Member, MemberStatus, PrivateAdmission, PrivateConversationKind, ScopeState,
     ShareableScopes, members_of_space, plan_private_members, space_of_scope,
@@ -53,7 +54,6 @@ use ganbaru_sync::Engine;
 use ganbaru_sync_contracts::{Capabilities, ScopeKind, ScopeRoot, SpaceId, SpaceMembership};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
-use tauri::{AppHandle, Runtime};
 
 /// Most private conversations of one project a list returns.
 const MAX_LISTED_CONVERSATIONS: i64 = 256;
@@ -200,19 +200,18 @@ pub struct PrivateChannelCreated {
 }
 
 /// The private conversations of a project, with whether this device can start one.
-#[tauri::command]
-pub async fn collaboration_private_conversations<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_private_conversations(
+    peers: &SyncServices,
     request: PrivateConversationsRequest,
 ) -> Result<PrivateConversationsView, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
-    let foundings = Foundings::of(&app, &crate::vault::active_vault_id(&app)?);
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
+    let foundings = Foundings::of(peers, &peers.vault().vault_id()?);
     // Pruning runs where the conversations are read, since a phone runs no collaboration pass.
-    if let Err(error) = starts::prune_active_starts(&app, &pool, &own).await {
+    if let Err(error) = starts::prune_active_starts(peers, &pool, &own).await {
         eprintln!("collaboration: prune private conversation starts: {error:?}");
     }
-    let route = starts::start_route(&app, &pool).await;
+    let route = starts::start_route(peers, &pool).await;
     private_conversations(
         &pool,
         &request.project_id,
@@ -273,7 +272,7 @@ pub(super) async fn private_conversations(
     .map_err(|error| failed("read the project's conversations", error))?;
     let people = match &parent {
         Some(parent) => {
-            crate::people::sources::people_sources(pool, None, Some(parent.space), now_ms)
+            ganbaru_people::sources::people_sources(pool, None, Some(parent.space), now_ms)
                 .await
                 .map_err(CollaborationError::Failed)?
         }
@@ -301,9 +300,13 @@ pub(super) async fn private_conversations(
         let unread_count = if channel_id.is_none() && standing.with_blocked(&blocked) {
             0
         } else {
-            crate::chat::channels::conversation_unread_count(pool, &conversation_id, &local_id)
-                .await
-                .map_err(|error| CollaborationError::Failed(error.message))?
+            ganbaru_chat_services::channels::conversation_unread_count(
+                pool,
+                &conversation_id,
+                &local_id,
+            )
+            .await
+            .map_err(|error| CollaborationError::Failed(error.message))?
         };
         conversations.push(PrivateConversationView {
             kind: if channel_id.is_some() {
@@ -352,20 +355,17 @@ pub(super) async fn private_conversations(
 
 /// Creates a private channel in a shared project and admits the people it lists.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_create_private_channel<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_create_private_channel(
+    peers: &Collaboration,
     request: PrivateChannelRequest,
 ) -> Result<PrivateChannelCreated, CollaborationError> {
-    use tauri::Manager;
     let picks = parse_keys(&request.member_keys)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
-    let signer = DeviceSigner::of(&app).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
+    let signer = DeviceSigner::of(peers).await?;
     let created = create_private_channel(
         &pool,
-        app.state::<ganbaru_sync_replica::service::SyncRuntime>()
-            .inner(),
+        peers.runtime(),
         &signer,
         &request,
         &picks,
@@ -376,29 +376,26 @@ pub async fn collaboration_create_private_channel<R: Runtime>(
     )
     .await;
     if let Ok(created) = &created {
-        follow_founding(&app, &created.settled);
+        follow_founding(peers, &created.settled);
     }
-    super::emit_changed(&app);
+    super::emit_changed(peers);
     created
 }
 
 /// Opens the direct conversation of a shared project with one person, creating it when none
 /// exists. Either person may have created it, and any member of the project creates one.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_open_direct_conversation<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_open_direct_conversation(
+    peers: &Collaboration,
     request: DirectConversationRequest,
 ) -> Result<PrivateSettled, CollaborationError> {
-    use tauri::Manager;
     let other = parse_person_key(&request.person_key)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
-    let signer = DeviceSigner::of(&app).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
+    let signer = DeviceSigner::of(peers).await?;
     let opened = open_direct_conversation(
         &pool,
-        app.state::<ganbaru_sync_replica::service::SyncRuntime>()
-            .inner(),
+        peers.runtime(),
         &signer,
         &request.project_id,
         &own,
@@ -409,28 +406,25 @@ pub async fn collaboration_open_direct_conversation<R: Runtime>(
     )
     .await;
     if let Ok(opened) = &opened {
-        follow_founding(&app, opened);
+        follow_founding(peers, opened);
     }
-    super::emit_changed(&app);
+    super::emit_changed(peers);
     opened
 }
 
 /// Finishes setting up a private conversation this person created: founds it when it is still
 /// held and retries every admission that waits.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_finish_private_conversation<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_finish_private_conversation(
+    peers: &Collaboration,
     request: PrivateConversationRequest,
 ) -> Result<PrivateSettled, CollaborationError> {
-    use tauri::Manager;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
-    let signer = DeviceSigner::of(&app).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
+    let signer = DeviceSigner::of(peers).await?;
     let finished = finish_private_conversation(
         &pool,
-        app.state::<ganbaru_sync_replica::service::SyncRuntime>()
-            .inner(),
+        peers.runtime(),
         &signer,
         &request,
         &own,
@@ -439,35 +433,33 @@ pub async fn collaboration_finish_private_conversation<R: Runtime>(
     )
     .await;
     if let Ok(finished) = &finished {
-        follow_founding(&app, finished);
+        follow_founding(peers, finished);
     }
-    super::emit_changed(&app);
+    super::emit_changed(peers);
     finished
 }
 
 /// Wakes the collaboration pass when a setup step left the conversation founding, so the pass
 /// runs at its eager pace and finishes the setup soon after the bind applies.
 #[cfg(desktop)]
-fn follow_founding<R: Runtime>(app: &AppHandle<R>, settled: &PrivateSettled) {
-    use tauri::Manager;
+fn follow_founding(peers: &Collaboration, settled: &PrivateSettled) {
     if settled.state == PrivateStateView::Pending {
-        app.state::<super::CollaborationPass>().wake();
+        peers.pass().wake();
     }
 }
 
 /// Discards a private conversation this person created whose founding never went through:
 /// its rows are deleted and the hold released before anything of it sealed.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_discard_private_conversation<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_discard_private_conversation(
+    peers: &SyncServices,
     request: PrivateConversationRequest,
 ) -> Result<(), CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
-    let foundings = Foundings::of(&app, &crate::vault::active_vault_id(&app)?);
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
+    let foundings = Foundings::of(peers, &peers.vault().vault_id()?);
     let discarded = discard_private_conversation(&pool, &request, &own, &foundings).await;
-    super::emit_changed(&app);
+    super::emit_changed(peers);
     discarded
 }
 
@@ -477,18 +469,17 @@ pub async fn collaboration_discard_private_conversation<R: Runtime>(
 /// one the anchor did not take is tried again on a later pass after a growing wait instead of
 /// on every pass. Returns whether anything changed.
 #[cfg(desktop)]
-pub(super) async fn settle_founded<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn settle_founded(
+    peers: &SyncServices,
     retries: &mut SetupRetries,
 ) -> Result<bool, CollaborationError> {
-    use tauri::Manager;
-    let pool = crate::contacts::contacts_pool(app).await?;
-    let (own, _) = super::scoped::own_person(app, &pool).await?;
-    let signer = DeviceSigner::of(app).await?;
-    let runtime = app.state::<ganbaru_sync_replica::service::SyncRuntime>();
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
+    let signer = DeviceSigner::of(peers).await?;
+    let runtime = peers.runtime();
     retry_unfinished(
         &pool,
-        runtime.inner(),
+        runtime,
         &signer,
         &own,
         retries,
@@ -592,8 +583,8 @@ pub(super) struct Foundings(Option<ganbaru_sync_replica::writer::SyncFiles>);
 impl Foundings {
     /// The foundings kept for `vault_id`. Sync files that cannot be opened keep none, so a
     /// waiting founding reads as held and finishing it again finds the kept founding.
-    pub(super) fn of<R: Runtime>(app: &AppHandle<R>, vault_id: &str) -> Self {
-        match crate::sync::sync_files(app, vault_id) {
+    pub(super) fn of(peers: &SyncServices, vault_id: &str) -> Self {
+        match crate::sync::sync_files(peers, vault_id) {
             Ok(files) => Self(Some(files)),
             Err(error) => {
                 eprintln!("collaboration: open the sync files for the kept foundings: {error}");
@@ -627,10 +618,10 @@ pub(super) struct DeviceSigner {
 #[cfg(desktop)]
 impl DeviceSigner {
     /// The accepting device key of the active vault, the key its logs enroll.
-    pub(super) async fn of<R: Runtime>(app: &AppHandle<R>) -> Result<Self, CollaborationError> {
-        let vault_id = crate::vault::active_vault_id(app)?;
-        let (device, _) = crate::sync::accepting_device_keys(app, &vault_id).await?;
-        let foundings = Foundings::of(app, &vault_id);
+    pub(super) async fn of(peers: &SyncServices) -> Result<Self, CollaborationError> {
+        let vault_id = peers.vault().vault_id()?;
+        let (device, _) = crate::sync::accepting_device_keys(peers, &vault_id).await?;
+        let foundings = Foundings::of(peers, &vault_id);
         Ok(Self {
             device,
             vault_id,
@@ -763,7 +754,7 @@ pub(super) async fn open_direct_conversation(
     start: Option<&str>,
 ) -> Result<PrivateSettled, CollaborationError> {
     let now_ms = super::scoped::now_ms();
-    crate::chat::channels::validate_project_id(project_id).map_err(chat_refusal)?;
+    ganbaru_chat_services::channels::validate_project_id(project_id).map_err(chat_refusal)?;
     refuse_blocked(pool, std::slice::from_ref(other)).await?;
     if let Some(found) =
         find_direct(pool, project_id, own, other, &signer.foundings, now_ms).await?
@@ -818,7 +809,7 @@ pub(super) async fn open_direct_conversation(
         now_ms,
     )
     .await?;
-    crate::chat::channels::require_active_project(pool, project_id)
+    ganbaru_chat_services::channels::require_active_project(pool, project_id)
         .await
         .map_err(chat_refusal)?;
     let rows = match start {
@@ -942,7 +933,8 @@ async fn own_private_root(
     request: &PrivateConversationRequest,
     own: &PersonPublicKey,
 ) -> Result<ScopeRoot, CollaborationError> {
-    crate::chat::channels::validate_project_id(&request.project_id).map_err(chat_refusal)?;
+    ganbaru_chat_services::channels::validate_project_id(&request.project_id)
+        .map_err(chat_refusal)?;
     let row = sqlx::query(
         "SELECT channel.id AS channel_id
          FROM chat_conversations conversation
@@ -1300,7 +1292,7 @@ async fn settle_held(
 pub(super) async fn blocked_people(
     pool: &SqlitePool,
 ) -> Result<HashSet<String>, CollaborationError> {
-    crate::people::store::blocked_keys(pool)
+    ganbaru_people::store::blocked_keys(pool)
         .await
         .map_err(CollaborationError::Failed)
 }

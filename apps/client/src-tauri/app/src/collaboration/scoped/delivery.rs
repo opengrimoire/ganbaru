@@ -3,9 +3,9 @@
 //! waited too long to be accepted.
 
 use super::{
-    AppHandle, BTreeMap, CollaborationError, Entry, Manager, PeopleSources, PersonPublicKey,
-    Runtime, ScopeAccessView, ScopeMemberView, Serialize, SpaceId, SqlitePool, capability_names,
-    space_authorization, time_text,
+    BTreeMap, CollaborationError, Entry, PeopleSources, PersonPublicKey, ScopeAccessView,
+    ScopeMemberView, Serialize, SpaceId, SqlitePool, capability_names, space_authorization,
+    time_text,
 };
 #[cfg(desktop)]
 use super::{
@@ -13,7 +13,7 @@ use super::{
     invitations_of_space, now_ms, own_person, parse_person_key, records_store, remove_person,
     require_capability, set_access,
 };
-use crate::sync::SyncRuntime;
+use crate::peers::SyncServices;
 use ganbaru_sync_replica::outbox::{Outbox, OutboxEntry, OutboxState};
 use ganbaru_sync_replica::relay::{
     MAX_RELAYED_PROPOSAL_AGE_MS, RelayProblem, RelayTarget, relay_for_sharing,
@@ -312,8 +312,8 @@ fn lapsed_changes(
 /// Adds to the access view of a shared scope how the changes of its `space` travel. A scope
 /// that is not shared keeps none. It never fails: the view also answers a change that already
 /// committed, which an error would invite the person to send again.
-pub(super) async fn with_delivery<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn with_delivery(
+    peers: &SyncServices,
     pool: &SqlitePool,
     space: Option<SpaceId>,
     people: &PeopleSources,
@@ -327,7 +327,7 @@ pub(super) async fn with_delivery<R: Runtime>(
             .filter(|invitation| invitation.state == "pending")
             .map(|invitation| invitation.invitee_key.clone())
             .collect();
-        let read = read_delivery(app, pool, space, people, now_ms, &view.members, &invited).await;
+        let read = read_delivery(peers, pool, space, people, now_ms, &view.members, &invited).await;
         view.delivery = Some(delivery_or_unknown(read, space));
     }
     view
@@ -352,8 +352,8 @@ fn delivery_or_unknown(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn read_delivery<R: Runtime>(
-    app: &AppHandle<R>,
+async fn read_delivery(
+    peers: &SyncServices,
     pool: &SqlitePool,
     space: SpaceId,
     people: &PeopleSources,
@@ -361,9 +361,9 @@ async fn read_delivery<R: Runtime>(
     members: &[ScopeMemberView],
     invited: &BTreeSet<String>,
 ) -> Result<ScopeDeliveryView, CollaborationError> {
-    let vault_id = crate::vault::active_vault_id(app)?;
+    let vault_id = peers.vault().vault_id()?;
     let (log, _) = space_authorization(pool, &vault_id, space).await?;
-    let statuses = app.state::<SyncRuntime>().space_statuses();
+    let statuses = peers.runtime().space_statuses();
     let status = statuses.iter().find(|status| status.space == space);
     let relay = relay_view(
         RelayTarget::of(&log).is_some(),
@@ -371,21 +371,24 @@ async fn read_delivery<R: Runtime>(
         status.and_then(unnamed_reason),
         vault_delivers_to_people(pool, &vault_id).await?,
     );
-    let outbox = load_outbox(app, &vault_id, space).await?;
+    let outbox = load_outbox(peers, &vault_id, space).await?;
     let lapsed = lapsed_changes(outbox.entries(), members, invited, people, space, now_ms);
     Ok(ScopeDeliveryView { relay, lapsed })
 }
 
 /// The outbox of `space` in the vault `vault_id`.
-async fn load_outbox<R: Runtime>(
-    app: &AppHandle<R>,
+async fn load_outbox(
+    peers: &SyncServices,
     vault_id: &str,
     space: SpaceId,
 ) -> Result<Outbox, CollaborationError> {
-    let path = crate::sync::sync_files(app, vault_id)?
+    let path = crate::sync::sync_files(peers, vault_id)?
         .space(&space)
         .outbox_path();
-    tauri::async_runtime::spawn_blocking(move || Outbox::load(&path))
+    peers
+        .vault()
+        .runtime()
+        .spawn_blocking(move || Outbox::load(&path))
         .await
         .map_err(|error| CollaborationError::Failed(format!("read the outbox: {error}")))?
         .map_err(Into::into)
@@ -416,19 +419,18 @@ fn member_in_effect(entry: &Entry, member: Option<&Member>) -> bool {
 /// and one that no longer fits is refused so the person makes a new one. The change goes
 /// through the same checks as when it was first made.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_send_lapsed_again<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_send_lapsed_again(
+    peers: &SyncServices,
     request: ScopePersonRequest,
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
     let person = parse_person_key(&request.person_key)?;
     let now_ms = now_ms();
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = own_person(peers, &pool).await?;
     let caller = require_capability(&pool, &target, &own, Capabilities::NONE, now_ms).await?;
-    let vault_id = crate::vault::active_vault_id(&app)?;
-    let outbox = load_outbox(&app, &vault_id, caller.space).await?;
+    let vault_id = peers.vault().vault_id()?;
+    let outbox = load_outbox(peers, &vault_id, caller.space).await?;
     let newest = newest_people_changes(outbox.entries());
     let Some(lapsed) = newest
         .get(&person.to_text())
@@ -460,7 +462,7 @@ pub async fn collaboration_send_lapsed_again<R: Runtime>(
     };
     match (judge_resend(&entry, standing, now_ms), entry) {
         (Resend::InEffect, _) => {
-            emit_changed(&app);
+            emit_changed(peers);
             Ok(())
         }
         (Resend::Stale, _) => Err(CollaborationError::Refused(
@@ -468,7 +470,7 @@ pub async fn collaboration_send_lapsed_again<R: Runtime>(
         )),
         (Resend::Send, Entry::PersonAccess(access)) => {
             set_access(
-                &app,
+                peers,
                 &target,
                 &person,
                 access.capabilities,
@@ -478,7 +480,7 @@ pub async fn collaboration_send_lapsed_again<R: Runtime>(
             .await
         }
         (Resend::Send, Entry::PersonRemove(_)) => {
-            remove_person(&app, &target, &person, now_ms).await
+            remove_person(peers, &target, &person, now_ms).await
         }
         (Resend::Send, entry @ Entry::PersonAdmit(_)) => {
             let grants = caller.member.capabilities;
@@ -488,9 +490,10 @@ pub async fn collaboration_send_lapsed_again<R: Runtime>(
                     "adding a person needs the invite capability".to_string(),
                 ));
             }
-            app.state::<SyncRuntime>()
+            peers
+                .runtime()
                 .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
-            emit_changed(&app);
+            emit_changed(peers);
             Ok(())
         }
         (Resend::Send, _) => Err(CollaborationError::Refused(

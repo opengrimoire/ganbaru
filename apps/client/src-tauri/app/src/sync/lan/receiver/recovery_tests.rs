@@ -7,7 +7,6 @@ use crate::sync::{
     AnsweredKitKeys, CopyProof, JOINED_COPY_MISMATCH, JoinedKeys, RECOVERY_KIT_MISMATCH,
     RecoveredCopyError, RecoveryBinding, verify_recovered_copy,
 };
-use crate::vault::APP_SQLITE_FILE;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::{Engine, LocalWriter, SequenceReservation, local};
@@ -17,6 +16,7 @@ use ganbaru_sync_contracts::{
     sign_certificate,
 };
 use ganbaru_sync_replica::authority::{self, AnchorKeys, Founding, charter_hash, ensure_charter};
+use ganbaru_vault::APP_SQLITE_FILE;
 use std::path::{Path, PathBuf};
 
 const VAULT_ID: &str = "vault-recovered";

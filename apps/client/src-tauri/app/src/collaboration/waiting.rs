@@ -10,15 +10,15 @@
 
 use super::CollaborationError;
 use super::codes::parse_code_id;
-use super::commands::invitation_id_text;
-use crate::vault::preferences::WAITING_DEVICE_ENTRY;
+use super::invitations::invitation_id_text;
+use crate::peers::PeersStore;
 use ganbaru_collaboration::limits::MAX_INVITATION_LIFETIME_MS;
 use ganbaru_collaboration::{CodeRefusalReason, CollaborationRecords, shows_name};
 use ganbaru_contacts::{MAX_DISPLAY_NAME_BYTES, PersonPublicKey};
+use ganbaru_vault::preferences::WAITING_DEVICE_ENTRY;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use tauri::{AppHandle, Runtime};
 
 /// Version of the stored shape. A stored entry of another version is replaced.
 const WAITING_VERSION: u64 = 1;
@@ -297,53 +297,50 @@ pub(crate) fn entry_for(
 }
 
 /// Reads the waiting codes of the active vault on this device.
-pub(crate) fn load<R: Runtime>(app: &AppHandle<R>) -> Result<WaitingLedger, CollaborationError> {
-    let stored = crate::vault::access(app)
-        .and_then(|vault| vault.device_entry(WAITING_DEVICE_ENTRY))
+pub(crate) fn load(peers: &PeersStore) -> Result<WaitingLedger, CollaborationError> {
+    let stored = peers
+        .vault()
+        .device_entry(WAITING_DEVICE_ENTRY)
         .map_err(CollaborationError::Failed)?;
     Ok(WaitingLedger::parse(stored.as_ref()))
 }
 
 /// Applies `change` to the stored waiting codes under the device file lock.
-pub(crate) fn update<R: Runtime, T>(
-    app: &AppHandle<R>,
+pub(crate) fn update<T>(
+    peers: &PeersStore,
     now_ms: i64,
     change: impl FnOnce(&mut WaitingLedger) -> T,
 ) -> Result<T, CollaborationError> {
-    crate::vault::access(app)
-        .map_err(CollaborationError::Failed)?
-        .update_device_entry(
-            WAITING_DEVICE_ENTRY,
-            |stored| {
-                let mut ledger = WaitingLedger::parse(stored);
-                ledger.prune(now_ms);
-                let result = change(&mut ledger);
-                Ok((ledger.to_value(), result))
-            },
-            CollaborationError::Failed,
-        )
+    peers.vault().update_device_entry(
+        WAITING_DEVICE_ENTRY,
+        |stored| {
+            let mut ledger = WaitingLedger::parse(stored);
+            ledger.prune(now_ms);
+            let result = change(&mut ledger);
+            Ok((ledger.to_value(), result))
+        },
+        CollaborationError::Failed,
+    )
 }
 
 /// The codes this device redeemed that still wait for approval.
-#[tauri::command]
-pub async fn collaboration_waiting_codes<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_waiting_codes(
+    peers: &PeersStore,
 ) -> Result<Vec<WaitingCodeView>, CollaborationError> {
-    let now_ms = crate::vault::now_utc().timestamp_millis();
-    Ok(load(&app)?.views(now_ms))
+    let now_ms = ganbaru_vault::now_utc().timestamp_millis();
+    Ok(load(peers)?.views(now_ms))
 }
 
 /// Stops listing the codes redeemed from `inviter_key` as waiting.
-#[tauri::command]
-pub async fn collaboration_forget_waiting_code<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_forget_waiting_code(
+    peers: &PeersStore,
     inviter_key: String,
 ) -> Result<(), CollaborationError> {
     PersonPublicKey::from_text(&inviter_key)
         .map_err(|_| CollaborationError::InvalidRequest("the inviter key is malformed".into()))?;
-    let now_ms = crate::vault::now_utc().timestamp_millis();
-    update(&app, now_ms, |ledger| ledger.forget_inviter(&inviter_key))?;
-    super::emit_changed(&app);
+    let now_ms = ganbaru_vault::now_utc().timestamp_millis();
+    update(peers, now_ms, |ledger| ledger.forget_inviter(&inviter_key))?;
+    super::emit_changed(peers);
     Ok(())
 }
 

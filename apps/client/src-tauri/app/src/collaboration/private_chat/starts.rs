@@ -30,9 +30,12 @@ use super::{
     PrivateKindView, PrivatePersonView, chat_refusal, find_direct, parse_keys, plan,
     refuse_blocked, startable_parent,
 };
-use crate::chat::channels::{new_channel_details, normalized_channel_name, validate_project_id};
 use crate::collaboration::CollaborationError;
 use crate::collaboration::scoped::{ShareBlock, parse_person_key};
+use crate::peers::{Collaboration, PeersStore, SyncServices};
+use ganbaru_chat_services::channels::{
+    new_channel_details, normalized_channel_name, validate_project_id,
+};
 use ganbaru_collaboration::{
     ChildSpaces, CollaborationRecords, PeopleSources, PrivateConversationKind, PrivateStart,
     PrivateStartId, PrivateStartRequest, PrivateStartState, ShareableScopes, StartCandidate,
@@ -43,7 +46,6 @@ use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::{DeviceKind, ScopeKind, SpaceId};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Runtime};
 
 /// Which device founds a private conversation started here.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -135,53 +137,49 @@ pub(super) struct Starter<'a> {
 
 /// Asks one of the person's desktops to open the direct conversation of a shared project with
 /// one person. A direct conversation that already reached this device opens instead.
-#[tauri::command]
-pub async fn collaboration_start_direct_conversation<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_start_direct_conversation(
+    peers: &Collaboration,
     request: DirectConversationRequest,
 ) -> Result<StartAnswer, CollaborationError> {
     let other = parse_person_key(&request.person_key)?;
-    let context = StartContext::of(&app).await?;
+    let context = StartContext::of(peers).await?;
     let answer = start_direct(&context.starter(), &request.project_id, &other).await;
-    after_start(&app);
+    after_start(peers);
     answer
 }
 
 /// Asks one of the person's desktops to create a private channel with its first members.
-#[tauri::command]
-pub async fn collaboration_start_private_channel<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_start_private_channel(
+    peers: &Collaboration,
     request: PrivateChannelRequest,
 ) -> Result<StartAnswer, CollaborationError> {
-    let context = StartContext::of(&app).await?;
+    let context = StartContext::of(peers).await?;
     let answer = start_channel(&context.starter(), &request).await;
-    after_start(&app);
+    after_start(peers);
     answer
 }
 
 /// Records a new start for the request of a failed one and discards the failed one. A founded
 /// start whose conversation has not arrived stays as it is while sync runs again.
-#[tauri::command]
-pub async fn collaboration_retry_private_start<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_retry_private_start(
+    peers: &Collaboration,
     request: PrivateStartRef,
 ) -> Result<StartAnswer, CollaborationError> {
-    let context = StartContext::of(&app).await?;
+    let context = StartContext::of(peers).await?;
     let answer = retry_start(&context.starter(), &request).await;
-    after_start(&app);
+    after_start(peers);
     answer
 }
 
 /// Discards a start that is waiting or failed, or dismisses a founded one whose conversation has
 /// not arrived, which keeps the conversation.
-#[tauri::command]
-pub async fn collaboration_discard_private_start<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_discard_private_start(
+    peers: &Collaboration,
     request: PrivateStartRef,
 ) -> Result<(), CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     let discarded = discard_start(&pool, &request).await;
-    after_start(&app);
+    after_start(peers);
     discarded
 }
 
@@ -196,15 +194,15 @@ struct StartContext {
 }
 
 impl StartContext {
-    async fn of<R: Runtime>(app: &AppHandle<R>) -> Result<Self, CollaborationError> {
-        let pool = crate::contacts::contacts_pool(app).await?;
-        let (own, _) = crate::collaboration::scoped::own_person(app, &pool).await?;
-        let vault_id = crate::vault::active_vault_id(app)?;
+    async fn of(peers: &SyncServices) -> Result<Self, CollaborationError> {
+        let pool = peers.vault().connect().await?;
+        let (own, _) = crate::collaboration::scoped::own_person(peers, &pool).await?;
+        let vault_id = peers.vault().vault_id()?;
         let authorization = crate::sync::personal_authorization(&pool, &vault_id).await?;
         Ok(Self {
             own,
-            device_id: crate::vault::ensure_device_id(app)?,
-            foundings: Foundings::of(app, &vault_id),
+            device_id: peers.vault().device_id()?,
+            foundings: Foundings::of(peers, &vault_id),
             authorization,
             scopes: ShareableScopes::released(),
             pool,
@@ -227,25 +225,20 @@ impl StartContext {
 
 /// Sends a changed start toward the acting desktop and refreshes the lists. A desktop that acts
 /// on its own starts runs its collaboration pass now.
-fn after_start<R: Runtime>(app: &AppHandle<R>) {
-    use tauri::Manager;
-    app.state::<crate::sync::SyncRuntime>().sync_now();
+fn after_start(peers: &Collaboration) {
+    peers.runtime().sync_now();
     #[cfg(desktop)]
-    app.state::<crate::collaboration::CollaborationPass>()
-        .wake();
-    crate::collaboration::emit_changed(app);
+    peers.pass().wake();
+    crate::collaboration::emit_changed(peers);
 }
 
 /// Which device founds a private conversation started from this device, `None` when no desktop
 /// of the person can.
-pub(super) async fn start_route<R: Runtime>(
-    app: &AppHandle<R>,
-    pool: &SqlitePool,
-) -> Option<StartRoute> {
+pub(super) async fn start_route(peers: &PeersStore, pool: &SqlitePool) -> Option<StartRoute> {
     if cfg!(desktop) {
         return Some(StartRoute::Here);
     }
-    let authorization = match crate::vault::active_vault_id(app) {
+    let authorization = match peers.vault().vault_id() {
         Ok(vault_id) => crate::sync::personal_authorization(pool, &vault_id).await,
         Err(error) => Err(error),
     };
@@ -601,8 +594,8 @@ pub(super) fn start_conversations(start: &PrivateStart, own: &PersonPublicKey) -
 pub(super) fn start_rows(
     start: &PrivateStart,
     own: &PersonPublicKey,
-) -> Result<crate::chat::channels::NewConversationRows, CollaborationError> {
-    crate::chat::channels::NewConversationRows::for_start(
+) -> Result<ganbaru_chat_services::channels::NewConversationRows, CollaborationError> {
+    ganbaru_chat_services::channels::NewConversationRows::for_start(
         &own.contact_id(),
         &start.project_id,
         &start.id.to_hex(),
@@ -648,13 +641,13 @@ pub(super) async fn prune_starts(
 
 /// Prunes the starts of the active vault, see [`prune_starts`]. A device that cannot read its
 /// records yet prunes nothing.
-pub(super) async fn prune_active_starts<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn prune_active_starts(
+    peers: &PeersStore,
     pool: &SqlitePool,
     own: &PersonPublicKey,
 ) -> Result<bool, CollaborationError> {
-    let device_id = crate::vault::ensure_device_id(app)?;
-    let vault_id = crate::vault::active_vault_id(app)?;
+    let device_id = peers.vault().device_id()?;
+    let vault_id = peers.vault().vault_id()?;
     let authorization = crate::sync::personal_authorization(pool, &vault_id).await?;
     prune_starts(
         pool,
@@ -762,29 +755,30 @@ async fn delete_start(pool: &SqlitePool, start: &PrivateStart) -> Result<(), Col
 /// Prunes the finished starts, then acts on every pending start due on this desktop: claims it,
 /// founds the conversation, and records the outcome. Returns whether a start moved.
 #[cfg(desktop)]
-pub(in crate::collaboration) async fn act_on_starts<R: Runtime>(
-    app: &AppHandle<R>,
+pub(in crate::collaboration) async fn act_on_starts(
+    peers: &SyncServices,
 ) -> Result<bool, CollaborationError> {
-    use tauri::Manager;
-    let pool = crate::contacts::contacts_pool(app).await?;
-    let identity = crate::people::load_identity(app, &pool)
+    let pool = peers.vault().connect().await?;
+    let identity = peers
+        .person()
+        .load_identity(&pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
-    let pruned = prune_active_starts(app, &pool, &identity.public_key).await?;
+    let pruned = prune_active_starts(peers, &pool, &identity.public_key).await?;
     let records = load_records(&pool).await?;
     if records.starts.is_empty() {
         return Ok(pruned);
     }
-    let device_id = crate::vault::ensure_device_id(app)?;
-    let vault_id = crate::vault::active_vault_id(app)?;
+    let device_id = peers.vault().device_id()?;
+    let vault_id = peers.vault().vault_id()?;
     let authorization = crate::sync::personal_authorization(&pool, &vault_id).await?;
     let desktops = live_desktops(authorization.as_ref(), &device_id);
-    let signer = super::DeviceSigner::of(app).await?;
-    let runtime = app.state::<ganbaru_sync_replica::service::SyncRuntime>();
+    let signer = super::DeviceSigner::of(peers).await?;
+    let runtime = peers.runtime();
     let acted = act_on_starts_with(
         &Actor {
             pool: &pool,
-            runtime: runtime.inner(),
+            runtime,
             signer: &signer,
             own: &identity.public_key,
             device_id: &device_id,

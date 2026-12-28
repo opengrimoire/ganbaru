@@ -5,15 +5,14 @@
 //! with the code the operator printed. No admin key or person key leaves this device.
 
 use super::authority;
-use super::commands::run_authority;
-use super::host::{AppHost, SyncHost};
+use super::controls::run_authority;
 use super::server::{SyncServerAdded, SyncServerError, admin_context};
 use super::server_join::open;
 use super::service::{AuthorityAction, SyncRuntime};
-use crate::sync::lan::pairing::{PairingManager, PinnedCharter, random_token};
+use crate::peers::{PeersStore, SyncServices};
+use crate::sync::lan::pairing::{PinnedCharter, random_token};
 use crate::sync::lan::protocol::encode_sync_charter;
 use crate::sync::lan::snapshot::{archive_active_vault, bundle_metadata};
-use crate::vault::begin_snapshot_quiescence;
 use ganbaru_sync::{AuthorizationView, Engine, EnrolledDevice, local};
 use ganbaru_sync_contracts::authorization::Server;
 use ganbaru_sync_contracts::{DeviceKind, DeviceRole};
@@ -21,7 +20,6 @@ use ganbaru_sync_network::protocol::anchor::{AnchorSetupCode, AnchorSpace};
 use ganbaru_sync_replica::service::ServerEnrollment;
 use std::path::Path;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Runtime};
 
 /// How long a call waits for the anchor to sequence the enrollment before it hands back to the
 /// caller, which repeats the call with the same code.
@@ -48,8 +46,8 @@ fn names_server(
     live && server.is_some_and(|server| server.same_server(&enrollment.server))
 }
 
-async fn wait_for_enrollment<R: Runtime>(
-    app: &AppHandle<R>,
+async fn wait_for_enrollment(
+    peers: &SyncServices,
     runtime: &SyncRuntime,
     enrollment: &ServerEnrollment,
 ) -> Result<bool, String> {
@@ -57,7 +55,7 @@ async fn wait_for_enrollment<R: Runtime>(
     loop {
         runtime.sync_now();
         tokio::time::sleep(ENROLLMENT_POLL).await;
-        let view = authority::authorization(app).await?;
+        let view = authority::authorization(peers).await?;
         if view.is_some_and(|view| is_enrolled(&view, enrollment)) {
             return Ok(true);
         }
@@ -68,11 +66,8 @@ async fn wait_for_enrollment<R: Runtime>(
 }
 
 /// The charter of the active vault as a receiver pins it.
-async fn pinned_charter<R: Runtime>(
-    app: &AppHandle<R>,
-    vault_id: &str,
-) -> Result<PinnedCharter, String> {
-    let pool = crate::db::connect_vault(app).await?;
+async fn pinned_charter(peers: &PeersStore, vault_id: &str) -> Result<PinnedCharter, String> {
+    let pool = peers.vault().connect().await?;
     let mut conn = pool
         .acquire()
         .await
@@ -93,8 +88,8 @@ async fn pinned_charter<R: Runtime>(
 }
 
 /// Uploads the snapshot at `archive` over a fresh setup conversation.
-async fn upload_archive<R: Runtime>(
-    app: &AppHandle<R>,
+async fn upload_archive(
+    peers: &PeersStore,
     code: &AnchorSetupCode,
     upload: SnapshotUpload<'_>,
 ) -> Result<(), SyncServerError> {
@@ -106,8 +101,8 @@ async fn upload_archive<R: Runtime>(
         charter,
         take_anchor,
     } = upload;
-    let metadata = bundle_metadata(app, vault_id.to_string(), device_id, transfer_id, archive)?;
-    open(app, code, Some(vault_id))
+    let metadata = bundle_metadata(peers, vault_id.to_string(), device_id, transfer_id, archive)?;
+    open(peers, code, Some(vault_id))
         .await?
         .upload(metadata, archive, charter, take_anchor)
         .await?;
@@ -125,17 +120,17 @@ struct SnapshotUpload<'a> {
 }
 
 /// Prepares a snapshot of the active vault as a enrolling device would receive it and uploads it.
-async fn upload_snapshot<R: Runtime>(
-    app: &AppHandle<R>,
+async fn upload_snapshot(
+    peers: &SyncServices,
     code: &AnchorSetupCode,
     vault_id: &str,
     take_anchor: bool,
 ) -> Result<(), SyncServerError> {
-    let pairing = app.state::<PairingManager>().inner().clone();
-    let charter = pinned_charter(app, vault_id).await?;
+    let pairing = peers.pairing().clone();
+    let charter = pinned_charter(peers, vault_id).await?;
     let transfer_id = random_token("transfer")?;
-    let quiescence = begin_snapshot_quiescence(app).await?;
-    let archived = archive_active_vault(app, &pairing, &transfer_id).await;
+    let quiescence = peers.begin_snapshot_quiescence().await?;
+    let archived = archive_active_vault(peers, &pairing, &transfer_id).await;
     drop(quiescence);
     let archive = archived?;
     let upload = SnapshotUpload {
@@ -146,7 +141,7 @@ async fn upload_snapshot<R: Runtime>(
         charter,
         take_anchor,
     };
-    let uploaded = upload_archive(app, code, upload).await;
+    let uploaded = upload_archive(peers, code, upload).await;
     if let Err(error) = std::fs::remove_file(&archive) {
         eprintln!("sync: remove the uploaded snapshot: {error}");
     }
@@ -160,18 +155,18 @@ async fn upload_snapshot<R: Runtime>(
 /// expires, the server activates, or a newer code replaces it, and only for the first vault a
 /// device proves it for, so a caller answered `WaitingForAnchor` repeats the call with it or a new
 /// one.
-pub(super) async fn add_anchor_server<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn add_anchor_server(
+    peers: &SyncServices,
     runtime: &SyncRuntime,
     code: &AnchorSetupCode,
     take_anchor: bool,
 ) -> Result<SyncServerAdded, SyncServerError> {
-    let (view, _) = admin_context(app).await?;
-    let vault_id = AppHost::of(app).active_vault_id()?;
-    let connection = open(app, code, Some(&vault_id)).await?;
+    let (view, _) = admin_context(peers).await?;
+    let vault_id = peers.vault().vault_id()?;
+    let connection = open(peers, code, Some(&vault_id)).await?;
     let identity = connection.identity().clone();
     drop(connection);
-    let local = pinned_charter(app, &vault_id).await?;
+    let local = pinned_charter(peers, &vault_id).await?;
     ensure_same_space(identity.space.as_ref(), &vault_id, &local)?;
     let enrollment = identity.enrollment;
     if view
@@ -183,11 +178,11 @@ pub(super) async fn add_anchor_server<R: Runtime>(
     }
     if !is_enrolled(&view, &enrollment) {
         run_authority(runtime, AuthorityAction::EnrollServer(enrollment.clone())).await?;
-        if !wait_for_enrollment(app, runtime, &enrollment).await? {
+        if !wait_for_enrollment(peers, runtime, &enrollment).await? {
             return Ok(SyncServerAdded::WaitingForAnchor);
         }
     }
-    upload_snapshot(app, code, &vault_id, take_anchor).await?;
+    upload_snapshot(peers, code, &vault_id, take_anchor).await?;
     Ok(SyncServerAdded::Active)
 }
 

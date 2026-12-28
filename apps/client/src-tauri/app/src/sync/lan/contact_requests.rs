@@ -2,8 +2,8 @@
 //! actor, so a flood of contact requests cannot delay pairing, snapshot, or sync work.
 
 use crate::contacts::requests::{self, PeerReply};
+use crate::peers::SyncServices;
 use std::sync::Arc;
-use tauri::{AppHandle, Runtime};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 /// Contact messages waiting for the worker. The listener answers busy while the queue is full.
@@ -49,26 +49,23 @@ pub(crate) fn channel() -> (ContactSender, mpsc::Receiver<ContactJob>) {
 }
 
 /// Handles queued contact messages until every sender is dropped.
-pub(crate) async fn run<R: Runtime>(app: AppHandle<R>, mut receiver: mpsc::Receiver<ContactJob>) {
+pub(crate) async fn run(peers: SyncServices, mut receiver: mpsc::Receiver<ContactJob>) {
     let slots = Arc::new(Semaphore::new(MAX_CONCURRENT_CONTACT_MESSAGES));
     while let Some(job) = receiver.recv().await {
         // Waiting for a slot here leaves later messages in the bounded queue.
         let Ok(slot) = slots.clone().acquire_owned().await else {
             break;
         };
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let reply = handle(&app, job.operation).await;
+        let peers = peers.clone();
+        tokio::spawn(async move {
+            let reply = handle(&peers, job.operation).await;
             let _ = job.response.send(reply);
             drop(slot);
         });
     }
 }
 
-async fn handle<R: Runtime>(
-    app: &AppHandle<R>,
-    operation: ContactOperation,
-) -> Result<PeerReply, String> {
+async fn handle(peers: &SyncServices, operation: ContactOperation) -> Result<PeerReply, String> {
     match operation {
         ContactOperation::Request {
             recipient_card_nonce,
@@ -77,7 +74,7 @@ async fn handle<R: Runtime>(
             signature,
         } => {
             let reply = requests::receive_request_for_coordinator(
-                app,
+                peers,
                 &recipient_card_nonce,
                 &requester_card,
                 &request_id,
@@ -85,7 +82,7 @@ async fn handle<R: Runtime>(
             )
             .await;
             if matches!(reply, Ok(PeerReply::Received { .. })) {
-                crate::collaboration::emit_changed(app);
+                crate::collaboration::emit_changed(peers);
             }
             reply
         }
@@ -96,7 +93,7 @@ async fn handle<R: Runtime>(
             signature,
         } => {
             requests::request_state_for_coordinator(
-                app,
+                peers,
                 &request_id,
                 &requester_public_key,
                 issued_at_ms,

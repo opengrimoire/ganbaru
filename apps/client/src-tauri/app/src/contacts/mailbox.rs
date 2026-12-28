@@ -8,9 +8,6 @@ use super::requests::{
     OutgoingRequest, admit_received_request, apply_status_response, expires_at, pinned_card,
     verified_request_card,
 };
-use crate::people::ContactsError;
-use crate::people::identity::LocalIdentity;
-use crate::people::store::{self, ContactState, RequestDirection, RequestRow, RequestState};
 use crate::sync::lan::protocol::{ContactRequestOutcome, ControlMessage};
 use chrono::{DateTime, Duration, Utc};
 use ganbaru_collaboration::{
@@ -18,6 +15,9 @@ use ganbaru_collaboration::{
     read_contact_response,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, SIGNATURE_BYTES, SignedCard};
+use ganbaru_people::ContactsError;
+use ganbaru_people::identity::LocalIdentity;
+use ganbaru_people::store::{self, ContactState, RequestDirection, RequestRow, RequestState};
 use ganbaru_sync_contracts::mailbox::{
     ContactRequestBody, ContactResponseBody, ContactResponseOutcome, MailboxMessage,
 };

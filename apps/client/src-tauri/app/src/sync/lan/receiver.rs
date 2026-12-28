@@ -4,13 +4,12 @@
 use super::pairing::{PairingManager, PendingAcknowledgement, PendingActivation};
 use super::protocol::BundleMetadata;
 use super::transport::{BundleSource, FetchedBundle, TransferCancellation};
-use crate::vault::backup::ActivationDisk;
-use crate::vault::backup::ReplacedVault;
-use crate::vault::backup::swap_journal::Recovery;
+use crate::peers::SyncServices;
+use crate::peers::background::Job;
+use crate::peers::vault_copies::{ActivationDisk, Recovery, StagedCopy};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::Manager;
 
 /// How often the enrollment loop retries a pending acknowledgement and the person key release.
 const ENROLLMENT_RETRY_DELAY: Duration = Duration::from_secs(30);
@@ -34,13 +33,13 @@ pub(crate) fn ensure_enrolled_vault_active(
 }
 
 fn ensure_enrolled_vault_active_for(
-    app: &tauri::AppHandle,
+    peers: &SyncServices,
     pairing: &PairingManager,
     enrolled_vault_id: &str,
 ) -> Result<(), String> {
     ensure_enrolled_vault_active(
         pairing.replica_ready()?,
-        &crate::vault::active_vault_id(app)?,
+        &peers.vault().vault_id()?,
         enrolled_vault_id,
     )
 }
@@ -113,10 +112,9 @@ fn bootstrap_state(pinned: bool, replica_ready: bool, running: bool) -> Bootstra
 
 /// Reports whether this device is enrolled, which device coordinates the enrollment, and whether a
 /// snapshot bootstrap is required or running.
-#[tauri::command]
-pub(crate) fn sync_device_status(app: tauri::AppHandle) -> Result<SyncDeviceStatus, String> {
-    let pairing = app.state::<PairingManager>();
-    let running = app.state::<ReceiverLifecycle>().is_running();
+pub(crate) fn sync_device_status(peers: &SyncServices) -> Result<SyncDeviceStatus, String> {
+    let pairing = peers.pairing();
+    let running = peers.receiver().is_running();
     if !pairing.is_loaded()? {
         return Ok(SyncDeviceStatus {
             enrolled: false,
@@ -196,32 +194,26 @@ impl ReceiverLifecycle {
     }
 }
 
-/// Opens the folder picker for the first enrollment on a computer and keeps the chosen folder for
-/// the next bootstrap. Returns the chosen folder, or `None` when the picker was closed, which
-/// keeps the earlier choice. A folder that holds files, or that lies inside or holds another
-/// vault, is refused.
+/// Keeps `folder`, which the user picked for the first enrollment on a computer, for the next
+/// bootstrap and returns it as shown text. A folder that holds files, or that lies inside or
+/// holds another vault, is refused.
 #[cfg(desktop)]
-#[tauri::command]
-pub(crate) async fn sync_pick_join_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let start = crate::vault::default_vault_path(&app)
-        .ok()
-        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
-        .filter(|path| path.is_dir());
-    let Some(folder) = crate::vault::pick_folder(&app, "Choose a folder", start).await? else {
-        return Ok(None);
-    };
-    crate::vault::backup::resolve_join_folder(Some(&folder), &folder, "")?;
-    let shown = crate::vault::path_to_string(&folder, "synced vault folder")?;
-    app.state::<ReceiverLifecycle>()
-        .set_join_folder(Some(folder))?;
-    Ok(Some(shown))
+pub(crate) fn choose_join_folder(
+    peers: &SyncServices,
+    folder: std::path::PathBuf,
+) -> Result<String, String> {
+    peers
+        .copies()
+        .resolve_join_folder(Some(&folder), &folder, "")?;
+    let shown = ganbaru_vault::path_to_string(&folder, "synced vault folder")?;
+    peers.receiver().set_join_folder(Some(folder))?;
+    Ok(shown)
 }
 
 /// Forgets the chosen folder, so the next first enrollment uses the default location.
 #[cfg(desktop)]
-#[tauri::command]
-pub(crate) fn sync_reset_join_folder(app: tauri::AppHandle) -> Result<(), String> {
-    app.state::<ReceiverLifecycle>().set_join_folder(None)
+pub(crate) fn sync_reset_join_folder(peers: &SyncServices) -> Result<(), String> {
+    peers.receiver().set_join_folder(None)
 }
 
 impl ReceiverLifecycle {
@@ -268,60 +260,58 @@ fn receive_in_progress() -> ReceiveOutcome {
 
 /// Copies the synced vault to this device: the first copy after enrolling, or a fresh copy that
 /// replaces the vault in use.
-#[tauri::command]
-pub(crate) async fn sync_request_snapshot(app: tauri::AppHandle) -> Result<ReceiveOutcome, String> {
-    receive_if_idle(app).await
+pub(crate) async fn sync_request_snapshot(peers: &SyncServices) -> Result<ReceiveOutcome, String> {
+    receive_if_idle(peers).await
 }
 
-#[tauri::command]
-pub(crate) fn sync_cancel_join(app: tauri::AppHandle) -> Result<(), String> {
-    app.state::<ReceiverLifecycle>().cancel()
+pub(crate) fn sync_cancel_join(peers: &SyncServices) -> Result<(), String> {
+    peers.receiver().cancel()
 }
 
-async fn receive_if_idle(app: tauri::AppHandle) -> Result<ReceiveOutcome, String> {
-    let lifecycle = app.state::<ReceiverLifecycle>();
+async fn receive_if_idle(peers: &SyncServices) -> Result<ReceiveOutcome, String> {
+    let lifecycle = peers.receiver();
     let Some(guard) = lifecycle.try_begin()? else {
         return Ok(receive_in_progress());
     };
-    receive(&app, &guard.cancellation).await
+    receive(peers, &guard.cancellation).await
 }
 
 async fn receive(
-    app: &tauri::AppHandle,
+    peers: &SyncServices,
     cancellation: &TransferCancellation,
 ) -> Result<ReceiveOutcome, String> {
-    let pairing = app.state::<PairingManager>().inner().clone();
-    if let Some(transfer_id) = finish_interrupted_activation(app, &pairing).await? {
-        reload_application_shell(app)?;
+    let pairing = peers.pairing().clone();
+    if let Some(transfer_id) = finish_interrupted_activation(peers, &pairing).await? {
+        peers.platform().reload_views()?;
         return Ok(ReceiveOutcome {
             transfer_id: Some(transfer_id),
             activated: true,
             in_progress: false,
         });
     }
-    flush_pending_acknowledgement(app).await?;
+    flush_pending_acknowledgement(peers).await?;
     let coordinator = pairing
         .coordinator_pin()?
         .ok_or_else(|| "this device is not enrolled with a coordinator".to_string())?;
-    ensure_enrolled_vault_active_for(app, &pairing, &coordinator.vault_id)?;
+    ensure_enrolled_vault_active_for(peers, &pairing, &coordinator.vault_id)?;
     let replica_ready = pairing.replica_ready()?;
     let destination = destination(
         cfg!(desktop),
         replica_ready,
-        crate::vault::active_vault_id(app)? == coordinator.vault_id,
+        peers.vault().vault_id()? == coordinator.vault_id,
     );
     #[cfg(not(desktop))]
     debug_assert_eq!(destination, Destination::ActiveVault);
-    let previous = replaced_vault_policy(app)?;
+    let previous = peers.copies().replaced_vault_policy()?;
     #[cfg(desktop)]
     let join_folder = match destination {
-        Destination::NewFolder => Some(prepare_join_folder(app)?),
+        Destination::NewFolder => Some(prepare_join_folder(peers)?),
         Destination::ActiveVault => None,
     };
 
     let pinned = crate::sync::pinned_trust(Some(&coordinator), &coordinator.vault_id)?;
     let sources = bundle_sources(
-        app,
+        peers,
         &coordinator.vault_id,
         &coordinator.device_id,
         pinned.as_ref().map(|(charter, _)| charter.hash()),
@@ -339,21 +329,28 @@ async fn receive(
         } = super::transport::fetch_bundle(
             &pairing,
             remaining,
-            super::current_compatibility(app),
+            super::current_compatibility(peers),
             cancellation,
         )
         .await?;
         #[cfg(desktop)]
         let staging = match &join_folder {
-            Some(folder) => crate::vault::backup::snapshot_staging_path_in(
-                &folder.parent,
-                &metadata.transfer_id,
-            ),
-            None => snapshot_staging_path(app, &metadata.transfer_id)?,
+            Some(folder) => peers
+                .copies()
+                .staging_path_in(&folder.parent, &metadata.transfer_id),
+            None => peers.copies().staging_path(&metadata.transfer_id)?,
         };
         #[cfg(not(desktop))]
-        let staging = snapshot_staging_path(app, &metadata.transfer_id)?;
-        match stage_fetched_copy(app, &pairing, &archive, &staging, &metadata, pinned.clone()).await
+        let staging = peers.copies().staging_path(&metadata.transfer_id)?;
+        match stage_fetched_copy(
+            peers,
+            &pairing,
+            &archive,
+            &staging,
+            &metadata,
+            pinned.clone(),
+        )
+        .await
         {
             Ok(()) => break (source, metadata, staging),
             Err(error) => {
@@ -368,17 +365,17 @@ async fn receive(
     let from_coordinator = source == BundleSource::Coordinator;
     #[cfg(desktop)]
     let new_folder = match &join_folder {
-        Some(folder) => Some(resolve_staged_join_folder(folder, &staging)?),
+        Some(folder) => Some(resolve_staged_join_folder(peers, folder, &staging)?),
         None => None,
     };
 
     #[cfg(desktop)]
     let target = match &new_folder {
         Some(target) => target.clone(),
-        None => replace_target(app)?,
+        None => peers.copies().replace_target()?,
     };
     #[cfg(not(desktop))]
-    let target = replace_target(app)?;
+    let target = peers.copies().replace_target()?;
     let pending = PendingAcknowledgement {
         vault_id: metadata.vault_id.clone(),
         device_id: pairing.device_id()?,
@@ -390,47 +387,29 @@ async fn receive(
         staging: staging.clone(),
         from_coordinator,
     })?;
+    let copy = StagedCopy {
+        staging: &staging,
+        transfer_id: &metadata.transfer_id,
+        vault_id: &metadata.vault_id,
+    };
     #[cfg(desktop)]
     let activated = match new_folder {
         Some(target) => {
-            let activated = crate::vault::backup::activate_snapshot_in_new_folder(
-                app,
-                &staging,
-                target,
-                &metadata.transfer_id,
-                &metadata.vault_id,
-            )
-            .await;
+            let activated = peers.copies().activate_in_new_folder(copy, target).await;
             if activated.is_ok() {
-                app.state::<ReceiverLifecycle>().set_join_folder(None)?;
+                peers.receiver().set_join_folder(None)?;
             }
             activated
         }
-        None => {
-            activate_snapshot(
-                app,
-                &staging,
-                &metadata.transfer_id,
-                &metadata.vault_id,
-                previous,
-            )
-            .await
-        }
+        None => peers.copies().activate(copy, previous).await,
     };
     #[cfg(not(desktop))]
-    let activated = activate_snapshot(
-        app,
-        &staging,
-        &metadata.transfer_id,
-        &metadata.vault_id,
-        previous,
-    )
-    .await;
+    let activated = peers.copies().activate(copy, previous).await;
     if let Err(error) = activated {
         // The activation may have failed after the copy took its place, so the outcome is
         // judged from disk instead of assumed.
-        match finish_interrupted_activation(app, &pairing).await {
-            Ok(Some(_)) => reload_application_shell(app)?,
+        match finish_interrupted_activation(peers, &pairing).await {
+            Ok(Some(_)) => peers.platform().reload_views()?,
             Ok(None) => {}
             Err(resolve) => eprintln!("vault copy activation left undecided: {resolve}"),
         }
@@ -456,7 +435,7 @@ async fn receive(
     {
         eprintln!("failed to clean completed vault transfer: {error}");
     }
-    reload_application_shell(app)?;
+    peers.platform().reload_views()?;
     Ok(ReceiveOutcome {
         transfer_id: Some(metadata.transfer_id),
         activated: true,
@@ -472,30 +451,30 @@ async fn receive(
 /// charter the enrollment was signed under, and the kit keys the server answered or the keys this
 /// device joined with.
 pub(crate) async fn receive_recovered(
-    app: tauri::AppHandle,
+    peers: &SyncServices,
     target: ganbaru_sync_replica::anchor_link::ServerTarget,
     vault_id: String,
     binding: crate::sync::RecoveryBinding,
 ) -> Result<ReceiveOutcome, String> {
-    let lifecycle = app.state::<ReceiverLifecycle>();
+    let lifecycle = peers.receiver();
     let Some(guard) = lifecycle.try_begin()? else {
         return Ok(receive_in_progress());
     };
     let source = BundleSource::Recovery { target, vault_id };
-    receive_recovered_copy(&app, source, &binding, &guard.cancellation).await
+    receive_recovered_copy(peers, source, &binding, &guard.cancellation).await
 }
 
 async fn receive_recovered_copy(
-    app: &tauri::AppHandle,
+    peers: &SyncServices,
     source: BundleSource,
     binding: &crate::sync::RecoveryBinding,
     cancellation: &TransferCancellation,
 ) -> Result<ReceiveOutcome, String> {
-    let pairing = app.state::<PairingManager>().inner().clone();
+    let pairing = peers.pairing().clone();
     #[cfg(desktop)]
-    let folder = prepare_join_folder(app)?;
+    let folder = prepare_join_folder(peers)?;
     #[cfg(not(desktop))]
-    let previous = replaced_vault_policy(app)?;
+    let previous = peers.copies().replaced_vault_policy()?;
     let FetchedBundle {
         source,
         metadata,
@@ -503,22 +482,25 @@ async fn receive_recovered_copy(
     } = super::transport::fetch_bundle(
         &pairing,
         &[source],
-        super::current_compatibility(app),
+        super::current_compatibility(peers),
         cancellation,
     )
     .await?;
     #[cfg(desktop)]
-    let staging =
-        crate::vault::backup::snapshot_staging_path_in(&folder.parent, &metadata.transfer_id);
+    let staging = peers
+        .copies()
+        .staging_path_in(&folder.parent, &metadata.transfer_id);
     #[cfg(not(desktop))]
-    let staging = snapshot_staging_path(app, &metadata.transfer_id)?;
-    let marker = crate::sync::sync_files(app, &metadata.vault_id)?.server_sync_path();
+    let staging = peers.copies().staging_path(&metadata.transfer_id)?;
+    let marker = crate::sync::sync_files(peers, &metadata.vault_id)?.server_sync_path();
     let staged = async {
-        crate::vault::backup::stage_snapshot_archive(&archive, &staging, &metadata.vault_id)
+        peers
+            .copies()
+            .stage_archive(&archive, &staging, &metadata.vault_id)
             .await?;
         settle_recovered_copy(&staging, &marker, &metadata.vault_id, binding).await?;
         crate::sync::prepare_staged_copy(
-            app,
+            peers,
             &staging,
             &metadata.vault_id,
             metadata.derived_state_stale,
@@ -531,28 +513,19 @@ async fn receive_recovered_copy(
         discard_refused_copy(&pairing, &staging, &metadata.transfer_id);
     }
     staged?;
+    let copy = StagedCopy {
+        staging: &staging,
+        transfer_id: &metadata.transfer_id,
+        vault_id: &metadata.vault_id,
+    };
     #[cfg(desktop)]
     {
-        let target = resolve_staged_join_folder(&folder, &staging)?;
-        crate::vault::backup::activate_snapshot_in_new_folder(
-            app,
-            &staging,
-            target,
-            &metadata.transfer_id,
-            &metadata.vault_id,
-        )
-        .await?;
-        app.state::<ReceiverLifecycle>().set_join_folder(None)?;
+        let target = resolve_staged_join_folder(peers, &folder, &staging)?;
+        peers.copies().activate_in_new_folder(copy, target).await?;
+        peers.receiver().set_join_folder(None)?;
     }
     #[cfg(not(desktop))]
-    activate_snapshot(
-        app,
-        &staging,
-        &metadata.transfer_id,
-        &metadata.vault_id,
-        previous,
-    )
-    .await?;
+    peers.copies().activate(copy, previous).await?;
     let pending = PendingAcknowledgement {
         vault_id: metadata.vault_id.clone(),
         device_id: pairing.device_id()?,
@@ -568,7 +541,7 @@ async fn receive_recovered_copy(
     if let Err(error) = pairing.remove_staging(&metadata.transfer_id) {
         eprintln!("failed to clean completed vault transfer: {error}");
     }
-    reload_application_shell(app)?;
+    peers.platform().reload_views()?;
     Ok(ReceiveOutcome {
         transfer_id: Some(metadata.transfer_id),
         activated: true,
@@ -615,7 +588,7 @@ const NO_TRUSTED_SOURCE_ERROR: &str =
 /// Stages the copy fetched in `archive` at `staging` and verifies it against `pinned`. A copy
 /// that fails is removed with its download, so the next source starts clean.
 async fn stage_fetched_copy(
-    app: &tauri::AppHandle,
+    peers: &SyncServices,
     pairing: &PairingManager,
     archive: &std::path::Path,
     staging: &std::path::Path,
@@ -623,9 +596,12 @@ async fn stage_fetched_copy(
     pinned: Option<crate::sync::CharterTrust>,
 ) -> Result<(), String> {
     let staged = async {
-        crate::vault::backup::stage_snapshot_archive(archive, staging, &metadata.vault_id).await?;
+        peers
+            .copies()
+            .stage_archive(archive, staging, &metadata.vault_id)
+            .await?;
         crate::sync::prepare_staged_copy(
-            app,
+            peers,
             staging,
             &metadata.vault_id,
             metadata.derived_state_stale,
@@ -666,14 +642,14 @@ fn after_source<'a>(sources: &'a [BundleSource], failed: &BundleSource) -> &'a [
 /// then the member desktops the local selected log shows as live. A first copy comes from the
 /// coordinator alone, since the log that names the other members arrives with it.
 async fn bundle_sources(
-    app: &tauri::AppHandle,
+    peers: &SyncServices,
     vault_id: &str,
     coordinator_device_id: &str,
     pinned_charter: Option<[u8; 32]>,
 ) -> Vec<BundleSource> {
     let mut sources = Vec::new();
     match crate::sync::bootstrap_coordinator_allowed(
-        app,
+        peers,
         vault_id,
         coordinator_device_id,
         pinned_charter,
@@ -687,24 +663,15 @@ async fn bundle_sources(
             sources.push(BundleSource::Coordinator);
         }
     }
-    match crate::sync::bootstrap_members(app, vault_id, coordinator_device_id).await {
+    match crate::sync::bootstrap_members(peers, vault_id, coordinator_device_id).await {
         Ok(members) => sources.extend(members),
         Err(error) => eprintln!("vault copy: member sources are unavailable: {error}"),
     }
     sources
 }
 
-pub(super) fn reload_application_shell(app: &tauri::AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main application window is unavailable".to_string())?;
-    window
-        .eval("window.location.reload()")
-        .map_err(|error| format!("reload application after vault activation: {error}"))
-}
-
-async fn flush_pending_acknowledgement(app: &tauri::AppHandle) -> Result<(), String> {
-    let pairing = app.state::<PairingManager>().inner().clone();
+async fn flush_pending_acknowledgement(peers: &SyncServices) -> Result<(), String> {
+    let pairing = peers.pairing().clone();
     let Some(pending) = pairing.pending_acknowledgement()? else {
         return Ok(());
     };
@@ -750,15 +717,14 @@ pub(crate) fn resolve_activation(disk: &ActivationDisk) -> ActivationResolution 
 /// Settles the activation this member recorded but never finished, judged from disk. Returns
 /// the transfer whose copy it made the vault in use, so the caller reloads the shell.
 async fn finish_interrupted_activation(
-    app: &tauri::AppHandle,
+    peers: &SyncServices,
     pairing: &PairingManager,
 ) -> Result<Option<String>, String> {
     let Some(activation) = pairing.pending_activation()? else {
         return Ok(None);
     };
     let transfer_id = activation.acknowledgement.transfer_id.clone();
-    let disk = crate::vault::backup::observe_snapshot_activation(
-        app,
+    let disk = peers.copies().observe_activation(
         &activation.target,
         &activation.staging,
         &activation.acknowledgement.vault_id,
@@ -776,12 +742,10 @@ async fn finish_interrupted_activation(
         }
         ActivationResolution::Select => {
             #[cfg(desktop)]
-            crate::vault::backup::select_activated_snapshot(
-                app,
-                &activation.target,
-                &activation.acknowledgement.vault_id,
-            )
-            .await?;
+            peers
+                .copies()
+                .select_activated(&activation.target, &activation.acknowledgement.vault_id)
+                .await?;
             pairing.record_activation(&transfer_id)?;
             Ok(Some(transfer_id))
         }
@@ -790,18 +754,18 @@ async fn finish_interrupted_activation(
 
 /// One pass of the enrollment loop: retries a pending activation acknowledgement and asks the
 /// coordinator for the person key while the synced vault is active here.
-async fn reconcile_enrollment(app: &tauri::AppHandle) {
-    let pairing = app.state::<PairingManager>().inner().clone();
+async fn reconcile_enrollment(peers: &SyncServices) {
+    let pairing = peers.pairing().clone();
     // Settling holds the receive guard, so it never judges the folders of a running receive.
-    let lifecycle = app.state::<ReceiverLifecycle>();
+    let lifecycle = peers.receiver();
     if pairing
         .pending_activation()
         .is_ok_and(|pending| pending.is_some())
         && let Ok(Some(_guard)) = lifecycle.try_begin()
     {
-        match finish_interrupted_activation(app, &pairing).await {
+        match finish_interrupted_activation(peers, &pairing).await {
             Ok(Some(_)) => {
-                if let Err(error) = reload_application_shell(app) {
+                if let Err(error) = peers.platform().reload_views() {
                     eprintln!("vault copy activation finished; reload failed: {error}");
                 }
             }
@@ -815,123 +779,45 @@ async fn reconcile_enrollment(app: &tauri::AppHandle) {
     let Some(coordinator) = pairing.coordinator_pin().ok().flatten() else {
         return;
     };
-    if ensure_enrolled_vault_active_for(app, &pairing, &coordinator.vault_id).is_err() {
+    if ensure_enrolled_vault_active_for(peers, &pairing, &coordinator.vault_id).is_err() {
         return;
     }
-    if app.state::<ReceiverLifecycle>().is_running() {
+    if peers.receiver().is_running() {
         return;
     }
-    if let Err(error) = flush_pending_acknowledgement(app).await {
+    if let Err(error) = flush_pending_acknowledgement(peers).await {
         eprintln!("vault copy acknowledgement deferred: {error}");
     }
-    crate::contacts::key_release::try_release(app).await;
+    crate::contacts::key_release::try_release(peers).await;
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn trigger_coordinator_reconciliation(app: tauri::AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        reconcile_enrollment(&app).await;
+pub(crate) fn trigger_coordinator_reconciliation(peers: &SyncServices) {
+    let enrolled = peers.clone();
+    peers.vault().runtime().spawn(async move {
+        reconcile_enrollment(&enrolled).await;
     });
 }
 
 /// Starts the enrollment loop that keeps retrying a pending acknowledgement and the person key
 /// release. The process runs one loop, so a later call does nothing.
-pub(crate) fn start_enrollment_reconciliation(app: tauri::AppHandle) {
-    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        loop {
-            reconcile_enrollment(&app).await;
-            tokio::time::sleep(ENROLLMENT_RETRY_DELAY).await;
-        }
-    });
-}
-
-#[cfg(target_os = "android")]
-fn snapshot_staging_path(
-    app: &tauri::AppHandle,
-    transfer_id: &str,
-) -> Result<std::path::PathBuf, String> {
-    crate::vault::backup::android_snapshot_staging_path(app, transfer_id)
-}
-
-#[cfg(desktop)]
-fn snapshot_staging_path(
-    app: &tauri::AppHandle,
-    transfer_id: &str,
-) -> Result<std::path::PathBuf, String> {
-    crate::vault::backup::active_snapshot_staging_path(app, transfer_id)
-}
-
-#[cfg(target_os = "ios")]
-fn snapshot_staging_path(
-    _app: &tauri::AppHandle,
-    _transfer_id: &str,
-) -> Result<std::path::PathBuf, String> {
-    Err("LAN sync is not available on iOS".to_string())
-}
-
-/// The folder a received copy replaces when it does not go into a new folder.
-#[cfg(any(desktop, target_os = "android"))]
-fn replace_target(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    crate::vault::backup::snapshot_replace_target(app)
-}
-
-#[cfg(target_os = "ios")]
-fn replace_target(_app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    Err("LAN sync is not available on iOS".to_string())
-}
-
-#[cfg(target_os = "android")]
-async fn activate_snapshot(
-    app: &tauri::AppHandle,
-    staging: &std::path::Path,
-    transfer_id: &str,
-    vault_id: &str,
-    previous: ReplacedVault,
-) -> Result<crate::vault::VaultInfo, String> {
-    crate::vault::backup::activate_android_snapshot(app, staging, transfer_id, vault_id, previous)
-        .await
-}
-
-#[cfg(desktop)]
-async fn activate_snapshot(
-    app: &tauri::AppHandle,
-    staging: &std::path::Path,
-    transfer_id: &str,
-    vault_id: &str,
-    previous: ReplacedVault,
-) -> Result<crate::vault::VaultInfo, String> {
-    crate::vault::backup::activate_active_snapshot(app, staging, transfer_id, vault_id, previous)
-        .await
-}
-
-#[cfg(target_os = "ios")]
-async fn activate_snapshot(
-    _app: &tauri::AppHandle,
-    _staging: &std::path::Path,
-    _transfer_id: &str,
-    _vault_id: &str,
-    _previous: ReplacedVault,
-) -> Result<crate::vault::VaultInfo, String> {
-    Err("LAN sync is not available on iOS".to_string())
-}
-
-/// Android keeps one vault, so a receive that replaces another vault writes a portable backup
-/// of it first, except over a starter that is still untouched when the swap begins, which holds
-/// nothing of the user's.
-#[cfg(target_os = "android")]
-fn replaced_vault_policy(app: &tauri::AppHandle) -> Result<ReplacedVault, String> {
-    crate::vault::replaced_vaults::replaced_vaults_root(app).map(ReplacedVault::BackUpUnlessStarter)
-}
-
-/// A computer keeps a replaced vault folder whole beside the synced vault.
-#[cfg(not(target_os = "android"))]
-fn replaced_vault_policy(_app: &tauri::AppHandle) -> Result<ReplacedVault, String> {
-    Ok(ReplacedVault::KeepOther)
+pub(crate) fn start_enrollment_reconciliation(peers: &SyncServices) {
+    let enrolled = peers.clone();
+    peers.background().start(
+        Job::EnrollmentReconciliation,
+        peers.vault().runtime(),
+        |mut stop| async move {
+            if !stop.rest(Duration::from_secs(5)).await {
+                return;
+            }
+            loop {
+                reconcile_enrollment(&enrolled).await;
+                if !stop.rest(ENROLLMENT_RETRY_DELAY).await {
+                    return;
+                }
+            }
+        },
+    );
 }
 
 /// Destination of a first enrollment on a computer, decided before the download.
@@ -948,11 +834,13 @@ struct JoinFolder {
 /// Reads the folder choice for a first enrollment and refuses a chosen folder that holds files
 /// before anything is downloaded.
 #[cfg(desktop)]
-fn prepare_join_folder(app: &tauri::AppHandle) -> Result<JoinFolder, String> {
-    let chosen = app.state::<ReceiverLifecycle>().join_folder()?;
-    let default = crate::vault::default_vault_path(app)?;
+fn prepare_join_folder(peers: &SyncServices) -> Result<JoinFolder, String> {
+    let chosen = peers.receiver().join_folder()?;
+    let default = peers.copies().default_vault_path()?;
     if let Some(chosen) = &chosen {
-        crate::vault::backup::resolve_join_folder(Some(chosen), &default, "")?;
+        peers
+            .copies()
+            .resolve_join_folder(Some(chosen), &default, "")?;
     }
     let parent = chosen
         .as_deref()
@@ -973,11 +861,12 @@ fn prepare_join_folder(app: &tauri::AppHandle) -> Result<JoinFolder, String> {
 /// copy is removed when no folder can take it.
 #[cfg(desktop)]
 fn resolve_staged_join_folder(
+    peers: &SyncServices,
     folder: &JoinFolder,
     staging: &std::path::Path,
 ) -> Result<std::path::PathBuf, String> {
-    let resolved = crate::vault::vault_info_from_path(staging).and_then(|info| {
-        crate::vault::backup::resolve_join_folder(
+    let resolved = ganbaru_vault::vault_info_from_path(staging).and_then(|info| {
+        peers.copies().resolve_join_folder(
             folder.chosen.as_deref(),
             &folder.default,
             &info.display_name,

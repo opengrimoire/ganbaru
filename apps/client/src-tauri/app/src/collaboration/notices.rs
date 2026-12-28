@@ -14,16 +14,16 @@
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use super::CollaborationError;
-use super::commands::{active_contact, invitation_id_text, scope_kind_name};
+use super::invitations::{active_contact, invitation_id_text, scope_kind_name};
 use crate::contacts::collaboration as records_store;
-use crate::vault::preferences::{
+use crate::peers::PeersStore;
+use ganbaru_collaboration::{CollaborationRecords, Receipt, ReceivedInvitation, ReceivedState};
+use ganbaru_vault::preferences::{
     NOTICE_CONTENT_PATH, NOTICES_DEVICE_ENTRY, NOTIFY_INVITATIONS_PATH,
 };
-use ganbaru_collaboration::{CollaborationRecords, Receipt, ReceivedInvitation, ReceivedState};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use tauri::{AppHandle, Runtime};
 
 /// Invitation notifications are on until turned off.
 const NOTIFY_INVITATIONS_DEFAULT: bool = true;
@@ -211,7 +211,7 @@ pub(crate) fn claim(
 /// Reads a notification preference at `path` from the preference view, or `default` when it is
 /// unset or not a boolean.
 fn preference(view: &Value, path: &str, default: bool) -> bool {
-    crate::vault::preferences::value_at(view, path)
+    ganbaru_vault::preferences::value_at(view, path)
         .and_then(Value::as_bool)
         .unwrap_or(default)
 }
@@ -221,13 +221,12 @@ fn preference(view: &Value, path: &str, default: bool) -> bool {
 /// `show_collaboration_notification`; an empty list means nothing to announce now, including
 /// while notifications are off or a Focus phase runs on this device.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_claim_invitation_notices<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_claim_invitation_notices(
+    peers: &PeersStore,
 ) -> Result<Vec<InvitationNoticeView>, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     let records = records_store::load(&pool).await?;
-    let now_ms = crate::vault::now_utc().timestamp_millis();
+    let now_ms = ganbaru_vault::now_utc().timestamp_millis();
     let mut candidates = Vec::new();
     for entry in announceable(&records, now_ms) {
         let inviter = entry.invitation.invitation.inviter();
@@ -236,19 +235,17 @@ pub async fn collaboration_claim_invitation_notices<R: Runtime>(
             .map(|contact| contact.display_name);
         candidates.push(candidate_of(entry, name));
     }
-    let view = crate::vault::preference_service(&app)?
-        .effective_view()
-        .await?;
+    let view = peers.preferences().effective_view().await?;
     let gate = if !preference(&view, NOTIFY_INVITATIONS_PATH, NOTIFY_INVITATIONS_DEFAULT) {
         NoticeGate::Disabled
-    } else if crate::focus_phase::of(&app).activity().await.is_some() {
+    } else if peers.focus().activity().await.is_some() {
         NoticeGate::Focus
     } else {
         NoticeGate::Open {
             include_content: preference(&view, NOTICE_CONTENT_PATH, INCLUDE_CONTENT_DEFAULT),
         }
     };
-    crate::vault::access(&app)?.update_device_entry(
+    peers.vault().update_device_entry(
         NOTICES_DEVICE_ENTRY,
         |stored| {
             let mut ledger = NoticeLedger::parse(stored);

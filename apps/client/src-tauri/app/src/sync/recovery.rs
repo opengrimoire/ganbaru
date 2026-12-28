@@ -1,6 +1,7 @@
 //! Recovery offers of the active vault. Listing reads the engine directly; restoring and
 //! discarding seal with the local writer, so the service runs them inside a pass.
 
+use crate::peers::SyncServices;
 use std::sync::LazyLock;
 
 use ganbaru_sync::manifest::vault::{
@@ -12,7 +13,6 @@ pub(crate) use ganbaru_sync_replica::recovery::{
 };
 use serde::Serialize;
 use sqlx::SqliteConnection;
-use tauri::{AppHandle, Runtime};
 
 /// Restorers of the domains whose rows can root a recovery offer, one line per table.
 static RESTORERS: LazyLock<RecoveryRestorers> = LazyLock::new(|| {
@@ -84,7 +84,7 @@ fn restore_theme(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFutur
 /// Restores a deleted playlist as a new playlist with copies of its deleted memberships.
 fn restore_music_playlist(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFuture<'_> {
     Box::pin(async move {
-        let now_ms = crate::vault::now_utc().timestamp_millis();
+        let now_ms = ganbaru_vault::now_utc().timestamp_millis();
         ganbaru_music_library::recovery::restore_recovered_playlist(
             conn,
             &row.values,
@@ -204,7 +204,7 @@ fn restore_distraction_category(
     row: RecoveredRow,
 ) -> RestoreFuture<'_> {
     Box::pin(async move {
-        let now_ms = crate::vault::now_utc().timestamp_millis();
+        let now_ms = ganbaru_vault::now_utc().timestamp_millis();
         ganbaru_distractions::config::recovery::restore_recovered_category(
             conn,
             &row.values,
@@ -218,7 +218,7 @@ fn restore_distraction_category(
 /// Restores a deleted usage limit as a new limit with its retained budget and entries.
 fn restore_usage_limit(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFuture<'_> {
     Box::pin(async move {
-        let now_ms = crate::vault::now_utc().timestamp_millis();
+        let now_ms = ganbaru_vault::now_utc().timestamp_millis();
         ganbaru_distractions::config::recovery::restore_recovered_limit(conn, &row.values, now_ms)
             .await
     })
@@ -254,9 +254,9 @@ pub(crate) struct RecoveryTextView {
 }
 
 /// Recovery offers of the active vault, newest edit first.
-pub(crate) async fn list<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<RecoveryEntryView>, String> {
-    let pool = crate::db::connect_vault(app).await?;
-    let vault_id = crate::vault::active_vault_id(app)?;
+pub(crate) async fn list(peers: &SyncServices) -> Result<Vec<RecoveryEntryView>, String> {
+    let pool = peers.vault().connect().await?;
+    let vault_id = peers.vault().vault_id()?;
     let engine = Engine::vault();
     let mut conn = pool
         .acquire()
@@ -273,7 +273,7 @@ pub(crate) async fn list<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<RecoveryE
         .await
         .map_err(|error| format!("read recovery offers: {error}"))?;
     drop(conn);
-    let devices = crate::vault::devices::read(app)?;
+    let devices = peers.device_names()?;
     let mut views: Vec<RecoveryEntryView> = entries
         .into_iter()
         .filter_map(|entry| {

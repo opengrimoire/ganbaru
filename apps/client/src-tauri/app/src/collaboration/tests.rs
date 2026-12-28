@@ -2,7 +2,7 @@
 //! against a migrated vault database.
 
 use super::CollaborationError;
-use super::commands::{
+use super::invitations::{
     capability_names, invitation_id_text, invitation_views, inviter_trust, join_view,
     parse_invitation_id, refuse_owned_space, time_text,
 };
@@ -12,8 +12,6 @@ use super::pass::{
     sender_standing, serve_child_requests,
 };
 use crate::contacts::collaboration as records_store;
-use crate::people::identity::LocalIdentity;
-use crate::people::store as contact_store;
 use chrono::{TimeZone, Utc};
 use ganbaru_collaboration::{
     AcceptingDevice, AnchorAddress, ChildEnrollRequest, CollaborationRecords, InvitationDraft,
@@ -23,6 +21,8 @@ use ganbaru_collaboration::{
 };
 use ganbaru_contacts::{PersonKeyPair, RelayAddress, TrustKind};
 use ganbaru_db::test_support::migrated_memory_pool;
+use ganbaru_people::identity::LocalIdentity;
+use ganbaru_people::store as contact_store;
 use ganbaru_sync_contracts::mailbox::{
     MailboxId, MailboxMessage, MailboxMessageKind, NewerMailboxMessage,
 };
@@ -829,9 +829,9 @@ async fn an_invitation_to_a_space_is_refused_only_when_this_person_owns_it() {
     );
 }
 
-fn contact_with_trust(kind: &str, expires_at: Option<&str>) -> crate::people::store::ContactRow {
+fn contact_with_trust(kind: &str, expires_at: Option<&str>) -> ganbaru_people::store::ContactRow {
     let stored = "2026-11-01T00:00:00.000Z".to_owned();
-    crate::people::store::ContactRow {
+    ganbaru_people::store::ContactRow {
         id: "contact-ada".to_owned(),
         public_key: "ada".to_owned(),
         display_name: "Ada".to_owned(),

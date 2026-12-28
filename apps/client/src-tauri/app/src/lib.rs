@@ -28,6 +28,7 @@ mod navigation;
 mod navigation_guard;
 mod notes;
 mod notifications;
+mod peers;
 mod people;
 mod pomodoro;
 mod profile_images;

@@ -2,7 +2,6 @@
 //! anchors the shared project, as the share flow tests compose it.
 
 use super::*;
-use crate::chat::private_standing::direct_partner_left;
 use crate::collaboration::flow_tests::{
     MAX_PASSES, VAULT_ID, add_project, coordinator, spawned_pass, with_passes,
 };
@@ -11,12 +10,13 @@ use crate::collaboration::scoped::{
     InvitationOffer, InvitingDevice, ScopeTarget, issue_invitation, share,
 };
 use crate::sync::host::{HeadlessHost, SyncHost};
-use crate::vault::process_managers::ProcessManagers;
-use crate::vault::test_support::TestDirectory;
+use ganbaru_chat_services::private_standing::direct_partner_left;
 use ganbaru_contacts::{PersonKeyPair, RelayAddress};
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair};
 use ganbaru_sync_replica::service::SyncRuntime;
+use ganbaru_vault::process_managers::ProcessManagers;
+use ganbaru_vault::test_support::TestDirectory;
 
 /// Passes after which the anchor has refused, and the outbox dropped, an admission signed by
 /// a device no log enrolls.
@@ -152,7 +152,7 @@ impl Anchor {
             .expect("insert the mailbox");
         let (device_id, tls) = self.host.pairing().identity().expect("pairing identity");
         let now = chrono::Utc::now().timestamp_millis();
-        let certificate = crate::collaboration::commands::desktop_certificate(
+        let certificate = crate::collaboration::invitations::desktop_certificate(
             &self.alice,
             device_id,
             &self.signer.device,
@@ -782,9 +782,9 @@ async fn a_direct_conversation_with_a_blocked_person_stays_listed_and_refuses_ne
         .await;
 
     let bob_key = bob.to_text();
-    crate::people::store::block_contact(
+    ganbaru_people::store::block_contact(
         &anchor.pool,
-        crate::people::store::NewContact {
+        ganbaru_people::store::NewContact {
             public_key: &bob_key,
             display_name: "Bob",
             color: 3,
@@ -821,15 +821,15 @@ async fn a_direct_conversation_with_a_blocked_person_stays_listed_and_refuses_ne
     assert_eq!(conversation_count(&anchor.pool).await, before);
 
     // Unblocking keeps the conversation it always was.
-    let row = crate::people::store::contact_by_key(&anchor.pool, &bob_key)
+    let row = ganbaru_people::store::contact_by_key(&anchor.pool, &bob_key)
         .await
         .expect("read the block")
         .expect("Bob is blocked");
-    let unblocked = crate::people::store::remove_contact(
+    let unblocked = ganbaru_people::store::remove_contact(
         &anchor.pool,
         &row.id,
         row.revision,
-        crate::people::store::ContactState::Blocked,
+        ganbaru_people::store::ContactState::Blocked,
         chrono::Utc::now(),
     )
     .await

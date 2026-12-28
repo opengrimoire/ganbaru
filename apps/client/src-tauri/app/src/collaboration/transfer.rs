@@ -7,11 +7,11 @@
 //! the taking desktop and that desktop's take; nothing here changes the log.
 
 use super::codes::{load_identity, own_device_id, person_key};
-use super::commands::time_text;
+use super::invitations::time_text;
 use super::pass::{PassContext, deposit_for_contact, sender_standing};
 use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key, transfer_ownership};
-use super::{CollaborationError, CollaborationPass, emit_changed};
-use crate::people::store as contact_store;
+use super::{CollaborationError, emit_changed};
+use crate::peers::{Collaboration, PeersStore};
 use chrono::Utc;
 use ganbaru_collaboration::limits::{MAX_TITLE_BYTES, MAX_TRANSFER_OFFER_LIFETIME_MS};
 use ganbaru_collaboration::{
@@ -20,6 +20,7 @@ use ganbaru_collaboration::{
     transfer_answer_message, transfer_answer_offer, transfer_offer_message,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+use ganbaru_people::store as contact_store;
 use ganbaru_sync_contracts::ids::hex;
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
 use ganbaru_sync_contracts::{AdminPublicKey, SpaceId};
@@ -28,7 +29,6 @@ use ganbaru_sync_replica::service::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
-use tauri::{AppHandle, Runtime, State};
 
 /// A request to offer ownership of a scope to one member.
 #[derive(Debug, Deserialize)]
@@ -737,15 +737,14 @@ async fn deliver(
 }
 
 /// Offers ownership of the scope to one active member and sends the offer to their mailbox.
-#[tauri::command]
-pub async fn collaboration_transfer_ownership<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_transfer_ownership(
+    peers: &PeersStore,
     request: OfferTransferRequest,
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
     let candidate = parse_person_key(&request.person_key)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = load_identity(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let identity = load_identity(peers, &pool).await?;
     let key = person_key(&identity)?;
     let now_ms = Utc::now().timestamp_millis();
     let (offer, message) =
@@ -754,30 +753,27 @@ pub async fn collaboration_transfer_ownership<R: Runtime>(
         remove(&pool, &offer.id).await?;
         return Err(error);
     }
-    emit_changed(&app);
+    emit_changed(peers);
     Ok(())
 }
 
 /// The ownership offers this device sent or holds.
-#[tauri::command]
-pub async fn collaboration_transfer_offers<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_transfer_offers(
+    peers: &PeersStore,
 ) -> Result<Vec<TransferOfferView>, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     list_offers(&pool, Utc::now().timestamp_millis()).await
 }
 
 /// Accepts or declines a received offer and sends the answer to the owner. An acceptance names
 /// this desktop and its admin key as the ones that take the space.
-#[tauri::command]
-pub async fn collaboration_answer_transfer<R: Runtime>(
-    app: AppHandle<R>,
-    pass: State<'_, CollaborationPass>,
+pub async fn collaboration_answer_transfer(
+    peers: &Collaboration,
     request: AnswerTransferRequest,
 ) -> Result<(), CollaborationError> {
     let id = parse_offer_id(&request.offer_id)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = load_identity(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let identity = load_identity(peers, &pool).await?;
     let key = person_key(&identity)?;
     let now_ms = Utc::now().timestamp_millis();
     let taking = if request.accept {
@@ -785,13 +781,13 @@ pub async fn collaboration_answer_transfer<R: Runtime>(
             .await?
             .map(|stored| stored.offer.space)
             .ok_or_else(|| CollaborationError::Refused("no open offer has this id".to_string()))?;
-        let vault_id = crate::vault::active_vault_id(&app)?;
+        let vault_id = peers.vault().vault_id()?;
         let mut endpoints =
-            crate::sync::lan::sync_listener_endpoints(&app).map_err(CollaborationError::Failed)?;
+            crate::sync::lan::sync_listener_endpoints(peers).map_err(CollaborationError::Failed)?;
         endpoints.truncate(MAX_TRANSFER_ENDPOINTS);
         Some(TakingDevice {
-            device_id: own_device_id(&app)?,
-            admin_key: crate::sync::ensure_space_admin_key(&app, &vault_id, space)
+            device_id: own_device_id(peers)?,
+            admin_key: crate::sync::ensure_space_admin_key(peers, &vault_id, space)
                 .await
                 .map_err(CollaborationError::Failed)?,
             endpoints,
@@ -802,21 +798,20 @@ pub async fn collaboration_answer_transfer<R: Runtime>(
     let pending = answer_offer(&pool, &identity.public_key, &id, taking, now_ms).await?;
     deliver(&pool, key, &pending.owner, &pending.message).await?;
     record_answer(&pool, &pending.answer).await?;
-    pass.wake();
-    emit_changed(&app);
+    peers.pass().wake();
+    emit_changed(peers);
     Ok(())
 }
 
 /// Withdraws an open ownership offer this device sent.
-#[tauri::command]
-pub async fn collaboration_withdraw_transfer<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_withdraw_transfer(
+    peers: &PeersStore,
     request: WithdrawTransferRequest,
 ) -> Result<(), CollaborationError> {
     let id = parse_offer_id(&request.offer_id)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     withdraw_offer(&pool, &id).await?;
-    emit_changed(&app);
+    emit_changed(peers);
     Ok(())
 }
 

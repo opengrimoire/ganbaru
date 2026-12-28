@@ -13,6 +13,7 @@
 
 use super::CollaborationError;
 use super::scoped::{Caller, ScopeTarget};
+use crate::peers::{PeersStore, SyncServices};
 use ganbaru_collaboration::{
     GrantSource, Member, MemberStatus, PeopleSources, PrivateAdmission, members_of_space,
 };
@@ -25,9 +26,7 @@ use std::collections::HashSet;
 #[cfg(desktop)]
 use super::emit_changed;
 #[cfg(desktop)]
-use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
-#[cfg(desktop)]
-use tauri::{AppHandle, Manager, Runtime};
+use ganbaru_sync_replica::service::SpaceProposal;
 
 /// Whether `member` administers a private channel: its owner, or an active person whose grant
 /// holds every capability of [`Capabilities::CHANNEL_ADMIN`].
@@ -360,7 +359,7 @@ pub(super) async fn sole_admin_channels(
     let project_members = members_of_space(pool, project, now_ms)
         .await
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-    let blocked = crate::people::store::blocked_keys(pool)
+    let blocked = ganbaru_people::store::blocked_keys(pool)
         .await
         .map_err(CollaborationError::Failed)?;
     let mut found = Vec::new();
@@ -494,7 +493,8 @@ async fn private_channel_caller(
     let scope = channel_scope(channel_id)?;
     let caller =
         super::scoped::require_capability(pool, &scope, own, Capabilities::NONE, now_ms).await?;
-    let standing = crate::chat::private_standing::space_standing(pool, &caller.space).await?;
+    let standing =
+        ganbaru_chat_services::private_standing::space_standing(pool, &caller.space).await?;
     if standing.child_membership != Some(ganbaru_sync_contracts::SpaceMembership::Explicit) {
         return Err(CollaborationError::NotChildSpace(
             "the channel is not private".to_string(),
@@ -505,20 +505,20 @@ async fn private_channel_caller(
 
 /// Makes a person of a private channel an admin, or takes admin away from them.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_set_channel_admin<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_set_channel_admin(
+    peers: &SyncServices,
     request: ChannelAdminRequest,
 ) -> Result<(), CollaborationError> {
     let person = super::scoped::parse_person_key(&request.person_key)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
     let caller =
         private_channel_caller(&pool, &request.channel_id, &own, super::scoped::now_ms()).await?;
     let entry = plan_admin_change(&caller, &person, request.admin)?;
-    app.state::<SyncRuntime>()
+    peers
+        .runtime()
         .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
-    emit_changed(&app);
+    emit_changed(peers);
     Ok(())
 }
 
@@ -526,9 +526,8 @@ pub async fn collaboration_set_channel_admin<R: Runtime>(
 /// the caller leaves; the owner steps down, and the sync pass proposes their removal once the
 /// successor's desktop took the anchor.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_leave_private_channel<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_leave_private_channel(
+    peers: &SyncServices,
     request: ChannelLeaveRequest,
 ) -> Result<(), CollaborationError> {
     let successor = request
@@ -536,11 +535,11 @@ pub async fn collaboration_leave_private_channel<R: Runtime>(
         .as_deref()
         .map(super::scoped::parse_person_key)
         .transpose()?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
     let caller =
         private_channel_caller(&pool, &request.channel_id, &own, super::scoped::now_ms()).await?;
-    leave_channel(&app, &caller, successor.as_ref()).await
+    leave_channel(peers, &caller, successor.as_ref()).await
 }
 
 /// The project space whose log binds the private channel `space`.
@@ -565,17 +564,17 @@ async fn bound_project(pool: &SqlitePool, space: &SpaceId) -> Result<SpaceId, Co
 /// Places `succession` in the private channel `space`: the admin grant this device signs, or the
 /// admission of a project member as an admin, which the device key of the channel's anchor signs.
 #[cfg(desktop)]
-async fn place_succession<R: Runtime>(
-    app: &AppHandle<R>,
+async fn place_succession(
+    peers: &SyncServices,
     pool: &SqlitePool,
     space: SpaceId,
     succession: Succession,
 ) -> Result<(), CollaborationError> {
-    let runtime = app.state::<SyncRuntime>();
+    let runtime = peers.runtime();
     let proposal = match succession {
         Succession::Grant(grant) => SpaceProposal::Sign(*grant),
         Succession::Admit(admission) => {
-            let signer = super::private_chat::DeviceSigner::of(app).await?;
+            let signer = super::private_chat::DeviceSigner::of(peers).await?;
             let (_, charter) =
                 super::scoped::space_authorization(pool, &signer.vault_id, space).await?;
             SpaceProposal::Signed(signer.admit(
@@ -587,7 +586,7 @@ async fn place_succession<R: Runtime>(
         }
     };
     super::scoped::place_proposal(
-        &runtime,
+        runtime,
         space,
         proposal,
         "make the successor an admin of the channel",
@@ -600,8 +599,8 @@ async fn place_succession<R: Runtime>(
 /// [`collaboration_leave_private_channel`]. A successor the channel does not list is admitted
 /// as an admin first when they are a project member the caller may add.
 #[cfg(desktop)]
-pub(super) async fn leave_channel<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn leave_channel(
+    peers: &SyncServices,
     caller: &Caller,
     successor: Option<&PersonPublicKey>,
 ) -> Result<(), CollaborationError> {
@@ -616,13 +615,13 @@ pub(super) async fn leave_channel<R: Runtime>(
                     "only an admin of the channel names another".to_string(),
                 ));
             }
-            let pool = crate::contacts::contacts_pool(app).await?;
+            let pool = peers.vault().connect().await?;
             let now_ms = super::scoped::now_ms();
             let project = bound_project(&pool, &caller.space).await?;
             let project_members = members_of_space(&pool, &project, now_ms)
                 .await
                 .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-            let blocked = crate::people::store::blocked_keys(&pool)
+            let blocked = ganbaru_people::store::blocked_keys(&pool)
                 .await
                 .map_err(CollaborationError::Failed)?;
             let candidates = admin_candidates(
@@ -632,7 +631,7 @@ pub(super) async fn leave_channel<R: Runtime>(
                 &blocked,
             );
             let admission = succession(&caller.members, &candidates, person)?;
-            place_succession(app, &pool, caller.space, admission).await?;
+            place_succession(peers, &pool, caller.space, admission).await?;
             let members = members_of_space(&pool, &caller.space, super::scoped::now_ms())
                 .await
                 .map_err(|error| CollaborationError::Failed(error.to_string()))?;
@@ -646,10 +645,10 @@ pub(super) async fn leave_channel<R: Runtime>(
     };
     let caller = admitted.as_ref().unwrap_or(caller);
     let plan = plan_channel_leave(caller, successor)?;
-    let runtime = app.state::<SyncRuntime>();
+    let runtime = peers.runtime();
     if let Some(grant) = plan.grant {
         super::scoped::place_proposal(
-            &runtime,
+            runtime,
             caller.space,
             SpaceProposal::Sign(grant),
             "make the successor an admin of the channel",
@@ -662,14 +661,14 @@ pub(super) async fn leave_channel<R: Runtime>(
             runtime.request_space_proposal(caller.space, SpaceProposal::Sign(*entry))?;
         }
         ChannelExit::StepDown { successor } => {
-            let vault_id = crate::vault::active_vault_id(app)?;
-            crate::sync::sync_files(app, &vault_id)?
+            let vault_id = peers.vault().vault_id()?;
+            crate::sync::sync_files(peers, &vault_id)?
                 .space(&caller.space)
                 .write_step_down(&successor)?;
             runtime.sync_now();
         }
     }
-    emit_changed(app);
+    emit_changed(peers);
     Ok(())
 }
 
@@ -678,20 +677,20 @@ pub(super) async fn leave_channel<R: Runtime>(
 /// channel does not list. Refuses with [`CollaborationError::LastChannelAdmin`] before placing
 /// anything when a channel has none.
 #[cfg(desktop)]
-pub(super) async fn hand_over_channels<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn hand_over_channels(
+    peers: &SyncServices,
     pool: &SqlitePool,
     project: &SpaceId,
     own: &PersonPublicKey,
     successors: &[ChannelSuccessor],
 ) -> Result<(), CollaborationError> {
     let now_ms = super::scoped::now_ms();
-    let people = crate::people::sources::people_sources(pool, None, Some(*project), now_ms)
+    let people = ganbaru_people::sources::people_sources(pool, None, Some(*project), now_ms)
         .await
         .map_err(CollaborationError::Failed)?;
     let channels = sole_admin_channels(pool, project, own, &people, now_ms).await?;
     for (space, succession) in plan_project_leave(&channels, successors)? {
-        place_succession(app, pool, space, succession).await?;
+        place_succession(peers, pool, space, succession).await?;
     }
     Ok(())
 }
@@ -706,21 +705,20 @@ pub struct LeaveBlockersRequest {
 /// The private channels of the space joined through invitation `id` that the caller is the
 /// last admin of, each with the people who could succeed them.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn collaboration_leave_blockers<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_leave_blockers(
+    peers: &PeersStore,
     request: LeaveBlockersRequest,
 ) -> Result<Vec<SoleAdminChannelView>, CollaborationError> {
-    let id = super::commands::parse_invitation_id(&request.id)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let id = super::invitations::parse_invitation_id(&request.id)?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
     let records = crate::contacts::collaboration::load(&pool).await?;
     let join = records
         .joins
         .get(&id)
         .ok_or_else(|| CollaborationError::Refused("no join for this invitation".to_string()))?;
     let now_ms = super::scoped::now_ms();
-    let people = crate::people::sources::people_sources(&pool, None, Some(join.space), now_ms)
+    let people = ganbaru_people::sources::people_sources(&pool, None, Some(join.space), now_ms)
         .await
         .map_err(CollaborationError::Failed)?;
     Ok(

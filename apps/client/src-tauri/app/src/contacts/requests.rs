@@ -2,13 +2,8 @@
 //! writable device, and the local accept, decline, cancel, and block transitions.
 
 use super::card::sign_local_card;
-use super::contacts_pool;
-use crate::people::ContactsError;
-use crate::people::identity::LocalIdentity;
-use crate::people::store::{
-    self, ClosedRequestState, ContactState, NewContact, NewRequest, RequestDirection, RequestRow,
-    RequestState, TrustGrant,
-};
+use crate::peers::SyncServices;
+use crate::peers::background::Job;
 use crate::sync::lan::pairing::random_token;
 use crate::sync::lan::protocol::{
     ContactRequestOutcome, ControlMessage, PROTOCOL_VERSION, unix_time_ms,
@@ -23,8 +18,13 @@ use ganbaru_contacts::{
 };
 #[cfg(any(desktop, test))]
 use ganbaru_contacts::{SIGNATURE_BYTES, decode_nonce, nonces_match, verify};
+use ganbaru_people::ContactsError;
+use ganbaru_people::identity::LocalIdentity;
+use ganbaru_people::store::{
+    self, ClosedRequestState, ContactState, NewContact, NewRequest, RequestDirection, RequestRow,
+    RequestState, TrustGrant,
+};
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Manager, Runtime};
 
 pub(crate) use ganbaru_contacts::REQUEST_TTL_DAYS;
 
@@ -295,29 +295,29 @@ pub(crate) async fn request_state(
 /// The person identity without its key, read from the vault alone. Unauthenticated contact
 /// messages never touch the credential store; only an accepted status reads the key.
 #[cfg(desktop)]
-async fn coordinator_identity<R: Runtime>(
-    app: &AppHandle<R>,
+async fn coordinator_identity(
+    peers: &SyncServices,
     pool: &SqlitePool,
 ) -> Result<Option<LocalIdentity>, String> {
-    if follows_coordinator(app)? {
+    if follows_coordinator(peers)? {
         return Ok(None);
     }
-    let Some(row) = crate::people::identity::load_identity_row(pool).await? else {
+    let Some(row) = ganbaru_people::identity::load_identity_row(pool).await? else {
         return Ok(None);
     };
-    crate::people::identity::identity_from_row(row, None).map(Some)
+    ganbaru_people::identity::identity_from_row(row, None).map(Some)
 }
 
 #[cfg(desktop)]
-pub(crate) async fn receive_request_for_coordinator<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn receive_request_for_coordinator(
+    peers: &SyncServices,
     recipient_card_nonce: &str,
     requester_card: &str,
     request_id: &str,
     signature: &str,
 ) -> Result<PeerReply, String> {
-    let pool = contacts_pool(app).await?;
-    let Some(identity) = coordinator_identity(app, &pool).await? else {
+    let pool = peers.vault().connect().await?;
+    let Some(identity) = coordinator_identity(peers, &pool).await? else {
         return Ok(PeerReply::unavailable());
     };
     receive_request(
@@ -333,15 +333,15 @@ pub(crate) async fn receive_request_for_coordinator<R: Runtime>(
 }
 
 #[cfg(desktop)]
-pub(crate) async fn request_state_for_coordinator<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn request_state_for_coordinator(
+    peers: &SyncServices,
     request_id: &str,
     requester_public_key: &str,
     issued_at_ms: i64,
     signature: &str,
 ) -> Result<PeerReply, String> {
-    let pool = contacts_pool(app).await?;
-    let Some(mut identity) = coordinator_identity(app, &pool).await? else {
+    let pool = peers.vault().connect().await?;
+    let Some(mut identity) = coordinator_identity(peers, &pool).await? else {
         return Ok(PeerReply::unavailable());
     };
     let outcome = request_state(
@@ -364,10 +364,8 @@ pub(crate) async fn request_state_for_coordinator<R: Runtime>(
             recipient_card: None,
         },
         StatusOutcome::Accepted => {
-            identity.key = crate::people::local_person(app)?
-                .key_matching(&identity.public_key)
-                .await?;
-            match sign_local_card(app, &identity).await {
+            identity.key = peers.person().key_matching(&identity.public_key).await?;
+            match sign_local_card(peers, &identity).await {
                 Ok(card) => PeerReply::State {
                     state: ContactRequestOutcome::Accepted,
                     recipient_card: Some(card.text()),
@@ -379,8 +377,8 @@ pub(crate) async fn request_state_for_coordinator<R: Runtime>(
 }
 
 /// Delivers a request to the person whose card text was pasted or scanned, then records it.
-pub(crate) async fn send_request<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn send_request(
+    peers: &SyncServices,
     pool: &SqlitePool,
     identity: &LocalIdentity,
     card_text: &str,
@@ -403,7 +401,7 @@ pub(crate) async fn send_request<R: Runtime>(
         return Err(ContactsError::Failed(message.to_string()));
     }
     let key = identity.signing_key()?;
-    let own_card = sign_local_card(app, identity).await?;
+    let own_card = sign_local_card(peers, identity).await?;
     let request = OutgoingRequest::prepare(
         pool,
         &recipient,
@@ -833,7 +831,7 @@ pub(crate) async fn block_person(
 ) -> Result<(), ContactsError> {
     let person = PersonPublicKey::from_text(public_key)
         .map_err(|error| ContactsError::Failed(format!("public key is invalid: {error}")))?;
-    let own = crate::people::identity::load_identity_row(pool).await?;
+    let own = ganbaru_people::identity::load_identity_row(pool).await?;
     if own.is_some_and(|own| own.public_key == public_key) {
         return Err(ContactsError::Failed(
             "you cannot block yourself".to_string(),
@@ -1100,26 +1098,32 @@ pub(super) async fn apply_status_response(
 
 /// Whether this device follows a pinned coordinator, which delivers and answers contact
 /// requests for the person instead of it.
-pub(crate) fn follows_coordinator<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
-    Ok(app
-        .state::<crate::sync::lan::pairing::PairingManager>()
-        .coordinator_pin()?
-        .is_some())
+pub(crate) fn follows_coordinator(peers: &SyncServices) -> Result<bool, String> {
+    Ok(peers.pairing().coordinator_pin()?.is_some())
 }
 
 /// Runs the background loop that fetches a missing person key on enrolled devices and polls
 /// pending sent requests while this device does not follow a coordinator.
-pub(crate) fn start_request_polling<R: Runtime>(app: AppHandle<R>) {
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(INITIAL_POLL_DELAY).await;
-        loop {
-            let interval = match poll_once(&app).await {
-                Ok(()) => POLL_INTERVAL,
-                Err(()) => BACKOFF_INTERVAL,
-            };
-            tokio::time::sleep(interval).await;
-        }
-    });
+pub(crate) fn start_request_polling(peers: &SyncServices) {
+    let polled = peers.clone();
+    peers.background().start(
+        Job::RequestPolling,
+        peers.vault().runtime(),
+        |mut stop| async move {
+            if !stop.rest(INITIAL_POLL_DELAY).await {
+                return;
+            }
+            loop {
+                let interval = match poll_once(&polled).await {
+                    Ok(()) => POLL_INTERVAL,
+                    Err(()) => BACKOFF_INTERVAL,
+                };
+                if !stop.rest(interval).await {
+                    return;
+                }
+            }
+        },
+    );
 }
 
 /// Closes the pending requests this device may judge. Every device closes rows no reader can
@@ -1137,19 +1141,19 @@ pub(crate) async fn sweep_pending_requests(
     }
 }
 
-async fn poll_once<R: Runtime>(app: &AppHandle<R>) -> Result<(), ()> {
-    super::key_release::try_release(app).await;
-    let Ok(pool) = contacts_pool(app).await else {
+async fn poll_once(peers: &SyncServices) -> Result<(), ()> {
+    super::key_release::try_release(peers).await;
+    let Ok(pool) = peers.vault().connect().await else {
         return Ok(());
     };
-    let follows = follows_coordinator(app).unwrap_or(true);
+    let follows = follows_coordinator(peers).unwrap_or(true);
     if let Err(error) = sweep_pending_requests(&pool, follows, store::now()).await {
         eprintln!("contact request expiry failed: {error}");
     }
     if follows {
         return Ok(());
     }
-    let Ok(Some(identity)) = crate::people::load_identity(app, &pool).await else {
+    let Ok(Some(identity)) = peers.person().load_identity(&pool).await else {
         return Ok(());
     };
     if identity.key.is_none() {

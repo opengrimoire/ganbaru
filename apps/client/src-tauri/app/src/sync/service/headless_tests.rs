@@ -5,8 +5,6 @@ use crate::sync::lan::pairing::CoordinatorContact;
 use crate::sync::lan::pairing::{PairingManager, PinnedCharter};
 use crate::sync::lan::transport::tests::LocalPair;
 use crate::sync::status::{SyncErrorCode, SyncState};
-use crate::vault::process_managers::ProcessManagers;
-use crate::vault::test_support::TestDirectory;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::hooks::{ChangeSink, HookFuture, MaterializeHook};
@@ -31,6 +29,8 @@ use ganbaru_sync_replica::service::{AuthorityAction, AuthorityAnswer};
 use ganbaru_sync_replica::writer::{
     ActiveWriter, FileKeyStore, SuccessorPlan, SyncFiles, SyncKey, create_writer, key_reference,
 };
+use ganbaru_vault::process_managers::ProcessManagers;
+use ganbaru_vault::test_support::TestDirectory;
 use sqlx::SqliteConnection;
 use sqlx::SqlitePool;
 use std::path::Path;
@@ -234,7 +234,7 @@ async fn hub_vault(
         &FileKeyStore::new(
             directory.join("keys"),
             coordinator.clone(),
-            crate::vault::key_protection::test_wrapper(),
+            ganbaru_vault::key_protection::test_wrapper(),
         ),
         SuccessorPlan::default(),
         &anchor.device,
@@ -313,7 +313,7 @@ async fn phone_vault(
     person_pkcs8: &[u8],
     charter: &SignedCharter,
 ) -> PathBuf {
-    let database = crate::vault::test_support::activate_test_vault(
+    let database = ganbaru_vault::test_support::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
@@ -347,9 +347,9 @@ async fn phone_vault(
     drop(conn);
     drop(pool);
     registry.close_all().await.expect("close phone pools");
-    let key_path = crate::people::keys::person_key_path_in(config_dir, VAULT_ID);
-    crate::people::keys::write_key_file(
-        crate::vault::key_protection::test_wrapper().as_ref(),
+    let key_path = ganbaru_people::keys::person_key_path_in(config_dir, VAULT_ID);
+    ganbaru_people::keys::write_key_file(
+        ganbaru_vault::key_protection::test_wrapper().as_ref(),
         &key_path,
         VAULT_ID,
         person_pkcs8,
@@ -772,7 +772,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         &FileKeyStore::new(
             laptop_directory.path().join("keys"),
             LAPTOP_DEVICE.to_string(),
-            crate::vault::key_protection::test_wrapper(),
+            ganbaru_vault::key_protection::test_wrapper(),
         ),
         SuccessorPlan::default(),
         &laptop_key,
@@ -981,7 +981,7 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_removed() {
     let pair = LocalPair::start_with_hub(None).await;
     pair.enroll().await;
     let config_dir = pair.phone_config_dir();
-    crate::vault::test_support::activate_test_vault(
+    ganbaru_vault::test_support::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
@@ -1104,7 +1104,7 @@ async fn enrolled_phone_host(
     let pair = LocalPair::start_with_hub(None).await;
     pair.enroll().await;
     let config_dir = pair.phone_config_dir();
-    crate::vault::test_support::activate_test_vault(
+    ganbaru_vault::test_support::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
@@ -1194,7 +1194,7 @@ async fn a_recorded_vault_key_loss_leaves_sync_and_removes_only_that_vaults_keys
     let lost_person = seal_vault_key(
         wrapper.as_ref(),
         config_dir,
-        crate::vault::key_protection::PERSON_KEY_DIRECTORY,
+        ganbaru_vault::key_protection::PERSON_KEY_DIRECTORY,
         VAULT_ID,
         &format!("person-key:{VAULT_ID}"),
     );

@@ -4,17 +4,18 @@
 use super::*;
 use crate::collaboration::mailbox::{self, PersonMailbox};
 use crate::collaboration::tests::Device;
-use crate::people::identity::LocalIdentity;
 use chrono::TimeZone;
 use ganbaru_collaboration::{
     AnchorAddress, InvitationDraft, InviteeStanding, InviterDevice, InviterStanding,
 };
 use ganbaru_contacts::{CardMailbox, ContactCard, RelayAddress, sign_card};
 use ganbaru_db::test_support::migrated_memory_pool;
+use ganbaru_people::identity::LocalIdentity;
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::{
     AdminKeyPair, Charter, RowKey, ScopeRoot, SpaceId, SpaceKind, sign_charter,
 };
+use ganbaru_sync_replica::service::SyncRuntime;
 use std::cell::Cell;
 
 const NOW: i64 = 1_800_000_000_000;

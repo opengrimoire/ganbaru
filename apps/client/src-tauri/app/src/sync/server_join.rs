@@ -5,11 +5,11 @@
 //! A server dials nobody, so both flows run in reverse over a setup conversation this device opens
 //! with the code the operator printed. No admin key or person key leaves this device.
 
-use super::host::{AppHost, SyncHost};
 use super::service::blocking;
 use super::writer::ensure_device_key;
 use super::{AnsweredKitKeys, CopyProof, JoinedKeys, RECOVERY_KIT_MISMATCH, RecoveryBinding};
-use crate::sync::lan::pairing::{PairingManager, PinnedCharter};
+use crate::peers::{PeersStore, SyncServices};
+use crate::sync::lan::pairing::PinnedCharter;
 use crate::sync::lan::receiver::{ReceiveOutcome, receive_recovered};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{
@@ -25,7 +25,6 @@ use ganbaru_sync_replica::authority::{
 };
 use ganbaru_sync_replica::service::RELAY_LOOPBACK;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager, Runtime};
 
 /// The kind this installation enrolls as.
 const DEVICE_KIND: DeviceKind = if cfg!(mobile) {
@@ -48,25 +47,24 @@ const fn recovered_label(kind: DeviceKind) -> &'static str {
 
 /// Reads the setup code an anchor server printed as a QR code from a grayscale camera frame,
 /// answering its text form so scanning and pasting share one path.
-#[tauri::command]
 pub fn sync_decode_server_qr(width: usize, height: usize, luma: Vec<u8>) -> Result<String, String> {
     AnchorSetupCode::from_qr_luma(width, height, &luma)?.to_text()
 }
 
 /// Opens a setup conversation with the server `code` names.
-pub(super) async fn open<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn open(
+    peers: &PeersStore,
     code: &AnchorSetupCode,
     vault_id: Option<&str>,
 ) -> Result<SetupConnection, AnchorSetupError> {
-    let version = app.package_info().version.to_string();
+    let version = peers.app_version().to_string();
     open_setup(code, &version, vault_id, RELAY_LOOPBACK).await
 }
 
 /// The vault a setup connection's server runs, with the charter this device then pins. Refused
 /// when the server runs nothing yet or that vault is already open here.
-fn served_space<R: Runtime>(
-    app: &AppHandle<R>,
+fn served_space(
+    peers: &SyncServices,
     connection: &SetupConnection,
 ) -> Result<(AnchorSpace, SignedCharter, PersonPublicKey), String> {
     let space = connection
@@ -79,7 +77,7 @@ fn served_space<R: Runtime>(
         person_key: space.person_key.clone(),
     };
     let (charter, person_key) = super::host::charter_trust(&pinned, &space.vault_id)?;
-    if AppHost::of(app).active_vault_id()? == space.vault_id {
+    if peers.vault().vault_id()? == space.vault_id {
         return Err("this vault is already open on this device".to_string());
     }
     Ok((space, charter, person_key))
@@ -87,12 +85,12 @@ fn served_space<R: Runtime>(
 
 /// The enrollment of this installation as an admin of `vault_id`, creating its keys on first
 /// use, with the admin key it holds.
-async fn own_enrollment<R: Runtime>(
-    app: &AppHandle<R>,
+async fn own_enrollment(
+    peers: &SyncServices,
     vault_id: &str,
     label: String,
 ) -> Result<(Enrollment, AdminPublicKey), String> {
-    let store = AppHost::of(app).key_store()?;
+    let store = peers.vault().sync_keys()?;
     let owned_vault_id = vault_id.to_string();
     let (device, admin) = blocking(move || {
         Ok((
@@ -105,7 +103,7 @@ async fn own_enrollment<R: Runtime>(
         ))
     })
     .await?;
-    let pairing = app.state::<PairingManager>();
+    let pairing = peers.pairing();
     let enrollment = Enrollment {
         device_id: pairing.device_id()?,
         device_key: device.public_key(),
@@ -122,24 +120,23 @@ async fn own_enrollment<R: Runtime>(
 /// enrollment discloses it, and the copy opens only when its log names the kit through a key the
 /// server answered. A copy that failed after the enrollment is repeated with a fresh code and the
 /// same kit.
-#[tauri::command]
 pub async fn sync_recover_through_server(
-    app: AppHandle,
+    peers: &SyncServices,
     code: String,
     kit: String,
 ) -> Result<ReceiveOutcome, String> {
     let kit = KitCode::new(kit);
     let kit_keys = kit_public_keys(&kit)?;
     let code = AnchorSetupCode::from_text(code.trim())?;
-    let mut connection = open(&app, &code, None)
+    let mut connection = open(peers, &code, None)
         .await
         .map_err(|error| error.to_string())?;
-    let (space, charter, person_key) = served_space(&app, &connection)?;
+    let (space, charter, person_key) = served_space(peers, &connection)?;
     let answered = server_names_kit(&space, &kit_keys)?;
-    let files = AppHost::of(&app).sync_files(&space.vault_id)?;
+    let files = peers.vault().sync_files(&space.vault_id)?;
     if !files.server_sync_path().exists() {
         let label = RECOVERED_DEVICE_LABEL.to_string();
-        let (enrollment, admin_key) = own_enrollment(&app, &space.vault_id, label).await?;
+        let (enrollment, admin_key) = own_enrollment(peers, &space.vault_id, label).await?;
         let proposal = recovery_enrollment(
             charter.charter.space,
             charter.hash(),
@@ -163,7 +160,7 @@ pub async fn sync_recover_through_server(
             answered,
         },
     };
-    receive_recovered(app, setup_target(&code), space.vault_id, binding).await
+    receive_recovered(peers, setup_target(&code), space.vault_id, binding).await
 }
 
 /// Refusal of a join the server holds until the vault's anchor collects it. The webview maps it
@@ -177,24 +174,23 @@ pub(crate) const JOIN_WAITING_FOR_ANCHOR: &str =
 /// certificate. The copy opens only when its log verifies under the charter the server answered
 /// and enrolls this device with the keys it joined with. A copy that failed after the
 /// enrollment, or a join the server holds for its anchor, is repeated with a fresh code.
-#[tauri::command]
 pub async fn sync_join_through_server(
-    app: AppHandle,
+    peers: &SyncServices,
     code: String,
 ) -> Result<ReceiveOutcome, String> {
     let code = AnchorSetupCode::from_text(code.trim())?;
-    let mut connection = open(&app, &code, None)
+    let mut connection = open(peers, &code, None)
         .await
         .map_err(|error| error.to_string())?;
-    let (space, charter, person_key) = served_space(&app, &connection)?;
+    let (space, charter, person_key) = served_space(peers, &connection)?;
     let label = crate::sync::lan::suggested_device_label();
-    let (enrollment, admin_key) = own_enrollment(&app, &space.vault_id, label.clone()).await?;
+    let (enrollment, admin_key) = own_enrollment(peers, &space.vault_id, label.clone()).await?;
     let joined = JoinedKeys {
         device_id: enrollment.device_id.clone(),
         device_key: enrollment.device_key,
         admin_key,
     };
-    let files = AppHost::of(&app).sync_files(&space.vault_id)?;
+    let files = peers.vault().sync_files(&space.vault_id)?;
     if !files.server_sync_path().exists() {
         let request = JoinRequest {
             device_id: enrollment.device_id,
@@ -219,7 +215,7 @@ pub async fn sync_join_through_server(
         person_key,
         proof: CopyProof::Joined(joined),
     };
-    receive_recovered(app, setup_target(&code), space.vault_id, binding).await
+    receive_recovered(peers, setup_target(&code), space.vault_id, binding).await
 }
 
 /// The kit keys `space` answered, refused unless one of them is the admin key of `kit`. A server

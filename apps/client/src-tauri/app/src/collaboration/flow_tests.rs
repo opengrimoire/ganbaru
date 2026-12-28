@@ -14,17 +14,17 @@ use super::scoped::{
     transfer_ownership, withdraw_pending,
 };
 use crate::contacts::collaboration as records_store;
-use crate::people::sources::people_sources;
 use crate::sync::host::{HeadlessHost, SyncHost};
-use crate::vault::process_managers::ProcessManagers;
-use crate::vault::test_support::TestDirectory;
 use ganbaru_collaboration::{ChildSpaces, IssuedState, ShareableScopes};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, RelayAddress};
 use ganbaru_db::DatabasePoolRegistry;
+use ganbaru_people::sources::people_sources;
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair, ScopeKind};
 use ganbaru_sync_replica::service::test_support::run_pass;
 use ganbaru_sync_replica::service::{SpaceProposal, SyncRuntime};
+use ganbaru_vault::process_managers::ProcessManagers;
+use ganbaru_vault::test_support::TestDirectory;
 use sqlx::SqlitePool;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,7 +42,7 @@ pub(super) const MAX_PASSES: usize = 20;
 
 /// An unsynced coordinator vault in `config_dir` holding the person identity and one project.
 pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyPair) {
-    let database = crate::vault::test_support::activate_test_vault(
+    let database = ganbaru_vault::test_support::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
@@ -68,9 +68,9 @@ pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: 
     add_project(&pool, "shared").await;
     drop(pool);
     registry.close_all().await.expect("close vault pools");
-    crate::people::keys::write_key_file(
-        crate::vault::key_protection::test_wrapper().as_ref(),
-        &crate::people::keys::person_key_path_in(config_dir, VAULT_ID),
+    ganbaru_people::keys::write_key_file(
+        ganbaru_vault::key_protection::test_wrapper().as_ref(),
+        &ganbaru_people::keys::person_key_path_in(config_dir, VAULT_ID),
         VAULT_ID,
         person_pkcs8,
     )
@@ -250,7 +250,7 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
         .expect("device key");
     let (device_id, tls) = host.pairing().identity().expect("pairing identity");
     let now = chrono::Utc::now().timestamp_millis();
-    let certificate = super::commands::desktop_certificate(
+    let certificate = super::invitations::desktop_certificate(
         &alice,
         device_id,
         &device,
@@ -756,7 +756,7 @@ async fn invite(
         .expect("device key");
     let (device_id, tls) = host.pairing().identity().expect("pairing identity");
     let now = chrono::Utc::now().timestamp_millis();
-    let certificate = super::commands::desktop_certificate(
+    let certificate = super::invitations::desktop_certificate(
         alice,
         device_id,
         &device,

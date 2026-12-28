@@ -7,9 +7,13 @@
 //! window toolkit. A host pauses the owner before it replaces the vault and resumes it afterwards.
 
 #[cfg(desktop)]
+pub mod idle;
+#[cfg(desktop)]
 pub mod overlay;
 mod runtime;
 mod surroundings;
+#[cfg(desktop)]
+pub mod system_command;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub mod test_support;
 

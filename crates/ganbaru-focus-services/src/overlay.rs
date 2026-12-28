@@ -1,5 +1,9 @@
 //! What a Focus overlay shows and when it may open or close, without the windows that show it.
 
+pub mod screensaver;
+#[cfg(target_os = "linux")]
+pub mod shortcuts;
+
 use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

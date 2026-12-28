@@ -1,5 +1,6 @@
 //! Native Focus overlay windows: break, idle, and completion surfaces with focus enforcement.
 
+use ganbaru_focus_services::overlay::screensaver;
 use ganbaru_focus_services::overlay::{
     CompletionScope as PomodoroCompletionScope, OverlayColor, OverlayLifecycle, OverlayVisualState,
     completion_visual_state_from_kind, normalize_break_end_esc_presses,
@@ -8,9 +9,6 @@ use ganbaru_focus_services::overlay::{
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, window::Color};
-
-#[cfg(target_os = "linux")]
-use crate::system_command::{fixed_command_output, fixed_command_status};
 
 mod enforcement;
 #[cfg(target_os = "linux")]
@@ -34,63 +32,6 @@ where
     .map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?
 }
-
-/// Inhibit the screensaver and idle state over D-Bus, returning the cookie needed to release it.
-#[cfg(target_os = "linux")]
-fn screensaver_inhibit() -> Option<u32> {
-    let stdout = fixed_command_output(
-        "gdbus",
-        &[
-            "call",
-            "--session",
-            "--dest",
-            "org.freedesktop.ScreenSaver",
-            "--object-path",
-            "/org/freedesktop/ScreenSaver",
-            "--method",
-            "org.freedesktop.ScreenSaver.Inhibit",
-            "Ganbaru",
-            "Break timer active",
-        ],
-        1024,
-    )
-    .ok()?;
-
-    // Output format: "(uint32 1234,)"
-    stdout
-        .trim()
-        .strip_prefix("(uint32 ")?
-        .strip_suffix(",)")?
-        .parse::<u32>()
-        .ok()
-}
-
-#[cfg(target_os = "linux")]
-fn screensaver_uninhibit(cookie: u32) {
-    let cookie = cookie.to_string();
-    let _ = fixed_command_status(
-        "gdbus",
-        &[
-            "call",
-            "--session",
-            "--dest",
-            "org.freedesktop.ScreenSaver",
-            "--object-path",
-            "/org/freedesktop/ScreenSaver",
-            "--method",
-            "org.freedesktop.ScreenSaver.UnInhibit",
-            &cookie,
-        ],
-    );
-}
-
-#[cfg(not(target_os = "linux"))]
-fn screensaver_inhibit() -> Option<u32> {
-    None
-}
-
-#[cfg(not(target_os = "linux"))]
-fn screensaver_uninhibit(_cookie: u32) {}
 
 pub(crate) const POMODORO_OVERLAY_MAIN_LABEL: &str = "pomodoro-overlay-main";
 #[cfg(target_os = "linux")]
@@ -238,9 +179,9 @@ impl PomodoroOverlayState {
             block_system_shortcuts,
         );
 
-        if let Some(cookie) = screensaver_inhibit() {
+        if let Some(cookie) = screensaver::inhibit() {
             enforcement.push_cleanup(move || {
-                screensaver_uninhibit(cookie);
+                screensaver::uninhibit(cookie);
                 Ok(())
             });
         }

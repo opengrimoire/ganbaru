@@ -7,6 +7,12 @@
 //! media, and the endpoint of the browser tabs. The host supplies windows, media controls, and
 //! platform players, so this crate has no window toolkit.
 
+#[cfg(not(target_os = "ios"))]
+pub mod artwork_files;
+#[cfg(not(target_os = "ios"))]
+pub mod interchange_files;
+#[cfg(not(target_os = "ios"))]
+pub mod media_folder;
 #[cfg(desktop)]
 pub mod media_server;
 pub mod path_authority;

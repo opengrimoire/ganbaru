@@ -1,23 +1,31 @@
 #[cfg(desktop)]
 use crate::native_dialogs::with_file_dialog;
 #[cfg(desktop)]
-use base64::{Engine as _, engine::general_purpose};
+use ganbaru_music_services::artwork_files::{image_data_url, read_bounded_artwork};
 #[cfg(desktop)]
-use ganbaru_music_services::path_authority::MusicPathKind;
-#[cfg(desktop)]
-use handles::{authorize, grant_path};
+use ganbaru_music_services::interchange_files::read_music_import;
 #[cfg(not(target_os = "ios"))]
-use serde::{Deserialize, Serialize};
+use ganbaru_music_services::interchange_files::{IMPORT_EXTENSIONS, MusicExport};
+#[cfg(not(target_os = "ios"))]
+use ganbaru_music_services::media_folder::MediaFolderSelection;
 #[cfg(desktop)]
-use std::{
-    collections::VecDeque,
-    fs,
-    path::{Path, PathBuf},
+use ganbaru_music_services::media_folder::{
+    detect_non_empty_media_folder, existing_music_start_directory, scan_media_folder_with_cancel,
 };
 #[cfg(desktop)]
+use ganbaru_music_services::path_authority::MusicPathKind;
+#[cfg(target_os = "android")]
+use ganbaru_music_services::{
+    artwork_files::decode_image_data_url,
+    interchange_files::MAX_INTERCHANGE_BYTES,
+    media_folder::{MAX_MEDIA_FOLDER_FILES, MediaFolderTrack},
+};
+#[cfg(desktop)]
+use handles::{authorize, grant_path};
+#[cfg(desktop)]
 use std::{
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
 };
 #[cfg(desktop)]
 use tauri::Manager;
@@ -45,79 +53,16 @@ pub(crate) mod spotify;
 pub(crate) mod youtube;
 
 #[cfg(desktop)]
-use ganbaru_music_library::artwork::{
-    ArtworkFolderCache, ArtworkImage, extract_embedded_artwork, find_track_artwork,
-    read_artwork_file,
-};
+use ganbaru_music_library::artwork::{ArtworkImage, extract_embedded_artwork, read_artwork_file};
 #[cfg(not(target_os = "ios"))]
 use ganbaru_music_library::managed_artwork;
 #[cfg(desktop)]
-use ganbaru_music_library::media::{MEDIA_EXTENSIONS, is_supported_media_path};
+use ganbaru_music_library::media::MEDIA_EXTENSIONS;
 
-#[cfg(not(target_os = "ios"))]
-const MAX_MEDIA_FOLDER_FILES: usize = 5_000;
 #[cfg(target_os = "android")]
 const MAX_ARTWORK_BYTES: u64 = 12 * 1024 * 1024;
-#[cfg(not(target_os = "ios"))]
-const MAX_INTERCHANGE_BYTES: u64 = 8 * 1024 * 1024;
 #[cfg(desktop)]
 static MEDIA_FOLDER_SCAN_GENERATION: AtomicU64 = AtomicU64::new(0);
-
-#[cfg(desktop)]
-fn replace_music_export_file(path: &Path, contents: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| "music export path has no parent".to_string())?;
-    let file_name = path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("music-export");
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| format!("system clock is invalid: {error}"))?
-        .as_nanos();
-    let temporary = parent.join(format!(".{file_name}.{nonce}.tmp"));
-    let backup = parent.join(format!(".{file_name}.{nonce}.bak"));
-    fs::write(&temporary, contents)
-        .map_err(|error| format!("failed to write music export: {error}"))?;
-    let had_existing = path.exists();
-    if had_existing {
-        if let Err(error) = fs::rename(path, &backup) {
-            let _ = fs::remove_file(&temporary);
-            return Err(format!("failed to prepare existing music export: {error}"));
-        }
-    }
-    if let Err(error) = fs::rename(&temporary, path) {
-        let _ = fs::remove_file(&temporary);
-        if had_existing {
-            let _ = fs::rename(&backup, path);
-        }
-        return Err(format!("failed to finish music export: {error}"));
-    }
-    if had_existing {
-        let _ = fs::remove_file(backup);
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "ios"))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MediaFolderTrack {
-    pub path: String,
-    pub title: String,
-    pub artwork_path: Option<String>,
-}
-
-#[cfg(not(target_os = "ios"))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MediaFolderSelection {
-    pub folder_path: String,
-    pub display_name: Option<String>,
-    pub tracks: Vec<MediaFolderTrack>,
-    pub truncated: bool,
-}
 
 #[cfg(desktop)]
 #[tauri::command]
@@ -199,49 +144,6 @@ pub async fn music_detect_default_folder(
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn music_detect_default_folder() -> Result<Option<MediaFolderSelection>, String> {
-    Ok(None)
-}
-
-#[cfg(desktop)]
-fn detect_non_empty_media_folder(folder: &Path) -> Result<Option<MediaFolderSelection>, String> {
-    require_absolute_directory(folder)?;
-    let mut queue = VecDeque::from([folder.to_path_buf()]);
-    while let Some(directory) = queue.pop_front() {
-        let entries = fs::read_dir(&directory).map_err(|error| {
-            format!(
-                "failed to read media folder '{}': {error}",
-                directory.display()
-            )
-        })?;
-        for entry in entries {
-            let entry =
-                entry.map_err(|error| format!("failed to read media folder entry: {error}"))?;
-            let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .map_err(|error| format!("failed to inspect '{}': {error}", path.display()))?;
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() {
-                queue.push_back(path);
-            } else if file_type.is_file() && is_supported_media_path(&path) {
-                return Ok(Some(MediaFolderSelection {
-                    folder_path: folder.to_string_lossy().into_owned(),
-                    display_name: folder
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .map(str::to_string),
-                    tracks: vec![MediaFolderTrack {
-                        title: media_title_from_path(&path),
-                        path: path.to_string_lossy().into_owned(),
-                        artwork_path: None,
-                    }],
-                    truncated: true,
-                }));
-            }
-        }
-    }
     Ok(None)
 }
 
@@ -376,23 +278,6 @@ pub async fn music_pick_artwork_file(app: tauri::AppHandle) -> Result<Option<Str
         .map_err(|error| format!("artwork import task failed: {error}"))?
 }
 
-/// Decodes the base64 payload of an image data URL.
-#[cfg(target_os = "android")]
-fn decode_image_data_url(data_url: &str) -> Result<Vec<u8>, String> {
-    use base64::{Engine as _, engine::general_purpose};
-
-    let (header, payload) = data_url
-        .strip_prefix("data:")
-        .and_then(|rest| rest.split_once(','))
-        .ok_or_else(|| "selected artwork is not an image".to_string())?;
-    if !header.ends_with(";base64") {
-        return Err("selected artwork is not an image".to_string());
-    }
-    general_purpose::STANDARD
-        .decode(payload)
-        .map_err(|error| format!("selected artwork could not be decoded: {error}"))
-}
-
 /// Copies verified image bytes into the Music artwork class of the active vault and returns
 /// the managed reference.
 #[cfg(not(target_os = "ios"))]
@@ -411,17 +296,9 @@ pub async fn music_artwork_asset_data_url(
     app: tauri::AppHandle,
     reference: String,
 ) -> Result<String, String> {
-    use base64::{Engine as _, engine::general_purpose};
-
     let vault_root = crate::vault::active_vault_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let artwork = managed_artwork::read_artwork(&vault_root, &reference)
-            .map_err(|error| error.to_string())?;
-        Ok(format!(
-            "data:{};base64,{}",
-            artwork.content_type,
-            general_purpose::STANDARD.encode(artwork.bytes)
-        ))
+        ganbaru_music_services::artwork_files::managed_artwork_data_url(&vault_root, &reference)
     })
     .await
     .map_err(|error| format!("artwork loading task failed: {error}"))?
@@ -437,7 +314,7 @@ pub async fn music_pick_and_read_interchange_file(
             app.dialog()
                 .file()
                 .set_title("Import music playlists")
-                .add_filter("Music playlists", &["json", "m3u8", "m3u"])
+                .add_filter("Music playlists", &IMPORT_EXTENSIONS)
                 .blocking_pick_file()
         })
         .map(dialog_path)
@@ -445,29 +322,7 @@ pub async fn music_pick_and_read_interchange_file(
         else {
             return Ok(None);
         };
-        let extension = path
-            .extension()
-            .and_then(|value| value.to_str())
-            .map(str::to_ascii_lowercase);
-        if !matches!(extension.as_deref(), Some("json" | "m3u8" | "m3u")) {
-            return Err("music import must use .json, .m3u8, or .m3u".to_string());
-        }
-        let metadata = fs::metadata(&path)
-            .map_err(|error| format!("failed to inspect music import: {error}"))?;
-        if metadata.len() > MAX_INTERCHANGE_BYTES {
-            return Err("music import exceeds the 8 MB safety limit".to_string());
-        }
-        use std::io::Read;
-        let mut bytes = Vec::new();
-        fs::File::open(&path)
-            .and_then(|file| file.take(MAX_INTERCHANGE_BYTES + 1).read_to_end(&mut bytes))
-            .map_err(|error| format!("failed to read music import: {error}"))?;
-        if bytes.len() as u64 > MAX_INTERCHANGE_BYTES {
-            return Err("music import exceeds the 8 MB safety limit".to_string());
-        }
-        String::from_utf8(bytes)
-            .map(Some)
-            .map_err(|error| format!("failed to read UTF-8 music import: {error}"))
+        read_music_import(&path).map(Some)
     })
     .await
     .map_err(|error| format!("music import picker failed: {error}"))?
@@ -482,7 +337,7 @@ pub async fn music_pick_and_read_interchange_file(
 
     app.mobile_documents().pick_utf8_document_matching(
         MAX_INTERCHANGE_BYTES,
-        &["json", "m3u8", "m3u"],
+        &IMPORT_EXTENSIONS,
         &[
             "application/json",
             "application/vnd.apple.mpegurl",
@@ -501,22 +356,14 @@ pub async fn music_pick_and_write_interchange_file(
     contents: String,
     format: String,
 ) -> Result<bool, String> {
-    if contents.len() as u64 > MAX_INTERCHANGE_BYTES {
-        return Err("music export exceeds the 8 MB safety limit".to_string());
-    }
-    let (extension, label) = match format.as_str() {
-        "json" => ("json", "Ganbaru music JSON"),
-        "m3u8" => ("m3u8", "UTF-8 M3U playlist"),
-        _ => return Err("unsupported music export format".to_string()),
-    };
-    let file_name = music_interchange_file_name(&default_name, extension)?;
+    let export = MusicExport::new(&default_name, contents, &format)?;
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = with_file_dialog(|| {
             app.dialog()
                 .file()
                 .set_title("Export music playlists")
-                .set_file_name(file_name)
-                .add_filter(label, &[extension])
+                .set_file_name(&export.file_name)
+                .add_filter(export.label, &[export.extension])
                 .blocking_save_file()
         })
         .map(dialog_path)
@@ -524,16 +371,7 @@ pub async fn music_pick_and_write_interchange_file(
         else {
             return Ok(false);
         };
-        if path
-            .extension()
-            .and_then(|value| value.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-            != Some(extension)
-        {
-            return Err(format!("music export path must end in .{extension}"));
-        }
-        replace_music_export_file(&path, contents.as_bytes())?;
+        export.write_to(&path)?;
         Ok(true)
     })
     .await
@@ -550,43 +388,16 @@ pub async fn music_pick_and_write_interchange_file(
 ) -> Result<bool, String> {
     use ganbaru_mobile_documents::MobileDocumentsExt;
 
-    if contents.len() as u64 > MAX_INTERCHANGE_BYTES {
-        return Err("music export exceeds the 8 MB safety limit".to_string());
-    }
-    let (extension, mime_type) = match format.as_str() {
-        "json" => ("json", "application/json"),
-        "m3u8" => ("m3u8", "application/vnd.apple.mpegurl"),
-        _ => return Err("unsupported music export format".to_string()),
-    };
-    let file_name = music_interchange_file_name(&default_name, extension)?;
+    let export = MusicExport::new(&default_name, contents, &format)?;
     app.mobile_documents().save_utf8_download_with_type(
-        &file_name,
-        &contents,
+        &export.file_name,
+        &export.contents,
         MAX_INTERCHANGE_BYTES,
-        &[extension],
-        mime_type,
+        &[export.extension],
+        export.mime_type,
         "music playlist",
     )?;
     Ok(true)
-}
-
-#[cfg(not(target_os = "ios"))]
-fn music_interchange_file_name(default_name: &str, extension: &str) -> Result<String, String> {
-    let safe_stem = default_name
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || matches!(character, ' ' | '-' | '_') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
-    let safe_stem = safe_stem.trim().trim_end_matches('.');
-    if safe_stem.is_empty() {
-        return Err("music export file name is required".to_string());
-    }
-    Ok(format!("{safe_stem}.{extension}"))
 }
 
 #[cfg(desktop)]
@@ -640,40 +451,12 @@ pub async fn music_embedded_artwork_data_url(
 
 #[cfg(desktop)]
 fn artwork_data_url(artwork: &ArtworkImage) -> String {
-    format!(
-        "data:{};base64,{}",
-        artwork.content_type,
-        general_purpose::STANDARD.encode(&artwork.bytes)
-    )
-}
-
-/// Reads at most `limit` bytes from one open handle, so a file that grows or is swapped after
-/// authorization cannot force an unbounded read.
-#[cfg(desktop)]
-fn read_bounded_artwork(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let file = fs::File::open(path).map_err(|error| format!("failed to read artwork: {error}"))?;
-    let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("failed to read artwork: {error}"))?;
-    if bytes.len() as u64 > limit {
-        return Err(format!(
-            "artwork file exceeds the {} MB display limit",
-            limit / (1024 * 1024)
-        ));
-    }
-    Ok(bytes)
+    image_data_url(&artwork.content_type, &artwork.bytes)
 }
 
 #[cfg(desktop)]
 fn music_folder_start_directory(app: &tauri::AppHandle) -> Option<PathBuf> {
     existing_music_start_directory(app.path().audio_dir().ok())
-}
-
-#[cfg(desktop)]
-fn existing_music_start_directory(candidate: Option<PathBuf>) -> Option<PathBuf> {
-    candidate.filter(|path| path.is_dir())
 }
 
 #[cfg(desktop)]
@@ -685,79 +468,6 @@ pub async fn music_reveal_local_file(app: tauri::AppHandle, path: String) -> Res
     })
     .await
     .map_err(|error| format!("media file location task failed: {error}"))?
-}
-
-#[cfg(test)]
-fn scan_media_folder(folder: &Path) -> Result<MediaFolderSelection, String> {
-    scan_media_folder_with_cancel(folder, || false)
-}
-
-#[cfg(desktop)]
-fn scan_media_folder_with_cancel(
-    folder: &Path,
-    is_cancelled: impl Fn() -> bool,
-) -> Result<MediaFolderSelection, String> {
-    require_absolute_directory(folder)?;
-    let mut queue = VecDeque::from([folder.to_path_buf()]);
-    let mut tracks = Vec::new();
-    let mut truncated = false;
-    let mut artwork_cache = ArtworkFolderCache::default();
-
-    while let Some(directory) = queue.pop_front() {
-        if is_cancelled() {
-            truncated = true;
-            break;
-        }
-        let mut entries = fs::read_dir(&directory)
-            .map_err(|e| format!("failed to read media folder '{}': {e}", directory.display()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("failed to read media folder entry: {e}"))?;
-        entries.sort_by_key(|entry| entry.path());
-        for entry in entries {
-            if is_cancelled() {
-                truncated = true;
-                break;
-            }
-            let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .map_err(|e| format!("failed to inspect '{}': {e}", path.display()))?;
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() {
-                queue.push_back(path);
-                continue;
-            }
-            if !file_type.is_file() || !is_supported_media_path(&path) {
-                continue;
-            }
-            let artwork_path = find_track_artwork(&path, folder, &mut artwork_cache);
-            tracks.push(MediaFolderTrack {
-                title: media_title_from_path(&path),
-                path: path.to_string_lossy().to_string(),
-                artwork_path: artwork_path.map(|path| path.to_string_lossy().to_string()),
-            });
-            if tracks.len() >= MAX_MEDIA_FOLDER_FILES {
-                truncated = true;
-                break;
-            }
-        }
-        if truncated {
-            break;
-        }
-    }
-
-    tracks.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(MediaFolderSelection {
-        folder_path: folder.to_string_lossy().to_string(),
-        display_name: folder
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(str::to_string),
-        tracks,
-        truncated,
-    })
 }
 
 /// Shows a native file picker and grants the chosen file on this device.
@@ -780,20 +490,6 @@ fn pick_granted_file(
 fn dialog_path(path: FilePath) -> Result<PathBuf, String> {
     path.into_path()
         .map_err(|e| format!("selected path is not a local folder: {e}"))
-}
-
-#[cfg(desktop)]
-fn require_absolute_directory(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err("media folder path must be absolute".to_string());
-    }
-    let metadata =
-        fs::metadata(path).map_err(|e| format!("failed to inspect media folder: {e}"))?;
-    if metadata.is_dir() {
-        Ok(())
-    } else {
-        Err("selected media path must be a folder".to_string())
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -838,19 +534,10 @@ where
         .map_err(|e| format!("open media file location: {e}"))
 }
 
-#[cfg(desktop)]
-fn media_title_from_path(path: &Path) -> String {
-    path.file_stem()
-        .and_then(|value| value.to_str())
-        .filter(|value| !value.is_empty())
-        .unwrap_or("Untitled media")
-        .to_string()
-}
-
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     /// Returns the source of the first function named `name`, from its header line to its
     /// closing brace at column zero.
@@ -891,153 +578,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn media_title_omits_file_extension() {
-        assert_eq!(
-            media_title_from_path(Path::new("/music/focus.flac")),
-            "focus"
-        );
-    }
-
-    #[test]
-    fn music_folder_start_directory_uses_only_existing_directories() {
-        let root = unique_temporary_dir("ganbaru-music-start-dir");
-        let music_dir = root.join("localized-audio");
-        let file_path = root.join("not-a-directory");
-        fs::create_dir_all(&music_dir).unwrap();
-        fs::write(&file_path, []).unwrap();
-
-        assert_eq!(
-            existing_music_start_directory(Some(music_dir.clone())),
-            Some(music_dir)
-        );
-        assert_eq!(existing_music_start_directory(Some(file_path)), None);
-        assert_eq!(existing_music_start_directory(None), None);
-
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn automatic_music_folder_detection_stops_after_the_first_supported_file() {
-        let root = unique_temporary_dir("ganbaru-music-detection");
-        fs::create_dir_all(root.join("album")).unwrap();
-        fs::write(root.join("notes.txt"), []).unwrap();
-        assert!(detect_non_empty_media_folder(&root).unwrap().is_none());
-        fs::write(root.join("album/track.flac"), []).unwrap();
-        fs::write(root.join("album/second.mp3"), []).unwrap();
-
-        let detected = detect_non_empty_media_folder(&root).unwrap().unwrap();
-        assert_eq!(detected.tracks.len(), 1);
-        assert!(detected.truncated);
-        assert!(detected.tracks[0].artwork_path.is_none());
-
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn media_folder_scan_returns_deterministic_partial_results_on_cancellation() {
-        use std::cell::Cell;
-
-        let root = unique_temporary_dir("ganbaru-music-cancel");
-        fs::create_dir_all(&root).unwrap();
-        for name in ["c.mp3", "a.mp3", "b.mp3"] {
-            fs::write(root.join(name), []).unwrap();
-        }
-        let checks = Cell::new(0usize);
-        let result = scan_media_folder_with_cancel(&root, || {
-            let next = checks.get() + 1;
-            checks.set(next);
-            next > 3
-        })
-        .unwrap();
-
-        assert!(result.truncated);
-        assert_eq!(result.tracks.len(), 2);
-        assert!(result.tracks[0].path.ends_with("a.mp3"));
-        assert!(result.tracks[1].path.ends_with("b.mp3"));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn media_folder_scan_handles_deep_trees_without_recursion() {
-        let root = unique_temporary_dir("ganbaru-music-deep");
-        let mut directory = root.clone();
-        for index in 0..128 {
-            directory = directory.join(format!("d{index}"));
-            fs::create_dir_all(&directory).unwrap();
-        }
-        fs::write(directory.join("deep.mp3"), []).unwrap();
-
-        let result = scan_media_folder(&root).unwrap();
-        assert_eq!(result.tracks.len(), 1);
-        assert!(!result.truncated);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn media_folder_scan_does_not_follow_symlinks() {
-        use std::os::unix::fs::symlink;
-
-        let root = unique_temporary_dir("ganbaru-music-symlink");
-        let outside = unique_temporary_dir("ganbaru-music-outside");
-        fs::create_dir_all(&root).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("outside.mp3"), []).unwrap();
-        symlink(&outside, root.join("linked")).unwrap();
-
-        let result = scan_media_folder(&root).unwrap();
-        assert!(result.tracks.is_empty());
-        fs::remove_dir_all(root).unwrap();
-        fs::remove_dir_all(outside).unwrap();
-    }
-
-    #[test]
-    fn media_folder_scan_stops_at_five_thousand_tracks() {
-        let root = unique_temporary_dir("ganbaru-music-cap");
-        fs::create_dir_all(&root).unwrap();
-        for index in 0..=MAX_MEDIA_FOLDER_FILES {
-            fs::write(root.join(format!("{index:05}.mp3")), []).unwrap();
-        }
-
-        let result = scan_media_folder(&root).unwrap();
-        assert_eq!(result.tracks.len(), MAX_MEDIA_FOLDER_FILES);
-        assert!(result.truncated);
-        fs::remove_dir_all(root).unwrap();
-    }
-
     #[cfg(windows)]
     #[test]
     fn windows_reveal_resolves_the_path_as_data_instead_of_a_command_line() {
-        let missing = unique_temporary_dir("ganbaru-reveal").join(r#"a,b",c.mp3"#);
+        let missing = std::env::temp_dir()
+            .join("ganbaru-reveal")
+            .join(r#"a,b",c.mp3"#);
         assert!(reveal_local_file(&missing).is_err());
-    }
-
-    #[test]
-    fn artwork_data_url_reads_at_most_the_limit_from_one_handle() {
-        let directory = unique_temporary_dir("ganbaru-artwork-bound");
-        fs::create_dir_all(&directory).unwrap();
-        let fits = directory.join("fits.png");
-        let grown = directory.join("grown.png");
-        fs::write(&fits, [7_u8; 16]).unwrap();
-        fs::write(&grown, [7_u8; 17]).unwrap();
-
-        assert_eq!(read_bounded_artwork(&fits, 16).unwrap().len(), 16);
-        assert!(read_bounded_artwork(&grown, 16).is_err());
-        #[cfg(unix)]
-        {
-            let endless = directory.join("endless.png");
-            std::os::unix::fs::symlink("/dev/zero", &endless).unwrap();
-            assert!(read_bounded_artwork(&endless, 16).is_err());
-        }
-        fs::remove_dir_all(&directory).unwrap();
-    }
-
-    fn unique_temporary_dir(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("{name}-{nanos}"))
     }
 }

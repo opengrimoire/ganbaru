@@ -7,8 +7,6 @@ use tauri::{AppHandle, Runtime};
 pub(crate) mod commands;
 pub(crate) mod handles;
 #[cfg(desktop)]
-pub(crate) mod idle;
-#[cfg(desktop)]
 pub(crate) mod overlay;
 #[cfg(desktop)]
 pub(crate) use ganbaru_focus_services::FocusNativeContext;

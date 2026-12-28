@@ -188,7 +188,7 @@ impl FocusSurroundings for AppSurroundings {
 
     #[cfg(desktop)]
     fn read_presence(&self) -> Presence {
-        let status = crate::pomodoro::idle::focus_idle_status();
+        let status = ganbaru_focus_services::idle::focus_idle_status();
         Presence {
             idle_ms: status.idle_ms,
             webcam_in_use: status.webcam_in_use,

@@ -12,9 +12,12 @@ use crate::system_command::fixed_command_output;
 #[cfg(target_os = "macos")]
 use crate::system_command::fixed_command_status;
 
+/// Local evidence of presence on a desktop.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct IdleStatus {
+    /// Time since the last input, when the desktop reports it.
     pub idle_ms: Option<u64>,
+    /// Whether another process holds a camera open.
     pub webcam_in_use: bool,
 }
 
@@ -91,8 +94,9 @@ fn linux_idle_time_ms() -> Option<u64> {
     None
 }
 
+/// Reads how long the person has been away and whether a camera is in use.
 #[cfg(target_os = "linux")]
-pub(crate) fn focus_idle_status() -> IdleStatus {
+pub fn focus_idle_status() -> IdleStatus {
     IdleStatus {
         idle_ms: linux_idle_time_ms(),
         webcam_in_use: is_webcam_in_use(),
@@ -145,8 +149,9 @@ fn is_webcam_in_use_windows() -> bool {
         > 0
 }
 
+/// Reads how long the person has been away and whether a camera is in use.
 #[cfg(target_os = "windows")]
-pub(crate) fn focus_idle_status() -> IdleStatus {
+pub fn focus_idle_status() -> IdleStatus {
     IdleStatus {
         idle_ms: windows_idle_time_ms(),
         webcam_in_use: is_webcam_in_use_windows(),
@@ -180,16 +185,18 @@ fn is_webcam_in_use_macos() -> bool {
         .any(|process_name| fixed_command_status("pgrep", &["-x", process_name]))
 }
 
+/// Reads how long the person has been away and whether a camera is in use.
 #[cfg(target_os = "macos")]
-pub(crate) fn focus_idle_status() -> IdleStatus {
+pub fn focus_idle_status() -> IdleStatus {
     IdleStatus {
         idle_ms: macos_idle_time_ms(),
         webcam_in_use: is_webcam_in_use_macos(),
     }
 }
 
+/// Reads how long the person has been away and whether a camera is in use.
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-pub(crate) fn focus_idle_status() -> IdleStatus {
+pub fn focus_idle_status() -> IdleStatus {
     IdleStatus {
         idle_ms: None,
         webcam_in_use: false,

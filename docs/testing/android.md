@@ -137,6 +137,7 @@ Runtime cases without the WebView are in [Distraction blocker runtime acceptance
   - The install-unknown-apps prompt and the return from it.
   - Download progress.
   - The system confirmation, and cancelling it.
+  - On a phone that refuses install sessions, such as one with MIUI, the install screen of Android, and cancelling it.
   - A successful upgrade that keeps vault data.
   - A tampered or wrongly signed APK, refused before installation.
 

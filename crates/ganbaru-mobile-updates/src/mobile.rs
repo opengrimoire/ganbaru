@@ -1,5 +1,5 @@
 //! The Android side of APK updates: downloads through the native plugin, verification in Rust,
-//! and installation through `PackageInstaller`.
+//! and installation through `PackageInstaller` or Android's install screen.
 
 use std::{
     fs::File,

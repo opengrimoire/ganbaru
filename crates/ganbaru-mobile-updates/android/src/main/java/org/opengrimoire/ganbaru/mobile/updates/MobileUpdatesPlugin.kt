@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -49,6 +50,9 @@ private const val PROGRESS_INTERVAL_MS = 250L
 private const val SPACE_MARGIN_BYTES = 64L * 1024 * 1024
 private const val INSTALL_STATUS_ACTION = "org.opengrimoire.ganbaru.mobile.updates.INSTALL_STATUS"
 private const val EXTRA_TOKEN = "org.opengrimoire.ganbaru.mobile.updates.TOKEN"
+/** The authority suffix of [UpdateFileProvider], after the application id. */
+private const val FILE_PROVIDER_SUFFIX = ".updates.fileprovider"
+private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 /** Delay after the confirmation closes before an unanswered, vanished session counts as cancelled. */
 private const val CANCEL_CHECK_DELAY_MS = 1_500L
 private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
@@ -86,6 +90,7 @@ internal class InstallArgs {
 /** One install session waiting for its status broadcast. */
 private class PendingInstall(
   val invoke: Invoke,
+  val apk: File,
   val sessionId: Int,
   val token: String,
   val receiver: BroadcastReceiver,
@@ -99,7 +104,9 @@ private class PendingInstall(
  *
  * Rust chooses every URL and verifies the signed checksums; this plugin performs single HTTPS
  * requests without following redirects, checks the archive's package and signer against the
- * installed app, and installs through a `PackageInstaller` session.
+ * installed app, and installs through a `PackageInstaller` session. Some phones, such as MIUI ones,
+ * refuse sessions of apps that are not a store; there the same file opens in Android's own install
+ * screen, where the person confirms the update.
  */
 @TauriPlugin
 class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
@@ -392,7 +399,7 @@ class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
       if (hex(digest.digest()) != expectedSha256) {
         throw UpdateFailure(Codes.VERIFICATION, "The update file changed after verification")
       }
-      val pending = registerStatusReceiver(invoke, sessionId)
+      val pending = registerStatusReceiver(invoke, apk, sessionId)
       session.commit(statusIntent(pending.token, sessionId).intentSender)
     } catch (error: Exception) {
       session.abandon()
@@ -403,14 +410,14 @@ class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  private fun registerStatusReceiver(invoke: Invoke, sessionId: Int): PendingInstall {
+  private fun registerStatusReceiver(invoke: Invoke, apk: File, sessionId: Int): PendingInstall {
     val token = randomToken()
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent) {
         onInstallStatus(intent)
       }
     }
-    val pending = PendingInstall(invoke, sessionId, token, receiver)
+    val pending = PendingInstall(invoke, apk, sessionId, token, receiver)
     pendingInstall = pending
     // Not exported: on older Android versions the compat call guards it with a signature permission.
     ContextCompat.registerReceiver(
@@ -458,11 +465,52 @@ class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
       PackageInstaller.STATUS_SUCCESS -> settle(pending) { it.resolve(outcome("installed")) }
       PackageInstaller.STATUS_FAILURE_ABORTED -> settle(pending) { it.resolve(outcome("cancelled")) }
       else -> {
+        if (sessionRefused(pending, status)) {
+          openInstallScreen(pending)
+          return
+        }
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         settle(pending) {
           it.reject(message ?: "The update could not be installed (status $status)", Codes.INSTALL_FAILED)
         }
       }
+    }
+  }
+
+  /**
+   * Whether the phone refused the session itself, before asking the person. Statuses that name a
+   * problem with the APK or the storage would fail the same way in the install screen.
+   */
+  private fun sessionRefused(pending: PendingInstall, status: Int): Boolean =
+    !pending.confirmationShown &&
+      (status == PackageInstaller.STATUS_FAILURE || status == PackageInstaller.STATUS_FAILURE_BLOCKED)
+
+  /** Open the verified APK in Android's install screen, whose result settles the same install. */
+  @Suppress("DEPRECATION")
+  private fun openInstallScreen(pending: PendingInstall) {
+    if (!pending.settled.compareAndSet(false, true)) return
+    // The install stays running, and the file in place, until the install screen returns.
+    releaseReceiver(pending)
+    try {
+      val uri = FileProvider.getUriForFile(activity, activity.packageName + FILE_PROVIDER_SUFFIX, pending.apk)
+      val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
+        .setDataAndType(uri, APK_MIME_TYPE)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+      startActivityForResult(pending.invoke, intent, "installScreenResult")
+    } catch (error: Exception) {
+      installRunning.set(false)
+      pending.invoke.reject(error.message ?: "Android's install screen could not open", Codes.INSTALL_FAILED)
+    }
+  }
+
+  @ActivityCallback
+  fun installScreenResult(invoke: Invoke, result: ActivityResult) {
+    installRunning.set(false)
+    when (result.resultCode) {
+      Activity.RESULT_OK -> invoke.resolve(outcome("installed"))
+      Activity.RESULT_CANCELED -> invoke.resolve(outcome("cancelled"))
+      else -> invoke.reject("Android's install screen reported a failure", Codes.INSTALL_FAILED)
     }
   }
 
@@ -500,13 +548,17 @@ class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun clearPending(pending: PendingInstall) {
+    releaseReceiver(pending)
+    installRunning.set(false)
+  }
+
+  private fun releaseReceiver(pending: PendingInstall) {
     if (pendingInstall === pending) pendingInstall = null
     try {
       activity.unregisterReceiver(pending.receiver)
     } catch (_: IllegalArgumentException) {
       // The receiver was never registered or is already gone.
     }
-    installRunning.set(false)
   }
 
   private fun outcome(value: String) = JSObject().apply { put("outcome", value) }

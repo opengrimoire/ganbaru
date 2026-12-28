@@ -3,7 +3,8 @@
 //! An update downloads the exact versioned universal APK and the release's checksum manifest
 //! from GitHub, checks the manifest's signature against the committed package repository key
 //! and the APK's SHA-256 against the manifest, and then hands the APK to Android's
-//! `PackageInstaller`, which also checks the package name, version, and signing certificate.
+//! `PackageInstaller`, which also checks the package name, version, and signing certificate. Phones
+//! that refuse such install sessions get Android's own install screen for the same verified file.
 //! Store builds leave this crate out entirely.
 
 mod checksums;

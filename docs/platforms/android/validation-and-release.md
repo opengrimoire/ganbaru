@@ -59,6 +59,8 @@ Direct GitHub installations check the latest published release through the GitHu
 3. Verify it.
 4. Install it through a `PackageInstaller` session.
 
+Some phones, such as those with MIUI, refuse install sessions from an app that is not a store. When the phone refuses the session before it asks the user, the app opens the same verified file in the install screen of Android. A provider that is not exported shares only the update folder, with one read grant. Other failures stay failures, because they would repeat in that screen.
+
 Debug builds and builds without the direct APK channel show the APK download link instead. The release page stays available as the fallback.
 
 The in-app update installs only an APK that passes every check, in this order:

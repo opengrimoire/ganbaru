@@ -7,6 +7,8 @@ mod desktop;
 #[cfg_attr(not(mobile), allow(dead_code))]
 mod mobile;
 
+mod vault_participants;
+
 #[cfg(target_os = "linux")]
 pub(crate) use desktop::relaunch_target_path;
 #[cfg(desktop)]

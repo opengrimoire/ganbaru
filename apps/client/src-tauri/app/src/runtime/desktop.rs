@@ -1243,6 +1243,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             if let Err(error) = vault::secure_app_config_dir(app.handle()) {
                 eprintln!("app config directory permissions are unchanged: {error}");
             }
+            super::vault_participants::register(app.handle());
             app.manage(chat::live_execution::RemoteApprovals::new(
                 app.handle().clone(),
             ));

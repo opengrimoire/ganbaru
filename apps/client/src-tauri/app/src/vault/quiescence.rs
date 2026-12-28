@@ -1,5 +1,6 @@
 //! Write exclusion and blocker checks for vault snapshots and replacements.
 
+use super::participants::TransitionParticipants;
 use super::transition_order::{TransitionOwner, pause_in_order};
 use super::write_fence::VaultWriteFence;
 use crate::db;
@@ -59,26 +60,16 @@ impl ResumeRuntimes {
     }
 }
 
-/// Names a failed pause that depends on Android's Guardian process, so the join screen can explain
-/// it; other platforms pause in process and keep the owner's error.
-fn guardian_pause_error(error: String) -> String {
-    if cfg!(target_os = "android") {
-        format!("Android background service did not pause for the vault change: {error}")
-    } else {
-        error
-    }
-}
-
-async fn freeze_runtimes<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn freeze_runtimes(
+    participants: &TransitionParticipants,
     transition: VaultTransition,
 ) -> Result<ResumeRuntimes, String> {
-    let resume_app = app.clone();
+    let resuming = participants.clone();
     let resume = ResumeRuntimes {
-        resume: Some(Box::new(move || super::resume_native_runtimes(&resume_app))),
+        resume: Some(Box::new(move || resuming.resume_all())),
         _transition: transition,
     };
-    pause_owners(resume, |owner| pause_owner(app, owner)).await
+    pause_owners(resume, |owner| participants.pause(owner)).await
 }
 
 /// Pauses every owner in order. A failed or cancelled pause drops `resume`, which runs them again.
@@ -91,39 +82,6 @@ where
     Ok(resume)
 }
 
-async fn pause_owner<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    owner: TransitionOwner,
-) -> Result<(), String> {
-    match owner {
-        #[cfg(desktop)]
-        TransitionOwner::ChatTerminals => app
-            .state::<crate::chat::terminal::ChatTerminalRegistry>()
-            .suspend_creation()
-            .map_err(|error| format!("pause Chat terminals: {}", error.message)),
-        TransitionOwner::Sync => crate::sync::stop_for_vault_replacement(app).await,
-        TransitionOwner::Focus => crate::pomodoro::stop_for_vault_replacement(app)
-            .await
-            .map_err(guardian_pause_error),
-        TransitionOwner::Music => crate::music::session::stop_for_vault_replacement(app).await,
-        #[cfg(desktop)]
-        TransitionOwner::Distractions => {
-            crate::distractions::runtime::stop_for_vault_replacement(app).await
-        }
-        #[cfg(target_os = "android")]
-        TransitionOwner::Distractions => {
-            crate::distractions::android::runtime::stop_for_vault_replacement(app)
-                .await
-                .map_err(guardian_pause_error)
-        }
-        #[cfg(target_os = "ios")]
-        TransitionOwner::Distractions => Ok(()),
-        TransitionOwner::Preferences => Ok(()),
-        #[cfg(desktop)]
-        TransitionOwner::LanCoordinator => Ok(()),
-    }
-}
-
 /// Keeps resume after the managed fence in every cancellation and failure path.
 struct FrozenWrites {
     managed_write_fence: super::write_fence::ManagedVaultWriteFence,
@@ -132,9 +90,10 @@ struct FrozenWrites {
 
 async fn freeze_and_fence<R: Runtime>(
     app: &tauri::AppHandle<R>,
+    participants: &TransitionParticipants,
     transition: VaultTransition,
 ) -> Result<FrozenWrites, String> {
-    let resume_runtimes = freeze_runtimes(app, transition).await?;
+    let resume_runtimes = freeze_runtimes(participants, transition).await?;
     let fence_app = app.clone();
     // The worker owns reactivation until the blocking writer drain actually finishes.
     tauri::async_runtime::spawn_blocking(move || {
@@ -193,42 +152,31 @@ pub(crate) async fn begin_reserved_quiescence<R: Runtime>(
     transition: VaultTransition,
     running_terminals: RunningTerminals,
 ) -> Result<SnapshotQuiescence, String> {
-    let blocks_terminals = running_terminals == RunningTerminals::Block;
-    if blocks_terminals {
-        check_terminal_blocker(app)?;
+    let participants = app
+        .try_state::<TransitionParticipants>()
+        .ok_or("the vault is still starting; retry in a moment")?
+        .inner()
+        .clone();
+    let replaces_vault = running_terminals == RunningTerminals::Block;
+    if replaces_vault {
+        participants.check_replacement()?;
     }
-    let sync_plan = crate::sync::quiesced_sync(app);
-    let frozen = freeze_and_fence(app, transition).await?;
-    if blocks_terminals {
+    let closed_work = participants.plan_closed_work();
+    let frozen = freeze_and_fence(app, &participants, transition).await?;
+    if replaces_vault {
         // Creation is paused now, so this count cannot grow before the database closes.
-        check_terminal_blocker(app)?;
+        participants.check_replacement()?;
     }
     let database_guard = db::begin_vault_exclusive().await;
     db::close_all_sqlite_pools_for_restore(app).await?;
-    crate::sync::seal_quiesced(app, sync_plan).await;
+    for work in closed_work {
+        work().await;
+    }
     Ok(SnapshotQuiescence {
         _database_guard: database_guard,
         _managed_write_fence: frozen.managed_write_fence,
         _resume_runtimes: frozen.resume_runtimes,
     })
-}
-
-#[cfg(desktop)]
-fn check_terminal_blocker<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
-    let running = app
-        .state::<crate::chat::terminal::ChatTerminalRegistry>()
-        .live_count()
-        .map_err(|error| format!("check running Chat terminals: {}", error.message))?;
-    if running > 0 {
-        Err("Close running Chat terminals before moving or replacing this vault".to_string())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(mobile)]
-fn check_terminal_blocker<R: Runtime>(_app: &tauri::AppHandle<R>) -> Result<(), String> {
-    Ok(())
 }
 
 #[cfg(test)]

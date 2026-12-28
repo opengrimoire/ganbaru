@@ -73,7 +73,7 @@ fn clamp_playback_rate(value: f64) -> f64 {
 }
 
 fn emit_control(app: &tauri::AppHandle, payload: MusicHardwareControlPayload) {
-    use crate::music::session::{PlaybackOrder, SessionIntent};
+    use ganbaru_music_services::session::{PlaybackOrder, SessionIntent};
     let intent = match payload.action {
         "play" => SessionIntent::Play,
         "pause" => SessionIntent::Pause,
@@ -112,9 +112,9 @@ fn emit_control(app: &tauri::AppHandle, payload: MusicHardwareControlPayload) {
 
 /// Projects accepted native state to operating-system transport controls.
 pub(crate) fn publish_session(
-    session: &crate::music::session::SessionProjection,
+    session: &ganbaru_music_services::session::SessionProjection,
 ) -> Result<(), String> {
-    use crate::music::session::{PlaybackOrder, SourceKind};
+    use ganbaru_music_services::session::{PlaybackOrder, SourceKind};
     update_media_controls(MediaControlsUpdate {
         status: session.status.as_str().into(),
         title: session

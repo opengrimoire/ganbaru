@@ -3,17 +3,15 @@
 //! Initial capture needs the Activity class loader. Later dispatch attaches the worker
 //! to its JavaVM and uses a global class reference, without the Activity or WebView.
 
-use super::{
-    handles,
-    session::{
-        backend::{
-            BackendFuture, DeliveryAuthority, Failure, PlaybackBackend,
-            delivery::{DeliveryKind, Registry},
-        },
-        models::*,
-    },
-};
+use super::handles;
 use ganbaru_mobile_media::MobileMediaExt;
+use ganbaru_music_services::session::{
+    backend::{
+        BackendFuture, DeliveryAuthority, Failure, PlaybackBackend,
+        delivery::{DeliveryKind, Registry},
+    },
+    models::*,
+};
 use std::{
     sync::{Arc, OnceLock},
     time::Duration,

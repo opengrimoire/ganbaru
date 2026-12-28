@@ -86,7 +86,7 @@ pub(super) async fn week_focus(run: &mut Run) -> u64 {
 }
 
 /// The Calendar soundtrack poll of the native Music session, which covers one day and stays in
-/// the native process (`src-tauri/app/src/music/session/runtime/context/calendar.rs`).
+/// the native process (`crates/ganbaru-music-services/src/session/runtime/context/calendar.rs`).
 pub(super) async fn day_music(run: &mut Run) -> u64 {
     let pool = run.pool.clone();
     let today = run.clock.today.clone();
@@ -95,9 +95,10 @@ pub(super) async fn day_music(run: &mut Run) -> u64 {
     let expanded = run
         .calls
         .native(&pool, "calendar music window", async {
-            let source = crate::music::session::runtime::read_calendar_snapshot(&pool, &window)
-                .await
-                .map_err(|error| format!("{error:?}"))?;
+            let source =
+                ganbaru_music_services::session::runtime::read_calendar_snapshot(&pool, &window)
+                    .await
+                    .map_err(|error| format!("{error:?}"))?;
             match source {
                 Some((source, _)) => source.expand(&window).map(Some),
                 None => Ok(None),

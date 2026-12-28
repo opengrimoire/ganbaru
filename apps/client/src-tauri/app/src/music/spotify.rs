@@ -3,7 +3,7 @@
 #[cfg(desktop)]
 pub(crate) mod short_link;
 
-use crate::music::picture_cache::PictureCache;
+use ganbaru_music_services::picture_cache::PictureCache;
 use ganbaru_sync::domains::music::is_spotify_image_id;
 use reqwest::Url;
 use tauri::{AppHandle, Runtime};

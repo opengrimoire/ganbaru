@@ -59,7 +59,7 @@ pub(crate) static SYNC_DOMAINS: SyncDomains = SyncDomains {
 
 fn vault_hooks() -> Hooks {
     crate::chat::sync::with_hooks(ganbaru_notes::sync_apply::with_hooks(
-        ganbaru_calendar::sync_apply::with_hooks(crate::music::sync::with_hooks(
+        ganbaru_calendar::sync_apply::with_hooks(ganbaru_music_services::sync::with_hooks(
             ganbaru_sync::domains::vault_hooks(),
         )),
     ))
@@ -108,7 +108,7 @@ impl AppliedReactions for DomainReactions {
             }
             #[cfg(desktop)]
             if let Some(music) = crate::music::handles::try_service(app) {
-                crate::music::sync::on_sync_notices(music, notices);
+                ganbaru_music_services::sync::on_sync_notices(music, notices);
             }
             #[cfg(desktop)]
             if let Some(runs) = crate::chat::handles::try_runs(app) {

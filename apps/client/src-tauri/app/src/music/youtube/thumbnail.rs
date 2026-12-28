@@ -1,4 +1,4 @@
-use crate::music::picture_cache::PictureCache;
+use ganbaru_music_services::picture_cache::PictureCache;
 use reqwest::Url;
 use serde::Deserialize;
 use tauri::{AppHandle, Runtime};

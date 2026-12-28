@@ -35,6 +35,7 @@ ganbaru-distractions-services = { workspace = true }
 ganbaru-sync-network = { workspace = true }
 ganbaru-music = { workspace = true }
 ganbaru-music-library = { workspace = true }
+ganbaru-music-services = { workspace = true }
 ganbaru-navigation = { workspace = true }
 ganbaru-notes = { workspace = true }
 ganbaru-contacts = { workspace = true }
@@ -69,7 +70,6 @@ ganbaru-chat = { workspace = true, features = ["native-runtime"] }
 ganbaru-chat-providers = { workspace = true }
 ganbaru-music-player = { workspace = true }
 ganbaru-package-update = { workspace = true }
-ganbaru-youtube-tab = { workspace = true }
 if-addrs = { workspace = true }
 keyring = { workspace = true }
 mdns-sd = { workspace = true }
@@ -120,6 +120,7 @@ ganbaru-chat = { workspace = true, features = ["test-support"] }
 ganbaru-chat-services = { workspace = true, features = ["test-support"] }
 ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
 ganbaru-db = { workspace = true, features = ["test-support"] }
+ganbaru-music-services = { workspace = true, features = ["test-support"] }
 ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
 ganbaru-distractions-services = { workspace = true, features = ["test-support"] }
 ganbaru-focus-services = { workspace = true, features = ["test-support"] }

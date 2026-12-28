@@ -717,13 +717,16 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
             "music_play_pause" => {
-                dispatch_music_control(app, crate::music::session::SessionIntent::Toggle);
+                dispatch_music_control(app, ganbaru_music_services::session::SessionIntent::Toggle);
             }
             "music_previous" => {
-                dispatch_music_control(app, crate::music::session::SessionIntent::Previous);
+                dispatch_music_control(
+                    app,
+                    ganbaru_music_services::session::SessionIntent::Previous,
+                );
             }
             "music_next" => {
-                dispatch_music_control(app, crate::music::session::SessionIntent::Next);
+                dispatch_music_control(app, ganbaru_music_services::session::SessionIntent::Next);
             }
             "music_open" => {
                 let _ = app.emit("tray-music-open", ());
@@ -898,7 +901,7 @@ pub fn tray_set_unread_notifications(app: AppHandle, unread: u32) -> Result<(), 
     .map_err(|error| format!("Queue tray notifications count: {error}"))
 }
 
-fn dispatch_music_control(app: &AppHandle, intent: crate::music::session::SessionIntent) {
+fn dispatch_music_control(app: &AppHandle, intent: ganbaru_music_services::session::SessionIntent) {
     if let Err(error) = crate::music::handles::dispatch_control(app, intent) {
         eprintln!("native tray Music control failed: {error}");
     }
@@ -907,7 +910,7 @@ fn dispatch_music_control(app: &AppHandle, intent: crate::music::session::Sessio
 /// Updates transport presentation from committed native Music state.
 pub(crate) fn publish_music_session(
     app: &AppHandle,
-    session: &crate::music::session::SessionProjection,
+    session: &ganbaru_music_services::session::SessionProjection,
 ) -> Result<(), String> {
     update_music_tray(
         app,

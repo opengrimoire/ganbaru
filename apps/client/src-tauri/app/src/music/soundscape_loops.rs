@@ -84,7 +84,7 @@ async fn copy_document(
 /// and returns its canonical form.
 #[cfg(target_os = "android")]
 pub(crate) fn authorize(app: &tauri::AppHandle, path: &Path) -> Result<PathBuf, String> {
-    if !path.is_absolute() || !crate::music::soundscape::is_soundscape_audio_path(path) {
+    if !path.is_absolute() || !ganbaru_music_services::soundscape::is_soundscape_audio_path(path) {
         return Err("The background loop is not a supported audio file".into());
     }
     let root = loops_root(app)?
@@ -196,7 +196,7 @@ fn uri_key(uri: &str) -> String {
 /// that matches the document's audio type.
 fn loop_extension(display_name: &str, mime_type: Option<&str>) -> Option<&'static str> {
     let named = display_name.rsplit_once('.').and_then(|(_, extension)| {
-        crate::music::soundscape::SOUNDSCAPE_AUDIO_EXTENSIONS
+        ganbaru_music_services::soundscape::SOUNDSCAPE_AUDIO_EXTENSIONS
             .iter()
             .copied()
             .find(|allowed| extension.eq_ignore_ascii_case(allowed))

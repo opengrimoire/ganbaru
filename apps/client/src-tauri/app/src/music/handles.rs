@@ -1,12 +1,12 @@
 //! The Music owner of an app handle, for shell code that keeps one. An app that composes no owner
 //! has nothing to pause and plays nothing.
 
-#[cfg(desktop)]
-use super::media_server::MusicHostState;
-#[cfg(desktop)]
-use super::path_authority::{self, MusicPathError, MusicPathKind};
-use super::session::{MusicService, models::SessionIntent};
 use ganbaru_music_library::{MusicLibraryError, MusicLibraryResult};
+#[cfg(desktop)]
+use ganbaru_music_services::media_server::MusicHostState;
+#[cfg(desktop)]
+use ganbaru_music_services::path_authority::{self, MusicPathError, MusicPathKind};
+use ganbaru_music_services::session::{MusicService, models::SessionIntent};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Runtime};
 

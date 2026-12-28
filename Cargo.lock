@@ -2209,6 +2209,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-music-services"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-calendar",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-music",
+ "ganbaru-music-library",
+ "ganbaru-music-player",
+ "ganbaru-pomodoro",
+ "ganbaru-sync",
+ "ganbaru-sync-replica",
+ "ganbaru-vault",
+ "ganbaru-youtube-tab",
+ "reqwest",
+ "rodio",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "ganbaru-native-messaging"
 version = "0.1.5"
 dependencies = [
@@ -2487,6 +2514,7 @@ dependencies = [
  "ganbaru-music",
  "ganbaru-music-library",
  "ganbaru-music-player",
+ "ganbaru-music-services",
  "ganbaru-navigation",
  "ganbaru-notes",
  "ganbaru-package-update",
@@ -2501,7 +2529,6 @@ dependencies = [
  "ganbaru-themes",
  "ganbaru-vault",
  "ganbaru-voice-capture",
- "ganbaru-youtube-tab",
  "gtk",
  "if-addrs",
  "jiff",

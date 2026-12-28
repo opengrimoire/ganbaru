@@ -1,15 +1,17 @@
 //! Tauri adapters of the Music owner, the soundscape, root bindings, hosted media, and browser
 //! tabs.
 
-use super::handles::command_service;
 #[cfg(desktop)]
-use super::{
-    handles,
+use super::handles;
+use super::handles::command_service;
+use ganbaru_music_library::MusicLibraryResult;
+#[cfg(desktop)]
+use ganbaru_music_services::{
     media_server::MusicHostState,
     session::MusicService,
     youtube_tab::{ReadError, ReadProgress, TabPage},
 };
-use super::{
+use ganbaru_music_services::{
     root_bindings::{self, LocalRootBindingRead, LocalRootDevicesRead},
     session::{
         models::*,
@@ -17,7 +19,6 @@ use super::{
     },
     soundscape::{SoundscapeError, SoundscapeSnapshot, SoundscapeStartRequest},
 };
-use ganbaru_music_library::MusicLibraryResult;
 use tauri::{AppHandle, Manager, WebviewWindow, ipc::Channel};
 
 /// Marks the browser host of the calling WebView as available or gone.
@@ -128,7 +129,9 @@ pub(crate) async fn music_session_observe(
 /// Runs soundscape work off the main thread; the worker may open files and audio devices.
 async fn run_soundscape<F>(app: AppHandle, work: F) -> Result<SoundscapeSnapshot, SoundscapeError>
 where
-    F: FnOnce(&super::session::MusicService) -> Result<SoundscapeSnapshot, SoundscapeError>
+    F: FnOnce(
+            &ganbaru_music_services::session::MusicService,
+        ) -> Result<SoundscapeSnapshot, SoundscapeError>
         + Send
         + 'static,
 {

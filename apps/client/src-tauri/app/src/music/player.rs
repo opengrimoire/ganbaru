@@ -15,11 +15,15 @@ pub(crate) async fn media_player_probe(
     path: String,
 ) -> Result<ganbaru_music_player::MediaProbe, MediaPlayerError> {
     tauri::async_runtime::spawn_blocking(move || {
-        super::handles::authorize(&app, &path, super::path_authority::MusicPathKind::File)
-            .map_err(|error| MediaPlayerError {
-                code: "invalidSource".to_string(),
-                message: error.message().to_string(),
-            })?;
+        super::handles::authorize(
+            &app,
+            &path,
+            ganbaru_music_services::path_authority::MusicPathKind::File,
+        )
+        .map_err(|error| MediaPlayerError {
+            code: "invalidSource".to_string(),
+            message: error.message().to_string(),
+        })?;
         ganbaru_music_player::probe_local_file(&path)
     })
     .await

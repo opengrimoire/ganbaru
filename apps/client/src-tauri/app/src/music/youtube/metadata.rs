@@ -1,4 +1,4 @@
-use crate::music::response_body::read_bounded_body;
+use ganbaru_music_services::response_body::read_bounded_body;
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;

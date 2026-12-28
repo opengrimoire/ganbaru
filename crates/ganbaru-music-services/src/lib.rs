@@ -1,0 +1,31 @@
+//! The Music owner of one open vault.
+//!
+//! [`session::MusicService`] is the handle to one serialized session. It plays through a
+//! supplied [`session::backend::PlaybackBackend`], follows committed Focus effects and Calendar
+//! soundtracks, and pauses before the host replaces the vault. Around it are the soundscape
+//! engine, the device-local grants of music files and root bindings, the loopback host of local
+//! media, and the endpoint of the browser tabs. The host supplies windows, media controls, and
+//! platform players, so this crate has no window toolkit.
+
+#[cfg(desktop)]
+pub mod media_server;
+pub mod path_authority;
+#[cfg(not(target_os = "ios"))]
+pub mod picture_cache;
+#[cfg(not(target_os = "ios"))]
+pub mod response_body;
+#[cfg(not(target_os = "ios"))]
+pub mod root_bindings;
+#[cfg(not(target_os = "ios"))]
+pub mod session;
+#[cfg(not(target_os = "ios"))]
+pub mod soundscape;
+#[cfg(not(target_os = "ios"))]
+pub mod soundscape_paths;
+#[cfg(desktop)]
+pub mod surroundings;
+pub mod sync;
+#[cfg(all(desktop, any(test, feature = "test-support")))]
+pub mod test_support;
+#[cfg(desktop)]
+pub mod youtube_tab;

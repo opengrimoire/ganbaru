@@ -27,6 +27,7 @@ members = [
   "crates/ganbaru-music",
   "crates/ganbaru-music-library",
   "crates/ganbaru-music-player",
+  "crates/ganbaru-music-services",
   "crates/ganbaru-native-messaging",
   "crates/ganbaru-navigation",
   "crates/ganbaru-notes",
@@ -96,6 +97,7 @@ ganbaru-mobile-updates = { path = "crates/ganbaru-mobile-updates" }
 ganbaru-music = { path = "crates/ganbaru-music" }
 ganbaru-music-library = { path = "crates/ganbaru-music-library" }
 ganbaru-music-player = { path = "crates/ganbaru-music-player" }
+ganbaru-music-services = { path = "crates/ganbaru-music-services" }
 ganbaru-notes = { path = "crates/ganbaru-notes" }
 ganbaru-package-update = { path = "crates/ganbaru-package-update" }
 # The app depends on ganbaru-collaboration without features: `test-shareable-scopes` is for

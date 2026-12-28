@@ -1,16 +1,17 @@
 //! The app around the Music owner: the native player, the media controls, the tray, and the
 //! sync subscribers.
 
+use crate::music::handles;
+#[cfg(desktop)]
+use crate::music::media_controls;
 #[cfg(target_os = "android")]
 use crate::music::{android_playback::AndroidPlayback, soundscape_loops, soundscape_service};
-use crate::music::{
-    handles,
+use ganbaru_music_services::{
     session::{MusicHost, MusicService},
     soundscape::Soundscape,
 };
 #[cfg(desktop)]
-use crate::music::{
-    media_controls,
+use ganbaru_music_services::{
     session::{SessionProjection, backend::desktop::DesktopPlayback},
     surroundings::{ExtensionContact, MusicSurroundings},
 };

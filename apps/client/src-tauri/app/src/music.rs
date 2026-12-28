@@ -3,9 +3,9 @@ use crate::native_dialogs::with_file_dialog;
 #[cfg(desktop)]
 use base64::{Engine as _, engine::general_purpose};
 #[cfg(desktop)]
-use handles::{authorize, grant_path};
+use ganbaru_music_services::path_authority::MusicPathKind;
 #[cfg(desktop)]
-use path_authority::MusicPathKind;
+use handles::{authorize, grant_path};
 #[cfg(not(target_os = "ios"))]
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
@@ -34,35 +34,15 @@ pub(crate) mod handles;
 pub(crate) mod library;
 #[cfg(desktop)]
 pub(crate) mod media_controls;
-#[cfg(desktop)]
-pub(crate) mod media_server;
-pub(crate) mod path_authority;
-#[cfg(not(target_os = "ios"))]
-mod picture_cache;
 pub(crate) mod player;
-#[cfg(not(target_os = "ios"))]
-mod response_body;
-#[cfg(not(target_os = "ios"))]
-pub(crate) mod root_bindings;
-#[cfg(not(target_os = "ios"))]
-pub(crate) mod session;
-#[cfg(not(target_os = "ios"))]
-pub(crate) mod soundscape;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod soundscape_loops;
-#[cfg(not(target_os = "ios"))]
-pub(crate) mod soundscape_paths;
 #[cfg(target_os = "android")]
 pub(crate) mod soundscape_service;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod spotify;
-#[cfg(desktop)]
-pub(crate) mod surroundings;
-pub(crate) mod sync;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod youtube;
-#[cfg(desktop)]
-pub(crate) mod youtube_tab;
 
 #[cfg(desktop)]
 use ganbaru_music_library::artwork::{
@@ -328,7 +308,10 @@ pub async fn music_pick_soundscape_file(app: tauri::AppHandle) -> Result<Option<
             .dialog()
             .file()
             .set_title("Select background audio loop")
-            .add_filter("Supported audio", soundscape::SOUNDSCAPE_AUDIO_EXTENSIONS);
+            .add_filter(
+                "Supported audio",
+                ganbaru_music_services::soundscape::SOUNDSCAPE_AUDIO_EXTENSIONS,
+            );
         if let Some(directory) = music_folder_start_directory(&app) {
             picker = picker.set_directory(directory);
         }
@@ -866,7 +849,6 @@ fn media_title_from_path(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::media_server::{ByteRange, media_content_type, parse_byte_range};
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -907,41 +889,6 @@ mod tests {
                 "{command} must move file and parser work to a blocking thread"
             );
         }
-    }
-
-    #[test]
-    fn byte_range_parser_accepts_open_and_suffix_ranges() {
-        assert_eq!(
-            parse_byte_range("bytes=10-", 100),
-            Some(ByteRange { start: 10, end: 99 })
-        );
-        assert_eq!(
-            parse_byte_range("bytes=10-20", 100),
-            Some(ByteRange { start: 10, end: 20 })
-        );
-        assert_eq!(
-            parse_byte_range("bytes=-25", 100),
-            Some(ByteRange { start: 75, end: 99 })
-        );
-    }
-
-    #[test]
-    fn byte_range_parser_rejects_unsatisfiable_ranges() {
-        assert_eq!(parse_byte_range("bytes=100-200", 100), None);
-        assert_eq!(parse_byte_range("bytes=20-10", 100), None);
-        assert_eq!(parse_byte_range("items=0-10", 100), None);
-    }
-
-    #[test]
-    fn media_content_type_maps_common_audio_formats() {
-        assert_eq!(
-            media_content_type(Path::new("/music/focus.mp3")),
-            "audio/mpeg"
-        );
-        assert_eq!(
-            media_content_type(Path::new("/music/focus.flac")),
-            "audio/flac"
-        );
     }
 
     #[test]
@@ -1057,18 +1004,6 @@ mod tests {
         assert_eq!(result.tracks.len(), MAX_MEDIA_FOLDER_FILES);
         assert!(result.truncated);
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn media_content_type_maps_common_image_formats() {
-        assert_eq!(
-            media_content_type(Path::new("/music/cover.jpg")),
-            "image/jpeg"
-        );
-        assert_eq!(
-            media_content_type(Path::new("/music/folder.webp")),
-            "image/webp"
-        );
     }
 
     #[cfg(windows)]

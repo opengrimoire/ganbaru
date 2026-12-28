@@ -15,7 +15,9 @@ use ganbaru_mobile_media::{MobileMediaExt, MobileSoundscapeStatus};
 use tauri::{Manager, ipc::Channel};
 
 use super::handles;
-use super::soundscape::{Soundscape, SoundscapeError, SoundscapeSnapshot, SoundscapeStatus};
+use ganbaru_music_services::soundscape::{
+    Soundscape, SoundscapeError, SoundscapeSnapshot, SoundscapeStatus,
+};
 
 /// A listener's playback choice made outside the webview.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -1,7 +1,9 @@
 use crate::db::connect_sqlite;
 #[cfg(desktop)]
-use crate::music::{handles::authorize, path_authority::MusicPathKind};
+use crate::music::handles::authorize;
 use ganbaru_music_library::*;
+#[cfg(desktop)]
+use ganbaru_music_services::path_authority::MusicPathKind;
 
 fn connection_error(error: String) -> MusicLibraryError {
     MusicLibraryError::runtime("open music library", error)
@@ -842,7 +844,7 @@ fn soundscape_paths(
     let vault_id = crate::vault::active_vault_id(app)
         .map_err(|error| MusicLibraryError::runtime("resolve soundscape vault", error))?;
     let paths = crate::vault::access(app)
-        .and_then(|vault| crate::music::soundscape_paths::paths(&vault, &vault_id))
+        .and_then(|vault| ganbaru_music_services::soundscape_paths::paths(&vault, &vault_id))
         .map_err(|error| MusicLibraryError::runtime("read soundscape paths", error))?;
     Ok((vault_id, paths))
 }
@@ -918,7 +920,9 @@ pub async fn music_library_upsert_soundscape(
     let (vault_id, local_paths) = soundscape_paths(&app)?;
     let stored_path = local_paths.get(&request.id).cloned();
     if let Some(local_path) = &request.local_path {
-        if !crate::music::soundscape::is_soundscape_audio_path(std::path::Path::new(local_path)) {
+        if !ganbaru_music_services::soundscape::is_soundscape_audio_path(std::path::Path::new(
+            local_path,
+        )) {
             return Err(MusicLibraryError::validation(
                 "localPath",
                 "must be a supported audio file",
@@ -943,7 +947,9 @@ pub async fn music_library_upsert_soundscape(
     {
         crate::vault::access(&app)
             .and_then(|vault| {
-                crate::music::soundscape_paths::set_path(&vault, &vault_id, &saved.id, path)
+                ganbaru_music_services::soundscape_paths::set_path(
+                    &vault, &vault_id, &saved.id, path,
+                )
             })
             .map_err(|error| MusicLibraryError::runtime("save soundscape path", error))?;
         #[cfg(target_os = "android")]
@@ -1003,7 +1009,7 @@ pub async fn music_library_remove_soundscape(
     ganbaru_music_library::soundscapes::remove(&pool, &soundscape_id, expected_version).await?;
     crate::vault::access(&app)
         .and_then(|vault| {
-            crate::music::soundscape_paths::clear_path(&vault, &vault_id, &soundscape_id)
+            ganbaru_music_services::soundscape_paths::clear_path(&vault, &vault_id, &soundscape_id)
         })
         .map_err(|error| MusicLibraryError::runtime("forget soundscape path", error))?;
     #[cfg(target_os = "android")]
@@ -1040,7 +1046,7 @@ pub async fn music_library_update_soundscape_state(
 #[cfg(desktop)]
 fn path_error(
     field: &str,
-    error: crate::music::path_authority::MusicPathError,
+    error: ganbaru_music_services::path_authority::MusicPathError,
 ) -> MusicLibraryError {
     MusicLibraryError::validation(field, error.message())
 }

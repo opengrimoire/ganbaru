@@ -1239,7 +1239,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::automatic_backup::start(app.handle());
             #[cfg(target_os = "linux")]
             tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
-            app.manage(music::media_server::spawn_music_host()?);
+            app.manage(ganbaru_music_services::media_server::spawn_music_host()?);
             super::music_host::compose(app.handle())?;
             super::distractions_host::compose(app.handle())?;
             distractions::extension_install::refresh_installed(app.handle());

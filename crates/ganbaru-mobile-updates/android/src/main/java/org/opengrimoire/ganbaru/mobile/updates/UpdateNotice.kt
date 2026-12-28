@@ -30,7 +30,9 @@ internal object UpdateNotice {
   private const val POSTED_VERSION = "postedVersion"
   /** The build that posted it: under any other build, the notification may offer what is already installed. */
   private const val POSTED_BY_BUILD = "postedByBuild"
-  private const val EXTRA_TAPPED = "org.opengrimoire.ganbaru.mobile.updates.NOTICE_TAPPED"
+  /** The last version whose tap was followed. It outlives the notification. */
+  private const val TAPPED_VERSION = "tappedVersion"
+  private const val EXTRA_VERSION = "org.opengrimoire.ganbaru.mobile.updates.NOTICE_VERSION"
 
   /** Posts the notification, silently, unless this version already had one or notifications are off. */
   fun post(context: Context, notice: UpdateNoticeArgs) {
@@ -39,7 +41,7 @@ internal object UpdateNotice {
     if (store.getString(POSTED_VERSION, null) == notice.version || !manager.areNotificationsEnabled()) return
     val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
     launch.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-    launch.putExtra(EXTRA_TAPPED, true)
+    launch.putExtra(EXTRA_VERSION, notice.version)
     val open = PendingIntent.getActivity(
       context,
       TAG.hashCode(),
@@ -74,7 +76,7 @@ internal object UpdateNotice {
   /** Removes the notification and forgets its version, since nothing newer than this build is out. */
   fun clear(context: Context) {
     hide(context)
-    store(context).edit().clear().apply()
+    store(context).edit().remove(POSTED_VERSION).remove(POSTED_BY_BUILD).apply()
   }
 
   /** Removes a notification that an earlier build of the app posted. */
@@ -84,12 +86,15 @@ internal object UpdateNotice {
   }
 
   /**
-   * Whether a tap on the notification started or resumed the app with `intent`. Clears the mark, and
-   * ignores the copy Android replays when the person reopens the app from its recent apps.
+   * Whether a tap on the notification started or resumed the app with `intent`. Each version counts
+   * once, because Android starts the app again with the same intent after it ends the process.
    */
-  fun takeTap(intent: Intent?): Boolean {
-    if (intent == null || !intent.getBooleanExtra(EXTRA_TAPPED, false)) return false
-    intent.removeExtra(EXTRA_TAPPED)
+  fun takeTap(context: Context, intent: Intent?): Boolean {
+    val version = intent?.getStringExtra(EXTRA_VERSION) ?: return false
+    intent.removeExtra(EXTRA_VERSION)
+    val store = store(context)
+    if (store.getString(TAPPED_VERSION, null) == version) return false
+    store.edit().putString(TAPPED_VERSION, version).apply()
     return (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
   }
 

@@ -123,7 +123,7 @@ class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
   override fun load(webView: WebView) {
     super.load(webView)
     this.webView = webView
-    noticeTapped.set(UpdateNotice.takeTap(activity.intent))
+    noticeTapped.set(UpdateNotice.takeTap(activity, activity.intent))
     UpdateNotice.clearFromEarlierBuild(activity)
     // A successful update replaces the process before Rust can clean up, so leftovers go here.
     thread(name = "ganbaru-apk-update-cleanup") { updateDirectory().deleteRecursively() }
@@ -131,7 +131,7 @@ class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    if (!UpdateNotice.takeTap(intent)) return
+    if (!UpdateNotice.takeTap(activity, intent)) return
     noticeTapped.set(true)
     // The page may still be starting; it also asks for a waiting tap when it is ready.
     webView?.evaluateJavascript("window.dispatchEvent(new Event('$NOTICE_TAPPED_EVENT'))", null)

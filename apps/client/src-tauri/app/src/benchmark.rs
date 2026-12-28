@@ -91,7 +91,7 @@ fn delete_benchmark_db_files(app: &tauri::AppHandle) -> Result<(), String> {
 /// previous run does not feed stale data into Phase A.
 #[tauri::command]
 pub(crate) async fn prepare_benchmark_db(app: tauri::AppHandle) -> Result<(), String> {
-    db::close_sqlite_pool(&app, &db::DatabaseTarget::Benchmark.url()).await?;
+    db::close_benchmark_database(&app).await?;
     delete_benchmark_db_files(&app)
 }
 
@@ -99,7 +99,7 @@ pub(crate) async fn prepare_benchmark_db(app: tauri::AppHandle) -> Result<(), St
 /// distinguish run-finished cleanup from run-starting cleanup.
 #[tauri::command]
 pub(crate) async fn teardown_benchmark_db(app: tauri::AppHandle) -> Result<(), String> {
-    db::close_sqlite_pool(&app, &db::DatabaseTarget::Benchmark.url()).await?;
+    db::close_benchmark_database(&app).await?;
     delete_benchmark_db_files(&app)
 }
 

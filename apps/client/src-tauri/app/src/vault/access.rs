@@ -1,0 +1,110 @@
+//! The handle through which a service reaches the active vault without a user interface runtime.
+
+use crate::db::{self, DatabaseState, DatabaseTarget, resolved_vault::ActiveVault};
+use crate::vault::{self, WritableVaultPath, write_fence::VaultWriteFence};
+use sqlx::SqlitePool;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::runtime::Handle;
+
+/// Access to the active vault of one app config directory.
+///
+/// A service holds this handle and opens a pool for each operation. It never stores a pool: a
+/// stored pool would survive a vault change and block a replacement. Every open passes the
+/// connection gate and the process vault lock. Clones share the same registry and write fence.
+#[derive(Clone)]
+pub(crate) struct VaultAccess {
+    config_dir: Arc<Path>,
+    pools: DatabaseState,
+    write_fence: VaultWriteFence,
+    runtime: Handle,
+}
+
+/// A database that a command may use, after the check against the process selection. Only
+/// [`VaultAccess::authorize`] makes one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct AuthorizedDatabase(DatabaseTarget);
+
+impl VaultAccess {
+    /// Access to the active vault recorded in `config_dir`, through the pools and the write fence
+    /// of this process. Services start their background work on `runtime`.
+    pub(crate) fn new(
+        config_dir: &Path,
+        pools: DatabaseState,
+        write_fence: VaultWriteFence,
+        runtime: Handle,
+    ) -> Self {
+        Self {
+            config_dir: config_dir.into(),
+            pools,
+            write_fence,
+            runtime,
+        }
+    }
+
+    /// The app config directory with the device-local state.
+    pub(crate) fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    /// The runtime for background work. Unlike `tokio::spawn`, it also works from a thread
+    /// outside a runtime.
+    pub(crate) fn runtime(&self) -> &Handle {
+        &self.runtime
+    }
+
+    /// The managed write fence of this process.
+    #[cfg(test)]
+    pub(crate) fn write_fence(&self) -> &VaultWriteFence {
+        &self.write_fence
+    }
+
+    /// Checks the database `db_url` that a client names. The URL is an assertion, never a choice:
+    /// a database other than the one this process selected is refused before any open.
+    pub(crate) fn authorize(&self, db_url: &str) -> Result<AuthorizedDatabase, String> {
+        db::authorize_target(db_url).map(AuthorizedDatabase)
+    }
+
+    /// Opens an authorized database for one operation.
+    pub(crate) async fn open(&self, database: AuthorizedDatabase) -> Result<SqlitePool, String> {
+        match database.0 {
+            DatabaseTarget::Vault => self.connect().await,
+            DatabaseTarget::Benchmark => {
+                db::connect_benchmark_in(&self.pools, &self.config_dir).await
+            }
+        }
+    }
+
+    /// Opens the active vault for work that no client named a database for.
+    pub(crate) async fn connect(&self) -> Result<SqlitePool, String> {
+        db::connect_vault_in(&self.pools, &self.config_dir).await
+    }
+
+    /// Opens the active vault and names the vault that its pool belongs to.
+    pub(crate) async fn connect_active(&self) -> Result<ActiveVault, String> {
+        db::connect_active_vault_in(&self.pools, &self.config_dir).await
+    }
+
+    /// The id of the active vault.
+    pub(crate) fn vault_id(&self) -> Result<String, String> {
+        vault::active_vault_id_in(&self.config_dir)
+    }
+
+    /// The root folder of the active vault.
+    pub(crate) fn vault_path(&self) -> Result<PathBuf, String> {
+        vault::active_vault_path_in(&self.config_dir)
+    }
+
+    /// The root folder of the active vault, with a permit for one managed write.
+    pub(crate) fn writable_vault_path(&self) -> Result<WritableVaultPath, String> {
+        vault::writable_vault_path_in(&self.config_dir, &self.write_fence)
+    }
+
+    /// The stable identifier of this installation, created on first use.
+    pub(crate) fn device_id(&self) -> Result<String, String> {
+        vault::ensure_device_id_in(&self.config_dir)
+    }
+}
+
+#[cfg(test)]
+mod tests;

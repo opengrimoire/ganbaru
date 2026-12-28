@@ -33,9 +33,11 @@ mod config;
 mod documents;
 
 // Keep Tauri commands and their generated wrappers at the vault facade.
+use access::VaultAccess;
 pub use config::*;
 pub use documents::*;
 
+pub(crate) mod access;
 pub(crate) mod automatic_backup;
 pub(crate) mod backup;
 pub(crate) mod backup_keys;
@@ -217,6 +219,22 @@ fn app_config_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, Stri
     app.path().app_config_dir().map_err(|e| e.to_string())
 }
 
+/// The vault access of this app, for a service that works without a Tauri handle.
+pub(crate) fn access<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<VaultAccess, String> {
+    let (Some(pools), Some(write_fence)) = (
+        app.try_state::<crate::db::DatabaseState>(),
+        app.try_state::<write_fence::VaultWriteFence>(),
+    ) else {
+        return Err("the vault is still starting; retry in a moment".to_string());
+    };
+    Ok(VaultAccess::new(
+        &app_config_dir(app)?,
+        pools.inner().clone(),
+        write_fence.inner().clone(),
+        tauri::async_runtime::handle().inner().clone(),
+    ))
+}
+
 fn app_state_path_in(config_dir: &Path) -> PathBuf {
     config_dir.join(APP_STATE_FILE)
 }
@@ -352,7 +370,7 @@ pub(crate) fn update_app_state<R: Runtime, T>(
 }
 
 /// Updates the device state stored in the app config directory `config_dir`.
-fn update_app_state_in<T>(
+pub(crate) fn update_app_state_in<T>(
     config_dir: &Path,
     update: impl FnOnce(&mut VaultAppState) -> Result<T, String>,
 ) -> Result<T, String> {

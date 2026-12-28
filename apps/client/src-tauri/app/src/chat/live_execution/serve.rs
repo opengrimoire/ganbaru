@@ -66,7 +66,7 @@ async fn read_page<R: Runtime>(
     query: ChatLiveQuery,
 ) -> Result<ChatLiveAnswer, String> {
     let own_device_id = crate::vault::devices::stable_device_id(app)?;
-    let pool = crate::db::connect_active_vault_for_sync(app).await?;
+    let pool = crate::db::connect_vault(app).await?;
     let outcome = read_live_execution(
         &pool,
         LiveExecutionQuery {

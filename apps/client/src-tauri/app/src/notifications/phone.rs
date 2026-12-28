@@ -501,7 +501,7 @@ fn flag(view: &Value, path: &str, default: bool) -> bool {
 /// Reads the candidates, switches, and quiet state of the active vault of `config_dir`.
 async fn read_candidates(config_dir: &Path) -> Result<(String, Candidates, bool), String> {
     let vault_id = crate::vault::active_vault_id_in(config_dir)?;
-    let pool = crate::db::connect_vault_for_sync_in(crate::db::vault_pools(), config_dir).await?;
+    let pool = crate::db::connect_vault_in(crate::db::vault_pools(), config_dir).await?;
     let view = crate::vault::preferences::view_in(&pool, config_dir, &vault_id).await?;
     let behavior = crate::vault::preferences::chat_behavior::behavior_from_view(&view);
     let chat = crate::chat::organization::notices::personal_notices_now(&pool)

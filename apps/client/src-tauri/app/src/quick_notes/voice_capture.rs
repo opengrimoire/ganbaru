@@ -174,9 +174,7 @@ pub async fn quick_notes_recording_cancel(
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, VoiceCaptureError> + Send + 'static,
 ) -> Result<T, VoiceCaptureError> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|error| VoiceCaptureError::Failed(format!("voice capture task failed: {error}")))?
+    super::service::blocking(tauri::async_runtime::handle().inner(), work).await
 }
 
 #[cfg(test)]

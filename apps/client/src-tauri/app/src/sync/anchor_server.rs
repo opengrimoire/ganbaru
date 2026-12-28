@@ -72,7 +72,7 @@ async fn pinned_charter<R: Runtime>(
     app: &AppHandle<R>,
     vault_id: &str,
 ) -> Result<PinnedCharter, String> {
-    let pool = crate::db::connect_active_vault_for_sync(app).await?;
+    let pool = crate::db::connect_vault(app).await?;
     let mut conn = pool
         .acquire()
         .await

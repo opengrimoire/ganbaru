@@ -217,7 +217,7 @@ pub(crate) async fn read<R: Runtime>(
     app: &AppHandle<R>,
     records: &RecordExchange,
 ) -> Result<Option<ContestsDto>, String> {
-    let pool = crate::db::connect_active_vault_for_sync(app).await?;
+    let pool = crate::db::connect_vault(app).await?;
     let vault_id = AppHost::of(app).active_vault_id()?;
     let own = crate::vault::devices::stable_device_id(app)?;
     let admin = own_admin_key(app, &vault_id).await?;

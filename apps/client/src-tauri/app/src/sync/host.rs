@@ -388,7 +388,7 @@ async fn connect_for_sync_in(
     pools: &DatabaseState,
     config_dir: PathBuf,
 ) -> Result<SqlitePool, String> {
-    crate::db::connect_vault_for_sync_in(pools, &config_dir).await
+    crate::db::connect_vault_in(pools, &config_dir).await
 }
 
 /// Repairs the Notes structure around the keys waiting in `notes_sync_repair_pending` and

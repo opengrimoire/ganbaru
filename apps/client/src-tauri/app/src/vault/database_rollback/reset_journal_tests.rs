@@ -280,7 +280,7 @@ async fn opening_the_vault_after_a_crash_mid_reset_reopens_its_data() {
     fs::rename(&database, copy.join(APP_SQLITE_FILE)).unwrap();
 
     let registry = crate::db::DatabaseState::default();
-    let pool = crate::db::connect_vault_for_sync_in(&registry, &config)
+    let pool = crate::db::connect_vault_in(&registry, &config)
         .await
         .unwrap();
     let opened: i64 = sqlx::query_scalar("PRAGMA application_id")

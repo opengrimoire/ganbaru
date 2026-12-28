@@ -29,7 +29,7 @@ pub(crate) struct RulesSnapshot {
 /// Reads the active vault's rules. The vault must stay active through the read.
 pub(crate) async fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<RulesSnapshot, String> {
     let revision = REVISION.load(Ordering::Acquire);
-    let active = crate::db::connect_active_vault(app).await?;
+    let active = vault::access(app)?.connect_active().await?;
     let config = store::read(&active.pool)
         .await
         .map_err(|error| error.to_string())?;

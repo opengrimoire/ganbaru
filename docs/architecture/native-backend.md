@@ -57,6 +57,17 @@ The pool registry serializes opening, migration, and closing, so concurrent star
 
 There is no generic query bridge to the frontend. Domain services own statements, transactions, validation, and result shapes. Cross-table changes for one user action commit atomically where partial success would break the product contract. The [schema guide](../data/schema/README.md) documents domain ownership and relationships.
 
+## Vault access
+
+Services reach the active vault through one handle, `VaultAccess`. It holds the app config directory, the shared pool registry, the managed write fence, and a Tokio runtime handle. Clones are cheap and share the same state.
+
+- Open a pool for each operation and never store one. A stored pool outlives a vault change and blocks a replacement.
+- A command turns the `db_url` it receives into an authorized database before anything opens. The URL is an assertion: the handle refuses a database that this process did not select.
+- Take the writable vault path for managed files. It carries a permit, and the handle refuses it while the vault is being replaced.
+- Start background and blocking work on the runtime of the handle, because a service can run on a thread outside a runtime.
+
+A Tauri command has four parts: it maps its arguments, calls one service function, maps the error, and returns. Dialogs, clipboard access, and platform calls stay in the command. Quick notes shows the pattern: `quick_notes/service.rs` takes the handle, and its commands build the handle from the app. A command that only needs one pool may open it with `connect_sqlite`, which goes through the same handle.
+
 ## Filesystem authority
 
 The active vault and explicitly authorized working folders are separate roots. Every command follows these rules:

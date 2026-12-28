@@ -318,7 +318,7 @@ async fn space_connection<R: Runtime>(
     ),
     SyncServerError,
 > {
-    let pool = crate::db::connect_active_vault_for_sync(app).await?;
+    let pool = crate::db::connect_vault(app).await?;
     let vault_id = AppHost::of(app).active_vault_id()?;
     let mut conn = pool
         .acquire()

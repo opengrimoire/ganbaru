@@ -1,6 +1,6 @@
 //! Quick notes command adapters. Persistence, images, recordings, ordering, tags, and conflicts
-//! live in `ganbaru-quick-notes`; these commands authorize the active vault and the device's
-//! write access before calling it.
+//! live in `ganbaru-quick-notes`; these commands authorize the database a webview names before
+//! calling it, and the `service` module does the work that needs more than one pool.
 
 use ganbaru_quick_notes::{
     QuickNoteChecklistItem, QuickNoteChecklistSave, QuickNoteConflictError, QuickNoteConflictRead,
@@ -10,13 +10,15 @@ use ganbaru_quick_notes::{
     QuickNoteUpdate, QuickNoteWrite, QuickNoteWriteError, QuickNotesListRequest,
     QuickNotesTrashPurge, QuickNotesWindow, tags,
 };
-use tauri::{AppHandle, Runtime};
+use ganbaru_sync_network::pairing::PairingManager;
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::db::connect_sqlite;
 
 mod images;
 mod recordings;
 mod request_body;
+mod service;
 #[cfg(target_os = "linux")]
 mod voice_capture;
 
@@ -254,10 +256,9 @@ pub async fn quick_notes_conflict<R: Runtime>(
     db_url: String,
     id: String,
 ) -> Result<QuickNoteConflictRead, QuickNoteConflictError> {
-    let vault_id = crate::vault::active_vault_id(&app)?;
-    let devices = crate::vault::devices::read(&app)?;
-    let pool = connect_sqlite(app, db_url).await?;
-    ganbaru_quick_notes::conflict_from_pool(&pool, &vault_id, &devices, &id).await
+    let vault = crate::vault::access(&app)?;
+    let database = vault.authorize(&db_url)?;
+    service::conflict(&vault, &app.state::<PairingManager>(), database, &id).await
 }
 
 /// Resolves a title or body conflict by keeping the displayed version, using another one, or
@@ -268,8 +269,7 @@ pub async fn quick_notes_resolve_conflict<R: Runtime>(
     db_url: String,
     resolution: QuickNoteConflictResolution,
 ) -> Result<QuickNoteConflictResolved, QuickNoteConflictError> {
-    let vault_id = crate::vault::active_vault_id(&app)?;
-    let now_ms = ganbaru_sync_replica::now_ms()?;
-    let pool = connect_sqlite(app, db_url).await?;
-    ganbaru_quick_notes::resolve_from_pool(&pool, &vault_id, resolution, now_ms).await
+    let vault = crate::vault::access(&app)?;
+    let database = vault.authorize(&db_url)?;
+    service::resolve_conflict(&vault, database, resolution).await
 }

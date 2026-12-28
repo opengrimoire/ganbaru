@@ -462,7 +462,7 @@ async fn check_real_open_path(options: SeedOptions) {
     std::fs::copy(&seeded.path, &database).unwrap();
 
     let registry = crate::db::DatabaseState::default();
-    let opened = crate::db::connect_vault_for_sync_in(&registry, &config).await;
+    let opened = crate::db::connect_vault_in(&registry, &config).await;
     let checked = match &opened {
         Ok(pool) => {
             assert_schema_invariants(pool).await;

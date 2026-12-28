@@ -338,7 +338,7 @@ pub async fn sync_recovery_kit_state<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<RecoveryKitState, String> {
     let _kit = RECOVERY_KIT_LOCK.lock().await;
-    let pool = crate::db::connect_active_vault_for_sync(&app).await?;
+    let pool = crate::db::connect_vault(&app).await?;
     let mut conn = acquire_kit_connection(&pool).await?;
     recovery_kit::state(
         &mut conn,
@@ -353,7 +353,7 @@ pub async fn sync_recovery_kit_state<R: Runtime>(
 #[tauri::command]
 pub async fn sync_create_recovery_kit<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let _kit = RECOVERY_KIT_LOCK.lock().await;
-    let pool = crate::db::connect_active_vault_for_sync(&app).await?;
+    let pool = crate::db::connect_vault(&app).await?;
     let mut conn = acquire_kit_connection(&pool).await?;
     recovery_kit::create(
         &mut conn,
@@ -373,7 +373,7 @@ pub async fn sync_recovery_kit_saved<R: Runtime>(
     last_group: String,
 ) -> Result<bool, String> {
     let _kit = RECOVERY_KIT_LOCK.lock().await;
-    let pool = crate::db::connect_active_vault_for_sync(&app).await?;
+    let pool = crate::db::connect_vault(&app).await?;
     let mut conn = acquire_kit_connection(&pool).await?;
     recovery_kit::confirm_saved(
         &mut conn,

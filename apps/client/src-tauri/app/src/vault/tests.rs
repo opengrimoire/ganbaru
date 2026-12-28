@@ -617,7 +617,7 @@ impl OpenedVault {
 
     async fn open(&self) -> Result<(), String> {
         let registry = crate::db::DatabaseState::default();
-        let opened = crate::db::connect_vault_for_sync_in(&registry, &self.config).await;
+        let opened = crate::db::connect_vault_in(&registry, &self.config).await;
         registry.close_all().await.unwrap();
         opened.map(|_| ())
     }

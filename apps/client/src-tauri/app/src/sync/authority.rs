@@ -189,7 +189,7 @@ pub(crate) async fn outbox<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<OutboxE
 pub(crate) async fn late_changes<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<LateChangesView, String> {
-    let pool = crate::db::connect_active_vault_for_sync(app).await?;
+    let pool = crate::db::connect_vault(app).await?;
     let vault_id = AppHost::of(app).active_vault_id()?;
     let engine = Engine::vault();
     let mut conn = pool
@@ -221,7 +221,7 @@ pub(crate) async fn late_changes<R: Runtime>(
 pub(super) async fn authorization<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Option<AuthorizationView>, String> {
-    let pool = crate::db::connect_active_vault_for_sync(app).await?;
+    let pool = crate::db::connect_vault(app).await?;
     let vault_id = AppHost::of(app).active_vault_id()?;
     personal_authorization(&pool, &vault_id).await
 }

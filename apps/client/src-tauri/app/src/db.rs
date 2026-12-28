@@ -14,7 +14,6 @@ use ganbaru_db::MigratedHook;
 /// File name of the isolated benchmark database in the app config directory.
 pub(crate) const BENCHMARK_SQLITE_FILE: &str = "benchmark.sqlite";
 
-const ALLOWED_SQLITE_FILES: &[&str] = &[vault::APP_SQLITE_FILE, BENCHMARK_SQLITE_FILE];
 static VAULT_CONNECTION_GATE: LazyLock<Arc<tokio::sync::RwLock<()>>> =
     LazyLock::new(|| Arc::new(tokio::sync::RwLock::new(())));
 
@@ -74,28 +73,11 @@ pub(crate) async fn begin_vault_exclusive() -> VaultExclusiveGuard {
     guard
 }
 
-fn resolve_sqlite_path<R: Runtime>(app: &AppHandle<R>, db_url: &str) -> Result<PathBuf, String> {
-    let file_name = db_url
-        .strip_prefix("sqlite:")
-        .ok_or_else(|| format!("invalid db url '{db_url}', expected 'sqlite:<file>'"))?;
-
-    if !ALLOWED_SQLITE_FILES.contains(&file_name) {
-        return Err(format!("unsupported sqlite file '{file_name}'"));
-    }
-
-    let mut path = if file_name == vault::APP_SQLITE_FILE {
-        vault::active_vault_path(app)?
-    } else {
-        let path = app
-            .path()
-            .app_config_dir()
-            .map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(&path)
-            .map_err(|error| format!("create app config dir: {error}"))?;
-        path
-    };
-    path.push(file_name);
-    Ok(path)
+/// The benchmark database file of the app config directory `config_dir`, which is created first.
+fn benchmark_file(config_dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(config_dir)
+        .map_err(|error| format!("create app config dir: {error}"))?;
+    Ok(config_dir.join(BENCHMARK_SQLITE_FILE))
 }
 
 /// The database the app's webviews read and write in this process.
@@ -189,11 +171,16 @@ pub async fn connect_sqlite<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<sqlx::SqlitePool, String> {
-    admit_database_target(
-        selected_database_target(),
-        DatabaseTarget::from_url(&db_url)?,
-    )?;
-    connect_database(app, db_url).await
+    let access = vault::access(&app)?;
+    drop(app);
+    access.open(access.authorize(&db_url)?).await
+}
+
+/// The database `db_url` names, when it is the one this process selected.
+pub(crate) fn authorize_target(db_url: &str) -> Result<DatabaseTarget, String> {
+    let target = DatabaseTarget::from_url(db_url)?;
+    admit_database_target(selected_database_target(), target)?;
+    Ok(target)
 }
 
 /// Opens the benchmark database for harness-only writes. It fails unless this process selected
@@ -209,42 +196,44 @@ pub(crate) async fn connect_benchmark_database<R: Runtime>(
 pub(crate) async fn connect_vault<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<sqlx::SqlitePool, String> {
-    connect_active_vault(app).await.map(|active| active.pool)
+    vault::access(app)?.connect().await
 }
 
-/// Opens the active vault and names the vault its pool belongs to. The process vault lock is held
+/// Opens the active vault of `config_dir` through `registry` and names the vault its pool belongs
+/// to. The process vault lock is held
 /// before a pool opens, so another Ganbaru process never shares the vault. Closing pools keeps the
 /// lock, which only a vault switch, a replacement, or app exit releases.
-pub(crate) async fn connect_active_vault<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn connect_active_vault_in(
+    registry: &DatabaseState,
+    config_dir: &Path,
 ) -> Result<ActiveVault, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| error.to_string())?;
-    let registry = app.state::<DatabaseState>().inner().clone();
     let _connection_guard = VAULT_CONNECTION_GATE.read().await;
     resolved_vault::resolved_vault()
         .open(
             vault::vault_lock::process_vault_lock(),
-            &registry,
-            &config_dir,
+            registry,
+            config_dir,
         )
         .await
 }
 
-async fn connect_database<R: Runtime>(
-    app: AppHandle<R>,
-    db_url: String,
+/// Opens the benchmark database of `config_dir`. The caller authorized the benchmark target.
+pub(crate) async fn connect_benchmark_in(
+    registry: &DatabaseState,
+    config_dir: &Path,
 ) -> Result<sqlx::SqlitePool, String> {
-    if DatabaseTarget::from_url(&db_url)? == DatabaseTarget::Vault {
-        return connect_vault(&app).await;
-    }
     let _connection_guard = VAULT_CONNECTION_GATE.read().await;
-    let path = resolve_sqlite_path(&app, &db_url)?;
-    let registry = app.state::<DatabaseState>().inner().clone();
-    drop(app);
-    connect_read_write(&registry, path).await
+    connect_read_write(registry, benchmark_file(config_dir)?).await
+}
+
+/// Opens the active vault of `config_dir` through `registry`.
+pub(crate) async fn connect_vault_in(
+    registry: &DatabaseState,
+    config_dir: &Path,
+) -> Result<sqlx::SqlitePool, String> {
+    connect_active_vault_in(registry, config_dir)
+        .await
+        .map(|active| active.pool)
 }
 
 /// Opens the vault database at `path` read-write. Before the first pool opens, an interrupted
@@ -295,34 +284,6 @@ async fn connect_read_write(
     registry.connect_path(&path).await
 }
 
-/// Opens the active vault read-write for sync work.
-pub(crate) async fn connect_active_vault_for_sync<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<sqlx::SqlitePool, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("find app config directory: {error}"))?;
-    connect_vault_for_sync_in(app.state::<DatabaseState>().inner(), &config_dir).await
-}
-
-/// Opens the active vault of the app config directory `config_dir` read-write through
-/// `registry`, as [`connect_active_vault_for_sync`] does for the app.
-pub(crate) async fn connect_vault_for_sync_in(
-    registry: &DatabaseState,
-    config_dir: &Path,
-) -> Result<sqlx::SqlitePool, String> {
-    let _connection_guard = VAULT_CONNECTION_GATE.read().await;
-    resolved_vault::resolved_vault()
-        .open(
-            vault::vault_lock::process_vault_lock(),
-            registry,
-            config_dir,
-        )
-        .await
-        .map(|active| active.pool)
-}
-
 /// Settles an interrupted reset or rollback restore of the vault of `database_path` before its
 /// first pool opens, so SQLite never creates an empty database where either moved the data out,
 /// then refuses a vault whose marker records data while its database is missing or empty. A
@@ -347,9 +308,10 @@ pub(crate) async fn close_all_sqlite_pools_for_restore<R: Runtime>(
     app.state::<DatabaseState>().close_all().await
 }
 
+/// Closes the benchmark database, so its files can be deleted.
 #[cfg(desktop)]
-pub async fn close_sqlite_pool<R: Runtime>(app: &AppHandle<R>, db_url: &str) -> Result<(), String> {
-    let path = resolve_sqlite_path(app, db_url)?;
+pub(crate) async fn close_benchmark_database<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let path = benchmark_file(vault::access(app)?.config_dir())?;
     app.state::<DatabaseState>().close_path(path).await
 }
 
@@ -360,9 +322,7 @@ pub async fn close_all_sqlite_pools<R: Runtime>(app: &AppHandle<R>) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ALLOWED_SQLITE_FILES, DatabaseTarget, admit_database_target, select_database_target_in,
-    };
+    use super::{DatabaseTarget, admit_database_target, select_database_target_in};
     use std::sync::{Arc, OnceLock};
 
     #[tokio::test]
@@ -456,8 +416,8 @@ mod tests {
     }
 
     #[test]
-    fn allowed_sqlite_files_are_plain_file_names() {
-        for file_name in ALLOWED_SQLITE_FILES {
+    fn database_files_are_plain_file_names() {
+        for file_name in [super::vault::APP_SQLITE_FILE, super::BENCHMARK_SQLITE_FILE] {
             assert!(!file_name.contains('/'));
             assert!(!file_name.contains('\\'));
             assert!(!file_name.contains(".."));

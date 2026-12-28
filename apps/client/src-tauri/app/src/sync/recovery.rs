@@ -255,7 +255,7 @@ pub(crate) struct RecoveryTextView {
 
 /// Recovery offers of the active vault, newest edit first.
 pub(crate) async fn list<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<RecoveryEntryView>, String> {
-    let pool = crate::db::connect_active_vault_for_sync(app).await?;
+    let pool = crate::db::connect_vault(app).await?;
     let vault_id = crate::vault::active_vault_id(app)?;
     let engine = Engine::vault();
     let mut conn = pool

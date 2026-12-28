@@ -2,17 +2,19 @@
 
 use crate::chat::context::{AgentRuns, ChatStore};
 use crate::chat::organization::access as service;
+#[cfg(desktop)]
+use ganbaru_chat::coordination::contracts::ListChatAssignmentTargetsCommand;
 use ganbaru_chat::coordination::contracts::{
-    AddChatChannelAgentCommand, ListChatAssignmentTargetsCommand,
-    PreviewChatChannelMembershipRemovalCommand, RemoveChatChannelAgentCommand,
-    UpdateChatAppAgentSettingsCommand, UpdateChatChannelAgentSettingsCommand,
-    UpdateChatProjectAgentSettingsCommand,
+    AddChatChannelAgentCommand, PreviewChatChannelMembershipRemovalCommand,
+    RemoveChatChannelAgentCommand, UpdateChatAppAgentSettingsCommand,
+    UpdateChatChannelAgentSettingsCommand, UpdateChatProjectAgentSettingsCommand,
 };
 use ganbaru_chat_contracts::models::{
-    ChatAppAgentSettingsRead, ChatAssignmentTargetRead, ChatChannelAgentSettingsRead,
-    ChatChannelId, ChatChannelMembershipRemovalPreview, ChatChannelRosterRead,
-    ChatProjectAgentSettingsRead, ChatResult,
+    ChatAppAgentSettingsRead, ChatChannelAgentSettingsRead, ChatChannelId,
+    ChatChannelMembershipRemovalPreview, ChatProjectAgentSettingsRead, ChatResult,
 };
+#[cfg(desktop)]
+use ganbaru_chat_contracts::models::{ChatAssignmentTargetRead, ChatChannelRosterRead};
 use tauri::State;
 
 #[tauri::command]
@@ -96,6 +98,7 @@ pub async fn chat_read_channel_roster(
     service::chat_read_channel_roster(&store, db_url, channel_id).await
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn chat_list_assignment_targets(
     store: State<'_, ChatStore>,

@@ -4,13 +4,13 @@
 //!
 //! The collaboration mailbox pass polls the relay and calls these contacts store entry points.
 
-use super::ContactsError;
-use super::identity::LocalIdentity;
 use super::requests::{
     OutgoingRequest, admit_received_request, apply_status_response, expires_at, pinned_card,
     verified_request_card,
 };
-use super::store::{self, ContactState, RequestDirection, RequestRow, RequestState};
+use crate::people::ContactsError;
+use crate::people::identity::LocalIdentity;
+use crate::people::store::{self, ContactState, RequestDirection, RequestRow, RequestState};
 use crate::sync::lan::protocol::{ContactRequestOutcome, ControlMessage};
 use chrono::{DateTime, Duration, Utc};
 use ganbaru_collaboration::{

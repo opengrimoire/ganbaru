@@ -1,10 +1,10 @@
 //! The phone side: reads the live execution of work another device runs, while its reply thread
 //! is open, from that device over the pinned LAN connections sync uses.
 
+use super::remote::{ChatLiveRequest, remote_live_work};
 use crate::chat::channels::chat_pool;
-use crate::sync::chat_live::{ChatLiveRequest, read_chat_live};
-use crate::sync::lan::protocol::{CHAT_LIVE_NOT_HERE_CODE, ControlMessage};
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatLiveExecutionRead, ChatResult};
+use ganbaru_sync_network::protocol::{CHAT_LIVE_NOT_HERE_CODE, ControlMessage};
 use serde::Serialize;
 
 /// What this device can show of the live execution of work another device runs.
@@ -36,16 +36,16 @@ pub async fn chat_read_live_execution(
     else {
         return Ok(ChatLiveFollowRead::NotServed);
     };
-    let response = read_chat_live(
-        &app,
-        ChatLiveRequest {
-            executing_device_id: &executing_device_id,
-            assignment_id: &assignment_id,
-            after_change,
-            wait,
-        },
-    )
-    .await;
+    let request = ChatLiveRequest {
+        executing_device_id: &executing_device_id,
+        assignment_id: &assignment_id,
+        after_change,
+        wait,
+    };
+    let response = match remote_live_work(&app) {
+        Ok(work) => work.read(request).await,
+        Err(error) => Err(error),
+    };
     Ok(interpret(response, &assignment_id))
 }
 

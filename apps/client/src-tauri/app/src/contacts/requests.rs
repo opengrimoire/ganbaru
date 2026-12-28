@@ -2,12 +2,13 @@
 //! writable device, and the local accept, decline, cancel, and block transitions.
 
 use super::card::sign_local_card;
-use super::identity::LocalIdentity;
-use super::store::{
+use super::contacts_pool;
+use crate::people::ContactsError;
+use crate::people::identity::LocalIdentity;
+use crate::people::store::{
     self, ClosedRequestState, ContactState, NewContact, NewRequest, RequestDirection, RequestRow,
     RequestState, TrustGrant,
 };
-use super::{ContactsError, contacts_pool};
 use crate::sync::lan::pairing::random_token;
 use crate::sync::lan::protocol::{
     ContactRequestOutcome, ControlMessage, PROTOCOL_VERSION, unix_time_ms,
@@ -301,10 +302,10 @@ async fn coordinator_identity<R: Runtime>(
     if follows_coordinator(app)? {
         return Ok(None);
     }
-    let Some(row) = super::identity::load_identity_row(pool).await? else {
+    let Some(row) = crate::people::identity::load_identity_row(pool).await? else {
         return Ok(None);
     };
-    super::identity::identity_from_row(row, None).map(Some)
+    crate::people::identity::identity_from_row(row, None).map(Some)
 }
 
 #[cfg(desktop)]
@@ -363,7 +364,8 @@ pub(crate) async fn request_state_for_coordinator<R: Runtime>(
             recipient_card: None,
         },
         StatusOutcome::Accepted => {
-            identity.key = super::identity::person_key_matching(app, &identity.public_key).await?;
+            identity.key =
+                crate::people::identity::person_key_matching(app, &identity.public_key).await?;
             match sign_local_card(app, &identity).await {
                 Ok(card) => PeerReply::State {
                     state: ContactRequestOutcome::Accepted,
@@ -830,7 +832,7 @@ pub(crate) async fn block_person(
 ) -> Result<(), ContactsError> {
     let person = PersonPublicKey::from_text(public_key)
         .map_err(|error| ContactsError::Failed(format!("public key is invalid: {error}")))?;
-    let own = super::identity::load_identity_row(pool).await?;
+    let own = crate::people::identity::load_identity_row(pool).await?;
     if own.is_some_and(|own| own.public_key == public_key) {
         return Err(ContactsError::Failed(
             "you cannot block yourself".to_string(),
@@ -1135,7 +1137,7 @@ pub(crate) async fn sweep_pending_requests(
 }
 
 async fn poll_once<R: Runtime>(app: &AppHandle<R>) -> Result<(), ()> {
-    super::identity::try_release(app).await;
+    super::key_release::try_release(app).await;
     let Ok(pool) = contacts_pool(app).await else {
         return Ok(());
     };
@@ -1146,7 +1148,7 @@ async fn poll_once<R: Runtime>(app: &AppHandle<R>) -> Result<(), ()> {
     if follows {
         return Ok(());
     }
-    let Ok(Some(identity)) = super::identity::load_identity(app, &pool).await else {
+    let Ok(Some(identity)) = crate::people::identity::load_identity(app, &pool).await else {
         return Ok(());
     };
     if identity.key.is_none() {

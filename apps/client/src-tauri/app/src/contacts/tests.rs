@@ -1,11 +1,11 @@
-use super::ContactsError;
 use super::collaboration;
-use super::identity::LocalIdentity;
 use super::mailbox::{self, MailboxRequestOutcome};
 use super::requests::{
     self, CARD_REVOKED_CODE, INVALID_REQUEST_CODE, MAX_PENDING_RECEIVED, PeerReply, StatusOutcome,
 };
-use super::store::{self, ContactState, NewContact, RequestDirection, TrustGrant};
+use crate::people::ContactsError;
+use crate::people::identity::LocalIdentity;
+use crate::people::store::{self, ContactState, NewContact, RequestDirection, TrustGrant};
 use crate::sync::lan::protocol::{ContactRequestOutcome, ControlMessage};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -15,26 +15,11 @@ use ganbaru_contacts::{
     decode_card, encode_nonce, random_bytes, request_signature_payload, sign_card,
     status_signature_payload,
 };
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_sync_contracts::mailbox::{ContactRequestBody, MailboxMessage, MailboxMessageKind};
 use sqlx::SqlitePool;
 
 mod mailbox_exchange;
-
-pub(crate) async fn migrated_memory_pool() -> SqlitePool {
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .unwrap();
-    sqlx::raw_sql("PRAGMA foreign_keys=ON")
-        .execute(&pool)
-        .await
-        .unwrap();
-    ganbaru_db::test_support::apply_migrated_template(&pool)
-        .await
-        .unwrap();
-    pool
-}
 
 struct Person {
     key: PersonKeyPair,
@@ -718,7 +703,7 @@ async fn accepting_with_a_stale_revision_is_a_conflict() {
     .await
     .unwrap_err();
 
-    assert!(matches!(error, super::ContactsError::RevisionConflict(_)));
+    assert!(matches!(error, ContactsError::RevisionConflict(_)));
     assert!(store::list_contacts(&pool).await.unwrap().is_empty());
 }
 
@@ -744,10 +729,7 @@ async fn declining_answers_declined_and_cancel_only_touches_sent_rows() {
         requests::RequestClosure::Cancel,
     )
     .await;
-    assert!(matches!(
-        cancel,
-        Err(super::ContactsError::RevisionConflict(_))
-    ));
+    assert!(matches!(cancel, Err(ContactsError::RevisionConflict(_))));
 
     requests::close_request(
         &pool,
@@ -970,7 +952,7 @@ async fn expired_requests_stop_being_pending() {
     .await;
     assert!(matches!(
         late_accept,
-        Err(super::ContactsError::RevisionConflict(_))
+        Err(ContactsError::RevisionConflict(_))
     ));
     assert!(store::list_contacts(&pool).await.unwrap().is_empty());
 
@@ -1977,7 +1959,7 @@ async fn contact_reads_carry_the_full_name_of_the_stored_card() {
     )
     .await;
 
-    let full_names = |views: Vec<super::ContactView>| {
+    let full_names = |views: Vec<crate::people::ContactView>| {
         views
             .into_iter()
             .map(|view| (view.display_name, view.full_name))

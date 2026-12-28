@@ -239,7 +239,7 @@ pub async fn collaboration_claim_invitation_notices<R: Runtime>(
     let view = crate::vault::preferences::effective_view(&app).await?;
     let gate = if !preference(&view, NOTIFY_INVITATIONS_PATH, NOTIFY_INVITATIONS_DEFAULT) {
         NoticeGate::Disabled
-    } else if crate::pomodoro::native_runtime::focus_phase_activity(&app)
+    } else if crate::chat::quiet_periods::focus_phase_activity(&app)
         .await
         .is_some()
     {

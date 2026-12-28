@@ -9,6 +9,7 @@ pub mod creator_keys;
 pub mod data_sources;
 pub mod databases;
 pub mod folders;
+pub mod guard;
 pub mod links;
 pub mod local_user;
 pub mod mention_notifications;

@@ -2,12 +2,12 @@
 //! sent to that device over the pinned LAN connections sync uses.
 
 use super::follow::remote_executing_device;
-use crate::sync::chat_live::{ChatApprovalRequest, resolve_chat_approval};
-use crate::sync::lan::protocol::{
+use super::remote::{ChatApprovalRequest, remote_live_work};
+use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_sync_network::protocol::{
     CHAT_APPROVAL_REFUSED_CODE, CHAT_APPROVAL_STALE_CODE, CHAT_LIVE_NOT_HERE_CODE,
     ChatRemoteApprovalDecision, ControlMessage,
 };
-use ganbaru_chat_contracts::models::ChatResult;
 use serde::Serialize;
 
 /// What became of an approval answer sent to the device that runs the work.
@@ -43,18 +43,18 @@ pub async fn chat_resolve_remote_approval(
     else {
         return Ok(ChatRemoteApprovalOutcome::NotServed);
     };
-    let response = resolve_chat_approval(
-        &app,
-        ChatApprovalRequest {
-            executing_device_id: &executing_device_id,
-            assignment_id: &assignment_id,
-            request_id: &request_id,
-            decision,
-            provider_option_id: &provider_option_id,
-            command_id: &command_id,
-        },
-    )
-    .await;
+    let request = ChatApprovalRequest {
+        executing_device_id: &executing_device_id,
+        assignment_id: &assignment_id,
+        request_id: &request_id,
+        decision,
+        provider_option_id: &provider_option_id,
+        command_id: &command_id,
+    };
+    let response = match remote_live_work(&app) {
+        Ok(work) => work.resolve(request).await,
+        Err(error) => Err(error),
+    };
     Ok(interpret(response))
 }
 
@@ -91,7 +91,7 @@ fn interpret(response: Result<Option<ControlMessage>, String>) -> ChatRemoteAppr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::lan::protocol::CHAT_LIVE_UNAVAILABLE_CODE;
+    use ganbaru_sync_network::protocol::CHAT_LIVE_UNAVAILABLE_CODE;
 
     fn error(code: &str) -> ControlMessage {
         ControlMessage::Error {

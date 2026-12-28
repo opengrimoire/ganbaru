@@ -23,7 +23,7 @@
 //! see [`starts`]. Finishing and discarding a held setup run on the desktop that holds it.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 mod retries;
 pub(crate) mod starts;
@@ -39,6 +39,10 @@ use crate::chat::channels::{
     NewConversationRows, insert_conversation_rows, new_channel_details, normalized_channel_name,
     read_channel,
 };
+use crate::chat::private_standing::{
+    PrivateStateView, Standing, StandingError, active_members, conversation_standing, root_held,
+    scope_root, stop_waiting, waiting_people,
+};
 use ganbaru_chat_contracts::models::{ChatChannelId, ChatChannelRead, ChatError, ChatErrorCode};
 use ganbaru_collaboration::{
     ChildSpaces, Member, MemberStatus, PrivateAdmission, PrivateConversationKind, ScopeState,
@@ -46,11 +50,9 @@ use ganbaru_collaboration::{
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::Engine;
-use ganbaru_sync_contracts::{
-    Capabilities, RowKey, ScopeKind, ScopeRoot, SpaceId, SpaceMembership,
-};
+use ganbaru_sync_contracts::{Capabilities, ScopeKind, ScopeRoot, SpaceId, SpaceMembership};
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqliteConnection, SqlitePool};
+use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Runtime};
 
 /// Most private conversations of one project a list returns.
@@ -114,18 +116,6 @@ pub struct PrivatePersonView {
 pub enum PrivateKindView {
     Channel,
     Direct,
-}
-
-/// Where a private conversation's space stands.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PrivateStateView {
-    /// The rows are held on this device and the space is not founded yet.
-    Held,
-    /// The founding is placed and waits for its bind.
-    Pending,
-    /// The space is founded.
-    Active,
 }
 
 /// Why a person is not admitted yet.
@@ -611,16 +601,14 @@ impl Foundings {
     }
 
     /// Whether a founding of `root` this device placed waits for its bind.
-    fn waits(&self, root: &ScopeRoot) -> Result<bool, CollaborationError> {
+    fn waits(&self, root: &ScopeRoot) -> Result<bool, StandingError> {
         let Some(files) = &self.0 else {
             return Ok(false);
         };
         files
             .kept_founding_for(root)
             .map(|kept| kept.is_some())
-            .map_err(|error| {
-                CollaborationError::Failed(format!("read the kept foundings: {error}"))
-            })
+            .map_err(|error| StandingError::Failed(format!("read the kept foundings: {error}")))
     }
 }
 
@@ -1306,56 +1294,11 @@ async fn settle_held(
     })
 }
 
-/// How a private conversation stands for the reader.
-struct Standing {
-    state: PrivateStateView,
-    /// Each person besides the reader, with whether they are admitted: the child's active
-    /// members, then the people still waiting to be admitted.
-    people: Vec<(PersonPublicKey, bool)>,
-    /// The people a direct conversation's child removed, so a conversation whose other person
-    /// left the project still names them.
-    former: Vec<PersonPublicKey>,
-}
-
-impl Standing {
-    /// Whether nothing of the setup is left: founded, with nobody waiting.
-    fn complete(&self) -> bool {
-        self.state == PrivateStateView::Active && self.people.iter().all(|(_, admitted)| *admitted)
-    }
-
-    /// Whether nobody it lists, admitted or waiting, is still an active member of the project,
-    /// whose `members` are given: a direct conversation in that standing is read only, as its
-    /// other person left the project and nothing written there reaches them.
-    fn partner_left(&self, members: &HashSet<PersonPublicKey>) -> bool {
-        !self
-            .people
-            .iter()
-            .any(|(person, _)| members.contains(person))
-    }
-
-    /// The people a view names: the people it lists, or the people a direct conversation's
-    /// child removed when it lists nobody.
-    fn named(&self) -> Vec<(PersonPublicKey, bool)> {
-        if self.people.is_empty() {
-            self.former.iter().map(|person| (*person, true)).collect()
-        } else {
-            self.people.clone()
-        }
-    }
-
-    /// Whether it lists anyone in `blocked`, admitted or waiting.
-    fn with_blocked(&self, blocked: &HashSet<String>) -> bool {
-        self.people
-            .iter()
-            .any(|(person, _)| blocked.contains(&person.to_text()))
-    }
-}
-
 /// The public keys of the people this vault blocks.
 pub(super) async fn blocked_people(
     pool: &SqlitePool,
 ) -> Result<HashSet<String>, CollaborationError> {
-    crate::contacts::store::blocked_keys(pool)
+    crate::people::store::blocked_keys(pool)
         .await
         .map_err(CollaborationError::Failed)
 }
@@ -1378,105 +1321,8 @@ pub(super) async fn refuse_blocked(
     Ok(())
 }
 
-/// Whether this vault blocks someone the direct conversation `conversation_id` lists besides
-/// the local person, admitted or waiting. A conversation that is not private to its people, or
-/// a vault with no person identity, lists nobody to block.
-pub(crate) async fn direct_partner_blocked(
-    pool: &SqlitePool,
-    conversation_id: &str,
-) -> Result<bool, CollaborationError> {
-    let own: Option<String> =
-        sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
-            .fetch_optional(pool)
-            .await
-            .map_err(|error| failed("read the person identity", error))?;
-    let Some(own) = own.and_then(|key| PersonPublicKey::from_text(&key).ok()) else {
-        return Ok(false);
-    };
-    let blocked = blocked_people(pool).await?;
-    if blocked.is_empty() {
-        return Ok(false);
-    }
-    let root = scope_root(ScopeKind::ChatConversation, conversation_id)?;
-    let standing = private_standing(
-        pool,
-        &root,
-        conversation_id,
-        &own,
-        &Foundings::default(),
-        super::scoped::now_ms(),
-    )
-    .await?;
-    Ok(standing.is_some_and(|standing| standing.with_blocked(&blocked)))
-}
-
-/// Whether the direct conversation `conversation_id` of a shared project lists nobody besides
-/// the local person, admitted or waiting, who is still an active member of the project: its
-/// other person left the project or was removed from it, so it is read only for whoever still
-/// holds it. A conversation that is not private to its people, outside a shared project, or a
-/// vault with no person identity answers `false`.
-pub(crate) async fn direct_partner_left(
-    pool: &SqlitePool,
-    conversation_id: &str,
-) -> Result<bool, CollaborationError> {
-    let own: Option<String> =
-        sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
-            .fetch_optional(pool)
-            .await
-            .map_err(|error| failed("read the person identity", error))?;
-    let Some(own) = own.and_then(|key| PersonPublicKey::from_text(&key).ok()) else {
-        return Ok(false);
-    };
-    let project_id: Option<Option<String>> =
-        sqlx::query_scalar("SELECT project_id FROM chat_conversations WHERE id = ?")
-            .bind(conversation_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|error| failed("read the conversation's project", error))?;
-    let Some(project_id) = project_id.flatten() else {
-        return Ok(false);
-    };
-    let Some(parent) = project_parent(pool, &project_id).await? else {
-        return Ok(false);
-    };
-    let now_ms = super::scoped::now_ms();
-    let root = scope_root(ScopeKind::ChatConversation, conversation_id)?;
-    let standing = private_standing(
-        pool,
-        &root,
-        conversation_id,
-        &own,
-        &Foundings::default(),
-        now_ms,
-    )
-    .await?;
-    let Some(standing) = standing else {
-        return Ok(false);
-    };
-    let members = active_members(pool, &parent.space, now_ms).await?;
-    Ok(standing.partner_left(&members))
-}
-
-/// The people active in `space` at `now_ms`, its owner included.
-async fn active_members(
-    pool: &SqlitePool,
-    space: &SpaceId,
-    now_ms: i64,
-) -> Result<HashSet<PersonPublicKey>, CollaborationError> {
-    let members = members_of_space(pool, space, now_ms)
-        .await
-        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-    Ok(members
-        .into_iter()
-        .filter(|member| member.status == MemberStatus::Active)
-        .map(|member| member.person)
-        .collect())
-}
-
-/// How the private conversation `conversation_id` rooted at `root` stands for `own`: held rows
-/// of their own, or a restricted child space, with its people and the people still waiting to
-/// be admitted. A waiting person the child already lists as a member stops waiting. `None` for
-/// anything else, such as a channel every project member reads.
+/// How the private conversation stands for `own`, see [`conversation_standing`], with the
+/// foundings this device placed.
 async fn private_standing(
     pool: &SqlitePool,
     root: &ScopeRoot,
@@ -1485,72 +1331,8 @@ async fn private_standing(
     foundings: &Foundings,
     now_ms: i64,
 ) -> Result<Option<Standing>, CollaborationError> {
-    let found = space_of_scope(pool, root.kind, root.key.as_str())
-        .await
-        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-    let mut people: Vec<(PersonPublicKey, bool)> = Vec::new();
-    let mut former = Vec::new();
-    let state = match found {
-        None => {
-            let mut conn = pool
-                .acquire()
-                .await
-                .map_err(|error| failed("acquire a connection", error))?;
-            if !root_held(&mut conn, root).await? {
-                return Ok(None);
-            }
-            drop(conn);
-            if foundings.waits(root)? {
-                PrivateStateView::Pending
-            } else {
-                PrivateStateView::Held
-            }
-        }
-        Some(found) => {
-            let standing = super::scoped::space_standing(pool, &found.space).await?;
-            if standing.child_membership != Some(SpaceMembership::Explicit) {
-                return Ok(None);
-            }
-            let members = members_of_space(pool, &found.space, now_ms)
-                .await
-                .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-            people.extend(
-                members
-                    .iter()
-                    .filter(|member| member.status == MemberStatus::Active && member.person != *own)
-                    .map(|member| (member.person, true)),
-            );
-            if root.kind == ScopeKind::ChatConversation {
-                former.extend(
-                    members
-                        .iter()
-                        .filter(|member| {
-                            member.status == MemberStatus::Removed && member.person != *own
-                        })
-                        .map(|member| member.person),
-                );
-            }
-            match found.state {
-                ScopeState::Pending => PrivateStateView::Pending,
-                ScopeState::Active => PrivateStateView::Active,
-            }
-        }
-    };
-    let admitted: BTreeSet<PersonPublicKey> = people.iter().map(|(person, _)| *person).collect();
-    for person in waiting_people(pool, conversation_id).await? {
-        if admitted.contains(&person) {
-            // The admission landed after the finish that placed it returned, so the person
-            // stops waiting here; a later removal must not read as an unfinished setup.
-            stop_waiting(pool, conversation_id, &person).await?;
-        } else if person != *own {
-            people.push((person, false));
-        }
-    }
-    Ok(Some(Standing {
-        state,
-        people,
-        former,
-    }))
+    let founding_waits = |root: &ScopeRoot| foundings.waits(root);
+    Ok(conversation_standing(pool, root, conversation_id, own, &founding_waits, now_ms).await?)
 }
 
 /// A direct conversation found for a pair of people.
@@ -1620,50 +1402,6 @@ async fn find_direct(
     Ok(best)
 }
 
-/// The people waiting to be admitted to `conversation_id`, oldest first.
-async fn waiting_people(
-    pool: &SqlitePool,
-    conversation_id: &str,
-) -> Result<Vec<PersonPublicKey>, CollaborationError> {
-    let keys: Vec<String> = sqlx::query_scalar(
-        "SELECT person_key FROM collaboration_private_admissions
-         WHERE conversation_id = ? ORDER BY created_at_ms, person_key",
-    )
-    .bind(conversation_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|error| failed("read the people to admit", error))?;
-    keys.iter().map(|key| parse_person_key(key)).collect()
-}
-
-/// Stops waiting to admit `person` to `conversation_id`.
-async fn stop_waiting(
-    pool: &SqlitePool,
-    conversation_id: &str,
-    person: &PersonPublicKey,
-) -> Result<(), CollaborationError> {
-    sqlx::query(
-        "DELETE FROM collaboration_private_admissions WHERE conversation_id = ? AND person_key = ?",
-    )
-    .bind(conversation_id)
-    .bind(person.to_text())
-    .execute(pool)
-    .await
-    .map(|_| ())
-    .map_err(|error| failed("forget a person to admit", error))
-}
-
-/// Whether this device holds `root` back.
-async fn root_held(
-    conn: &mut SqliteConnection,
-    root: &ScopeRoot,
-) -> Result<bool, CollaborationError> {
-    Engine::vault()
-        .root_held(conn, root)
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("read the held roots: {error}")))
-}
-
 fn not_added(person: &PersonPublicKey, reason: NotAddedReason) -> NotAddedView {
     NotAddedView {
         person_key: person.to_text(),
@@ -1688,18 +1426,9 @@ fn conversation_root(
     channel_id: Option<&str>,
 ) -> Result<ScopeRoot, CollaborationError> {
     match channel_id {
-        Some(channel_id) => scope_root(ScopeKind::ChatChannel, channel_id),
-        None => scope_root(ScopeKind::ChatConversation, conversation_id),
+        Some(channel_id) => Ok(scope_root(ScopeKind::ChatChannel, channel_id)?),
+        None => Ok(scope_root(ScopeKind::ChatConversation, conversation_id)?),
     }
-}
-
-/// The scope root of `kind` at `key`.
-fn scope_root(kind: ScopeKind, key: &str) -> Result<ScopeRoot, CollaborationError> {
-    Ok(ScopeRoot {
-        kind,
-        key: RowKey::new(key.to_string())
-            .map_err(|error| CollaborationError::InvalidRequest(error.to_string()))?,
-    })
 }
 
 /// Parses picked person keys. The plan then keeps only active project members.

@@ -24,7 +24,7 @@ use tauri::{AppHandle, Runtime};
 
 use super::connect_notes;
 use super::guard::{self, Item};
-use crate::projects::task_agents::{self, ProjectTaskAgent};
+use ganbaru_projects::task_agents::{self, ProjectTaskAgent};
 
 /// Refusal of a People edit that adds someone the database cannot name.
 pub(crate) const NOT_NAMEABLE: &str = "Notes refused (not_nameable): only a person with access to this page or an agent it can use can be named";
@@ -49,7 +49,7 @@ pub(crate) async fn people_home(
 ) -> Result<PeopleHome, String> {
     let project_id = ganbaru_notes::reads::data_source_project_id(pool, data_source_id).await?;
     let space = match &project_id {
-        Some(project_id) => crate::projects::guard::project_home(pool, project_id).await?,
+        Some(project_id) => ganbaru_projects::guard::project_home(pool, project_id).await?,
         None => guard::home_space(pool, &Item::data_source(data_source_id)).await?,
     };
     Ok(PeopleHome { space, project_id })

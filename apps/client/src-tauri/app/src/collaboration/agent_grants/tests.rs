@@ -1,8 +1,8 @@
 //! Publishing agents and writing grants against a migrated vault database.
 
 use super::*;
-use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::PersonKeyPair;
+use ganbaru_db::test_support::migrated_memory_pool;
 
 const NOW: i64 = 1_800_000_000_000;
 const AGENT: &str = "agent:local-helper";

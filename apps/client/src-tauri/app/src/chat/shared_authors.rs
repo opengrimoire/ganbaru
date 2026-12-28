@@ -357,7 +357,7 @@ impl SharedAuthors {
     /// Reads the local person's key once.
     async fn load_own(&mut self, pool: &SqlitePool) -> ChatResult<()> {
         if self.own.is_none() {
-            let identity = crate::contacts::identity::load_identity_row(pool)
+            let identity = crate::people::identity::load_identity_row(pool)
                 .await
                 .map_err(read_error)?;
             self.own = Some(
@@ -372,7 +372,7 @@ impl SharedAuthors {
         self.load_own(pool).await?;
         if self.people.is_none() {
             let mut people = PeopleSources::default();
-            for contact in crate::contacts::store::list_contacts(pool)
+            for contact in crate::people::store::list_contacts(pool)
                 .await
                 .map_err(read_error)?
             {

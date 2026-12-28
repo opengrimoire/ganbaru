@@ -1,9 +1,9 @@
 use super::{ChatLiveFollowRead, interpret};
-use crate::sync::lan::protocol::{
+use ganbaru_chat_contracts::models::ChatLiveExecutionRead;
+use ganbaru_sync_network::protocol::{
     CHAT_LIVE_NOT_HERE_CODE, CHAT_LIVE_UNAVAILABLE_CODE, ControlMessage,
     MAX_CHAT_LIVE_PAYLOAD_BYTES,
 };
-use ganbaru_chat_contracts::models::ChatLiveExecutionRead;
 
 const ASSIGNMENT: &str = "assignment-1";
 

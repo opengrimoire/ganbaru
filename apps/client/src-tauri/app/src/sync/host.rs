@@ -563,7 +563,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         &self,
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
-        crate::contacts::identity::person_key_matching(self, public_key).await
+        crate::people::identity::person_key_matching(self, public_key).await
     }
 
     async fn repair_notes(&self, pool: &SqlitePool) -> Result<Vec<String>, String> {
@@ -571,9 +571,9 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     async fn create_identity(&self, pool: &SqlitePool) -> Result<bool, String> {
-        match crate::contacts::identity::ensure_identity(self, pool).await {
+        match crate::people::identity::ensure_identity(self, pool).await {
             Ok(_) => Ok(true),
-            Err(crate::contacts::ContactsError::IdentityUnavailable(_)) => Ok(false),
+            Err(crate::people::ContactsError::IdentityUnavailable(_)) => Ok(false),
             Err(error) => Err(format!("create person identity: {}", error.into_message())),
         }
     }
@@ -581,7 +581,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     fn request_person_key(&self) {
         let app = self.clone();
         tauri::async_runtime::spawn(async move {
-            crate::contacts::identity::try_release(&app).await;
+            crate::contacts::key_release::try_release(&app).await;
         });
     }
 
@@ -834,11 +834,11 @@ impl SyncHost for HeadlessHost {
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
         let vault_id = self.active_vault_id()?;
-        let path = crate::contacts::identity::person_key_path_in(&self.0.config_dir, &vault_id);
+        let path = crate::people::identity::person_key_path_in(&self.0.config_dir, &vault_id);
         let public_key = *public_key;
         let wrapper = self.0.key_protection.clone();
         super::service::blocking(move || {
-            crate::contacts::identity::person_key_file_matching(
+            crate::people::identity::person_key_file_matching(
                 wrapper.as_ref(),
                 &path,
                 &vault_id,

@@ -14,7 +14,6 @@ use super::{
 };
 use crate::chat::revocation::ActiveRunSelector;
 use crate::db;
-use crate::projects::guard as project_guard;
 use crate::projects::working_folders::{
     WorkingFolderDeviceScope, read_active_working_folder_scope, update_active_working_folder_scope,
 };
@@ -29,6 +28,7 @@ use ganbaru_chat_contracts::models::{
     ProjectConfigurationRestriction, ProjectWorkingFolderId, ProviderConfigurationPath,
     UtcTimestamp,
 };
+use ganbaru_projects::guard as project_guard;
 use ganbaru_working_folders::WorkingFolderTrustRecord;
 use sqlx::SqlitePool;
 use std::collections::VecDeque;

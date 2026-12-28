@@ -787,9 +787,9 @@ pub(super) async fn agent_access(
         })
         .collect();
     let published = agent_grants(pool, own, &space.to_hex()).await?;
-    let space_title = super::scoped::space_title(pool, &space)
+    let space_title = ganbaru_collaboration::space_title(pool, &space)
         .await
-        .map_err(CollaborationError::Failed)?;
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
     Ok(AgentAccessView {
         home: AgentAccessHome::Shared,
         space_id: Some(space.to_hex()),

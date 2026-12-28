@@ -346,8 +346,8 @@ async fn phone_vault(
     drop(conn);
     drop(pool);
     registry.close_all().await.expect("close phone pools");
-    let key_path = crate::contacts::identity::person_key_path_in(config_dir, VAULT_ID);
-    crate::contacts::identity::write_key_file(
+    let key_path = crate::people::identity::person_key_path_in(config_dir, VAULT_ID);
+    crate::people::identity::write_key_file(
         crate::vault::key_protection::test_wrapper().as_ref(),
         &key_path,
         VAULT_ID,

@@ -78,10 +78,10 @@ pub(crate) async fn for_space<R: Runtime>(
     pool: &SqlitePool,
     space: Option<SpaceId>,
 ) -> Result<NotesPeopleIndex, String> {
-    let own = crate::contacts::identity::load_identity_row(pool)
+    let own = crate::people::identity::load_identity_row(pool)
         .await?
         .and_then(|row| PersonPublicKey::from_text(&row.public_key).ok());
-    let own_name = crate::contacts::card::read_profile(app)
+    let own_name = crate::people::profile::read_profile(app)
         .await
         .ok()
         .map(|profile| profile.display_name);

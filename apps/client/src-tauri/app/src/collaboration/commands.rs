@@ -12,7 +12,7 @@
 use super::CollaborationPass;
 use super::{CollaborationError, emit_changed};
 use crate::contacts::collaboration as records_store;
-use crate::contacts::store as contact_store;
+use crate::people::store as contact_store;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_collaboration::{
     AcceptingDevice, CollaborationRecords, INVITATION_ID_BYTES, InvitationId, JoinEnd, JoinStatus,
@@ -414,7 +414,7 @@ pub async fn collaboration_accept<R: Runtime>(
     // A join nothing drives would stay joining until it lapses.
     super::ensure_syncing(&app).await?;
     let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = crate::contacts::identity::load_identity(&app, &pool)
+    let identity = crate::people::identity::load_identity(&app, &pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
     let person = identity

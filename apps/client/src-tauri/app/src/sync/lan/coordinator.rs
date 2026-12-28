@@ -133,7 +133,7 @@ impl<R: Runtime> CoordinatorState<R> {
     ) -> Result<CoordinatorResponse, String> {
         require_active_vault(&crate::vault::active_vault_id(&self.app)?, &vault_id)?;
         require_enrolled_for(self.pairing.enrolled_peer(&device_id)?.as_ref(), &vault_id)?;
-        crate::contacts::identity::release_key_for_coordinator(&self.app, &vault_id).await
+        crate::contacts::key_release::release_key_for_coordinator(&self.app, &vault_id).await
     }
 }
 

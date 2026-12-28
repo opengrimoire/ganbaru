@@ -1245,6 +1245,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             }
             super::vault_participants::register(app.handle());
             super::listen_for_preference_changes(app.handle());
+            app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
             app.manage(chat::live_execution::RemoteApprovals::new(
                 app.handle().clone(),
             ));

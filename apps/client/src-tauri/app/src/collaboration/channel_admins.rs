@@ -360,7 +360,7 @@ pub(super) async fn sole_admin_channels(
     let project_members = members_of_space(pool, project, now_ms)
         .await
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-    let blocked = crate::contacts::store::blocked_keys(pool)
+    let blocked = crate::people::store::blocked_keys(pool)
         .await
         .map_err(CollaborationError::Failed)?;
     let mut found = Vec::new();
@@ -494,7 +494,7 @@ async fn private_channel_caller(
     let scope = channel_scope(channel_id)?;
     let caller =
         super::scoped::require_capability(pool, &scope, own, Capabilities::NONE, now_ms).await?;
-    let standing = super::scoped::space_standing(pool, &caller.space).await?;
+    let standing = crate::chat::private_standing::space_standing(pool, &caller.space).await?;
     if standing.child_membership != Some(ganbaru_sync_contracts::SpaceMembership::Explicit) {
         return Err(CollaborationError::NotChildSpace(
             "the channel is not private".to_string(),
@@ -622,7 +622,7 @@ pub(super) async fn leave_channel<R: Runtime>(
             let project_members = members_of_space(&pool, &project, now_ms)
                 .await
                 .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-            let blocked = crate::contacts::store::blocked_keys(&pool)
+            let blocked = crate::people::store::blocked_keys(&pool)
                 .await
                 .map_err(CollaborationError::Failed)?;
             let candidates = admin_candidates(

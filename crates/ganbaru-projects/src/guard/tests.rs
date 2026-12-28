@@ -3,10 +3,10 @@
 //! project, and the capability each table asks for.
 
 use super::*;
-use crate::contacts::tests::migrated_memory_pool;
+use crate::ProjectTaskUpdate;
+use crate::task_copy::{ProjectTaskCopy, ProjectTaskCopyRequest};
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_projects::ProjectTaskUpdate;
-use ganbaru_projects::task_copy::{ProjectTaskCopy, ProjectTaskCopyRequest};
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_sync::manifest::vault::projects::{
     CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, FIELDS_TABLE, PRIMARY_FOLDERS_TABLE, SECTIONS_TABLE,
     TASKS_TABLE, VIEWS_TABLE,
@@ -409,7 +409,7 @@ async fn copy_into_shared(who: u8) -> Result<ProjectTaskCopy, String> {
         section_id: None,
         status_id: None,
     };
-    crate::projects::task_copy::copy_task(&pool, &request).await
+    crate::task_copy::copy_task(&pool, &request).await
 }
 
 #[tokio::test]
@@ -601,7 +601,7 @@ async fn the_agent_listing_offers_candidates_then_named_agents_the_project_no_lo
     name_on_task(&pool, &format!("{SHARED}-task"), &local_agent_id(1)).await;
     name_on_task(&pool, &format!("{SHARED}-task"), &local_agent_id(7)).await;
 
-    let personal = crate::projects::task_agents::task_agents(&pool, PRIVATE)
+    let personal = crate::task_agents::task_agents(&pool, PRIVATE)
         .await
         .unwrap();
     let listed = personal
@@ -622,7 +622,7 @@ async fn the_agent_listing_offers_candidates_then_named_agents_the_project_no_lo
         ]
     );
 
-    let shared = crate::projects::task_agents::task_agents(&pool, SHARED)
+    let shared = crate::task_agents::task_agents(&pool, SHARED)
         .await
         .unwrap();
     let listed = shared

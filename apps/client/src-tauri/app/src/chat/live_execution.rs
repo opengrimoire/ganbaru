@@ -8,10 +8,16 @@ pub mod answer;
 mod approvals;
 #[cfg(any(test, mobile))]
 pub mod follow;
+#[cfg(any(test, mobile))]
+mod remote;
 #[cfg(desktop)]
 mod serve;
 
 #[cfg(desktop)]
 pub(crate) use approvals::RemoteApprovals;
+#[cfg(any(test, mobile))]
+pub(crate) use remote::{
+    ChatApprovalRequest, ChatLiveRequest, LiveWorkAnswer, RemoteLiveWork, SharedRemoteLiveWork,
+};
 #[cfg(desktop)]
 pub(crate) use serve::{ChatLiveChanges, chat_live_routes, wake};

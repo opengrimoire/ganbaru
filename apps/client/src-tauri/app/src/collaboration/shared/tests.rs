@@ -2,8 +2,8 @@
 //! root, a closed space, a removed person, and a root held without its project.
 
 use super::*;
-use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::PersonKeyPair;
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_sync_contracts::{Capabilities, ServerMode};
 
 const NOW: i64 = 1_800_000_000_000;

@@ -1,10 +1,10 @@
 //! The ownership offer exchange between an owner's and a candidate's vault databases.
 
 use super::*;
-use crate::contacts::identity::LocalIdentity;
-use crate::contacts::tests::migrated_memory_pool;
+use crate::people::identity::LocalIdentity;
 use chrono::{DateTime, TimeZone};
 use ganbaru_collaboration::ShareableScopes;
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_sync_contracts::{AdminKeyPair, Capabilities, ScopeKind};
 use ganbaru_sync_replica::service::SyncRuntime;
 

@@ -4,6 +4,7 @@ use crate::{
     calendar, chat, contacts, music, navigation, notes, notifications, pomodoro, profile_images,
     projects, quick_notes, themes, vault,
 };
+use tauri::Manager;
 
 /// Run the mobile application without desktop-only processes or lifecycle hooks.
 pub fn run(context: tauri::Context<tauri::Wry>) {
@@ -729,6 +730,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .setup(|app| {
             super::vault_participants::register(app.handle());
             super::listen_for_preference_changes(app.handle());
+            app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
+            app.manage(crate::sync::chat_live::remote_live_work(app.handle()));
             crate::sync::lan::initialize(app.handle());
             #[cfg(target_os = "android")]
             vault::backup::recover_interrupted_restore_for_app(app.handle())?;

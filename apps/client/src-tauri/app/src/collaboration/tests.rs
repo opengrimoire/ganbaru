@@ -12,9 +12,8 @@ use super::pass::{
     sender_standing, serve_child_requests,
 };
 use crate::contacts::collaboration as records_store;
-use crate::contacts::identity::LocalIdentity;
-use crate::contacts::store as contact_store;
-use crate::contacts::tests::migrated_memory_pool;
+use crate::people::identity::LocalIdentity;
+use crate::people::store as contact_store;
 use chrono::{TimeZone, Utc};
 use ganbaru_collaboration::{
     AcceptingDevice, AnchorAddress, ChildEnrollRequest, CollaborationRecords, InvitationDraft,
@@ -23,6 +22,7 @@ use ganbaru_collaboration::{
     accept_invitation, acceptance_message, child_enroll_request_message, invitation_message,
 };
 use ganbaru_contacts::{PersonKeyPair, RelayAddress, TrustKind};
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_sync_contracts::mailbox::{
     MailboxId, MailboxMessage, MailboxMessageKind, NewerMailboxMessage,
 };
@@ -829,9 +829,9 @@ async fn an_invitation_to_a_space_is_refused_only_when_this_person_owns_it() {
     );
 }
 
-fn contact_with_trust(kind: &str, expires_at: Option<&str>) -> crate::contacts::store::ContactRow {
+fn contact_with_trust(kind: &str, expires_at: Option<&str>) -> crate::people::store::ContactRow {
     let stored = "2026-11-01T00:00:00.000Z".to_owned();
-    crate::contacts::store::ContactRow {
+    crate::people::store::ContactRow {
         id: "contact-ada".to_owned(),
         public_key: "ada".to_owned(),
         display_name: "Ada".to_owned(),

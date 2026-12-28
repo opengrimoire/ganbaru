@@ -9,9 +9,9 @@
 use super::codes::{load_identity, own_device_id, person_key};
 use super::commands::time_text;
 use super::pass::{PassContext, deposit_for_contact, sender_standing};
-use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key, space_title, transfer_ownership};
+use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key, transfer_ownership};
 use super::{CollaborationError, CollaborationPass, emit_changed};
-use crate::contacts::store as contact_store;
+use crate::people::store as contact_store;
 use chrono::Utc;
 use ganbaru_collaboration::limits::{MAX_TITLE_BYTES, MAX_TRANSFER_OFFER_LIFETIME_MS};
 use ganbaru_collaboration::{
@@ -628,9 +628,9 @@ pub(super) async fn list_offers(
         let scope = scope_of_space(pool, &stored.offer.space)
             .await
             .map_err(|error| CollaborationError::Failed(error.to_string()))?;
-        let title = space_title(pool, &stored.offer.space)
+        let title = ganbaru_collaboration::space_title(pool, &stored.offer.space)
             .await
-            .map_err(CollaborationError::Failed)?
+            .map_err(|error| CollaborationError::Failed(error.to_string()))?
             .map(|title| bounded_title(&title));
         let project = match &scope {
             Some((kind, root_key)) => super::scoped::scope_project(pool, *kind, root_key)

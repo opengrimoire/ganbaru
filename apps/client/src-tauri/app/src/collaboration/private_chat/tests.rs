@@ -2,6 +2,7 @@
 //! anchors the shared project, as the share flow tests compose it.
 
 use super::*;
+use crate::chat::private_standing::direct_partner_left;
 use crate::collaboration::flow_tests::{
     MAX_PASSES, VAULT_ID, add_project, coordinator, spawned_pass, with_passes,
 };
@@ -780,9 +781,9 @@ async fn a_direct_conversation_with_a_blocked_person_stays_listed_and_refuses_ne
         .await;
 
     let bob_key = bob.to_text();
-    crate::contacts::store::block_contact(
+    crate::people::store::block_contact(
         &anchor.pool,
-        crate::contacts::store::NewContact {
+        crate::people::store::NewContact {
             public_key: &bob_key,
             display_name: "Bob",
             color: 3,
@@ -819,15 +820,15 @@ async fn a_direct_conversation_with_a_blocked_person_stays_listed_and_refuses_ne
     assert_eq!(conversation_count(&anchor.pool).await, before);
 
     // Unblocking keeps the conversation it always was.
-    let row = crate::contacts::store::contact_by_key(&anchor.pool, &bob_key)
+    let row = crate::people::store::contact_by_key(&anchor.pool, &bob_key)
         .await
         .expect("read the block")
         .expect("Bob is blocked");
-    let unblocked = crate::contacts::store::remove_contact(
+    let unblocked = crate::people::store::remove_contact(
         &anchor.pool,
         &row.id,
         row.revision,
-        crate::contacts::store::ContactState::Blocked,
+        crate::people::store::ContactState::Blocked,
         chrono::Utc::now(),
     )
     .await

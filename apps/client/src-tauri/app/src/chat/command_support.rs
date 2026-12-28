@@ -35,9 +35,9 @@ pub(crate) async fn ensure_local_chat_person<R: tauri::Runtime>(
         other => return other.map(|_| ()),
     }
     drop(connection);
-    match crate::contacts::identity::ensure_identity(app, pool).await {
+    match crate::people::identity::ensure_identity(app, pool).await {
         Ok(_) => {}
-        Err(crate::contacts::ContactsError::IdentityUnavailable(_)) => {
+        Err(crate::people::ContactsError::IdentityUnavailable(_)) => {
             return Err(identity_missing_error());
         }
         Err(_) => return Err(persistence()),

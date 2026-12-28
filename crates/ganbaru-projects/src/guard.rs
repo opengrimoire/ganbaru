@@ -15,9 +15,9 @@
 //! refused. A value a shared project holds only empty is refused when it changes in any shared
 //! space, a binding one included, and so is an external working folder.
 
+use crate::shared_writes::{PersonalValue, PersonalValues, SharedWrite, SharedWrites};
 use ganbaru_collaboration::{MemberStatus, members_of_space};
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_projects::shared_writes::{PersonalValue, PersonalValues, SharedWrite, SharedWrites};
 use ganbaru_sync::Engine;
 use ganbaru_sync::manifest::vault::projects::{FOLDERS_TABLE, PROJECTS_TABLE, TASKS_TABLE};
 use ganbaru_sync::scope::{Home, Resolver};
@@ -27,27 +27,25 @@ use sqlx::SqlitePool;
 // Every refusal starts with `Projects refused (<code>):`, so the interface can recognize it by
 // its code; the rest is diagnostic text for logs.
 /// Refusal for a person whose access in the space does not allow the change.
-pub(crate) const NOT_PERMITTED: &str = "Projects refused (not_permitted): your access to this shared project does not allow the change";
+pub const NOT_PERMITTED: &str = "Projects refused (not_permitted): your access to this shared project does not allow the change";
 /// Refusal for a row whose space cannot be confirmed.
-pub(crate) const UNRESOLVED: &str =
+pub const UNRESOLVED: &str =
     "Projects refused (unresolved): the space this belongs to could not be confirmed";
 /// Refusal for a shared row on a device without the person identity.
-pub(crate) const NO_IDENTITY: &str =
-    "Projects refused (no_identity): the person identity is not ready";
+pub const NO_IDENTITY: &str = "Projects refused (no_identity): the person identity is not ready";
 /// Refusal for a value that stays personal, written into a shared project.
-pub(crate) const PERSONAL_VALUE: &str = "Projects refused (personal_value): reminders and Focus playlist, work environment, and blocker choices stay personal in a shared project";
+pub const PERSONAL_VALUE: &str = "Projects refused (personal_value): reminders and Focus playlist, work environment, and blocker choices stay personal in a shared project";
 /// Refusal for an external working folder added to a shared project.
-#[cfg_attr(mobile, allow(dead_code))]
-pub(crate) const EXTERNAL_FOLDER: &str =
+pub const EXTERNAL_FOLDER: &str =
     "Projects refused (external_folder): a shared project cannot hold a folder of this device";
 /// Refusal for a person without access to the project, or an agent it cannot use.
-pub(crate) const NOT_ASSIGNABLE: &str = "Projects refused (not_assignable): only a person with access to this project or an agent it can use can be named";
+pub const NOT_ASSIGNABLE: &str = "Projects refused (not_assignable): only a person with access to this project or an agent it can use can be named";
 
 /// Refuses unless this person may make every change of `request`, and the request sets no
 /// value a shared project holds only empty. A request that resends the value the row already
 /// holds passes, as an edit form sends every field: the seal empties it in the space, see
 /// `ganbaru_sync`'s withheld columns.
-pub(crate) async fn require_request<T: SharedWrites>(
+pub async fn require_request<T: SharedWrites>(
     pool: &SqlitePool,
     request: &T,
 ) -> Result<(), String> {
@@ -112,7 +110,7 @@ async fn changes_personal_values(
 }
 
 /// Refuses unless this person may make every change of `writes`.
-pub(crate) async fn require(pool: &SqlitePool, writes: &[SharedWrite]) -> Result<(), String> {
+pub async fn require(pool: &SqlitePool, writes: &[SharedWrite]) -> Result<(), String> {
     let needs = needs(pool, writes).await?;
     if needs.is_empty() {
         return Ok(());
@@ -122,16 +120,12 @@ pub(crate) async fn require(pool: &SqlitePool, writes: &[SharedWrite]) -> Result
 }
 
 /// Refuses unless this person may change row `key` of `table`.
-pub(crate) async fn require_row(
-    pool: &SqlitePool,
-    table: TableId,
-    key: &str,
-) -> Result<(), String> {
+pub async fn require_row(pool: &SqlitePool, table: TableId, key: &str) -> Result<(), String> {
     require(pool, &[SharedWrite::row(table, key)]).await
 }
 
 /// Refuses unless this person may write rows of `table` under project `project_id`.
-pub(crate) async fn require_in_project(
+pub async fn require_in_project(
     pool: &SqlitePool,
     table: TableId,
     project_id: &str,
@@ -146,8 +140,7 @@ pub(crate) async fn require_in_project(
 /// Refuses an external working folder for project `project_id` when the project lives in a
 /// shared space. The folder it names exists only on this device, so its row stays personal and
 /// never reaches the other members, and a shared project keeps to the folder every member has.
-#[cfg_attr(mobile, allow(dead_code))]
-pub(crate) async fn require_external_folder_allowed(
+pub async fn require_external_folder_allowed(
     pool: &SqlitePool,
     project_id: &str,
 ) -> Result<(), String> {
@@ -166,9 +159,9 @@ pub(crate) async fn require_external_folder_allowed(
 /// A task of a personal project takes only this person. A task of a shared space takes a person
 /// whose entry there is active; a space this device is still binding takes only this person, as
 /// its members are not known yet. An agent must be on the project's roster and one the project can
-/// use, see [`super::task_agents`]. Removing an assignee or a reviewer needs no such check, so a person
+/// use, see [`crate::task_agents`]. Removing an assignee or a reviewer needs no such check, so a person
 /// who left the project or an agent it no longer offers can still be taken off its tasks.
-pub(crate) async fn require_assignable(
+pub async fn require_assignable(
     pool: &SqlitePool,
     task_id: &str,
     participant_id: &str,
@@ -178,7 +171,7 @@ pub(crate) async fn require_assignable(
 
 /// Refuses unless every person or agent in `participant_ids` may be assigned task `task_id`, by
 /// the rule of [`require_assignable`]. A person custom field names its new entries this way.
-pub(crate) async fn require_all_assignable(
+pub async fn require_all_assignable(
     pool: &SqlitePool,
     task_id: &str,
     participant_ids: &[&str],
@@ -199,7 +192,7 @@ pub(crate) async fn require_all_assignable(
 
 /// The contact ids of the people and the participant ids of the agents a task under project
 /// `project_id` may name, by the rules of [`require_assignable`].
-pub(crate) async fn assignable_in_project(
+pub async fn assignable_in_project(
     pool: &SqlitePool,
     project_id: &str,
 ) -> Result<Vec<String>, String> {
@@ -208,16 +201,13 @@ pub(crate) async fn assignable_in_project(
 
 /// The shared space project `project_id` lives in, a space still binding included, or `None`
 /// for a personal project. Refuses a project whose home cannot be confirmed.
-pub(crate) async fn project_home(
-    pool: &SqlitePool,
-    project_id: &str,
-) -> Result<Option<SpaceId>, String> {
+pub async fn project_home(pool: &SqlitePool, project_id: &str) -> Result<Option<SpaceId>, String> {
     shared_space(pool, PROJECTS_TABLE, project_id).await
 }
 
 /// The people and agents a task living with row `key` of `table` may name: this person for a
 /// personal row or a space still binding, the active members for a shared one, and the agents
-/// of [`super::task_agents::candidate_agents`].
+/// of [`crate::task_agents::candidate_agents`].
 async fn assignable_participants(
     pool: &SqlitePool,
     table: TableId,
@@ -249,7 +239,7 @@ async fn assignable_participants(
         Home::Unresolved(_) => return Err(UNRESOLVED.to_string()),
     };
     participants.extend(
-        super::task_agents::candidate_agents(
+        crate::task_agents::candidate_agents(
             pool,
             Some(owning_project(pool, table, key).await?.as_str()),
             space.as_ref(),
@@ -284,8 +274,7 @@ async fn own_contact_id(pool: &SqlitePool) -> Result<Vec<String>, String> {
 }
 
 /// Refuses unless this person may change working folder row `folder_id`.
-#[cfg_attr(mobile, allow(dead_code))]
-pub(crate) async fn require_folder(pool: &SqlitePool, folder_id: &str) -> Result<(), String> {
+pub async fn require_folder(pool: &SqlitePool, folder_id: &str) -> Result<(), String> {
     require_row(pool, FOLDERS_TABLE, folder_id).await
 }
 
@@ -314,7 +303,7 @@ async fn shared_space(
 
 /// The capability a change to a row of `table` needs, from the table's write rule, or `None`
 /// for a personal table.
-pub(crate) fn capability(table: TableId) -> Option<Capabilities> {
+pub fn capability(table: TableId) -> Option<Capabilities> {
     Engine::vault()
         .manifest()
         .scope(table)
@@ -390,7 +379,7 @@ async fn check_needs(
 }
 
 /// This person's contact id, or `None` while the vault has no person identity.
-pub(crate) async fn own_person_id(pool: &SqlitePool) -> Result<Option<String>, String> {
+pub async fn own_person_id(pool: &SqlitePool) -> Result<Option<String>, String> {
     Ok(own_person(pool).await?.map(|own| own.contact_id()))
 }
 
@@ -404,7 +393,7 @@ async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String
 }
 
 /// Whether this person holds an active entry granting `capability` in `space`.
-pub(crate) async fn holds(
+pub async fn holds(
     pool: &SqlitePool,
     space: &SpaceId,
     capability: Capabilities,
@@ -418,7 +407,7 @@ pub(crate) async fn holds(
 }
 
 fn now_ms() -> i64 {
-    crate::vault::now_utc().timestamp_millis()
+    chrono::Utc::now().timestamp_millis()
 }
 
 #[cfg(test)]

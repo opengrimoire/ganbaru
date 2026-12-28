@@ -14,12 +14,12 @@
 
 use super::mailbox::{self as mailbox_store, PersonMailbox};
 use crate::contacts::collaboration as records_store;
-use crate::contacts::identity::LocalIdentity;
 use crate::contacts::mailbox::{
     DepositError, MailboxRequestOutcome, MailboxResponseOutcome, contact_address,
     receive_mailbox_request, receive_mailbox_response,
 };
-use crate::contacts::store::{self, ContactState, RequestDirection, TrustGrant};
+use crate::people::identity::LocalIdentity;
+use crate::people::store::{self, ContactState, RequestDirection, TrustGrant};
 use chrono::{DateTime, Utc};
 #[cfg(desktop)]
 use ganbaru_collaboration::child_checkpoint_grant_message;

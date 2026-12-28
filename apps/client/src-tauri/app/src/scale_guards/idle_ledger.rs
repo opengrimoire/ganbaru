@@ -46,11 +46,12 @@ use crate::benchmark::seeded_vault::{
     SEEDED_VAULT_ID, SeedOptions, SeedProfile, names, rng, seeded_database,
 };
 use crate::collaboration;
-use crate::contacts::store::RequestDirection;
-use crate::contacts::{self, requests};
+use crate::contacts::requests;
 use crate::distractions::{runtime as distraction_runtime, spool};
 use crate::first_use_contracts::SqlTrace;
 use crate::music::session::runtime as music_runtime;
+use crate::people;
+use crate::people::store::RequestDirection;
 use crate::pomodoro::native_runtime::{self as focus_runtime, apply_observation_in_transaction};
 use crate::pomodoro::{
     FocusActivityObservation, FocusCommand, FocusExecutionContext, FocusExecutionSnapshot,
@@ -841,7 +842,7 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
 /// The vault work of one contact request poll with no request pending.
 async fn poll_contact_requests(pool: &SqlitePool, follows: bool, now: DateTime<Utc>) {
     // Releasing a held person key and loading the identity each read the identity row.
-    contacts::identity::load_identity_row(pool)
+    people::identity::load_identity_row(pool)
         .await
         .expect("read identity for the key release");
     requests::sweep_pending_requests(pool, follows, now)
@@ -850,12 +851,12 @@ async fn poll_contact_requests(pool: &SqlitePool, follows: bool, now: DateTime<U
     if follows {
         return;
     }
-    if contacts::identity::load_identity_row(pool)
+    if people::identity::load_identity_row(pool)
         .await
         .expect("read identity")
         .is_some()
     {
-        let pending = contacts::store::pending_requests(pool, RequestDirection::Sent, now)
+        let pending = people::store::pending_requests(pool, RequestDirection::Sent, now)
             .await
             .expect("read pending requests");
         assert!(pending.is_empty());

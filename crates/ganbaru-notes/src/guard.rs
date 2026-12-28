@@ -13,7 +13,14 @@
 //! as the seal holds its change until the binding finishes and judges it then; only the device
 //! that began the share holds such a binding. A row whose home cannot be confirmed is refused.
 
-use ganbaru_collaboration::{MemberStatus, members_of_space};
+mod cascades;
+
+pub use cascades::{
+    notion_comment_authors, purge_expired_trashed_pages, require_permanent_delete,
+    require_project_delete, require_trash,
+};
+
+use ganbaru_collaboration::{MemberStatus, members_of_space, space_title};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::Engine;
 use ganbaru_sync::manifest::vault::notes as tables;
@@ -25,22 +32,21 @@ use sqlx::{SqliteConnection, SqlitePool};
 // Every refusal starts with `Notes refused (<code>):`, so the interface recognizes it by its
 // code and shows its own localized text; the rest is diagnostic text for logs.
 /// Refusal for a person whose access in the space does not allow the change.
-pub(crate) const NOT_PERMITTED: &str =
+pub const NOT_PERMITTED: &str =
     "Notes refused (not_permitted): your access to this shared space does not allow the change";
 /// Refusal for a row whose space cannot be confirmed.
-pub(crate) const UNRESOLVED: &str =
+pub const UNRESOLVED: &str =
     "Notes refused (unresolved): the space this belongs to could not be confirmed";
 /// Refusal for a shared row on a device without the person identity.
-pub(crate) const NO_IDENTITY: &str =
-    "Notes refused (no_identity): the person identity is not ready";
+pub const NO_IDENTITY: &str = "Notes refused (no_identity): the person identity is not ready";
 /// Refusal for a move that would carry a row into another space.
-pub(crate) const ACROSS_SPACES: &str = "Notes refused (across_spaces): moving this would change who can see it, so it has to be copied instead";
+pub const ACROSS_SPACES: &str = "Notes refused (across_spaces): moving this would change who can see it, so it has to be copied instead";
 /// Refusal for copying a page into another space while a page inside it is shared on its own.
-pub(crate) const SHARED_SUBPAGES: &str = "Notes refused (shared_subpages): a page inside is shared on its own, so this cannot be copied to another space";
+pub const SHARED_SUBPAGES: &str = "Notes refused (shared_subpages): a page inside is shared on its own, so this cannot be copied to another space";
 
 /// What a command does to the rows it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NoteWrite {
+pub enum NoteWrite {
     /// Changes content: blocks, titles, properties, databases, templates, or aliases.
     Content,
     /// Adds or changes a comment, a reaction, a thread, or a suggestion.
@@ -54,7 +60,7 @@ pub(crate) enum NoteWrite {
 
 /// One row a command writes or writes under.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Item {
+pub struct Item {
     table: TableId,
     key: String,
 }
@@ -68,62 +74,62 @@ impl Item {
     }
 
     /// A Notes page.
-    pub(crate) fn page(id: &str) -> Self {
+    pub fn page(id: &str) -> Self {
         Self::of(tables::PAGES_TABLE, id)
     }
 
     /// A Notes folder.
-    pub(crate) fn folder(id: &str) -> Self {
+    pub fn folder(id: &str) -> Self {
         Self::of(tables::FOLDERS_TABLE, id)
     }
 
     /// A Notes block.
-    pub(crate) fn block(id: &str) -> Self {
+    pub fn block(id: &str) -> Self {
         Self::of(tables::BLOCKS_TABLE, id)
     }
 
     /// A Notes database.
-    pub(crate) fn database(id: &str) -> Self {
+    pub fn database(id: &str) -> Self {
         Self::of(tables::DATABASES_TABLE, id)
     }
 
     /// A Notes data source.
-    pub(crate) fn data_source(id: &str) -> Self {
+    pub fn data_source(id: &str) -> Self {
         Self::of(tables::DATA_SOURCES_TABLE, id)
     }
 
     /// A database view.
-    pub(crate) fn view(id: &str) -> Self {
+    pub fn view(id: &str) -> Self {
         Self::of(tables::VIEWS_TABLE, id)
     }
 
     /// A page template.
-    pub(crate) fn page_template(id: &str) -> Self {
+    pub fn page_template(id: &str) -> Self {
         Self::of(tables::PAGE_TEMPLATES_TABLE, id)
     }
 
     /// A data source template.
-    pub(crate) fn data_source_template(id: &str) -> Self {
+    pub fn data_source_template(id: &str) -> Self {
         Self::of(tables::DATA_SOURCE_TEMPLATES_TABLE, id)
     }
 
     /// A comment thread.
-    pub(crate) fn thread(id: &str) -> Self {
+    pub fn thread(id: &str) -> Self {
         Self::of(tables::THREADS_TABLE, id)
     }
 
     /// A comment.
-    pub(crate) fn comment(id: &str) -> Self {
+    pub fn comment(id: &str) -> Self {
         Self::of(tables::COMMENTS_TABLE, id)
     }
 
     /// A suggestion.
-    pub(crate) fn suggestion(id: &str) -> Self {
+    pub fn suggestion(id: &str) -> Self {
         Self::of(tables::SUGGESTIONS_TABLE, id)
     }
 
     /// A project, for Notes rows created at a project's top level.
-    pub(crate) fn project(id: &str) -> Self {
+    pub fn project(id: &str) -> Self {
         Self::of(PROJECTS_TABLE, id)
     }
 
@@ -138,8 +144,8 @@ impl Item {
 }
 
 /// The parent row a page or block names, when it names one.
-pub(crate) fn parent_item(parent: &ganbaru_notes::models::NoteParent) -> Option<Item> {
-    use ganbaru_notes::models::NoteParent;
+pub fn parent_item(parent: &crate::models::NoteParent) -> Option<Item> {
+    use crate::models::NoteParent;
     match parent {
         NoteParent::Workspace { .. } => None,
         NoteParent::PageId { page_id } => Some(Item::page(page_id)),
@@ -149,7 +155,7 @@ pub(crate) fn parent_item(parent: &ganbaru_notes::models::NoteParent) -> Option<
 }
 
 /// The thread or the commented row a new comment writes under.
-pub(crate) fn comment_target(request: &ganbaru_notes::models::NoteCommentCreate) -> Vec<Item> {
+pub fn comment_target(request: &crate::models::NoteCommentCreate) -> Vec<Item> {
     request
         .discussion_id
         .as_deref()
@@ -160,8 +166,8 @@ pub(crate) fn comment_target(request: &ganbaru_notes::models::NoteCommentCreate)
 }
 
 /// The blocks a new database block is placed after or replaces, with its parent.
-pub(crate) fn database_placement(
-    parent: Option<&ganbaru_notes::models::NoteParent>,
+pub fn database_placement(
+    parent: Option<&crate::models::NoteParent>,
     after_block_id: Option<&str>,
     replace_block_id: Option<&str>,
 ) -> Vec<Item> {
@@ -174,8 +180,8 @@ pub(crate) fn database_placement(
 }
 
 /// The rows a new or moved page or block lands under: its parent, folder, and project.
-pub(crate) fn under(
-    parent: Option<&ganbaru_notes::models::NoteParent>,
+pub fn under(
+    parent: Option<&crate::models::NoteParent>,
     folder_id: Option<&str>,
     project_id: Option<&str>,
 ) -> Vec<Item> {
@@ -190,7 +196,7 @@ pub(crate) fn under(
 /// The rows a layout change writes: the data source, and the database and view it is shown
 /// through when named. A view homes in its data source's space first, so a linked view of a
 /// data source in another space needs that space as well as its own database's.
-pub(crate) fn view_rows(
+pub fn view_rows(
     data_source_id: &str,
     database_id: Option<&str>,
     view_id: Option<&str>,
@@ -204,9 +210,9 @@ pub(crate) fn view_rows(
 /// The rows creating a linked database view writes under: its placement, the source block it
 /// lands beside when no placement is named, and the source data source, since the new view
 /// row lives in the space of the data source it shows.
-pub(crate) async fn linked_database_rows(
+pub async fn linked_database_rows(
     pool: &SqlitePool,
-    request: &ganbaru_notes::models::NoteLinkedDatabaseCreate,
+    request: &crate::models::NoteLinkedDatabaseCreate,
 ) -> Result<Vec<Item>, String> {
     let mut rows = database_placement(
         request.parent.as_ref(),
@@ -229,7 +235,7 @@ pub(crate) async fn linked_database_rows(
 
 /// The rows a page lives under, read from its stored parent columns, for a command that adds a
 /// sibling next to it. A missing page has none.
-pub(crate) async fn page_container(pool: &SqlitePool, page_id: &str) -> Result<Vec<Item>, String> {
+pub async fn page_container(pool: &SqlitePool, page_id: &str) -> Result<Vec<Item>, String> {
     type Parents = (
         Option<String>,
         Option<String>,
@@ -259,11 +265,7 @@ pub(crate) async fn page_container(pool: &SqlitePool, page_id: &str) -> Result<V
 }
 
 /// Refuses unless this person may make `write` to every row of `items`.
-pub(crate) async fn require(
-    pool: &SqlitePool,
-    items: &[Item],
-    write: NoteWrite,
-) -> Result<(), String> {
+pub async fn require(pool: &SqlitePool, items: &[Item], write: NoteWrite) -> Result<(), String> {
     let needs = needs(pool, items, write).await?;
     if needs.is_empty() {
         return Ok(());
@@ -274,11 +276,7 @@ pub(crate) async fn require(
 
 /// Whether this person may make `write` to every row of `items`. Only a failure to read the
 /// vault is an error, so a caller can skip the rows it may not change.
-pub(crate) async fn allows(
-    pool: &SqlitePool,
-    items: &[Item],
-    write: NoteWrite,
-) -> Result<bool, String> {
+pub async fn allows(pool: &SqlitePool, items: &[Item], write: NoteWrite) -> Result<bool, String> {
     let needs = match needs(pool, items, write).await {
         Ok(needs) => needs,
         Err(error) if is_refusal(&error) => return Ok(false),
@@ -301,7 +299,7 @@ pub(crate) async fn allows(
 /// still keeps one value per space once it resolves. Refuses when `item` itself cannot be
 /// placed. Reads through `conn`, so a write transaction can check the rule it keeps before it
 /// writes.
-pub(crate) async fn shares_space_with(
+pub async fn shares_space_with(
     conn: &mut SqliteConnection,
     item: &Item,
     others: &[Item],
@@ -335,7 +333,7 @@ pub(crate) async fn shares_space_with(
 
 /// The shared space `item` lives in, for choosing whose names a view shows: `None` for a
 /// personal row and for a row whose home cannot be confirmed, since a view never writes.
-pub(crate) async fn home_space(pool: &SqlitePool, item: &Item) -> Result<Option<SpaceId>, String> {
+pub async fn home_space(pool: &SqlitePool, item: &Item) -> Result<Option<SpaceId>, String> {
     let engine = Engine::vault();
     let mut conn = pool
         .acquire()
@@ -391,7 +389,7 @@ async fn crossing(
 
 /// Whether moving `item` under `destination` would carry it into another space, by the rules
 /// of [`crossing`].
-pub(crate) async fn moves_across_spaces(
+pub async fn moves_across_spaces(
     pool: &SqlitePool,
     item: &Item,
     destination: &[Item],
@@ -401,7 +399,7 @@ pub(crate) async fn moves_across_spaces(
 
 /// Refuses a move that would carry `item` into another space, since a move cannot change who
 /// can see a row; the caller copies the row instead.
-pub(crate) async fn refuse_move_across_spaces(
+pub async fn refuse_move_across_spaces(
     pool: &SqlitePool,
     item: &Item,
     destination: &[Item],
@@ -414,7 +412,7 @@ pub(crate) async fn refuse_move_across_spaces(
 
 /// The row a move of block `block_id` carries: a child page block moves with its page, so it
 /// is judged as the page and a space root stays free to move; any other block is itself.
-pub(crate) async fn moved_block_item(pool: &SqlitePool, block_id: &str) -> Result<Item, String> {
+pub async fn moved_block_item(pool: &SqlitePool, block_id: &str) -> Result<Item, String> {
     let block_id = block_id.trim();
     let is_page: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM notes_pages WHERE id = ? AND child_block_id = ?)",
@@ -432,7 +430,7 @@ pub(crate) async fn moved_block_item(pool: &SqlitePool, block_id: &str) -> Resul
 }
 
 /// Whether moving block `block_id` into page `page_id` would carry it into another space.
-pub(crate) async fn block_move_crosses_spaces(
+pub async fn block_move_crosses_spaces(
     pool: &SqlitePool,
     block_id: &str,
     page_id: &str,
@@ -444,7 +442,7 @@ pub(crate) async fn block_move_crosses_spaces(
 /// Refuses copying page `page_id` under `destination` in another space while a page inside it
 /// is shared on its own, since sending the original to Trash afterwards would take that share
 /// with it.
-pub(crate) async fn refuse_copy_over_shared_subpages(
+pub async fn refuse_copy_over_shared_subpages(
     pool: &SqlitePool,
     page_id: &str,
     destination: &[Item],
@@ -459,7 +457,7 @@ pub(crate) async fn refuse_copy_over_shared_subpages(
 
 /// The pages below `page_id` that are the root of a shared space of their own, pending ones
 /// included, ordered by id.
-pub(crate) async fn shared_subpages(
+pub async fn shared_subpages(
     pool: &SqlitePool,
     page_id: &str,
 ) -> Result<Vec<SharedSubpage>, String> {
@@ -479,7 +477,7 @@ pub(crate) async fn shared_subpages(
     .map_err(|error| format!("read Notes shared subpages: {error}"))?;
     let mut inside = Vec::new();
     for (root, title) in roots {
-        let ancestors = ganbaru_notes::reads::page_ancestor_ids(pool, &root).await?;
+        let ancestors = crate::reads::page_ancestor_ids(pool, &root).await?;
         if ancestors.iter().any(|ancestor| ancestor == page_id) {
             inside.push(SharedSubpage {
                 page_id: root,
@@ -493,7 +491,7 @@ pub(crate) async fn shared_subpages(
 /// What moving page `page_id` under `destination` would do when it leaves its space, or None
 /// when it stays: both sides, whether the person may copy it there instead, and the shared
 /// subpages that keep the copy from being offered.
-pub(crate) async fn move_spaces(
+pub async fn move_spaces(
     pool: &SqlitePool,
     page_id: &str,
     destination: &[Item],
@@ -547,7 +545,9 @@ async fn space_summary(
         .filter(|member| Some(&member.person) != own && member.status == MemberStatus::Active)
         .count();
     Ok(Some(SpaceSummary {
-        title: crate::collaboration::scoped::space_title(pool, &space).await?,
+        title: space_title(pool, &space)
+            .await
+            .map_err(|error| format!("read Notes space title: {error}"))?,
         other_people: u32::try_from(other_people).unwrap_or(u32::MAX),
     }))
 }
@@ -555,7 +555,7 @@ async fn space_summary(
 /// Whether the copy a move across spaces turns into may be offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CopyVerdict {
+pub enum CopyVerdict {
     /// The person may copy the page there and send the original to Trash.
     Allowed,
     /// The person may not edit the page, may not add to the destination, or may not move the
@@ -568,75 +568,72 @@ pub(crate) enum CopyVerdict {
 /// A shared space as the copy confirmation names it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SpaceSummary {
+pub struct SpaceSummary {
     /// The shared root's title, None when it is empty or not held.
-    pub(crate) title: Option<String>,
+    pub title: Option<String>,
     /// How many people other than this person hold active access.
-    pub(crate) other_people: u32,
+    pub other_people: u32,
 }
 
 /// A page shared on its own below the page being copied.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SharedSubpage {
+pub struct SharedSubpage {
     /// The page's id.
-    pub(crate) page_id: String,
+    pub page_id: String,
     /// The page's title, None when it is empty.
-    pub(crate) title: Option<String>,
+    pub title: Option<String>,
 }
 
 /// What a move across spaces would change, for the copy the interface offers instead.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MoveSpaces {
+pub struct MoveSpaces {
     /// Roots of the space the row lives in now, empty for the personal space.
-    pub(crate) from: Vec<SharedRoot>,
+    pub from: Vec<SharedRoot>,
     /// Roots of the destination's space, empty for the personal space.
-    pub(crate) to: Vec<SharedRoot>,
+    pub to: Vec<SharedRoot>,
     /// The space the original leaves, None for the personal space.
-    pub(crate) leaving: Option<SpaceSummary>,
+    pub leaving: Option<SpaceSummary>,
     /// The space the copy enters, None for the personal space.
-    pub(crate) entering: Option<SpaceSummary>,
+    pub entering: Option<SpaceSummary>,
     /// Whether the copy may be offered.
-    pub(crate) verdict: CopyVerdict,
+    pub verdict: CopyVerdict,
     /// Pages inside that are shared on their own, which keep the copy from being offered.
-    pub(crate) shared_subpages: Vec<SharedSubpage>,
+    pub shared_subpages: Vec<SharedSubpage>,
 }
 
 /// The containers a page placed at `parent` and `folder_id` lives under, most specific first.
 /// A workspace placement without a folder keeps the page's project, so that project is the
 /// container then.
-pub(crate) async fn page_destination(
+pub async fn page_destination(
     pool: &SqlitePool,
     page_id: &str,
-    parent: &ganbaru_notes::models::NoteParent,
+    parent: &crate::models::NoteParent,
     folder_id: Option<&str>,
 ) -> Result<Vec<Item>, String> {
     let destination = under(Some(parent), folder_id, None);
     if !destination.is_empty() {
         return Ok(destination);
     }
-    let project = ganbaru_notes::reads::page_project_id(pool, page_id).await?;
+    let project = crate::reads::page_project_id(pool, page_id).await?;
     Ok(project.as_deref().map(Item::project).into_iter().collect())
 }
 
 /// A shared root a row lives under, as the frontend capability guard names it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SharedRoot {
+pub struct SharedRoot {
     /// Scope kind of the root row.
-    pub(crate) kind: String,
+    pub kind: String,
     /// Key of the root row.
-    pub(crate) root_key: String,
+    pub root_key: String,
 }
 
 /// The shared roots of the space `item` lives in, empty for a personal row, so an editor
 /// opens read-only only under a shared root and judges it with the person's access there. A
 /// row whose home cannot be confirmed is refused, so the editor fails closed.
-pub(crate) async fn shared_roots_of(
-    pool: &SqlitePool,
-    item: &Item,
-) -> Result<Vec<SharedRoot>, String> {
+pub async fn shared_roots_of(pool: &SqlitePool, item: &Item) -> Result<Vec<SharedRoot>, String> {
     let engine = Engine::vault();
     let mut conn = pool
         .acquire()
@@ -709,7 +706,7 @@ async fn needs(
 }
 
 /// The capability `write` asks for, given whether the row is the root of its space.
-pub(crate) fn capability(write: NoteWrite, space_root: bool) -> Capabilities {
+pub fn capability(write: NoteWrite, space_root: bool) -> Capabilities {
     match write {
         NoteWrite::Content | NoteWrite::Decide => Capabilities::EDIT_NOTES,
         NoteWrite::Comment => Capabilities::COMMENT,
@@ -762,7 +759,7 @@ async fn check_needs(
 }
 
 /// This device's person key, or `None` before a person identity exists.
-pub(crate) async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String> {
+pub async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String> {
     let key: Option<String> =
         sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
             .fetch_optional(pool)
@@ -772,7 +769,7 @@ pub(crate) async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicK
 }
 
 fn now_ms() -> i64 {
-    crate::vault::now_utc().timestamp_millis()
+    chrono::Utc::now().timestamp_millis()
 }
 
 #[cfg(test)]

@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::collaboration::mailbox::{self, PersonMailbox};
-use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::{PersonKeyPair, RelayAddress};
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_sync_contracts::mailbox::MailboxId;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -1193,8 +1193,8 @@ async fn a_member_card_is_read_only_when_it_verifies_for_an_active_member() {
 #[tokio::test]
 async fn a_request_sent_from_a_member_card_reaches_its_person() {
     use crate::collaboration::member_cards::member_card_of;
-    use crate::contacts::identity::LocalIdentity;
     use crate::contacts::requests::{PeerReply, receive_request};
+    use crate::people::identity::LocalIdentity;
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -1232,7 +1232,7 @@ async fn a_request_sent_from_a_member_card_reaches_its_person() {
     let reply = receive_request(
         &recipient_vault,
         &recipient,
-        crate::contacts::store::now(),
+        crate::people::store::now(),
         &ganbaru_contacts::encode_nonce(&recipient_card.card.nonce),
         &signed_card(2, "Bo", 1, NOW).text(),
         request_id,

@@ -2,8 +2,8 @@
 //! personal and a shared project, who may remove them, and what removal takes with it.
 
 use super::*;
-use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+use ganbaru_db::test_support::migrated_memory_pool;
 
 const PRIVATE: &str = "roster-private";
 const SHARED: &str = "roster-shared";

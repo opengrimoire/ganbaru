@@ -4,66 +4,53 @@
 //! selected log enrolled. Never a server or a relay.
 
 use super::host::{AppHost, SyncHost};
-use crate::sync::lan::protocol::{ChatRemoteApprovalDecision, ControlMessage, PROTOCOL_VERSION};
+use crate::chat::live_execution::{
+    ChatApprovalRequest, ChatLiveRequest, LiveWorkAnswer, RemoteLiveWork, SharedRemoteLiveWork,
+};
+use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync_replica::service::peers::{ChatLiveTarget, chat_live_target_of};
 use tauri::{AppHandle, Runtime};
 
-/// The page of the live execution a device asks for.
-pub(crate) struct ChatLiveRequest<'a> {
-    pub executing_device_id: &'a str,
-    pub assignment_id: &'a str,
-    pub after_change: Option<u64>,
-    pub wait: bool,
+/// Chat's way to the devices that execute its work, over the sync host of `app`.
+struct DialedLiveWork<R: Runtime>(AppHandle<R>);
+
+/// The live work of other devices that Chat reads and answers in this process.
+pub(crate) fn remote_live_work<R: Runtime>(app: &AppHandle<R>) -> SharedRemoteLiveWork {
+    std::sync::Arc::new(DialedLiveWork(app.clone()))
 }
 
-/// The answer a device gives to an approval the executing desktop holds open.
-pub(crate) struct ChatApprovalRequest<'a> {
-    pub executing_device_id: &'a str,
-    pub assignment_id: &'a str,
-    pub request_id: &'a str,
-    pub decision: ChatRemoteApprovalDecision,
-    pub provider_option_id: &'a str,
-    pub command_id: &'a str,
-}
+impl<R: Runtime> RemoteLiveWork for DialedLiveWork<R> {
+    fn read<'a>(&'a self, request: ChatLiveRequest<'a>) -> LiveWorkAnswer<'a> {
+        Box::pin(send_to_executing_device(
+            &self.0,
+            request.executing_device_id,
+            move |vault_id, device_id| ControlMessage::ChatLiveRead {
+                protocol_version: PROTOCOL_VERSION,
+                vault_id,
+                device_id,
+                assignment_id: request.assignment_id.to_string(),
+                after_change: request.after_change,
+                wait: request.wait,
+            },
+        ))
+    }
 
-/// Sends one live read to the device that executes the assignment. Returns `None` when no
-/// pinned, admitted desktop is known for that device in the active vault, so nothing is dialed.
-pub(crate) async fn read_chat_live<R: Runtime>(
-    app: &AppHandle<R>,
-    request: ChatLiveRequest<'_>,
-) -> Result<Option<ControlMessage>, String> {
-    send_to_executing_device(app, request.executing_device_id, |vault_id, device_id| {
-        ControlMessage::ChatLiveRead {
-            protocol_version: PROTOCOL_VERSION,
-            vault_id,
-            device_id,
-            assignment_id: request.assignment_id.to_string(),
-            after_change: request.after_change,
-            wait: request.wait,
-        }
-    })
-    .await
-}
-
-/// Sends one approval answer to the device that executes the assignment, with the same `None`
-/// as [`read_chat_live`] when no pinned, admitted desktop is known for it.
-pub(crate) async fn resolve_chat_approval<R: Runtime>(
-    app: &AppHandle<R>,
-    request: ChatApprovalRequest<'_>,
-) -> Result<Option<ControlMessage>, String> {
-    send_to_executing_device(app, request.executing_device_id, |vault_id, device_id| {
-        ControlMessage::ChatApprovalResolve {
-            protocol_version: PROTOCOL_VERSION,
-            vault_id,
-            device_id,
-            assignment_id: request.assignment_id.to_string(),
-            request_id: request.request_id.to_string(),
-            decision: request.decision,
-            provider_option_id: request.provider_option_id.to_string(),
-            command_id: request.command_id.to_string(),
-        }
-    })
-    .await
+    fn resolve<'a>(&'a self, request: ChatApprovalRequest<'a>) -> LiveWorkAnswer<'a> {
+        Box::pin(send_to_executing_device(
+            &self.0,
+            request.executing_device_id,
+            move |vault_id, device_id| ControlMessage::ChatApprovalResolve {
+                protocol_version: PROTOCOL_VERSION,
+                vault_id,
+                device_id,
+                assignment_id: request.assignment_id.to_string(),
+                request_id: request.request_id.to_string(),
+                decision: request.decision,
+                provider_option_id: request.provider_option_id.to_string(),
+                command_id: request.command_id.to_string(),
+            },
+        ))
+    }
 }
 
 /// Sends the message `build` makes from the active vault and this device to the pinned desktop

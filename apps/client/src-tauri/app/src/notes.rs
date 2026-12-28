@@ -19,8 +19,8 @@ pub(crate) async fn connect_notes<R: Runtime>(
     if has_identity {
         return Ok(pool);
     }
-    match crate::contacts::identity::ensure_identity(&app, &pool).await {
-        Ok(_) | Err(crate::contacts::ContactsError::IdentityUnavailable(_)) => Ok(pool),
+    match crate::people::identity::ensure_identity(&app, &pool).await {
+        Ok(_) | Err(crate::people::ContactsError::IdentityUnavailable(_)) => Ok(pool),
         Err(error) => Err(format!("create person identity: {}", error.into_message())),
     }
 }
@@ -33,7 +33,8 @@ mod database_management;
 mod export_dialogs;
 pub(crate) mod external_links;
 mod file_assets;
-pub(crate) mod guard;
+#[cfg(test)]
+mod guard_coverage_tests;
 pub(crate) mod notion_api_import;
 mod page_cover_assets;
 mod page_icon_assets;
@@ -61,7 +62,8 @@ pub use project_history::*;
 
 #[cfg(desktop)]
 use crate::native_dialogs::on_file_dialog_thread;
-use guard::{Item, NoteWrite};
+pub(crate) use ganbaru_notes::guard;
+use guard::{Item, NoteWrite, notion_comment_authors, purge_expired_trashed_pages};
 
 /// Commit one bounded editor operation with its durable retry receipt.
 #[tauri::command]
@@ -117,85 +119,6 @@ async fn compound_edit_rows(
         }
     }
     Ok(rows)
-}
-
-/// Refuses a trash or restore of `roots` unless this person may place every row it changes:
-/// each root and everything nested under it.
-async fn require_trash(
-    pool: &SqlitePool,
-    roots: &[writes::NoteTrashRoot],
-    in_trash: bool,
-) -> Result<(), String> {
-    let rows = trash_rows(pool, roots, in_trash).await?;
-    guard::require(pool, &rows, NoteWrite::Placement).await
-}
-
-/// Refuses a permanent delete of `page_id` unless this person may place every page it removes.
-async fn require_permanent_delete(pool: &SqlitePool, page_id: &str) -> Result<(), String> {
-    let mut rows = vec![Item::page(page_id)];
-    rows.extend(permanent_delete_rows(pool, page_id).await?);
-    guard::require(pool, &rows, NoteWrite::Placement).await
-}
-
-/// Refuses deleting `project_id` unless this person may place every page that goes with it, so
-/// a page shared on its own inside the project is checked against its own space.
-pub(crate) async fn require_project_delete(
-    pool: &SqlitePool,
-    project_id: &str,
-) -> Result<(), String> {
-    let rows: Vec<Item> = writes::project_delete_cascade(pool, project_id)
-        .await?
-        .iter()
-        .map(|id| Item::page(id))
-        .collect();
-    guard::require(pool, &rows, NoteWrite::Placement).await
-}
-
-/// Every row a trash or restore of each root changes, the roots included, so a shared page,
-/// block, database, or data source nested under a personal one is checked against its own
-/// space.
-async fn trash_rows(
-    pool: &SqlitePool,
-    roots: &[writes::NoteTrashRoot],
-    in_trash: bool,
-) -> Result<Vec<Item>, String> {
-    let mut rows = Vec::new();
-    for root in roots {
-        rows.push(match root {
-            writes::NoteTrashRoot::Page(id) => Item::page(id),
-            writes::NoteTrashRoot::Block(id) => Item::block(id),
-        });
-        let cascade = writes::trash_cascade(pool, root, in_trash).await?;
-        rows.extend(cascade.pages.iter().map(|id| Item::page(id)));
-        rows.extend(cascade.blocks.iter().map(|id| Item::block(id)));
-        rows.extend(cascade.databases.iter().map(|id| Item::database(id)));
-        rows.extend(cascade.sources.iter().map(|id| Item::data_source(id)));
-    }
-    Ok(rows)
-}
-
-/// Every page a permanent delete of `page_id` removes.
-async fn permanent_delete_rows(pool: &SqlitePool, page_id: &str) -> Result<Vec<Item>, String> {
-    Ok(writes::permanent_delete_cascade(pool, page_id)
-        .await?
-        .iter()
-        .map(|id| Item::page(id))
-        .collect())
-}
-
-/// Deletes the expired trashed pages this person may delete with everything nested in them.
-/// A page holding a row of a shared space they may not change stays, so reading a list never
-/// deletes rows of other people.
-async fn purge_expired_trashed_pages(pool: &SqlitePool) -> Result<(), String> {
-    let mut permitted = Vec::new();
-    for page_id in writes::expired_trashed_page_ids(pool).await? {
-        let rows = permanent_delete_rows(pool, &page_id).await?;
-        if guard::allows(pool, &rows, NoteWrite::Placement).await? {
-            permitted.push(page_id);
-        }
-    }
-    writes::purge_trashed_pages(pool, permitted).await?;
-    Ok(())
 }
 
 #[tauri::command]
@@ -589,20 +512,6 @@ pub async fn notes_import_notion_api<R: Runtime>(
     .await?;
     drop(registered);
     project_history::mutation_result(&pool, value).await
-}
-
-/// Imported Notion comments name the importing person under a shared space, since other
-/// members would otherwise read comments in names nobody in the space vouched for.
-async fn notion_comment_authors(
-    pool: &SqlitePool,
-    under: &[Item],
-) -> Result<transfers::notion_api_import::NotionCommentAuthors, String> {
-    for item in under {
-        if guard::home_space(pool, item).await?.is_some() {
-            return Ok(transfers::notion_api_import::NotionCommentAuthors::Importer);
-        }
-    }
-    Ok(transfers::notion_api_import::NotionCommentAuthors::Source)
 }
 
 /// Stops a running Notion API import; `false` when no import with that ID is running.
@@ -1025,12 +934,12 @@ pub(crate) async fn recent_mentions(
     let since = (chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
         - chrono::Duration::days(RECENT_MENTION_WINDOW_DAYS))
     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let blocked = crate::contacts::store::blocked_keys(pool).await?;
+    let blocked = crate::people::store::blocked_keys(pool).await?;
     let mut mentions = mention_notifications::list_recent_person_mentions(pool, &since).await?;
     mentions.retain(|mention| !blocked.contains(&mention.author.to_text()));
     for mention in &mut mentions {
         mention.author_name =
-            crate::contacts::store::known_person_name(pool, &mention.author).await?;
+            crate::people::store::known_person_name(pool, &mention.author).await?;
     }
     Ok(mentions)
 }
@@ -1504,7 +1413,7 @@ pub async fn notes_trash_page<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
     let in_trash = in_trash.unwrap_or(true);
-    require_trash(
+    guard::require_trash(
         &pool,
         &[writes::NoteTrashRoot::Page(page_id.clone())],
         in_trash,
@@ -1537,7 +1446,7 @@ pub async fn notes_permanently_delete_page<R: Runtime>(
     page_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
     let pool = connect_notes(app, db_url).await?;
-    require_permanent_delete(&pool, &page_id).await?;
+    guard::require_permanent_delete(&pool, &page_id).await?;
     project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_permanent_delete")
         .await?;
     purge_expired_trashed_pages(&pool).await?;
@@ -1650,7 +1559,7 @@ pub async fn notes_trash_block<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
     let in_trash = in_trash.unwrap_or(true);
-    require_trash(
+    guard::require_trash(
         &pool,
         &[writes::NoteTrashRoot::Block(block_id.clone())],
         in_trash,
@@ -1672,7 +1581,7 @@ pub async fn notes_trash_blocks<R: Runtime>(
         .iter()
         .map(|id| writes::NoteTrashRoot::Block(id.clone()))
         .collect();
-    require_trash(&pool, &roots, request.in_trash.unwrap_or(true)).await?;
+    guard::require_trash(&pool, &roots, request.in_trash.unwrap_or(true)).await?;
     let value = writes::trash_blocks(&pool, request).await?;
     project_history::mutation_result(&pool, value).await
 }

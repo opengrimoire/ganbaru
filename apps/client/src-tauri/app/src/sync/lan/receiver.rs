@@ -844,7 +844,7 @@ async fn reconcile_enrollment(app: &tauri::AppHandle) {
     if let Err(error) = flush_pending_acknowledgement(app).await {
         eprintln!("vault copy acknowledgement deferred: {error}");
     }
-    crate::contacts::identity::try_release(app).await;
+    crate::contacts::key_release::try_release(app).await;
 }
 
 #[cfg(target_os = "android")]

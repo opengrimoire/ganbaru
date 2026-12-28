@@ -22,8 +22,8 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 use tauri::{AppHandle, Runtime};
 
 use super::guard;
-use super::task_agents::known_agent_name;
 use crate::db::connect_sqlite;
+use ganbaru_projects::task_agents::known_agent_name;
 
 /// Refusal of an agent that is not this person's to add to the project.
 pub(crate) const NOT_OWN_AGENT: &str = "Projects refused (not_own_agent): only your own agents that are not archived, published into a shared project, can be added";
@@ -140,11 +140,12 @@ pub(crate) async fn roster(
         None => true,
         Some(space) => guard::holds(pool, space, Capabilities::MANAGE_SPACE).await?,
     };
-    let offered = super::task_agents::candidate_agents(pool, Some(project_id), space.as_ref())
-        .await?
-        .into_iter()
-        .map(|agent| agent.participant_id)
-        .collect::<std::collections::HashSet<_>>();
+    let offered =
+        ganbaru_projects::task_agents::candidate_agents(pool, Some(project_id), space.as_ref())
+            .await?
+            .into_iter()
+            .map(|agent| agent.participant_id)
+            .collect::<std::collections::HashSet<_>>();
     let local = own_local_agents(pool, own.as_deref()).await?;
     let mut connection = pool.acquire().await.map_err(connection_error)?;
     let rows = list_project_agents(&mut connection, project_id).await?;

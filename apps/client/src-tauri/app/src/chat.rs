@@ -42,6 +42,7 @@ pub(crate) mod live_execution;
 pub mod organization;
 #[cfg(desktop)]
 pub mod preview;
+pub(crate) mod private_standing;
 pub mod provenance;
 #[cfg(desktop)]
 pub mod provider_files;

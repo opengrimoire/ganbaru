@@ -3,8 +3,8 @@
 //! device the space does not name refuses, and a shared space never names a local agent.
 
 use super::*;
-use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::PersonKeyPair;
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_sync_contracts::chat_agents::published_agent_key;
 
 const OWNER_DEVICE: &str = "owner.desktop";

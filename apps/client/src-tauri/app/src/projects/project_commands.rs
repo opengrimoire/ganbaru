@@ -95,7 +95,7 @@ pub async fn projects_delete_project<R: Runtime>(
             .await
             .map_err(|error| format!("list Chat files of the project: {}", error.message))?;
     guard::require_row(&pool, PROJECTS_TABLE, &project_id).await?;
-    crate::notes::require_project_delete(&pool, &project_id).await?;
+    ganbaru_notes::guard::require_project_delete(&pool, &project_id).await?;
     let mutation = delete_project_and_wake(&pool, &project_id, &app).await?;
     #[cfg(desktop)]
     remove_deleted_project_chat_files(&pool, &vault_root, &chat_files).await;

@@ -16,8 +16,9 @@ use super::commands::{capability_names, invitation_id_text, parse_invitation_id,
 use super::member_cards::published_card_text;
 use super::{CollaborationError, emit_changed};
 use crate::chat::organization::review_queue::project_picture_from_row;
+use crate::chat::private_standing::{shared_home, space_parent_link, space_standing};
 use crate::contacts::collaboration as records_store;
-use crate::contacts::store as contact_store;
+use crate::people::store as contact_store;
 use delivery::{ScopeDeliveryView, with_delivery};
 use ganbaru_chat_contracts::models::ChatProjectPictureRead;
 use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
@@ -595,7 +596,9 @@ pub(super) async fn access_view(
     for member in &standing.members {
         if let GrantSource::Inherited { parent } = member.source
             && !parent_titles.contains_key(&parent)
-            && let Some(title) = space_title(pool, &parent).await?
+            && let Some(title) = ganbaru_collaboration::space_title(pool, &parent)
+                .await
+                .map_err(|error| format!("read the parent scope: {error}"))?
         {
             parent_titles.insert(parent, title);
         }
@@ -676,34 +679,6 @@ pub(super) async fn access_view(
         channel_frozen,
         invitations_ready,
     })
-}
-
-/// The title of the scope `space` shares as this vault holds it: a project's or channel's
-/// name, a folder's name, or a page's title. `None` when this vault holds no root row for the
-/// space, its title is empty, or the scope is a conversation, which has no title.
-pub(crate) async fn space_title(
-    pool: &SqlitePool,
-    space: &SpaceId,
-) -> Result<Option<String>, String> {
-    let Some((kind, root_key)) = ganbaru_collaboration::scope_of_space(pool, space)
-        .await
-        .map_err(|error| format!("read the parent scope: {error}"))?
-    else {
-        return Ok(None);
-    };
-    let query = match kind {
-        ScopeKind::Project => "SELECT name FROM projects WHERE id = ?",
-        ScopeKind::NotesFolder => "SELECT name FROM notes_folders WHERE id = ?",
-        ScopeKind::NotesPage => "SELECT title FROM notes_pages WHERE id = ?",
-        ScopeKind::ChatChannel => "SELECT name FROM chat_channels WHERE id = ?",
-        ScopeKind::ChatConversation => return Ok(None),
-    };
-    let title: Option<String> = sqlx::query_scalar(query)
-        .bind(&root_key)
-        .fetch_optional(pool)
-        .await
-        .map_err(|error| format!("read the parent scope's title: {error}"))?;
-    Ok(title.filter(|title| !title.trim().is_empty()))
 }
 
 /// The project an item belongs to, as notification rows name it and draw it.
@@ -961,10 +936,10 @@ pub(super) async fn own_person<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Result<(PersonPublicKey, Option<String>), CollaborationError> {
-    let identity = crate::contacts::identity::load_identity(app, pool)
+    let identity = crate::people::identity::load_identity(app, pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
-    let name = crate::contacts::card::read_profile(app)
+    let name = crate::people::profile::read_profile(app)
         .await
         .ok()
         .map(|profile| profile.display_name);
@@ -981,13 +956,13 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
     if active_shared_spaces(&pool).await?.is_empty() {
         return Ok(false);
     }
-    let Some(identity) = crate::contacts::identity::load_identity_row(&pool).await? else {
+    let Some(identity) = crate::people::identity::load_identity_row(&pool).await? else {
         return Ok(false);
     };
     let Ok(own) = PersonPublicKey::from_text(&identity.public_key) else {
         return Ok(false);
     };
-    let Ok(profile) = crate::contacts::card::read_profile(app).await else {
+    let Ok(profile) = crate::people::profile::read_profile(app).await else {
         return Ok(false);
     };
     let card = signed_member_card(app, &pool).await;
@@ -1009,7 +984,7 @@ async fn signed_member_card<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Option<SignedCard> {
-    let identity = match crate::contacts::identity::load_identity(app, pool).await {
+    let identity = match crate::people::identity::load_identity(app, pool).await {
         Ok(Some(identity)) if identity.key.is_some() => identity,
         Ok(_) => return None,
         Err(error) => {
@@ -1600,32 +1575,6 @@ async fn channel_frozen(pool: &SqlitePool, space: SpaceId) -> Result<bool, Colla
         .map_err(|error| CollaborationError::Failed(format!("read the channel admins: {error}")))?;
     Ok(admins.is_some_and(|admins| admins.orphaned && admins.successor.is_none()))
 }
-/// The space parent link the selected chain of `space` sequenced, or `None` for a space this
-/// vault holds no charter for or whose log links it to no parent.
-async fn space_parent_link(
-    pool: &SqlitePool,
-    space: SpaceId,
-) -> Result<Option<SpaceParent>, CollaborationError> {
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
-    let Some(charter) = ganbaru_sync::local::installed_charter(&mut conn, space)
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("read the space charter: {error}")))?
-    else {
-        return Ok(None);
-    };
-    let ctx = SpaceContext {
-        space,
-        person_key: charter.charter.founder,
-    };
-    Engine::vault()
-        .space_parent(&mut conn, &ctx)
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("read the space log: {error}")))
-}
-
 /// The earlier shares inside the shared project `project_id`, whose space is `project_space`,
 /// with what its share did to each as the space logs now say: joined when the share's sequenced
 /// parent link names the project space, and otherwise the reason it stays as it is, which for a
@@ -1914,42 +1863,12 @@ pub(super) async fn shared_parent(
     pool: &SqlitePool,
     root: &ScopeRoot,
 ) -> Result<Option<SharedParent>, CollaborationError> {
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
-    let home = Engine::vault()
-        .root_home(&mut conn, root)
-        .await
-        .map_err(|error| CollaborationError::Failed(format!("read the scope's home: {error}")))?;
-    drop(conn);
-    let Some(space) = home else { return Ok(None) };
-    let shared: Option<String> =
-        sqlx::query_scalar("SELECT state FROM sync_spaces WHERE space_id = ? AND kind = 'shared'")
-            .bind(space.as_bytes().as_slice())
-            .fetch_optional(pool)
-            .await
-            .map_err(|error| {
-                CollaborationError::Failed(format!("read the scope's space: {error}"))
-            })?;
-    match shared.as_deref() {
-        None => return Ok(None),
-        Some("active") => {}
-        Some(_) => {
-            return Err(CollaborationError::Refused(
-                "the shared space the scope lives in is closed".to_string(),
-            ));
-        }
-    }
-    let (kind, root_key) = ganbaru_collaboration::scope_of_space(pool, &space)
-        .await
-        .map_err(|error| CollaborationError::Failed(error.to_string()))?
-        .ok_or_else(|| {
-            CollaborationError::Failed("the shared space the scope lives in has no root".into())
-        })?;
-    Ok(Some(SharedParent {
-        space,
-        scope: ScopeTarget { kind, root_key },
+    Ok(shared_home(pool, root).await?.map(|home| SharedParent {
+        space: home.space,
+        scope: ScopeTarget {
+            kind: home.kind,
+            root_key: home.root_key,
+        },
     }))
 }
 
@@ -2126,62 +2045,6 @@ pub(super) async fn set_restricted(
     }
 }
 
-/// How a held space sits in the space tree, as this device records it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SpaceStanding {
-    /// The membership of a child space, `None` for a top-level space.
-    pub child_membership: Option<SpaceMembership>,
-    /// Whether this device anchors the space.
-    pub anchored_here: bool,
-}
-
-/// The standing of `space` in this vault: whether its parent is itself a shared space, or its
-/// own log adopted it into one while it stays open, and whether this device anchors it. A space
-/// this device does not record stands as top-level and anchored elsewhere.
-pub(super) async fn space_standing(
-    pool: &SqlitePool,
-    space: &SpaceId,
-) -> Result<SpaceStanding, CollaborationError> {
-    let row = sqlx::query(
-        "SELECT s.membership,
-                parent.kind = 'shared' AS nested,
-                s.state = 'active' AS active,
-                s.state = 'active' AND s.anchor_device_id IS NOT NULL
-                    AND s.anchor_device_id = s.local_device_id AS anchors
-         FROM sync_spaces s
-         LEFT JOIN sync_spaces parent ON parent.space_id = s.parent_space_id
-         WHERE s.space_id = ?",
-    )
-    .bind(space.as_bytes().as_slice())
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| CollaborationError::Failed(format!("read the space standing: {error}")))?;
-    let Some(row) = row else {
-        return Ok(SpaceStanding {
-            child_membership: None,
-            anchored_here: false,
-        });
-    };
-    let nested = row.get::<Option<bool>, _>("nested").unwrap_or(false);
-    let child_membership = match (nested, row.get::<String, _>("membership").as_str()) {
-        (false, _) if row.get::<bool, _>("active") => space_parent_link(pool, *space)
-            .await?
-            .map(|link| link.membership),
-        (false, _) => None,
-        (true, "inherit") => Some(SpaceMembership::Inherit),
-        (true, "explicit") => Some(SpaceMembership::Explicit),
-        (true, other) => {
-            return Err(CollaborationError::Failed(format!(
-                "a space records an unknown membership {other:?}"
-            )));
-        }
-    };
-    Ok(SpaceStanding {
-        child_membership,
-        anchored_here: row.get("anchors"),
-    })
-}
-
 /// Waits for the sync pass to answer a request: the pass's own refusal is [`Refused`], and a
 /// pass that never answers in [`PASS_ANSWER_TIMEOUT`] fails.
 ///
@@ -2321,7 +2184,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
     let now_ms = now_ms();
     let access_end_ms = parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = crate::contacts::identity::load_identity(&app, &pool)
+    let identity = crate::people::identity::load_identity(&app, &pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
     let person = identity

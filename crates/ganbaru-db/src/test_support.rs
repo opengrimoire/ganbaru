@@ -83,6 +83,28 @@ pub async fn apply_migrated_template(pool: &SqlitePool) -> Result<(), String> {
         .map_err(|error| format!("load template database: {error}"))
 }
 
+/// Opens a single-connection in-memory pool with foreign keys enforced and every embedded
+/// migration applied.
+///
+/// # Panics
+///
+/// Panics when SQLite cannot open the database or load the template.
+pub async fn migrated_memory_pool() -> SqlitePool {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .expect("open an in-memory database");
+    sqlx::raw_sql("PRAGMA foreign_keys=ON")
+        .execute(&pool)
+        .await
+        .expect("enforce foreign keys");
+    apply_migrated_template(&pool)
+        .await
+        .expect("load the migrated template");
+    pool
+}
+
 /// Public key of the local person that test vaults use, as base64url text.
 pub const TEST_LOCAL_PERSON_PUBLIC_KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
 

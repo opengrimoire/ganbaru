@@ -297,7 +297,7 @@ async fn read_direct_conversation_page(
     )
     .await?;
     let page = read_root_message_page(pool, &conversation_id, cursor, limit).await?;
-    let blocked = crate::contacts::store::blocked_since(pool)
+    let blocked = crate::people::store::blocked_since(pool)
         .await
         .map_err(|_| {
             ChatError::new(
@@ -353,7 +353,7 @@ pub(super) async fn partner_blocked(pool: &SqlitePool, conversation_id: &str) ->
     if direct != Some(true) {
         return Ok(false);
     }
-    crate::collaboration::private_chat::direct_partner_blocked(pool, conversation_id)
+    crate::chat::private_standing::direct_partner_blocked(pool, conversation_id)
         .await
         .map_err(|error| {
             ChatError::new(
@@ -381,7 +381,7 @@ pub(super) async fn partner_left(pool: &SqlitePool, conversation_id: &str) -> Ch
     if direct != Some(true) {
         return Ok(false);
     }
-    crate::collaboration::private_chat::direct_partner_left(pool, conversation_id)
+    crate::chat::private_standing::direct_partner_left(pool, conversation_id)
         .await
         .map_err(|error| {
             ChatError::new(

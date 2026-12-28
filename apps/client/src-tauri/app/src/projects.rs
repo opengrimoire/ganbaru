@@ -7,7 +7,6 @@ pub(crate) mod conflicts;
 pub(crate) mod custom_fields;
 pub(crate) mod dependency_cascade;
 pub(crate) mod emojis;
-pub(crate) mod guard;
 pub(crate) mod icons;
 pub(crate) mod preferences;
 pub(crate) mod project_commands;
@@ -22,3 +21,5 @@ pub(crate) mod views;
 #[cfg(desktop)]
 pub(crate) mod working_folders;
 pub(crate) mod workspace;
+
+pub(crate) use ganbaru_projects::guard;

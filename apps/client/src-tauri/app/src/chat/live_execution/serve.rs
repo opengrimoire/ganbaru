@@ -5,6 +5,7 @@ use ganbaru_chat::repository::live_execution::{
     LiveExecutionBudget, LiveExecutionOutcome, LiveExecutionQuery, read_live_execution,
 };
 use ganbaru_sync_network::protocol::chat_live_payload_bytes;
+use ganbaru_sync_replica::serve::MemberAdmissionSource;
 use ganbaru_sync_replica::serve::live::{
     ChatLiveAnswer, ChatLivePage, ChatLiveQuery, ChatLiveReader, ChatLiveRoutes,
 };
@@ -37,11 +38,15 @@ pub(crate) fn wake<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// The live reads and remote approvals a sync listener of this desktop answers. Admission is
-/// read fresh for every request from the selected log and this installation's quarantine.
-pub(crate) fn chat_live_routes<R: Runtime>(app: &AppHandle<R>) -> ChatLiveRoutes {
+/// read fresh from `admission` for every request, from the selected log and this installation's
+/// quarantine.
+pub(crate) fn chat_live_routes<R: Runtime>(
+    app: &AppHandle<R>,
+    admission: MemberAdmissionSource,
+) -> ChatLiveRoutes {
     let changes = app.state::<ChatLiveChanges>().0.subscribe();
     ChatLiveRoutes::new(
-        crate::sync::member_admission_source(app),
+        admission,
         live_reader(app.clone()),
         super::approvals::approval_resolver(app),
         changes,

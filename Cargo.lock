@@ -2138,6 +2138,7 @@ dependencies = [
  "chrono",
  "flate2",
  "ganbaru-atomic-files",
+ "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-image-metadata",
@@ -2174,6 +2175,7 @@ name = "ganbaru-projects"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-music",

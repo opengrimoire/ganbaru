@@ -2,8 +2,8 @@
 //! shared project, with former entries kept and new ones checked.
 
 use super::*;
-use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_notes::models::{
     NoteDataSourceSchemaUpdate, NoteDatabaseCreate, NotePageCreate, NoteParent,
 };

@@ -2,9 +2,9 @@
 //! against a migrated vault database.
 
 use super::*;
-use crate::contacts::tests::migrated_memory_pool;
 use ganbaru_collaboration::{CollaborationRecords, InvitationId, JoinRecord, LogAnchor};
 use ganbaru_contacts::PersonKeyPair;
+use ganbaru_db::test_support::migrated_memory_pool;
 use ganbaru_projects::shells::list_shells;
 
 const NOW: i64 = 1_800_000_000_000;

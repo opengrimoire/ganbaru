@@ -524,7 +524,7 @@ async fn read_candidates(config_dir: &Path) -> Result<(String, Candidates, bool)
             i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
         });
     let activity = match ganbaru_pomodoro::focus_read_execution_snapshot(&pool, now_ms).await {
-        Ok(snapshot) => crate::pomodoro::native_runtime::focus_phase_activity_of(Some(&snapshot)),
+        Ok(snapshot) => ganbaru_pomodoro::focus_phase_activity_of(Some(&snapshot)),
         Err(error) => {
             eprintln!("phone notifications Focus read: {error}");
             None

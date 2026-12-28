@@ -5,17 +5,17 @@
 //! counts as quiet; its state comes from the native Focus owner.
 
 use super::device_state::{read_active_device_scope, update_active_device_scope};
-use crate::pomodoro::native_runtime::{FocusPhaseActivity, focus_phase_activity};
 use chrono::NaiveDateTime;
 use ganbaru_chat::scheduling::{
     FocusQuiet, QuietPeriodPreferences, QuietPeriodState, QuietReason, evaluate_quiet_period,
     validate_quiet_preferences,
 };
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult, UtcTimestamp};
+use ganbaru_pomodoro::{FocusPhaseActivity, SharedFocusPhases};
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use std::time::SystemTime;
-use tauri::Runtime;
+use tauri::{Manager, Runtime};
 
 /// The quiet state of this device at one instant, with the end as an instant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,6 +101,14 @@ fn reading_in_zone(
         _ => None,
     };
     Ok(QuietReading { state, ends_at_ms })
+}
+
+/// The Focus phase in progress on this device. A host that composes no Focus has none.
+pub(crate) async fn focus_phase_activity<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Option<FocusPhaseActivity> {
+    let phases = app.try_state::<SharedFocusPhases>()?.inner().clone();
+    phases.activity().await
 }
 
 /// This device's quiet state at `now_ms`: its quiet windows in the device zone, captured once,

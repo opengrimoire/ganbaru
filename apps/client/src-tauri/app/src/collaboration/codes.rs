@@ -19,7 +19,7 @@ use super::waiting::{self, WaitingEntry, WaitingLedger};
 use super::{CollaborationError, CollaborationPass, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::requests::{check_pinned_key, pinned_card};
-use crate::contacts::store::{self as contact_store, ContactState, NewContact, TrustGrant};
+use crate::people::store::{self as contact_store, ContactState, NewContact, TrustGrant};
 use chrono::{DateTime, Utc};
 use ganbaru_collaboration::limits::{MAX_INVITATION_LIFETIME_MS, MAX_TITLE_BYTES};
 use ganbaru_collaboration::{
@@ -1344,7 +1344,7 @@ pub(super) fn own_device_id<R: Runtime>(app: &AppHandle<R>) -> Result<String, Co
 }
 
 pub(super) fn person_key(
-    identity: &crate::contacts::identity::LocalIdentity,
+    identity: &crate::people::identity::LocalIdentity,
 ) -> Result<&PersonKeyPair, CollaborationError> {
     identity
         .signing_key()
@@ -1354,15 +1354,15 @@ pub(super) fn person_key(
 pub(super) async fn load_identity<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
-) -> Result<crate::contacts::identity::LocalIdentity, CollaborationError> {
-    crate::contacts::identity::load_identity(app, pool)
+) -> Result<crate::people::identity::LocalIdentity, CollaborationError> {
+    crate::people::identity::load_identity(app, pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))
 }
 
 async fn own_card<R: Runtime>(
     app: &AppHandle<R>,
-    identity: &crate::contacts::identity::LocalIdentity,
+    identity: &crate::people::identity::LocalIdentity,
 ) -> Result<SignedCard, CollaborationError> {
     crate::contacts::card::sign_local_card(app, identity)
         .await

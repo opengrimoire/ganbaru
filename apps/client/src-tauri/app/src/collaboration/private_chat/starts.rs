@@ -767,7 +767,7 @@ pub(in crate::collaboration) async fn act_on_starts<R: Runtime>(
 ) -> Result<bool, CollaborationError> {
     use tauri::Manager;
     let pool = crate::contacts::contacts_pool(app).await?;
-    let identity = crate::contacts::identity::load_identity(app, &pool)
+    let identity = crate::people::identity::load_identity(app, &pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
     let pruned = prune_active_starts(app, &pool, &identity.public_key).await?;

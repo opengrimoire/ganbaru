@@ -128,6 +128,17 @@ impl From<String> for CollaborationError {
     }
 }
 
+impl From<crate::chat::private_standing::StandingError> for CollaborationError {
+    fn from(error: crate::chat::private_standing::StandingError) -> Self {
+        use crate::chat::private_standing::StandingError;
+        match error {
+            StandingError::InvalidRequest(message) => Self::InvalidRequest(message),
+            StandingError::Refused(message) => Self::Refused(message),
+            StandingError::Failed(message) => Self::Failed(message),
+        }
+    }
+}
+
 /// Turns sync on before a share or a join, which only the sync service carries out.
 #[cfg(desktop)]
 async fn ensure_syncing<R: Runtime>(app: &AppHandle<R>) -> Result<(), CollaborationError> {
@@ -260,7 +271,7 @@ async fn run_pass<R: Runtime>(
         // Nothing to poll or send: skip before the person key is read from the keyring.
         return Ok(false);
     }
-    let Some(identity) = crate::contacts::identity::load_identity(app, &pool).await? else {
+    let Some(identity) = crate::people::identity::load_identity(app, &pool).await? else {
         return Ok(false);
     };
     let Some(key) = identity.key.as_ref() else {
@@ -319,7 +330,7 @@ async fn run_pass<R: Runtime>(
 async fn send_contact_answers<R: Runtime>(
     app: &AppHandle<R>,
     pool: &sqlx::SqlitePool,
-    identity: &crate::contacts::identity::LocalIdentity,
+    identity: &crate::people::identity::LocalIdentity,
     key: &ganbaru_contacts::PersonKeyPair,
 ) -> Result<(), String> {
     use crate::contacts::{card, mailbox};
@@ -390,7 +401,7 @@ async fn reconcile_scope_context<R: Runtime>(app: &AppHandle<R>) {
     let Ok(pool) = crate::contacts::contacts_pool(app).await else {
         return;
     };
-    match crate::contacts::identity::load_identity_row(&pool).await {
+    match crate::people::identity::load_identity_row(&pool).await {
         Ok(Some(identity)) => {
             if let Ok(own) = ganbaru_contacts::PersonPublicKey::from_text(&identity.public_key)
                 && let Err(error) = scope_context::refresh_scope_context(
@@ -589,7 +600,7 @@ async fn create_person_mailbox<R: Runtime>(
             "this device already has a mailbox".to_string(),
         ));
     }
-    let identity = crate::contacts::identity::ensure_identity(app, &pool)
+    let identity = crate::people::identity::ensure_identity(app, &pool)
         .await
         .map_err(|error| CollaborationError::Failed(error.into_message()))?;
     let key = identity
@@ -648,14 +659,14 @@ pub(crate) async fn resting_pass_vault_work(pool: &sqlx::SqlitePool) -> Result<(
         return Err("the resting pass found mailbox work".to_string());
     }
     // `settle_founded` and `act_on_starts` read the identity row before the keyring.
-    let identity = crate::contacts::identity::load_identity_row(pool).await?;
-    crate::contacts::identity::load_identity_row(pool).await?;
+    let identity = crate::people::identity::load_identity_row(pool).await?;
+    crate::people::identity::load_identity_row(pool).await?;
     if identity.is_some() {
         crate::contacts::collaboration::load(pool).await?;
     }
     // `publish_member_rows` reads the shared spaces, then refreshes the scope context.
     scoped::active_shared_spaces(pool).await?;
-    if let Some(identity) = crate::contacts::identity::load_identity_row(pool).await?
+    if let Some(identity) = crate::people::identity::load_identity_row(pool).await?
         && let Ok(own) = ganbaru_contacts::PersonPublicKey::from_text(&identity.public_key)
     {
         scope_context::refresh_scope_context(pool, &own, now.timestamp_millis()).await?;

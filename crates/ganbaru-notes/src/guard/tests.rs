@@ -1,13 +1,13 @@
 //! Notes command guards against a migrated vault database: personal rows, each access level,
-//! space root placement, spaces still binding, unconfirmed homes, a missing identity, page
-//! names per space, and command coverage.
+//! space root placement, spaces still binding, unconfirmed homes, a missing identity, and
+//! page names per space.
 
 use super::*;
-use crate::contacts::tests::migrated_memory_pool;
-use ganbaru_contacts::PersonKeyPair;
-use ganbaru_notes::models::{
+use crate::models::{
     NoteDuplicatePage, NoteMovePage, NotePageCreate, NotePageUpdate, NoteParent, OptionalJsonValue,
 };
+use ganbaru_contacts::PersonKeyPair;
+use ganbaru_db::test_support::migrated_memory_pool;
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -309,8 +309,8 @@ async fn insert_database_block(pool: &SqlitePool, block: &str, page: &str, ds: &
     .unwrap();
 }
 
-fn linked_request(source: &str) -> ganbaru_notes::models::NoteLinkedDatabaseCreate {
-    ganbaru_notes::models::NoteLinkedDatabaseCreate {
+fn linked_request(source: &str) -> crate::models::NoteLinkedDatabaseCreate {
+    crate::models::NoteLinkedDatabaseCreate {
         id: "linked".to_string(),
         view_id: "linked-view".to_string(),
         source_block_id: source.to_string(),
@@ -386,7 +386,7 @@ async fn a_page_name_is_taken_only_within_its_own_space() {
         .await
         .unwrap();
     }
-    let holders: Vec<Item> = ganbaru_notes::links::pages_with_alias(&pool, " HOME ")
+    let holders: Vec<Item> = crate::links::pages_with_alias(&pool, " HOME ")
         .await
         .unwrap()
         .iter()
@@ -510,9 +510,7 @@ async fn name_resolution_groups_pages_by_the_engine_space() {
     .execute(&pool)
     .await
     .unwrap();
-    let spaces = ganbaru_notes::links::spaces::page_spaces(&pool)
-        .await
-        .unwrap();
+    let spaces = crate::links::spaces::page_spaces(&pool).await.unwrap();
     let pages = ["n1", "n2", "n3", "n4", "n5", "n6", "row1"];
     for page in pages {
         assert!(
@@ -534,271 +532,9 @@ async fn name_resolution_groups_pages_by_the_engine_space() {
     }
 }
 
-/// Every Notes command source, by file, for the guard coverage check.
-const COMMAND_SOURCES: [(&str, &str); 15] = [
-    (
-        "notes.rs",
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/notes.rs")),
-    ),
-    (
-        "conflicts.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/conflicts.rs"
-        )),
-    ),
-    (
-        "data_source_layouts.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/data_source_layouts.rs"
-        )),
-    ),
-    (
-        "data_source_row_hierarchy.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/data_source_row_hierarchy.rs"
-        )),
-    ),
-    (
-        "database_management.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/database_management.rs"
-        )),
-    ),
-    (
-        "export_dialogs.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/export_dialogs.rs"
-        )),
-    ),
-    (
-        "external_links.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/external_links.rs"
-        )),
-    ),
-    (
-        "file_assets.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/file_assets.rs"
-        )),
-    ),
-    (
-        "notion_api_import.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/notion_api_import.rs"
-        )),
-    ),
-    (
-        "page_cover_assets.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/page_cover_assets.rs"
-        )),
-    ),
-    (
-        "page_icon_assets.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/page_icon_assets.rs"
-        )),
-    ),
-    (
-        "people_property.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/people_property.rs"
-        )),
-    ),
-    (
-        "project_history.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/project_history.rs"
-        )),
-    ),
-    (
-        "working_markdown.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/working_markdown.rs"
-        )),
-    ),
-    (
-        "desktop runtime",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/runtime/desktop.rs"
-        )),
-    ),
-];
-
-/// Notes commands that write no replicated Notes row, so they run without a guard: reads,
-/// exports to a picked file, the person's own read, mute, notification, history settings, and
-/// undo state, device-local history versions, managed asset bytes (their rows are personal and
-/// a page or block only names them through a guarded write), working Markdown files in the
-/// project's folder, external links, the text merge of values given to it, and the import cancel.
-const UNGUARDED: &[&str] = &[
-    "notes_load_workspace_shell",
-    "notes_count_project_pages",
-    "notes_list_folders",
-    "notes_list_backlinks",
-    "notes_page_breadcrumb",
-    "notes_page_location",
-    "notes_page_project",
-    "notes_page_shared_roots",
-    "notes_page_move_spaces",
-    "notes_block_move_crosses_spaces",
-    "notes_list_mention_scope",
-    "notes_search",
-    "notes_list_page_aliases",
-    "notes_list_unresolved_links",
-    "notes_cancel_notion_api_import",
-    "notes_pick_and_write_html_archive",
-    "notes_pick_and_write_json_graph",
-    "notes_pick_and_write_agent_bridge",
-    "notes_local_user",
-    "notes_list_page_templates",
-    "notes_load_page_history_settings",
-    "notes_update_page_history_settings",
-    "notes_list_page_history_snapshots",
-    "notes_load_page_history_snapshot",
-    "notes_list_comments",
-    "notes_mark_comment_threads_read",
-    "notes_set_comment_thread_muted",
-    "notes_list_suggestions",
-    "notes_list_pending_mention_notifications",
-    "notes_list_recent_mentions",
-    "notes_mark_mention_notifications_delivered",
-    "notes_get_page_notification_settings",
-    "notes_set_page_notification_level",
-    "notes_database_reference",
-    "notes_list_database_views",
-    "notes_list_data_sources",
-    "notes_data_source_schema",
-    "notes_list_data_source_row_pages",
-    "notes_pick_and_write_data_source_csv",
-    "notes_list_data_source_templates",
-    "notes_load_page",
-    "notes_open_page",
-    "notes_block_frontier",
-    "notes_block_outline_frontier",
-    "notes_hydrate_blocks",
-    "notes_block_children",
-    "notes_load_undo_state",
-    "notes_save_undo_state",
-    "notes_clear_undo_state",
-    "notes_conflicts",
-    "notes_preview_mismatched_value",
-    "notes_data_source_table_view",
-    "notes_data_source_board_view",
-    "notes_data_source_gallery_view",
-    "notes_data_source_list_view",
-    "notes_data_source_calendar_view",
-    "notes_data_source_timeline_view",
-    "notes_people_candidates",
-    "notes_get_data_source_row_page_context",
-    "notes_open_external_url",
-    "notes_pick_file_asset",
-    "notes_file_asset_data_url",
-    "notes_pick_page_cover_file",
-    "notes_save_page_cover_data_url",
-    "notes_page_cover_asset_data_url",
-    "notes_pick_page_icon_file",
-    "notes_save_page_icon_data_url",
-    "notes_page_icon_asset_data_url",
-    "notes_merge_block_text",
-    "notes_preview_project_history_restore",
-    "notes_list_project_history_versions",
-    "notes_load_project_history_tree",
-    "notes_load_project_history_page",
-    "notes_history_retention_impact",
-    "notes_prune_project_history",
-    "notes_initialize_project_history",
-    "notes_flush_due_project_history",
-    "notes_list_working_markdown",
-    "notes_read_working_markdown",
-    "notes_save_working_markdown",
-    "notes_open_working_markdown",
-];
-
-/// Calls that count as a guard in a command body.
-const GUARD_CALLS: [&str; 6] = [
-    "require(",
-    "guard_folder_update(",
-    "guard_page_update(",
-    "purge_expired_trashed_pages(",
-    "require_trash(",
-    "require_permanent_delete(",
-];
-
-/// Each Tauri command in `source` with whether its own body runs a guard. A body ends at the
-/// closing brace indented like its `fn` line, so a helper defined after it does not count.
-fn commands(source: &str) -> Vec<(String, bool)> {
-    source
-        .split("#[tauri::command]")
-        .skip(1)
-        .filter_map(|after| {
-            let signature = after.lines().find(|line| line.contains("fn notes_"))?;
-            let indent = &signature[..signature.len() - signature.trim_start().len()];
-            let body = after
-                .split(&format!("\n{indent}}}\n"))
-                .next()
-                .unwrap_or(after);
-            let name = signature.split("fn ").nth(1)?;
-            let end = name.find(|c: char| !(c.is_alphanumeric() || c == '_'))?;
-            let guarded = GUARD_CALLS.iter().any(|call| body.contains(call));
-            Some((name[..end].to_string(), guarded))
-        })
-        .collect()
-}
-
-#[test]
-fn every_notes_command_is_guarded_or_named_as_writing_no_shared_row() {
-    let (runtime, sources) = COMMAND_SOURCES.split_last().unwrap();
-    let mut found = Vec::new();
-    for (file, source) in sources {
-        for (name, guarded) in commands(source) {
-            let listed = UNGUARDED.contains(&name.as_str());
-            assert!(
-                guarded != listed,
-                "{file}: {name} guarded {guarded}, listed {listed}"
-            );
-            found.push(name);
-        }
-    }
-    for name in UNGUARDED {
-        assert!(
-            found.iter().any(|known| known == name),
-            "{name} is not a command"
-        );
-    }
-    for registered in runtime.1.split("notes::").skip(1) {
-        let path: String = registered
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':')
-            .collect();
-        let name = path.rsplit("::").next().unwrap_or_default();
-        if name.starts_with("notes_") {
-            assert!(
-                found.iter().any(|known| known == name),
-                "{name} source is not checked"
-            );
-        }
-    }
-}
-
 #[tokio::test]
 async fn a_notion_import_under_a_shared_page_names_the_importer_as_comment_author() {
-    use crate::notes::notion_comment_authors;
-    use ganbaru_notes::transfers::notion_api_import::NotionCommentAuthors;
+    use crate::transfers::notion_api_import::NotionCommentAuthors;
     let pool = migrated_memory_pool().await;
     shared_page(&pool).await;
     insert_page(&pool, "mine", None).await;
@@ -920,7 +656,7 @@ async fn a_copy_into_a_shared_space_gets_fresh_rows_in_that_space_with_its_asset
         (source, "66666666-6666-4666-8666-666666666666", None),
         (nested, "77777777-7777-4777-8777-777777777777", Some(source)),
     ] {
-        ganbaru_notes::writes::create_page(
+        crate::writes::create_page(
             &pool,
             NotePageCreate {
                 id: page.to_string(),
@@ -953,7 +689,7 @@ async fn a_copy_into_a_shared_space_gets_fresh_rows_in_that_space_with_its_asset
             "ganbaru_asset_path": format!("notes/page-icons/{sha}.png")
         }
     });
-    ganbaru_notes::writes::update_page(
+    crate::writes::update_page(
         &pool,
         source,
         NotePageUpdate {
@@ -980,7 +716,7 @@ async fn a_copy_into_a_shared_space_gets_fresh_rows_in_that_space_with_its_asset
         .await
         .unwrap();
 
-    let copy = ganbaru_notes::writes::duplicate_page(
+    let copy = crate::writes::duplicate_page(
         &pool,
         source,
         NoteDuplicatePage {
@@ -1112,32 +848,6 @@ async fn a_block_move_crosses_with_its_page_and_a_child_root_moves_freely() {
     assert!(!crosses("n2", "n1").await);
 }
 
-#[test]
-fn every_refusal_carries_a_code_the_interface_reads() {
-    let interface = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../src/lib/notes/refusals.ts"
-    ));
-    for refusal in [
-        NOT_PERMITTED,
-        UNRESOLVED,
-        NO_IDENTITY,
-        ACROSS_SPACES,
-        SHARED_SUBPAGES,
-        crate::notes::people_property::NOT_NAMEABLE,
-    ] {
-        let code = refusal
-            .strip_prefix("Notes refused (")
-            .and_then(|rest| rest.split_once("): "))
-            .map(|(code, _)| code)
-            .unwrap_or_else(|| panic!("{refusal}"));
-        assert!(
-            interface.contains(&format!("\"{code}\"")),
-            "{code} is missing from refusals.ts"
-        );
-    }
-}
-
 async fn trash_states(pool: &SqlitePool) -> Vec<(String, i64)> {
     sqlx::query_as("SELECT id, in_trash FROM notes_pages ORDER BY id")
         .fetch_all(pool)
@@ -1168,8 +878,7 @@ async fn shared_page_nested_in_a_personal_one(own: u8) -> SqlitePool {
 
 #[tokio::test]
 async fn a_viewer_of_a_shared_page_nested_in_a_personal_one_cannot_trash_restore_or_delete_it() {
-    use crate::notes::{require_permanent_delete, require_trash};
-    use ganbaru_notes::writes::{self, NoteTrashRoot};
+    use crate::writes::{self, NoteTrashRoot};
     let pool = shared_page_nested_in_a_personal_one(1).await;
     let page = [NoteTrashRoot::Page(MINE.to_string())];
     let block = [NoteTrashRoot::Block(SHARED.to_string())];

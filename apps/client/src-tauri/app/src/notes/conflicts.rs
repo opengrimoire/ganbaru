@@ -102,7 +102,7 @@ pub async fn notes_change_block_text<R: Runtime>(
         .iter()
         .map(|added| NoteTrashRoot::Block(added.block_id.clone()))
         .collect();
-    super::require_trash(&pool, &roots, true).await?;
+    super::guard::require_trash(&pool, &roots, true).await?;
     ganbaru_notes::conflicts::change_block_text_from_pool(&pool, change).await
 }
 

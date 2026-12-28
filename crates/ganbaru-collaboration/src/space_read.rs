@@ -107,6 +107,30 @@ pub async fn scope_of_space(
     Ok(Some((kind, row.get("root_key"))))
 }
 
+/// The title of the scope `space` shares as this vault holds it: a project's or channel's
+/// name, a folder's name, or a page's title. `None` when this vault holds no root row for the
+/// space, its title is empty, or the scope is a conversation, which has no title.
+pub async fn space_title(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<Option<String>, SpaceReadError> {
+    let Some((kind, root_key)) = scope_of_space(pool, space).await? else {
+        return Ok(None);
+    };
+    let query = match kind {
+        ScopeKind::Project => "SELECT name FROM projects WHERE id = ?",
+        ScopeKind::NotesFolder => "SELECT name FROM notes_folders WHERE id = ?",
+        ScopeKind::NotesPage => "SELECT title FROM notes_pages WHERE id = ?",
+        ScopeKind::ChatChannel => "SELECT name FROM chat_channels WHERE id = ?",
+        ScopeKind::ChatConversation => return Ok(None),
+    };
+    let title: Option<String> = sqlx::query_scalar(query)
+        .bind(&root_key)
+        .fetch_optional(pool)
+        .await?;
+    Ok(title.filter(|title| !title.trim().is_empty()))
+}
+
 /// Where a member's effective access comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantSource {

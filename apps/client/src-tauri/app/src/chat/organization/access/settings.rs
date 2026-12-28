@@ -536,7 +536,7 @@ async fn require_project_agent(
     agent_id: &ChatParticipantId,
 ) -> ChatResult<()> {
     let roster_error = |error: String| ChatError::new(ChatErrorCode::Persistence, error, true);
-    let own = crate::projects::guard::own_person_id(pool)
+    let own = ganbaru_projects::guard::own_person_id(pool)
         .await
         .map_err(roster_error)?;
     let published = own

@@ -126,7 +126,7 @@ async fn list_personal_notices(
 ) -> ChatResult<Vec<ChatPersonalNotice>> {
     let local_id = local_participant_id(pool).await?;
     let candidates = notice_candidates(pool, &local_id, since).await?;
-    let blocked = crate::contacts::store::blocked_keys(pool)
+    let blocked = crate::people::store::blocked_keys(pool)
         .await
         .map_err(|_| {
             ChatError::new(

@@ -7,7 +7,7 @@
 
 use super::CollaborationError;
 use super::commands::capability_names;
-use super::scoped::{own_person, space_authorization, space_title};
+use super::scoped::{own_person, space_authorization};
 use ganbaru_collaboration::{GrantSource, MemberStatus, members_of_space};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{ScopeKind, Server, SpaceId};
@@ -121,9 +121,9 @@ pub(super) async fn shared_scopes(
             .iter()
             .filter(|member| member.person != *own && member.status == MemberStatus::Active)
             .count();
-        let title = space_title(pool, &space)
+        let title = ganbaru_collaboration::space_title(pool, &space)
             .await
-            .map_err(CollaborationError::Failed)?;
+            .map_err(|error| CollaborationError::Failed(error.to_string()))?;
         let (held_without_parent, context_title) = shell_context(pool, &root_key)
             .await
             .map_err(CollaborationError::Failed)?;
@@ -196,9 +196,9 @@ async fn delivered_scopes(
     for (kind, root_key, space, _) in roots {
         match space_authorization(pool, vault_id, space).await {
             Ok((log, _)) if delivers_through(log.server.as_ref(), &own) => {
-                let title = space_title(pool, &space)
+                let title = ganbaru_collaboration::space_title(pool, &space)
                     .await
-                    .map_err(CollaborationError::Failed)?;
+                    .map_err(|error| CollaborationError::Failed(error.to_string()))?;
                 views.push(DeliveredScopeView {
                     kind: kind.as_str(),
                     root_key,

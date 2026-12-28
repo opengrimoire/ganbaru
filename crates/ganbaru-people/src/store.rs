@@ -1,6 +1,6 @@
 //! SQLite access for contacts and contact requests.
 
-use super::{ContactRequestView, ContactView};
+use crate::{ContactRequestView, ContactView};
 use chrono::{DateTime, Duration, Utc};
 use ganbaru_contacts::{
     CLOCK_TOLERANCE_DAYS, PersonPublicKey, STORED_TIME_FORMAT, TrustKind, is_stored_timestamp,
@@ -12,20 +12,20 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ContactState {
+pub enum ContactState {
     Active,
     Blocked,
 }
 
 impl ContactState {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Active => "active",
             Self::Blocked => "blocked",
         }
     }
 
-    pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value {
             "active" => Some(Self::Active),
             "blocked" => Some(Self::Blocked),
@@ -36,20 +36,20 @@ impl ContactState {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum RequestDirection {
+pub enum RequestDirection {
     Sent,
     Received,
 }
 
 impl RequestDirection {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Sent => "sent",
             Self::Received => "received",
         }
     }
 
-    pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value {
             "sent" => Some(Self::Sent),
             "received" => Some(Self::Received),
@@ -60,7 +60,7 @@ impl RequestDirection {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum RequestState {
+pub enum RequestState {
     Pending,
     Accepted,
     Declined,
@@ -68,7 +68,7 @@ pub(crate) enum RequestState {
 }
 
 impl RequestState {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Accepted => "accepted",
@@ -77,7 +77,7 @@ impl RequestState {
         }
     }
 
-    pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value {
             "pending" => Some(Self::Pending),
             "accepted" => Some(Self::Accepted),
@@ -91,7 +91,7 @@ impl RequestState {
 /// A final state a pending request moves to. A closed request never returns to pending, so the
 /// writers that close requests take only these targets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClosedRequestState {
+pub enum ClosedRequestState {
     Accepted,
     Declined,
     Expired,
@@ -99,7 +99,7 @@ pub(crate) enum ClosedRequestState {
 
 impl ClosedRequestState {
     /// The stored state this closure writes.
-    pub(crate) const fn state(self) -> RequestState {
+    pub const fn state(self) -> RequestState {
         match self {
             Self::Accepted => RequestState::Accepted,
             Self::Declined => RequestState::Declined,
@@ -108,11 +108,11 @@ impl ClosedRequestState {
     }
 }
 
-pub(crate) fn now() -> DateTime<Utc> {
+pub fn now() -> DateTime<Utc> {
     std::time::SystemTime::now().into()
 }
 
-pub(crate) fn format_time(time: DateTime<Utc>) -> String {
+pub fn format_time(time: DateTime<Utc>) -> String {
     time.format(STORED_TIME_FORMAT).to_string()
 }
 
@@ -126,19 +126,19 @@ fn require_stored_times(times: &[Option<&str>]) -> Result<(), String> {
     }
 }
 
-pub(crate) fn encode_hex(bytes: &[u8]) -> String {
+pub fn encode_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// A trust decision together with the expiry it implies when granted now.
 #[derive(Clone, Debug)]
-pub(crate) struct TrustGrant {
+pub struct TrustGrant {
     pub kind: TrustKind,
     pub expires_at: Option<String>,
 }
 
 impl TrustGrant {
-    pub(crate) fn new(kind: TrustKind, granted_at: DateTime<Utc>) -> Self {
+    pub fn new(kind: TrustKind, granted_at: DateTime<Utc>) -> Self {
         Self {
             kind,
             expires_at: kind.expires_at(granted_at).map(format_time),
@@ -150,7 +150,7 @@ fn parse_trust(value: &str) -> Result<TrustKind, String> {
     TrustKind::parse(value).ok_or_else(|| format!("unknown trust kind {value:?}"))
 }
 
-pub(crate) fn color_from_row(value: i64) -> u8 {
+pub fn color_from_row(value: i64) -> u8 {
     u8::try_from(value)
         .ok()
         .filter(|color| *color <= 31)
@@ -160,7 +160,7 @@ pub(crate) fn color_from_row(value: i64) -> u8 {
 /// The full name a stored card shares, `None` when the person shares none or the card does not
 /// verify or belongs to another key. Cards replicate between enrolled devices, so the read checks
 /// the card again instead of trusting the row.
-pub(crate) fn card_full_name(card: Option<&str>, public_key: &str) -> Option<String> {
+pub fn card_full_name(card: Option<&str>, public_key: &str) -> Option<String> {
     let signed = ganbaru_contacts::decode_card_text(card?).ok()?;
     if signed.card.public_key.to_text() != public_key || signed.card.full_name.is_empty() {
         return None;
@@ -169,7 +169,7 @@ pub(crate) fn card_full_name(card: Option<&str>, public_key: &str) -> Option<Str
 }
 
 #[derive(Debug, Clone, FromRow)]
-pub(crate) struct ContactRow {
+pub struct ContactRow {
     pub id: String,
     pub public_key: String,
     pub display_name: String,
@@ -189,7 +189,7 @@ pub(crate) struct ContactRow {
 }
 
 impl ContactRow {
-    pub(crate) fn view(self) -> Result<ContactView, String> {
+    pub fn view(self) -> Result<ContactView, String> {
         let state = ContactState::parse(&self.state)
             .ok_or_else(|| format!("unknown contact state {:?}", self.state))?;
         require_stored_times(&[
@@ -222,7 +222,7 @@ impl ContactRow {
 }
 
 #[derive(Debug, Clone, FromRow)]
-pub(crate) struct RequestRow {
+pub struct RequestRow {
     pub id: String,
     pub direction: String,
     pub public_key: String,
@@ -244,7 +244,7 @@ pub(crate) struct RequestRow {
 }
 
 impl RequestRow {
-    pub(crate) fn view(&self) -> Result<ContactRequestView, String> {
+    pub fn view(&self) -> Result<ContactRequestView, String> {
         let direction = RequestDirection::parse(&self.direction)
             .ok_or_else(|| format!("unknown request direction {:?}", self.direction))?;
         let state = RequestState::parse(&self.state)
@@ -291,7 +291,7 @@ fn db_error(context: &str, error: sqlx::Error) -> String {
     format!("{context}: {error}")
 }
 
-pub(crate) async fn list_contacts<'e, E>(executor: E) -> Result<Vec<ContactRow>, String>
+pub async fn list_contacts<'e, E>(executor: E) -> Result<Vec<ContactRow>, String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -305,7 +305,7 @@ where
 }
 
 /// The active or blocked contact for a person. A removed row counts as no contact.
-pub(crate) async fn contact_by_key<'e, E>(
+pub async fn contact_by_key<'e, E>(
     executor: E,
     public_key: &str,
 ) -> Result<Option<ContactRow>, String>
@@ -322,7 +322,7 @@ where
 }
 
 /// The public keys of every person this vault blocks, whether or not they were ever a contact.
-pub(crate) async fn blocked_keys<'e, E>(executor: E) -> Result<HashSet<String>, String>
+pub async fn blocked_keys<'e, E>(executor: E) -> Result<HashSet<String>, String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -336,9 +336,7 @@ where
 
 /// When this vault blocked each person it blocks, keyed by their public key. A row whose block
 /// time does not parse counts as blocked since the earliest time, so it hides everything later.
-pub(crate) async fn blocked_since<'e, E>(
-    executor: E,
-) -> Result<HashMap<String, DateTime<Utc>>, String>
+pub async fn blocked_since<'e, E>(executor: E) -> Result<HashMap<String, DateTime<Utc>>, String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -373,7 +371,7 @@ fn palette_color_of_hue(hue: i64) -> u8 {
 /// The name and palette color a person publishes in the member directory of a shared space
 /// this vault holds, `None` when no space lists them. A person in several spaces is read from
 /// one of them in a stable order.
-pub(crate) async fn member_directory_entry<'e, E>(
+pub async fn member_directory_entry<'e, E>(
     executor: E,
     person: &PersonPublicKey,
 ) -> Result<Option<(String, u8)>, String>
@@ -394,7 +392,7 @@ where
 /// The name this vault knows a person by: the contact name when they are a contact, else the name
 /// they publish in the member directory of a shared space this vault holds, so people met through
 /// a shared space are named without being contacts. `None` when neither gives a name fit to show.
-pub(crate) async fn known_person_name(
+pub async fn known_person_name(
     pool: &SqlitePool,
     person: &PersonPublicKey,
 ) -> Result<Option<String>, String> {
@@ -411,11 +409,8 @@ pub(crate) async fn known_person_name(
         .filter(|name| ganbaru_collaboration::shows_name(name)))
 }
 
-#[cfg(test)]
-pub(crate) async fn contact_by_id<'e, E>(
-    executor: E,
-    id: &str,
-) -> Result<Option<ContactRow>, String>
+#[cfg(any(test, feature = "test-support"))]
+pub async fn contact_by_id<'e, E>(executor: E, id: &str) -> Result<Option<ContactRow>, String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -430,12 +425,12 @@ where
 
 /// The row id of the contact for a person, derived from the public key so every enrolled device
 /// names the same person with the same row.
-pub(crate) fn contact_id(public_key: &str) -> String {
+pub fn contact_id(public_key: &str) -> String {
     format!("{CONTACT_ID_PREFIX}{public_key}")
 }
 
 /// A person to store as a contact row.
-pub(crate) struct NewContact<'a> {
+pub struct NewContact<'a> {
     pub public_key: &'a str,
     pub display_name: &'a str,
     pub color: u8,
@@ -446,7 +441,7 @@ pub(crate) struct NewContact<'a> {
 /// Creates or updates an active contact with the given trust grants. A blocked contact is left
 /// unchanged, because only an explicit unblock may clear a block. A known card replaces the
 /// stored one; callers check it against the pinned card first. Returns whether a row was written.
-pub(crate) async fn upsert_active_contact<'e, E>(
+pub async fn upsert_active_contact<'e, E>(
     executor: E,
     contact: NewContact<'_>,
     invite: &TrustGrant,
@@ -496,7 +491,7 @@ where
 }
 
 /// Creates or converts a contact row into a blocked one with no trust.
-pub(crate) async fn block_contact<'e, E>(
+pub async fn block_contact<'e, E>(
     executor: E,
     contact: NewContact<'_>,
     now: DateTime<Utc>,
@@ -539,7 +534,7 @@ where
 
 /// The card text stored for a person, whatever their standing. Removing a contact keeps the
 /// card, so a later re-add is still checked against the key it pinned.
-pub(crate) async fn stored_contact_card<'e, E>(
+pub async fn stored_contact_card<'e, E>(
     executor: E,
     public_key: &str,
 ) -> Result<Option<String>, String>
@@ -556,7 +551,7 @@ where
 }
 
 /// Updates both trust scopes of an active contact. Returns false on a revision mismatch.
-pub(crate) async fn update_contact_trust<'e, E>(
+pub async fn update_contact_trust<'e, E>(
     executor: E,
     id: &str,
     expected_revision: i64,
@@ -592,7 +587,7 @@ where
 /// The row stays so a removal merges with concurrent edits on enrolled devices as a standing:
 /// a concurrent block still wins, and a concurrent accept or trust change cannot revive the
 /// contact. Readers treat a removed row as no contact.
-pub(crate) async fn remove_contact<'e, E>(
+pub async fn remove_contact<'e, E>(
     executor: E,
     id: &str,
     expected_revision: i64,
@@ -619,8 +614,8 @@ where
     Ok(result.rows_affected() == 1)
 }
 
-#[cfg(test)]
-pub(crate) async fn list_requests<'e, E>(executor: E) -> Result<Vec<RequestRow>, String>
+#[cfg(any(test, feature = "test-support"))]
+pub async fn list_requests<'e, E>(executor: E) -> Result<Vec<RequestRow>, String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -636,7 +631,7 @@ where
 /// devices can each store a pending row for the same person, so only the newest is listed.
 /// Handled requests, pending ones past their deadline, and ones created past the clock tolerance
 /// are never listed; the last would otherwise sort as newest and hide the person's real request.
-pub(crate) async fn list_pending_requests<'e, E>(
+pub async fn list_pending_requests<'e, E>(
     executor: E,
     now: DateTime<Utc>,
 ) -> Result<Vec<RequestRow>, String>
@@ -661,10 +656,7 @@ where
     .map_err(|error| db_error("list contact requests", error))
 }
 
-pub(crate) async fn request_by_id<'e, E>(
-    executor: E,
-    id: &str,
-) -> Result<Option<RequestRow>, String>
+pub async fn request_by_id<'e, E>(executor: E, id: &str) -> Result<Option<RequestRow>, String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -678,10 +670,7 @@ where
 }
 
 /// The card text and digest stored with a request.
-pub(crate) async fn request_card<'e, E>(
-    executor: E,
-    id: &str,
-) -> Result<Option<(String, String)>, String>
+pub async fn request_card<'e, E>(executor: E, id: &str) -> Result<Option<(String, String)>, String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -694,7 +683,7 @@ where
 
 /// The newest unexpired pending request in one direction with a person. Enrolled devices may
 /// each have stored one, so several rows can be pending at once.
-pub(crate) async fn pending_request<'e, E>(
+pub async fn pending_request<'e, E>(
     executor: E,
     direction: RequestDirection,
     public_key: &str,
@@ -717,7 +706,7 @@ where
 }
 
 /// Unexpired pending requests in one direction, oldest first.
-pub(crate) async fn pending_requests<'e, E>(
+pub async fn pending_requests<'e, E>(
     executor: E,
     direction: RequestDirection,
     now: DateTime<Utc>,
@@ -738,7 +727,7 @@ where
 }
 
 /// The most recent request row from a person in any state.
-pub(crate) async fn latest_request_from<'e, E>(
+pub async fn latest_request_from<'e, E>(
     executor: E,
     public_key: &str,
 ) -> Result<Option<RequestRow>, String>
@@ -756,8 +745,7 @@ where
 }
 
 /// The newest received request a person stored under the id they chose, in any state.
-#[cfg(any(desktop, test))]
-pub(crate) async fn received_request_by_peer<'e, E>(
+pub async fn received_request_by_peer<'e, E>(
     executor: E,
     public_key: &str,
     peer_request_id: &str,
@@ -778,7 +766,7 @@ where
 }
 
 /// A request row to insert.
-pub(crate) struct NewRequest<'a> {
+pub struct NewRequest<'a> {
     pub id: &'a str,
     pub direction: RequestDirection,
     pub public_key: &'a str,
@@ -795,7 +783,7 @@ pub(crate) struct NewRequest<'a> {
     pub expires_at: DateTime<Utc>,
 }
 
-pub(crate) async fn insert_request<'e, E>(
+pub async fn insert_request<'e, E>(
     executor: E,
     request: NewRequest<'_>,
     now: DateTime<Utc>,
@@ -833,8 +821,7 @@ where
 }
 
 /// Removes pending rows in one direction from a person so a newer request can replace them.
-#[cfg(any(desktop, test))]
-pub(crate) async fn delete_pending<'e, E>(
+pub async fn delete_pending<'e, E>(
     executor: E,
     direction: RequestDirection,
     public_key: &str,
@@ -855,7 +842,7 @@ where
 }
 
 /// Removes the pending requests sent to a person other than `kept`, which replaces them.
-pub(crate) async fn delete_other_pending_sent<'e, E>(
+pub async fn delete_other_pending_sent<'e, E>(
     executor: E,
     public_key: &str,
     kept: &str,
@@ -876,8 +863,7 @@ where
 }
 
 /// Removes the pending sent request `id`, which never reached its recipient.
-#[cfg(any(desktop, test))]
-pub(crate) async fn delete_pending_sent<'e, E>(executor: E, id: &str) -> Result<(), String>
+pub async fn delete_pending_sent<'e, E>(executor: E, id: &str) -> Result<(), String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -893,7 +879,7 @@ where
 }
 
 /// Replaces the trust the pending sent request `id` grants once accepted.
-pub(crate) async fn set_sent_trust<'e, E>(
+pub async fn set_sent_trust<'e, E>(
     executor: E,
     id: &str,
     invite_trust: TrustKind,
@@ -918,7 +904,7 @@ where
 }
 
 /// Moves every pending request in one direction from a person to a final state.
-pub(crate) async fn close_pending_from<'e, E>(
+pub async fn close_pending_from<'e, E>(
     executor: E,
     direction: RequestDirection,
     public_key: &str,
@@ -944,7 +930,7 @@ where
 }
 
 /// Moves a request to a final state. With an expected revision, returns false on a mismatch.
-pub(crate) async fn set_request_state<'e, E>(
+pub async fn set_request_state<'e, E>(
     executor: E,
     id: &str,
     expected_revision: Option<i64>,
@@ -972,8 +958,7 @@ where
     Ok(result.rows_affected() == 1)
 }
 
-#[cfg(any(desktop, test))]
-pub(crate) async fn pending_received_count<'e, E>(executor: E) -> Result<i64, String>
+pub async fn pending_received_count<'e, E>(executor: E) -> Result<i64, String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -988,7 +973,6 @@ where
 
 /// Whether the request row `r` comes from a person this person knows: an active contact, or
 /// someone they sent a request that is still pending. Binds the current time once.
-#[cfg(any(desktop, test))]
 const FROM_KNOWN_PERSON: &str = "(
     EXISTS (
         SELECT 1 FROM contacts c WHERE c.public_key = r.public_key AND c.state = 'active'
@@ -1001,8 +985,7 @@ const FROM_KNOWN_PERSON: &str = "(
 )";
 
 /// Whether this person knows `public_key`, as [`FROM_KNOWN_PERSON`] defines it.
-#[cfg(any(desktop, test))]
-pub(crate) async fn is_known_person<'e, E>(
+pub async fn is_known_person<'e, E>(
     executor: E,
     public_key: &str,
     now: DateTime<Utc>,
@@ -1023,8 +1006,7 @@ where
 /// Records that the answer to the stored request `peer_request_id` of `public_key` is owed
 /// through the requester's mailbox. It writes nothing when no such request is stored, or when
 /// the requester is blocked.
-#[cfg(any(desktop, test))]
-pub(crate) async fn owe_mailbox_answer<'e, E>(
+pub async fn owe_mailbox_answer<'e, E>(
     executor: E,
     public_key: &str,
     peer_request_id: &str,
@@ -1051,11 +1033,7 @@ where
 /// Deletes the owed answers that will never be sent: their request is gone, expired, or past
 /// its deadline, or its requester is blocked. With no owed answer it writes nothing, so the
 /// mailbox pass of a vault without contacts stays read-only.
-#[cfg(any(desktop, test))]
-pub(crate) async fn prune_mailbox_answers(
-    pool: &SqlitePool,
-    now: DateTime<Utc>,
-) -> Result<(), String> {
+pub async fn prune_mailbox_answers(pool: &SqlitePool, now: DateTime<Utc>) -> Result<(), String> {
     let any_owed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM contact_mailbox_answers)")
         .fetch_one(pool)
         .await
@@ -1084,8 +1062,7 @@ pub(crate) async fn prune_mailbox_answers(
 
 /// The row ids, requester-chosen ids, and attempt counts of owed answers whose request was
 /// answered and whose next attempt is due, in the order they fell due.
-#[cfg(any(desktop, test))]
-pub(crate) async fn due_mailbox_answers<'e, E>(
+pub async fn due_mailbox_answers<'e, E>(
     executor: E,
     now: DateTime<Utc>,
     limit: i64,
@@ -1110,8 +1087,7 @@ where
 }
 
 /// Schedules the next attempt of the owed answer to the request row `id` after one that failed.
-#[cfg(any(desktop, test))]
-pub(crate) async fn retry_mailbox_answer<'e, E>(
+pub async fn retry_mailbox_answer<'e, E>(
     executor: E,
     id: &str,
     next_at_ms: i64,
@@ -1132,8 +1108,7 @@ where
 }
 
 /// Forgets the owed answer to the request row `id`.
-#[cfg(any(desktop, test))]
-pub(crate) async fn forget_mailbox_answer<'e, E>(executor: E, id: &str) -> Result<(), String>
+pub async fn forget_mailbox_answer<'e, E>(executor: E, id: &str) -> Result<(), String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -1146,8 +1121,7 @@ where
 }
 
 /// How many pending received requests come from people this person knows.
-#[cfg(any(desktop, test))]
-pub(crate) async fn known_pending_received_count<'e, E>(
+pub async fn known_pending_received_count<'e, E>(
     executor: E,
     now: DateTime<Utc>,
 ) -> Result<i64, String>
@@ -1167,8 +1141,7 @@ where
 /// Deletes pending received requests until at most `keep` remain: those of strangers first, and
 /// the oldest first among each. A deleted request looks pending to its requester until it
 /// expires on their side.
-#[cfg(any(desktop, test))]
-pub(crate) async fn delete_oldest_pending_received<'e, E>(
+pub async fn delete_oldest_pending_received<'e, E>(
     executor: E,
     keep: i64,
     now: DateTime<Utc>,
@@ -1196,7 +1169,7 @@ where
 /// Deletes handled (accepted, declined, or expired) requests last changed before `cutoff`,
 /// and the oldest handled requests beyond the newest `keep`. Requests changed at the same time
 /// count the one stored last on this device as newer, because ids are random.
-pub(crate) async fn prune_handled_requests<'e, E>(
+pub async fn prune_handled_requests<'e, E>(
     executor: E,
     cutoff: DateTime<Utc>,
     keep: i64,
@@ -1228,7 +1201,7 @@ where
 /// leave the replicated columns untouched, so polling publishes nothing to enrolled devices. Only
 /// a pending request records attempts: a late attempt result after a local close leaves the
 /// closed row as it was.
-pub(crate) async fn touch_request_attempt<'e, E>(
+pub async fn touch_request_attempt<'e, E>(
     executor: E,
     id: &str,
     now: DateTime<Utc>,
@@ -1255,10 +1228,7 @@ where
 /// tolerance, then every one [`close_unreadable_requests`] closes. Both clock rules judge the
 /// local clock, so they run only where requests are received; a device that follows a coordinator
 /// hides those rows when listing and leaves the row itself alone.
-pub(crate) async fn expire_stale_requests(
-    pool: &SqlitePool,
-    now: DateTime<Utc>,
-) -> Result<(), String> {
+pub async fn expire_stale_requests(pool: &SqlitePool, now: DateTime<Utc>) -> Result<(), String> {
     // A write with nothing to change still takes the write lock and signals a commit, so a vault
     // with no pending request stays read-only on every poll.
     let any_pending: bool =
@@ -1286,7 +1256,7 @@ pub(crate) async fn expire_stale_requests(
 
 /// Expires every pending request no reader can show. Admission refuses these rows, but a snapshot
 /// copy skips admission, and no clock enters the decision, so every device runs this.
-pub(crate) async fn close_unreadable_requests(
+pub async fn close_unreadable_requests(
     pool: &SqlitePool,
     now: DateTime<Utc>,
 ) -> Result<(), String> {

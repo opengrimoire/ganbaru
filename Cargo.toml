@@ -31,6 +31,7 @@ members = [
   "crates/ganbaru-notes",
   "crates/ganbaru-package-update",
   "crates/ganbaru-contacts",
+  "crates/ganbaru-people",
   "crates/ganbaru-pomodoro",
   "crates/ganbaru-projects",
   "crates/ganbaru-quick-notes",
@@ -97,6 +98,7 @@ ganbaru-package-update = { path = "crates/ganbaru-package-update" }
 # dev-dependencies only, and the crate refuses to compile it in a release build.
 ganbaru-collaboration = { path = "crates/ganbaru-collaboration" }
 ganbaru-contacts = { path = "crates/ganbaru-contacts" }
+ganbaru-people = { path = "crates/ganbaru-people" }
 ganbaru-pomodoro = { path = "crates/ganbaru-pomodoro" }
 ganbaru-projects = { path = "crates/ganbaru-projects" }
 ganbaru-quick-notes = { path = "crates/ganbaru-quick-notes" }

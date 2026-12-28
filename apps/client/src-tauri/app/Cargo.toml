@@ -36,6 +36,7 @@ ganbaru-music-library = { workspace = true }
 ganbaru-navigation = { workspace = true }
 ganbaru-notes = { workspace = true }
 ganbaru-contacts = { workspace = true }
+ganbaru-people = { workspace = true }
 ganbaru-pomodoro = { workspace = true }
 ganbaru-projects = { workspace = true }
 ganbaru-quick-notes = { workspace = true }
@@ -128,6 +129,7 @@ ganbaru-chat = { workspace = true, features = ["test-support"] }
 ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
 ganbaru-db = { workspace = true, features = ["test-support"] }
 ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
+ganbaru-people = { workspace = true, features = ["test-support"] }
 ganbaru-sync-network = { workspace = true, features = ["test-support"] }
 ganbaru-sync-replica = { workspace = true, features = ["test-support"] }
 ganbaru-vault = { workspace = true, features = ["test-support"] }

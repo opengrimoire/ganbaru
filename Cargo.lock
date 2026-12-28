@@ -1994,11 +1994,11 @@ dependencies = [
 name = "ganbaru-host"
 version = "0.1.0"
 dependencies = [
- "ganbaru-contacts",
- "ganbaru-db",
  "ganbaru-notes",
+ "ganbaru-people",
+ "ganbaru-sync-network",
+ "ganbaru-vault",
  "serde_json",
- "sqlx",
  "tokio",
 ]
 
@@ -2158,6 +2158,26 @@ dependencies = [
 [[package]]
 name = "ganbaru-package-update"
 version = "0.1.0"
+
+[[package]]
+name = "ganbaru-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-collaboration",
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-sync",
+ "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
+ "ganbaru-vault",
+ "keyring",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
 
 [[package]]
 name = "ganbaru-pomodoro"
@@ -2367,6 +2387,7 @@ dependencies = [
  "ganbaru-navigation",
  "ganbaru-notes",
  "ganbaru-package-update",
+ "ganbaru-people",
  "ganbaru-pomodoro",
  "ganbaru-projects",
  "ganbaru-quick-notes",

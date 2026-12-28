@@ -1,7 +1,7 @@
 //! Where the names of people come from: the own profile, the contacts, and the member directory of
 //! a shared space.
 
-use super::store as contact_store;
+use crate::store as contact_store;
 use ganbaru_collaboration::{PeopleSources, PersonEntry, members_of_space};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::SpaceId;
@@ -37,7 +37,7 @@ async fn member_rows(
 
 /// The people sources for viewing `space`: the own profile name, every contact, and
 /// the directory rows the space's members published.
-pub(crate) async fn people_sources(
+pub async fn people_sources(
     pool: &SqlitePool,
     own: Option<(PersonPublicKey, String)>,
     space: Option<SpaceId>,

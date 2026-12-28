@@ -1,9 +1,9 @@
 //! Shorthands that resolve the local person of an app handle.
 
-use super::ContactsError;
-use super::identity::{LocalIdentity, LocalPerson};
-use super::keys::PersonKeyStore;
-use super::profile::{self, CardProfile};
+use ganbaru_people::ContactsError;
+use ganbaru_people::identity::{LocalIdentity, LocalPerson};
+use ganbaru_people::keys::{self, PersonKeyStore};
+use ganbaru_people::profile::{self, CardProfile};
 use ganbaru_sync_network::pairing::PairingManager;
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -18,9 +18,9 @@ pub(crate) fn local_person<R: Runtime>(app: &AppHandle<R>) -> Result<LocalPerson
         .inner()
         .clone();
     #[cfg(desktop)]
-    let keys: Arc<dyn PersonKeyStore> = Arc::new(super::keys::KeyringPersonKeys);
+    let keys: Arc<dyn PersonKeyStore> = Arc::new(keys::KeyringPersonKeys);
     #[cfg(mobile)]
-    let keys: Arc<dyn PersonKeyStore> = Arc::new(super::keys::SealedPersonKeys::new(
+    let keys: Arc<dyn PersonKeyStore> = Arc::new(keys::SealedPersonKeys::new(
         vault.config_dir().to_path_buf(),
         crate::vault::process_managers::process_managers().key_wrapper(),
     ));

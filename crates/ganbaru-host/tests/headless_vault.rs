@@ -1,38 +1,82 @@
 //! A vault written and read again by a process without a user interface runtime.
 
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-use ganbaru_contacts::PersonKeyPair;
-use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_notes::{NoteAppendBlockChildren, NoteBlockWrite, NotePageCreate, NoteParent};
 use ganbaru_notes::{reads, writes};
+use ganbaru_people::identity::LocalPerson;
+use ganbaru_people::keys::PersonKeyStore;
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_vault::access::VaultAccess;
+use ganbaru_vault::db::DatabaseState;
+use ganbaru_vault::test_support::{activate_test_vault, unique_path};
+use ganbaru_vault::write_fence::VaultWriteFence;
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
+use tokio::runtime::Handle;
 
-/// A vault folder in the system temporary directory, removed on drop.
-struct TemporaryVault(PathBuf);
+const VAULT_ID: &str = "headless-vault";
+const DATABASE_URL: &str = "sqlite:ganbaru.sqlite";
 
-impl TemporaryVault {
-    fn new() -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock after the epoch")
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("ganbaru-host-{}-{nanos}", std::process::id()));
-        std::fs::create_dir(&path).expect("create the temporary vault");
-        Self(path)
+/// The person keys of a test process, so that a test never reaches the operating-system keyring.
+#[derive(Default)]
+struct MemoryPersonKeys(Mutex<HashMap<String, Vec<u8>>>);
+
+impl PersonKeyStore for MemoryPersonKeys {
+    fn read(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.lock().expect("person keys").get(vault_id).cloned())
     }
 
-    fn database(&self) -> PathBuf {
-        Path::new(&self.0).join("ganbaru.sqlite")
+    fn write(&self, vault_id: &str, pkcs8: &[u8]) -> Result<(), String> {
+        let mut keys = self.0.lock().expect("person keys");
+        keys.insert(vault_id.to_string(), pkcs8.to_vec());
+        Ok(())
+    }
+
+    fn remove(&self, vault_id: &str) -> Result<(), String> {
+        self.0.lock().expect("person keys").remove(vault_id);
+        Ok(())
     }
 }
 
-impl Drop for TemporaryVault {
+/// A device whose config directory and active vault are temporary folders, removed on drop.
+struct TemporaryDevice {
+    config_dir: PathBuf,
+    keys: Arc<MemoryPersonKeys>,
+}
+
+impl TemporaryDevice {
+    fn new() -> Self {
+        let config_dir = unique_path("headless-host");
+        activate_test_vault(&config_dir, &config_dir.join("vault"), VAULT_ID, "device")
+            .expect("activate the temporary vault");
+        Self {
+            config_dir,
+            keys: Arc::default(),
+        }
+    }
+
+    /// The vault access and local person of one process run on this device.
+    fn start(&self) -> (DatabaseState, LocalPerson) {
+        let pools = DatabaseState::default();
+        let vault = VaultAccess::new(
+            &self.config_dir,
+            pools.clone(),
+            VaultWriteFence::default(),
+            Handle::current(),
+        );
+        let pairing = PairingManager::default();
+        pairing
+            .initialize(self.config_dir.clone())
+            .expect("load the pairing state");
+        (pools, LocalPerson::new(vault, pairing, self.keys.clone()))
+    }
+}
+
+impl Drop for TemporaryDevice {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.config_dir);
     }
 }
 
@@ -42,34 +86,25 @@ fn block(id: &str, block_type: &str, payload: Value) -> NoteBlockWrite {
     serde_json::from_value(value).expect("block write request")
 }
 
-/// Records the vault person that block authorship reads. The service that creates it with its
-/// secret key is part of the app package.
-async fn record_person_identity(pool: &SqlitePool) {
-    let (_, key) = PersonKeyPair::generate().expect("generate the person key");
-    sqlx::query(
-        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
-         VALUES (1, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-    )
-    .bind(key.public_key().to_text())
-    .execute(pool)
-    .await
-    .expect("record the person identity");
-}
-
 #[tokio::test]
 async fn a_page_survives_closing_and_reopening_the_vault() {
-    let vault = TemporaryVault::new();
+    let device = TemporaryDevice::new();
     let page_id = "0f6e1c1a-5b0e-4a53-9f0c-2d1f6a7b8c01".to_string();
     let first_block_id = "0f6e1c1a-5b0e-4a53-9f0c-2d1f6a7b8c02".to_string();
     let heading_id = "0f6e1c1a-5b0e-4a53-9f0c-2d1f6a7b8c03".to_string();
     let paragraph_id = "0f6e1c1a-5b0e-4a53-9f0c-2d1f6a7b8c04".to_string();
 
-    let registry = DatabasePoolRegistry::default();
-    let pool = registry
-        .connect_path(vault.database())
+    let (pools, person) = device.start();
+    let pool = person
+        .connect(DATABASE_URL)
         .await
-        .expect("create the vault database");
-    record_person_identity(&pool).await;
+        .expect("open the vault with its person");
+    let created = person
+        .load_identity(&pool)
+        .await
+        .expect("read the person identity")
+        .expect("the first open creates the person");
+    assert!(created.key.is_some());
     writes::create_page(
         &pool,
         NotePageCreate {
@@ -109,13 +144,20 @@ async fn a_page_survives_closing_and_reopening_the_vault() {
     .await
     .expect("append the blocks");
     drop(pool);
-    registry.close_all().await.expect("close the vault");
+    pools.close_all().await.expect("close the vault");
 
-    let reopened = DatabasePoolRegistry::default();
-    let pool = reopened
-        .connect_path(vault.database())
+    let (pools, person) = device.start();
+    let pool = person
+        .connect(DATABASE_URL)
         .await
         .expect("open the vault again");
+    let reloaded = person
+        .load_identity(&pool)
+        .await
+        .expect("read the person identity again")
+        .expect("the vault keeps its person");
+    assert_eq!(reloaded.public_key, created.public_key);
+    assert!(reloaded.key.is_some());
     let page = reads::load_page(&pool, &page_id)
         .await
         .expect("read the page");
@@ -133,5 +175,5 @@ async fn a_page_survives_closing_and_reopening_the_vault() {
         "Body"
     );
     drop(pool);
-    reopened.close_all().await.expect("close the vault again");
+    pools.close_all().await.expect("close the vault again");
 }

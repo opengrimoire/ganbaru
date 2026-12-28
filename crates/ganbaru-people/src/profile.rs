@@ -1,9 +1,9 @@
 //! The profile fields this person shares on a contact card, read from the vault preferences.
 
-use super::ContactsError;
-use crate::vault::preferences::Preferences;
+use crate::ContactsError;
 use ganbaru_contacts::{MAX_DISPLAY_NAME_BYTES, is_disallowed_display_character};
 use ganbaru_sync::domains::collaboration::MAX_MEMBER_FULL_NAME_CHARS;
+use ganbaru_vault::preferences::Preferences;
 
 const PROFILE_KEY: &str = "profile";
 const DISPLAY_NAME_KEY: &str = "displayName";
@@ -13,7 +13,7 @@ const DEFAULT_COLOR: u8 = 30;
 const MAX_COLOR: u8 = 31;
 
 /// The profile fields a card carries.
-pub(crate) struct CardProfile {
+pub struct CardProfile {
     pub display_name: String,
     pub color: u8,
     /// The full name the person shares with contacts and the members of their shared spaces,
@@ -22,7 +22,7 @@ pub(crate) struct CardProfile {
 }
 
 /// Reads the profile display name and color from the vault preference view.
-pub(crate) async fn read_profile(preferences: &Preferences) -> Result<CardProfile, ContactsError> {
+pub async fn read_profile(preferences: &Preferences) -> Result<CardProfile, ContactsError> {
     profile_from_view(preferences.effective_view().await?.as_ref())
 }
 

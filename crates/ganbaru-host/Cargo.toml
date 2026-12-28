@@ -14,9 +14,9 @@ doctest = false
 workspace = true
 
 [dev-dependencies]
-ganbaru-contacts = { workspace = true }
-ganbaru-db = { workspace = true }
 ganbaru-notes = { workspace = true }
+ganbaru-people = { workspace = true }
+ganbaru-sync-network = { workspace = true }
+ganbaru-vault = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
-sqlx = { workspace = true }
 tokio = { workspace = true }

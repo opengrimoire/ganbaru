@@ -5,13 +5,13 @@
 use base64::Engine;
 #[cfg(desktop)]
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-#[cfg(any(mobile, test))]
+#[cfg(any(mobile, test, feature = "test-support"))]
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
-#[cfg(any(mobile, test))]
+#[cfg(any(mobile, test, feature = "test-support"))]
 use ganbaru_sync_network::key_wrap::{self, KeyWrapper};
-#[cfg(any(mobile, test))]
+#[cfg(any(mobile, test, feature = "test-support"))]
 use std::path::{Path, PathBuf};
-#[cfg(mobile)]
+#[cfg(any(mobile, test, feature = "test-support"))]
 use std::sync::Arc;
 
 #[cfg(desktop)]
@@ -19,7 +19,7 @@ const KEYRING_SERVICE: &str = "com.ganbaru.contacts";
 const KEY_REFERENCE_PREFIX: &str = "person-key:";
 
 /// The device-local store of person keys, one copy for each vault. Its calls block.
-pub(crate) trait PersonKeyStore: Send + Sync {
+pub trait PersonKeyStore: Send + Sync {
     /// The key copy of the vault `vault_id`, or `None` when this device holds none.
     fn read(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String>;
     /// Stores the key copy `pkcs8` of the vault `vault_id`.
@@ -34,7 +34,7 @@ fn key_reference(vault_id: &str) -> String {
 
 /// Person keys in the operating-system keyring.
 #[cfg(desktop)]
-pub(crate) struct KeyringPersonKeys;
+pub struct KeyringPersonKeys;
 
 #[cfg(desktop)]
 impl KeyringPersonKeys {
@@ -72,16 +72,16 @@ impl PersonKeyStore for KeyringPersonKeys {
 }
 
 /// Person keys in files of the app config directory, sealed with the platform key.
-#[cfg(mobile)]
-pub(crate) struct SealedPersonKeys {
+#[cfg(any(mobile, test, feature = "test-support"))]
+pub struct SealedPersonKeys {
     config_dir: PathBuf,
     wrapper: Arc<dyn KeyWrapper>,
 }
 
-#[cfg(mobile)]
+#[cfg(any(mobile, test, feature = "test-support"))]
 impl SealedPersonKeys {
     /// The key files under the app config directory `config_dir`, sealed by `wrapper`.
-    pub(crate) fn new(config_dir: PathBuf, wrapper: Arc<dyn KeyWrapper>) -> Self {
+    pub fn new(config_dir: PathBuf, wrapper: Arc<dyn KeyWrapper>) -> Self {
         Self {
             config_dir,
             wrapper,
@@ -89,7 +89,7 @@ impl SealedPersonKeys {
     }
 }
 
-#[cfg(mobile)]
+#[cfg(any(mobile, test, feature = "test-support"))]
 impl PersonKeyStore for SealedPersonKeys {
     fn read(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String> {
         let path = person_key_path_in(&self.config_dir, vault_id);
@@ -109,17 +109,17 @@ impl PersonKeyStore for SealedPersonKeys {
 
 /// The file that holds the device-local person key copy of `vault_id` on Android, inside the
 /// app config directory `config_dir`.
-#[cfg(any(mobile, test))]
-pub(crate) fn person_key_path_in(config_dir: &Path, vault_id: &str) -> PathBuf {
+#[cfg(any(mobile, test, feature = "test-support"))]
+pub fn person_key_path_in(config_dir: &Path, vault_id: &str) -> PathBuf {
     config_dir
-        .join(crate::vault::key_protection::PERSON_KEY_DIRECTORY)
+        .join(ganbaru_vault::key_protection::PERSON_KEY_DIRECTORY)
         .join(format!("{}.key", key_reference(vault_id).replace(':', "-")))
 }
 
 /// The person key of `vault_id` sealed in the file at `path` when it matches `public_key`. It
 /// reads no vault database, so it is usable while the vault is quiesced.
-#[cfg(any(mobile, test))]
-pub(crate) fn person_key_file_matching(
+#[cfg(any(mobile, test, feature = "test-support"))]
+pub fn person_key_file_matching(
     wrapper: &dyn KeyWrapper,
     path: &Path,
     vault_id: &str,
@@ -132,7 +132,7 @@ pub(crate) fn person_key_file_matching(
 
 /// The person key of `vault_id` sealed in the file at `path`, sealed with the vault's platform
 /// key.
-#[cfg(any(mobile, test))]
+#[cfg(any(mobile, test, feature = "test-support"))]
 fn read_key_file(
     wrapper: &dyn KeyWrapper,
     path: &Path,
@@ -148,8 +148,8 @@ fn read_key_file(
 }
 
 /// Seals the person key `pkcs8` of `vault_id` into the file at `path`.
-#[cfg(any(mobile, test))]
-pub(crate) fn write_key_file(
+#[cfg(any(mobile, test, feature = "test-support"))]
+pub fn write_key_file(
     wrapper: &dyn KeyWrapper,
     path: &Path,
     vault_id: &str,

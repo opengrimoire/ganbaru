@@ -1,13 +1,13 @@
 //! The local person identity row and the service that pairs it with the device-local signing key.
 
-use super::card_nonce::heal_unreadable_nonce;
-use super::keys::PersonKeyStore;
-use super::{ContactsError, IdentityView};
-use crate::vault::access::VaultAccess;
+use crate::card_nonce::heal_unreadable_nonce;
+use crate::keys::PersonKeyStore;
+use crate::{ContactsError, IdentityView};
 use ganbaru_contacts::{
     CARD_NONCE_BYTES, PersonKeyPair, PersonPublicKey, decode_nonce, encode_nonce, random_bytes,
 };
 use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_vault::access::VaultAccess;
 use sqlx::{FromRow, SqlitePool};
 use std::sync::{Arc, Mutex};
 
@@ -22,7 +22,7 @@ static IDENTITY_CREATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new
 /// The local person of the active vault: the identity row and this device's copy of the signing
 /// key.
 #[derive(Clone)]
-pub(crate) struct LocalPerson {
+pub struct LocalPerson {
     vault: VaultAccess,
     pairing: PairingManager,
     keys: Arc<dyn PersonKeyStore>,
@@ -31,11 +31,7 @@ pub(crate) struct LocalPerson {
 impl LocalPerson {
     /// The person of the active vault `vault` reaches, whose signing keys `keys` holds. A device
     /// that `pairing` pins to a coordinator never creates the identity.
-    pub(crate) fn new(
-        vault: VaultAccess,
-        pairing: PairingManager,
-        keys: Arc<dyn PersonKeyStore>,
-    ) -> Self {
+    pub fn new(vault: VaultAccess, pairing: PairingManager, keys: Arc<dyn PersonKeyStore>) -> Self {
         Self {
             vault,
             pairing,
@@ -48,7 +44,7 @@ impl LocalPerson {
     /// the identity; later uses read only the stored public key row. A linked device that cannot
     /// create it waits for sync to deliver the coordinator's identity, and writes then refuse with
     /// a clear message until it arrives.
-    pub(crate) async fn connect(&self, db_url: &str) -> Result<SqlitePool, String> {
+    pub async fn connect(&self, db_url: &str) -> Result<SqlitePool, String> {
         let pool = self.vault.open(self.vault.authorize(db_url)?).await?;
         let has_identity = sqlx::query_scalar::<_, i64>(
             "SELECT 1 FROM contacts_local_identity WHERE singleton = 1",
@@ -68,7 +64,7 @@ impl LocalPerson {
 
     /// The device-local copy of the person key when it matches `public_key`. It reads no vault
     /// database, so it is usable while the vault is quiesced.
-    pub(crate) async fn key_matching(
+    pub async fn key_matching(
         &self,
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
@@ -79,10 +75,7 @@ impl LocalPerson {
     }
 
     /// Loads the identity with whichever key copy this device holds, without creating one.
-    pub(crate) async fn load_identity(
-        &self,
-        pool: &SqlitePool,
-    ) -> Result<Option<LocalIdentity>, String> {
+    pub async fn load_identity(&self, pool: &SqlitePool) -> Result<Option<LocalIdentity>, String> {
         let load_key = || async { self.load_key(&self.vault.vault_id()?).await };
         let identity = read_identity(pool, &load_key).await?;
         Ok(identity.map(|(identity, _)| identity))
@@ -90,10 +83,7 @@ impl LocalPerson {
 
     /// Loads the identity, creating it on the first writable use of a vault that has none and
     /// rotating a card nonce that does not decode.
-    pub(crate) async fn ensure_identity(
-        &self,
-        pool: &SqlitePool,
-    ) -> Result<LocalIdentity, ContactsError> {
+    pub async fn ensure_identity(&self, pool: &SqlitePool) -> Result<LocalIdentity, ContactsError> {
         // Every key step names the vault read here, so a vault switch while this runs never moves
         // the key into another vault's entry.
         let vault_id = self.vault.vault_id()?;
@@ -115,7 +105,7 @@ impl LocalPerson {
             .map_err(|error| ContactsError::Failed(format!("generate card nonce: {error}")))?;
         let public_key = key.public_key();
         self.store_key(&vault_id, pkcs8).await?;
-        let now = super::store::format_time(super::store::now());
+        let now = crate::store::format_time(crate::store::now());
         let inserted = insert_identity(
             pool,
             &public_key.to_text(),
@@ -138,13 +128,13 @@ impl LocalPerson {
     }
 
     /// The key copy this device stores for the vault `vault_id`.
-    pub(crate) async fn load_key(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String> {
+    pub async fn load_key(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String> {
         self.with_keys(vault_id, |keys, vault_id| keys.read(vault_id))
             .await
     }
 
     /// Stores the key copy `pkcs8` of the vault `vault_id` on this device.
-    pub(crate) async fn store_key(&self, vault_id: &str, pkcs8: Vec<u8>) -> Result<(), String> {
+    pub async fn store_key(&self, vault_id: &str, pkcs8: Vec<u8>) -> Result<(), String> {
         self.with_keys(vault_id, move |keys, vault_id| keys.write(vault_id, &pkcs8))
             .await
     }
@@ -172,7 +162,7 @@ impl LocalPerson {
 }
 
 /// The person identity as this device knows it.
-pub(crate) struct LocalIdentity {
+pub struct LocalIdentity {
     pub public_key: PersonPublicKey,
     /// `None` while the stored nonce does not decode: a snapshot copy skips sync admission, so
     /// the row can hold one, and the rest of the identity stays usable until it is rotated.
@@ -183,7 +173,7 @@ pub(crate) struct LocalIdentity {
 }
 
 impl LocalIdentity {
-    pub(crate) fn view(&self) -> IdentityView {
+    pub fn view(&self) -> IdentityView {
         IdentityView {
             public_key: self.public_key.to_text(),
             contact_id: self.public_key.contact_id(),
@@ -192,7 +182,7 @@ impl LocalIdentity {
         }
     }
 
-    pub(crate) fn signing_key(&self) -> Result<&PersonKeyPair, ContactsError> {
+    pub fn signing_key(&self) -> Result<&PersonKeyPair, ContactsError> {
         self.key.as_ref().ok_or_else(|| {
             ContactsError::KeyUnavailable(
                 "this device holds no copy of the person key yet".to_string(),
@@ -201,14 +191,14 @@ impl LocalIdentity {
     }
 
     /// The nonce a card can carry, refused until an unreadable stored nonce is rotated.
-    pub(crate) fn readable_nonce(&self) -> Result<[u8; CARD_NONCE_BYTES], ContactsError> {
+    pub fn readable_nonce(&self) -> Result<[u8; CARD_NONCE_BYTES], ContactsError> {
         self.card_nonce
             .ok_or_else(|| ContactsError::Failed("the stored card nonce is unreadable".to_string()))
     }
 }
 
 #[derive(Debug, FromRow)]
-pub(crate) struct IdentityRow {
+pub struct IdentityRow {
     pub public_key: String,
     pub card_nonce: String,
     pub card_revision: i64,
@@ -216,7 +206,7 @@ pub(crate) struct IdentityRow {
 
 /// The person identity with the current card state. An identity whose card row is missing reads
 /// as no identity; creation always writes both rows together.
-pub(crate) async fn load_identity_row(pool: &SqlitePool) -> Result<Option<IdentityRow>, String> {
+pub async fn load_identity_row(pool: &SqlitePool) -> Result<Option<IdentityRow>, String> {
     sqlx::query_as(
         "SELECT i.public_key, c.card_nonce, c.card_revision
          FROM contacts_local_identity i
@@ -231,7 +221,7 @@ pub(crate) async fn load_identity_row(pool: &SqlitePool) -> Result<Option<Identi
 /// Combines the identity row with a key copy, which is kept only when it matches the row. Only
 /// the public key can fail: the card row replicates, so its nonce never decides whether the
 /// person identity loads.
-pub(crate) fn identity_from_row(
+pub fn identity_from_row(
     row: IdentityRow,
     key_pkcs8: Option<&[u8]>,
 ) -> Result<LocalIdentity, String> {
@@ -268,7 +258,7 @@ where
 }
 
 /// The identity as found before any creation step.
-pub(crate) enum ExistingIdentity {
+pub enum ExistingIdentity {
     /// An identity whose card nonce is readable, after a repair when the stored one was not.
     Ready(Box<LocalIdentity>),
     /// No identity exists. The guard keeps creation to one caller until it is dropped.
@@ -278,7 +268,7 @@ pub(crate) enum ExistingIdentity {
 /// Loads the identity and heals an unreadable card nonce. A readable identity returns without
 /// waiting on the creation lock. Otherwise the lock is taken and the row is read again, so a racing
 /// caller never repairs or creates over what another caller just wrote.
-pub(crate) async fn existing_identity<L, K>(
+pub async fn existing_identity<L, K>(
     pool: &SqlitePool,
     load_key: L,
 ) -> Result<ExistingIdentity, ContactsError>
@@ -327,14 +317,14 @@ async fn insert_identity(
 }
 
 /// Whether the key `pkcs8` decodes and belongs to the identity `row` names.
-pub(crate) fn key_matches_row(row: &IdentityRow, pkcs8: &[u8]) -> bool {
+pub fn key_matches_row(row: &IdentityRow, pkcs8: &[u8]) -> bool {
     let Ok(public_key) = PersonPublicKey::from_text(&row.public_key) else {
         return false;
     };
     PersonKeyPair::from_pkcs8(pkcs8).is_ok_and(|key| key.public_key() == public_key)
 }
 
-pub(crate) fn is_confirmed(vault_id: &str, public_key: &str) -> bool {
+pub fn is_confirmed(vault_id: &str, public_key: &str) -> bool {
     KEY_CONFIRMED.lock().ok().is_some_and(|confirmed| {
         confirmed
             .as_ref()
@@ -342,7 +332,7 @@ pub(crate) fn is_confirmed(vault_id: &str, public_key: &str) -> bool {
     })
 }
 
-pub(crate) fn confirm_key(vault_id: &str, public_key: &str) {
+pub fn confirm_key(vault_id: &str, public_key: &str) {
     if let Ok(mut confirmed) = KEY_CONFIRMED.lock() {
         *confirmed = Some((vault_id.to_string(), public_key.to_string()));
     }

@@ -18,12 +18,14 @@ Each core crate owns its domain logic and persistence. The app keeps the device,
 
 | Crate | The crate owns | The app keeps |
 | --- | --- | --- |
-| `ganbaru-db` | The SQLite pool registry, connection configuration, embedded migrations, and schema tests | Active-folder path authorization |
+| `ganbaru-db` | The SQLite pool registry, connection configuration, embedded migrations, and schema tests | Nothing. `ganbaru-vault` authorizes the active folder. |
+| `ganbaru-vault` | Active-folder authorization, pool access, vault transitions, the process lock and write fence, database rollbacks, preferences, and device keys | Vault commands, folder pickers, document transfer, backup and restore, and the Android key wrapping call |
+| `ganbaru-people` | The local person, the device-local copy of its signing key, the profile it shares, and stored contacts and requests | Contact card commands, LAN request delivery, and mailbox delivery |
 | `ganbaru-music-library` | Music library persistence, desktop local media refresh and artwork, and the deterministic Music session policy | Device-local root bindings, Android storage refresh, Android and browser playback backends, and the native Music session runtime |
 | `ganbaru-projects` | Projects persistence, including managed working folders and the task rows that Calendar scheduling uses | Project icon asset files |
 | `ganbaru-calendar` | Calendar persistence, iCalendar import and export, native window reads, scoped edits, deletion and Undo, and recurrence expansion | The injected device date, vault identity, and Focus owner clock. The Focus owner serializes Calendar Save with Focus publication. |
 | `ganbaru-distractions` | Wire contracts, application name rules, usage limit budgets, usage and block event normalization, and elapsed accounting | Observation, process control, close authorization, state files, the device-local event spool, and the Android Guardian runtime |
-| `ganbaru-contacts` | The person key pair, the signed contact card format, request signatures, and trust kinds | Private key storage, contact and request persistence, and LAN request delivery |
+| `ganbaru-contacts` | The person key pair, the signed contact card format, request signatures, and trust kinds | LAN request delivery. `ganbaru-people` stores the private key, contacts, and requests. |
 | `ganbaru-sync-network` | The LAN wire protocol, the TLS pin verifiers, the device-private pairing state, and the Linux firewall authorization logic that `ganbaru-sync-firewall` runs as root | The pinned TLS client transport, pairing and enrollment, the coordinator routes, and snapshot serving and activation |
 
 Other boundary rules for crates:
@@ -59,7 +61,7 @@ There is no generic query bridge to the frontend. Domain services own statements
 
 ## Vault access
 
-Services reach the active vault through one handle, `VaultAccess`. It holds the app config directory, the shared pool registry, the managed write fence, and a Tokio runtime handle. Clones are cheap and share the same state.
+Services reach the active vault through one handle, `VaultAccess` from `ganbaru-vault`. It holds the app config directory, the shared pool registry, the managed write fence, and a Tokio runtime handle. Clones are cheap and share the same state.
 
 - Open a pool for each operation and never store one. A stored pool outlives a vault change and blocks a replacement.
 - A command turns the `db_url` it receives into an authorized database before anything opens. The URL is an assertion: the handle refuses a database that this process did not select.

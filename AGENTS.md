@@ -78,17 +78,18 @@ apps/
       app/: ganbaru-tauri-app library with Tauri commands, managed state, and platform integrations
         build.rs: emits the `desktop` and `mobile` cfg aliases used for platform gating
         src/runtime.rs, runtime/: desktop and mobile composition roots and handler registration tests
-        src/db.rs, db/, vault.rs, vault/: active-folder authorization with the resolved vault cache, SQLite adapter boundary, command receipt retention scheduling, vault config, portable and device preferences, document transfer, encrypted backup and restore
+        src/db.rs, vault.rs, vault/: SQLite and vault command adapters, folder pickers, preference commands, document transfer, encrypted backup and restore
+        src/people.rs, people/: shorthands that resolve the local person of the running app
         src/calendar.rs, calendar/: Calendar command adapters and the platform device-date source
-        src/chat.rs, chat/: Chat command adapters, coordination, channel access, internal MCP tools, checkpoints, previews, and provider settings
-        src/notes.rs, notes/: Notes command adapters, working-Markdown composition, and asset authorization
+        src/chat.rs, chat/: Chat command adapters, coordination, channel access, internal MCP tools, checkpoints, previews, provider settings, and the working-Markdown composition that agents read
+        src/notes.rs, notes/: Notes command adapters and asset authorization
         src/pomodoro.rs, pomodoro/: Focus command adapters, native execution runtime, idle probes, and timer overlays with enforcement
-        src/projects.rs, projects/: Projects command adapters, icon assets, and working-folder device state
+        src/projects.rs, projects/: Projects command adapters and icon assets
         src/distractions.rs, distractions/: browser, desktop, and Android blocking, observation, close authorization, the usage and block event spool ingestion, and replicated usage totals and block history
         src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata, Spotify covers, and the music tab endpoint, soundscapes, and post-apply sync hooks
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
         src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
-        src/contacts.rs, contacts/: person identity storage, contact card assembly, contact and request persistence, and LAN request delivery
+        src/contacts.rs, contacts/: contact card assembly, contact commands, and LAN request delivery
         src/collaboration.rs, collaboration/: person relay mailbox, the desktop pass that polls it and resends acceptances, collaboration commands, and the shared items read behind badges and "Shared with me"
         src/sync.rs, sync/: sync service host on the Tauri app, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
         src/quick_notes.rs, quick_notes/: Quick notes command adapters, image and recording file commands, and native Linux voice capture
@@ -106,6 +107,8 @@ apps/
 crates/
   ganbaru-db/: Tauri-free SQLite pool registry, connection configuration, migrations, command receipt retention, schema tests, and the query plan guard
     migrations/: embedded SQLx SQLite migrations
+  ganbaru-vault/: Tauri-free vault services: active-folder authorization with the resolved vault cache, pool access, vault transitions and their participants, the process lock and write fence, database rollbacks, portable and device preferences, and the device keys
+  ganbaru-people/: Tauri-free local person: identity, device-local signing key storage, shared profile, and contact and request persistence
   ganbaru-civil-time/: Tauri-free conversion between instants and zoned wall times, with explicit gap and fold rules
   ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, and bounded regular-file reads
   ganbaru-host/: Tauri-free composition of services without a user interface runtime; it currently holds the headless vault test
@@ -218,7 +221,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.
 - `pnpm --dir apps/client exec vitest run path/to/file.test.ts --maxWorkers=1`: focused frontend test file.
-- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
+- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-people`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
 - `cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4`: focused Tauri composition or command-adapter test.
 - `cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4`: focused native messaging host test. Use `-p ganbaru-sync-firewall --bin ganbaru-sync-firewall` for the firewall helper.
 - `cargo check -p ganbaru --bin ganbaru -j 4`: focused desktop composition check.
@@ -242,7 +245,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - Migrations live in `crates/ganbaru-db/migrations/` and are embedded by `ganbaru-db` through `sqlx::migrate!` (no manual registration). Name them `YYYYMMDDHHMMSS_description.sql` with a UTC timestamp.
 - `20261218193604_baseline_schema.sql` is the consolidated pre-user baseline, approved by the maintainer on 2026-12-18, which superseded the 2026-11-11 baseline. Earlier development databases are unsupported and must be recreated. Once a user-capable release can apply it, never edit it; add new timestamped migrations instead. Future baseline squashes require explicit maintainer approval.
 - SQLx validates applied migration checksums, so never rewrite an applied migration to fix a live install. Keep migrations idempotent and narrowly scoped when practical. Preserve user-authored values that still have meaning; only delete data that is obsolete or derivable from canonical data.
-- Keep `crates/ganbaru-db/src/lib.rs` focused on pool and migration services, schema and migration invariant tests in `crates/ganbaru-db/src/tests/`, and active-folder path authorization in `apps/client/src-tauri/app/src/db.rs`.
+- Keep `crates/ganbaru-db/src/lib.rs` focused on pool and migration services, schema and migration invariant tests in `crates/ganbaru-db/src/tests/`, and active-folder path authorization in `crates/ganbaru-vault/src/db/`.
 - Never hardcode Ganbaru folder paths; read them from user configuration.
 - Sync manifest compatibility is the exception to the no-compatibility rule above, because it has to be exercised before users exist: retire synced tables and groups, never delete or renumber them, and never raise `VAULT_MINIMUM_MANIFEST_VERSION` or rewrite a recorded manifest fixture to get a change through. Dropping the SQLite table or column in a migration is fine and leaves only a retirement entry in code; a dropped table also takes the sync bookkeeping rows of its id. See the manifest versioning rule in `docs/algorithms/sync/README.md`.
 - Device-local SQLite or JSON stores without migrations (spools, runtime snapshots, caches) carry a schema version and replace or reject a store of another version explicitly; `CREATE TABLE IF NOT EXISTS` alone silently keeps an old shape.

@@ -1,7 +1,7 @@
 //! The nonce of the shared contact card: rotation and repair of one that does not decode.
 
-use super::ContactsError;
-use super::identity::LocalIdentity;
+use crate::ContactsError;
+use crate::identity::LocalIdentity;
 use ganbaru_contacts::{CARD_NONCE_BYTES, decode_nonce, encode_nonce, random_bytes};
 use ganbaru_sync::domains::contacts::MAX_CONTACT_CARD_REVISION;
 use sqlx::SqlitePool;
@@ -10,7 +10,7 @@ use sqlx::SqlitePool;
 /// up to `MAX_CONTACT_CARD_REVISION` and stays there, so a replicated revision at the bound never
 /// stops a nonce from rotating. The stored revision is lowered before it is incremented, which
 /// keeps the arithmetic in integers for any value the column holds.
-pub(crate) async fn rotate_card(
+pub async fn rotate_card(
     pool: &SqlitePool,
     mut identity: LocalIdentity,
 ) -> Result<LocalIdentity, ContactsError> {
@@ -26,7 +26,7 @@ pub(crate) async fn rotate_card(
 /// higher revision. A readable identity passes through unchanged. The rotation applies only while
 /// the row still holds `stored_nonce`, the text the identity was read from, so a nonce another
 /// device stored since is kept; the identity then carries that stored card instead.
-pub(crate) async fn heal_unreadable_nonce(
+pub async fn heal_unreadable_nonce(
     pool: &SqlitePool,
     mut identity: LocalIdentity,
     stored_nonce: &str,
@@ -58,7 +58,7 @@ async fn replace_nonce(
     let mut card_nonce = [0u8; CARD_NONCE_BYTES];
     random_bytes(&mut card_nonce)
         .map_err(|error| ContactsError::Failed(format!("generate card nonce: {error}")))?;
-    let now = super::store::format_time(super::store::now());
+    let now = crate::store::format_time(crate::store::now());
     let revision: Option<i64> = sqlx::query_scalar(
         "UPDATE contact_card
          SET card_nonce = ?, card_revision = MIN(card_revision, ? - 1) + 1, updated_at = ?
@@ -78,10 +78,10 @@ async fn replace_nonce(
 
 #[cfg(test)]
 mod tests {
-    use super::super::identity::{
+    use super::*;
+    use crate::identity::{
         ExistingIdentity, IdentityRow, existing_identity, identity_from_row, load_identity_row,
     };
-    use super::*;
     use ganbaru_contacts::PersonKeyPair;
     use ganbaru_db::test_support::migrated_memory_pool;
     use std::sync::atomic::{AtomicUsize, Ordering};

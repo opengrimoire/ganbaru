@@ -8,13 +8,13 @@
 //! entry reads as empty.
 
 use super::CollaborationError;
-use super::commands::{invitation_id_text, parse_invitation_id};
-use crate::vault::preferences::HIDDEN_DEVICE_ENTRY;
+use super::invitations::{invitation_id_text, parse_invitation_id};
+use crate::peers::PeersStore;
 use ganbaru_collaboration::limits::MAX_RECEIVED;
 use ganbaru_collaboration::{CollaborationRecords, ReceivedState};
+use ganbaru_vault::preferences::HIDDEN_DEVICE_ENTRY;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use tauri::{AppHandle, Runtime};
 
 /// Version of the stored shape. A stored entry of another version is replaced.
 const HIDDEN_VERSION: u64 = 1;
@@ -108,12 +108,13 @@ impl HiddenInvitations {
 }
 
 /// Reads the hidden ids of the active vault on this device, without the expired ones.
-pub(crate) fn load<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) fn load(
+    peers: &PeersStore,
     now_ms: i64,
 ) -> Result<HiddenInvitations, CollaborationError> {
-    let stored = crate::vault::access(app)
-        .and_then(|vault| vault.device_entry(HIDDEN_DEVICE_ENTRY))
+    let stored = peers
+        .vault()
+        .device_entry(HIDDEN_DEVICE_ENTRY)
         .map_err(CollaborationError::Failed)?;
     let mut hidden = HiddenInvitations::parse(stored.as_ref());
     hidden.prune(now_ms);
@@ -122,9 +123,8 @@ pub(crate) fn load<R: Runtime>(
 
 /// Clears the finished invitations `ids` from the inbox on this device. At most the inbox's
 /// bound of ids is taken, and each must be a well-formed invitation id.
-#[tauri::command]
-pub async fn collaboration_hide_invitations<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_hide_invitations(
+    peers: &PeersStore,
     ids: Vec<String>,
 ) -> Result<(), CollaborationError> {
     if ids.len() > MAX_HIDDEN {
@@ -135,22 +135,20 @@ pub async fn collaboration_hide_invitations<R: Runtime>(
     for id in &ids {
         parse_invitation_id(id)?;
     }
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     let records = crate::contacts::collaboration::load(&pool).await?;
-    let now_ms = crate::vault::now_utc().timestamp_millis();
-    crate::vault::access(&app)
-        .map_err(CollaborationError::Failed)?
-        .update_device_entry(
-            HIDDEN_DEVICE_ENTRY,
-            |stored| {
-                let mut hidden = HiddenInvitations::parse(stored);
-                hidden.prune(now_ms);
-                hidden.hide(&records, &ids, now_ms);
-                Ok((hidden.to_value(), ()))
-            },
-            CollaborationError::Failed,
-        )?;
-    super::emit_changed(&app);
+    let now_ms = ganbaru_vault::now_utc().timestamp_millis();
+    peers.vault().update_device_entry(
+        HIDDEN_DEVICE_ENTRY,
+        |stored| {
+            let mut hidden = HiddenInvitations::parse(stored);
+            hidden.prune(now_ms);
+            hidden.hide(&records, &ids, now_ms);
+            Ok((hidden.to_value(), ()))
+        },
+        CollaborationError::Failed,
+    )?;
+    super::emit_changed(peers);
     Ok(())
 }
 

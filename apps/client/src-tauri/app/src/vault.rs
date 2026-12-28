@@ -18,6 +18,7 @@ mod documents;
 
 // Keep Tauri commands and their generated wrappers at the vault facade.
 use access::VaultAccess;
+pub(crate) use backup_context::VaultBackups;
 pub(crate) use backup_host::{RestoreRebuild, backups};
 pub use config::*;
 pub use documents::*;
@@ -41,16 +42,6 @@ const MOBILE_VAULT_IMPORT_MAX_FILES: u32 = 100_000;
 const MOBILE_VAULT_IMPORT_MAX_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 #[cfg(target_os = "android")]
 const MOBILE_VAULT_IMPORT_MAX_DEPTH: u32 = 64;
-
-/// Whether the active vault is the untouched Android starter vault. Desktop never has one.
-pub(crate) fn untouched_starter_vault<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<bool, String> {
-    if !cfg!(mobile) {
-        return Ok(false);
-    }
-    active_vault_is_untouched_starter_in(&app_config_dir(app)?)
-}
 
 /// Records that the user entered the app with the starter vault, which makes it user data.
 #[tauri::command]
@@ -154,14 +145,6 @@ pub(crate) fn transitions<R: Runtime>(
         access(app)?,
         participants,
     ))
-}
-
-/// Briefly excludes the central writers of this app while a vault snapshot is created.
-#[cfg(desktop)]
-pub(crate) async fn begin_snapshot_quiescence<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<quiescence::SnapshotQuiescence, String> {
-    transitions(app)?.begin_snapshot().await
 }
 
 #[cfg(desktop)]

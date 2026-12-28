@@ -1,9 +1,10 @@
 //! Contacts: signed contact cards, trust scopes, blocked contacts, and contact requests exchanged
 //! over the LAN sync transport or a relay mailbox, on top of the stored people in
-//! [`crate::people`].
+//! [`ganbaru_people`].
 
 pub(crate) mod card;
 pub(crate) mod collaboration;
+pub(crate) mod commands;
 pub(crate) mod key_release;
 #[cfg(any(desktop, test))]
 pub(crate) mod mailbox;
@@ -11,15 +12,15 @@ pub(crate) mod requests;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::people::{
-    ContactRequestView, ContactView, ContactsError, IdentityView, rotate_card, store,
-};
+use crate::peers::{Collaboration, PeersStore, SyncServices};
 use crate::sync::lan::protocol::QrMatrix;
 use ganbaru_contacts::TrustKind;
+use ganbaru_people::{
+    ContactRequestView, ContactView, ContactsError, IdentityView, rotate_card, store,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use store::{ContactState, RequestDirection};
-use tauri::{AppHandle, Runtime};
 
 /// A freshly signed local card.
 #[derive(Debug, Clone, Serialize)]
@@ -117,22 +118,18 @@ pub struct UpdateTrustRequest {
     pub message_trust: TrustKind,
 }
 
-pub(crate) async fn contacts_pool<R: Runtime>(app: &AppHandle<R>) -> Result<SqlitePool, String> {
-    crate::db::connect_vault(app).await
-}
-
 /// Whether the active vault holds a person identity, so a card handed out earlier may name
 /// this device. Only the identity row is read, never the keyring. A vault database that exists
 /// but cannot be read counts as holding one, so requests keep arriving.
 #[cfg(desktop)]
-pub(crate) async fn person_identity_exists<R: Runtime>(app: &AppHandle<R>) -> bool {
-    let Ok(database) = crate::vault::active_database_path(app) else {
+pub(crate) async fn person_identity_exists(peers: &PeersStore) -> bool {
+    let Ok(database) = ganbaru_vault::active_database_path_in(peers.vault().config_dir()) else {
         return false;
     };
     if !database.is_file() {
         return false;
     }
-    match contacts_pool(app).await {
+    match peers.vault().connect().await {
         Ok(pool) => ganbaru_people::identity::load_identity_row(&pool)
             .await
             .map_or(true, |row| row.is_some()),
@@ -142,13 +139,13 @@ pub(crate) async fn person_identity_exists<R: Runtime>(app: &AppHandle<R>) -> bo
 
 /// Starts the listener a contact card names before the card is signed, on a desktop that
 /// coordinates its own devices. Without a LAN address the card stays unreachable, as before.
-async fn ensure_card_endpoint<R: Runtime>(app: &AppHandle<R>) {
+async fn ensure_card_endpoint(peers: &SyncServices) {
     #[cfg(desktop)]
-    if let Err(error) = crate::sync::lan::ensure_desktop_coordinator(app).await {
+    if let Err(error) = crate::sync::lan::ensure_desktop_coordinator(peers).await {
         eprintln!("contact card delivery listener is unavailable: {error}");
     }
     #[cfg(not(desktop))]
-    let _ = app;
+    let _ = peers;
 }
 
 /// Views of the rows that can be shown. A row can arrive through sync, so one that cannot be
@@ -179,11 +176,13 @@ fn contact_views(rows: Vec<store::ContactRow>) -> Vec<ContactView> {
         .collect()
 }
 
-async fn snapshot<R: Runtime>(
-    app: &AppHandle<R>,
+async fn snapshot(
+    peers: &PeersStore,
     pool: &SqlitePool,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let identity = crate::people::load_identity(app, pool)
+    let identity = peers
+        .person()
+        .load_identity(pool)
         .await?
         .map(|identity| identity.view());
     let contacts = contact_views(store::list_contacts(pool).await?);
@@ -195,44 +194,36 @@ async fn snapshot<R: Runtime>(
     })
 }
 
-#[tauri::command]
-pub async fn contacts_list<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
-    snapshot(&app, &pool).await
+pub async fn contacts_list(peers: &PeersStore) -> Result<ContactsSnapshot, ContactsError> {
+    let pool = peers.vault().connect().await?;
+    snapshot(peers, &pool).await
 }
 
-#[tauri::command]
-pub async fn contacts_local_card<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<LocalCardView, ContactsError> {
-    ensure_card_endpoint(&app).await;
-    let pool = contacts_pool(&app).await?;
-    let identity = crate::people::ensure_identity(&app, &pool).await?;
-    card::local_card_view(&app, &identity).await
+pub async fn contacts_local_card(peers: &SyncServices) -> Result<LocalCardView, ContactsError> {
+    ensure_card_endpoint(peers).await;
+    let pool = peers.vault().connect().await?;
+    let identity = peers.person().ensure_identity(&pool).await?;
+    card::local_card_view(peers, &identity).await
 }
 
-#[tauri::command]
-pub async fn contacts_regenerate_card<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_regenerate_card(
+    peers: &SyncServices,
 ) -> Result<LocalCardView, ContactsError> {
-    ensure_card_endpoint(&app).await;
-    let pool = contacts_pool(&app).await?;
-    let identity = crate::people::ensure_identity(&app, &pool).await?;
+    ensure_card_endpoint(peers).await;
+    let pool = peers.vault().connect().await?;
+    let identity = peers.person().ensure_identity(&pool).await?;
     let identity = rotate_card(&pool, identity).await?;
-    card::local_card_view(&app, &identity).await
+    card::local_card_view(peers, &identity).await
 }
 
-#[tauri::command]
-pub async fn contacts_parse_card<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_parse_card(
+    peers: &PeersStore,
     text: String,
 ) -> Result<ParsedCardView, ContactsError> {
     let signed = ganbaru_contacts::decode_card_text(&text)
         .map_err(|error| ContactsError::InvalidCard(error.to_string()))?;
-    let pool = contacts_pool(&app).await?;
-    let identity = crate::people::load_identity(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let identity = peers.person().load_identity(&pool).await?;
     let public_key = signed.card.public_key.to_text();
     let existing = store::contact_by_key(&pool, &public_key).await?;
     let pending_sent =
@@ -258,7 +249,6 @@ pub async fn contacts_parse_card<R: Runtime>(
     })
 }
 
-#[tauri::command]
 pub async fn contacts_decode_card_qr(
     width: usize,
     height: usize,
@@ -267,16 +257,15 @@ pub async fn contacts_decode_card_qr(
     card::decode_card_qr(width, height, &luma)
 }
 
-#[tauri::command]
-pub async fn contacts_send_request<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_send_request(
+    peers: &SyncServices,
     request: SendContactRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    ensure_card_endpoint(&app).await;
-    let pool = contacts_pool(&app).await?;
-    let identity = crate::people::ensure_identity(&app, &pool).await?;
+    ensure_card_endpoint(peers).await;
+    let pool = peers.vault().connect().await?;
+    let identity = peers.person().ensure_identity(&pool).await?;
     requests::send_request(
-        &app,
+        peers,
         &pool,
         &identity,
         &request.card_text,
@@ -284,23 +273,22 @@ pub async fn contacts_send_request<R: Runtime>(
         request.message_trust,
     )
     .await?;
-    snapshot(&app, &pool).await
+    snapshot(peers, &pool).await
 }
 
 /// Sends a contact request to a person this person shares a space with, from the signed card
 /// they publish in that space's member directory. The request then follows the same path as one
 /// sent from a pasted card.
-#[tauri::command]
-pub async fn contacts_send_member_request<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_send_member_request(
+    peers: &SyncServices,
     request: SendMemberContactRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
     let person = ganbaru_contacts::PersonPublicKey::from_text(&request.public_key)
         .map_err(|error| ContactsError::InvalidCard(format!("person key: {error}")))?;
-    ensure_card_endpoint(&app).await;
-    let pool = contacts_pool(&app).await?;
-    let identity = crate::people::ensure_identity(&app, &pool).await?;
-    let now_ms = crate::vault::now_utc().timestamp_millis();
+    ensure_card_endpoint(peers).await;
+    let pool = peers.vault().connect().await?;
+    let identity = peers.person().ensure_identity(&pool).await?;
+    let now_ms = ganbaru_vault::now_utc().timestamp_millis();
     let card = crate::collaboration::member_cards::member_card_of(&pool, &person, now_ms)
         .await?
         .ok_or_else(|| {
@@ -309,7 +297,7 @@ pub async fn contacts_send_member_request<R: Runtime>(
             )
         })?;
     requests::send_request(
-        &app,
+        peers,
         &pool,
         &identity,
         &card.text(),
@@ -317,15 +305,14 @@ pub async fn contacts_send_member_request<R: Runtime>(
         request.message_trust,
     )
     .await?;
-    snapshot(&app, &pool).await
+    snapshot(peers, &pool).await
 }
 
-#[tauri::command]
-pub async fn contacts_accept_request<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_accept_request(
+    peers: &Collaboration,
     request: AcceptContactRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     requests::accept_request(
         &pool,
         &request.id,
@@ -335,29 +322,26 @@ pub async fn contacts_accept_request<R: Runtime>(
         store::now(),
     )
     .await?;
-    wake_mailbox_pass(&app);
-    snapshot(&app, &pool).await
+    wake_mailbox_pass(peers);
+    snapshot(peers, &pool).await
 }
 
 /// Has the mailbox pass send an answer that is owed through a mailbox without waiting its
 /// interval.
 #[cfg(desktop)]
-fn wake_mailbox_pass<R: Runtime>(app: &AppHandle<R>) {
-    use tauri::Manager;
-    app.state::<crate::collaboration::CollaborationPass>()
-        .wake();
+fn wake_mailbox_pass(peers: &Collaboration) {
+    peers.pass().wake();
 }
 
 /// Android polls no mailbox and owes no answer through one.
 #[cfg(mobile)]
-fn wake_mailbox_pass<R: Runtime>(_app: &AppHandle<R>) {}
+fn wake_mailbox_pass(_peers: &PeersStore) {}
 
-#[tauri::command]
-pub async fn contacts_decline_request<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_decline_request(
+    peers: &Collaboration,
     request: RowRevision,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     requests::close_request(
         &pool,
         &request.id,
@@ -365,16 +349,15 @@ pub async fn contacts_decline_request<R: Runtime>(
         requests::RequestClosure::Decline,
     )
     .await?;
-    wake_mailbox_pass(&app);
-    snapshot(&app, &pool).await
+    wake_mailbox_pass(peers);
+    snapshot(peers, &pool).await
 }
 
-#[tauri::command]
-pub async fn contacts_cancel_request<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_cancel_request(
+    peers: &PeersStore,
     request: RowRevision,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     requests::close_request(
         &pool,
         &request.id,
@@ -382,25 +365,23 @@ pub async fn contacts_cancel_request<R: Runtime>(
         requests::RequestClosure::Cancel,
     )
     .await?;
-    snapshot(&app, &pool).await
+    snapshot(peers, &pool).await
 }
 
-#[tauri::command]
-pub async fn contacts_block<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_block(
+    peers: &PeersStore,
     request: BlockPersonRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     requests::block_person(&pool, &request.public_key, store::now()).await?;
-    snapshot(&app, &pool).await
+    snapshot(peers, &pool).await
 }
 
-#[tauri::command]
-pub async fn contacts_unblock<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_unblock(
+    peers: &PeersStore,
     request: RowRevision,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     remove_contact_in_state(
         &pool,
         &request.id,
@@ -408,15 +389,14 @@ pub async fn contacts_unblock<R: Runtime>(
         ContactState::Blocked,
     )
     .await?;
-    snapshot(&app, &pool).await
+    snapshot(peers, &pool).await
 }
 
-#[tauri::command]
-pub async fn contacts_remove<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_remove(
+    peers: &PeersStore,
     request: RowRevision,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     remove_contact_in_state(
         &pool,
         &request.id,
@@ -424,15 +404,14 @@ pub async fn contacts_remove<R: Runtime>(
         ContactState::Active,
     )
     .await?;
-    snapshot(&app, &pool).await
+    snapshot(peers, &pool).await
 }
 
-#[tauri::command]
-pub async fn contacts_update_trust<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_update_trust(
+    peers: &PeersStore,
     request: UpdateTrustRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
+    let pool = peers.vault().connect().await?;
     let now = store::now();
     let updated = store::update_contact_trust(
         &pool,
@@ -448,66 +427,20 @@ pub async fn contacts_update_trust<R: Runtime>(
             "the contact changed since it was last read".to_string(),
         ));
     }
-    snapshot(&app, &pool).await
+    snapshot(peers, &pool).await
 }
 
-#[tauri::command]
-pub async fn contacts_sync_requests<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn contacts_sync_requests(
+    peers: &SyncServices,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let pool = contacts_pool(&app).await?;
-    if let Some(identity) = crate::people::load_identity(&app, &pool).await?
+    let pool = peers.vault().connect().await?;
+    if let Some(identity) = peers.person().load_identity(&pool).await?
         && identity.key.is_some()
-        && !requests::follows_coordinator(&app)?
+        && !requests::follows_coordinator(peers)?
     {
         requests::poll_sent_requests(&pool, &identity).await?;
     }
-    snapshot(&app, &pool).await
-}
-
-/// Writes a PNG rendering of the card to a user-selected path. Returns false when cancelled.
-#[cfg(desktop)]
-#[tauri::command]
-pub async fn contacts_save_card_image(
-    app: AppHandle,
-    title: String,
-    file_name: String,
-    png_base64: String,
-) -> Result<bool, ContactsError> {
-    const MAX_PNG_BYTES: usize = 2 * 1024 * 1024;
-    use base64::Engine;
-    if png_base64.len() > MAX_PNG_BYTES.div_ceil(3) * 4 {
-        return Err(ContactsError::Failed("card image is too large".to_string()));
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(png_base64)
-        .map_err(|error| ContactsError::Failed(format!("decode card image: {error}")))?;
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err(ContactsError::Failed("card image is not a PNG".to_string()));
-    }
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        crate::vault::pick_save_path(
-            &app,
-            &title,
-            &file_name,
-            "PNG image",
-            &["png"],
-            crate::vault::existing_downloads_directory(&app),
-        )
-    })
-    .await
-    .map_err(|error| ContactsError::Failed(format!("save dialog: {error}")))??;
-    let Some(path) = picked else {
-        return Ok(false);
-    };
-    if path.extension().and_then(|value| value.to_str()) != Some("png") {
-        return Err(ContactsError::Failed(
-            "card image must be saved as a PNG file".to_string(),
-        ));
-    }
-    std::fs::write(&path, bytes)
-        .map_err(|error| ContactsError::Failed(format!("write card image: {error}")))?;
-    Ok(true)
+    snapshot(peers, &pool).await
 }
 
 async fn remove_contact_in_state(

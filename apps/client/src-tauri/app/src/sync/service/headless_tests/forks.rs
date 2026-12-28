@@ -8,8 +8,6 @@ use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::sync::lan::pairing::PinnedCharter;
 use crate::sync::lan::transport::tests::LocalPair;
 use crate::sync::status::{SyncErrorCode, SyncState};
-use crate::vault::process_managers::ProcessManagers;
-use crate::vault::test_support::TestDirectory;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::{Engine, SpaceContext, local};
@@ -21,6 +19,8 @@ use ganbaru_sync_replica::service::{
 use ganbaru_sync_replica::writer::{
     ActiveWriter, WriterCheck, check_writer, read_record, read_stored_writer,
 };
+use ganbaru_vault::process_managers::ProcessManagers;
+use ganbaru_vault::test_support::TestDirectory;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;

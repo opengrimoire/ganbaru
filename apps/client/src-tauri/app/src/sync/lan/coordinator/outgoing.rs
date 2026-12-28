@@ -5,12 +5,10 @@ use crate::sync::lan::pairing::{PendingAcknowledgement, random_token};
 use crate::sync::lan::protocol::unix_time_ms;
 use crate::sync::lan::snapshot::{archive_active_vault, bundle_metadata};
 use crate::sync::lan::transport::BUNDLE_BUSY_CODE;
-use crate::vault::begin_snapshot_quiescence;
 use std::fs;
 use std::time::Instant;
-use tauri::Runtime;
 
-impl<R: Runtime> CoordinatorState<R> {
+impl CoordinatorState {
     /// Prepares a vault copy for one enrolled device, or answers with the copy already offered to
     /// it. While a copy for another device is offered, the request is refused as retryable; the
     /// pairing manager releases an offered copy once its lifetime passes.
@@ -30,18 +28,16 @@ impl<R: Runtime> CoordinatorState<R> {
                 retryable: true,
             });
         }
-        super::require_active_vault(&crate::vault::active_vault_id(&self.app)?, &vault_id)?;
+        super::require_active_vault(&self.peers.vault().vault_id()?, &vault_id)?;
         self.bundle_preparations.admit(&device_id, Instant::now())?;
-        crate::sync::domains::reactions(&self.app)?
-            .before_snapshot()
-            .await?;
+        self.peers.reactions().before_snapshot().await?;
         let transfer_id = random_token("transfer")?;
-        let snapshot_quiescence = begin_snapshot_quiescence(&self.app).await?;
-        let archived = archive_active_vault(&self.app, &self.pairing, &transfer_id).await;
+        let snapshot_quiescence = self.peers.begin_snapshot_quiescence().await?;
+        let archived = archive_active_vault(&self.peers, &self.pairing, &transfer_id).await;
         drop(snapshot_quiescence);
         let archive_path = archived?;
         let metadata =
-            match bundle_metadata(&self.app, vault_id, device_id, transfer_id, &archive_path) {
+            match bundle_metadata(&self.peers, vault_id, device_id, transfer_id, &archive_path) {
                 Ok(metadata) => metadata,
                 Err(error) => {
                     let _ = fs::remove_file(&archive_path);

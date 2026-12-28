@@ -48,7 +48,9 @@ Other boundary rules for crates:
 
 The sync engine (`ganbaru-sync`) never touches Tauri state, key stores, or the network, so its merge behavior is testable with in-memory databases.
 
-A sync pass reaches device state, pools, key stores, and views only through a host abstraction. The Tauri app is one host, and a headless host built from the app config directory is the other. A background pass without a Tauri runtime therefore runs the same code. Both hosts share the pool registry and one pass gate. The hub stays desktop-only on the Tauri app.
+A sync pass reaches device state, pools, key stores, and views only through a host abstraction. The Tauri app is one host, and a headless host built from the app config directory is the other. A background pass without a Tauri runtime therefore runs the same code. Both hosts share the pool registry and one pass gate. The hub stays desktop-only.
+
+Sync, contacts, and collaboration share the contexts in `peers`. `runtime/peers_host.rs` composes them once at startup and supplies the views, platform calls, and vault copies that need Tauri. Services of these domains name no Tauri type.
 
 Domain modules keep their own sync-facing commands, such as Quick notes conflict resolution. See the [sync engine decision](decisions/sync-engine.md) and [Sync](../data/sync.md).
 

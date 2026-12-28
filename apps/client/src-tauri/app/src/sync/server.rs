@@ -3,7 +3,7 @@
 //! through the replica relay API; the server configuration entry runs through the service as an
 //! authority action, and an anchor server is set up in `anchor_server`.
 
-use crate::sync::lan::pairing::PairingManager;
+use crate::peers::SyncServices;
 use ganbaru_sync::local;
 use ganbaru_sync_contracts::ids::hex;
 use ganbaru_sync_contracts::{Server, ServerMode};
@@ -11,16 +11,16 @@ use ganbaru_sync_network::protocol::anchor::CompanionReason;
 use ganbaru_sync_replica::companion_setup::refusal;
 use ganbaru_sync_replica::relay::{RelayError, RelayProblem, RelayTarget, probe};
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime};
 
 use super::authority::{authorization, own_is_admin};
+#[cfg(desktop)]
 use super::host::{AppHost, SyncHost};
 use super::service::RELAY_LOOPBACK;
 
 #[cfg(desktop)]
 use super::anchor_server::add_anchor_server;
 #[cfg(desktop)]
-use super::commands::run_authority;
+use super::controls::run_authority;
 #[cfg(desktop)]
 use super::service::{AuthorityAction, SyncRuntime, blocking};
 #[cfg(desktop)]
@@ -41,8 +41,6 @@ use ganbaru_sync_replica::authority::read_admin_key;
 use ganbaru_sync_replica::keys::SpaceKeys;
 #[cfg(desktop)]
 use ganbaru_sync_replica::relay::{claim_space, relay_admin_set, remove_space};
-#[cfg(desktop)]
-use tauri::State;
 
 /// Why a server command failed. The interface shows each code as localized text; details stay
 /// in the log.
@@ -260,20 +258,20 @@ pub(super) struct AdminContext {
 /// The selected authorization, the space, and this desktop's admin key, refusing a device that
 /// is not a live admin.
 #[cfg(desktop)]
-pub(super) async fn admin_context<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn admin_context(
+    peers: &SyncServices,
 ) -> Result<(ganbaru_sync::AuthorizationView, AdminContext), SyncServerError> {
-    let view = authorization(app)
+    let view = authorization(peers)
         .await?
         .ok_or(SyncServerError::NotSyncing)?;
-    let vault_id = AppHost::of(app).active_vault_id()?;
-    let own = crate::vault::devices::stable_device_id(app)?;
-    if !own_is_admin(app, &vault_id, &view, &own).await? {
+    let vault_id = peers.vault().vault_id()?;
+    let own = peers.vault().device_id()?;
+    if !own_is_admin(peers, &vault_id, &view, &own).await? {
         return Err(SyncServerError::NotAdmin);
     }
-    let keys = AppHost::of(app).key_store()?;
+    let keys = peers.vault().sync_keys()?;
     let admin_vault = vault_id.clone();
-    let space = space_id(app).await?;
+    let space = space_id(peers).await?;
     let admin = blocking(move || read_admin_key(keys.as_ref(), &admin_vault, &space))
         .await?
         .ok_or(SyncServerError::NotAdmin)?;
@@ -296,10 +294,8 @@ pub(crate) struct VaultRelay {
 /// the vault syncs, `NotAdmin` on a desktop that is not a live admin, and `NoServer` when the
 /// space names no server or an anchor server that delivers to nobody else.
 #[cfg(desktop)]
-pub(crate) async fn vault_relay<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<VaultRelay, SyncServerError> {
-    let (view, context) = admin_context(app).await?;
+pub(crate) async fn vault_relay(peers: &SyncServices) -> Result<VaultRelay, SyncServerError> {
+    let (view, context) = admin_context(peers).await?;
     let target = RelayTarget::for_sharing(&view).ok_or(SyncServerError::NoServer)?;
     Ok(VaultRelay {
         target,
@@ -309,8 +305,8 @@ pub(crate) async fn vault_relay<R: Runtime>(
 }
 
 /// A connection to the active vault's database with its sync space.
-async fn space_connection<R: Runtime>(
-    app: &AppHandle<R>,
+async fn space_connection(
+    peers: &SyncServices,
 ) -> Result<
     (
         sqlx::pool::PoolConnection<sqlx::Sqlite>,
@@ -318,8 +314,8 @@ async fn space_connection<R: Runtime>(
     ),
     SyncServerError,
 > {
-    let pool = crate::db::connect_vault(app).await?;
-    let vault_id = AppHost::of(app).active_vault_id()?;
+    let pool = peers.vault().connect().await?;
+    let vault_id = peers.vault().vault_id()?;
     let mut conn = pool
         .acquire()
         .await
@@ -332,21 +328,21 @@ async fn space_connection<R: Runtime>(
 }
 
 /// The active vault's space id.
-async fn space_id<R: Runtime>(
-    app: &AppHandle<R>,
+async fn space_id(
+    peers: &SyncServices,
 ) -> Result<ganbaru_sync_contracts::SpaceId, SyncServerError> {
-    Ok(space_connection(app).await?.1.space)
+    Ok(space_connection(peers).await?.1.space)
 }
 
 /// The newest key epoch this installation opened, which the relay space is claimed at.
 #[cfg(desktop)]
-async fn newest_space_key<R: Runtime>(
-    app: &AppHandle<R>,
+async fn newest_space_key(
+    peers: &SyncServices,
 ) -> Result<ganbaru_sync_contracts::SpaceKey, SyncServerError> {
-    let vault_id = AppHost::of(app).active_vault_id()?;
-    let keys = AppHost::of(app).key_store()?;
+    let vault_id = peers.vault().vault_id()?;
+    let keys = peers.vault().sync_keys()?;
     let holder = blocking(move || SpaceKeys::load(keys.as_ref(), &vault_id)).await?;
-    let (mut conn, ctx) = space_connection(app).await?;
+    let (mut conn, ctx) = space_connection(peers).await?;
     let newest = holder
         .open_epochs(&Engine::vault(), &mut conn, &ctx)
         .await?
@@ -357,18 +353,18 @@ async fn newest_space_key<R: Runtime>(
 /// On a live admin desktop, adds the server a pasted setup code names to the active vault.
 /// `take_anchor` asks an anchor server to take the anchor once it can; a relay ignores it.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn sync_add_server<R: Runtime>(
-    app: AppHandle<R>,
-    runtime: State<'_, SyncRuntime>,
+pub async fn sync_add_server(
+    peers: &SyncServices,
     code: String,
     take_anchor: bool,
 ) -> Result<SyncServerAdded, SyncServerError> {
     let code = parse_setup_code(&code)?;
-    let started = start_syncing(&app, &runtime).await?;
+    let started = start_syncing(peers, peers.runtime()).await?;
     let added = match code {
-        SetupCode::Relay(code) => add_relay(&app, &runtime, code).await,
-        SetupCode::Anchor(code) => add_anchor_server(&app, &runtime, &code, take_anchor).await,
+        SetupCode::Relay(code) => add_relay(peers, peers.runtime(), code).await,
+        SetupCode::Anchor(code) => {
+            add_anchor_server(peers, peers.runtime(), &code, take_anchor).await
+        }
     };
     if added.is_err()
         && let Some(marker) = started
@@ -400,15 +396,15 @@ fn remove_sync_marker(marker: &std::path::Path) {
 /// but syncs through nothing starts again only on the device that anchors it: a copy removed from
 /// another device's space stays unsynced, since that space is no longer its to sequence.
 #[cfg(desktop)]
-async fn start_syncing<R: Runtime>(
-    app: &AppHandle<R>,
+async fn start_syncing(
+    peers: &SyncServices,
     runtime: &SyncRuntime,
 ) -> Result<Option<std::path::PathBuf>, SyncServerError> {
-    let host = AppHost::of(app);
+    let host = AppHost::of(peers);
     if host.sync_enabled()? {
         return Ok(None);
     }
-    if let Some(view) = authorization(app).await?
+    if let Some(view) = authorization(peers).await?
         && view.anchor_device_id != host.device_id()?
     {
         return Err(SyncServerError::NotSyncing);
@@ -416,7 +412,7 @@ async fn start_syncing<R: Runtime>(
     let files = host.sync_files(&host.active_vault_id()?)?;
     let marker = files.server_sync_path();
     blocking(move || files.mark_server_sync()).await?;
-    match wait_for_space_key(app, runtime).await {
+    match wait_for_space_key(peers, runtime).await {
         Ok(()) => Ok(Some(marker)),
         Err(error) => {
             remove_sync_marker(&marker);
@@ -429,16 +425,16 @@ async fn start_syncing<R: Runtime>(
 /// the authorization well before it seals the first epoch, so the authorization alone does not
 /// mean the space can be used.
 #[cfg(desktop)]
-async fn wait_for_space_key<R: Runtime>(
-    app: &AppHandle<R>,
+async fn wait_for_space_key(
+    peers: &SyncServices,
     runtime: &SyncRuntime,
 ) -> Result<(), SyncServerError> {
     let deadline = tokio::time::Instant::now() + FOUNDING_WAIT;
     loop {
         runtime.sync_now();
         tokio::time::sleep(FOUNDING_POLL).await;
-        if authorization(app).await?.is_some() {
-            match newest_space_key(app).await {
+        if authorization(peers).await?.is_some() {
+            match newest_space_key(peers).await {
                 Ok(_) => return Ok(()),
                 Err(SyncServerError::NoKeys | SyncServerError::NotSyncing) => {}
                 Err(error) => return Err(error),
@@ -453,27 +449,27 @@ async fn wait_for_space_key<R: Runtime>(
 /// Makes the active vault sync when nothing does yet, so a person with one computer and no server
 /// of their own can share and join.
 #[cfg(desktop)]
-pub(crate) async fn ensure_syncing<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn ensure_syncing(
+    peers: &SyncServices,
     runtime: &SyncRuntime,
 ) -> Result<(), SyncServerError> {
-    start_syncing(app, runtime).await.map(drop)
+    start_syncing(peers, runtime).await.map(drop)
 }
 
 /// Claims the relay `code` names for the active vault's space and proposes the server
 /// configuration that names it, which every device follows once the anchor sequences it. A
 /// failed proposal removes the claimed relay space again.
 #[cfg(desktop)]
-async fn add_relay<R: Runtime>(
-    app: &AppHandle<R>,
+async fn add_relay(
+    peers: &SyncServices,
     runtime: &SyncRuntime,
     code: RelaySetupCode,
 ) -> Result<SyncServerAdded, SyncServerError> {
-    let (view, context) = admin_context(app).await?;
+    let (view, context) = admin_context(peers).await?;
     if view.server.is_some() {
         return Err(SyncServerError::ServerExists);
     }
-    let first = newest_space_key(app).await?;
+    let first = newest_space_key(peers).await?;
     let admins: Vec<_> = relay_admin_set(&view).into_iter().collect();
     let target = RelayTarget {
         endpoints: code.endpoints.clone(),
@@ -521,19 +517,17 @@ fn server_anchors(view: &ganbaru_sync::AuthorizationView) -> bool {
 /// server that anchors the vault is refused until another device takes the anchor; once
 /// removed from the configuration it stays enrolled until it is removed from the device list.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn sync_remove_server<R: Runtime>(
-    app: AppHandle<R>,
-    runtime: State<'_, SyncRuntime>,
+pub async fn sync_remove_server(
+    peers: &SyncServices,
 ) -> Result<SyncServerRemoval, SyncServerError> {
-    let (view, context) = admin_context(&app).await?;
+    let (view, context) = admin_context(peers).await?;
     let target = match &view.server {
         None => return Err(SyncServerError::NoServer),
         Some(_) if server_anchors(&view) => return Err(SyncServerError::ServerIsAnchor),
         Some(_) => RelayTarget::of(&view),
     };
-    run_authority(&runtime, AuthorityAction::SetServer(None)).await?;
-    runtime.sync_now();
+    run_authority(peers.runtime(), AuthorityAction::SetServer(None)).await?;
+    peers.runtime().sync_now();
     let Some(target) = target else {
         return Ok(SyncServerRemoval {
             relay_cleared: false,
@@ -559,22 +553,21 @@ pub async fn sync_remove_server<R: Runtime>(
 
 /// The server the active vault's space names, with a probe of a relay, or `None` before the
 /// vault joined a sync space or while it names no server.
-#[tauri::command]
-pub async fn sync_server_status<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn sync_server_status(
+    peers: &SyncServices,
 ) -> Result<Option<SyncServerView>, SyncServerError> {
-    let Some(view) = authorization(&app).await? else {
+    let Some(view) = authorization(peers).await? else {
         return Ok(None);
     };
     let Some(server) = &view.server else {
         return Ok(None);
     };
-    let vault_id = AppHost::of(&app).active_vault_id()?;
-    let own = crate::vault::devices::stable_device_id(&app)?;
-    let can_manage = own_is_admin(&app, &vault_id, &view, &own).await?;
+    let vault_id = peers.vault().vault_id()?;
+    let own = peers.vault().device_id()?;
+    let can_manage = own_is_admin(peers, &vault_id, &view, &own).await?;
     let probe = match RelayTarget::of(&view) {
         Some(target) => {
-            let space = space_id(&app).await?;
+            let space = space_id(peers).await?;
             Some(SyncServerProbe::of(
                 probe(&target, space, RELAY_LOOPBACK).await,
             ))
@@ -587,15 +580,14 @@ pub async fn sync_server_status<R: Runtime>(
         certificate_fingerprint: hex(&server.certificate_fingerprint),
         can_manage,
         probe,
-        companion: companion_view(&app, server, can_manage).await?,
+        companion: companion_view(peers, server, can_manage).await?,
     }))
 }
 
 /// Whether the active vault's server is a full copy that also delivers to other people. Reads
 /// only local state.
-#[tauri::command]
-pub async fn sync_server_delivers<R: Runtime>(app: AppHandle<R>) -> Result<bool, SyncServerError> {
-    let view = authorization(&app).await?;
+pub async fn sync_server_delivers(peers: &SyncServices) -> Result<bool, SyncServerError> {
+    let view = authorization(peers).await?;
     Ok(view
         .and_then(|view| view.server)
         .is_some_and(|server| server.companion.is_some()))
@@ -603,8 +595,8 @@ pub async fn sync_server_delivers<R: Runtime>(app: AppHandle<R>) -> Result<bool,
 
 /// Probes the companion `server` names. When it does not answer, an admin device asks the server
 /// for the reason, which also makes the server try again.
-async fn companion_view<R: Runtime>(
-    app: &AppHandle<R>,
+async fn companion_view(
+    peers: &SyncServices,
     server: &Server,
     can_manage: bool,
 ) -> Result<Option<SyncCompanionView>, SyncServerError> {
@@ -615,10 +607,10 @@ async fn companion_view<R: Runtime>(
         endpoints: companion.endpoints.clone(),
         certificate_fingerprint: companion.certificate_fingerprint,
     };
-    let space = space_id(app).await?;
+    let space = space_id(peers).await?;
     let probe = SyncServerProbe::of(probe(&target, space, RELAY_LOOPBACK).await);
     let reason = if can_manage && probe.protocol_version.is_none() {
-        let manager = app.state::<PairingManager>().inner().clone();
+        let manager = peers.pairing().clone();
         refusal(&manager, server, RELAY_LOOPBACK).await
     } else {
         None

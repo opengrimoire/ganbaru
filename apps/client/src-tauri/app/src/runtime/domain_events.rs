@@ -170,7 +170,9 @@ struct MusicHost(AppHandle);
 #[cfg(desktop)]
 impl MusicSurroundings for MusicHost {
     fn library_changed(&self, table: &'static str) {
-        crate::sync::emit_applied(&self.0, vec![table.to_string()]);
+        if let Some(peers) = crate::peers::handles::try_sync(&self.0) {
+            crate::sync::emit_applied(peers, &[table.to_string()]);
+        }
     }
 
     fn show_session(

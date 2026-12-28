@@ -1,10 +1,10 @@
 use super::*;
-use crate::vault::test_support::TestDirectory;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync_contracts::{AdminKeyPair, DeviceKeyPair};
 use ganbaru_sync_replica::authority::{AnchorKeys, Founding, ensure_charter};
 use ganbaru_sync_replica::writer::MemoryKeyStore;
+use ganbaru_vault::test_support::TestDirectory;
 use sqlx::SqlitePool;
 
 const VAULT_ID: &str = "vault-kit";

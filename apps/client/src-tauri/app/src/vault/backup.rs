@@ -5,7 +5,7 @@ use super::VAULT_MANIFEST_FILE;
 use super::backup_context::VaultBackups;
 use super::rollbacks;
 use super::{APP_SQLITE_FILE, VaultInfo, database_path, holds_vault, vault_info_from_path};
-#[cfg(any(desktop, test))]
+#[cfg(test)]
 use ganbaru_sync_replica::backup::ArchiveGate;
 use ganbaru_sync_replica::backup::{
     BACKUP_MAX_ENTRIES, DIFFERENT_VAULT_ERROR, is_bundle_layout_entry, is_database_sidecar,
@@ -15,6 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod swap_journal;
+
+pub(crate) use crate::peers::vault_copies::{ActivationDisk, ReplacedVault};
 
 /// Swaps `staging` over `target` as a fresh copy of the same vault that is not flagged.
 #[cfg(test)]
@@ -27,7 +29,7 @@ fn replace_vault(staging: &Path, target: &Path) -> Result<(), String> {
 }
 
 /// Creates one consistent whole-vault archive after the caller excludes vault writers.
-#[cfg(desktop)]
+#[cfg(test)]
 pub(crate) async fn create_snapshot_archive(
     vault_root: &Path,
     database_snapshot: &Path,
@@ -370,23 +372,6 @@ pub(crate) fn resolve_join_folder(
         .ok_or_else(|| "no free folder is available for the synced vault".to_string())
 }
 
-/// What happens to a folder that holds another vault when a received vault replaces it. A copy
-/// of the same vault is always replaced with carry-forward and a rollback copy.
-#[derive(Clone, Debug)]
-pub(crate) enum ReplacedVault {
-    /// Keep a folder that holds another vault whole beside the vault. Used on computers, where a
-    /// first enrollment moves into its own folder instead.
-    #[cfg_attr(not(desktop), allow(dead_code))]
-    KeepOther,
-    /// Write a portable backup of another vault into this folder first, refusing the replacement
-    /// when the backup fails, then discard the replaced folder. A folder that is still the
-    /// untouched Android starter when the swap begins is discarded without a backup. The starter
-    /// is re-read inside snapshot quiescence, so a starter the user entered while the copy
-    /// downloaded is backed up.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    BackUpUnlessStarter(PathBuf),
-}
-
 /// Whether replacing the vault folder `target` needs a backup first. Only a readable vault that
 /// is still the untouched starter (`untouched_starter`) is discarded without one.
 fn replaced_vault_needs_backup(untouched_starter: bool, target: &Path) -> bool {
@@ -483,20 +468,6 @@ pub(crate) async fn activate_snapshot_in_new_folder(
         expected_vault_id,
     )
     .await
-}
-
-/// What an interrupted snapshot activation left on disk, read after the swap journal of its
-/// target is recovered.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ActivationDisk {
-    /// How recovery left the swap of the target folder.
-    pub(crate) swap: swap_journal::Recovery,
-    /// Whether the staged copy is still there, so it never took the target's place.
-    pub(crate) staging: bool,
-    /// Whether the target folder holds the received vault.
-    pub(crate) target_holds_vault: bool,
-    /// Whether the target folder is the vault in use.
-    pub(crate) target_active: bool,
 }
 
 /// Recovers the swap of `target` and reports what the activation of the copy staged at

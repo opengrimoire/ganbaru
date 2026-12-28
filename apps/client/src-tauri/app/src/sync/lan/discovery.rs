@@ -11,6 +11,7 @@
 use super::local_addresses;
 use super::pairing::{CoordinatorPin, PairingManager, certificate_fingerprint};
 use super::protocol::decode_certificate_fingerprint;
+use crate::peers::PeersStore;
 use ganbaru_sync_network::discovery::{
     self, Advertisement, DiscoveredRecord, DiscoveryKey, FINGERPRINT_BYTES, SERVICE_TYPE,
     TXT_VERSION_KEY,
@@ -20,7 +21,6 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
-use tauri::Runtime;
 use tokio::sync::{oneshot, watch};
 
 /// Longest time an enrolled device browses for its coordinator or the other members.
@@ -250,15 +250,23 @@ impl Advertiser {
     /// Starts advertising the listener of `role` on `port` whenever [`advertised_identity`]
     /// allows it. The advertisement follows the hourly tag, local address changes, enrolled
     /// devices, the coordinator pin, and the active vault.
-    pub(crate) fn spawn<R: Runtime>(
-        app: tauri::AppHandle<R>,
+    pub(crate) fn spawn(
+        peers: PeersStore,
         manager: PairingManager,
         port: u16,
         role: AdvertiserRole,
     ) -> Self {
         let state = Arc::new(Mutex::new(AdvertiserState::default()));
         let (stop, stopped) = oneshot::channel();
-        tauri::async_runtime::spawn(advertise(app, manager, port, role, state.clone(), stopped));
+        let runtime = peers.vault().runtime().clone();
+        runtime.spawn(advertise(
+            peers,
+            manager,
+            port,
+            role,
+            state.clone(),
+            stopped,
+        ));
         Self {
             state,
             stop: Some(stop),
@@ -278,8 +286,8 @@ impl Drop for Advertiser {
     }
 }
 
-async fn advertise<R: Runtime>(
-    app: tauri::AppHandle<R>,
+async fn advertise(
+    peers: PeersStore,
     manager: PairingManager,
     port: u16,
     role: AdvertiserRole,
@@ -290,7 +298,7 @@ async fn advertise<R: Runtime>(
     let mut last_error: Option<String> = None;
     loop {
         let now = since_epoch(SystemTime::now());
-        match refresh_advertisement(&app, &manager, port, role, &state, now.as_secs()) {
+        match refresh_advertisement(&peers, &manager, port, role, &state, now.as_secs()) {
             Ok(Some(responder)) if address_changes.is_none() => {
                 address_changes = Some(responder.address_changes.subscribe());
             }
@@ -325,15 +333,15 @@ async fn address_changed(changes: &mut Option<watch::Receiver<u64>>) {
 
 /// Brings the registration in line with what should be advertised at `unix_seconds`, and
 /// returns the responder of the current registration.
-fn refresh_advertisement<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+fn refresh_advertisement(
+    peers: &PeersStore,
     manager: &PairingManager,
     port: u16,
     role: AdvertiserRole,
     state: &Mutex<AdvertiserState>,
     unix_seconds: u64,
 ) -> Result<Option<Arc<Responder>>, String> {
-    let identity = advertised_identity(app, manager, role)?;
+    let identity = advertised_identity(peers, manager, role)?;
     let desired = match identity {
         Some((key, fingerprint)) => {
             let addresses = local_addresses::reported_addresses();
@@ -382,13 +390,13 @@ fn refresh_advertisement<R: Runtime>(
 /// published the vault's current discovery key yet. A coordinator advertises only while it is
 /// not enrolled with another coordinator and the active vault has an enrolled device; a member only
 /// while its coordinator pin names the active vault.
-fn advertised_identity<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+fn advertised_identity(
+    peers: &PeersStore,
     manager: &PairingManager,
     role: AdvertiserRole,
 ) -> Result<Option<(DiscoveryKey, [u8; FINGERPRINT_BYTES])>, String> {
     let pin = manager.coordinator_pin()?;
-    let vault_id = crate::vault::active_vault_id(app)?;
+    let vault_id = peers.vault().vault_id()?;
     let advertises = match role {
         AdvertiserRole::Coordinator => {
             pin.is_none() && !manager.enrolled_peers_for(&vault_id)?.is_empty()
@@ -665,11 +673,9 @@ pub(crate) async fn discover_members(
 
 async fn browse(expected: Vec<String>, limit: usize) -> Result<Vec<DiscoveredRecord>, String> {
     let responder = responder()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        responder.browse(BROWSE_DURATION, &expected, limit)
-    })
-    .await
-    .map_err(|error| format!("browse for sync devices: {error}"))?
+    tokio::task::spawn_blocking(move || responder.browse(BROWSE_DURATION, &expected, limit))
+        .await
+        .map_err(|error| format!("browse for sync devices: {error}"))?
 }
 
 #[cfg(test)]

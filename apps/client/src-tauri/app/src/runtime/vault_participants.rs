@@ -1,5 +1,6 @@
 //! What each native owner does when a vault transition pauses and resumes it.
 
+use crate::peers::handles::try_sync;
 use crate::vault::participants::{TransitionParticipant, TransitionParticipants};
 use crate::vault::preferences::PreferencesState;
 use crate::vault::transition_order::TransitionOwner;
@@ -74,7 +75,10 @@ fn participant(app: &AppHandle, owner: TransitionOwner) -> TransitionParticipant
         TransitionOwner::LanCoordinator => entry.on_resume(move || {
             let app = resuming.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(error) = crate::sync::lan::start_desktop_when_reachable(&app).await {
+                let Some(peers) = try_sync(&app) else {
+                    return;
+                };
+                if let Err(error) = crate::sync::lan::start_desktop_when_reachable(peers).await {
                     eprintln!("sync coordinator is unavailable: {error}");
                 }
             });
@@ -89,23 +93,31 @@ fn sync(app: &AppHandle) -> TransitionParticipant {
     let (planning, pausing, resuming) = (app.clone(), app.clone(), app.clone());
     TransitionParticipant::default()
         .plan_closed_work(move || {
-            let app = planning.clone();
-            let plan = crate::sync::quiesced_sync(&app);
-            Box::new(move || Box::pin(async move { crate::sync::seal_quiesced(&app, plan).await }))
+            let peers = try_sync(&planning).cloned();
+            let plan = peers.as_ref().and_then(crate::sync::quiesced_sync);
+            Box::new(move || {
+                Box::pin(async move {
+                    if let Some(peers) = peers {
+                        crate::sync::seal_quiesced(&peers, plan).await;
+                    }
+                })
+            })
         })
         .on_pause(move || {
             let app = pausing.clone();
             async move {
-                let ((), sync) = tokio::join!(
-                    super::job_timers::pause(&app),
-                    crate::sync::stop_for_vault_replacement(&app)
-                );
+                let ((), sync) = tokio::join!(super::job_timers::pause(&app), async {
+                    match try_sync(&app) {
+                        Some(peers) => crate::sync::stop_for_vault_replacement(peers).await,
+                        None => Ok(()),
+                    }
+                });
                 sync
             }
         })
         .on_resume(move || {
             super::job_timers::resume(&resuming);
-            crate::sync::resume_after_vault_replacement(&resuming)
+            try_sync(&resuming).map_or(Ok(()), crate::sync::resume_after_vault_replacement)
         })
 }
 

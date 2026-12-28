@@ -1,8 +1,8 @@
 //! Concurrent sync of the active vault: the service that seals local changes and exchanges with
 //! the hub, the paired transport, and the recovery offers and device names the frontend shows.
 //! Replica access, the local writer, carry-forward, and the exchange live in
-//! `ganbaru-sync-replica`. A pass runs through a host, so the app and a headless pass without a
-//! Tauri runtime share it.
+//! `ganbaru-sync-replica`. A pass runs through a host, so the app and a headless pass without the
+//! app runtime share it.
 
 #[cfg(desktop)]
 pub(crate) mod anchor_server;
@@ -16,6 +16,7 @@ pub(crate) mod commands;
 pub(crate) mod companion;
 pub(crate) mod connectivity;
 mod contests;
+pub(crate) mod controls;
 pub(crate) mod domains;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod headless;
@@ -26,7 +27,7 @@ mod recovery_kit;
 pub(crate) mod server;
 pub(crate) mod server_join;
 mod service;
-mod status;
+pub(crate) mod status;
 mod transport;
 mod vault_assets;
 
@@ -64,8 +65,5 @@ pub(crate) use service::{
     accepting_device_keys, enrollment_sealer, ensure_admin_key, ensure_space_admin_key,
     log_admission_source, quarantined_devices, stored_admin_key, sync_hub,
 };
-pub(crate) use status::SyncSubscribers;
 #[cfg(desktop)]
 pub(crate) use status::emit_applied;
-#[cfg(mobile)]
-pub(crate) use status::emit_collaboration;

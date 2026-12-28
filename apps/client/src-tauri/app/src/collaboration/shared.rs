@@ -6,15 +6,15 @@
 //! every platform: it only reads the vault.
 
 use super::CollaborationError;
-use super::commands::capability_names;
+use super::invitations::capability_names;
 use super::scoped::{own_person, space_authorization};
+use crate::peers::PeersStore;
 use ganbaru_collaboration::{GrantSource, MemberStatus, members_of_space};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{ScopeKind, Server, SpaceId};
 use ganbaru_sync_replica::relay::relay_for_sharing;
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
-use tauri::{AppHandle, Runtime};
 
 /// One shared root as the indicators show it.
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -147,17 +147,16 @@ pub(super) async fn shared_scopes(
 
 /// The shared roots this vault holds, for the shared badges, "Shared with me", and the
 /// capability guard. Without a person identity no root can be shared, so the list is empty.
-#[tauri::command]
-pub async fn collaboration_shared_scopes<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_shared_scopes(
+    peers: &PeersStore,
 ) -> Result<Vec<SharedScopeView>, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let own = match own_person(&app, &pool).await {
+    let pool = peers.vault().connect().await?;
+    let own = match own_person(peers, &pool).await {
         Ok((own, _)) => own,
         Err(CollaborationError::KeyUnavailable(_)) => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    shared_scopes(&pool, &own, crate::vault::now_utc().timestamp_millis()).await
+    shared_scopes(&pool, &own, ganbaru_vault::now_utc().timestamp_millis()).await
 }
 
 /// A shared root that other people reach through the server of this vault.
@@ -213,12 +212,11 @@ async fn delivered_scopes(
 }
 
 /// The shared roots that stop reaching people elsewhere when the vault's server stops delivering.
-#[tauri::command]
-pub async fn collaboration_delivered_scopes<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_delivered_scopes(
+    peers: &PeersStore,
 ) -> Result<Vec<DeliveredScopeView>, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let vault_id = crate::vault::active_vault_id(&app)?;
+    let pool = peers.vault().connect().await?;
+    let vault_id = peers.vault().vault_id()?;
     delivered_scopes(&pool, &vault_id).await
 }
 

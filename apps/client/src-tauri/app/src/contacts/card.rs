@@ -1,16 +1,15 @@
 //! The signed local contact card, its LAN hint, and QR rendering.
 
 use super::{CardView, LocalCardView};
-use crate::people::ContactsError;
-use crate::people::identity::LocalIdentity;
-use crate::people::read_profile;
-use crate::sync::lan::pairing::PairingManager;
+use crate::peers::{PeersStore, SyncServices};
 use crate::sync::lan::protocol::{decode_qr_bytes_luma, qr_matrix_for_bytes, unix_time_ms};
 use ganbaru_contacts::{
     CARD_MAGIC, CardMailbox, ContactCard, MAX_ENDPOINT_HINT_BYTES, SignedCard, decode_card,
     sign_card,
 };
-use tauri::{AppHandle, Manager, Runtime};
+use ganbaru_people::ContactsError;
+use ganbaru_people::identity::LocalIdentity;
+use ganbaru_people::profile::read_profile;
 
 /// Where other people can deliver requests for this vault.
 pub(crate) struct DeliveryHint {
@@ -30,8 +29,8 @@ impl DeliveryHint {
 /// Resolves the endpoint other people can use: the coordinator pin on enrolled devices, the
 /// running coordinator's port on the preferred local address on desktop, or nothing when
 /// requests cannot be received right now.
-pub(crate) fn resolve_delivery_hint<R: Runtime>(app: &AppHandle<R>) -> DeliveryHint {
-    let manager = app.state::<PairingManager>();
+pub(crate) fn resolve_delivery_hint(peers: &SyncServices) -> DeliveryHint {
+    let manager = peers.pairing();
     if let Ok(Some(pin)) = manager.coordinator_pin() {
         return bounded_hint(
             pin.current_endpoint().to_string(),
@@ -41,7 +40,7 @@ pub(crate) fn resolve_delivery_hint<R: Runtime>(app: &AppHandle<R>) -> DeliveryH
     #[cfg(desktop)]
     {
         use crate::sync::lan::pairing::certificate_fingerprint;
-        let lifecycle = app.state::<crate::sync::lan::CoordinatorLifecycle>();
+        let lifecycle = peers.coordinator();
         if let Ok(Some(endpoint)) = lifecycle.reportable_endpoint()
             && let Ok(certificate) = manager.certificate()
         {
@@ -69,8 +68,8 @@ fn bounded_hint(endpoint: String, fingerprint_hex: &str) -> DeliveryHint {
 
 /// The relay mailbox this device polls, as the card publishes it. A card without one still
 /// works over the LAN, so a mailbox row that cannot be read is logged and left out.
-async fn published_mailbox<R: Runtime>(app: &AppHandle<R>) -> Option<CardMailbox> {
-    let pool = match super::contacts_pool(app).await {
+async fn published_mailbox(peers: &PeersStore) -> Option<CardMailbox> {
+    let pool = match peers.vault().connect().await {
         Ok(pool) => pool,
         Err(error) => {
             eprintln!("contacts: open the vault for the card mailbox: {error}");
@@ -87,15 +86,15 @@ async fn published_mailbox<R: Runtime>(app: &AppHandle<R>) -> Option<CardMailbox
 }
 
 /// Signs the current card for this identity with the profile and hint as they are right now.
-pub(crate) async fn sign_local_card<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn sign_local_card(
+    peers: &SyncServices,
     identity: &LocalIdentity,
 ) -> Result<SignedCard, ContactsError> {
     let nonce = identity.readable_nonce()?;
-    let profile = read_profile(app).await?;
+    let profile = read_profile(peers.preferences()).await?;
     let key = identity.signing_key()?;
-    let hint = resolve_delivery_hint(app);
-    let mailbox = published_mailbox(app).await;
+    let hint = resolve_delivery_hint(peers);
+    let mailbox = published_mailbox(peers).await;
     let card = ContactCard {
         public_key: identity.public_key,
         display_name: profile.display_name,
@@ -112,8 +111,8 @@ pub(crate) async fn sign_local_card<R: Runtime>(
         .map_err(|error| ContactsError::Failed(format!("sign contact card: {error}")))
 }
 
-pub(crate) async fn local_card_view<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn local_card_view(
+    peers: &SyncServices,
     identity: &LocalIdentity,
 ) -> Result<LocalCardView, ContactsError> {
     if identity.key.is_none() {
@@ -122,7 +121,7 @@ pub(crate) async fn local_card_view<R: Runtime>(
             card: None,
         });
     }
-    let signed = sign_local_card(app, identity).await?;
+    let signed = sign_local_card(peers, identity).await?;
     let qr = qr_matrix_for_bytes(&signed.bytes)?;
     Ok(LocalCardView {
         identity: identity.view(),

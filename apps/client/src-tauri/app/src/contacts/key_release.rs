@@ -2,18 +2,18 @@
 //! proven member, and an enrolled device fetches the copy it does not hold yet.
 
 #[cfg(desktop)]
-use crate::people::identity::identity_from_row;
-use crate::people::identity::{
-    IdentityRow, confirm_key, is_confirmed, key_matches_row, load_identity_row,
-};
-use crate::people::local_person;
+use crate::peers::PeersStore;
+use crate::peers::SyncServices;
 #[cfg(desktop)]
 use crate::sync::lan::coordinator::CoordinatorResponse;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ganbaru_sync_network::pairing::PairingManager;
+#[cfg(desktop)]
+use ganbaru_people::identity::identity_from_row;
+use ganbaru_people::identity::{
+    IdentityRow, confirm_key, is_confirmed, key_matches_row, load_identity_row,
+};
 use ganbaru_sync_network::protocol::ControlMessage;
-use tauri::{AppHandle, Manager, Runtime};
 
 #[cfg(desktop)]
 const KEY_UNAVAILABLE_CODE: &str = "key_unavailable";
@@ -23,14 +23,14 @@ const KEY_UNAVAILABLE_CODE: &str = "key_unavailable";
 /// still read for `vault_id` itself and must match the identity row, so a vault switch in
 /// between yields a refusal instead of another vault's key.
 #[cfg(desktop)]
-pub(crate) async fn release_key_for_coordinator<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn release_key_for_coordinator(
+    peers: &PeersStore,
     vault_id: &str,
 ) -> Result<CoordinatorResponse, String> {
-    let pool = super::contacts_pool(app).await?;
+    let pool = peers.vault().connect().await?;
     let row = load_identity_row(&pool).await?;
     let pkcs8 = match row {
-        Some(_) => local_person(app)?.load_key(vault_id).await?,
+        Some(_) => peers.person().load_key(vault_id).await?,
         None => None,
     };
     key_release_response(row, pkcs8)
@@ -69,11 +69,11 @@ fn key_release_response(
 /// Enrolled device side: fetches the key from the coordinator when the replica carries an
 /// identity row but this device has no key copy that matches it. Returns true when a matching
 /// copy is present.
-pub(crate) async fn try_release<R: Runtime>(app: &AppHandle<R>) -> bool {
-    let Ok(vault_id) = crate::vault::active_vault_id(app) else {
+pub(crate) async fn try_release(peers: &SyncServices) -> bool {
+    let Ok(vault_id) = peers.vault().vault_id() else {
         return false;
     };
-    let Ok(pool) = super::contacts_pool(app).await else {
+    let Ok(pool) = peers.vault().connect().await else {
         return false;
     };
     let Ok(Some(row)) = load_identity_row(&pool).await else {
@@ -81,13 +81,13 @@ pub(crate) async fn try_release<R: Runtime>(app: &AppHandle<R>) -> bool {
     };
     // The pool opens after the vault id is read, so a switch in between reads another vault's
     // row.
-    if crate::vault::active_vault_id(app).ok().as_deref() != Some(vault_id.as_str()) {
+    if peers.vault().vault_id().ok().as_deref() != Some(vault_id.as_str()) {
         return false;
     }
     if is_confirmed(&vault_id, &row.public_key) {
         return true;
     }
-    let manager = app.state::<PairingManager>().inner().clone();
+    let manager = peers.pairing().clone();
     let fetch = || async move {
         match crate::sync::lan::transport::request_person_key(&manager).await {
             Ok(ControlMessage::PersonKeyRelease {
@@ -100,7 +100,7 @@ pub(crate) async fn try_release<R: Runtime>(app: &AppHandle<R>) -> bool {
             _ => None,
         }
     };
-    release_person_key(&AppKeyCopies(app), &vault_id, &row, fetch).await
+    release_person_key(&AppKeyCopies(peers), &vault_id, &row, fetch).await
 }
 
 /// A person key as the coordinator released it.
@@ -120,25 +120,23 @@ trait PersonKeyCopies {
     async fn store(&self, vault_id: &str, pkcs8: Vec<u8>) -> Result<(), String>;
 }
 
-struct AppKeyCopies<'a, R: Runtime>(&'a AppHandle<R>);
+struct AppKeyCopies<'a>(&'a SyncServices);
 
-impl<R: Runtime> PersonKeyCopies for AppKeyCopies<'_, R> {
+impl PersonKeyCopies for AppKeyCopies<'_> {
     fn active_vault_id(&self) -> Result<String, String> {
-        crate::vault::active_vault_id(self.0)
+        self.0.vault().vault_id()
     }
 
     fn admit_write(&self) -> Result<impl Send, String> {
-        self.0
-            .state::<crate::vault::write_fence::VaultWriteFence>()
-            .acquire_managed_write()
+        self.0.vault().write_fence().acquire_managed_write()
     }
 
     async fn load(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String> {
-        local_person(self.0)?.load_key(vault_id).await
+        self.0.person().load_key(vault_id).await
     }
 
     async fn store(&self, vault_id: &str, pkcs8: Vec<u8>) -> Result<(), String> {
-        local_person(self.0)?.store_key(vault_id, pkcs8).await
+        self.0.person().store_key(vault_id, pkcs8).await
     }
 }
 
@@ -296,21 +294,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_vault_switch_during_the_key_fetch_stores_the_key_nowhere() {
+    #[tokio::test]
+    async fn a_vault_switch_during_the_key_fetch_stores_the_key_nowhere() {
         let (pkcs8, key) = PersonKeyPair::generate().unwrap();
         let row = row_for(&key.public_key());
         let copies = FakeCopies::new("vault-fetch-a");
 
-        let present = tauri::async_runtime::block_on(release_person_key(
-            &copies,
-            "vault-fetch-a",
-            &row,
-            || async {
-                *copies.active.borrow_mut() = "vault-fetch-b".to_string();
-                Some(released(&key.public_key(), &pkcs8))
-            },
-        ));
+        let present = release_person_key(&copies, "vault-fetch-a", &row, || async {
+            *copies.active.borrow_mut() = "vault-fetch-b".to_string();
+            Some(released(&key.public_key(), &pkcs8))
+        })
+        .await;
 
         assert!(!present);
         assert_eq!(copies.stored("vault-fetch-a"), None);
@@ -319,8 +313,8 @@ mod tests {
         assert!(!is_confirmed("vault-fetch-b", &row.public_key));
     }
 
-    #[test]
-    fn a_stored_key_of_another_identity_is_replaced_before_it_is_confirmed() {
+    #[tokio::test]
+    async fn a_stored_key_of_another_identity_is_replaced_before_it_is_confirmed() {
         let (pkcs8, key) = PersonKeyPair::generate().unwrap();
         let (other_pkcs8, _) = PersonKeyPair::generate().unwrap();
         let row = row_for(&key.public_key());
@@ -330,12 +324,10 @@ mod tests {
             .borrow_mut()
             .insert("vault-replace".to_string(), other_pkcs8);
 
-        let present = tauri::async_runtime::block_on(release_person_key(
-            &copies,
-            "vault-replace",
-            &row,
-            || async { Some(released(&key.public_key(), &pkcs8)) },
-        ));
+        let present = release_person_key(&copies, "vault-replace", &row, || async {
+            Some(released(&key.public_key(), &pkcs8))
+        })
+        .await;
 
         assert!(present);
         assert_eq!(copies.stored("vault-replace"), Some(pkcs8));
@@ -343,19 +335,17 @@ mod tests {
         assert!(!is_confirmed("vault-replace", "another public key"));
     }
 
-    #[test]
-    fn a_released_key_that_does_not_match_the_row_is_refused() {
+    #[tokio::test]
+    async fn a_released_key_that_does_not_match_the_row_is_refused() {
         let (_, key) = PersonKeyPair::generate().unwrap();
         let (other_pkcs8, _) = PersonKeyPair::generate().unwrap();
         let row = row_for(&key.public_key());
         let copies = FakeCopies::new("vault-mismatch");
 
-        let present = tauri::async_runtime::block_on(release_person_key(
-            &copies,
-            "vault-mismatch",
-            &row,
-            || async { Some(released(&key.public_key(), &other_pkcs8)) },
-        ));
+        let present = release_person_key(&copies, "vault-mismatch", &row, || async {
+            Some(released(&key.public_key(), &other_pkcs8))
+        })
+        .await;
 
         assert!(!present);
         assert_eq!(copies.stored("vault-mismatch"), None);

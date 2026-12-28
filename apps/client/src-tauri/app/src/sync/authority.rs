@@ -2,6 +2,7 @@
 //! roles, the proposals waiting in or refused from this device's outbox, and the late changes
 //! of removed devices. Every read is local; changing authority runs through the service.
 
+use crate::peers::SyncServices;
 use std::collections::BTreeSet;
 
 use ganbaru_sync::{
@@ -11,9 +12,7 @@ use ganbaru_sync_contracts::{DeviceKind, DeviceRole, Entry, LateRow, SetRole, Sp
 use ganbaru_sync_replica::outbox::{MAX_OUTBOX_PROPOSALS, Outbox, OutboxEntry, OutboxState};
 use ganbaru_sync_replica::quarantine::Quarantine;
 use serde::Serialize;
-use tauri::{AppHandle, Runtime};
 
-use super::host::{AppHost, SyncHost};
 use super::service::blocking;
 
 /// The selected authorization state of the active vault's sync space.
@@ -157,16 +156,16 @@ pub(crate) enum LateKindView {
 }
 
 /// The authorization state of the active vault, or `None` before it joined a sync space.
-pub(crate) async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Option<AuthorityView>, String> {
-    let Some(view) = authorization(app).await? else {
+pub(crate) async fn read(peers: &SyncServices) -> Result<Option<AuthorityView>, String> {
+    let Some(view) = authorization(peers).await? else {
         return Ok(None);
     };
-    let vault_id = AppHost::of(app).active_vault_id()?;
-    let own = crate::vault::devices::stable_device_id(app)?;
-    let own_is_admin = own_is_admin(app, &vault_id, &view, &own).await?;
-    let path = AppHost::of(app).sync_files(&vault_id)?.quarantine_path();
+    let vault_id = peers.vault().vault_id()?;
+    let own = peers.vault().device_id()?;
+    let own_is_admin = own_is_admin(peers, &vault_id, &view, &own).await?;
+    let path = peers.vault().sync_files(&vault_id)?.quarantine_path();
     let quarantined = blocking(move || Quarantine::load(&path)).await?;
-    let names = crate::vault::devices::read(app)?;
+    let names = peers.device_names()?;
     let own_label = blocking(|| Ok(super::lan::suggested_device_label())).await?;
     Ok(Some(authority_view(
         &view,
@@ -178,19 +177,17 @@ pub(crate) async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Author
 }
 
 /// The proposals of this device's outbox, newest first.
-pub(crate) async fn outbox<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<OutboxEntryView>, String> {
-    let entries = load_outbox(app).await?;
-    let names = crate::vault::devices::read(app)?;
+pub(crate) async fn outbox(peers: &SyncServices) -> Result<Vec<OutboxEntryView>, String> {
+    let entries = load_outbox(peers).await?;
+    let names = peers.device_names()?;
     Ok(outbox_views(entries.entries(), &names))
 }
 
 /// The first late changes no admin decided yet, in removal, table, and key order, with their
 /// total.
-pub(crate) async fn late_changes<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<LateChangesView, String> {
-    let pool = crate::db::connect_vault(app).await?;
-    let vault_id = AppHost::of(app).active_vault_id()?;
+pub(crate) async fn late_changes(peers: &SyncServices) -> Result<LateChangesView, String> {
+    let pool = peers.vault().connect().await?;
+    let vault_id = peers.vault().vault_id()?;
     let engine = Engine::vault();
     let mut conn = pool
         .acquire()
@@ -207,8 +204,8 @@ pub(crate) async fn late_changes<R: Runtime>(
         .await
         .map_err(|error| format!("read late changes: {error}"))?;
     drop(conn);
-    let outbox = load_outbox(app).await?;
-    let names = crate::vault::devices::read(app)?;
+    let outbox = load_outbox(peers).await?;
+    let names = peers.device_names()?;
     Ok(late_views(
         &engine,
         changes,
@@ -218,11 +215,11 @@ pub(crate) async fn late_changes<R: Runtime>(
     ))
 }
 
-pub(super) async fn authorization<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn authorization(
+    peers: &SyncServices,
 ) -> Result<Option<AuthorizationView>, String> {
-    let pool = crate::db::connect_vault(app).await?;
-    let vault_id = AppHost::of(app).active_vault_id()?;
+    let pool = peers.vault().connect().await?;
+    let vault_id = peers.vault().vault_id()?;
     personal_authorization(&pool, &vault_id).await
 }
 
@@ -249,9 +246,10 @@ pub(crate) async fn personal_authorization(
         .map_err(|error| format!("read sync authorization: {error}"))
 }
 
-async fn load_outbox<R: Runtime>(app: &AppHandle<R>) -> Result<Outbox, String> {
-    let vault_id = AppHost::of(app).active_vault_id()?;
-    let path = AppHost::of(app)
+async fn load_outbox(peers: &SyncServices) -> Result<Outbox, String> {
+    let vault_id = peers.vault().vault_id()?;
+    let path = peers
+        .vault()
         .sync_files(&vault_id)?
         .space(&SpaceId::personal(&vault_id))
         .outbox_path();
@@ -260,8 +258,8 @@ async fn load_outbox<R: Runtime>(app: &AppHandle<R>) -> Result<Outbox, String> {
 
 /// Whether this desktop's admin key is the one the log names for it.
 #[cfg(desktop)]
-pub(super) async fn own_is_admin<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn own_is_admin(
+    peers: &SyncServices,
     vault_id: &str,
     view: &AuthorizationView,
     own: &str,
@@ -274,7 +272,7 @@ pub(super) async fn own_is_admin<R: Runtime>(
     if !enrolled_admin {
         return Ok(false);
     }
-    let Some(key) = super::stored_admin_key(app, vault_id).await? else {
+    let Some(key) = super::stored_admin_key(peers, vault_id).await? else {
         return Ok(false);
     };
     Ok(ganbaru_sync_replica::authority::is_admin(view, own, &key))
@@ -282,8 +280,8 @@ pub(super) async fn own_is_admin<R: Runtime>(
 
 /// Mobile devices are never admins.
 #[cfg(mobile)]
-pub(super) async fn own_is_admin<R: Runtime>(
-    _app: &AppHandle<R>,
+pub(super) async fn own_is_admin(
+    _peers: &SyncServices,
     _vault_id: &str,
     _view: &AuthorizationView,
     _own: &str,

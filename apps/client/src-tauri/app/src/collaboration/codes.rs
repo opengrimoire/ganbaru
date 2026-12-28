@@ -9,7 +9,7 @@
 //! contact and then issues an ordinary invitation through [`issue_invitation`], which checks
 //! the invite capability, the anchor, and the grant again.
 
-use super::commands::{capability_names, invitation_id_text, time_text};
+use super::invitations::{capability_names, invitation_id_text, time_text};
 use super::pass::{PassContext, deposit_to_address, sender_standing};
 use super::scoped::{
     InvitationOffer, InvitingDevice, ScopeRequest, ScopeTarget, anchors_space, deliver_invitation,
@@ -19,7 +19,7 @@ use super::waiting::{self, WaitingEntry, WaitingLedger};
 use super::{CollaborationError, CollaborationPass, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::requests::{check_pinned_key, pinned_card};
-use crate::people::store::{self as contact_store, ContactState, NewContact, TrustGrant};
+use crate::peers::{Collaboration, PeersStore, SyncServices};
 use chrono::{DateTime, Utc};
 use ganbaru_collaboration::limits::{MAX_INVITATION_LIFETIME_MS, MAX_TITLE_BYTES};
 use ganbaru_collaboration::{
@@ -28,12 +28,11 @@ use ganbaru_collaboration::{
     SignedInvitation, code_row, read_redemption, redemption_message, shows_name,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, SignedCard, TrustKind};
+use ganbaru_people::store::{self as contact_store, ContactState, NewContact, TrustGrant};
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
 use ganbaru_sync_contracts::{Capabilities, ScopeKind};
-use ganbaru_sync_replica::service::SyncRuntime;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
-use tauri::{AppHandle, Manager, Runtime, State};
 
 /// How long every code is signed to last: an invitation's lifetime, the longest a code may last.
 /// The expiry the person picks is kept on the issuing device and may end the code earlier.
@@ -1303,17 +1302,15 @@ pub(super) async fn redeliver_invitations(context: &PassContext<'_>) -> Result<b
 
 /// This desktop as the inviter, built from the person key, the vault's sync device keys, and
 /// the pairing identity, as the invitation command builds it.
-async fn inviting_device<R: Runtime>(
-    app: &AppHandle<R>,
+async fn inviting_device(
+    peers: &SyncServices,
     person: &PersonKeyPair,
     vault_id: &str,
     now_ms: i64,
 ) -> Result<(ganbaru_sync_contracts::DeviceKeyPair, InvitingParts), CollaborationError> {
-    let (device, encryption_key) = crate::sync::accepting_device_keys(app, vault_id).await?;
-    let (device_id, tls) = app
-        .state::<crate::sync::lan::pairing::PairingManager>()
-        .identity()?;
-    let certificate = super::commands::desktop_certificate(
+    let (device, encryption_key) = crate::sync::accepting_device_keys(peers, vault_id).await?;
+    let (device_id, tls) = peers.pairing().identity()?;
+    let certificate = super::invitations::desktop_certificate(
         person,
         device_id,
         &device,
@@ -1321,7 +1318,7 @@ async fn inviting_device<R: Runtime>(
         encryption_key,
         now_ms,
     )?;
-    let endpoints = crate::sync::lan::sync_listener_endpoints(app)?;
+    let endpoints = crate::sync::lan::sync_listener_endpoints(peers)?;
     Ok((
         device,
         InvitingParts {
@@ -1337,54 +1334,53 @@ struct InvitingParts {
     endpoints: Vec<String>,
 }
 
-pub(super) fn own_device_id<R: Runtime>(app: &AppHandle<R>) -> Result<String, CollaborationError> {
-    Ok(app
-        .state::<crate::sync::lan::pairing::PairingManager>()
-        .device_id()?)
+pub(super) fn own_device_id(peers: &SyncServices) -> Result<String, CollaborationError> {
+    Ok(peers.pairing().device_id()?)
 }
 
 pub(super) fn person_key(
-    identity: &crate::people::identity::LocalIdentity,
+    identity: &ganbaru_people::identity::LocalIdentity,
 ) -> Result<&PersonKeyPair, CollaborationError> {
     identity
         .signing_key()
         .map_err(|error| CollaborationError::KeyUnavailable(error.into_message()))
 }
 
-pub(super) async fn load_identity<R: Runtime>(
-    app: &AppHandle<R>,
+pub(super) async fn load_identity(
+    peers: &PeersStore,
     pool: &SqlitePool,
-) -> Result<crate::people::identity::LocalIdentity, CollaborationError> {
-    crate::people::load_identity(app, pool)
+) -> Result<ganbaru_people::identity::LocalIdentity, CollaborationError> {
+    peers
+        .person()
+        .load_identity(pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))
 }
 
-async fn own_card<R: Runtime>(
-    app: &AppHandle<R>,
-    identity: &crate::people::identity::LocalIdentity,
+async fn own_card(
+    peers: &SyncServices,
+    identity: &ganbaru_people::identity::LocalIdentity,
 ) -> Result<SignedCard, CollaborationError> {
-    crate::contacts::card::sign_local_card(app, identity)
+    crate::contacts::card::sign_local_card(peers, identity)
         .await
         .map_err(|error| CollaborationError::Failed(error.into_message()))
 }
 
 /// Issues an invitation code for the scope. Only the desktop that polls the person mailbox and
 /// anchors the space issues, since only it takes the redemption and issues the invitation.
-#[tauri::command]
-pub async fn collaboration_create_code<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_create_code(
+    peers: &SyncServices,
     request: CreateCodeRequest,
 ) -> Result<IssuedCodeView, CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
     let capabilities = parse_capabilities(&request.capabilities)?;
     let now_ms = Utc::now().timestamp_millis();
     let access_end_ms = super::scoped::parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = load_identity(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let identity = load_identity(peers, &pool).await?;
     let person = person_key(&identity)?;
-    let card = own_card(&app, &identity).await?;
-    let device_id = own_device_id(&app)?;
+    let card = own_card(peers, &identity).await?;
+    let device_id = own_device_id(peers)?;
     let offer = CodeOffer {
         target,
         title: request.title,
@@ -1402,7 +1398,7 @@ pub async fn collaboration_create_code<R: Runtime>(
         now_ms,
     )
     .await?;
-    emit_changed(&app);
+    emit_changed(peers);
     Ok(IssuedCodeView {
         id: code_id_text(&code.id),
         text: code.to_text(),
@@ -1414,31 +1410,28 @@ pub async fn collaboration_create_code<R: Runtime>(
 }
 
 /// The outstanding codes this device issued for a scope, oldest first.
-#[tauri::command]
-pub async fn collaboration_scope_codes<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_scope_codes(
+    peers: &SyncServices,
     request: ScopeCodesRequest,
 ) -> Result<Vec<ScopeCodeView>, CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let device_id = own_device_id(&app)?;
+    let pool = peers.vault().connect().await?;
+    let device_id = own_device_id(peers)?;
     scope_codes(&pool, &target, &device_id, Utc::now().timestamp_millis()).await
 }
 
 /// Revokes an outstanding code this device issued, so it can no longer be redeemed or
 /// approved.
-#[tauri::command]
-pub async fn collaboration_revoke_code<R: Runtime>(
-    app: AppHandle<R>,
-    pass: State<'_, CollaborationPass>,
+pub async fn collaboration_revoke_code(
+    peers: &Collaboration,
     request: RevokeCodeRequest,
 ) -> Result<(), CollaborationError> {
     let id = parse_code_id(&request.code_id)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let device_id = own_device_id(&app)?;
+    let pool = peers.vault().connect().await?;
+    let device_id = own_device_id(peers)?;
     let now_ms = Utc::now().timestamp_millis();
-    revoke_and_answer(&pool, &pass, &device_id, &id, now_ms).await?;
-    emit_changed(&app);
+    revoke_and_answer(&pool, peers.pass(), &device_id, &id, now_ms).await?;
+    emit_changed(peers);
     Ok(())
 }
 
@@ -1481,9 +1474,8 @@ pub(super) async fn revoke_scope_codes(
 
 /// Changes the access an outstanding code this device issued offers, and its expiry when the
 /// request names one, keeping the code.
-#[tauri::command]
-pub async fn collaboration_set_code_access<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_set_code_access(
+    peers: &SyncServices,
     request: SetCodeAccessRequest,
 ) -> Result<(), CollaborationError> {
     let id = parse_code_id(&request.code_id)?;
@@ -1493,10 +1485,10 @@ pub async fn collaboration_set_code_access<R: Runtime>(
         .as_deref()
         .map(parse_expiry_time)
         .transpose()?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = load_identity(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let identity = load_identity(peers, &pool).await?;
     let own = person_key(&identity)?.public_key();
-    let device_id = own_device_id(&app)?;
+    let device_id = own_device_id(peers)?;
     let now_ms = Utc::now().timestamp_millis();
     set_code_access(
         &pool,
@@ -1508,21 +1500,20 @@ pub async fn collaboration_set_code_access<R: Runtime>(
         now_ms,
     )
     .await?;
-    emit_changed(&app);
+    emit_changed(peers);
     Ok(())
 }
 
 /// Changes when an unused code this device issued stops working, keeping the code.
-#[tauri::command]
-pub async fn collaboration_set_code_expiry<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_set_code_expiry(
+    peers: &SyncServices,
     request: SetCodeExpiryRequest,
 ) -> Result<(), CollaborationError> {
     let id = parse_code_id(&request.code_id)?;
     let now_ms = Utc::now().timestamp_millis();
     let lifetime_ms = code_lifetime(request.expires_at.as_deref(), now_ms)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let device_id = own_device_id(&app)?;
+    let pool = peers.vault().connect().await?;
+    let device_id = own_device_id(peers)?;
     set_code_expiry(
         &pool,
         &device_id,
@@ -1531,45 +1522,42 @@ pub async fn collaboration_set_code_expiry<R: Runtime>(
         now_ms,
     )
     .await?;
-    emit_changed(&app);
+    emit_changed(peers);
     Ok(())
 }
 
 /// Redeems a pasted invitation code and sends the redemption to its inviter's mailbox.
-#[tauri::command]
-pub async fn collaboration_redeem_code<R: Runtime>(
-    app: AppHandle<R>,
-    pass: State<'_, CollaborationPass>,
+pub async fn collaboration_redeem_code(
+    peers: &Collaboration,
     request: RedeemCodeRequest,
 ) -> Result<RedeemedCodeView, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = load_identity(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let identity = load_identity(peers, &pool).await?;
     let person = person_key(&identity)?;
-    let card = own_card(&app, &identity).await?;
+    let card = own_card(peers, &identity).await?;
     let now = Utc::now();
-    let waiting = waiting::load(&app)?;
+    let waiting = waiting::load(peers)?;
     let redeemed = redeem_code(&pool, person, &card, &request.text, &waiting, now).await?;
     let now_ms = now.timestamp_millis();
-    let recorded = waiting::update(&app, now_ms, |ledger| {
+    let recorded = waiting::update(peers, now_ms, |ledger| {
         ledger.record(redeemed.code_id, redeemed.waiting, now_ms);
     });
     if let Err(error) = recorded {
         // The redemption is already on its way; only the trace that lists it as waiting is lost.
         eprintln!("collaboration: record the redeemed code: {error:?}");
     }
-    pass.wake();
-    emit_changed(&app);
+    peers.pass().wake();
+    emit_changed(peers);
     Ok(redeemed.view)
 }
 
 /// Redemptions of codes this device issued that wait for a decision.
-#[tauri::command]
-pub async fn collaboration_pending_approvals<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_pending_approvals(
+    peers: &SyncServices,
 ) -> Result<Vec<PendingApprovalView>, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = load_identity(&app, &pool).await?;
-    let device_id = own_device_id(&app)?;
+    let pool = peers.vault().connect().await?;
+    let identity = load_identity(peers, &pool).await?;
+    let device_id = own_device_id(peers)?;
     pending_approvals(
         &pool,
         &identity.public_key,
@@ -1582,21 +1570,20 @@ pub async fn collaboration_pending_approvals<R: Runtime>(
 /// Approves or declines a redemption. An approval issues the invitation to the redeemer, or
 /// takes the one an earlier approval issued, and sends it to their mailbox; a declined or
 /// dismissed redemption returns nothing.
-#[tauri::command]
-pub async fn collaboration_approve<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_approve(
+    peers: &Collaboration,
     request: CodeAnswerRequest,
 ) -> Result<Option<CodeInvitationView>, CollaborationError> {
     let id = parse_code_id(&request.code_id)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = load_identity(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let identity = load_identity(peers, &pool).await?;
     let person = person_key(&identity)?;
-    let device_id = own_device_id(&app)?;
+    let device_id = own_device_id(peers)?;
     let now = Utc::now();
     let now_ms = now.timestamp_millis();
     let issue = async |redeemer: PersonPublicKey, offer: CodeOffer| {
-        let vault_id = crate::vault::active_vault_id(&app)?;
-        let (device, parts) = inviting_device(&app, person, &vault_id, now_ms).await?;
+        let vault_id = peers.vault().vault_id()?;
+        let (device, parts) = inviting_device(peers, person, &vault_id, now_ms).await?;
         let invitation_offer = InvitationOffer {
             target: offer.target,
             invitee: redeemer,
@@ -1612,7 +1599,7 @@ pub async fn collaboration_approve<R: Runtime>(
         };
         issue_invitation(
             &pool,
-            app.state::<SyncRuntime>().inner(),
+            peers.runtime(),
             &vault_id,
             &invitation_offer,
             inviter,
@@ -1635,8 +1622,8 @@ pub async fn collaboration_approve<R: Runtime>(
         deliver,
     )
     .await;
-    emit_changed(&app);
-    app.state::<super::CollaborationPass>().wake();
+    emit_changed(peers);
+    peers.pass().wake();
     Ok(approved?.map(|approved| CodeInvitationView {
         id: invitation_id_text(&approved.invitation.invitation.id),
         expires_at: time_text(approved.invitation.invitation.expires_at_ms),

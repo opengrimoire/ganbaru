@@ -16,6 +16,7 @@ pub(crate) mod receiver;
 pub(crate) mod snapshot;
 pub(crate) mod transport;
 
+use crate::peers::{PeersStore, SyncServices};
 #[cfg(target_os = "linux")]
 use ganbaru_sync_network::network_access;
 pub(crate) use ganbaru_sync_network::{pairing, protocol};
@@ -29,17 +30,17 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 #[cfg(desktop)]
 use std::net::SocketAddr;
+use std::path::PathBuf;
 #[cfg(desktop)]
 use std::sync::Mutex;
-use tauri::{Manager, Runtime};
 
 #[cfg(desktop)]
 pub(crate) use protocol::sha256_file;
 
-pub(crate) fn current_compatibility<R: Runtime>(app: &tauri::AppHandle<R>) -> SyncCompatibility {
+pub(crate) fn current_compatibility(peers: &PeersStore) -> SyncCompatibility {
     let schema = Sha256::digest(ganbaru_db::migration_set_identity_material());
     SyncCompatibility {
-        app_version: app.package_info().version.to_string(),
+        app_version: peers.app_version().to_string(),
         database_schema_sha256: format!("{schema:x}"),
     }
 }
@@ -120,9 +121,9 @@ pub(crate) struct PairingStatus {
 impl CoordinatorLifecycle {
     /// Starts the coordinator on every local address at `port` unless it already runs, and
     /// returns the port it listens on.
-    async fn start_on<R: Runtime>(
+    async fn start_on(
         &self,
-        app: tauri::AppHandle<R>,
+        peers: SyncServices,
         manager: PairingManager,
         port: u16,
     ) -> Result<u16, String> {
@@ -132,8 +133,8 @@ impl CoordinatorLifecycle {
         // The member listener holds the same port while this desktop was an enrolled member. Its
         // lock stays held until the coordinator records its port, so a pass cannot start the
         // member listener again in between.
-        let member_app = app.clone();
-        let member = member_app.state::<MemberListenerLifecycle>();
+        let member_peers = peers.clone();
+        let member = member_peers.member_listener();
         let mut member_runtime = member.runtime.lock().await;
         member.stop_locked(&mut member_runtime).await;
         let listener = transport::CoordinatorListener::bind(port)
@@ -148,30 +149,28 @@ impl CoordinatorLifecycle {
             coordinator: Some(requests.clone()),
             contacts: Some(contacts),
             hub: Some(
-                crate::sync::sync_hub(&app)
-                    .with_contact(hub_contact_source(app.clone(), manager.clone(), port))
-                    .with_peer_hints(crate::sync::peer_hints(app.clone())),
+                crate::sync::sync_hub(&peers)
+                    .with_contact(hub_contact_source(peers.clone(), manager.clone(), port))
+                    .with_peer_hints(crate::sync::peer_hints(peers.clone())),
             ),
-            enrollment_sealer: Some(crate::sync::enrollment_sealer(&app)),
-            approvals: app
-                .state::<enrollment_approval::EnrollmentApprovals>()
-                .inner()
-                .clone(),
-            admission: lan_admission(&app, port)?,
-            quarantined: Some(crate::sync::quarantined_devices(&app)),
-            log_admission: Some(crate::sync::log_admission_source(&app)),
-            chat_live: crate::chat::handles::try_runs(&app).map(|runs| {
-                crate::chat::live_execution::chat_live_routes(
+            enrollment_sealer: Some(crate::sync::enrollment_sealer(&peers)),
+            approvals: peers.approvals().clone(),
+            admission: lan_admission(&peers, port)?,
+            quarantined: Some(crate::sync::quarantined_devices(&peers)),
+            log_admission: Some(crate::sync::log_admission_source(&peers)),
+            chat_live: peers.chat().map(|runs| {
+                ganbaru_chat_services::live_execution::chat_live_routes(
                     runs,
-                    crate::sync::member_admission_source(&app),
+                    crate::sync::member_admission_source(&peers),
                 )
             }),
         };
-        tauri::async_runtime::spawn(contact_requests::run(app.clone(), contact_receiver));
-        let advertiser_app = app.clone();
-        tauri::async_runtime::spawn(coordinator::run(app, manager.clone(), request_receiver));
+        let tasks = peers.vault().runtime().clone();
+        tasks.spawn(contact_requests::run(peers.clone(), contact_receiver));
+        let advertiser_peers = peers.clone();
+        tasks.spawn(coordinator::run(peers, manager.clone(), request_receiver));
         let advertiser_manager = manager.clone();
-        tauri::async_runtime::spawn(transport::serve_with_coordinator(
+        tasks.spawn(transport::serve_with_coordinator(
             listener, manager, services, receiver,
         ));
         let mut runtime = self
@@ -187,7 +186,7 @@ impl CoordinatorLifecycle {
             shutdown,
             requests,
             _advertiser: discovery::Advertiser::spawn(
-                advertiser_app,
+                PeersStore::clone(&advertiser_peers),
                 advertiser_manager,
                 port,
                 discovery::AdvertiserRole::Coordinator,
@@ -234,48 +233,46 @@ impl CoordinatorLifecycle {
 
 /// Loads pairing state. A failure disables pairing for this run instead of aborting startup, and
 /// pairing commands report why.
-pub(crate) fn initialize<R: Runtime>(app: &tauri::AppHandle<R>) {
-    let Err(error) = initialize_pairing(app) else {
+pub(crate) fn initialize(pairing: &PairingManager, config_dir: Result<PathBuf, String>) {
+    let Err(error) = config_dir.and_then(|dir| initialize_pairing(pairing, dir)) else {
         return;
     };
     eprintln!("device pairing is disabled: {error}");
-    if let Err(disable_error) = app.state::<PairingManager>().disable(error) {
+    if let Err(disable_error) = pairing.disable(error) {
         eprintln!("disable device pairing: {disable_error}");
     }
 }
 
-fn initialize_pairing<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("find app config directory: {error}"))?;
+#[cfg_attr(mobile, allow(unused_variables))]
+fn initialize_pairing(pairing: &PairingManager, config_dir: PathBuf) -> Result<(), String> {
     // On mobile the managed manager is the process one, which a headless sync pass may have
     // loaded first.
     #[cfg(mobile)]
-    return crate::vault::process_managers::process_managers().load_pairing(&config_dir);
+    return ganbaru_vault::process_managers::process_managers().load_pairing(&config_dir);
     #[cfg(desktop)]
     {
-        let pairing = app.state::<PairingManager>();
         pairing.set_identity_key_store(std::sync::Arc::new(key_store::KeyringIdentityKeyStore))?;
         pairing.set_identity_replacement_guard(
-            crate::vault::identity_guard::identity_replacement_guard(&config_dir),
+            ganbaru_vault::identity_guard::identity_replacement_guard(&config_dir),
         )?;
         let device_id = pairing.initialize(config_dir.clone())?;
-        crate::vault::record_device_id_in(&config_dir, &device_id)
+        ganbaru_vault::record_device_id_in(&config_dir, &device_id)
     }
 }
 
 /// Starts the desktop's sync listening at launch. Deciding whether the coordinator listens opens
 /// the vault, so it runs in a task and `setup` returns while the webview boots.
 #[cfg(desktop)]
-pub(crate) fn start_desktop(app: &tauri::AppHandle) -> Result<(), String> {
-    if app.state::<PairingManager>().coordinator_pin()?.is_some() {
-        receiver::start_enrollment_reconciliation(app.clone());
+pub(crate) fn start_desktop(peers: &SyncServices) -> Result<(), String> {
+    if peers.pairing().coordinator_pin()?.is_some() {
+        receiver::start_enrollment_reconciliation(peers);
         return Ok(());
     }
-    let app = app.clone();
+    let peers = peers.clone();
+    let tasks = peers.vault().runtime().clone();
     spawn_logged(
-        async move { start_desktop_when_reachable(&app).await },
+        &tasks,
+        async move { start_desktop_when_reachable(&peers).await },
         "sync coordinator is unavailable",
     );
     Ok(())
@@ -284,10 +281,11 @@ pub(crate) fn start_desktop(app: &tauri::AppHandle) -> Result<(), String> {
 /// Runs `task` in the background and logs its error with `context`.
 #[cfg(desktop)]
 fn spawn_logged(
+    tasks: &tokio::runtime::Handle,
     task: impl Future<Output = Result<(), String>> + Send + 'static,
     context: &'static str,
-) -> tauri::async_runtime::JoinHandle<()> {
-    tauri::async_runtime::spawn(async move {
+) -> tokio::task::JoinHandle<()> {
+    tasks.spawn(async move {
         if let Err(error) = task.await {
             eprintln!("{context}: {error}");
         }
@@ -309,20 +307,18 @@ fn coordinator_needed_at_launch(
 /// Starts the coordinator when enrolled devices, a transfer, or a contact card may already be
 /// trying to reach it. Runs at launch and after another vault becomes active.
 #[cfg(desktop)]
-pub(crate) async fn start_desktop_when_reachable<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<(), String> {
-    let manager = app.state::<PairingManager>().inner().clone();
+pub(crate) async fn start_desktop_when_reachable(peers: &SyncServices) -> Result<(), String> {
+    let manager = peers.pairing().clone();
     if manager.coordinator_pin()?.is_some() {
         return Ok(());
     }
     let needed = coordinator_needed_at_launch(
         !manager.enrolled_peers()?.is_empty(),
         manager.has_pending_transfer()?,
-        crate::contacts::person_identity_exists(app).await,
+        crate::contacts::person_identity_exists(peers).await,
     );
     if needed {
-        ensure_desktop_coordinator(app).await?;
+        ensure_desktop_coordinator(peers).await?;
     }
     Ok(())
 }
@@ -330,16 +326,17 @@ pub(crate) async fn start_desktop_when_reachable<R: Runtime>(
 /// Starts the coordinator on every local address unless it already runs, and returns the port it
 /// listens on. A device enrolled with another coordinator never coordinates, so it gets `None`.
 #[cfg(desktop)]
-pub(crate) async fn ensure_desktop_coordinator<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn ensure_desktop_coordinator(
+    peers: &SyncServices,
 ) -> Result<Option<u16>, String> {
-    let manager = app.state::<PairingManager>().inner().clone();
+    let manager = peers.pairing().clone();
     if manager.coordinator_pin()?.is_some() {
         return Ok(None);
     }
-    let port = coordinator_port(&app.config().identifier);
-    app.state::<CoordinatorLifecycle>()
-        .start_on(app.clone(), manager, port)
+    let port = peers.coordinator_port();
+    peers
+        .coordinator()
+        .start_on(peers.clone(), manager, port)
         .await
         .map(Some)
 }
@@ -359,7 +356,7 @@ struct MemberListenerRuntime {
     vault_id: String,
     port: u16,
     shutdown: tokio::sync::oneshot::Sender<()>,
-    served: tauri::async_runtime::JoinHandle<()>,
+    served: tokio::task::JoinHandle<()>,
     /// Advertises the listener over DNS-SD until the runtime is dropped. Phones never advertise.
     #[cfg(desktop)]
     _advertiser: discovery::Advertiser,
@@ -406,13 +403,11 @@ impl MemberListenerLifecycle {
 /// The endpoints the sync listener of this desktop is reachable at now: the coordinator's while
 /// it runs, else the member listener's, else none.
 #[cfg(desktop)]
-pub(crate) fn sync_listener_endpoints<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<Vec<String>, String> {
-    let port = match app.state::<CoordinatorLifecycle>().port()? {
+pub(crate) fn sync_listener_endpoints(peers: &SyncServices) -> Result<Vec<String>, String> {
+    let port = match peers.coordinator().port()? {
         Some(port) => port,
-        None => match app
-            .state::<MemberListenerLifecycle>()
+        None => match peers
+            .member_listener()
             .port
             .load(std::sync::atomic::Ordering::Relaxed)
         {
@@ -426,11 +421,9 @@ pub(crate) fn sync_listener_endpoints<R: Runtime>(
 /// Keeps the member listener of the pinned vault running while this device is an enrolled member,
 /// and returns the endpoints it is reachable at. A device without a coordinator pin stops it,
 /// since it either coordinates the vault itself or is not enrolled.
-pub(crate) async fn ensure_member_listener<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<Vec<String>, String> {
-    let lifecycle = app.state::<MemberListenerLifecycle>();
-    let manager = app.state::<PairingManager>().inner().clone();
+pub(crate) async fn ensure_member_listener(peers: &SyncServices) -> Result<Vec<String>, String> {
+    let lifecycle = peers.member_listener();
+    let manager = peers.pairing().clone();
     // The coordinator takes the same lock while it binds the port, so this check holds until
     // the listener below is recorded.
     let mut runtime = lifecycle.runtime.lock().await;
@@ -439,13 +432,13 @@ pub(crate) async fn ensure_member_listener<R: Runtime>(
         return Ok(Vec::new());
     };
     #[cfg(desktop)]
-    if app.state::<CoordinatorLifecycle>().port()?.is_some() {
+    if peers.coordinator().port()?.is_some() {
         lifecycle.stop_locked(&mut runtime).await;
         return Ok(Vec::new());
     }
     if let Some(running) = runtime.as_ref()
         && running.vault_id == pin.vault_id
-        && !running.served.inner().is_finished()
+        && !running.served.is_finished()
     {
         return Ok(local_addresses::reported_endpoints(running.port));
     }
@@ -453,41 +446,44 @@ pub(crate) async fn ensure_member_listener<R: Runtime>(
         let _ = stale.shutdown.send(());
         let _ = stale.served.await;
     }
-    let port = coordinator_port(&app.config().identifier);
+    let port = peers.coordinator_port();
     let listener = transport::CoordinatorListener::bind(port)
         .map_err(|error| format!("bind member sync listener: {error}"))?;
     let port = listener
         .port()
         .map_err(|error| format!("read member sync listener port: {error}"))?;
     let services = transport::MemberServices {
-        hub: crate::sync::member_hub(app)
-            .with_contact(hub_contact_source(app.clone(), manager.clone(), port))
-            .with_peer_hints(crate::sync::peer_hints(app.clone())),
-        admission: crate::sync::member_admission_source(app),
-        lan: lan_admission(app, port)?,
+        hub: crate::sync::member_hub(peers)
+            .with_contact(hub_contact_source(peers.clone(), manager.clone(), port))
+            .with_peer_hints(crate::sync::peer_hints(peers.clone())),
+        admission: crate::sync::member_admission_source(peers),
+        lan: lan_admission(peers, port)?,
         #[cfg(desktop)]
         bundles: Some(transport::MemberBundles::new(
-            snapshot::member_snapshot_preparer(app.clone(), manager.clone()),
+            snapshot::member_snapshot_preparer(peers.clone(), manager.clone()),
         )),
         #[cfg(desktop)]
-        chat_live: crate::chat::handles::try_runs(app).map(|runs| {
-            crate::chat::live_execution::chat_live_routes(
+        chat_live: peers.chat().map(|runs| {
+            ganbaru_chat_services::live_execution::chat_live_routes(
                 runs,
-                crate::sync::member_admission_source(app),
+                crate::sync::member_admission_source(peers),
             )
         }),
     };
     let (shutdown, receiver) = tokio::sync::oneshot::channel();
     #[cfg(desktop)]
     let advertiser = discovery::Advertiser::spawn(
-        app.clone(),
+        PeersStore::clone(peers),
         manager.clone(),
         port,
         discovery::AdvertiserRole::Member,
     );
-    let served = tauri::async_runtime::spawn(transport::serve_member_listener(
-        listener, manager, services, receiver,
-    ));
+    let served = peers
+        .vault()
+        .runtime()
+        .spawn(transport::serve_member_listener(
+            listener, manager, services, receiver,
+        ));
     *runtime = Some(MemberListenerRuntime {
         vault_id: pin.vault_id,
         port,
@@ -503,22 +499,20 @@ pub(crate) async fn ensure_member_listener<R: Runtime>(
 }
 
 #[cfg(desktop)]
-#[tauri::command]
-pub(crate) async fn sync_create_pairing_invitation<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub(crate) async fn sync_create_pairing_invitation(
+    peers: &SyncServices,
 ) -> Result<PairingInvitationView, String> {
-    let manager = app.state::<PairingManager>().inner().clone();
-    let Some(port) = ensure_desktop_coordinator(&app).await? else {
+    let manager = peers.pairing().clone();
+    let Some(port) = ensure_desktop_coordinator(peers).await? else {
         return Err("an enrolled client device cannot coordinate additional devices".to_string());
     };
     let endpoint = SocketAddr::new(local_addresses::preferred_invitation_address()?, port);
     // A device waiting with the replaced invitation can no longer be approved.
-    app.state::<enrollment_approval::EnrollmentApprovals>()
-        .cancel();
+    peers.approvals().cancel();
     let invitation = manager.create_invitation(
         endpoint,
-        crate::vault::active_vault_id(&app)?,
-        current_compatibility(&app),
+        peers.vault().vault_id()?,
+        current_compatibility(peers),
         protocol::unix_time_ms(),
     )?;
     let encoded = encode_invitation(&invitation)?;
@@ -528,21 +522,15 @@ pub(crate) async fn sync_create_pairing_invitation<R: Runtime>(
         endpoint: endpoint.to_string(),
         expires_at_ms: invitation.expires_at_ms,
         #[cfg(target_os = "linux")]
-        network_access: network_access_status_for_port(&app, port)?,
+        network_access: network_access_status_for_port(peers, port)?,
     })
 }
 
 /// Admission for a coordinator listening on `port`: on Linux, LAN peers are served only on
 /// networks where the user confirmed the firewall rules for the address they reached.
 #[cfg(target_os = "linux")]
-fn lan_admission<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    port: u16,
-) -> Result<transport::LanAdmission, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("find app config directory: {error}"))?;
+fn lan_admission(peers: &PeersStore, port: u16) -> Result<transport::LanAdmission, String> {
+    let config_dir = peers.vault().config_dir().to_path_buf();
     Ok(transport::LanAdmission::deciding(move |local| {
         ganbaru_sync_network::network_access::admits_lan_peers(
             &config_dir,
@@ -556,8 +544,8 @@ fn lan_admission<R: Runtime>(
 /// What the sync hub of a desktop listening on `port` reports to enrolled devices: its current
 /// listener endpoints under its own device id, refreshed at most every few seconds, then the
 /// peer book's other members.
-fn hub_contact_source<R: Runtime>(
-    app: tauri::AppHandle<R>,
+fn hub_contact_source(
+    peers: SyncServices,
     manager: PairingManager,
     port: u16,
 ) -> crate::sync::hub::HubContactSource {
@@ -576,7 +564,7 @@ fn hub_contact_source<R: Runtime>(
                 observed_ms,
             })
             .collect();
-        let book = crate::sync::read_peer_book(&app, vault_id);
+        let book = crate::sync::read_peer_book(&peers, vault_id);
         Ok(crate::sync::hub::HubContact {
             members: crate::sync::reported_members(&device_id, own, &book),
         })
@@ -586,54 +574,48 @@ fn hub_contact_source<R: Runtime>(
 /// Admission for a coordinator listening on `port`. Only Linux keeps per-network firewall rules,
 /// so other desktops serve every LAN peer.
 #[cfg(not(target_os = "linux"))]
-fn lan_admission<R: Runtime>(
-    _app: &tauri::AppHandle<R>,
-    _port: u16,
-) -> Result<transport::LanAdmission, String> {
+fn lan_admission(_peers: &PeersStore, _port: u16) -> Result<transport::LanAdmission, String> {
     Ok(transport::LanAdmission::default())
 }
 
 #[cfg(target_os = "linux")]
-#[tauri::command]
-pub(crate) async fn sync_grant_network_access<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub(crate) async fn sync_grant_network_access(
+    peers: &SyncServices,
 ) -> Result<network_access::NetworkAccessStatus, String> {
-    let port = listening_port(&app)?
+    let port = listening_port(peers)?
         .ok_or_else(|| "neither the coordinator nor the member listener is running".to_string())?;
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("find app config directory: {error}"))?;
-    let status = tauri::async_runtime::spawn_blocking(move || {
-        network_access::grant(
-            &config_dir,
-            &local_addresses::reported_interface_addresses(),
-            port,
-        )
-    })
-    .await
-    .map_err(|error| format!("authorize Linux network access: {error}"))?;
-    crate::sync::firewall_changed(&app);
+    let config_dir = peers.vault().config_dir().to_path_buf();
+    let status = peers
+        .vault()
+        .runtime()
+        .spawn_blocking(move || {
+            network_access::grant(
+                &config_dir,
+                &local_addresses::reported_interface_addresses(),
+                port,
+            )
+        })
+        .await
+        .map_err(|error| format!("authorize Linux network access: {error}"))?;
+    crate::sync::firewall_changed(peers);
     status
 }
 
 #[cfg(target_os = "linux")]
-#[tauri::command]
-pub(crate) async fn sync_revoke_network_access<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub(crate) async fn sync_revoke_network_access(
+    peers: &SyncServices,
 ) -> Result<network_access::NetworkAccessStatus, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("find app config directory: {error}"))?;
-    let status = tauri::async_runtime::spawn_blocking(move || network_access::revoke(&config_dir))
+    let config_dir = peers.vault().config_dir().to_path_buf();
+    let status = peers
+        .vault()
+        .runtime()
+        .spawn_blocking(move || network_access::revoke(&config_dir))
         .await
         .map_err(|error| format!("revoke Linux network access: {error}"))?;
-    crate::sync::firewall_changed(&app);
+    crate::sync::firewall_changed(peers);
     status
 }
 
-#[tauri::command]
 pub(crate) fn sync_decode_pairing_qr(
     width: usize,
     height: usize,
@@ -644,24 +626,23 @@ pub(crate) fn sync_decode_pairing_qr(
     encode_invitation(&invitation)
 }
 
-#[tauri::command]
 pub(crate) async fn sync_enroll(
-    app: tauri::AppHandle,
+    peers: &SyncServices,
     invitation: String,
     device_label: String,
 ) -> Result<(), String> {
     let invitation = decode_invitation(&invitation, protocol::unix_time_ms())?;
-    protocol::ensure_compatible(&current_compatibility(&app), &invitation.compatibility)?;
-    let manager = app.state::<PairingManager>().inner().clone();
+    protocol::ensure_compatible(&current_compatibility(peers), &invitation.compatibility)?;
+    let manager = peers.pairing().clone();
     manager.ensure_enrollment_target(&invitation)?;
     let device_kind = if cfg!(mobile) {
         protocol::DeviceKind::Phone
     } else {
         protocol::DeviceKind::Computer
     };
-    let sync_device_key = crate::sync::ensure_device_key(&app, &invitation.vault_id).await?;
+    let sync_device_key = crate::sync::ensure_device_key(peers, &invitation.vault_id).await?;
     #[cfg(desktop)]
-    let sync_admin_key = Some(crate::sync::ensure_admin_key(&app, &invitation.vault_id).await?);
+    let sync_admin_key = Some(crate::sync::ensure_admin_key(peers, &invitation.vault_id).await?);
     #[cfg(mobile)]
     let sync_admin_key: Option<ganbaru_sync_contracts::AdminPublicKey> = None;
     transport::enroll(
@@ -675,29 +656,27 @@ pub(crate) async fn sync_enroll(
     .await?;
     #[cfg(desktop)]
     {
-        app.state::<CoordinatorLifecycle>().stop();
-        receiver::start_enrollment_reconciliation(app.clone());
+        peers.coordinator().stop();
+        receiver::start_enrollment_reconciliation(peers);
     }
     Ok(())
 }
 
 /// Code this device shows while it enrolls with the invitation. The coordinator shows the same
 /// code only for a request signed with this device's certificate.
-#[tauri::command]
 pub(crate) fn sync_enrollment_code(
-    app: tauri::AppHandle,
+    peers: &SyncServices,
     invitation: String,
 ) -> Result<String, String> {
     let invitation = decode_invitation(&invitation, protocol::unix_time_ms())?;
-    let certificate = app.state::<PairingManager>().certificate()?;
+    let certificate = peers.pairing().certificate()?;
     Ok(pairing::enrollment_code(&invitation, certificate.as_ref()))
 }
 
 /// Answers the enrollment waiting on this coordinator.
 #[cfg(desktop)]
-#[tauri::command]
 pub(crate) fn sync_respond_enrollment(
-    app: tauri::AppHandle,
+    peers: &SyncServices,
     request_id: String,
     approve: bool,
 ) -> Result<(), String> {
@@ -706,11 +685,9 @@ pub(crate) fn sync_respond_enrollment(
     } else {
         enrollment_approval::EnrollmentDecision::Declined
     };
-    app.state::<enrollment_approval::EnrollmentApprovals>()
-        .decide(&request_id, decision)
+    peers.approvals().decide(&request_id, decision)
 }
 
-#[tauri::command]
 pub(crate) fn sync_suggested_device_name() -> String {
     suggested_device_label()
 }
@@ -765,10 +742,21 @@ fn system_computer_name() -> Vec<String> {
 /// The computer name from the Sharing settings.
 #[cfg(all(desktop, target_os = "macos"))]
 fn system_computer_name() -> Vec<String> {
-    crate::system_command::fixed_command_output("scutil", &["--get", "ComputerName"], 1024)
-        .ok()
+    COMPUTER_NAME
+        .get()
+        .and_then(|read| read())
         .into_iter()
         .collect()
+}
+
+/// Reads the computer name with a system command, which the host runs within its bounds.
+#[cfg(target_os = "macos")]
+static COMPUTER_NAME: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+
+/// Sets how this process reads the computer name. Only the first call counts.
+#[cfg(target_os = "macos")]
+pub(crate) fn supply_computer_name(read: fn() -> Option<String>) {
+    let _ = COMPUTER_NAME.set(read);
 }
 
 /// Windows names the computer in `COMPUTERNAME`, which the caller reads.
@@ -816,22 +804,17 @@ fn normalized_device_label(label: &str) -> Option<String> {
         .then(|| label.to_string())
 }
 
-#[tauri::command]
-pub(crate) fn sync_pairing_status<R: Runtime>(
-    app: tauri::AppHandle<R>,
-) -> Result<PairingStatus, String> {
-    let manager = app.state::<PairingManager>();
+pub(crate) fn sync_pairing_status(peers: &SyncServices) -> Result<PairingStatus, String> {
+    let manager = peers.pairing();
     let device_id = manager.device_id()?;
     let coordinator = manager.coordinator_pin()?;
-    let vault_id = status_vault_id(coordinator.as_ref(), || {
-        crate::vault::active_vault_id(&app).ok()
-    });
-    let peers = match vault_id.as_deref() {
+    let vault_id = status_vault_id(coordinator.as_ref(), || peers.vault().vault_id().ok());
+    let enrolled_peers = match vault_id.as_deref() {
         Some(vault_id) => manager.enrolled_peers_for(vault_id)?,
         None => Vec::new(),
     };
-    let peer = peers.first();
-    let mut devices = peers
+    let peer = enrolled_peers.first();
+    let mut devices = enrolled_peers
         .iter()
         .map(|peer| EnrolledDeviceView {
             device_id: peer.device_id.clone(),
@@ -854,12 +837,12 @@ pub(crate) fn sync_pairing_status<R: Runtime>(
         }
     }
     #[cfg(target_os = "linux")]
-    let network_access = desktop_network_access_status(&app)?;
+    let network_access = desktop_network_access_status(peers)?;
     Ok(PairingStatus {
         device_id,
-        enrolled: !peers.is_empty() || coordinator.is_some(),
+        enrolled: !enrolled_peers.is_empty() || coordinator.is_some(),
         server_sync: match vault_id.as_deref() {
-            Some(vault_id) => crate::sync::sync_files(&app, vault_id)?
+            Some(vault_id) => crate::sync::sync_files(peers, vault_id)?
                 .server_sync_path()
                 .exists(),
             None => false,
@@ -880,14 +863,13 @@ pub(crate) fn sync_pairing_status<R: Runtime>(
             .map(|coordinator| coordinator.current_endpoint().to_string()),
         vault_id,
         revoked_by_coordinator: manager.revoked_by_coordinator()?,
-        replica_ready: manager.replica_ready()? || !peers.is_empty(),
+        replica_ready: manager.replica_ready()? || !enrolled_peers.is_empty(),
         can_invite: cfg!(desktop) && coordinator.is_none(),
-        untouched_starter_vault: crate::vault::untouched_starter_vault(&app)?,
+        untouched_starter_vault: cfg!(mobile)
+            && ganbaru_vault::active_vault_is_untouched_starter_in(peers.vault().config_dir())?,
         identity_lost: manager.identity_lost()?,
         #[cfg(desktop)]
-        pending_enrollment: app
-            .state::<enrollment_approval::EnrollmentApprovals>()
-            .pending()?,
+        pending_enrollment: peers.approvals().pending()?,
         #[cfg(desktop)]
         last_completed_copy: manager
             .completed_activation()?
@@ -912,11 +894,11 @@ fn status_vault_id(
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn desktop_network_access_status<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn desktop_network_access_status(
+    peers: &SyncServices,
 ) -> Result<network_access::NetworkAccessStatus, String> {
-    match listening_port(app)? {
-        Some(port) => network_access_status_for_port(app, port),
+    match listening_port(peers)? {
+        Some(port) => network_access_status_for_port(peers, port),
         None => Ok(network_access::not_required()),
     }
 }
@@ -924,39 +906,37 @@ pub(crate) fn desktop_network_access_status<R: Runtime>(
 /// The port this desktop's sync listener holds: the coordinator's, otherwise the member
 /// listener's. Both get the same scoped rules on the same port.
 #[cfg(target_os = "linux")]
-fn listening_port<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<Option<u16>, String> {
-    Ok(app
-        .state::<CoordinatorLifecycle>()
+fn listening_port(peers: &SyncServices) -> Result<Option<u16>, String> {
+    Ok(peers
+        .coordinator()
         .port()?
-        .or_else(|| app.state::<MemberListenerLifecycle>().port()))
+        .or_else(|| peers.member_listener().port()))
 }
 
 /// Firewall state of the member listener, `None` while this desktop coordinates or the member
 /// listener is not running.
 #[cfg(target_os = "linux")]
-pub(crate) fn member_network_access_state<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn member_network_access_state(
+    peers: &SyncServices,
 ) -> Result<Option<network_access::NetworkAccessState>, String> {
-    if app.state::<CoordinatorLifecycle>().port()?.is_some() {
+    if peers.coordinator().port()?.is_some() {
         return Ok(None);
     }
-    app.state::<MemberListenerLifecycle>()
+    peers
+        .member_listener()
         .port()
-        .map(|port| network_access_status_for_port(app, port).map(|status| status.state()))
+        .map(|port| network_access_status_for_port(peers, port).map(|status| status.state()))
         .transpose()
 }
 
 /// Firewall status for peers dialing any endpoint this coordinator reports on `port`, over IPv4
 /// and IPv6.
 #[cfg(target_os = "linux")]
-fn network_access_status_for_port<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+fn network_access_status_for_port(
+    peers: &PeersStore,
     port: u16,
 ) -> Result<network_access::NetworkAccessStatus, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("find app config directory: {error}"))?;
+    let config_dir = peers.vault().config_dir().to_path_buf();
     Ok(network_access::status(
         &config_dir,
         &local_addresses::reported_interface_addresses(),
@@ -964,7 +944,9 @@ fn network_access_status_for_port<R: Runtime>(
     ))
 }
 
-fn coordinator_port(identifier: &str) -> u16 {
+/// The port that sync listens on in the app with this bundle `identifier`. Development builds have
+/// their own.
+pub(crate) fn coordinator_port(identifier: &str) -> u16 {
     if identifier.ends_with(".dev") {
         DEVELOPMENT_COORDINATOR_PORT
     } else {
@@ -972,12 +954,8 @@ fn coordinator_port(identifier: &str) -> u16 {
     }
 }
 
-#[tauri::command]
-pub(crate) fn sync_leave<R: Runtime>(
-    app: tauri::AppHandle<R>,
-    device_id: String,
-) -> Result<(), String> {
-    let manager = app.state::<PairingManager>();
+pub(crate) fn sync_leave(peers: &SyncServices, device_id: String) -> Result<(), String> {
+    let manager = peers.pairing();
     manager.ensure_can_leave()?;
     let is_coordinator = manager
         .coordinator_pin()?
@@ -987,16 +965,15 @@ pub(crate) fn sync_leave<R: Runtime>(
     }
     manager.remove_device(&device_id)?;
     // The next pass removes the device from the vault's sync space.
-    app.state::<crate::sync::SyncRuntime>().sync_now();
+    peers.runtime().sync_now();
     Ok(())
 }
 
 /// Keeps this device's copy of the synced vault as a vault of its own, for when its coordinator
 /// is gone for good: it forgets the coordinator and every enrolled peer, and its copy stays as it
 /// is, writable like any vault.
-#[tauri::command]
-pub(crate) fn sync_recover_local_copy<R: Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
-    let manager = app.state::<PairingManager>();
+pub(crate) fn sync_recover_local_copy(peers: &SyncServices) -> Result<(), String> {
+    let manager = peers.pairing();
     manager.ensure_can_leave()?;
     if manager.coordinator_pin()?.is_none() {
         return Err("this device is not enrolled with a coordinator".to_string());
@@ -1064,7 +1041,9 @@ mod tests {
     fn the_launch_start_returns_before_its_task_runs() {
         let (open, opened) = std::sync::mpsc::channel::<()>();
         let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let runtime = tokio::runtime::Runtime::new().expect("start a runtime");
         let task = spawn_logged(
+            runtime.handle(),
             async move {
                 let _ = released.await;
                 open.send(()).map_err(|error| error.to_string())
@@ -1076,7 +1055,7 @@ mod tests {
             "the caller returns while the task still waits for the vault"
         );
         release.send(()).expect("the task waits");
-        tauri::async_runtime::block_on(task).expect("the task ends");
+        runtime.block_on(task).expect("the task ends");
         opened.try_recv().expect("the task ran to its end");
     }
 

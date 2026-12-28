@@ -429,7 +429,7 @@ async fn issuing_needs_the_mailbox_device_and_the_invite_capability() {
 
 /// A certificate `person` signs for `device`, as the issue command builds one.
 fn certificate(person: &PersonKeyPair, device: &DeviceKeyPair) -> SignedDeviceCertificate {
-    crate::collaboration::commands::desktop_certificate(
+    crate::collaboration::invitations::desktop_certificate(
         person,
         "anchor.desktop".to_string(),
         device,
@@ -1194,9 +1194,9 @@ async fn a_member_card_is_read_only_when_it_verifies_for_an_active_member() {
 async fn a_request_sent_from_a_member_card_reaches_its_person() {
     use crate::collaboration::member_cards::member_card_of;
     use crate::contacts::requests::{PeerReply, receive_request};
-    use crate::people::identity::LocalIdentity;
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use ganbaru_people::identity::LocalIdentity;
 
     let requester_vault = migrated_memory_pool().await;
     shared_project(&requester_vault, true).await;
@@ -1232,7 +1232,7 @@ async fn a_request_sent_from_a_member_card_reaches_its_person() {
     let reply = receive_request(
         &recipient_vault,
         &recipient,
-        crate::people::store::now(),
+        ganbaru_people::store::now(),
         &ganbaru_contacts::encode_nonce(&recipient_card.card.nonce),
         &signed_card(2, "Bo", 1, NOW).text(),
         request_id,

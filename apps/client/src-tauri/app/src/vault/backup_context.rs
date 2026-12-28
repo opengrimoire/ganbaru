@@ -18,7 +18,7 @@ pub(crate) type DocumentAnswer<'a, T> =
 #[derive(Clone)]
 pub(crate) struct BackupPlaces {
     /// The folder a vault uses when the person chose none.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub(crate) default_vault: Result<PathBuf, String>,
     /// The folder for files the system may delete.
     pub(crate) app_cache: Result<PathBuf, String>,
@@ -128,7 +128,7 @@ impl VaultBackups {
     }
 
     /// The folder a vault uses when the person chose none.
-    #[cfg(target_os = "android")]
+    #[cfg(any(desktop, target_os = "android"))]
     pub(crate) fn default_vault_path(&self) -> Result<PathBuf, String> {
         self.places.default_vault.clone()
     }

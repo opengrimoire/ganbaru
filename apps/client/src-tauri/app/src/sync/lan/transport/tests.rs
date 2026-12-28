@@ -8,9 +8,9 @@ use crate::sync::lan::enrollment_approval::{
 use crate::sync::lan::pairing::random_token;
 use crate::sync::lan::protocol::{DeviceKind, MAX_ARCHIVE_BYTES, PROTOCOL_VERSION};
 use crate::sync::lan::sha256_file;
-use crate::vault::test_support::TestDirectory;
 use base64::Engine;
 use ganbaru_sync_replica::serve::member::MemberAdmissionSource;
+use ganbaru_vault::test_support::TestDirectory;
 use std::fs;
 use tokio::net::TcpListener;
 

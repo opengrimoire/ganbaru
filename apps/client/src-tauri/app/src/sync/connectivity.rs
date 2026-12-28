@@ -1,22 +1,25 @@
 //! Why connectivity is degraded on this device beyond what the latest coordinator dial found:
-//! the platform probes of the Tauri app, which are the Linux firewall state and the Android
+//! the platform probes of the app, which are the Linux firewall state and the Android
 //! background restrictions.
 
 #[cfg(target_os = "linux")]
 use super::status::SyncRole;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use super::status::{DegradedReasons, SyncDegradedReason};
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::peers::SyncServices;
 #[cfg(target_os = "linux")]
 use crate::sync::lan::transport::CoordinatorDialReport;
 
 /// Linux firewall probes, cached because reading firewalld state starts processes.
 #[cfg(target_os = "linux")]
 pub(crate) mod firewall {
-    use super::{CoordinatorDialReport, DegradedReasons, SyncDegradedReason, SyncRole};
+    use super::{
+        CoordinatorDialReport, DegradedReasons, SyncDegradedReason, SyncRole, SyncServices,
+    };
     use ganbaru_sync_network::network_access::{self, NetworkAccessState};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    use tauri::{AppHandle, Manager, Runtime};
 
     /// How long a firewall probe stays current. Granting or revoking access clears it.
     const PROBE_TTL: Duration = Duration::from_secs(60);
@@ -52,16 +55,14 @@ pub(crate) mod firewall {
 
     /// Forgets the cached probes after the firewall access changed and runs a pass, so the
     /// status shows the new state.
-    pub(crate) fn changed<R: Runtime>(app: &AppHandle<R>) {
+    pub(crate) fn changed(peers: &SyncServices) {
         let listener = LISTENER.lock().map(|mut slot| *slot = None);
         let member = MEMBER_LISTENER.lock().map(|mut slot| *slot = None);
         let active = ACTIVE.lock().map(|mut slot| *slot = None);
         if listener.is_err() || member.is_err() || active.is_err() {
             eprintln!("forget the firewall probes: a probe lock is unavailable");
         }
-        if let Some(runtime) = app.try_state::<crate::sync::SyncRuntime>() {
-            runtime.sync_now();
-        }
+        peers.runtime().sync_now();
     }
 
     /// Whether the firewall keeps peers from reaching the coordinator listener until the
@@ -78,41 +79,45 @@ pub(crate) mod firewall {
     /// Adds the firewall reason: on the hub when its listener is not allowed through the
     /// firewall, and on a client when its latest dial failed after a browse that found nothing
     /// while a firewall is active.
-    pub(crate) async fn note<R: Runtime>(
-        app: &AppHandle<R>,
+    pub(crate) async fn note(
+        peers: &SyncServices,
         role: SyncRole,
         dial: Option<&CoordinatorDialReport>,
         reasons: &mut DegradedReasons,
     ) {
         let blocked = match role {
             SyncRole::Hub => {
-                let app = app.clone();
-                let state = tauri::async_runtime::spawn_blocking(move || {
-                    cached(&LISTENER, || {
-                        crate::sync::lan::desktop_network_access_status(&app)
-                            .map(|status| status.state())
-                            .unwrap_or_else(|error| {
-                                eprintln!("read the coordinator firewall state: {error}");
-                                NetworkAccessState::NotRequired
-                            })
+                let probed = peers.clone();
+                let state = peers
+                    .vault()
+                    .runtime()
+                    .spawn_blocking(move || {
+                        cached(&LISTENER, || {
+                            crate::sync::lan::desktop_network_access_status(&probed)
+                                .map(|status| status.state())
+                                .unwrap_or_else(|error| {
+                                    eprintln!("read the coordinator firewall state: {error}");
+                                    NetworkAccessState::NotRequired
+                                })
+                        })
                     })
-                })
-                .await;
+                    .await;
                 state.is_ok_and(listener_blocked)
             }
             SyncRole::Client => {
-                note_member_listener(app, reasons).await;
+                note_member_listener(peers, reasons).await;
                 if !dial
                     .and_then(CoordinatorDialReport::failure)
                     .is_some_and(|failure| failure.discovery_found_nothing)
                 {
                     return;
                 }
-                tauri::async_runtime::spawn_blocking(|| {
-                    cached(&ACTIVE, network_access::has_active_firewall)
-                })
-                .await
-                .unwrap_or(false)
+                peers
+                    .vault()
+                    .runtime()
+                    .spawn_blocking(|| cached(&ACTIVE, network_access::has_active_firewall))
+                    .await
+                    .unwrap_or(false)
             }
         };
         reasons.note(SyncDegradedReason::FirewallAuthorizationRequired, blocked);
@@ -120,19 +125,22 @@ pub(crate) mod firewall {
 
     /// Adds the member listener reason while the firewall keeps other members from reaching
     /// this member desktop's listener.
-    async fn note_member_listener<R: Runtime>(app: &AppHandle<R>, reasons: &mut DegradedReasons) {
-        let app = app.clone();
-        let state = tauri::async_runtime::spawn_blocking(move || {
-            cached(&MEMBER_LISTENER, || {
-                crate::sync::lan::member_network_access_state(&app)
-                    .unwrap_or_else(|error| {
-                        eprintln!("read the member listener firewall state: {error}");
-                        None
-                    })
-                    .unwrap_or(NetworkAccessState::NotRequired)
+    async fn note_member_listener(peers: &SyncServices, reasons: &mut DegradedReasons) {
+        let probed = peers.clone();
+        let state = peers
+            .vault()
+            .runtime()
+            .spawn_blocking(move || {
+                cached(&MEMBER_LISTENER, || {
+                    crate::sync::lan::member_network_access_state(&probed)
+                        .unwrap_or_else(|error| {
+                            eprintln!("read the member listener firewall state: {error}");
+                            None
+                        })
+                        .unwrap_or(NetworkAccessState::NotRequired)
+                })
             })
-        })
-        .await;
+            .await;
         reasons.note(
             SyncDegradedReason::FirewallPeerListenerBlocked,
             state.is_ok_and(listener_blocked),
@@ -142,62 +150,22 @@ pub(crate) mod firewall {
 
 /// Adds the Android background restrictions the plugin reports.
 #[cfg(target_os = "android")]
-pub(crate) async fn note_android<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    reasons: &mut DegradedReasons,
-) {
-    use ganbaru_mobile_sync::MobileSyncExt;
-    let app = app.clone();
-    let probed = tauri::async_runtime::spawn_blocking(move || {
-        app.mobile_sync()
-            .ok_or_else(|| "the background sync plugin is not registered".to_string())?
-            .connectivity_status()
-    })
-    .await
-    .map_err(|error| format!("read background sync connectivity status: {error}"))
-    .and_then(|status| status);
+pub(crate) async fn note_android(peers: &SyncServices, reasons: &mut DegradedReasons) {
+    let platform = peers.platform().clone();
+    let probed = peers
+        .vault()
+        .runtime()
+        .spawn_blocking(move || platform.background_restrictions())
+        .await
+        .map_err(|error| format!("read background sync connectivity status: {error}"))
+        .and_then(|status| status);
     match probed {
         Ok(status) => {
-            reasons.note(
-                SyncDegradedReason::BackgroundRestricted,
-                status.background_restricted,
-            );
-            reasons.note(
-                SyncDegradedReason::StandbyRestricted,
-                status.standby_restricted,
-            );
+            reasons.note(SyncDegradedReason::BackgroundRestricted, status.background);
+            reasons.note(SyncDegradedReason::StandbyRestricted, status.standby);
         }
         Err(error) => eprintln!("{error}"),
     }
-}
-
-/// Keeps the Android window out of screenshots, recents, and screen capture while `secure`. The
-/// frontend holds it while a recovery kit code shows or is typed.
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn sync_set_secure_window<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    secure: bool,
-) -> Result<(), String> {
-    use ganbaru_mobile_sync::MobileSyncExt;
-    tauri::async_runtime::spawn_blocking(move || {
-        app.mobile_sync()
-            .ok_or_else(|| "the background sync plugin is not registered".to_string())?
-            .set_secure_window(secure)
-    })
-    .await
-    .map_err(|error| format!("set the secure window: {error}"))?
-}
-
-/// Other platforms have no secure window adapter. Desktop test builds compile this so the mobile
-/// root's handler paths stay type-checked.
-#[cfg(any(target_os = "ios", all(test, desktop)))]
-#[tauri::command]
-pub async fn sync_set_secure_window<R: tauri::Runtime>(
-    _app: tauri::AppHandle<R>,
-    _secure: bool,
-) -> Result<(), String> {
-    Err("the secure window is not available on this platform".to_string())
 }
 
 #[cfg(all(test, target_os = "linux"))]

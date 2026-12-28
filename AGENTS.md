@@ -89,9 +89,10 @@ apps/
         src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata, Spotify covers, and the music tab endpoint, soundscapes, and post-apply sync hooks
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
         src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
+        src/peers.rs, peers/: the shared contexts, host seams, and background jobs of sync, contacts, and collaboration, whose Tauri side is runtime/peers_host.rs
         src/contacts.rs, contacts/: contact card assembly, contact commands, and LAN request delivery
         src/collaboration.rs, collaboration/: person relay mailbox, the desktop pass that polls it and resends acceptances, collaboration commands, and the shared items read behind badges and "Shared with me"
-        src/sync.rs, sync/: sync service host on the Tauri app, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
+        src/sync.rs, sync/: sync service hosts of the app and of a headless pass, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
         src/quick_notes.rs, quick_notes/: Quick notes command adapters and native Linux voice capture
         src/navigation.rs: search tab session commands over the place index
         src/view_snapshot.rs: Android window copies that preview tabs in the tab switcher

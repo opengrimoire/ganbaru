@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::peers::SyncServices;
 use ganbaru_sync::{
     CandidateKind, ContestAction, ContestCandidate, ContestCause, ContestEntry, ContestRole,
     ContestView, ContestsView, DeviceNames, DeviceRef, Engine, KitPoint, KitPointPlace,
@@ -14,7 +15,6 @@ use ganbaru_sync_contracts::Digest32;
 use ganbaru_sync_contracts::ids::hex;
 use ganbaru_sync_replica::records::{BackstopState, GrowthAlert, RecordExchange, growth_alerts};
 use serde::Serialize;
-use tauri::{AppHandle, Runtime};
 
 use super::host::{AppHost, SyncHost};
 
@@ -213,14 +213,14 @@ pub(crate) enum AlertDto {
 
 /// The contests and record storage of the active vault, or `None` before it joined a sync
 /// space.
-pub(crate) async fn read<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn read(
+    peers: &SyncServices,
     records: &RecordExchange,
 ) -> Result<Option<ContestsDto>, String> {
-    let pool = crate::db::connect_vault(app).await?;
-    let vault_id = AppHost::of(app).active_vault_id()?;
-    let own = crate::vault::devices::stable_device_id(app)?;
-    let admin = own_admin_key(app, &vault_id).await?;
+    let pool = peers.vault().connect().await?;
+    let vault_id = AppHost::of(peers).active_vault_id()?;
+    let own = peers.vault().device_id()?;
+    let admin = own_admin_key(peers, &vault_id).await?;
     let engine = Engine::vault();
     let mut conn = pool
         .acquire()
@@ -257,7 +257,7 @@ pub(crate) async fn read<R: Runtime>(
         .map_err(|error| format!("read sync record storage: {error}"))?;
     drop(conn);
     let names = Names {
-        paired: crate::vault::devices::read(app)?,
+        paired: peers.device_names()?,
         enrollment_labels,
     };
     Ok(Some(contests_dto(
@@ -270,17 +270,17 @@ pub(crate) async fn read<R: Runtime>(
 }
 
 #[cfg(desktop)]
-async fn own_admin_key<R: Runtime>(
-    app: &AppHandle<R>,
+async fn own_admin_key(
+    peers: &SyncServices,
     vault_id: &str,
 ) -> Result<Option<ganbaru_sync_contracts::AdminPublicKey>, String> {
-    super::stored_admin_key(app, vault_id).await
+    super::stored_admin_key(peers, vault_id).await
 }
 
 /// Mobile devices hold no admin key.
 #[cfg(mobile)]
-async fn own_admin_key<R: Runtime>(
-    _app: &AppHandle<R>,
+async fn own_admin_key(
+    _peers: &SyncServices,
     _vault_id: &str,
 ) -> Result<Option<ganbaru_sync_contracts::AdminPublicKey>, String> {
     Ok(None)

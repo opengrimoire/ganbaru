@@ -9,9 +9,10 @@
 
 use super::CollaborationError;
 use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key};
-use crate::chat::sync::RevocationWake;
+use crate::peers::{PeersStore, SyncServices};
 use ganbaru_chat_contracts::models::ChatErrorCode;
 use ganbaru_chat_contracts::provider_names::provider_family_display_name;
+use ganbaru_chat_services::sync::RevocationWake;
 use ganbaru_collaboration::{
     MemberStatus, PeopleSources, ScopeState, members_of_space, space_of_scope,
 };
@@ -27,7 +28,6 @@ use ganbaru_sync_contracts::{SpaceId, derived_key};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::collections::HashSet;
-use tauri::{AppHandle, Runtime};
 
 pub use ganbaru_sync_contracts::chat_agents::MAX_PUBLISHED_AGENTS_PER_PERSON;
 
@@ -125,61 +125,57 @@ impl Grantee {
 }
 
 /// Publishes one of this person's agents into a shared space.
-#[tauri::command]
-pub async fn collaboration_publish_agent<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_publish_agent(
+    peers: &PeersStore,
     request: PublishAgentRequest,
 ) -> Result<PublishedAgentView, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
     let published = publish_agent(&pool, &own, &request, super::scoped::now_ms()).await;
-    super::emit_changed(&app);
+    super::emit_changed(peers);
     published
 }
 
 /// Lets Chat stop work a changed grant no longer allows.
-fn wake_revocation_drain<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(store) = crate::chat::handles::try_store(app) {
-        store.wake_revocation_drain();
+fn wake_revocation_drain(peers: &SyncServices) {
+    if let Some(chat) = peers.chat() {
+        chat.store().wake_revocation_drain();
     }
 }
 
 /// Grants work from one of this person's published agents.
-#[tauri::command]
-pub async fn collaboration_set_agent_grant<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_set_agent_grant(
+    peers: &SyncServices,
     request: SetAgentGrantRequest,
 ) -> Result<(), CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
     let set = set_agent_grant(&pool, &own, &request, super::scoped::now_ms()).await;
-    super::emit_changed(&app);
-    wake_revocation_drain(&app);
+    super::emit_changed(peers);
+    wake_revocation_drain(peers);
     set
 }
 
 /// Revokes a grant of one of this person's published agents.
-#[tauri::command]
-pub async fn collaboration_revoke_agent_grant<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_revoke_agent_grant(
+    peers: &SyncServices,
     request: RevokeAgentGrantRequest,
 ) -> Result<(), CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
     let revoked = revoke_agent_grant(&pool, &own, &request, super::scoped::now_ms()).await;
-    super::emit_changed(&app);
-    wake_revocation_drain(&app);
+    super::emit_changed(peers);
+    wake_revocation_drain(peers);
     revoked
 }
 
 /// Lists this person's agents published into a space with their live grants.
-#[tauri::command]
-pub async fn collaboration_agent_grants<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_agent_grants(
+    peers: &PeersStore,
     request: AgentGrantsRequest,
 ) -> Result<Vec<PublishedAgentView>, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, _) = super::scoped::own_person(peers, &pool).await?;
     agent_grants(&pool, &own, &request.space_id).await
 }
 
@@ -535,7 +531,7 @@ async fn revoke_uncovered_work(
     let now = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(now_ms)
         .ok_or_else(|| invalid("the time is out of range"))?
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    crate::chat::organization::revoke_uncovered_shared_work(&mut *transaction, &now)
+    ganbaru_chat_services::organization::revoke_uncovered_shared_work(&mut *transaction, &now)
         .await
         .map_err(|error| {
             CollaborationError::Failed(format!(
@@ -686,13 +682,12 @@ pub struct AgentAccessView {
 }
 
 /// Reads agent access for a channel or a scope.
-#[tauri::command]
-pub async fn collaboration_agent_access<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn collaboration_agent_access(
+    peers: &PeersStore,
     request: AgentAccessRequest,
 ) -> Result<AgentAccessView, CollaborationError> {
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, own_name) = super::scoped::own_person(&app, &pool).await?;
+    let pool = peers.vault().connect().await?;
+    let (own, own_name) = super::scoped::own_person(peers, &pool).await?;
     let found = access_home(&pool, &request).await?;
     let now_ms = super::scoped::now_ms();
     let Some(space) = found else {
@@ -715,7 +710,7 @@ pub async fn collaboration_agent_access<R: Runtime>(
             members: Vec::new(),
         });
     };
-    let sources = crate::people::sources::people_sources(
+    let sources = ganbaru_people::sources::people_sources(
         &pool,
         own_name.map(|name| (own, name)),
         Some(space),
@@ -743,10 +738,14 @@ async fn access_home(
             let conversation_id =
                 conversation_id.ok_or_else(|| invalid("the channel does not exist"))?;
             let mut conn = pool.acquire().await.map_err(read_error)?;
-            match crate::chat::space_guard::conversation_home_on(&mut conn, &conversation_id).await
+            match ganbaru_chat_services::space_guard::conversation_home_on(
+                &mut conn,
+                &conversation_id,
+            )
+            .await
             {
-                Ok(crate::chat::space_guard::ConversationHome::Personal) => Ok(None),
-                Ok(crate::chat::space_guard::ConversationHome::Shared(space)) => {
+                Ok(ganbaru_chat_services::space_guard::ConversationHome::Personal) => Ok(None),
+                Ok(ganbaru_chat_services::space_guard::ConversationHome::Shared(space)) => {
                     Ok(Some(Some(space)))
                 }
                 Err(error) if error.code == ChatErrorCode::Conflict => Ok(Some(None)),

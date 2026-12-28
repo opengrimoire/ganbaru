@@ -20,6 +20,7 @@
 use super::code_id_text;
 use crate::collaboration::pass::{PassContext, deposit_to_address};
 use crate::collaboration::waiting::{self, WaitingLedger};
+use crate::peers::PeersStore;
 use ganbaru_collaboration::{
     CodeId, CodeRefusal, CodeRefusalReason, ContactAddress, code_refusal_message, read_code_refusal,
 };
@@ -27,7 +28,6 @@ use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, SignedCard};
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
-use tauri::{AppHandle, Runtime};
 
 /// Most refusals one pass sends; the rest wait for later passes.
 pub(crate) const MAX_REFUSALS_SENT_PER_PASS: usize = 4;
@@ -278,15 +278,15 @@ pub(crate) fn receive_code_refusal(
 }
 
 /// Marks the waiting codes the `refusals` name revoked or expired. Returns whether any changed.
-pub(crate) fn apply_code_refusals<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) fn apply_code_refusals(
+    peers: &PeersStore,
     refusals: &[ReceivedRefusal],
     now_ms: i64,
 ) -> Result<bool, String> {
     if refusals.is_empty() {
         return Ok(false);
     }
-    waiting::update(app, now_ms, |ledger| {
+    waiting::update(peers, now_ms, |ledger| {
         let mut changed = false;
         for refusal in refusals {
             changed |= ledger.mark_refused(

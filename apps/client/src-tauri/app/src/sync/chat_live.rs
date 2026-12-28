@@ -4,22 +4,22 @@
 //! selected log enrolled. Never a server or a relay.
 
 use super::host::{AppHost, SyncHost};
-use crate::chat::live_execution::{
+use crate::peers::SyncServices;
+use ganbaru_chat_services::live_execution::{
     ChatApprovalRequest, ChatLiveRequest, LiveWorkAnswer, RemoteLiveWork, SharedRemoteLiveWork,
 };
 use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync_replica::service::peers::{ChatLiveTarget, chat_live_target_of};
-use tauri::{AppHandle, Runtime};
 
 /// Chat's way to the devices that execute its work, over the sync host of `app`.
-struct DialedLiveWork<R: Runtime>(AppHandle<R>);
+struct DialedLiveWork(SyncServices);
 
 /// The live work of other devices that Chat reads and answers in this process.
-pub(crate) fn remote_live_work<R: Runtime>(app: &AppHandle<R>) -> SharedRemoteLiveWork {
-    std::sync::Arc::new(DialedLiveWork(app.clone()))
+pub(crate) fn remote_live_work(peers: &SyncServices) -> SharedRemoteLiveWork {
+    std::sync::Arc::new(DialedLiveWork(peers.clone()))
 }
 
-impl<R: Runtime> RemoteLiveWork for DialedLiveWork<R> {
+impl RemoteLiveWork for DialedLiveWork {
     fn read<'a>(&'a self, request: ChatLiveRequest<'a>) -> LiveWorkAnswer<'a> {
         Box::pin(send_to_executing_device(
             &self.0,
@@ -55,12 +55,12 @@ impl<R: Runtime> RemoteLiveWork for DialedLiveWork<R> {
 
 /// Sends the message `build` makes from the active vault and this device to the pinned desktop
 /// `executing_device_id` names, and returns its answer.
-async fn send_to_executing_device<R: Runtime>(
-    app: &AppHandle<R>,
+async fn send_to_executing_device(
+    peers: &SyncServices,
     executing_device_id: &str,
     build: impl FnOnce(String, String) -> ControlMessage,
 ) -> Result<Option<ControlMessage>, String> {
-    let host = AppHost::of(app);
+    let host = AppHost::of(peers);
     let Some((vault_id, target)) = chat_live_target_of(&host, executing_device_id).await? else {
         return Ok(None);
     };

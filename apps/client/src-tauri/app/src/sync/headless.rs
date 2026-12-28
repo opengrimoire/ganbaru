@@ -7,6 +7,8 @@
 
 use super::service::HeadlessPass;
 use super::status::{SyncRole, SyncState, SyncStatusView};
+#[cfg(target_os = "android")]
+use crate::peers::SyncServices;
 use crate::sync::lan::pairing::CoordinatorPin;
 use crate::sync::lan::protocol::decode_certificate_fingerprint;
 use ganbaru_sync_network::discovery::{
@@ -446,7 +448,7 @@ pub(crate) fn run_pass_json<N: Serialize>(
 /// manager this process shares with the app runtime.
 #[cfg(target_os = "android")]
 pub(crate) fn pinned_discovery_names(config_dir: &Path) -> Result<Vec<String>, String> {
-    let managers = crate::vault::process_managers::process_managers();
+    let managers = ganbaru_vault::process_managers::process_managers();
     managers.load_pairing(config_dir)?;
     Ok(managers
         .pairing()
@@ -540,21 +542,18 @@ fn deliver_latest(
 /// Tells the background sync plugin the state at startup, before the service publishes a status,
 /// so a device that is no longer enrolled cancels work scheduled by an earlier process.
 #[cfg(target_os = "android")]
-pub(crate) fn configure_background_at_start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    configure_background(app, &SyncStatusView::default());
+pub(crate) fn configure_background_at_start(peers: &SyncServices) {
+    configure_background(peers, &SyncStatusView::default());
 }
 
 /// Tells the background sync plugin the enrollment state, whether changes are pending, and the app
 /// config directory, when any of them changed since the last call. The plugin call blocks on the
 /// Android main thread, so it runs on the blocking pool.
 #[cfg(target_os = "android")]
-pub(crate) fn configure_background<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    view: &SyncStatusView,
-) {
+pub(crate) fn configure_background(peers: &SyncServices, view: &SyncStatusView) {
     use super::host::SyncHost;
-    use ganbaru_mobile_sync::MobileSyncExt;
-    let host = super::host::AppHost::of(app);
+    use crate::peers::host::BackgroundSync;
+    let host = super::host::AppHost::of(peers);
     let config = match (host.sync_enabled(), host.config_dir()) {
         (Ok(enrolled), Ok(config_dir)) => BackgroundConfig::of(enrolled, view, config_dir),
         (Err(error), _) | (_, Err(error)) => {
@@ -565,17 +564,15 @@ pub(crate) fn configure_background<R: tauri::Runtime>(
     if !take_change(&DESIRED_CONFIG, config) {
         return;
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let platform = peers.platform().clone();
+    peers.vault().runtime().spawn_blocking(move || {
         let delivered = deliver_latest(&DESIRED_CONFIG, &DELIVERED_CONFIG, |config| {
-            app.mobile_sync()
-                .ok_or_else(|| "the background sync plugin is not registered".to_string())?
-                .configure(
-                    config.enrolled,
-                    config.pending,
-                    config.relay,
-                    &config.config_dir,
-                )
+            platform.configure_background_sync(BackgroundSync {
+                enrolled: config.enrolled,
+                pending: config.pending,
+                relay: config.relay,
+                config_dir: &config.config_dir,
+            })
         });
         if let Err(error) = delivered {
             eprintln!("{error}");
@@ -731,6 +728,12 @@ mod tests {
 
     #[test]
     fn phone_notices_ride_only_on_passes_that_read_the_vault() {
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Notices {
+            channel_name: String,
+            items: Vec<String>,
+        }
         let with_notices = |result: Result<HeadlessPass, String>| {
             let mut result = Some(result);
             let json = run_pass_with(
@@ -740,9 +743,9 @@ mod tests {
                 |_| result.take().expect("one pass"),
                 |_| Ok(Vec::new()),
                 |_| {
-                    Some(crate::notifications::phone::PhoneNotices {
+                    Some(Notices {
                         channel_name: "Messages".to_string(),
-                        ..Default::default()
+                        items: Vec::new(),
                     })
                 },
             );

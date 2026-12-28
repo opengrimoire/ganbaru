@@ -1,23 +1,16 @@
-//! The app's sync hosts. The Tauri app is one host; a headless host built from the app config
-//! directory runs a pass without a Tauri runtime, such as when Android wakes the app in the
+//! The app's sync hosts. The running app is one host; a headless host built from the app config
+//! directory runs a pass without the app runtime, such as when Android wakes the app in the
 //! background. The trait itself is [`ganbaru_sync_replica::service::SyncHost`].
 
-use super::domains;
 #[cfg(any(mobile, test))]
 use super::domains::SyncDomains;
 use super::status::{DegradedReasons, SyncRole, SyncStatusView, emit_applied, emit_status};
 use super::transport::AppDialer;
 use super::vault_assets::ActiveVaultAssets;
 use super::writer::SyncKeyStore;
-use crate::db::DatabaseState;
+use crate::peers::SyncServices;
 use crate::sync::lan::pairing::PairingManager;
 use crate::sync::lan::transport::CoordinatorDialReport;
-use crate::vault::WritableVaultPath;
-#[cfg(any(mobile, test))]
-use crate::vault::key_protection::KeyProtection;
-#[cfg(any(mobile, test))]
-use crate::vault::process_managers::ProcessManagers;
-use crate::vault::write_fence::VaultWriteFence;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_sync::manifest::vault::VAULT_MANIFEST;
 use ganbaru_sync::{ChangeNotice, Engine, Hooks, SpaceContext};
@@ -29,6 +22,15 @@ use ganbaru_sync_replica::assets::AssetStore;
 use ganbaru_sync_replica::recovery::RecoveryRestorers;
 pub(crate) use ganbaru_sync_replica::service::SyncHost;
 use ganbaru_sync_replica::service::transport::SyncDialer;
+use ganbaru_vault::WritableVaultPath;
+#[cfg(any(mobile, test))]
+use ganbaru_vault::db::DatabaseState;
+#[cfg(any(mobile, test))]
+use ganbaru_vault::key_protection::KeyProtection;
+#[cfg(any(mobile, test))]
+use ganbaru_vault::process_managers::ProcessManagers;
+#[cfg(any(mobile, test))]
+use ganbaru_vault::write_fence::VaultWriteFence;
 use sqlx::SqlitePool;
 #[cfg(desktop)]
 use std::collections::BTreeMap;
@@ -37,7 +39,6 @@ use std::ops::Deref;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, Runtime};
 
 /// The vault engine with `hooks`.
 fn vault_engine(hooks: Hooks) -> Result<Engine, String> {
@@ -58,7 +59,7 @@ pub(crate) async fn rebuild_staged_vault(
 ) -> Result<(), String> {
     let pools = ganbaru_db::DatabasePoolRegistry::default();
     let pool = pools
-        .connect_path(staging.join(crate::vault::APP_SQLITE_FILE))
+        .connect_path(staging.join(ganbaru_vault::APP_SQLITE_FILE))
         .await?;
     let rebuilt = async {
         let mut conn = pool
@@ -141,13 +142,13 @@ pub(crate) fn staged_trust(
 /// a charter the sender does not control: `pinned`, or else the charter of the live vault when
 /// `vault_id` is active. The live vault's verified records merge in when it continues the same
 /// log. A copy that precedes any trusted charter is left as it is.
-async fn verify_staged_copy<R: Runtime>(
-    app: &AppHandle<R>,
+async fn verify_staged_copy(
+    peers: &SyncServices,
     staging: &std::path::Path,
     vault_id: &str,
     pinned: Option<CharterTrust>,
 ) -> Result<(), String> {
-    let host = AppHost::of(app);
+    let host = AppHost::of(peers);
     let live_pool = if host.active_vault_id()? == vault_id {
         Some(host.connect_for_sync().await?)
     } else {
@@ -179,7 +180,7 @@ async fn verify_staged_copy<R: Runtime>(
     };
     ganbaru_sync_replica::carry_forward::reverify_replacement(
         &Engine::vault(),
-        &staging.join(crate::vault::APP_SQLITE_FILE),
+        &staging.join(ganbaru_vault::APP_SQLITE_FILE),
         live,
         &ctx,
         &trust.charter,
@@ -192,16 +193,16 @@ async fn verify_staged_copy<R: Runtime>(
 /// Makes the copy of `vault_id` staged at `staging` safe to open: its authorization record store
 /// is verified against `pinned` or the live charter, and its derived state is rebuilt when the
 /// source sealed none.
-pub(crate) async fn prepare_staged_copy<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn prepare_staged_copy(
+    peers: &SyncServices,
     staging: &std::path::Path,
     vault_id: &str,
     derived_state_stale: bool,
     pinned: Option<CharterTrust>,
 ) -> Result<(), String> {
-    verify_staged_copy(app, staging, vault_id, pinned).await?;
+    verify_staged_copy(peers, staging, vault_id, pinned).await?;
     if derived_state_stale {
-        rebuild_staged_vault(staging, (domains::of(app)?.hooks)()).await?;
+        rebuild_staged_vault(staging, (peers.domains().hooks)()).await?;
     }
     Ok(())
 }
@@ -301,7 +302,7 @@ pub(crate) async fn verify_recovered_copy(
 ) -> Result<(), RecoveredCopyError> {
     use sqlx::Connection;
     let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(staging.join(crate::vault::APP_SQLITE_FILE))
+        .filename(staging.join(ganbaru_vault::APP_SQLITE_FILE))
         .foreign_keys(true);
     let mut conn = sqlx::SqliteConnection::connect_with(&options)
         .await
@@ -384,11 +385,12 @@ async fn live_charter(
 }
 
 /// Opens the active vault of `config_dir` read-write for sync work through `pools`.
+#[cfg(any(mobile, test))]
 async fn connect_for_sync_in(
     pools: &DatabaseState,
     config_dir: PathBuf,
 ) -> Result<SqlitePool, String> {
-    crate::db::connect_vault_in(pools, &config_dir).await
+    ganbaru_vault::db::connect_vault_in(pools, &config_dir).await
 }
 
 /// Repairs the Notes structure around the keys waiting in `notes_sync_repair_pending` and
@@ -443,7 +445,7 @@ fn android_relay_metered() -> bool {
 
 /// Recovers after a failed pass when opening a sealed key file reported its platform key lost,
 /// so the device enrolls again with fresh keys instead of retrying a key it cannot recover; see
-/// [`crate::vault::key_protection::recover_after_key_loss`]. Only the losses the key wrapper recorded
+/// [`ganbaru_vault::key_protection::recover_after_key_loss`]. Only the losses the key wrapper recorded
 /// count, never the pass error, whose text can come from a remote hub.
 #[cfg(any(mobile, test))]
 async fn recover_if_key_protection_lost<H: SyncHost>(host: &H, protection: Arc<KeyProtection>) {
@@ -455,7 +457,7 @@ async fn recover_if_key_protection_lost<H: SyncHost>(host: &H, protection: Arc<K
     let result = match host.config_dir() {
         Ok(config_dir) => {
             super::service::blocking(move || {
-                crate::vault::key_protection::recover_after_key_loss(
+                ganbaru_vault::key_protection::recover_after_key_loss(
                     &config_dir,
                     &pairing,
                     protection.as_ref(),
@@ -482,32 +484,31 @@ fn app_build() -> ganbaru_sync_network::protocol::PeerBuild {
     }
 }
 
-/// The Tauri app as a sync host. It derefs to the app handle, so managed state reads as on the
-/// handle.
-pub(crate) struct AppHost<R: Runtime>(pub(crate) AppHandle<R>);
+/// The running app as a sync host. It dereferences to the sync services it wraps.
+pub(crate) struct AppHost(pub(crate) SyncServices);
 
-impl<R: Runtime> AppHost<R> {
-    /// The host of the app `app`.
-    pub(crate) fn of(app: &AppHandle<R>) -> Self {
-        Self(app.clone())
+impl AppHost {
+    /// The host of `peers`.
+    pub(crate) fn of(peers: &SyncServices) -> Self {
+        Self(peers.clone())
     }
 }
 
-impl<R: Runtime> Clone for AppHost<R> {
+impl Clone for AppHost {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
 
-impl<R: Runtime> Deref for AppHost<R> {
-    type Target = AppHandle<R>;
+impl Deref for AppHost {
+    type Target = SyncServices;
 
-    fn deref(&self) -> &AppHandle<R> {
+    fn deref(&self) -> &SyncServices {
         &self.0
     }
 }
 
-impl<R: Runtime> SyncHost for AppHost<R> {
+impl SyncHost for AppHost {
     type WritablePath = WritableVaultPath;
 
     fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
@@ -515,21 +516,19 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     fn config_dir(&self) -> Result<PathBuf, String> {
-        self.path()
-            .app_config_dir()
-            .map_err(|error| format!("find app config directory: {error}"))
+        Ok(self.0.vault().config_dir().to_path_buf())
     }
 
     fn pairing(&self) -> PairingManager {
-        self.state::<PairingManager>().inner().clone()
+        self.0.pairing().clone()
     }
 
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        crate::vault::access(self)?.sync_keys()
+        self.0.vault().sync_keys()
     }
 
     fn engine(&self) -> Result<Engine, String> {
-        vault_engine((domains::of(self)?.hooks)())
+        vault_engine((self.0.domains().hooks)())
     }
 
     fn dialer(&self) -> Arc<dyn SyncDialer> {
@@ -540,7 +539,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         Ok(Arc::new(ActiveVaultAssets::open(
             self,
             vault_id,
-            domains::of(self)?.asset_checks,
+            self.0.domains().asset_checks,
         )?))
     }
 
@@ -552,9 +551,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         &self,
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
-        crate::people::local_person(self)?
-            .key_matching(public_key)
-            .await
+        self.0.person().key_matching(public_key).await
     }
 
     async fn repair_notes(&self, pool: &SqlitePool) -> Result<Vec<String>, String> {
@@ -562,50 +559,44 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     async fn create_identity(&self, pool: &SqlitePool) -> Result<bool, String> {
-        match crate::people::ensure_identity(self, pool).await {
+        match self.0.person().ensure_identity(pool).await {
             Ok(_) => Ok(true),
-            Err(crate::people::ContactsError::IdentityUnavailable(_)) => Ok(false),
+            Err(ganbaru_people::ContactsError::IdentityUnavailable(_)) => Ok(false),
             Err(error) => Err(format!("create person identity: {}", error.into_message())),
         }
     }
 
     fn request_person_key(&self) {
-        let app = self.clone();
-        tauri::async_runtime::spawn(async move {
-            crate::contacts::key_release::try_release(&app).await;
+        let peers = self.0.clone();
+        self.0.vault().runtime().spawn(async move {
+            crate::contacts::key_release::try_release(&peers).await;
         });
     }
 
     fn emit_status(&self, view: &SyncStatusView) {
-        emit_status(self, view);
+        emit_status(&self.0, view);
         #[cfg(target_os = "android")]
-        super::headless::configure_background(self, view);
+        super::headless::configure_background(&self.0, view);
     }
 
     fn emit_applied(&self, tables: Vec<String>) {
-        match domains::reactions(self) {
-            Ok(reactions) => reactions.tables_applied(&tables),
-            Err(error) => eprintln!("sync: {error}"),
-        }
-        emit_applied(self, tables);
+        self.0.reactions().tables_applied(&tables);
+        emit_applied(&self.0, &tables);
     }
 
     async fn refresh_cached(&self, notices: &[ChangeNotice]) {
-        match domains::reactions(self) {
-            Ok(reactions) => reactions.rows_applied(notices).await,
-            Err(error) => eprintln!("sync: {error}"),
-        }
+        self.0.reactions().rows_applied(notices).await;
     }
 
     /// A phone serves members only while the app is in the foreground, and checks again after
     /// the listener started, so a move to the background during the start still stops it.
     async fn serve_members(&self) -> Vec<String> {
         #[cfg(mobile)]
-        if !self.state::<super::SyncRuntime>().in_foreground() {
+        if !self.0.runtime().in_foreground() {
             self.stop_serving_members().await;
             return Vec::new();
         }
-        let endpoints = match crate::sync::lan::ensure_member_listener(self).await {
+        let endpoints = match crate::sync::lan::ensure_member_listener(&self.0).await {
             Ok(endpoints) => endpoints,
             Err(error) => {
                 eprintln!("sync: member listener: {error}");
@@ -613,7 +604,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
             }
         };
         #[cfg(mobile)]
-        if !self.state::<super::SyncRuntime>().in_foreground() {
+        if !self.0.runtime().in_foreground() {
             self.stop_serving_members().await;
             return Vec::new();
         }
@@ -621,9 +612,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     async fn stop_serving_members(&self) {
-        self.state::<crate::sync::lan::MemberListenerLifecycle>()
-            .stop()
-            .await;
+        self.0.member_listener().stop().await;
     }
 
     #[cfg(desktop)]
@@ -647,7 +636,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     async fn recover_lost_keys(&self) {
         recover_if_key_protection_lost(
             self,
-            crate::vault::process_managers::process_managers().key_protection(),
+            ganbaru_vault::process_managers::process_managers().key_protection(),
         )
         .await;
     }
@@ -664,11 +653,11 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         reasons: &mut DegradedReasons,
     ) {
         #[cfg(target_os = "linux")]
-        super::connectivity::firewall::note(self, role, dial, reasons).await;
+        super::connectivity::firewall::note(&self.0, role, dial, reasons).await;
         #[cfg(target_os = "android")]
         {
             let _ = (role, dial);
-            super::connectivity::note_android(self, reasons).await;
+            super::connectivity::note_android(&self.0, reasons).await;
         }
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let _ = (role, dial, reasons);
@@ -689,35 +678,31 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     fn device_id(&self) -> Result<String, String> {
-        crate::vault::ensure_device_id_in(&self.config_dir()?)
+        ganbaru_vault::ensure_device_id_in(&self.config_dir()?)
     }
 
     fn active_vault_id(&self) -> Result<String, String> {
-        crate::vault::active_vault_id_in(&self.config_dir()?)
+        ganbaru_vault::active_vault_id_in(&self.config_dir()?)
     }
 
     fn active_vault_path(&self) -> Result<PathBuf, String> {
-        crate::vault::active_vault_path_in(&self.config_dir()?)
+        ganbaru_vault::active_vault_path_in(&self.config_dir()?)
     }
 
     fn active_database_path(&self) -> Result<PathBuf, String> {
-        crate::vault::active_database_path_in(&self.config_dir()?)
+        ganbaru_vault::active_database_path_in(&self.config_dir()?)
     }
 
     async fn connect_for_sync(&self) -> Result<SqlitePool, String> {
-        let config_dir = self.config_dir()?;
-        connect_for_sync_in(self.state::<DatabaseState>().inner(), config_dir).await
+        self.0.vault().connect().await
     }
 
     fn replicated_asset_path(&self) -> Result<WritableVaultPath, String> {
-        crate::vault::writable_vault_path_in(
-            &self.config_dir()?,
-            self.state::<VaultWriteFence>().inner(),
-        )
+        self.0.vault().writable_vault_path()
     }
 }
 
-/// A host without a Tauri runtime, built from the app config directory. It shares the process
+/// A host without the app runtime, built from the app config directory. It shares the process
 /// pool registry, reads the person key from its file, never creates an identity or requests a
 /// key, and has no views to notify, so status and change notices are dropped.
 #[cfg(any(mobile, test))]
@@ -746,7 +731,7 @@ impl HeadlessHost {
     ) -> Result<Self, String> {
         Self::open_with(
             config_dir,
-            crate::vault::process_managers::process_managers(),
+            ganbaru_vault::process_managers::process_managers(),
             pools,
             domains,
         )
@@ -834,11 +819,11 @@ impl SyncHost for HeadlessHost {
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
         let vault_id = self.active_vault_id()?;
-        let path = crate::people::keys::person_key_path_in(&self.0.config_dir, &vault_id);
+        let path = ganbaru_people::keys::person_key_path_in(&self.0.config_dir, &vault_id);
         let public_key = *public_key;
         let wrapper = self.0.key_protection.clone();
         super::service::blocking(move || {
-            crate::people::keys::person_key_file_matching(
+            ganbaru_people::keys::person_key_file_matching(
                 wrapper.as_ref(),
                 &path,
                 &vault_id,
@@ -898,19 +883,19 @@ impl SyncHost for HeadlessHost {
     }
 
     fn device_id(&self) -> Result<String, String> {
-        crate::vault::ensure_device_id_in(&self.0.config_dir)
+        ganbaru_vault::ensure_device_id_in(&self.0.config_dir)
     }
 
     fn active_vault_id(&self) -> Result<String, String> {
-        crate::vault::active_vault_id_in(&self.0.config_dir)
+        ganbaru_vault::active_vault_id_in(&self.0.config_dir)
     }
 
     fn active_vault_path(&self) -> Result<PathBuf, String> {
-        crate::vault::active_vault_path_in(&self.0.config_dir)
+        ganbaru_vault::active_vault_path_in(&self.0.config_dir)
     }
 
     fn active_database_path(&self) -> Result<PathBuf, String> {
-        crate::vault::active_database_path_in(&self.0.config_dir)
+        ganbaru_vault::active_database_path_in(&self.0.config_dir)
     }
 
     async fn connect_for_sync(&self) -> Result<SqlitePool, String> {
@@ -918,7 +903,7 @@ impl SyncHost for HeadlessHost {
     }
 
     fn replicated_asset_path(&self) -> Result<WritableVaultPath, String> {
-        crate::vault::writable_vault_path_in(&self.0.config_dir, &self.0.write_fence)
+        ganbaru_vault::writable_vault_path_in(&self.0.config_dir, &self.0.write_fence)
     }
 }
 

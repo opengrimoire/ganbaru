@@ -13,21 +13,29 @@ use crate::chat::organization::{
     AcceptChatNoteProposalCommand, ChatNoteProposalStateRead, CreateChatChannelNoteCommand,
     DeleteChatChannelNoteCommand, DismissChatNoteProposalCommand, UpdateChatChannelNoteCommand,
 };
+#[cfg(desktop)]
 use ganbaru_chat::coordination::contracts::{
-    ChatPushRequestStateRead, ChatScheduleProposalStateRead, ChatScheduledMessageRead,
-    ConfirmPushRequestCommand, ConfirmScheduleProposalCommand, CreateChatAgentCommand,
+    ChatPushRequestStateRead, ConfirmPushRequestCommand, CreateChatAgentCommand,
+    SetChatAgentPolicyCommand,
+};
+use ganbaru_chat::coordination::contracts::{
+    ChatScheduleProposalStateRead, ChatScheduledMessageRead, ConfirmScheduleProposalCommand,
     PostChatMessageCommand, PostChatMessageResult, RevokeChatPushApprovalCommand,
-    RevokeChatRememberedApprovalCommand, ScheduleChatMessageCommand, SetChatAgentPolicyCommand,
+    RevokeChatRememberedApprovalCommand, ScheduleChatMessageCommand,
     UpdateScheduledChatMessageCommand,
 };
 use ganbaru_chat_contracts::models::{
     ChatAiAgentRead, ChatAssignmentInputEditRequest, ChatAssignmentInputId,
-    ChatAssignmentInputRead, ChatAssignmentReviewRequest, ChatChannelId, ChatChannelNoteRead,
-    ChatChannelPageRead, ChatChannelPushApprovalRead, ChatChannelRememberedApprovalRead,
-    ChatConversationItemId, ChatCustomAgentRemoval, ChatMessageSearchResultRead, ChatParticipantId,
-    ChatProjectPrimaryWorkingFolderRead, ChatReplyThreadId, ChatReplyThreadPageRead, ChatResult,
-    ChatReviewQueueRead, ChatScheduledMessageDispatchRead, ChatScheduledMessageId,
-    ChatWorkAssignmentId, ChatWorkAssignmentRead, ProjectWorkingFolderId,
+    ChatAssignmentInputRead, ChatChannelId, ChatChannelNoteRead, ChatChannelPageRead,
+    ChatChannelPushApprovalRead, ChatChannelRememberedApprovalRead, ChatConversationItemId,
+    ChatMessageSearchResultRead, ChatParticipantId, ChatProjectPrimaryWorkingFolderRead,
+    ChatReplyThreadId, ChatReplyThreadPageRead, ChatResult, ChatReviewQueueRead,
+    ChatScheduledMessageDispatchRead, ChatScheduledMessageId, ChatWorkAssignmentId,
+    ChatWorkAssignmentRead,
+};
+#[cfg(desktop)]
+use ganbaru_chat_contracts::models::{
+    ChatAssignmentReviewRequest, ChatCustomAgentRemoval, ProjectWorkingFolderId,
 };
 use tauri::State;
 

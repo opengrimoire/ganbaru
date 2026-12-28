@@ -53,7 +53,7 @@ async fn a_present_user_focuses_until_the_break_and_a_vault_pause_revokes_every_
     drop(pool);
 
     let surroundings = RecordingSurroundings::default();
-    let service = start(vault, Arc::new(surroundings.clone()), clock.clone());
+    let service = start(vault, &surroundings, clock.clone());
     let focus = Some((FocusMode::Running, Some(FocusPhase::Focus)));
     let short_break = Some((FocusMode::Running, Some(FocusPhase::ShortBreak)));
     wait_until(&service, "the focus phase", async || {
@@ -99,4 +99,11 @@ async fn a_present_user_focuses_until_the_break_and_a_vault_pause_revokes_every_
         current(&service).await == focus
     })
     .await;
+
+    service.stop().await.expect("stop Focus");
+    assert_eq!(surroundings.received().surfaces.last(), Some(&None));
+    assert!(
+        service.snapshot().await.is_err(),
+        "a stopped owner answers nothing"
+    );
 }

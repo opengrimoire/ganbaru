@@ -1,4 +1,5 @@
-//! What the Music owner needs from the host around it, supplied by the composition root.
+//! What the Music owner needs around it, supplied by the composition root: the platform that shows
+//! the session, and the domains beside it.
 
 use super::session::SessionProjection;
 use chrono::{DateTime, Utc};
@@ -9,19 +10,22 @@ pub struct ExtensionContact {
     pub message_type: String,
 }
 
-/// The host around the Music owner.
-pub trait MusicSurroundings: Send + Sync {
+/// The domains beside the Music owner.
+pub trait MusicNeighbors: Send + Sync {
     /// Rows of the library table `table` changed outside a command the frontend sent, so open
     /// views reload.
     fn library_changed(&self, table: &'static str);
 
+    /// The last contact of the browser extension, or `None` when no valid record of one exists.
+    /// Reads a file, so call it on a blocking thread.
+    fn extension_contact(&self) -> Option<ExtensionContact>;
+}
+
+/// The platform around the Music owner.
+pub trait MusicSurroundings: Send + Sync {
     /// Shows the accepted session in the media controls of the operating system.
     fn show_media_controls(&self, session: &SessionProjection) -> Result<(), String>;
 
     /// Shows the accepted session outside the app window.
     fn show_session(&self, session: &SessionProjection) -> Result<(), String>;
-
-    /// The last contact of the browser extension, or `None` when no valid record of one exists.
-    /// Reads a file, so call it on a blocking thread.
-    fn extension_contact(&self) -> Option<ExtensionContact>;
 }

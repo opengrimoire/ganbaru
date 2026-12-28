@@ -128,7 +128,7 @@ impl FocusEffects {
                 .to_owned()
                 .into());
         }
-        let host = &service.state.surroundings;
+        let neighbors = &service.state.neighbors;
         // Renew at one third of the lease, rather than fsyncing a device snapshot
         // or enqueueing the same Music state on every visual second.
         let fresh = !self.pending
@@ -143,9 +143,9 @@ impl FocusEffects {
         } else {
             let effect = committed_effect(projection, now_ms)
                 .ok_or_else(|| "Focus effects have no canonical execution snapshot".to_owned())?;
-            let music_result = host.reconcile_music(effect.clone());
+            let music_result = neighbors.reconcile_music(effect.clone());
             #[cfg(desktop)]
-            let rules_result = host
+            let rules_result = neighbors
                 .publish_rules(effect.clone(), now_ms)
                 .await
                 .map_err(FocusExecutionError::from);
@@ -163,7 +163,11 @@ impl FocusEffects {
                 .and(rules_result)
         };
         #[cfg(desktop)]
-        let presentation_result = host
+        neighbors.follow_phase(snapshot);
+        #[cfg(desktop)]
+        let presentation_result = service
+            .state
+            .surroundings
             .show_status(projection.vault_generation, snapshot, now_ms)
             .await
             .map_err(FocusExecutionError::from)
@@ -193,7 +197,7 @@ impl FocusEffects {
         if let Some(effect) = &self.last {
             let mut revoked = effect.clone();
             revoked.valid_until_ms = 0;
-            service.state.surroundings.reconcile_music(revoked)?;
+            service.state.neighbors.reconcile_music(revoked)?;
             self.last = None;
             self.pending = false;
         }

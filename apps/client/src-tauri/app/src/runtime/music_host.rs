@@ -13,7 +13,7 @@ use ganbaru_music_services::{
 #[cfg(desktop)]
 use ganbaru_music_services::{
     session::{SessionProjection, backend::desktop::DesktopPlayback},
-    surroundings::{ExtensionContact, MusicSurroundings},
+    surroundings::{ExtensionContact, MusicNeighbors, MusicSurroundings},
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
@@ -42,6 +42,8 @@ pub(super) fn compose(app: &AppHandle) -> Result<(), String> {
         primary_window: handles::primary_window_label(app),
         #[cfg(desktop)]
         surroundings: Arc::new(AppSurroundings(app.clone())),
+        #[cfg(desktop)]
+        neighbors: Arc::new(AppNeighbors(app.clone())),
     });
     app.manage(service.clone());
     #[cfg(target_os = "android")]
@@ -54,18 +56,25 @@ struct AppSurroundings(AppHandle);
 
 #[cfg(desktop)]
 impl MusicSurroundings for AppSurroundings {
-    fn library_changed(&self, table: &'static str) {
-        if let Some(peers) = crate::peers::try_sync(&self.0) {
-            ganbaru_peers::sync::emit_applied(peers, &[table.to_string()]);
-        }
-    }
-
     fn show_media_controls(&self, session: &SessionProjection) -> Result<(), String> {
         media_controls::publish_session(session)
     }
 
     fn show_session(&self, session: &SessionProjection) -> Result<(), String> {
         crate::tray::publish_music_session(&self.0, session)
+    }
+}
+
+/// The domains of this app beside Music.
+#[cfg(desktop)]
+struct AppNeighbors(AppHandle);
+
+#[cfg(desktop)]
+impl MusicNeighbors for AppNeighbors {
+    fn library_changed(&self, table: &'static str) {
+        if let Some(peers) = crate::peers::try_sync(&self.0) {
+            ganbaru_peers::sync::emit_applied(peers, &[table.to_string()]);
+        }
     }
 
     fn extension_contact(&self) -> Option<ExtensionContact> {

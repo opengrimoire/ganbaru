@@ -459,10 +459,16 @@ impl DesktopPresentation {
             .await
             .map_err(|error| format!("Present accepted native Focus: {error}"))??;
         if let Some(sound) = completion_sound {
+            let platform = std::sync::Arc::clone(&service.state.surroundings);
             service
                 .state
-                .surroundings
-                .play_completion(scope, sound)
+                .neighbors
+                .play_completion(
+                    scope,
+                    Box::new(move |scope, expires_at| {
+                        platform.play_completion_sound(sound, scope, expires_at)
+                    }),
+                )
                 .await?;
         }
         self.state = plan.next;

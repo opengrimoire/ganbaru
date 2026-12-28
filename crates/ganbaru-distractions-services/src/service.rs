@@ -48,7 +48,7 @@ impl DistractionsService {
         {
             let (runtime, requests) = owner::state();
             let service = Self(Arc::new(ServiceState { host, runtime }));
-            owner::start(service.clone(), requests);
+            owner::start(&service, requests);
             service
         }
         #[cfg(target_os = "android")]
@@ -117,6 +117,15 @@ impl DistractionsService {
         now_ms: i64,
     ) -> Result<(), String> {
         state_files::publish_committed_focus(self, effect, generation, now_ms)
+    }
+
+    /// Ends enforcement and the owner for good. Usage that was observed is saved first.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the enforcement files stay or the observed usage was not saved.
+    pub async fn stop(&self) -> Result<(), String> {
+        owner::stop(self).await
     }
 
     /// Ends enforcement for the rest of this process and deletes the files that authorize it.

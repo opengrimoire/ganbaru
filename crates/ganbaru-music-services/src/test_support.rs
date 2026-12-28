@@ -4,7 +4,7 @@ use crate::session::backend::{BackendFuture, DeliveryAuthority, Failure, Playbac
 use crate::session::models::{SessionEffect, SessionObservation, SessionProjection};
 use crate::session::{MusicHost, MusicService};
 use crate::soundscape::Soundscape;
-use crate::surroundings::{ExtensionContact, MusicSurroundings};
+use crate::surroundings::{ExtensionContact, MusicNeighbors, MusicSurroundings};
 use ganbaru_pomodoro::SharedFocusPhases;
 use ganbaru_vault::access::VaultAccess;
 use ganbaru_vault::preferences::{Preferences, PreferencesState};
@@ -44,12 +44,10 @@ impl PlaybackBackend for RecordingPlayback {
     }
 }
 
-/// Surroundings without windows, tray, media controls, or browser extension.
+/// Surroundings without windows, tray, or media controls, and no neighbor.
 pub struct SilentSurroundings;
 
 impl MusicSurroundings for SilentSurroundings {
-    fn library_changed(&self, _table: &'static str) {}
-
     fn show_media_controls(&self, _session: &SessionProjection) -> Result<(), String> {
         Ok(())
     }
@@ -57,6 +55,10 @@ impl MusicSurroundings for SilentSurroundings {
     fn show_session(&self, _session: &SessionProjection) -> Result<(), String> {
         Ok(())
     }
+}
+
+impl MusicNeighbors for SilentSurroundings {
+    fn library_changed(&self, _table: &'static str) {}
 
     fn extension_contact(&self) -> Option<ExtensionContact> {
         None
@@ -78,6 +80,7 @@ pub fn start(
         backend: Arc::new(playback.clone()),
         primary_window: "main".to_owned(),
         surroundings: Arc::new(SilentSurroundings),
+        neighbors: Arc::new(SilentSurroundings),
     })
 }
 

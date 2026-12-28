@@ -2,6 +2,11 @@
 //! reactions to synced rows.
 
 use ganbaru_chat_services::context::AgentRuns;
+#[cfg(not(target_os = "ios"))]
+use ganbaru_distractions_services::service::DistractionsService;
+use ganbaru_focus_services::FocusService;
+#[cfg(not(target_os = "ios"))]
+use ganbaru_music_services::session::MusicService;
 use ganbaru_peers::{Collaboration, SyncServices};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -21,6 +26,11 @@ struct Services {
     runtime: Handle,
     peers: OnceLock<Collaboration>,
     chat: OnceLock<AgentRuns>,
+    focus: OnceLock<FocusService>,
+    #[cfg(not(target_os = "ios"))]
+    music: OnceLock<MusicService>,
+    #[cfg(not(target_os = "ios"))]
+    distractions: OnceLock<DistractionsService>,
     /// Whether the background work runs, so that a transition resumes nothing that never started.
     started: AtomicBool,
     /// Whether this host accepts connections from other devices.
@@ -37,6 +47,11 @@ impl Composed {
             runtime,
             peers: OnceLock::new(),
             chat: OnceLock::new(),
+            focus: OnceLock::new(),
+            #[cfg(not(target_os = "ios"))]
+            music: OnceLock::new(),
+            #[cfg(not(target_os = "ios"))]
+            distractions: OnceLock::new(),
             started: AtomicBool::new(false),
             listens,
         }))
@@ -48,6 +63,11 @@ impl Composed {
         Self(Arc::new(Services {
             peers: OnceLock::new(),
             chat: OnceLock::new(),
+            focus: OnceLock::new(),
+            #[cfg(not(target_os = "ios"))]
+            music: OnceLock::new(),
+            #[cfg(not(target_os = "ios"))]
+            distractions: OnceLock::new(),
             started: AtomicBool::new(false),
         }))
     }
@@ -68,6 +88,35 @@ impl Composed {
 
     pub(crate) fn chat(&self) -> Option<&AgentRuns> {
         self.0.chat.get()
+    }
+
+    /// Keeps the Focus owner. Only the first call counts, as for the two below.
+    pub(crate) fn set_focus(&self, focus: FocusService) {
+        let _ = self.0.focus.set(focus);
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn set_music(&self, music: MusicService) {
+        let _ = self.0.music.set(music);
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn set_distractions(&self, distractions: DistractionsService) {
+        let _ = self.0.distractions.set(distractions);
+    }
+
+    pub(crate) fn focus(&self) -> Option<&FocusService> {
+        self.0.focus.get()
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn music(&self) -> Option<&MusicService> {
+        self.0.music.get()
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn distractions(&self) -> Option<&DistractionsService> {
+        self.0.distractions.get()
     }
 
     pub(crate) fn started(&self) -> bool {

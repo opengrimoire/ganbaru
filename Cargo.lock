@@ -2090,10 +2090,15 @@ dependencies = [
 name = "ganbaru-host"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "ganbaru-calendar",
  "ganbaru-chat",
  "ganbaru-chat-contracts",
  "ganbaru-chat-providers",
  "ganbaru-chat-services",
+ "ganbaru-distractions-services",
+ "ganbaru-focus-services",
+ "ganbaru-music-services",
  "ganbaru-notes",
  "ganbaru-peers",
  "ganbaru-people",

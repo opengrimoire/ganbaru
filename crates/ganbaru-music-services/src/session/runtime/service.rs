@@ -3,8 +3,13 @@
 use super::*;
 use crate::{session::backend::PlaybackBackend, soundscape::Soundscape};
 #[cfg(desktop)]
-use crate::{surroundings::MusicSurroundings, sync::RootRefreshScheduler, youtube_tab::YoutubeTab};
+use crate::{
+    surroundings::{MusicNeighbors, MusicSurroundings},
+    sync::RootRefreshScheduler,
+    youtube_tab::YoutubeTab,
+};
 use ganbaru_vault::{access::VaultAccess, preferences::Preferences};
+use tokio::task::AbortHandle;
 
 /// What Music needs from the app around it.
 pub struct MusicHost {
@@ -23,6 +28,9 @@ pub struct MusicHost {
     /// The windows, tray, and media controls that show the session.
     #[cfg(desktop)]
     pub surroundings: Arc<dyn MusicSurroundings>,
+    /// The domains that hear about the library and tell about the browser extension.
+    #[cfg(desktop)]
+    pub neighbors: Arc<dyn MusicNeighbors>,
 }
 
 /// The Music owner of this process. Clones reach the same session.
@@ -36,6 +44,8 @@ struct ServiceState {
     tab_player: TabPlayback,
     #[cfg(desktop)]
     root_refreshes: RootRefreshScheduler,
+    /// The owner and what feeds it.
+    tasks: Vec<AbortHandle>,
 }
 
 /// Allows background output while the vault lifecycle that is current now stays active.
@@ -61,12 +71,12 @@ impl MusicService {
         let (sender, receiver) = mpsc::channel::<Message>(MESSAGE_CAPACITY);
         let lifecycle = LifecycleControl::new();
         #[cfg(desktop)]
-        let (tab_player, tab) = {
+        let (tab_player, tab, tab_events) = {
             let (tab, events) = YoutubeTab::new(host.vault.config_dir().to_path_buf());
-            let player = TabPlayback::new(tab, runtime.clone(), Arc::clone(&host.surroundings));
+            let player = TabPlayback::new(tab, runtime.clone(), Arc::clone(&host.neighbors));
             player.remove_stale_in_background();
-            let driver = tab::follow(&player, events, &runtime, sender.clone());
-            (player, driver)
+            let (driver, events) = tab::follow(&player, events, &runtime, sender.clone());
+            (player, driver, events)
         };
         let owner = Owner::new(
             Arc::clone(&host),
@@ -76,7 +86,7 @@ impl MusicService {
             #[cfg(desktop)]
             tab,
         );
-        runtime.spawn(owner.run(receiver));
+        let owner = runtime.spawn(owner.run(receiver)).abort_handle();
         Self(Arc::new(ServiceState {
             host,
             session: MusicSessionState { sender, lifecycle },
@@ -84,6 +94,11 @@ impl MusicService {
             tab_player,
             #[cfg(desktop)]
             root_refreshes: RootRefreshScheduler::default(),
+            tasks: vec![
+                owner,
+                #[cfg(desktop)]
+                tab_events,
+            ],
         }))
     }
 
@@ -103,10 +118,10 @@ impl MusicService {
         &self.0.tab_player
     }
 
-    /// The host around this owner.
+    /// The domains beside this owner.
     #[cfg(desktop)]
-    pub fn surroundings(&self) -> &Arc<dyn MusicSurroundings> {
-        &self.0.host.surroundings
+    pub(crate) fn neighbors(&self) -> &Arc<dyn MusicNeighbors> {
+        &self.0.host.neighbors
     }
 
     /// The roots that wait for a refresh after sync.
@@ -349,6 +364,21 @@ impl MusicService {
     /// Re-enables playback only after the vault coordinator finishes activation or recovery.
     pub fn resume_after_vault_replacement(&self) -> Result<(), String> {
         resume_owner(&self.0.session)
+    }
+
+    /// Closes the browser tabs, silences the session, and ends the owner for good.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the owner did not drain in time. It ends then too.
+    pub async fn stop(&self) -> Result<(), String> {
+        #[cfg(desktop)]
+        self.finish_tabs().await;
+        let drained = self.stop_for_vault_replacement().await;
+        for task in &self.0.tasks {
+            task.abort();
+        }
+        drained
     }
 
     /// Enqueues accepted Focus state; duplicate revisions only renew its bounded lease.

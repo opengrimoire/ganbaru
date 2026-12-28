@@ -227,7 +227,7 @@ mod scheduler {
             .map_err(|error| error.to_string())?;
         }
         service
-            .surroundings()
+            .neighbors()
             .library_changed(super::music::LOCATIONS.name);
         Ok(())
     }

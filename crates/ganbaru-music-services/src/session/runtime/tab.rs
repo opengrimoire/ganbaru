@@ -11,6 +11,7 @@ use ganbaru_youtube_tab::{
     protocol::{MediaId, Service, TabStatus},
 };
 use std::{sync::Arc, time::Instant};
+use tokio::task::AbortHandle;
 
 #[cfg(test)]
 mod tests;
@@ -434,7 +435,7 @@ impl Owner {
         if !changed {
             return Ok(());
         }
-        self.host.surroundings.library_changed(music::ITEMS.name);
+        self.host.neighbors.library_changed(music::ITEMS.name);
         if described {
             self.refresh(None).await?;
         }
@@ -493,14 +494,14 @@ impl Owner {
 }
 
 /// Passes the events of the tab player to the owner one at a time, so that reports cannot fill the
-/// queue that the user's own requests go through.
+/// queue that the user's own requests go through. The handle ends that.
 pub(super) fn follow(
     tab: &TabPlayback,
     mut events: mpsc::Receiver<LinkEvent>,
     runtime: &tokio::runtime::Handle,
     sender: mpsc::Sender<Message>,
-) -> TabDriver {
-    runtime.spawn(async move {
+) -> (TabDriver, AbortHandle) {
+    let task = runtime.spawn(async move {
         while let Some(event) = events.recv().await {
             let (reply, response) = oneshot::channel();
             let message = Message {
@@ -516,5 +517,5 @@ pub(super) fn follow(
             }
         }
     });
-    TabDriver::new(Some(tab.hub()))
+    (TabDriver::new(Some(tab.hub())), task.abort_handle())
 }

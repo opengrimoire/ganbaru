@@ -10,7 +10,7 @@ pub mod tests;
 
 pub use link::{Hub, Link, LinkEvent, Presence};
 
-use super::surroundings::{ExtensionContact, MusicSurroundings};
+use super::surroundings::{ExtensionContact, MusicNeighbors};
 use chrono::{DateTime, TimeDelta, Utc};
 use ganbaru_music_library::session::models::TabService;
 use ganbaru_youtube_tab::{
@@ -216,15 +216,15 @@ fn proves_outdated(contact: &ExtensionContact, since: DateTime<Utc>, now: DateTi
 pub struct TabPlayback {
     tab: Arc<YoutubeTab>,
     runtime: Handle,
-    surroundings: Arc<dyn MusicSurroundings>,
+    neighbors: Arc<dyn MusicNeighbors>,
 }
 
 impl TabPlayback {
-    pub fn new(tab: YoutubeTab, runtime: Handle, surroundings: Arc<dyn MusicSurroundings>) -> Self {
+    pub fn new(tab: YoutubeTab, runtime: Handle, neighbors: Arc<dyn MusicNeighbors>) -> Self {
         Self {
             tab: Arc::new(tab),
             runtime,
-            surroundings,
+            neighbors,
         }
     }
 
@@ -247,10 +247,10 @@ impl TabPlayback {
     async fn open(&self) -> Result<(), String> {
         let player = self.clone();
         tokio::task::spawn_blocking(move || {
-            let surroundings = player.surroundings;
+            let neighbors = player.neighbors;
             player
                 .tab
-                .open(&player.runtime, move || surroundings.extension_contact())
+                .open(&player.runtime, move || neighbors.extension_contact())
                 .map_err(|error| error.to_string())
         })
         .await

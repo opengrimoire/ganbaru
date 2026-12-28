@@ -54,4 +54,10 @@ async fn a_vault_pause_refuses_background_output_until_the_vault_resumes() {
         "the pause stops the player once, and nothing plays by itself: {:?}",
         playback.effects()
     );
+
+    service.stop().await.expect("stop Music");
+    assert!(
+        service.snapshot().await.is_err(),
+        "a stopped owner answers nothing"
+    );
 }

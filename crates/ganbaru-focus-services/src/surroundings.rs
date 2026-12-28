@@ -1,4 +1,5 @@
-//! What the Focus owner needs from the host around it, supplied by the composition root.
+//! What the Focus owner needs around it, supplied by the composition root: the platform it shows
+//! itself on, and the domains that follow it.
 
 #[cfg(desktop)]
 use crate::runtime::FocusNativeContext;
@@ -13,10 +14,23 @@ use std::future::Future;
 #[cfg(desktop)]
 use std::pin::Pin;
 use std::sync::Arc;
+#[cfg(desktop)]
+use std::time::Instant;
+#[cfg(desktop)]
+use tokio::sync::oneshot;
 
 /// The answer of a consumer that finishes later.
 #[cfg(desktop)]
 pub type Delivery<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+
+/// Tells when a queued sound ended.
+#[cfg(desktop)]
+pub type SoundEnd = oneshot::Receiver<Result<(), String>>;
+
+/// Queues the completion sound of the phase of a scope, a vault generation and revision, until a
+/// deadline.
+#[cfg(desktop)]
+pub type CompletionSound = Box<dyn FnOnce((u64, i64), Instant) -> Result<SoundEnd, String> + Send>;
 
 /// Desktop alerts are emitted only from an accepted native Focus presentation.
 #[cfg(desktop)]
@@ -90,18 +104,35 @@ pub struct Presence {
     pub webcam_in_use: bool,
 }
 
-/// The host around the Focus owner. The owner calls a consumer only after a commit, and retries a
-/// failed delivery.
-pub trait FocusSurroundings: Send + Sync {
-    /// Where Calendar scope decisions read the device date.
-    fn device_date(&self) -> Arc<dyn DeviceDate>;
-
+/// The domains that follow the Focus owner. The owner calls them only after a commit, and retries
+/// a failed delivery.
+pub trait FocusNeighbors: Send + Sync {
     /// Hands Music the committed effect it follows.
     fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String>;
 
     /// Whether the setting that lifts blocking during a pause applies in `mode`.
     #[cfg(target_os = "android")]
     fn pause_lifts_blocking(&self, mode: ganbaru_pomodoro::FocusMode) -> bool;
+
+    /// Publishes the blocking rules of the committed effect.
+    #[cfg(desktop)]
+    fn publish_rules(&self, effect: CommittedFocusEffect, now_ms: i64) -> Delivery<'_>;
+
+    /// Takes the accepted snapshot before the platform shows it. An unchanged phase repeats.
+    #[cfg(desktop)]
+    fn follow_phase(&self, snapshot: &FocusExecutionSnapshot);
+
+    /// Attenuates Music while the queued `sound` plays and `scope`, a vault generation and
+    /// revision, is current.
+    #[cfg(desktop)]
+    fn play_completion(&self, scope: (u64, i64), sound: CompletionSound) -> Delivery<'_>;
+}
+
+/// The platform around the Focus owner. The owner shows only what it committed, and retries a
+/// failed delivery.
+pub trait FocusSurroundings: Send + Sync {
+    /// Where Calendar scope decisions read the device date.
+    fn device_date(&self) -> Arc<dyn DeviceDate>;
 
     /// Local time facts of `instants` from the device calendar.
     #[cfg(target_os = "android")]
@@ -165,10 +196,6 @@ pub trait FocusSurroundings: Send + Sync {
     #[cfg(desktop)]
     fn play_sound(&self, sound: FocusSound);
 
-    /// Publishes the blocking rules of the committed effect.
-    #[cfg(desktop)]
-    fn publish_rules(&self, effect: CommittedFocusEffect, now_ms: i64) -> Delivery<'_>;
-
     /// Shows the accepted snapshot outside the app window.
     #[cfg(desktop)]
     fn show_status<'a>(
@@ -186,8 +213,13 @@ pub trait FocusSurroundings: Send + Sync {
         alert: NativeFocusAlert,
     ) -> Result<(), String>;
 
-    /// Plays a completion sound over attenuated Music while `scope`, a vault generation and
-    /// revision, is current.
+    /// Queues a completion sound that plays only while `scope`, a vault generation and revision,
+    /// is current and before `expires_at`.
     #[cfg(desktop)]
-    fn play_completion(&self, scope: (u64, i64), sound: FocusSound) -> Delivery<'_>;
+    fn play_completion_sound(
+        &self,
+        sound: FocusSound,
+        scope: (u64, i64),
+        expires_at: Instant,
+    ) -> Result<SoundEnd, String>;
 }

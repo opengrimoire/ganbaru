@@ -1,8 +1,9 @@
 //! A Focus owner for tests: surroundings that record what they receive, and an event to focus on.
 
 use crate::{
-    Delivery, FocusClock, FocusCommandResult, FocusHost, FocusNativeContext, FocusRequest,
-    FocusService, FocusSound, FocusSurface, FocusSurroundings, NativeFocusAlert, Presence,
+    CompletionSound, Delivery, FocusClock, FocusCommandResult, FocusHost, FocusNativeContext,
+    FocusNeighbors, FocusRequest, FocusService, FocusSound, FocusSurface, FocusSurroundings,
+    NativeFocusAlert, Presence, SoundEnd,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat};
 use ganbaru_calendar::events::scope::DeviceDate;
@@ -14,7 +15,8 @@ use ganbaru_vault::access::VaultAccess;
 use ganbaru_vault::preferences::{Preferences, PreferencesState};
 use sqlx::SqlitePool;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
 
 /// The longest step of [`pass`]. A running phase takes a gap of 15 seconds as a suspended device,
 /// so the owner may miss a step on a busy machine.
@@ -37,34 +39,18 @@ pub struct Received {
     pub alerts: usize,
 }
 
-/// Surroundings without windows, sound, or idle detection. The user counts as present.
+/// Surroundings without windows, sound, or idle detection, and neighbors that only record. The
+/// user counts as present.
 #[derive(Clone, Default)]
-pub struct RecordingSurroundings(Arc<Mutex<Recorder>>);
-
-/// Takes the effects that Music follows.
-type MusicFollower = Arc<dyn Fn(CommittedFocusEffect) -> Result<(), String> + Send + Sync>;
-
-#[derive(Default)]
-struct Recorder {
-    received: Received,
-    music: Option<MusicFollower>,
-}
+pub struct RecordingSurroundings(Arc<Mutex<Received>>);
 
 impl RecordingSurroundings {
     /// What the owner delivered until now.
     pub fn received(&self) -> Received {
-        self.lock().received.clone()
+        self.lock().clone()
     }
 
-    /// Passes every later Music effect on to `follower` too, such as a composed Music owner.
-    pub fn follow_music(
-        &self,
-        follower: impl Fn(CommittedFocusEffect) -> Result<(), String> + Send + Sync + 'static,
-    ) {
-        self.lock().music = Some(Arc::new(follower));
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Recorder> {
+    fn lock(&self) -> MutexGuard<'_, Received> {
         self.0.lock().expect("recorded Focus deliveries")
     }
 }
@@ -84,15 +70,6 @@ impl FocusSurroundings for RecordingSurroundings {
         Arc::new(UtcDate)
     }
 
-    fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String> {
-        let follower = {
-            let mut recorder = self.lock();
-            recorder.received.music.push(effect.clone());
-            recorder.music.clone()
-        };
-        follower.map_or(Ok(()), |follow| follow(effect))
-    }
-
     fn read_presence(&self) -> Presence {
         Presence {
             idle_ms: Some(0),
@@ -106,21 +83,16 @@ impl FocusSurroundings for RecordingSurroundings {
         _scope: (u64, i64),
         _block_system_shortcuts: bool,
     ) -> Result<(), String> {
-        self.lock().received.surfaces.push(Some(surface));
+        self.lock().surfaces.push(Some(surface));
         Ok(())
     }
 
     fn close_surface(&self) {
-        self.lock().received.surfaces.push(None);
+        self.lock().surfaces.push(None);
     }
 
     fn play_sound(&self, sound: FocusSound) {
-        self.lock().received.sounds.push(sound);
-    }
-
-    fn publish_rules(&self, effect: CommittedFocusEffect, _now_ms: i64) -> Delivery<'_> {
-        self.lock().received.rules.push(effect);
-        Box::pin(std::future::ready(Ok(())))
+        self.lock().sounds.push(sound);
     }
 
     fn show_status<'a>(
@@ -129,7 +101,7 @@ impl FocusSurroundings for RecordingSurroundings {
         snapshot: &'a FocusExecutionSnapshot,
         _now_ms: i64,
     ) -> Delivery<'a> {
-        self.lock().received.status.push((
+        self.lock().status.push((
             snapshot.mode.kind(),
             snapshot.segment.as_ref().map(|segment| segment.phase),
         ));
@@ -141,13 +113,38 @@ impl FocusSurroundings for RecordingSurroundings {
         _context: FocusNativeContext,
         _alert: NativeFocusAlert,
     ) -> Result<(), String> {
-        self.lock().received.alerts += 1;
+        self.lock().alerts += 1;
         Ok(())
     }
 
-    fn play_completion(&self, _scope: (u64, i64), sound: FocusSound) -> Delivery<'_> {
-        self.lock().received.sounds.push(sound);
+    fn play_completion_sound(
+        &self,
+        sound: FocusSound,
+        _scope: (u64, i64),
+        _expires_at: Instant,
+    ) -> Result<SoundEnd, String> {
+        self.lock().sounds.push(sound);
+        let (ended, end) = oneshot::channel();
+        let _ = ended.send(Ok(()));
+        Ok(end)
+    }
+}
+
+impl FocusNeighbors for RecordingSurroundings {
+    fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String> {
+        self.lock().music.push(effect);
+        Ok(())
+    }
+
+    fn publish_rules(&self, effect: CommittedFocusEffect, _now_ms: i64) -> Delivery<'_> {
+        self.lock().rules.push(effect);
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn follow_phase(&self, _snapshot: &FocusExecutionSnapshot) {}
+
+    fn play_completion(&self, scope: (u64, i64), sound: CompletionSound) -> Delivery<'_> {
+        Box::pin(std::future::ready(sound(scope, Instant::now()).map(drop)))
     }
 }
 
@@ -155,14 +152,15 @@ impl FocusSurroundings for RecordingSurroundings {
 /// them.
 pub fn start(
     vault: VaultAccess,
-    surroundings: Arc<dyn FocusSurroundings>,
+    surroundings: &RecordingSurroundings,
     clock: FocusClock,
 ) -> FocusService {
     let preferences = Preferences::new(vault.clone(), Arc::new(PreferencesState::default()));
     let (service, owner) = FocusService::new(FocusHost {
         vault,
         preferences,
-        surroundings,
+        surroundings: Arc::new(surroundings.clone()),
+        neighbors: Arc::new(surroundings.clone()),
         clock,
     });
     owner.start();

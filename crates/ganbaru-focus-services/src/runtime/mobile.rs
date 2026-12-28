@@ -403,7 +403,7 @@ impl AndroidPresentation {
                     .ok_or_else(|| "Focus notification language is not ready".to_owned())?,
                 service
                     .state
-                    .surroundings
+                    .neighbors
                     .pause_lifts_blocking(snapshot.mode.kind()),
             )?
         } else {

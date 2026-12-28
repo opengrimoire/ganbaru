@@ -28,12 +28,12 @@ pub use presentation::DesktopNotificationCopy as NotificationCopy;
 pub use subscriptions::{FocusNotice, NoticeSink};
 
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 
-use crate::surroundings::FocusSurroundings;
+use crate::surroundings::{FocusNeighbors, FocusSurroundings};
 use ganbaru_pomodoro::*;
 use ganbaru_vault::access::VaultAccess;
 #[cfg(desktop)]
@@ -42,6 +42,7 @@ use ganbaru_vault::runtime_lifecycle as lifecycle;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::task::AbortHandle;
 
 const COMMAND_CAPACITY: usize = 32;
 pub const HEARTBEAT_INTERVAL_MS: i64 = 15_000;
@@ -108,6 +109,7 @@ pub struct FocusHost {
     #[cfg(desktop)]
     pub preferences: Preferences,
     pub surroundings: Arc<dyn FocusSurroundings>,
+    pub neighbors: Arc<dyn FocusNeighbors>,
     pub clock: FocusClock,
 }
 
@@ -124,6 +126,9 @@ struct ServiceState {
     #[cfg(desktop)]
     preferences: Preferences,
     surroundings: Arc<dyn FocusSurroundings>,
+    neighbors: Arc<dyn FocusNeighbors>,
+    /// Ends the running owner, once it started.
+    owner_task: OnceLock<AbortHandle>,
     clock: FocusClock,
 }
 
@@ -375,6 +380,8 @@ impl FocusService {
                 #[cfg(desktop)]
                 preferences: host.preferences,
                 surroundings: host.surroundings,
+                neighbors: host.neighbors,
+                owner_task: OnceLock::new(),
                 clock: host.clock,
             }),
         };
@@ -391,9 +398,11 @@ impl FocusService {
 impl FocusOwner {
     /// Runs the owner and its delivery worker on the host runtime, independently of any window.
     pub fn start(self) {
-        let runtime = self.service.state.vault.runtime().clone();
-        let effects = delivery::DeliveryHandle::start(&self.service);
-        runtime.spawn(self.run(effects));
+        let service = self.service.clone();
+        let runtime = service.state.vault.runtime();
+        let effects = delivery::DeliveryHandle::start(&service);
+        let task = runtime.spawn(self.run(effects)).abort_handle();
+        let _ = service.state.owner_task.set(task);
     }
 
     async fn run(self, effects: delivery::DeliveryHandle) {
@@ -753,6 +762,22 @@ impl FocusService {
             .request(lifecycle::LifecycleIntent::Resume)
             .map_err(|error| error.to_string())?;
         Ok(())
+    }
+
+    /// Revokes what Focus shows, then ends the owner and its delivery worker for good.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the owner did not drain in time. It ends then too.
+    pub async fn stop(&self) -> Result<(), String> {
+        let drained = match self.state.owner_task.get() {
+            Some(_) => self.stop_for_vault_replacement().await,
+            None => Ok(()),
+        };
+        if let Some(task) = self.state.owner_task.get() {
+            task.abort();
+        }
+        drained
     }
 
     fn now_ms(&self) -> Result<i64, FocusExecutionError> {

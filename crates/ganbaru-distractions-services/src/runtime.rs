@@ -6,9 +6,10 @@ use super::authorization::configured_close_authorization;
 use super::catalog::{DesktopCatalogIndex, desktop_catalog_index};
 use super::*;
 use ganbaru_distractions::accounting;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::task::AbortHandle;
 
 pub const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_ACTION_AGE: Duration = Duration::from_secs(5);
@@ -100,6 +101,8 @@ pub(super) struct RuntimeState {
     sender: mpsc::Sender<Freeze>,
     foreground: Arc<Mutex<(Instant, DistractionsForegroundDesktopAppStatus)>>,
     projection: Mutex<Option<(u64, Instant, limits_read::UsageProjection)>>,
+    /// Ends the owner, which starts together with its state.
+    task: OnceLock<AbortHandle>,
 }
 
 struct Context {
@@ -156,6 +159,7 @@ pub(super) fn state() -> (RuntimeState, Requests) {
         sender,
         foreground,
         projection: Mutex::new(None),
+        task: OnceLock::new(),
     };
     (state, Requests(receiver))
 }
@@ -164,11 +168,10 @@ pub(super) fn state() -> (RuntimeState, Requests) {
 pub(super) struct Requests(mpsc::Receiver<Freeze>);
 
 /// Starts the one serialized owner with bounded control requests and blocking work.
-pub(super) fn start(service: DistractionsService, Requests(mut receiver): Requests) {
-    let state = service.runtime_state();
+pub(super) fn start(started: &DistractionsService, Requests(mut receiver): Requests) {
+    let (service, state) = (started.clone(), started.runtime_state());
     let (control, foreground) = (state.control.clone(), state.foreground.clone());
-    let runtime = service.vault().runtime().clone();
-    runtime.spawn(async move {
+    let task = started.vault().runtime().spawn(async move {
         let mut owner = Owner {
             service,
             control,
@@ -202,6 +205,7 @@ pub(super) fn start(service: DistractionsService, Requests(mut receiver): Reques
             }
         }
     });
+    let _ = state.task.set(task.abort_handle());
 }
 
 /// UI reads cannot race the accounting worker for query admission or trigger publication.
@@ -306,6 +310,16 @@ pub(super) async fn stop_for_vault_replacement(
     .map_err(|_| {
         "Distractions observation has not drained; vault replacement was cancelled".to_string()
     })?
+}
+
+/// Ends enforcement, keeps the intervals already captured, and ends the owner for good.
+pub(super) async fn stop(service: &DistractionsService) -> Result<(), String> {
+    let cleared = stop_and_clear(service);
+    let drained = stop_for_vault_replacement(service).await;
+    if let Some(task) = service.runtime_state().task.get() {
+        task.abort();
+    }
+    cleared.and(drained)
 }
 
 /// Reactivate only after vault activation or snapshot rollback has finished.

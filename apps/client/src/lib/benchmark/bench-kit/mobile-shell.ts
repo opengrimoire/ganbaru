@@ -136,6 +136,9 @@ async function waitForCommand(ipc: CountingIpc, command: string, limitMs: number
  * @returns The mounted shell with its IPC mock.
  */
 export async function mountMobileShell(extraHandlers: Record<string, IpcHandler> = {}): Promise<MobileShell> {
+  // The Vite build injects these; the updates module reads them when it loads.
+  vi.stubGlobal("__GANBARU_BUILD_REF__", "0.0.0+bench");
+  vi.stubGlobal("__GANBARU_GITHUB_REPOSITORY__", "bench/bench");
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
   vi.stubGlobal("cancelAnimationFrame", (handle: number) => clearTimeout(handle));
   vi.stubGlobal("ResizeObserver", class {

@@ -12,6 +12,7 @@ pub mod access;
 pub mod chat_device_state;
 pub mod db;
 pub mod identity_guard;
+pub mod job_timer;
 pub mod journal_file;
 pub mod key_protection;
 pub mod music_path_grants;

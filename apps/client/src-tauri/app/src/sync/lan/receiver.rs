@@ -394,7 +394,7 @@ async fn receive(
     let activated = match new_folder {
         Some(target) => {
             let activated = crate::vault::backup::activate_snapshot_in_new_folder(
-                app,
+                &crate::vault::backups(app)?,
                 &staging,
                 target,
                 &metadata.transfer_id,
@@ -535,7 +535,7 @@ async fn receive_recovered_copy(
     {
         let target = resolve_staged_join_folder(&folder, &staging)?;
         crate::vault::backup::activate_snapshot_in_new_folder(
-            app,
+            &crate::vault::backups(app)?,
             &staging,
             target,
             &metadata.transfer_id,
@@ -758,7 +758,7 @@ async fn finish_interrupted_activation(
     };
     let transfer_id = activation.acknowledgement.transfer_id.clone();
     let disk = crate::vault::backup::observe_snapshot_activation(
-        app,
+        &crate::vault::backups(app)?,
         &activation.target,
         &activation.staging,
         &activation.acknowledgement.vault_id,
@@ -777,7 +777,7 @@ async fn finish_interrupted_activation(
         ActivationResolution::Select => {
             #[cfg(desktop)]
             crate::vault::backup::select_activated_snapshot(
-                app,
+                &crate::vault::backups(app)?,
                 &activation.target,
                 &activation.acknowledgement.vault_id,
             )
@@ -855,7 +855,7 @@ fn snapshot_staging_path(
     app: &tauri::AppHandle,
     transfer_id: &str,
 ) -> Result<std::path::PathBuf, String> {
-    crate::vault::backup::android_snapshot_staging_path(app, transfer_id)
+    crate::vault::backup::android_snapshot_staging_path(&crate::vault::backups(app)?, transfer_id)
 }
 
 #[cfg(desktop)]
@@ -863,7 +863,7 @@ fn snapshot_staging_path(
     app: &tauri::AppHandle,
     transfer_id: &str,
 ) -> Result<std::path::PathBuf, String> {
-    crate::vault::backup::active_snapshot_staging_path(app, transfer_id)
+    crate::vault::backup::active_snapshot_staging_path(&crate::vault::backups(app)?, transfer_id)
 }
 
 #[cfg(target_os = "ios")]
@@ -877,7 +877,7 @@ fn snapshot_staging_path(
 /// The folder a received copy replaces when it does not go into a new folder.
 #[cfg(any(desktop, target_os = "android"))]
 fn replace_target(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    crate::vault::backup::snapshot_replace_target(app)
+    crate::vault::backup::snapshot_replace_target(&crate::vault::backups(app)?)
 }
 
 #[cfg(target_os = "ios")]
@@ -893,8 +893,14 @@ async fn activate_snapshot(
     vault_id: &str,
     previous: ReplacedVault,
 ) -> Result<crate::vault::VaultInfo, String> {
-    crate::vault::backup::activate_android_snapshot(app, staging, transfer_id, vault_id, previous)
-        .await
+    crate::vault::backup::activate_android_snapshot(
+        &crate::vault::backups(app)?,
+        staging,
+        transfer_id,
+        vault_id,
+        previous,
+    )
+    .await
 }
 
 #[cfg(desktop)]
@@ -905,8 +911,14 @@ async fn activate_snapshot(
     vault_id: &str,
     previous: ReplacedVault,
 ) -> Result<crate::vault::VaultInfo, String> {
-    crate::vault::backup::activate_active_snapshot(app, staging, transfer_id, vault_id, previous)
-        .await
+    crate::vault::backup::activate_active_snapshot(
+        &crate::vault::backups(app)?,
+        staging,
+        transfer_id,
+        vault_id,
+        previous,
+    )
+    .await
 }
 
 #[cfg(target_os = "ios")]
@@ -925,7 +937,8 @@ async fn activate_snapshot(
 /// nothing of the user's.
 #[cfg(target_os = "android")]
 fn replaced_vault_policy(app: &tauri::AppHandle) -> Result<ReplacedVault, String> {
-    crate::vault::replaced_vaults::replaced_vaults_root(app).map(ReplacedVault::BackUpUnlessStarter)
+    crate::vault::replaced_vaults::replaced_vaults_root(&crate::vault::backups(app)?)
+        .map(ReplacedVault::BackUpUnlessStarter)
 }
 
 /// A computer keeps a replaced vault folder whole beside the synced vault.

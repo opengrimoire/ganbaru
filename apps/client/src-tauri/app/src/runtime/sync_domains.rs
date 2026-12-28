@@ -1,7 +1,7 @@
 //! What each domain gives sync: hooks, asset checks, and reactions to applied rows.
 
 use crate::sync::domains::{AppliedReactions, SyncDomains};
-use crate::vault::encrypted_backup::RestoreRebuild;
+use crate::vault::RestoreRebuild;
 use ganbaru_sync::manifest::vault::chat::ATTACHMENTS_CLASS;
 use ganbaru_sync::manifest::vault::music::ARTWORK_CLASS;
 use ganbaru_sync::manifest::vault::notes::{FILES_CLASS, PAGE_COVERS_CLASS, PAGE_ICONS_CLASS};

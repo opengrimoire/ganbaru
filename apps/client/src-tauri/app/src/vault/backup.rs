@@ -2,10 +2,8 @@
 
 #[cfg(any(test, desktop))]
 use super::VAULT_MANIFEST_FILE;
-#[cfg(target_os = "android")]
-use super::default_vault_path;
+use super::backup_context::VaultBackups;
 use super::rollbacks;
-use super::select_quiesced_vault;
 use super::{APP_SQLITE_FILE, VaultInfo, database_path, holds_vault, vault_info_from_path};
 #[cfg(any(desktop, test))]
 use ganbaru_sync_replica::backup::ArchiveGate;
@@ -15,7 +13,6 @@ use ganbaru_sync_replica::backup::{
 pub(super) use ganbaru_sync_replica::backup::{SkippedEntries, extract_backup_archive};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::Runtime;
 
 pub(crate) mod swap_journal;
 
@@ -169,7 +166,7 @@ fn layout_file_bytes(root: &Path) -> u64 {
 async fn vault_content_bytes(vault: &Path) -> Result<u64, String> {
     let database = database_used_bytes(&database_path(vault)).await?;
     let root = vault.to_path_buf();
-    let files = tauri::async_runtime::spawn_blocking(move || layout_file_bytes(&root))
+    let files = tokio::task::spawn_blocking(move || layout_file_bytes(&root))
         .await
         .map_err(|error| format!("measure vault files: {error}"))?;
     Ok(database.saturating_add(files))
@@ -242,10 +239,10 @@ fn finish_replacement(target: &Path, rollback: &Path) -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 pub(crate) fn android_snapshot_staging_path(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     transfer_id: &str,
 ) -> Result<PathBuf, String> {
-    let target = default_vault_path(app)?;
+    let target = backups.default_vault_path()?;
     let parent = target
         .parent()
         .ok_or_else(|| "Ganbaru folder has no parent directory".to_string())?;
@@ -253,11 +250,11 @@ pub(crate) fn android_snapshot_staging_path(
 }
 
 #[cfg(desktop)]
-pub(crate) fn active_snapshot_staging_path<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn active_snapshot_staging_path(
+    backups: &VaultBackups,
     transfer_id: &str,
 ) -> Result<PathBuf, String> {
-    let target = super::active_vault_path(app)?;
+    let target = backups.vault().vault_path()?;
     let parent = target
         .parent()
         .ok_or_else(|| "Ganbaru folder has no parent directory".to_string())?;
@@ -420,29 +417,27 @@ impl SnapshotPlacement {
 
 /// The folder a received vault replaces: the one Android vault folder.
 #[cfg(target_os = "android")]
-pub(crate) fn snapshot_replace_target(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    default_vault_path(app)
+pub(crate) fn snapshot_replace_target(backups: &VaultBackups) -> Result<PathBuf, String> {
+    backups.default_vault_path()
 }
 
 /// The folder a received vault replaces: the vault in use.
 #[cfg(desktop)]
-pub(crate) fn snapshot_replace_target<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<PathBuf, String> {
-    super::active_vault_path(app)
+pub(crate) fn snapshot_replace_target(backups: &VaultBackups) -> Result<PathBuf, String> {
+    backups.vault().vault_path()
 }
 
 #[cfg(target_os = "android")]
 pub(crate) async fn activate_android_snapshot(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     staging: &Path,
     transfer_id: &str,
     expected_vault_id: &str,
     previous: ReplacedVault,
 ) -> Result<VaultInfo, String> {
-    let target = snapshot_replace_target(app)?;
+    let target = snapshot_replace_target(backups)?;
     activate_snapshot_at_path(
-        app,
+        backups,
         staging,
         SnapshotPlacement::Replace { target, previous },
         transfer_id,
@@ -452,16 +447,16 @@ pub(crate) async fn activate_android_snapshot(
 }
 
 #[cfg(desktop)]
-pub(crate) async fn activate_active_snapshot<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn activate_active_snapshot(
+    backups: &VaultBackups,
     staging: &Path,
     transfer_id: &str,
     expected_vault_id: &str,
     previous: ReplacedVault,
 ) -> Result<VaultInfo, String> {
-    let target = snapshot_replace_target(app)?;
+    let target = snapshot_replace_target(backups)?;
     activate_snapshot_at_path(
-        app,
+        backups,
         staging,
         SnapshotPlacement::Replace { target, previous },
         transfer_id,
@@ -473,15 +468,15 @@ pub(crate) async fn activate_active_snapshot<R: Runtime>(
 /// Activates a received vault in `target`, a missing or empty folder, and makes it the vault in
 /// use. The previous vault folder is not touched and stays in the vault picker.
 #[cfg(desktop)]
-pub(crate) async fn activate_snapshot_in_new_folder<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn activate_snapshot_in_new_folder(
+    backups: &VaultBackups,
     staging: &Path,
     target: PathBuf,
     transfer_id: &str,
     expected_vault_id: &str,
 ) -> Result<VaultInfo, String> {
     activate_snapshot_at_path(
-        app,
+        backups,
         staging,
         SnapshotPlacement::NewFolder { target },
         transfer_id,
@@ -506,13 +501,13 @@ pub(crate) struct ActivationDisk {
 
 /// Recovers the swap of `target` and reports what the activation of the copy staged at
 /// `staging` left there. Recovery only ever moves folders its swap journal names.
-pub(crate) fn observe_snapshot_activation<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn observe_snapshot_activation(
+    backups: &VaultBackups,
     target: &Path,
     staging: &Path,
     vault_id: &str,
 ) -> Result<ActivationDisk, String> {
-    let active = super::active_vault_path(app).ok();
+    let active = backups.vault().vault_path().ok();
     observe_activation_at(target, staging, vault_id, active.as_deref())
 }
 
@@ -540,8 +535,8 @@ pub(crate) fn observe_activation_at(
 /// Makes the received vault `vault_id` in `target`, which an interrupted activation moved into
 /// place, the vault in use.
 #[cfg(desktop)]
-pub(crate) async fn select_activated_snapshot<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn select_activated_snapshot(
+    backups: &VaultBackups,
     target: &Path,
     vault_id: &str,
 ) -> Result<(), String> {
@@ -549,8 +544,8 @@ pub(crate) async fn select_activated_snapshot<R: Runtime>(
     if info.vault_id != vault_id {
         return Err("activated snapshot belongs to a different vault".to_string());
     }
-    let quiescence = super::begin_snapshot_quiescence(app).await?;
-    let selected = select_quiesced_vault(app, &info, &quiescence);
+    let quiescence = backups.transitions.begin_snapshot().await?;
+    let selected = backups.transitions.select_quiesced(&info, &quiescence);
     let resumed = quiescence.finish();
     selected?;
     resumed
@@ -566,8 +561,8 @@ fn replaces_independent_vault(target: &Path, vault_id: &str) -> bool {
 /// `expected_vault_id` is deleted only after its replacement policy wrote a backup of it, or when
 /// it is the untouched Android starter; otherwise it is kept whole beside the vault, whatever the
 /// caller asked.
-async fn activate_snapshot_at_path<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn activate_snapshot_at_path(
+    backups: &VaultBackups,
     staging: &Path,
     placement: SnapshotPlacement,
     transfer_id: &str,
@@ -581,9 +576,9 @@ async fn activate_snapshot_at_path<R: Runtime>(
     fs::create_dir_all(&parent).map_err(|error| format!("create app data directory: {error}"))?;
     let swap = plan_swap(&placement, &parent, staging, transfer_id, expected_vault_id)?;
     #[cfg(desktop)]
-    let expected_active = super::active_vault_path(app)?;
-    let quiescence = super::begin_snapshot_quiescence(app).await?;
-    if let Err(error) = prepare_replacement(app, staging, &placement, expected_vault_id).await {
+    let expected_active = backups.vault().vault_path()?;
+    let quiescence = backups.transitions.begin_snapshot().await?;
+    if let Err(error) = prepare_replacement(backups, staging, &placement, expected_vault_id).await {
         return Err(match quiescence.finish() {
             Ok(()) => error,
             Err(resume) => format!("{error}; {resume}"),
@@ -593,12 +588,12 @@ async fn activate_snapshot_at_path<R: Runtime>(
         && staging.exists()
         && holds_vault(&target, expected_vault_id)
         && replacement_shrinks_drastically(&target, staging).await;
-    let activation_app = app.clone();
+    let owner = backups.clone();
     let staging = staging.to_path_buf();
     let expected_vault_id = expected_vault_id.to_owned();
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         #[cfg(desktop)]
-        if super::active_vault_path(&activation_app)? != expected_active {
+        if owner.vault().vault_path()? != expected_active {
             return Err("active vault changed while preparing snapshot activation".to_string());
         }
         if staging.exists() {
@@ -610,7 +605,7 @@ async fn activate_snapshot_at_path<R: Runtime>(
         if info.vault_id != expected_vault_id {
             return Err("activated snapshot belongs to a different vault".to_string());
         }
-        select_quiesced_vault(&activation_app, &info, &quiescence)?;
+        owner.transitions.select_quiesced(&info, &quiescence)?;
         quiescence.finish()?;
         // A preserved folder is settled only now, so it is deleted after the new vault is in use.
         if matches!(swap, Swap::Preserve { .. }) {
@@ -702,8 +697,8 @@ fn run_swap(swap: &Swap, staging: &Path, target: &Path, flagged: bool) -> Result
 /// Runs inside snapshot quiescence before the swap: carries this device's changes forward into a
 /// replacement of the same vault, and writes the backup a replacement policy asks for. A failed
 /// backup refuses the replacement.
-async fn prepare_replacement<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn prepare_replacement(
+    backups: &VaultBackups,
     staging: &Path,
     placement: &SnapshotPlacement,
     expected_vault_id: &str,
@@ -711,11 +706,10 @@ async fn prepare_replacement<R: Runtime>(
     let SnapshotPlacement::Replace { target, previous } = placement else {
         return Ok(());
     };
-    carry_forward_local_changes(app, staging, target, expected_vault_id).await?;
+    carry_forward_local_changes(backups, staging, target, expected_vault_id).await?;
     let root = match previous {
         ReplacedVault::BackUpUnlessStarter(root) => {
-            replaced_vault_needs_backup(super::untouched_starter_vault(app)?, target)
-                .then_some(root)
+            replaced_vault_needs_backup(backups.untouched_starter_vault()?, target).then_some(root)
         }
         ReplacedVault::KeepOther => None,
     };
@@ -741,8 +735,8 @@ pub(super) fn move_into_new_folder(staging: &Path, target: &Path) -> Result<(), 
 
 /// Carries this device's synced changes, device state, and local managed assets into the staged
 /// replacement when `target` holds the same vault. A replacement by another vault carries nothing.
-async fn carry_forward_local_changes<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn carry_forward_local_changes(
+    backups: &VaultBackups,
     staging: &Path,
     target: &Path,
     expected_vault_id: &str,
@@ -750,13 +744,13 @@ async fn carry_forward_local_changes<R: Runtime>(
     if !staging.exists() || !holds_vault(target, expected_vault_id) {
         return Ok(());
     }
-    let files = super::access(app)?.sync_files(expected_vault_id)?;
+    let files = backups.vault().sync_files(expected_vault_id)?;
     carry_into_replacement(
         &ganbaru_sync::Engine::vault(),
         staging,
         target,
         &files,
-        &crate::vault::ensure_device_id(app)?,
+        &backups.vault().device_id()?,
         ganbaru_sync_replica::now_ms()?,
     )
     .await
@@ -793,7 +787,7 @@ async fn carry_into_replacement(
         .map_err(|error| format!("keep device state: {error}"))?;
     let (current, replacement) = (target.to_path_buf(), staging.to_path_buf());
     let manifest = engine.manifest();
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         carry_forward::carry_assets(manifest, &current, &replacement)
     })
     .await
@@ -892,11 +886,11 @@ fn recover_startup_restore(target: &Path) {
 /// Repairs an interrupted swap of the selected vault at startup. Reads the selected path
 /// without validating it, since an interrupted swap can leave that folder missing.
 #[cfg(desktop)]
-pub(crate) fn recover_interrupted_replacements_for_app<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn recover_interrupted_replacements_for_app(
+    backups: &VaultBackups,
 ) -> Result<(), String> {
     let _transition = super::quiescence::reserve_vault_transition()?;
-    let Some(target) = super::read_app_state(app)?.active_vault_path.clone() else {
+    let Some(target) = backups.vault().app_state()?.active_vault_path.clone() else {
         return Ok(());
     };
     recover_startup_swap(Path::new(&target))
@@ -904,8 +898,8 @@ pub(crate) fn recover_interrupted_replacements_for_app<R: Runtime>(
 
 /// Repairs an interrupted swap of the app-private vault at startup.
 #[cfg(target_os = "android")]
-pub(crate) fn recover_interrupted_restore_for_app(app: &tauri::AppHandle) -> Result<(), String> {
-    recover_startup_swap(&default_vault_path(app)?)
+pub(crate) fn recover_interrupted_restore_for_app(backups: &VaultBackups) -> Result<(), String> {
+    recover_startup_swap(&backups.default_vault_path()?)
 }
 
 #[cfg(test)]

@@ -21,11 +21,12 @@ use super::backup::{
     SkippedEntries, extract_backup_archive, move_into_new_folder, replacement_shrinks_drastically,
     validate_restored_vault,
 };
+use super::backup_context::VaultBackups;
 use super::backup_keys::{self, EnrollmentSummary, RestoreKeys};
 use super::quiescence::{self, RunningTerminals, VaultTransition};
 use super::{
-    VaultInfo, begin_reserved_quiescence, database_path, manifest_path, new_vault_id, now_utc,
-    read_vault_manifest, vault_info_from_path, write_text_file_atomically,
+    VaultInfo, database_path, manifest_path, new_vault_id, now_utc, read_vault_manifest,
+    vault_info_from_path, write_text_file_atomically,
 };
 use chrono::SecondsFormat;
 use ganbaru_atomic_files::FileAccess;
@@ -44,7 +45,6 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Mutex;
-use tauri::{Manager, Runtime};
 
 /// File extension of encrypted backups.
 pub(crate) const BACKUP_EXTENSION: &str = "ganbaru-backup";
@@ -187,12 +187,6 @@ fn refuse_enrolled(platform: RestorePlatform, enrolled: bool) -> Result<(), Back
         return Err(BackupRefusal::EnrolledAndroid);
     }
     Ok(())
-}
-
-/// Whether this device is enrolled now: it pins a coordinator or coordinates enrolled peers.
-pub(super) fn device_enrolled(app: &tauri::AppHandle) -> Result<bool, String> {
-    app.state::<ganbaru_sync_network::pairing::PairingManager>()
-        .is_enrolled()
 }
 
 /// Error of a restore that would put another vault in place of one enrolled on Android. The
@@ -442,12 +436,8 @@ fn take_pending(token: &str) -> Result<Option<PendingBackup>, String> {
 }
 
 /// The app cache directory backups are staged in.
-pub(super) fn transfer_root<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    let root = app
-        .path()
-        .app_cache_dir()
-        .map_err(|error| format!("find app cache directory: {error}"))?
-        .join(TRANSFER_ROOT);
+pub(super) fn transfer_root(backups: &VaultBackups) -> Result<PathBuf, String> {
+    let root = backups.places.app_cache.clone()?.join(TRANSFER_ROOT);
     ganbaru_atomic_files::create_private_directories(&root)
         .map_err(|error| format!("create backup staging: {error}"))?;
     Ok(root)
@@ -455,10 +445,8 @@ pub(super) fn transfer_root<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<Pat
 
 /// Creates the private directory a picked backup is held in, after removing the ones earlier
 /// inspections left. Returns the token and the directory.
-fn new_restore_transfer<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<(String, PathBuf), String> {
-    let root = transfer_root(app)?;
+fn new_restore_transfer(backups: &VaultBackups) -> Result<(String, PathBuf), String> {
+    let root = transfer_root(backups)?;
     remove_stale_transfers(&root, RESTORE_TRANSFER_PREFIX);
     let directory =
         ganbaru_atomic_files::create_private_temporary_directory(&root, RESTORE_TRANSFER_PREFIX)
@@ -496,25 +484,27 @@ pub(super) fn remove_stale_transfers(root: &Path, prefix: &str) {
 ///
 /// Restore staging below a parent chosen for an earlier independent copy is not known here;
 /// the next restore into that parent sweeps it.
-pub(crate) fn sweep_interrupted_backups(app: &tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn sweep_interrupted_backups(backups: &VaultBackups) -> Result<(), String> {
     let _transition = quiescence::reserve_vault_transition()?;
     sweep_interrupted_backups_at(
-        &transfer_root(app)?,
-        restore_target(app)?.as_deref(),
-        &app.config().identifier,
+        &transfer_root(backups)?,
+        restore_target(backups)?.as_deref(),
+        &backups.places.build,
     )
 }
 
 /// The vault folder an in-place restore replaces, beside which it stages: the selected vault
 /// on desktop, read without validating it, and the app-private vault on Android.
-fn restore_target(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
+fn restore_target(backups: &VaultBackups) -> Result<Option<PathBuf>, String> {
     #[cfg(target_os = "android")]
     {
-        super::default_vault_path(app).map(Some)
+        backups.default_vault_path().map(Some)
     }
     #[cfg(not(target_os = "android"))]
     {
-        Ok(super::read_app_state(app)?
+        Ok(backups
+            .vault()
+            .app_state()?
             .active_vault_path
             .as_ref()
             .map(PathBuf::from))
@@ -627,7 +617,7 @@ impl Drop for StagedFolder {
 pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work)
+    tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| format!("backup worker failed: {error}"))
 }
@@ -683,25 +673,25 @@ fn opened_or_lost<T>(opened: Result<T, String>) -> Result<Option<T>, String> {
 /// Reads the active vault's enrollment summary and, for a backup of its space, the epoch key.
 /// `None` when no vault is selected yet, as during first-run setup.
 async fn active_vault_for(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     header: &BackupHeader,
 ) -> Result<Option<ActiveVault>, String> {
-    active_vault_with(app, Some(header)).await
+    active_vault_with(backups, Some(header)).await
 }
 
 /// Reads the active vault and, when `header` names a backup, the epoch key that may open it.
 async fn active_vault_with(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     header: Option<&BackupHeader>,
 ) -> Result<Option<ActiveVault>, String> {
-    if super::read_app_state(app)?.active_vault_path.is_none() {
+    if backups.vault().app_state()?.active_vault_path.is_none() {
         return Ok(None);
     }
-    let root = super::active_vault_path(app)?;
-    let vault_id = super::active_vault_id(app)?;
-    let device_id = super::ensure_device_id(app)?;
-    let enrolled = device_enrolled(app)?;
-    let Some(pool) = opened_or_lost(crate::db::connect_vault(app).await)? else {
+    let root = backups.vault().vault_path()?;
+    let vault_id = backups.vault().vault_id()?;
+    let device_id = backups.vault().device_id()?;
+    let enrolled = backups.pairing.is_enrolled()?;
+    let Some(pool) = opened_or_lost(backups.vault().connect().await)? else {
         return Ok(Some(ActiveVault {
             root,
             enrolled,
@@ -717,7 +707,7 @@ async fn active_vault_with(
     let epoch_key = match header {
         Some(header) => {
             backup_keys::active_epoch_key(
-                &super::access(app)?,
+                backups.vault(),
                 &mut conn,
                 &vault_id,
                 &header.space,
@@ -745,28 +735,31 @@ fn refuse_enrolled_active(active: Option<&ActiveVault>) -> Result<(), BackupRefu
 
 /// The keys a backup of the active vault is sealed to, `None` without a recovery kit.
 pub(super) async fn active_seal_keys(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     vault_id: &str,
 ) -> Result<Option<BackupSealKeys>, String> {
-    let pool = crate::db::connect_vault(app).await?;
+    let pool = backups.vault().connect().await?;
     let mut conn = pool
         .acquire()
         .await
         .map_err(|error| format!("open the vault database: {error}"))?;
-    backup_keys::backup_seal_keys(&super::access(app)?, &mut conn, vault_id).await
+    backup_keys::backup_seal_keys(backups.vault(), &mut conn, vault_id).await
 }
 
 /// Writes an encrypted backup of the vault at `vault_root` to `destination` while vault
 /// writers are excluded, then resumes them.
 async fn write_backup(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     transition: VaultTransition,
     vault_root: &Path,
     keys: &BackupSealKeys,
     destination: &Path,
 ) -> Result<u64, String> {
-    let staging = transfer_root(app)?;
-    let quiescence = begin_reserved_quiescence(app, transition, RunningTerminals::Continue).await?;
+    let staging = transfer_root(backups)?;
+    let quiescence = backups
+        .transitions
+        .begin(transition, RunningTerminals::Continue)
+        .await?;
     let written = create_encrypted_backup(
         &ArchiveGate::process(),
         vault_root,
@@ -803,33 +796,19 @@ pub(super) fn stamped_file_name(stem: &str) -> String {
 
 /// Writes an encrypted backup of the active vault to a file the user chooses.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn vault_backup_to_file(app: tauri::AppHandle) -> Result<BackupSaveOutcome, String> {
-    use super::documents::{existing_downloads_directory, pick_save_path};
+pub(crate) async fn vault_backup_to_file(
+    backups: &VaultBackups,
+) -> Result<BackupSaveOutcome, String> {
     use ganbaru_atomic_files::picked_files::require_extension;
     let transition = quiescence::reserve_vault_transition()?;
-    let vault_root = super::active_vault_path(&app)?;
-    let vault_id = super::active_vault_id(&app)?;
-    let Some(keys) = active_seal_keys(&app, &vault_id).await? else {
+    let vault_root = backups.vault().vault_path()?;
+    let vault_id = backups.vault().vault_id()?;
+    let Some(keys) = active_seal_keys(backups, &vault_id).await? else {
         return Ok(BackupSaveOutcome::Refused {
             reason: BackupRefusal::NoRecoveryKit,
         });
     };
-    let default_name = backup_file_name();
-    let start_directory = existing_downloads_directory(&app);
-    let dialog_app = app.clone();
-    let Some(destination) = crate::native_dialogs::on_dialog_thread(move || {
-        pick_save_path(
-            &dialog_app,
-            "Save encrypted backup",
-            &default_name,
-            BACKUP_FILE_KIND,
-            &[BACKUP_EXTENSION],
-            start_directory,
-        )
-    })
-    .await??
-    else {
+    let Some(destination) = backups.documents.pick_save_path(backup_file_name()).await? else {
         return Ok(BackupSaveOutcome::Cancelled);
     };
     require_extension(&destination, &[BACKUP_EXTENSION], "backup")?;
@@ -837,25 +816,26 @@ pub async fn vault_backup_to_file(app: tauri::AppHandle) -> Result<BackupSaveOut
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    write_backup(&app, transition, &vault_root, &keys, &destination).await?;
+    write_backup(backups, transition, &vault_root, &keys, &destination).await?;
     Ok(BackupSaveOutcome::Saved { file_name })
 }
 
 /// Writes an encrypted backup of the active vault to Android Downloads.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn vault_backup_to_downloads(app: tauri::AppHandle) -> Result<BackupSaveOutcome, String> {
+pub(crate) async fn vault_backup_to_downloads(
+    backups: &VaultBackups,
+) -> Result<BackupSaveOutcome, String> {
     let transition = quiescence::reserve_vault_transition()?;
-    let vault_root = super::active_vault_path(&app)?;
-    let vault_id = super::active_vault_id(&app)?;
-    let Some(keys) = active_seal_keys(&app, &vault_id).await? else {
+    let vault_root = backups.vault().vault_path()?;
+    let vault_id = backups.vault().vault_id()?;
+    let Some(keys) = active_seal_keys(backups, &vault_id).await? else {
         return Ok(BackupSaveOutcome::Refused {
             reason: BackupRefusal::NoRecoveryKit,
         });
     };
-    let save_app = app.clone();
-    save_sealed_to_downloads(&app, backup_file_name(), |destination| async move {
-        write_backup(&save_app, transition, &vault_root, &keys, &destination).await
+    let owner = backups.clone();
+    save_sealed_to_downloads(backups, backup_file_name(), |destination| async move {
+        write_backup(&owner, transition, &vault_root, &keys, &destination).await
     })
     .await
 }
@@ -865,15 +845,15 @@ pub async fn vault_backup_to_downloads(app: tauri::AppHandle) -> Result<BackupSa
 /// archive never leaves app-private storage.
 #[cfg(target_os = "android")]
 pub(super) async fn export_replaced_backup(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     archive: &Path,
 ) -> Result<BackupSaveOutcome, String> {
     use super::replaced_vaults::{
         archived_vault_id, replaced_export_seal_keys, seal_replaced_backup,
     };
     let _transition = quiescence::reserve_vault_transition()?;
-    let vault_id = super::active_vault_id(app)?;
-    let active = active_seal_keys(app, &vault_id).await?;
+    let vault_id = backups.vault().vault_id()?;
+    let active = active_seal_keys(backups, &vault_id).await?;
     let replaced_vault_id = archived_vault_id(archive)?;
     let keys = match replaced_export_seal_keys(&replaced_vault_id, active) {
         Ok(keys) => keys,
@@ -881,7 +861,7 @@ pub(super) async fn export_replaced_backup(
     };
     let archive = archive.to_path_buf();
     save_sealed_to_downloads(
-        app,
+        backups,
         stamped_file_name("ganbaru-replaced-backup"),
         |destination| async move {
             blocking(move || seal_replaced_backup(&archive, &keys, &destination)).await?
@@ -894,7 +874,7 @@ pub(super) async fn export_replaced_backup(
 /// as `file_name` and removes the transfer folder.
 #[cfg(target_os = "android")]
 async fn save_sealed_to_downloads<F, Fut>(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     file_name: String,
     seal: F,
 ) -> Result<BackupSaveOutcome, String>
@@ -902,8 +882,7 @@ where
     F: FnOnce(PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<u64, String>>,
 {
-    use ganbaru_mobile_documents::MobileDocumentsExt;
-    let root = transfer_root(app)?;
+    let root = transfer_root(backups)?;
     remove_stale_transfers(&root, SAVE_TRANSFER_PREFIX);
     let transfer =
         ganbaru_atomic_files::create_private_temporary_directory(&root, SAVE_TRANSFER_PREFIX)
@@ -912,18 +891,9 @@ where
     let result = async {
         seal(destination.clone()).await?;
         let source = super::path_to_string(&destination, "backup file")?;
-        let save_app = app.clone();
-        let saved = blocking(move || {
-            save_app.mobile_documents().save_file_download(
-                &source,
-                &file_name,
-                ganbaru_sync_contracts::backup::MAX_BACKUP_FILE_BYTES,
-                &[BACKUP_EXTENSION],
-                "application/octet-stream",
-                BACKUP_FILE_KIND,
-            )
-        })
-        .await??;
+        let documents = backups.documents.clone();
+        let saved =
+            blocking(move || documents.save_backup_to_downloads(&source, &file_name)).await??;
         Ok(BackupSaveOutcome::Saved { file_name: saved })
     }
     .await;
@@ -933,69 +903,17 @@ where
     result
 }
 
-/// Android Downloads exist only on Android; iOS and the desktop mobile handler tests register
-/// this refusal instead.
-#[cfg(all(not(target_os = "android"), any(test, target_os = "ios")))]
-#[tauri::command]
-pub async fn vault_backup_to_downloads() -> Result<BackupSaveOutcome, String> {
-    Err("saving a backup to Downloads is only available on Android".to_string())
-}
-
-/// Asks the user for a backup file. A desktop keeps the user's file; Android copies the
-/// picked document into `transfer`, reading no more than the largest backup.
-#[cfg(desktop)]
-async fn pick_backup(app: &tauri::AppHandle, _transfer: &Path) -> Result<Option<PathBuf>, String> {
-    use super::documents::{existing_downloads_directory, pick_open_path};
-    let start_directory = existing_downloads_directory(app);
-    let dialog_app = app.clone();
-    crate::native_dialogs::on_dialog_thread(move || {
-        pick_open_path(
-            &dialog_app,
-            "Restore a Ganbaru backup",
-            BACKUP_FILE_KIND,
-            &[BACKUP_EXTENSION],
-            start_directory,
-        )
-    })
-    .await?
-}
-
-#[cfg(target_os = "android")]
-async fn pick_backup(app: &tauri::AppHandle, transfer: &Path) -> Result<Option<PathBuf>, String> {
-    use ganbaru_mobile_documents::MobileDocumentsExt;
-    let destination = transfer.join(format!("picked.{BACKUP_EXTENSION}"));
-    let destination_text = super::path_to_string(&destination, "picked backup")?;
-    let picker_app = app.clone();
-    // The picker accepts any document; the magic check below tells a backup apart, since
-    // Android document providers do not report a stable type for this extension.
-    let picked = blocking(move || {
-        picker_app.mobile_documents().pick_document_to_path(
-            &destination_text,
-            ganbaru_sync_contracts::backup::MAX_BACKUP_FILE_BYTES,
-            &[],
-            &["*/*"],
-            BACKUP_FILE_KIND,
-        )
-    })
-    .await??;
-    Ok(picked.map(|_| destination))
-}
-
-#[cfg(target_os = "ios")]
-async fn pick_backup(_app: &tauri::AppHandle, _transfer: &Path) -> Result<Option<PathBuf>, String> {
-    Err("backup restore is not available on this platform".to_string())
-}
-
 /// Lets the user pick a backup and reports whether it can be restored here and whether the
 /// restore needs the recovery kit. The file stays held behind the returned token.
-#[tauri::command]
-pub async fn vault_inspect_backup(app: tauri::AppHandle) -> Result<BackupInspection, String> {
+pub(crate) async fn vault_inspect_backup(
+    backups: &VaultBackups,
+) -> Result<BackupInspection, String> {
     let _transition = quiescence::reserve_vault_transition()?;
     hold_pending(None)?;
-    let (token, transfer) = new_restore_transfer(&app)?;
+    let (token, transfer) = new_restore_transfer(backups)?;
     let pending_transfer = transfer.clone();
     let inspected = async {
-        let Some(source) = pick_backup(&app, &transfer).await? else {
+        let Some(source) = backups.documents.pick_backup(&transfer).await? else {
             return Ok(BackupInspection::Cancelled);
         };
         let header_source = source.clone();
@@ -1009,7 +927,7 @@ pub async fn vault_inspect_backup(app: tauri::AppHandle) -> Result<BackupInspect
                 };
             }
         };
-        let active = active_vault_for(&app, &header).await?;
+        let active = active_vault_for(backups, &header).await?;
         if let Err(reason) = refuse_enrolled_active(active.as_ref()) {
             return Ok(BackupInspection::Refused { reason });
         }
@@ -1038,9 +956,8 @@ pub async fn vault_inspect_backup(app: tauri::AppHandle) -> Result<BackupInspect
 /// Restores the backup inspection held behind `token`, opening it with the kit code `kit` or,
 /// without one, with the active space's epoch key. A refusal that a kit code can fix keeps the
 /// file held for another try.
-#[tauri::command]
-pub async fn vault_restore_backup(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_restore_backup(
+    backups: &VaultBackups,
     token: String,
     kit: Option<String>,
 ) -> Result<BackupRestoreOutcome, String> {
@@ -1050,7 +967,7 @@ pub async fn vault_restore_backup(
             reason: BackupRefusal::Expired,
         });
     };
-    let result = restore_pending(&app, transition, &pending, kit).await;
+    let result = restore_pending(backups, transition, &pending, kit).await;
     match &result {
         Err(RestoreError::Refused(reason)) if reason.keeps_file() => {
             hold_pending(Some(pending))?;
@@ -1076,19 +993,18 @@ fn restore_outcome(
 /// replaced-vault folder. It is placed like a restored backup, so the active vault is kept as a
 /// rollback copy, and a phone synced with other devices refuses.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn vault_restore_replaced_backup(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_restore_replaced_backup(
+    backups: &VaultBackups,
     id: String,
 ) -> Result<BackupRestoreOutcome, String> {
     let transition = quiescence::reserve_vault_transition()?;
-    let root = super::replaced_vaults::replaced_vaults_root(&app)?;
+    let root = super::replaced_vaults::replaced_vaults_root(backups)?;
     let archive = super::replaced_vaults::replaced_vault_backup_path(&root, &id)?;
     let result = async {
-        let active = active_vault_with(&app, None).await?;
+        let active = active_vault_with(backups, None).await?;
         refuse_enrolled_active(active.as_ref())?;
         place_restored_backup(
-            &app,
+            backups,
             transition,
             &archive,
             ArchiveOrigin::PrivateArchive,
@@ -1100,17 +1016,9 @@ pub async fn vault_restore_replaced_backup(
     restore_outcome(result)
 }
 
-/// Report that replaced vault backups exist only on Android.
-#[cfg(all(not(target_os = "android"), any(test, target_os = "ios")))]
-#[tauri::command]
-pub async fn vault_restore_replaced_backup(id: String) -> Result<BackupRestoreOutcome, String> {
-    let _ = id;
-    Err("replaced vault backups are only available on Android".to_string())
-}
-
 /// Decrypts the held backup and restores it as this platform places it.
 async fn restore_pending(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     transition: VaultTransition,
     pending: &PendingBackup,
     kit: Option<String>,
@@ -1119,7 +1027,7 @@ async fn restore_pending(
     let header = blocking(move || read_backup_header(&source))
         .await?
         .map_err(|error| RestoreError::from_file(error, false))?;
-    let active = active_vault_for(app, &header).await?;
+    let active = active_vault_for(backups, &header).await?;
     refuse_enrolled_active(active.as_ref())?;
     let epoch_key = active
         .as_ref()
@@ -1158,23 +1066,12 @@ async fn restore_pending(
         space: header.space,
         opened_by: opener,
     };
-    place_restored_backup(app, transition, &archive, origin, active.as_ref()).await
+    place_restored_backup(backups, transition, &archive, origin, active.as_ref()).await
 }
 
 /// Rebuilds the derived state of the vault staged in a folder with the hooks of every domain.
 pub(crate) type StagedRebuild =
     fn(&Path) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
-
-/// How a restore rebuilds a staged vault, registered by the composition root.
-#[derive(Clone, Copy)]
-pub(crate) struct RestoreRebuild(pub(crate) StagedRebuild);
-
-/// The rebuild the composition root registered.
-fn staged_rebuild(app: &tauri::AppHandle) -> Result<StagedRebuild, String> {
-    app.try_state::<RestoreRebuild>()
-        .map(|rebuild| rebuild.0)
-        .ok_or_else(|| "restoring a backup is not ready yet".to_string())
-}
 
 /// Extracts the archive into the new folder `staging` and checks that it is a whole vault
 /// whose schema is exactly the one the current migrations create, before any row is read or
@@ -1347,7 +1244,7 @@ fn restore_staging_path(target: &Path) -> Result<PathBuf, String> {
 /// selects it. `other_vault` tells whether the staged vault is an independent copy, and
 /// `expected_active` is the vault the restore started from, which must still be selected.
 async fn replace_active_vault(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     transition: VaultTransition,
     (staging, target): (&Path, &Path),
     other_vault: bool,
@@ -1360,12 +1257,17 @@ async fn replace_active_vault(
             flagged: replacement_shrinks_drastically(target, staging).await,
         }
     };
-    let quiescence = begin_reserved_quiescence(app, transition, RunningTerminals::Block).await?;
-    let activation_app = app.clone();
+    let quiescence = backups
+        .transitions
+        .begin(transition, RunningTerminals::Block)
+        .await?;
+    let owner = backups.clone();
     let (staging, target) = (staging.to_path_buf(), target.to_path_buf());
     blocking(move || {
         let activated = (|| {
-            let active = super::read_app_state(&activation_app)?
+            let active = owner
+                .vault()
+                .app_state()?
                 .active_vault_path
                 .as_ref()
                 .map(PathBuf::from);
@@ -1377,7 +1279,7 @@ async fn replace_active_vault(
                 swap_journal::swap(&staging, &target, replacement)
             })?;
             let info = vault_info_from_path(&target)?;
-            super::select_quiesced_vault(&activation_app, &info, &quiescence)?;
+            owner.transitions.select_quiesced(&info, &quiescence)?;
             Ok(info)
         })();
         let resumed = quiescence.finish();
@@ -1396,7 +1298,7 @@ async fn replace_active_vault(
 /// it. A staged vault whose authority restore may not keep becomes an independent copy.
 #[cfg(desktop)]
 async fn place_restored_backup(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     transition: VaultTransition,
     archive: &Path,
     origin: ArchiveOrigin,
@@ -1412,19 +1314,19 @@ async fn place_restored_backup(
         let recover_target = target.clone();
         blocking(move || swap_journal::recover_or_refuse(&recover_target)).await??;
         let staged = StagedFolder::new(&staging);
-        let device_id = super::ensure_device_id(app)?;
+        let device_id = backups.vault().device_id()?;
         let (_, placement) = stage_and_plan(
             &device_id,
             archive,
             &staging,
             origin,
             Some(active),
-            staged_rebuild(app)?,
+            backups.staged_rebuild()?,
         )
         .await?;
         if placement == RestorePlacement::InPlace {
             let restored = replace_active_vault(
-                app,
+                backups,
                 transition,
                 (&staging, target),
                 false,
@@ -1435,27 +1337,20 @@ async fn place_restored_backup(
             return Ok((restored, RestorePlacement::InPlace));
         }
     }
-    let restored = restore_in_new_folder(app, transition, archive, origin).await?;
+    let restored = restore_in_new_folder(backups, transition, archive, origin).await?;
     Ok((restored, RestorePlacement::IndependentCopy))
 }
 
 /// Restores the backup as an independent copy in a folder the user chooses, then opens it.
 #[cfg(desktop)]
 async fn restore_in_new_folder(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     transition: VaultTransition,
     archive: &Path,
     origin: ArchiveOrigin,
 ) -> Result<VaultInfo, RestoreError> {
     use super::backup::{is_free_folder, resolve_join_folder, vault_folder_name};
-    let start_directory = super::existing_documents_directory(app);
-    let Some(chosen) = super::pick_folder(
-        app,
-        "Choose where to open the restored vault",
-        start_directory,
-    )
-    .await?
-    else {
+    let Some(chosen) = backups.documents.pick_new_vault_folder().await? else {
         return Err(RestoreError::Cancelled);
     };
     let target = if is_free_folder(&chosen) {
@@ -1468,16 +1363,16 @@ async fn restore_in_new_folder(
         .parent()
         .ok_or_else(|| "the chosen folder has no parent directory".to_string())?;
     let sweep_target = target.clone();
-    let build = app.config().identifier.clone();
+    let build = backups.places.build.clone();
     blocking(move || sweep_restore_staging(&sweep_target, &build)).await??;
     let staging_parent = ganbaru_atomic_files::create_private_temporary_directory(
         parent,
-        &restore_copy_staging_prefix(&app.config().identifier),
+        &restore_copy_staging_prefix(&backups.places.build),
     )
     .map_err(|error| format!("create restore staging: {error}"))?;
     let staged = StagedFolder::new(&staging_parent);
     let staging = staging_parent.join("vault");
-    stage_restored_vault(archive, &staging, origin, staged_rebuild(app)?).await?;
+    stage_restored_vault(archive, &staging, origin, backups.staged_rebuild()?).await?;
     detach_restored_copy(&staging).await?;
     let (move_staging, move_target) = (staging.clone(), target.clone());
     blocking(move || {
@@ -1487,19 +1382,19 @@ async fn restore_in_new_folder(
     .await??;
     drop(staged);
     let info = vault_info_from_path(&target)?;
-    super::select_reserved_vault(app, &info, transition).await?;
+    backups.transitions.select(&info, transition).await?;
     Ok(info)
 }
 
 #[cfg(target_os = "android")]
 async fn place_restored_backup(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     transition: VaultTransition,
     archive: &Path,
     origin: ArchiveOrigin,
     active: Option<&ActiveVault>,
 ) -> Result<(VaultInfo, RestorePlacement), RestoreError> {
-    let target = super::default_vault_path(app)?;
+    let target = backups.default_vault_path()?;
     let staging = restore_staging_path(&target)?;
     let recover_target = target.clone();
     blocking(move || {
@@ -1511,14 +1406,14 @@ async fn place_restored_backup(
     })
     .await??;
     let staged = StagedFolder::new(&staging);
-    let device_id = super::ensure_device_id(app)?;
+    let device_id = backups.vault().device_id()?;
     let (_, placement) = stage_and_plan(
         &device_id,
         archive,
         &staging,
         origin,
         active,
-        staged_rebuild(app)?,
+        backups.staged_rebuild()?,
     )
     .await?;
     let other_vault = placement == RestorePlacement::IndependentCopy;
@@ -1533,11 +1428,11 @@ async fn place_restored_backup(
         })
         .await??;
         let info = vault_info_from_path(&target)?;
-        super::select_reserved_vault(app, &info, transition).await?;
+        backups.transitions.select(&info, transition).await?;
         info
     } else {
         replace_active_vault(
-            app,
+            backups,
             transition,
             (&staging, &target),
             other_vault,
@@ -1551,7 +1446,7 @@ async fn place_restored_backup(
 
 #[cfg(target_os = "ios")]
 async fn place_restored_backup(
-    _app: &tauri::AppHandle,
+    _backups: &VaultBackups,
     _transition: VaultTransition,
     _archive: &Path,
     _origin: ArchiveOrigin,

@@ -13,6 +13,9 @@
 //! MediaStore. The user can pick another folder instead: a desktop folder outside the vault, or an
 //! Android document tree the app keeps write access to.
 
+#[cfg(target_os = "android")]
+use super::backup_context::SharedBackupFolder;
+use super::backup_context::VaultBackups;
 use super::encrypted_backup::{
     BACKUP_EXTENSION, active_seal_keys, stamped_file_name, transfer_root,
 };
@@ -27,7 +30,6 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::Emitter;
 use tokio::sync::Notify;
 
 /// Automatic backups of a vault that a folder keeps; older ones are deleted after a backup.
@@ -51,8 +53,6 @@ const FAILURE_RETRY_SECONDS: i64 = 60 * 60;
 /// Folder of the Android shared storage that holds documents, as file managers show it.
 #[cfg(target_os = "android")]
 const ANDROID_DOCUMENTS_FOLDER: &str = "Documents";
-/// Event emitted whenever the automatic backup status changes; listeners read the status again.
-pub(crate) const AUTOMATIC_BACKUP_CHANGED_EVENT: &str = "vault-automatic-backup-changed";
 
 /// Whether a backup is being written now.
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -258,9 +258,10 @@ fn parse_schedule(value: Option<&Value>) -> Result<Schedule, String> {
     )
 }
 
-fn read_schedule(app: &tauri::AppHandle) -> Result<Schedule, String> {
+fn read_schedule(backups: &VaultBackups) -> Result<Schedule, String> {
     parse_schedule(
-        super::access(app)?
+        backups
+            .vault()
             .device_entry(AUTOMATIC_BACKUP_DEVICE_ENTRY)?
             .as_ref(),
     )
@@ -269,11 +270,11 @@ fn read_schedule(app: &tauri::AppHandle) -> Result<Schedule, String> {
 /// Applies `change` to the stored schedule and returns the result. A malformed entry fails the
 /// update unless `replace_malformed`, which starts from the default for a change the user made.
 fn update_schedule(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     replace_malformed: bool,
     change: impl FnOnce(&mut Schedule),
 ) -> Result<Schedule, String> {
-    super::access(app)?.update_device_entry(
+    backups.vault().update_device_entry(
         AUTOMATIC_BACKUP_DEVICE_ENTRY,
         |current| {
             let mut schedule = match parse_schedule(current) {
@@ -376,11 +377,11 @@ fn status_for(
 }
 
 fn current_status(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     schedule: &Schedule,
 ) -> Result<AutomaticBackupStatus, String> {
     status_for(
-        &super::active_vault_path(app)?,
+        &backups.vault().vault_path()?,
         schedule,
         now_utc(),
         RUNNING.load(Ordering::Acquire),
@@ -388,46 +389,43 @@ fn current_status(
 }
 
 /// Tells listeners the status changed and the scheduler to read the schedule again.
-fn announce_change(app: &tauri::AppHandle) {
-    if let Err(error) = app.emit(AUTOMATIC_BACKUP_CHANGED_EVENT, ()) {
-        eprintln!("Automatic backup status event: {error}");
-    }
+fn announce_change(backups: &VaultBackups) {
+    (backups.automatic_backup_changed)();
     WAKE.notify_one();
 }
 
 /// Marks a backup as running until dropped.
 struct RunningBackup<'a> {
-    app: &'a tauri::AppHandle,
+    backups: &'a VaultBackups,
 }
 
 impl<'a> RunningBackup<'a> {
-    fn begin(app: &'a tauri::AppHandle) -> Self {
+    fn begin(backups: &'a VaultBackups) -> Self {
         RUNNING.store(true, Ordering::Release);
-        announce_change(app);
-        Self { app }
+        announce_change(backups);
+        Self { backups }
     }
 }
 
 impl Drop for RunningBackup<'_> {
     fn drop(&mut self) {
         RUNNING.store(false, Ordering::Release);
-        announce_change(self.app);
+        announce_change(self.backups);
     }
 }
 
 /// Writes a backup of the active vault while `_transition` keeps it in place, and records the
 /// outcome. A scheduled attempt writes only a due backup.
 async fn attempt(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     _transition: quiescence::VaultTransition,
     trigger: Trigger,
 ) -> AttemptOutcome {
-    let (Ok(vault_root), Ok(vault_id)) =
-        (super::active_vault_path(app), super::active_vault_id(app))
+    let (Ok(vault_root), Ok(vault_id)) = (backups.vault().vault_path(), backups.vault().vault_id())
     else {
         return AttemptOutcome::Skipped;
     };
-    let schedule = match read_schedule(app) {
+    let schedule = match read_schedule(backups) {
         Ok(schedule) => schedule,
         Err(error) => {
             eprintln!("Automatic backup skipped: {error}");
@@ -438,16 +436,22 @@ async fn attempt(
     if trigger == Trigger::Scheduled && next_attempt(&schedule, now).is_none_or(|at| at > now) {
         return AttemptOutcome::Skipped;
     }
-    let running = RunningBackup::begin(app);
-    let written = match active_seal_keys(app, &vault_id).await {
+    let running = RunningBackup::begin(backups);
+    let written = match active_seal_keys(backups, &vault_id).await {
         Ok(Some(keys)) => {
             let names = BackupNames::for_vault(&vault_id);
-            write_to_folder(app, &vault_root, &keys, schedule.folder.as_ref(), &names)
-                .await
-                .map_err(|error| {
-                    eprintln!("Automatic backup failed: {}", error.detail());
-                    error.kind()
-                })
+            write_to_folder(
+                backups,
+                &vault_root,
+                &keys,
+                schedule.folder.as_ref(),
+                &names,
+            )
+            .await
+            .map_err(|error| {
+                eprintln!("Automatic backup failed: {}", error.detail());
+                error.kind()
+            })
         }
         Ok(None) => Err(FailureKind::NoRecoveryKit),
         Err(error) => {
@@ -456,7 +460,7 @@ async fn attempt(
         }
     };
     let at = now_utc();
-    let recorded = update_schedule(app, false, |schedule| match written {
+    let recorded = update_schedule(backups, false, |schedule| match written {
         Ok(()) => {
             schedule.last_backup_at = Some(at);
             schedule.failure = None;
@@ -474,9 +478,9 @@ async fn attempt(
 }
 
 /// How long the scheduler waits before the next due backup, `None` while none is scheduled.
-fn wait_until_due(app: &tauri::AppHandle) -> Option<Duration> {
-    super::active_vault_id(app).ok()?;
-    let schedule = read_schedule(app)
+fn wait_until_due(backups: &VaultBackups) -> Option<Duration> {
+    backups.vault().vault_id().ok()?;
+    let schedule = read_schedule(backups)
         .inspect_err(|error| eprintln!("Automatic backups paused: {error}"))
         .ok()?;
     let now = now_utc();
@@ -485,14 +489,16 @@ fn wait_until_due(app: &tauri::AppHandle) -> Option<Duration> {
 }
 
 /// Starts the loop that writes automatic backups once they are due, for whichever vault is active.
-pub(crate) fn start(app: &tauri::AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+pub(crate) fn start(backups: &VaultBackups) {
+    let backups = backups.clone();
+    let runtime = backups.vault().runtime().clone();
+    runtime.spawn(async move {
         tokio::time::sleep(STARTUP_DELAY).await;
         loop {
-            let wait = match wait_until_due(&app) {
+            let wait = match wait_until_due(&backups) {
                 Some(Duration::ZERO) => match quiescence::reserve_vault_transition() {
-                    Ok(transition) => match attempt(&app, transition, Trigger::Scheduled).await {
+                    Ok(transition) => match attempt(&backups, transition, Trigger::Scheduled).await
+                    {
                         AttemptOutcome::Recorded => continue,
                         AttemptOutcome::Skipped => BUSY_RETRY,
                     },
@@ -507,53 +513,50 @@ pub(crate) fn start(app: &tauri::AppHandle) {
 }
 
 /// The automatic backup settings and state of the active vault on this device.
-#[tauri::command]
-pub async fn vault_automatic_backup_status(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_automatic_backup_status(
+    backups: &VaultBackups,
 ) -> Result<AutomaticBackupStatus, String> {
-    current_status(&app, &read_schedule(&app)?)
+    current_status(backups, &read_schedule(backups)?)
 }
 
 /// Turns automatic backups on or off and sets how often they are written. Turning them on is
 /// refused while the vault has no recovery kit.
-#[tauri::command]
-pub async fn vault_automatic_backup_configure(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_automatic_backup_configure(
+    backups: &VaultBackups,
     enabled: bool,
     interval: BackupInterval,
 ) -> Result<AutomaticBackupUpdate, String> {
     if enabled {
-        let vault_id = super::active_vault_id(&app)?;
-        if active_seal_keys(&app, &vault_id).await?.is_none() {
+        let vault_id = backups.vault().vault_id()?;
+        if active_seal_keys(backups, &vault_id).await?.is_none() {
             return Ok(AutomaticBackupUpdate::Refused {
                 reason: AutomaticBackupRefusal::NoRecoveryKit,
             });
         }
     }
-    let schedule = update_schedule(&app, true, |schedule| {
+    let schedule = update_schedule(backups, true, |schedule| {
         if enabled && !schedule.enabled {
             schedule.failure = None;
         }
         schedule.enabled = enabled;
         schedule.interval = interval;
     })?;
-    announce_change(&app);
+    announce_change(backups);
     Ok(AutomaticBackupUpdate::Saved {
-        status: current_status(&app, &schedule)?,
+        status: current_status(backups, &schedule)?,
     })
 }
 
 /// Lets the user pick the folder automatic backups go to. A folder inside the vault is refused.
-#[tauri::command]
-pub async fn vault_automatic_backup_choose_folder(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_automatic_backup_choose_folder(
+    backups: &VaultBackups,
 ) -> Result<AutomaticBackupUpdate, String> {
-    let vault_root = super::active_vault_path(&app)?;
-    let current = read_schedule(&app).unwrap_or_default();
-    let folder = match pick_custom_folder(&app, &vault_root, current.folder.as_ref()).await? {
+    let vault_root = backups.vault().vault_path()?;
+    let current = read_schedule(backups).unwrap_or_default();
+    let folder = match pick_custom_folder(backups, &vault_root, current.folder.as_ref()).await? {
         Picked::Cancelled => {
             return Ok(AutomaticBackupUpdate::Saved {
-                status: current_status(&app, &current)?,
+                status: current_status(backups, &current)?,
             });
         }
         Picked::InsideVault => {
@@ -563,37 +566,35 @@ pub async fn vault_automatic_backup_choose_folder(
         }
         Picked::Chosen(folder) => folder,
     };
-    let schedule = update_schedule(&app, true, |schedule| {
+    let schedule = update_schedule(backups, true, |schedule| {
         schedule.folder = Some(folder);
         schedule.failure = None;
     })?;
-    announce_change(&app);
+    announce_change(backups);
     Ok(AutomaticBackupUpdate::Saved {
-        status: current_status(&app, &schedule)?,
+        status: current_status(backups, &schedule)?,
     })
 }
 
 /// Sends automatic backups to the default folder again.
-#[tauri::command]
-pub async fn vault_automatic_backup_reset_folder(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_automatic_backup_reset_folder(
+    backups: &VaultBackups,
 ) -> Result<AutomaticBackupStatus, String> {
-    let schedule = update_schedule(&app, true, |schedule| {
+    let schedule = update_schedule(backups, true, |schedule| {
         schedule.folder = None;
         schedule.failure = None;
     })?;
-    announce_change(&app);
-    current_status(&app, &schedule)
+    announce_change(backups);
+    current_status(backups, &schedule)
 }
 
 /// Writes an automatic backup now, whether or not one is due, and returns the status after it.
-#[tauri::command]
-pub async fn vault_automatic_backup_run_now(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_automatic_backup_run_now(
+    backups: &VaultBackups,
 ) -> Result<AutomaticBackupStatus, String> {
     let transition = quiescence::reserve_vault_transition()?;
-    attempt(&app, transition, Trigger::Requested).await;
-    current_status(&app, &read_schedule(&app)?)
+    attempt(backups, transition, Trigger::Requested).await;
+    current_status(backups, &read_schedule(backups)?)
 }
 
 /// The default backup folder beside the vault at `vault_root`.
@@ -635,7 +636,7 @@ fn inside_vault(folder: &Path, vault_root: &Path) -> bool {
 
 #[cfg(desktop)]
 async fn pick_custom_folder(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     vault_root: &Path,
     current: Option<&CustomFolder>,
 ) -> Result<Picked, String> {
@@ -646,8 +647,10 @@ async fn pick_custom_folder(
     let start_directory = current
         .filter(|path| path.is_dir())
         .or_else(|| vault_root.parent().map(Path::to_path_buf));
-    let Some(path) =
-        super::pick_folder(app, "Choose where automatic backups go", start_directory).await?
+    let Some(path) = backups
+        .documents
+        .pick_automatic_backup_folder(start_directory)
+        .await?
     else {
         return Ok(Picked::Cancelled);
     };
@@ -724,14 +727,14 @@ fn prune_directory(directory: &Path, prefix: &str) -> Result<(), String> {
 
 #[cfg(desktop)]
 async fn write_to_folder(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     vault_root: &Path,
     keys: &BackupSealKeys,
     folder: Option<&CustomFolder>,
     names: &BackupNames,
 ) -> Result<(), AttemptError> {
     let directory = prepare_directory(vault_root, folder)?;
-    let staging = transfer_root(app).map_err(AttemptError::Failed)?;
+    let staging = transfer_root(backups).map_err(AttemptError::Failed)?;
     let destination = directory.join(stamped_file_name(&names.stem));
     create_encrypted_backup(
         &ArchiveGate::process(),
@@ -762,26 +765,23 @@ enum AndroidFolder {
 
 #[cfg(target_os = "android")]
 impl AndroidFolder {
-    fn as_folder(&self) -> ganbaru_mobile_documents::BackupFolder<'_> {
-        use ganbaru_mobile_documents::BackupFolder;
+    fn as_folder(&self) -> SharedBackupFolder<'_> {
         match self {
-            Self::Documents(subdirectory) => BackupFolder::Documents { subdirectory },
-            Self::Tree(uri) => BackupFolder::Tree { uri },
+            Self::Documents(subfolder) => SharedBackupFolder::Documents(subfolder),
+            Self::Tree(uri) => SharedBackupFolder::Tree(uri),
         }
     }
 }
 
 #[cfg(target_os = "android")]
 async fn pick_custom_folder(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     _vault_root: &Path,
     _current: Option<&CustomFolder>,
 ) -> Result<Picked, String> {
-    use ganbaru_mobile_documents::MobileDocumentsExt;
-    let picker_app = app.clone();
+    let documents = backups.documents.clone();
     let picked =
-        super::encrypted_backup::blocking(move || picker_app.mobile_documents().pick_backup_tree())
-            .await??;
+        super::encrypted_backup::blocking(move || documents.pick_shared_backup_folder()).await??;
     Ok(picked.map_or(Picked::Cancelled, |tree| {
         Picked::Chosen(CustomFolder::Tree {
             uri: tree.tree_uri,
@@ -792,16 +792,13 @@ async fn pick_custom_folder(
 
 #[cfg(target_os = "android")]
 async fn write_to_folder(
-    app: &tauri::AppHandle,
+    backups: &VaultBackups,
     vault_root: &Path,
     keys: &BackupSealKeys,
     folder: Option<&CustomFolder>,
     names: &BackupNames,
 ) -> Result<(), AttemptError> {
-    use super::encrypted_backup::{
-        BACKUP_FILE_KIND, SAVE_TRANSFER_PREFIX, blocking, remove_stale_transfers,
-    };
-    use ganbaru_mobile_documents::MobileDocumentsExt;
+    use super::encrypted_backup::{SAVE_TRANSFER_PREFIX, blocking, remove_stale_transfers};
     let target = match folder {
         None => {
             AndroidFolder::Documents(default_folder_name(vault_root).map_err(AttemptError::Failed)?)
@@ -814,9 +811,9 @@ async fn write_to_folder(
         }
     };
     if let AndroidFolder::Tree(uri) = &target {
-        let check_app = app.clone();
+        let documents = backups.documents.clone();
         let uri = uri.clone();
-        let available = blocking(move || check_app.mobile_documents().backup_tree_available(&uri))
+        let available = blocking(move || documents.shared_backup_folder_available(&uri))
             .await
             .and_then(|available| available)
             .map_err(AttemptError::Failed)?;
@@ -826,7 +823,7 @@ async fn write_to_folder(
             ));
         }
     }
-    let root = transfer_root(app).map_err(AttemptError::Failed)?;
+    let root = transfer_root(backups).map_err(AttemptError::Failed)?;
     remove_stale_transfers(&root, SAVE_TRANSFER_PREFIX);
     let transfer =
         ganbaru_atomic_files::create_private_temporary_directory(&root, SAVE_TRANSFER_PREFIX)
@@ -838,37 +835,26 @@ async fn write_to_folder(
             .map_err(|error| format!("write encrypted backup: {error}"))?;
         let source = super::path_to_string(&sealed, "backup file")?;
         let file_name = stamped_file_name(&names.stem);
-        let save_app = app.clone();
+        let documents = backups.documents.clone();
         let save_target = target.clone();
-        blocking(move || {
-            save_app.mobile_documents().save_file_to_backup_folder(
-                save_target.as_folder(),
-                &source,
-                &file_name,
-                ganbaru_sync_contracts::backup::MAX_BACKUP_FILE_BYTES,
-                &[BACKUP_EXTENSION],
-                "application/octet-stream",
-                BACKUP_FILE_KIND,
-            )
-        })
-        .await?
-        .map(|_| ())
+        blocking(move || documents.save_shared_backup(save_target.as_folder(), &source, &file_name))
+            .await?
+            .map(|_| ())
     }
     .await;
     if let Err(error) = std::fs::remove_dir_all(&transfer) {
         eprintln!("Automatic backup cleanup: {error}");
     }
     saved.map_err(AttemptError::Failed)?;
-    let prune_app = app.clone();
+    let documents = backups.documents.clone();
     let prefix = names.prefix.clone();
     let pruned = blocking(move || {
-        let documents = prune_app.mobile_documents();
-        let present = documents.list_backup_folder_files(target.as_folder(), &prefix)?;
+        let present = documents.list_shared_backups(target.as_folder(), &prefix)?;
         let expired = expired_backups(present, &prefix);
         if expired.is_empty() {
-            return Ok(0);
+            return Ok(());
         }
-        documents.delete_backup_folder_files(target.as_folder(), &prefix, &expired)
+        documents.delete_shared_backups(target.as_folder(), &prefix, &expired)
     })
     .await
     .and_then(|pruned| pruned);
@@ -880,7 +866,7 @@ async fn write_to_folder(
 
 #[cfg(target_os = "ios")]
 async fn pick_custom_folder(
-    _app: &tauri::AppHandle,
+    _backups: &VaultBackups,
     _vault_root: &Path,
     _current: Option<&CustomFolder>,
 ) -> Result<Picked, String> {
@@ -889,7 +875,7 @@ async fn pick_custom_folder(
 
 #[cfg(target_os = "ios")]
 async fn write_to_folder(
-    _app: &tauri::AppHandle,
+    _backups: &VaultBackups,
     _vault_root: &Path,
     _keys: &BackupSealKeys,
     _folder: Option<&CustomFolder>,

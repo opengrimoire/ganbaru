@@ -7,6 +7,8 @@
 //! use, and delete. When the backup cannot be written, the replacement is refused.
 
 use super::VAULT_MANIFEST_FILE;
+#[cfg(target_os = "android")]
+use super::backup_context::VaultBackups;
 use super::encrypted_backup::BackupRefusal;
 use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_replica::backup::{
@@ -289,66 +291,36 @@ pub(crate) fn delete_replaced_vault_backup(root: &Path, id: &str) -> Result<(), 
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn replaced_vaults_root<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<PathBuf, String> {
-    use tauri::Manager;
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|error| format!("find private application data folder: {error}"))?
-        .join(REPLACED_VAULTS_DIRECTORY))
+pub(crate) fn replaced_vaults_root(backups: &VaultBackups) -> Result<PathBuf, String> {
+    backups.places.replaced_vaults.clone()
 }
 
 /// Lists the backups of vaults a first enrollment replaced on this device, newest first.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub fn vault_replaced_backups(app: tauri::AppHandle) -> Result<Vec<ReplacedVaultBackup>, String> {
-    list_replaced_vault_backups(&replaced_vaults_root(&app)?)
+pub(crate) fn vault_replaced_backups(
+    backups: &VaultBackups,
+) -> Result<Vec<ReplacedVaultBackup>, String> {
+    list_replaced_vault_backups(&replaced_vaults_root(backups)?)
 }
 
 /// Saves one backup of a replaced vault to Android Downloads, sealed to the recovery kit of the
 /// vault in use. Refused while that vault has no kit.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn vault_export_replaced_backup(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_export_replaced_backup(
+    backups: &VaultBackups,
     id: String,
 ) -> Result<super::encrypted_backup::BackupSaveOutcome, String> {
-    let path = replaced_vault_backup_path(&replaced_vaults_root(&app)?, &id)?;
-    super::encrypted_backup::export_replaced_backup(&app, &path).await
+    let path = replaced_vault_backup_path(&replaced_vaults_root(backups)?, &id)?;
+    super::encrypted_backup::export_replaced_backup(backups, &path).await
 }
 
 /// Deletes one backup of a replaced vault.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub fn vault_delete_replaced_backup(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    delete_replaced_vault_backup(&replaced_vaults_root(&app)?, &id)
-}
-
-#[cfg(all(not(target_os = "android"), any(test, target_os = "ios")))]
-#[tauri::command]
-/// Report that replaced vault backups exist only on Android.
-pub fn vault_replaced_backups() -> Result<Vec<ReplacedVaultBackup>, String> {
-    Ok(Vec::new())
-}
-
-#[cfg(all(not(target_os = "android"), any(test, target_os = "ios")))]
-#[tauri::command]
-/// Report that replaced vault backups exist only on Android.
-pub async fn vault_export_replaced_backup(
+pub(crate) fn vault_delete_replaced_backup(
+    backups: &VaultBackups,
     id: String,
-) -> Result<super::encrypted_backup::BackupSaveOutcome, String> {
-    let _ = id;
-    Err("replaced vault backups are only available on Android".to_string())
-}
-
-#[cfg(all(not(target_os = "android"), any(test, target_os = "ios")))]
-#[tauri::command]
-/// Report that replaced vault backups exist only on Android.
-pub fn vault_delete_replaced_backup(id: String) -> Result<(), String> {
-    let _ = id;
-    Err("replaced vault backups are only available on Android".to_string())
+) -> Result<(), String> {
+    delete_replaced_vault_backup(&replaced_vaults_root(backups)?, &id)
 }
 
 #[cfg(test)]

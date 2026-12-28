@@ -2,12 +2,11 @@
 //! empty files on common distributions, so the app records the chosen microphone through
 //! GStreamer and stores the Ogg Opus bytes in the active vault like a webview recording.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use ganbaru_quick_notes::recordings::{self, MAX_RECORDING_BYTES};
 use ganbaru_quick_notes::{QuickNoteRecordingError, QuickNoteRecordingFile};
-use ganbaru_voice_capture::{CaptureError, CaptureEvent, EventSink, VoiceCapture, VoiceInput};
+use ganbaru_voice_capture::{CaptureError, CaptureEvent, EventSink, VoiceCaptures, VoiceInput};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Runtime, State};
@@ -56,40 +55,6 @@ impl From<String> for VoiceCaptureError {
     }
 }
 
-/// The capture that is running, under the session id the webview addresses it by.
-struct ActiveCapture {
-    session: u64,
-    capture: VoiceCapture,
-}
-
-/// The one capture the app runs at a time. Starting another stops the previous one.
-#[derive(Default)]
-pub struct VoiceCaptureState {
-    next_session: AtomicU64,
-    active: Mutex<Option<ActiveCapture>>,
-}
-
-impl VoiceCaptureState {
-    fn replace(&self, next: Option<ActiveCapture>) -> Option<ActiveCapture> {
-        std::mem::replace(
-            &mut *self.active.lock().unwrap_or_else(PoisonError::into_inner),
-            next,
-        )
-    }
-
-    fn take(&self, session: u64) -> Option<VoiceCapture> {
-        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
-        if active
-            .as_ref()
-            .is_some_and(|current| current.session == session)
-        {
-            active.take().map(|current| current.capture)
-        } else {
-            None
-        }
-    }
-}
-
 /// A capture that started, and the microphone it records.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,32 +74,22 @@ pub async fn quick_notes_recording_inputs() -> Result<Vec<VoiceInput>, VoiceCapt
 #[tauri::command]
 pub async fn quick_notes_recording_start<R: Runtime>(
     app: AppHandle<R>,
-    state: State<'_, VoiceCaptureState>,
+    state: State<'_, VoiceCaptures>,
     input_id: Option<String>,
     on_event: Channel<CaptureEvent>,
 ) -> Result<VoiceCaptureStarted, VoiceCaptureError> {
     vault::active_writable_vault_path(&app)?;
-    if let Some(previous) = state.replace(None) {
-        blocking(move || {
-            previous.capture.cancel();
-            Ok(())
-        })
-        .await?;
-    }
     let events: EventSink = Arc::new(move |event| {
         // A closed channel means the dialog went away; cancel or the next start stops capture.
         let _ = on_event.send(event);
     });
-    let capture = blocking(move || {
-        VoiceCapture::start(input_id.as_deref(), u64::from(MAX_RECORDING_BYTES), events)
+    let captures = state.inner().clone();
+    let (session, input) = blocking(move || {
+        captures
+            .start(input_id.as_deref(), u64::from(MAX_RECORDING_BYTES), events)
             .map_err(VoiceCaptureError::from)
     })
     .await?;
-    let session = state.next_session.fetch_add(1, Ordering::Relaxed);
-    let input = capture.input().cloned();
-    if let Some(previous) = state.replace(Some(ActiveCapture { session, capture })) {
-        previous.capture.cancel();
-    }
     Ok(VoiceCaptureStarted { session, input })
 }
 
@@ -142,7 +97,7 @@ pub async fn quick_notes_recording_start<R: Runtime>(
 #[tauri::command]
 pub async fn quick_notes_recording_finish<R: Runtime>(
     app: AppHandle<R>,
-    state: State<'_, VoiceCaptureState>,
+    state: State<'_, VoiceCaptures>,
     session: u64,
 ) -> Result<QuickNoteRecordingFile, VoiceCaptureError> {
     let capture = state.take(session).ok_or(VoiceCaptureError::NotRecording)?;
@@ -157,7 +112,7 @@ pub async fn quick_notes_recording_finish<R: Runtime>(
 /// Stops the capture and discards its audio. A session that already ended is not an error.
 #[tauri::command]
 pub async fn quick_notes_recording_cancel(
-    state: State<'_, VoiceCaptureState>,
+    state: State<'_, VoiceCaptures>,
     session: u64,
 ) -> Result<(), VoiceCaptureError> {
     if let Some(capture) = state.take(session) {

@@ -27,6 +27,7 @@ mod sync_state;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod transition_order;
+pub mod transitions;
 pub mod vault_lock;
 pub mod write_fence;
 

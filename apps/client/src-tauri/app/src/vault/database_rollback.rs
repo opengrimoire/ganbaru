@@ -1,6 +1,6 @@
 //! The rollback copy commands behind Settings, and the anchor check before a restore.
 
-use super::active_writable_vault_path;
+use super::backup_context::VaultBackups;
 use super::rollbacks::{
     Retention, RollbackListing, database_file, dismiss_rollback, restore_rollback,
     validate_rollback, vault_id_at, visible_rollbacks,
@@ -11,21 +11,21 @@ use ganbaru_sync_replica::backup::seal_keys::space_state;
 use std::path::Path;
 
 /// Lists the active vault's database rollbacks, newest first, with the copies that cannot be read.
-#[tauri::command]
-pub async fn vault_database_rollbacks(app: tauri::AppHandle) -> Result<RollbackListing, String> {
-    let (vault, _) = super::active_vault(&app)?;
+pub(crate) async fn vault_database_rollbacks(
+    backups: &VaultBackups,
+) -> Result<RollbackListing, String> {
+    let (vault, _) = super::active_vault_in(backups.vault().config_dir())?;
     visible_rollbacks(&vault)
 }
 
 /// Dismisses the review notice of a flagged rollback of the active vault. The
 /// rollback directory is device-local, so a read-only copy may dismiss it too.
-#[tauri::command]
-pub async fn vault_dismiss_database_rollback(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_dismiss_database_rollback(
+    backups: &VaultBackups,
     id: String,
 ) -> Result<(), String> {
-    let (vault, _) = super::active_vault(&app)?;
-    tauri::async_runtime::spawn_blocking(move || dismiss_rollback(&vault, &id))
+    let (vault, _) = super::active_vault_in(backups.vault().config_dir())?;
+    tokio::task::spawn_blocking(move || dismiss_rollback(&vault, &id))
         .await
         .map_err(|error| format!("database rollback dismiss worker failed: {error}"))?
 }
@@ -147,28 +147,25 @@ async fn refuse_anchor_rewind(
 /// Restores a database rollback of the active vault under the shared vault
 /// transition guard. The caller reloads the app afterwards so every runtime
 /// reopens the restored data from a clean state.
-#[tauri::command]
-pub async fn vault_restore_database_rollback(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_restore_database_rollback(
+    backups: &VaultBackups,
     id: String,
 ) -> Result<(), String> {
     let transition = super::quiescence::reserve_vault_transition()?;
-    let writable_vault = active_writable_vault_path(&app)?;
+    let writable_vault = backups.vault().writable_vault_path()?;
     let (copy_dir, retention) = validate_rollback(writable_vault.as_ref(), &id).await?;
     if retention.is_other_vault() {
         refuse_other_vault_rollback(
             super::encrypted_backup::PLATFORM,
             &retention,
-            super::encrypted_backup::device_enrolled(&app)?,
+            backups.pairing.is_enrolled()?,
         )?;
     }
-    let device_id = super::ensure_device_id(&app)?;
-    let quiescence = super::begin_reserved_quiescence(
-        &app,
-        transition,
-        super::quiescence::RunningTerminals::Block,
-    )
-    .await?;
+    let device_id = backups.vault().device_id()?;
+    let quiescence = backups
+        .transitions
+        .begin(transition, super::quiescence::RunningTerminals::Block)
+        .await?;
     let vault: &Path = writable_vault.as_ref();
     let restored = async {
         if !retention.is_other_vault() {
@@ -179,10 +176,10 @@ pub async fn vault_restore_database_rollback(
     .await
     .and_then(|other_vault| match other_vault {
         true => super::vault_info_from_path(vault)
-            .and_then(|info| super::select_quiesced_vault(&app, &info, &quiescence)),
+            .and_then(|info| backups.transitions.select_quiesced(&info, &quiescence)),
         false => Ok(()),
     });
-    let resumed = tauri::async_runtime::spawn_blocking(move || quiescence.finish())
+    let resumed = tokio::task::spawn_blocking(move || quiescence.finish())
         .await
         .map_err(|error| format!("database rollback resume worker failed: {error}"))
         .and_then(|resumed| resumed);

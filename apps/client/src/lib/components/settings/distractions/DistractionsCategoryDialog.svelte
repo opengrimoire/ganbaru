@@ -1,10 +1,15 @@
 <script lang="ts">
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
-  import { onMount, tick, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
-  import { parseDistractionsHosts, type DistractionsCustomCategory } from "$lib/distractions";
+  import { parseDistractionsHostsText } from "$lib/api/distractions";
+  import {
+    distractionsEditProblemMessageKey,
+    type DistractionsCustomCategory,
+    type DistractionsEditProblem,
+  } from "$lib/distractions";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -45,6 +50,9 @@
   let nameError = $state("");
   let hostError = $state("");
   let confirmingDiscard = $state(false);
+  /** The native answer the dialog waits for; it takes one request at a time. */
+  let pending = $state<"adding" | "saving" | null>(null);
+  let destroyed = false;
 
   const title = $derived(category
     ? t("settings.distractions.shared.edit", category.name)
@@ -55,11 +63,25 @@
       || hosts.length !== initialHosts.length
       || hosts.some((host) => !initialHosts.includes(host)),
   );
-  const canSave = $derived(name.trim() !== "" && (hosts.length > 0 || hostInput.trim() !== ""));
+  const canSave = $derived(
+    pending === null && name.trim() !== "" && (hosts.length > 0 || hostInput.trim() !== ""),
+  );
+
+  onDestroy(() => {
+    destroyed = true;
+  });
 
   /** Moves the typed websites into the list, newest first so they show under the field. */
-  function addTypedHosts(): boolean {
-    const typed = parseDistractionsHosts(hostInput);
+  async function addTypedHosts(): Promise<boolean> {
+    const submitted = hostInput;
+    let typed: string[];
+    try {
+      typed = await parseDistractionsHostsText(submitted);
+    } catch (error) {
+      console.warn("Typed websites could not be read", error);
+      hostError = t(distractionsEditProblemMessageKey({ kind: "failed" }));
+      return false;
+    }
     if (typed.length === 0) {
       hostError = t("settings.distractions.browser.invalidDomain");
       return false;
@@ -70,7 +92,7 @@
       return false;
     }
     hosts = [...added, ...hosts];
-    hostInput = "";
+    if (hostInput === submitted) hostInput = "";
     hostError = "";
     return true;
   }
@@ -81,31 +103,28 @@
   }
 
   /** Saves the category, including a website typed but not added yet. */
-  function save(): void {
+  async function save(): Promise<void> {
     if (!canSave) return;
     nameError = "";
-    if (hostInput.trim() && !addTypedHosts()) return;
-    const hostsText = hosts.join(" ");
-    const result = category
-      ? distractions.updateCustomCategory(category.id, name, hostsText)
-      : distractions.addCustomCategory(name, hostsText);
-    switch (result) {
-      case "added":
-      case "updated":
-        onClose();
-        return;
-      case "invalid-name":
-        nameError = t("settings.distractions.browser.categoryNameRequired");
-        return;
-      case "duplicate-name":
-        nameError = t("settings.distractions.browser.differentCategoryName");
-        return;
-      case "missing":
-        nameError = t("settings.distractions.browser.categoryMissing");
-        return;
-      case "invalid-hosts":
-        hostError = t("settings.distractions.browser.invalidDomain");
+    pending = "saving";
+    if (hostInput.trim() && !await addTypedHosts()) {
+      pending = null;
+      return;
     }
+    const problem = await distractions.saveCustomCategory(category?.id ?? null, name, hosts);
+    pending = null;
+    if (destroyed) return;
+    if (problem) showProblem(problem);
+    else onClose();
+  }
+
+  function showProblem(problem: DistractionsEditProblem): void {
+    const reason = problem.kind === "refused" ? problem.reason : null;
+    if (reason === "invalid-name") nameError = t("settings.distractions.browser.categoryNameRequired");
+    else if (reason === "duplicate-name") nameError = t("settings.distractions.browser.differentCategoryName");
+    else if (reason === "missing") nameError = t("settings.distractions.browser.categoryMissing");
+    else if (reason === "invalid-hosts") hostError = t("settings.distractions.browser.invalidDomain");
+    else hostError = t(distractionsEditProblemMessageKey(problem));
   }
 
   function requestClose(): void {
@@ -114,9 +133,12 @@
   }
 
   /** Adds the typed websites and keeps the field focused for the next one. */
-  function addAndContinue(): void {
-    addTypedHosts();
+  async function addAndContinue(): Promise<void> {
     hostField?.focus();
+    if (pending !== null) return;
+    pending = "adding";
+    await addTypedHosts();
+    pending = null;
   }
 
   /**
@@ -126,9 +148,9 @@
   function handleFieldEnter(event: KeyboardEvent): void {
     if (event.isComposing || (event.target !== nameInput && event.target !== hostField)) return;
     event.preventDefault();
-    if (event.ctrlKey || event.metaKey) save();
+    if (event.ctrlKey || event.metaKey) void save();
     else if (event.target === nameInput) hostField?.focus();
-    else if (hostInput.trim()) addAndContinue();
+    else if (hostInput.trim()) void addAndContinue();
   }
 
   function handleKeydown(event: KeyboardEvent): void {
@@ -221,7 +243,7 @@
             placeholder={t("settings.distractions.browser.enterDomain")}
             class="field min-w-0 flex-1 px-2.5"
           />
-          <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} disabled={!hostInput.trim()} onclick={addAndContinue}>
+          <button type="button" class={SETTINGS_SECONDARY_BUTTON_CLASS} disabled={!hostInput.trim() || pending !== null} onclick={addAndContinue}>
             <Plus size={13} strokeWidth={2.25} />
             {t("settings.distractions.browser.add")}
           </button>

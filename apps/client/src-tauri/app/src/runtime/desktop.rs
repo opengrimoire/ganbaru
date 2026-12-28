@@ -1204,6 +1204,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             distractions::rule_commands::distractions_rules_load,
             distractions::rule_commands::distractions_rules_set_mode,
             distractions::rule_commands::distractions_rules_set_enabled,
+            distractions::rule_commands::distractions_hosts_parse,
             distractions::rule_commands::distractions_rules_add_hosts,
             distractions::rule_commands::distractions_rules_add_desktop_app,
             distractions::rule_commands::distractions_rules_add_mobile_app,

@@ -968,6 +968,18 @@ fn leaves_harmless_lookalikes_of_category_keywords_open() {
         ("reddit.com", "/r/dataanalysis/", "nsfw"),
         ("www.pygame.org", "/", "gaming"),
         ("console.aws.amazon.com", "/", "shopping"),
+        ("beta.example.com", "/", "gambling"),
+        ("www.essex.ac.uk", "/", "nsfw"),
+        ("www.jeuxvideo.com", "/", "nsfw"),
+        ("www.peacocktv.com", "/", "nsfw"),
+        ("www.adultswim.com", "/", "nsfw"),
+        ("www.johnhancock.com", "/", "nsfw"),
+        ("www.businessofapps.com", "/", "nsfw"),
+        ("www.tennisexpress.com", "/", "nsfw"),
+        ("www.goodmorningamerica.com", "/", "gaming"),
+        ("passports.example.gov", "/", "sports"),
+        ("newsletter.example.com", "/", "news"),
+        ("cryptography.io", "/", "trading"),
     ];
     for (host, path, category_id) in cases {
         let mut config = config();
@@ -989,6 +1001,11 @@ fn blocks_category_domain_endings_and_whole_subreddit_names() {
         ("reddit.com", "/r/unixporn/", "nsfw"),
         ("adult-videos.example", "/", "nsfw"),
         ("gamedev-games.example", "/", "gaming"),
+        ("www.bet365.com", "/", "gambling"),
+        ("reddit.com", "/r/documentaries/", "nsfw"),
+        ("sexy-clips.example", "/", "nsfw"),
+        ("reddit.com", "/r/asiansgonewild/", "nsfw"),
+        ("www.amazon.com.mx", "/", "shopping"),
     ];
     for (host, path, category_id) in cases {
         let mut config = config();
@@ -1150,6 +1167,20 @@ fn blocks_hosts_outside_whitelist_mode() {
     assert_eq!(
         decision.matched_rule_name().as_deref(),
         Some("not in whitelist")
+    );
+}
+
+#[test]
+fn ignores_categories_in_whitelist_mode() {
+    let mut config = config();
+    config.mode = DistractionsMode::Whitelist;
+    config.blocked_category_ids = vec!["social-media".to_string()];
+    config.allowed_hosts = vec!["reddit.com".to_string()];
+    let decision = decide_url("old.reddit.com", None, &config);
+    assert!(!decision.is_blocked());
+    assert_eq!(
+        decision.matched_rule_name().as_deref(),
+        Some("whitelist: reddit.com")
     );
 }
 

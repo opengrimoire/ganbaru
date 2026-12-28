@@ -23,7 +23,6 @@
     description,
     placeholder,
     emptyText,
-    errorText,
     items,
     onAdd,
     onOpenSelector,
@@ -37,9 +36,9 @@
     description: string;
     placeholder: string;
     emptyText: string;
-    errorText: string;
     items: readonly DistractionsRuleListItem[];
-    onAdd: (text: string) => boolean;
+    /** Adds the typed text and resolves to the message that explains why it was not added, or `null` once it is. */
+    onAdd?: (text: string) => Promise<string | null>;
     onOpenSelector?: () => void;
     /** Why the selector cannot open yet, or `null` when it can. */
     selectorUnavailable?: string | null;
@@ -50,19 +49,23 @@
 
   let draft = $state("");
   let error = $state("");
+  let adding = $state(false);
 
-  function addItem(): void {
-    if (onAdd(draft)) {
-      draft = "";
-      error = "";
-      return;
-    }
-    error = errorText;
+  /** Text typed while the add runs stays in the field. */
+  async function addItem(): Promise<void> {
+    if (!onAdd || adding) return;
+    const submitted = draft;
+    adding = true;
+    const problem = await onAdd(submitted);
+    adding = false;
+    if (draft !== submitted) return;
+    if (problem === null) draft = "";
+    error = problem ?? "";
   }
 
   function submitAdd(event: SubmitEvent): void {
     event.preventDefault();
-    addItem();
+    void addItem();
   }
 </script>
 
@@ -109,7 +112,7 @@
         />
         <button
           type="submit"
-          disabled={!draft.trim()}
+          disabled={!draft.trim() || adding}
           class="flex h-(--control-height) shrink-0 items-center justify-center gap-1.5 px-1 text-[0.8rem] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Plus size={13} strokeWidth={2.25} />

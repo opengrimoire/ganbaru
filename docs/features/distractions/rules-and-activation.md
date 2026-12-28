@@ -58,6 +58,8 @@ Session, event, and environment levels are planned. The current matcher applies 
 
 Matching canonicalizes scheme and host, removes default ports, normalizes internationalized hosts, removes fragments, and excludes query strings by default. A host rule includes its documented subdomain behavior. Path rules stay explicit and bounded.
 
+The native command that saves a rule reads what the person typed, and returns the rule as stored. Forms show that answer and keep no rule logic of their own.
+
 ## Pomodoro lifecycle
 
 - Entering a configured phase publishes fresh enforcement state.

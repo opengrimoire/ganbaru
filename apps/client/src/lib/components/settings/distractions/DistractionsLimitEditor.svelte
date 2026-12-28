@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import Eraser from "@lucide/svelte/icons/eraser";
   import Save from "@lucide/svelte/icons/save";
@@ -8,8 +8,9 @@
   import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
   import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
   import {
+    distractionsEditProblemMessageKey,
     isProtectedDistractionsDesktopAppName,
-    normalizeDistractionsAppName,
+    type DistractionsEditProblem,
     type DistractionsUsageLimit,
   } from "$lib/distractions";
   import {
@@ -67,7 +68,13 @@
   const usage = getDistractionsUsage();
   const theme = getTheme();
   const phoneApps = createPhoneApps();
+  let saving = $state(false);
+  let destroyed = false;
+
   onMount(() => phoneApps.follow());
+  onDestroy(() => {
+    destroyed = true;
+  });
   const { t } = getLocalization();
   const isAndroid = __GANBARU_BUILD_PLATFORM__ === "android";
   const SOURCE_COLOR_GRID_COLUMNS = 4;
@@ -460,8 +467,8 @@
         entry.desktopAppName,
         ...entry.desktopAppMatchNames,
       ])
-      .map(normalizeDistractionsAppName)
-      .filter((name): name is string => Boolean(name));
+      .map((name) => name.trim())
+      .filter((name) => name !== "");
   }
 
   function chooseDesktopApp(app: DistractionsAppSelection): void {
@@ -504,19 +511,15 @@
       formError = t("settings.distractions.limits.editor.sourceNeedsTarget");
       return null;
     }
-    for (const entry of entries) {
-      const desktopName = entry.desktopAppName.trim()
-        ? normalizeDistractionsAppName(entry.desktopAppName)
-        : null;
-      if (desktopName && isProtectedDistractionsDesktopAppName(desktopName)) {
-        formError = t("settings.distractions.limits.editor.protectedDesktopApps");
-        return null;
-      }
+    if (entries.some((entry) => isProtectedDistractionsDesktopAppName(entry.desktopAppName))) {
+      formError = t("settings.distractions.limits.editor.protectedDesktopApps");
+      return null;
     }
     return entries;
   }
 
-  function saveLimit(): void {
+  async function saveLimit(): Promise<void> {
+    if (saving) return;
     formError = "";
     const minutesPerDay = parseDraftDailyMinutes();
     if (minutesPerDay === "invalid") {
@@ -544,24 +547,36 @@
       minutesPerWeek,
       entries,
     };
-    const result = target.mode === "edit"
-      ? distractions.updateUsageLimit(target.limitId, draft)
-      : distractions.addUsageLimit(draft);
-    if (result === "saved") {
-      void usage.refresh();
-      onDone();
+    saving = true;
+    const problem = await distractions.saveUsageLimit(target.mode === "edit" ? target.limitId : null, draft);
+    saving = false;
+    if (problem) {
+      formError = problemMessage(problem);
       return;
     }
-    const messages = {
-      "invalid-name": t("settings.distractions.limits.editor.enterLimitName"),
-      "invalid-minutes": t("settings.distractions.limits.editor.validBudget"),
-      "invalid-budget": t("settings.distractions.limits.editor.chooseBudget"),
-      "invalid-sources": t("settings.distractions.limits.editor.validSources"),
-      "duplicate-source": t("settings.distractions.limits.editor.duplicateSource"),
-      "protected-source": t("settings.distractions.limits.editor.protectedDesktopApps"),
-      missing: t("settings.distractions.limits.editor.limitMissing"),
-    } satisfies Record<Exclude<typeof result, "saved">, string>;
-    formError = messages[result];
+    void usage.refresh();
+    if (!destroyed) onDone();
+  }
+
+  function problemMessage(problem: DistractionsEditProblem): string {
+    switch (problem.kind === "refused" ? problem.reason : null) {
+      case "invalid-name":
+        return t("settings.distractions.limits.editor.enterLimitName");
+      case "invalid-minutes":
+        return t("settings.distractions.limits.editor.validBudget");
+      case "invalid-budget":
+        return t("settings.distractions.limits.editor.chooseBudget");
+      case "invalid-sources":
+        return t("settings.distractions.limits.editor.validSources");
+      case "duplicate-source":
+        return t("settings.distractions.limits.editor.duplicateSource");
+      case "protected-source":
+        return t("settings.distractions.limits.editor.protectedDesktopApps");
+      case "missing":
+        return t("settings.distractions.limits.editor.limitMissing");
+      default:
+        return t(distractionsEditProblemMessageKey(problem));
+    }
   }
 </script>
 
@@ -816,6 +831,7 @@
         <button
           type="button"
           onclick={saveLimit}
+          disabled={saving}
           class="flex h-8 min-h-(--control-height) items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
         >
           <Save size={13} strokeWidth={2.25} />

@@ -321,6 +321,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::distractions::rule_commands::distractions_rules_load,
             crate::distractions::rule_commands::distractions_rules_set_mode,
             crate::distractions::rule_commands::distractions_rules_set_enabled,
+            crate::distractions::rule_commands::distractions_hosts_parse,
             crate::distractions::rule_commands::distractions_rules_add_hosts,
             crate::distractions::rule_commands::distractions_rules_add_desktop_app,
             crate::distractions::rule_commands::distractions_rules_add_mobile_app,

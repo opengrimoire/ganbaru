@@ -12,7 +12,7 @@ pub(crate) mod requests;
 pub(crate) mod tests;
 
 use crate::people::{
-    ContactRequestView, ContactView, ContactsError, IdentityView, identity, rotate_card, store,
+    ContactRequestView, ContactView, ContactsError, IdentityView, rotate_card, store,
 };
 use crate::sync::lan::protocol::QrMatrix;
 use ganbaru_contacts::TrustKind;
@@ -133,7 +133,7 @@ pub(crate) async fn person_identity_exists<R: Runtime>(app: &AppHandle<R>) -> bo
         return false;
     }
     match contacts_pool(app).await {
-        Ok(pool) => identity::load_identity_row(&pool)
+        Ok(pool) => ganbaru_people::identity::load_identity_row(&pool)
             .await
             .map_or(true, |row| row.is_some()),
         Err(_) => true,

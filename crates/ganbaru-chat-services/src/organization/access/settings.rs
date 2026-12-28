@@ -4,9 +4,9 @@
 //! and the push approvals that current settings no longer cover, and drains the revocation jobs
 //! after it commits, so running work stops at once.
 
+#[cfg(desktop)]
 use super::super::provider_agents::{DeviceProviders, read_device_providers};
 use super::super::*;
-#[cfg(desktop)]
 use crate::context::{AgentRuns, ChatStore};
 #[cfg(desktop)]
 use crate::revocation::drain_access_revocation_jobs;

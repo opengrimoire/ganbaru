@@ -6,7 +6,9 @@
 //! remembered selections, working folder provider preferences, and panel layout stay in this
 //! device's preference file under a native entry that generic preference patches never reach.
 
-use crate::context::{AgentRuns, ChatStore};
+#[cfg(desktop)]
+use crate::context::AgentRuns;
+use crate::context::ChatStore;
 use ganbaru_chat_contracts::config::{
     ChatBehaviorPreferences, ChatConfiguration, ChatDeviceConfig,
 };
@@ -48,8 +50,8 @@ pub(crate) async fn update_chat_configuration(
     store: &ChatStore,
     mutate: impl FnOnce(&mut ChatDeviceConfig) -> ChatResult<()> + Send + 'static,
 ) -> ChatResult<ChatConfiguration> {
-    let store = store.clone();
-    let device = on_blocking_pool(move || update_chat_device_config(&store, mutate)).await?;
+    let writer = store.clone();
+    let device = on_blocking_pool(move || update_chat_device_config(&writer, mutate)).await?;
     with_behavior(store, device).await
 }
 

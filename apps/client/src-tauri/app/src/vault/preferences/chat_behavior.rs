@@ -1,7 +1,7 @@
 //! The mapping between the Chat behavior preferences and their `chat.behavior.*` paths.
 
+use super::VaultConfigPatch;
 use super::value_at;
-use crate::vault::VaultConfigPatch;
 use ganbaru_chat_contracts::config::ChatBehaviorPreferences;
 use serde_json::Value;
 

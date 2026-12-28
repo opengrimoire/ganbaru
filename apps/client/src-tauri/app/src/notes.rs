@@ -17,7 +17,7 @@ pub(crate) mod people;
 pub(crate) mod people_property;
 pub(crate) mod project_history;
 
-pub(crate) use crate::people::identity::connect_with_identity as connect_notes;
+pub(crate) use crate::people::connect_with_identity as connect_notes;
 use ganbaru_notes::{
     comments, data_sources, databases, folders, links, local_user, mention_notifications,
     page_history, reads, search, suggestions, templates, transfers, undo_state, workspace_shell,

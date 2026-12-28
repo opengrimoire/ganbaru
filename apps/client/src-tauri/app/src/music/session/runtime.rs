@@ -1461,7 +1461,10 @@ impl Owner {
     /// Reads an on-by-default Music preference, named by its registry path, from the vault
     /// preference view.
     async fn music_preference(&self, path: &'static str) -> MusicLibraryResult<bool> {
-        let view = crate::vault::preferences::effective_view(&self.app)
+        let preferences = crate::vault::preference_service(&self.app)
+            .map_err(|error| MusicLibraryError::runtime("read music preference", error))?;
+        let view = preferences
+            .effective_view()
             .await
             .map_err(|error| MusicLibraryError::runtime("read music preference", error))?;
         Ok(crate::vault::preferences::value_at(&view, path)

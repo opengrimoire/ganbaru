@@ -451,7 +451,7 @@ async fn check_real_open_path(options: SeedOptions) {
     let seeded = seeded_database(options).await.unwrap();
     let scratch = unique_temp_dir("seeded-open").unwrap();
     let config = scratch.join("config");
-    let database = crate::vault::activate_test_vault(
+    let database = crate::vault::test_support::activate_test_vault(
         &config,
         &scratch.join("vault"),
         SEEDED_VAULT_ID,

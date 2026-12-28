@@ -322,7 +322,7 @@ async fn run_actions(profile: SeedProfile, actions: &[ActionSpec]) -> RunReport 
     done("config folder", std::fs::create_dir_all(&config_dir));
     let database = done(
         "activate the vault",
-        crate::vault::activate_test_vault(
+        crate::vault::test_support::activate_test_vault(
             &config_dir,
             &root,
             SEEDED_VAULT_ID,

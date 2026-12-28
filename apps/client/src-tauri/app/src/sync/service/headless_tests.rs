@@ -3,9 +3,10 @@ use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::sync::hub::{HubContact, HubStability, HubVault, OpenHubVault, SyncHub};
 use crate::sync::lan::pairing::CoordinatorContact;
 use crate::sync::lan::pairing::{PairingManager, PinnedCharter};
-use crate::sync::lan::transport::tests::{LocalPair, TestDirectory};
+use crate::sync::lan::transport::tests::LocalPair;
 use crate::sync::status::{SyncErrorCode, SyncState};
 use crate::vault::process_managers::ProcessManagers;
+use crate::vault::test_support::TestDirectory;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::hooks::{ChangeSink, HookFuture, MaterializeHook};
@@ -312,7 +313,7 @@ async fn phone_vault(
     person_pkcs8: &[u8],
     charter: &SignedCharter,
 ) -> PathBuf {
-    let database = crate::vault::activate_test_vault(
+    let database = crate::vault::test_support::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
@@ -346,8 +347,8 @@ async fn phone_vault(
     drop(conn);
     drop(pool);
     registry.close_all().await.expect("close phone pools");
-    let key_path = crate::people::identity::person_key_path_in(config_dir, VAULT_ID);
-    crate::people::identity::write_key_file(
+    let key_path = crate::people::keys::person_key_path_in(config_dir, VAULT_ID);
+    crate::people::keys::write_key_file(
         crate::vault::key_protection::test_wrapper().as_ref(),
         &key_path,
         VAULT_ID,
@@ -397,7 +398,7 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
         let counter = Arc::clone(&materialized);
         HeadlessHost::open_with(
             &config_dir,
-            &ProcessManagers::default(),
+            &ProcessManagers::for_tests(),
             crate::runtime::vault_pools(),
             &crate::runtime::sync_domains::SYNC_DOMAINS,
         )
@@ -470,7 +471,7 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
 
     let host = HeadlessHost::open_with(
         &config_dir,
-        &ProcessManagers::default(),
+        &ProcessManagers::for_tests(),
         crate::runtime::vault_pools(),
         &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
@@ -537,7 +538,7 @@ async fn a_failed_apply_still_runs_proposal_actions() {
     let open_host = || {
         HeadlessHost::open_with(
             &config_dir,
-            &ProcessManagers::default(),
+            &ProcessManagers::for_tests(),
             crate::runtime::vault_pools(),
             &crate::runtime::sync_domains::SYNC_DOMAINS,
         )
@@ -697,7 +698,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     let open_host = || {
         HeadlessHost::open_with(
             &config_dir,
-            &ProcessManagers::default(),
+            &ProcessManagers::for_tests(),
             crate::runtime::vault_pools(),
             &crate::runtime::sync_domains::SYNC_DOMAINS,
         )
@@ -948,7 +949,7 @@ async fn headless_pass_waits_for_the_pass_gate() {
     let config = TestDirectory::new("headless-gate");
     let host = HeadlessHost::open_with(
         config.path(),
-        &ProcessManagers::default(),
+        &ProcessManagers::for_tests(),
         crate::runtime::vault_pools(),
         &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
@@ -980,7 +981,7 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_removed() {
     let pair = LocalPair::start_with_hub(None).await;
     pair.enroll().await;
     let config_dir = pair.phone_config_dir();
-    crate::vault::activate_test_vault(
+    crate::vault::test_support::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
@@ -988,7 +989,7 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_removed() {
     )
     .expect("activate phone vault");
     // App startup loads the process managers before a headless pass opens its host on them.
-    let managers = ProcessManagers::default();
+    let managers = ProcessManagers::for_tests();
     managers.load_pairing(config_dir).expect("load pairing");
     let host = HeadlessHost::open_with(
         config_dir,
@@ -1103,7 +1104,7 @@ async fn enrolled_phone_host(
     let pair = LocalPair::start_with_hub(None).await;
     pair.enroll().await;
     let config_dir = pair.phone_config_dir();
-    crate::vault::activate_test_vault(
+    crate::vault::test_support::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,

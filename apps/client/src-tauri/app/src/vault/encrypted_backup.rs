@@ -24,17 +24,18 @@ use super::backup::{
 use super::backup_keys::{self, EnrollmentSummary, RestoreKeys};
 use super::quiescence::{self, RunningTerminals, VaultTransition};
 use super::{
-    FileAccess, VaultInfo, VaultManifest, database_path, manifest_path, new_vault_id, now_utc,
+    VaultInfo, begin_reserved_quiescence, database_path, manifest_path, new_vault_id, now_utc,
     read_vault_manifest, vault_info_from_path, write_text_file_atomically,
 };
 use chrono::SecondsFormat;
+use ganbaru_atomic_files::FileAccess;
 use ganbaru_sync_contracts::backup::{BackupError, BackupHeader, FileKey};
 use ganbaru_sync_contracts::{
     EncryptionKeyPair, RecoveryPublicKeys, RecoverySeed, SpaceId, SpaceKey,
 };
 use ganbaru_sync_replica::backup::{
-    ArchiveGate, BackupFileError, BackupSealKeys, create_encrypted_backup, decrypt_backup,
-    read_backup_header, sweep_backup_staging, sweep_staging_entries,
+    ArchiveGate, BackupFileError, BackupSealKeys, VaultManifest, create_encrypted_backup,
+    decrypt_backup, read_backup_header, sweep_backup_staging, sweep_staging_entries,
 };
 use serde::Serialize;
 use sqlx::Connection;
@@ -715,8 +716,14 @@ async fn active_vault_with(
     let keys = backup_keys::restore_keys(&mut conn, &vault_id).await?;
     let epoch_key = match header {
         Some(header) => {
-            backup_keys::active_epoch_key(app, &mut conn, &vault_id, &header.space, header.epoch)
-                .await?
+            backup_keys::active_epoch_key(
+                &super::access(app)?,
+                &mut conn,
+                &vault_id,
+                &header.space,
+                header.epoch,
+            )
+            .await?
         }
         None => None,
     };
@@ -746,7 +753,7 @@ pub(super) async fn active_seal_keys(
         .acquire()
         .await
         .map_err(|error| format!("open the vault database: {error}"))?;
-    backup_keys::backup_seal_keys(app, &mut conn, vault_id).await
+    backup_keys::backup_seal_keys(&super::access(app)?, &mut conn, vault_id).await
 }
 
 /// Writes an encrypted backup of the vault at `vault_root` to `destination` while vault
@@ -759,8 +766,7 @@ async fn write_backup(
     destination: &Path,
 ) -> Result<u64, String> {
     let staging = transfer_root(app)?;
-    let quiescence =
-        quiescence::begin_reserved_quiescence(app, transition, RunningTerminals::Continue).await?;
+    let quiescence = begin_reserved_quiescence(app, transition, RunningTerminals::Continue).await?;
     let written = create_encrypted_backup(
         &ArchiveGate::process(),
         vault_root,
@@ -1353,8 +1359,7 @@ async fn replace_active_vault(
             flagged: replacement_shrinks_drastically(target, staging).await,
         }
     };
-    let quiescence =
-        quiescence::begin_reserved_quiescence(app, transition, RunningTerminals::Block).await?;
+    let quiescence = begin_reserved_quiescence(app, transition, RunningTerminals::Block).await?;
     let activation_app = app.clone();
     let (staging, target) = (staging.to_path_buf(), target.to_path_buf());
     blocking(move || {

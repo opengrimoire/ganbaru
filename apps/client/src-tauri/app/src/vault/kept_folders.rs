@@ -7,7 +7,7 @@
 //! storage, where no file manager reaches them, so Settings > Data lists them.
 
 use super::backup::swap_journal::{self, Replacement};
-use super::{MAX_VAULT_MANIFEST_BYTES, parse_vault_manifest};
+use ganbaru_sync_replica::backup::{MAX_VAULT_MANIFEST_BYTES, parse_vault_manifest};
 use serde::Serialize;
 use std::fs;
 use std::io::ErrorKind;
@@ -213,7 +213,7 @@ fn refuse_unless_lost(target: &Path) -> Result<(), String> {
         Err(error) => return Err(error),
         Ok(()) => return Err(VAULT_NOT_LOST.to_string()),
     }
-    if super::database_rollback::has_unfinished_restore(target) {
+    if super::rollbacks::has_unfinished_restore(target) {
         return Err(super::backup::swap_journal::SWAP_RECOVERY_PENDING.to_string());
     }
     Ok(())
@@ -369,7 +369,7 @@ pub(crate) fn put_back_kept_folder_at(
     swap_journal::recover_or_refuse(target)?;
     let folder = kept_folder_named(target, id)?;
     let kept_vault = super::vault_info_from_path(&folder)?;
-    if super::database_rollback::has_unfinished_restore(&folder) {
+    if super::rollbacks::has_unfinished_restore(&folder) {
         return Err(swap_journal::SWAP_RECOVERY_PENDING.to_string());
     }
     let aside = kept_folder_path_at(target, seconds)?;
@@ -443,7 +443,7 @@ pub async fn vault_start_new_after_lost_database(
         super::encrypted_backup::PLATFORM,
         super::encrypted_backup::device_enrolled(&app)?,
     )?;
-    crate::db::close_all_sqlite_pools_for_restore(&app).await?;
+    crate::db::close_all_sqlite_pools(&app).await?;
     let target = super::default_vault_path(&app)?;
     let creation_transition = transition.clone();
     let info = tauri::async_runtime::spawn_blocking(move || {
@@ -483,7 +483,7 @@ pub async fn vault_put_back_kept_folder(
         super::encrypted_backup::device_enrolled(&app)?,
     )?;
     let target = super::default_vault_path(&app)?;
-    let quiescence = super::quiescence::begin_reserved_quiescence(
+    let quiescence = super::begin_reserved_quiescence(
         &app,
         transition,
         super::quiescence::RunningTerminals::Block,
@@ -560,7 +560,7 @@ mod tests {
     }
 
     fn vault_in(name: &str) -> PathBuf {
-        let parent = crate::vault::tests::unique_path(name);
+        let parent = crate::vault::test_support::unique_path(name);
         fs::create_dir_all(&parent).unwrap();
         let target = parent.join("Ganbaru");
         fs::create_dir_all(&target).unwrap();
@@ -692,7 +692,7 @@ mod tests {
 
     #[test]
     fn a_folder_without_a_vault_marker_is_refused() {
-        let parent = crate::vault::tests::unique_path("kept-folders-unmarked");
+        let parent = crate::vault::test_support::unique_path("kept-folders-unmarked");
         let target = parent.join("Ganbaru");
         fs::create_dir_all(&target).unwrap();
 
@@ -787,7 +787,7 @@ mod tests {
     fn the_listing_never_follows_links() {
         let target = vault_in("kept-folders-links");
         let parent = target.parent().unwrap();
-        let outside = crate::vault::tests::unique_path("kept-folders-links-outside");
+        let outside = crate::vault::test_support::unique_path("kept-folders-links-outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("large"), vec![0_u8; 4096]).unwrap();
         std::os::unix::fs::symlink(&outside, parent.join("Ganbaru before replacement 3")).unwrap();

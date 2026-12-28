@@ -414,7 +414,7 @@ pub async fn collaboration_accept<R: Runtime>(
     // A join nothing drives would stay joining until it lapses.
     super::ensure_syncing(&app).await?;
     let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = crate::people::identity::load_identity(&app, &pool)
+    let identity = crate::people::load_identity(&app, &pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
     let person = identity

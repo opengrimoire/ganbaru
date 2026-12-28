@@ -1,6 +1,8 @@
 //! Platform composition roots that register plugins, managed state, and command handlers.
 
 #[cfg(target_os = "android")]
+mod android_keystore;
+#[cfg(target_os = "android")]
 mod android_sync;
 #[cfg(desktop)]
 mod desktop;
@@ -24,7 +26,11 @@ pub use mobile::run;
 /// Native Focus caches its presentation preferences and calendar plan.
 fn listen_for_preference_changes(app: &AppHandle) {
     let listener = app.clone();
-    crate::vault::preferences::on_change(app, move |effects| {
+    let preferences = match crate::vault::preference_service(app) {
+        Ok(preferences) => preferences,
+        Err(error) => return eprintln!("listen for preference changes: {error}"),
+    };
+    preferences.on_change(move |effects| {
         if effects.focus {
             crate::pomodoro::invalidate_calendar(&listener);
         }

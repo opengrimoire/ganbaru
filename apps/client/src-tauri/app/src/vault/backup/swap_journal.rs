@@ -6,9 +6,9 @@
 //! from the recorded phase at the next start. A folder no journal names is never moved,
 //! merged, or deleted.
 
-use super::{discard_replaced_folder, finish_replacement, holds_vault};
+use super::{discard_replaced_folder, finish_replacement};
 use crate::vault::kept_folders::kept_folder_path;
-use crate::vault::{database_rollback, journal_file, vault_info_from_path};
+use crate::vault::{holds_vault, journal_file, rollbacks, vault_info_from_path};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -380,8 +380,8 @@ impl SwapRecord {
         };
         let copy_kept = match &self.journal.phase {
             Phase::Retained { copy: Some(copy) } => {
-                database_rollback::holds_rollback(&self.target, copy)
-                    || database_rollback::holds_rollback(&rollback, copy)
+                rollbacks::holds_rollback(&self.target, copy)
+                    || rollbacks::holds_rollback(&rollback, copy)
             }
             _ => true,
         };
@@ -438,10 +438,9 @@ impl SwapRecord {
                 }
                 Step::Finish => {
                     finish_replacement(&self.target, &rollback)?;
-                    if let Err(error) = database_rollback::prune_after_replacement(
-                        &self.target,
-                        crate::vault::now_utc(),
-                    ) {
+                    if let Err(error) =
+                        rollbacks::prune_after_replacement(&self.target, crate::vault::now_utc())
+                    {
                         eprintln!("Vault replacement cleanup: {error}");
                     }
                     break;
@@ -466,13 +465,10 @@ impl SwapRecord {
     fn retain(&self, rollback: &Path) -> Result<Option<String>, String> {
         let now = crate::vault::now_utc();
         match self.journal.replaced {
-            Replaced::SameVault { flagged } => database_rollback::retain_replaced_vault(
-                rollback,
-                &self.journal.vault,
-                flagged,
-                now,
-            ),
-            Replaced::OtherVault => database_rollback::retain_other_vault(rollback, now).map(Some),
+            Replaced::SameVault { flagged } => {
+                rollbacks::retain_replaced_vault(rollback, &self.journal.vault, flagged, now)
+            }
+            Replaced::OtherVault => rollbacks::retain_other_vault(rollback, now).map(Some),
             Replaced::Preserve { .. } => Err("a preserved folder is never retained".to_string()),
         }
     }
@@ -573,7 +569,7 @@ pub(crate) fn swap(staging: &Path, target: &Path, replacement: Replacement) -> R
     };
     recover_or_refuse(target)?;
     // A swap carries the rollback directory along, so a restore into the target settles first.
-    database_rollback::recover_restore_or_refuse(target)?;
+    rollbacks::recover_restore_or_refuse(target)?;
     if fs::symlink_metadata(&rollback).is_ok() {
         eprintln!(
             "Vault replacement refused: '{}' is taken by a folder no swap recorded",

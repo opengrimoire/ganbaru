@@ -70,7 +70,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        let vault = crate::vault::tests::unique_path(name);
+        let vault = crate::vault::test_support::unique_path(name);
         fs::create_dir_all(&vault).unwrap();
         for name in moved_entry_names(false) {
             fs::write(vault.join(&name), name.as_bytes()).unwrap();
@@ -260,10 +260,11 @@ async fn write_marked_database(path: &Path, marker_pragma: &'static str) {
 
 #[tokio::test]
 async fn opening_the_vault_after_a_crash_mid_reset_reopens_its_data() {
-    let config = crate::vault::tests::unique_path("reset-open-config");
-    let vault = crate::vault::tests::unique_path("reset-open-vault");
+    let config = crate::vault::test_support::unique_path("reset-open-config");
+    let vault = crate::vault::test_support::unique_path("reset-open-vault");
     let database =
-        crate::vault::activate_test_vault(&config, &vault, "live-vault", "device-a").unwrap();
+        crate::vault::test_support::activate_test_vault(&config, &vault, "live-vault", "device-a")
+            .unwrap();
     let vault = database.parent().unwrap().to_path_buf();
     write_marked_database(&database, "PRAGMA application_id = 7").await;
     let copy = vault.join(DATABASE_ROLLBACK_DIRECTORY).join(copy_id());
@@ -305,7 +306,7 @@ fn a_crash_once_moved_stops_the_marker_recording_data() {
     let fixture = Fixture::new("reset-moved-marker");
     let marker = serde_json::json!({
         "app": "ganbaru",
-        "schemaVersion": crate::vault::VAULT_SCHEMA_VERSION,
+        "schemaVersion": ganbaru_sync_replica::backup::VAULT_SCHEMA_VERSION,
         "vaultId": "live-vault",
         "displayName": "Test",
         "createdAt": "2026-10-18T07:00:00.000Z",

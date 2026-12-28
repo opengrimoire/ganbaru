@@ -6,11 +6,9 @@
 //! remembered selections, working folder provider preferences, and panel layout stay in this
 //! device's preference file under a native entry that generic preference patches never reach.
 
+use crate::vault::preferences::CHAT_DEVICE_ENTRY;
 use crate::vault::preferences::chat_behavior::{behavior_from_view, behavior_patches};
-use crate::vault::preferences::{
-    CHAT_DEVICE_ENTRY, apply_patches, effective_view, read_native_device_entry,
-    update_native_device_entry,
-};
+use crate::vault::{access, preference_service};
 use ganbaru_chat_contracts::config::{
     ChatBehaviorPreferences, ChatConfiguration, ChatDeviceConfig,
 };
@@ -78,14 +76,22 @@ pub(crate) async fn write_chat_behavior<R: tauri::Runtime>(
 ) -> ChatResult<()> {
     behavior.validate()?;
     let patches = behavior_patches(behavior).map_err(config_io_error)?;
-    apply_patches(app, patches).await.map_err(config_io_error)
+    preference_service(app)
+        .map_err(config_io_error)?
+        .apply_patches(patches)
+        .await
+        .map_err(config_io_error)
 }
 
 /// The Chat behavior preferences of the active vault.
 pub(crate) async fn read_chat_behavior<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> ChatResult<ChatBehaviorPreferences> {
-    let view = effective_view(app).await.map_err(config_io_error)?;
+    let view = preference_service(app)
+        .map_err(config_io_error)?
+        .effective_view()
+        .await
+        .map_err(config_io_error)?;
     Ok(behavior_from_view(&view))
 }
 
@@ -95,8 +101,7 @@ pub(crate) fn update_chat_device_config<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     mutate: impl FnOnce(&mut ChatDeviceConfig) -> ChatResult<()>,
 ) -> ChatResult<ChatDeviceConfig> {
-    let config = update_native_device_entry(
-        app,
+    let config = access(app).map_err(config_io_error)?.update_device_entry(
         CHAT_DEVICE_ENTRY,
         |current| {
             let mut config = ChatDeviceConfig::from_stored(current)?;
@@ -114,7 +119,9 @@ pub(crate) fn update_chat_device_config<R: tauri::Runtime>(
 pub(crate) fn read_chat_config<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> ChatResult<ChatDeviceConfig> {
-    let stored = read_native_device_entry(app, CHAT_DEVICE_ENTRY).map_err(config_io_error)?;
+    let stored = access(app)
+        .and_then(|vault| vault.device_entry(CHAT_DEVICE_ENTRY))
+        .map_err(config_io_error)?;
     ChatDeviceConfig::from_stored(stored.as_ref())
 }
 

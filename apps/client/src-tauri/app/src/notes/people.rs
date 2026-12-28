@@ -81,7 +81,7 @@ pub(crate) async fn for_space<R: Runtime>(
     let own = crate::people::identity::load_identity_row(pool)
         .await?
         .and_then(|row| PersonPublicKey::from_text(&row.public_key).ok());
-    let own_name = crate::people::profile::read_profile(app)
+    let own_name = crate::people::read_profile(app)
         .await
         .ok()
         .map(|profile| profile.display_name);

@@ -298,7 +298,8 @@ pub(crate) fn entry_for(
 
 /// Reads the waiting codes of the active vault on this device.
 pub(crate) fn load<R: Runtime>(app: &AppHandle<R>) -> Result<WaitingLedger, CollaborationError> {
-    let stored = crate::vault::preferences::read_native_device_entry(app, WAITING_DEVICE_ENTRY)
+    let stored = crate::vault::access(app)
+        .and_then(|vault| vault.device_entry(WAITING_DEVICE_ENTRY))
         .map_err(CollaborationError::Failed)?;
     Ok(WaitingLedger::parse(stored.as_ref()))
 }
@@ -309,17 +310,18 @@ pub(crate) fn update<R: Runtime, T>(
     now_ms: i64,
     change: impl FnOnce(&mut WaitingLedger) -> T,
 ) -> Result<T, CollaborationError> {
-    crate::vault::preferences::update_native_device_entry(
-        app,
-        WAITING_DEVICE_ENTRY,
-        |stored| {
-            let mut ledger = WaitingLedger::parse(stored);
-            ledger.prune(now_ms);
-            let result = change(&mut ledger);
-            Ok((ledger.to_value(), result))
-        },
-        CollaborationError::Failed,
-    )
+    crate::vault::access(app)
+        .map_err(CollaborationError::Failed)?
+        .update_device_entry(
+            WAITING_DEVICE_ENTRY,
+            |stored| {
+                let mut ledger = WaitingLedger::parse(stored);
+                ledger.prune(now_ms);
+                let result = change(&mut ledger);
+                Ok((ledger.to_value(), result))
+            },
+            CollaborationError::Failed,
+        )
 }
 
 /// The codes this device redeemed that still wait for approval.

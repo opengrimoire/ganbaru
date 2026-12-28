@@ -8,7 +8,7 @@ use super::workspace::{
     AuthorizedWorkingFolder, ProjectWorkingFolder, WorkingFolderAuthorizationOperation,
     WorkingFolderKind, ensure_managed_working_folder_binding, open_authorized_document,
 };
-use crate::people::identity::connect_with_identity;
+use crate::people::connect_with_identity;
 use ganbaru_chat::repository::workspaces;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,

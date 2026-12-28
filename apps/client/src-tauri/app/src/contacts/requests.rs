@@ -364,8 +364,9 @@ pub(crate) async fn request_state_for_coordinator<R: Runtime>(
             recipient_card: None,
         },
         StatusOutcome::Accepted => {
-            identity.key =
-                crate::people::identity::person_key_matching(app, &identity.public_key).await?;
+            identity.key = crate::people::local_person(app)?
+                .key_matching(&identity.public_key)
+                .await?;
             match sign_local_card(app, &identity).await {
                 Ok(card) => PeerReply::State {
                     state: ContactRequestOutcome::Accepted,
@@ -1148,7 +1149,7 @@ async fn poll_once<R: Runtime>(app: &AppHandle<R>) -> Result<(), ()> {
     if follows {
         return Ok(());
     }
-    let Ok(Some(identity)) = crate::people::identity::load_identity(app, &pool).await else {
+    let Ok(Some(identity)) = crate::people::load_identity(app, &pool).await else {
         return Ok(());
     };
     if identity.key.is_none() {

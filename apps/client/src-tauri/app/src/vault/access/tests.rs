@@ -1,5 +1,5 @@
 use super::*;
-use crate::vault::{activate_test_vault, tests::unique_path};
+use crate::vault::test_support::{activate_test_vault, unique_path};
 
 /// A config directory whose active vault is `vault_id`, and a handle on it.
 fn active_vault(vault_id: &str) -> (PathBuf, VaultAccess) {

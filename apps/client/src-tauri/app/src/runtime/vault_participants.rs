@@ -1,7 +1,9 @@
 //! What each native owner does when a vault transition pauses and resumes it.
 
 use crate::vault::participants::{TransitionParticipant, TransitionParticipants};
+use crate::vault::preferences::PreferencesState;
 use crate::vault::transition_order::TransitionOwner;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
 /// Registers every owner. Runs first during setup, because recovery and commands can start a
@@ -15,7 +17,9 @@ fn participant(app: &AppHandle, owner: TransitionOwner) -> TransitionParticipant
     let (pausing, resuming) = (app.clone(), app.clone());
     match owner {
         TransitionOwner::Preferences => entry.on_resume(move || {
-            crate::vault::preferences::reset(&resuming);
+            if let Some(preferences) = resuming.try_state::<Arc<PreferencesState>>() {
+                preferences.reset();
+            }
             Ok(())
         }),
         #[cfg(desktop)]

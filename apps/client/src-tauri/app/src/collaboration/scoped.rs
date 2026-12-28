@@ -870,10 +870,10 @@ pub(super) async fn own_person<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Result<(PersonPublicKey, Option<String>), CollaborationError> {
-    let identity = crate::people::identity::load_identity(app, pool)
+    let identity = crate::people::load_identity(app, pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
-    let name = crate::people::profile::read_profile(app)
+    let name = crate::people::read_profile(app)
         .await
         .ok()
         .map(|profile| profile.display_name);
@@ -896,7 +896,7 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
     let Ok(own) = PersonPublicKey::from_text(&identity.public_key) else {
         return Ok(false);
     };
-    let Ok(profile) = crate::people::profile::read_profile(app).await else {
+    let Ok(profile) = crate::people::read_profile(app).await else {
         return Ok(false);
     };
     let card = signed_member_card(app, &pool).await;
@@ -918,7 +918,7 @@ async fn signed_member_card<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Option<SignedCard> {
-    let identity = match crate::people::identity::load_identity(app, pool).await {
+    let identity = match crate::people::load_identity(app, pool).await {
         Ok(Some(identity)) if identity.key.is_some() => identity,
         Ok(_) => return None,
         Err(error) => {
@@ -2118,7 +2118,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
     let now_ms = now_ms();
     let access_end_ms = parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
-    let identity = crate::people::identity::load_identity(&app, &pool)
+    let identity = crate::people::load_identity(&app, &pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
     let person = identity

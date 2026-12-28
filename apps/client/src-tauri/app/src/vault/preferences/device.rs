@@ -2,9 +2,8 @@
 //! keyed by registry path. It lives outside the vault, so vault replacement, rollback restores,
 //! backups, and sync never carry it.
 
-use super::super::{
-    CONFIG_LOCK, FileAccess, MAX_DEVICE_PREFERENCES_BYTES, write_text_file_atomically,
-};
+use super::super::{CONFIG_LOCK, MAX_DEVICE_PREFERENCES_BYTES, write_text_file_atomically};
+use ganbaru_atomic_files::FileAccess;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -86,7 +85,7 @@ mod tests {
 
     #[test]
     fn preferences_device_file_round_trips_and_skips_unchanged_writes() {
-        let directory = super::super::super::tests::unique_path("device-preferences");
+        let directory = crate::vault::test_support::unique_path("device-preferences");
         let path = device_file_path(&directory, "vault-1").unwrap();
         assert!(path.starts_with(directory.join(DEVICE_PREFERENCES_DIRECTORY)));
         assert_eq!(read_device_file(&path).unwrap(), Map::new());
@@ -115,7 +114,7 @@ mod tests {
 
     #[test]
     fn preferences_device_file_refuses_unsafe_vault_ids() {
-        let directory = super::super::super::tests::unique_path("device-preferences-id");
+        let directory = crate::vault::test_support::unique_path("device-preferences-id");
         for id in ["", "../escape", "a/b"] {
             assert!(device_file_path(&directory, id).is_err(), "{id}");
         }

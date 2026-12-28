@@ -2,11 +2,11 @@
 
 #[cfg(any(test, desktop))]
 use super::VAULT_MANIFEST_FILE;
-use super::database_rollback;
 #[cfg(target_os = "android")]
 use super::default_vault_path;
+use super::rollbacks;
 use super::select_quiesced_vault;
-use super::{APP_SQLITE_FILE, VaultInfo, database_path, vault_info_from_path};
+use super::{APP_SQLITE_FILE, VaultInfo, database_path, holds_vault, vault_info_from_path};
 #[cfg(any(desktop, test))]
 use ganbaru_sync_replica::backup::ArchiveGate;
 use ganbaru_sync_replica::backup::{
@@ -549,16 +549,11 @@ pub(crate) async fn select_activated_snapshot<R: Runtime>(
     if info.vault_id != vault_id {
         return Err("activated snapshot belongs to a different vault".to_string());
     }
-    let quiescence = super::quiescence::begin_snapshot_quiescence(app).await?;
+    let quiescence = super::begin_snapshot_quiescence(app).await?;
     let selected = select_quiesced_vault(app, &info, &quiescence);
     let resumed = quiescence.finish();
     selected?;
     resumed
-}
-
-/// Whether the folder at `path` is the vault `vault_id`.
-pub(super) fn holds_vault(path: &Path, vault_id: &str) -> bool {
-    vault_info_from_path(path).is_ok_and(|info| info.vault_id == vault_id)
 }
 
 /// Whether replacing `target` discards a vault other than `vault_id`. A folder whose marker
@@ -587,7 +582,7 @@ async fn activate_snapshot_at_path<R: Runtime>(
     let swap = plan_swap(&placement, &parent, staging, transfer_id, expected_vault_id)?;
     #[cfg(desktop)]
     let expected_active = super::active_vault_path(app)?;
-    let quiescence = super::quiescence::begin_snapshot_quiescence(app).await?;
+    let quiescence = super::begin_snapshot_quiescence(app).await?;
     if let Err(error) = prepare_replacement(app, staging, &placement, expected_vault_id).await {
         return Err(match quiescence.finish() {
             Ok(()) => error,
@@ -755,7 +750,7 @@ async fn carry_forward_local_changes<R: Runtime>(
     if !staging.exists() || !holds_vault(target, expected_vault_id) {
         return Ok(());
     }
-    let files = super::sync_state::sync_files(app, expected_vault_id)?;
+    let files = super::access(app)?.sync_files(expected_vault_id)?;
     carry_into_replacement(
         &ganbaru_sync::Engine::vault(),
         staging,
@@ -878,16 +873,16 @@ fn recover_startup_swap(target: &Path) -> Result<(), String> {
 /// vault lock so a restore another Ganbaru process is running is never undone. A restore left
 /// pending is logged, and the first database open refuses the vault until it is settled.
 fn recover_startup_restore(target: &Path) {
-    if !database_rollback::has_unfinished_restore(target) {
+    if !rollbacks::has_unfinished_restore(target) {
         return;
     }
     if let Err(error) = super::vault_lock::process_vault_lock().acquire(target) {
         eprintln!("Rollback restore recovery waits for the vault lock: {error}");
         return;
     }
-    match database_rollback::recover_restore(target) {
-        Ok(database_rollback::RestoreRecovery::Settled) => {}
-        Ok(database_rollback::RestoreRecovery::Pending(reason)) => {
+    match rollbacks::recover_restore(target) {
+        Ok(rollbacks::RestoreRecovery::Settled) => {}
+        Ok(rollbacks::RestoreRecovery::Pending(reason)) => {
             eprintln!("Rollback restore recovery: {reason}");
         }
         Err(error) => eprintln!("Rollback restore recovery: {error}"),
@@ -1813,13 +1808,13 @@ mod carry_tests;
 #[cfg(test)]
 mod retention_tests {
     use super::*;
-    use crate::vault::database_rollback::{RollbackOrigin, list_rollbacks, restore_rollback};
+    use crate::vault::rollbacks::{RollbackOrigin, list_rollbacks, restore_rollback};
 
     const PREVIOUS_MARKER: i64 = 1;
     const REPLACEMENT_MARKER: i64 = 2;
 
     fn unique_parent(name: &str) -> PathBuf {
-        let parent = crate::vault::tests::unique_path(name);
+        let parent = crate::vault::test_support::unique_path(name);
         fs::create_dir_all(&parent).unwrap();
         parent
     }

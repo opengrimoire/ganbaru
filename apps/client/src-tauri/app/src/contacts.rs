@@ -183,7 +183,7 @@ async fn snapshot<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    let identity = identity::load_identity(app, pool)
+    let identity = crate::people::load_identity(app, pool)
         .await?
         .map(|identity| identity.view());
     let contacts = contact_views(store::list_contacts(pool).await?);
@@ -209,7 +209,7 @@ pub async fn contacts_local_card<R: Runtime>(
 ) -> Result<LocalCardView, ContactsError> {
     ensure_card_endpoint(&app).await;
     let pool = contacts_pool(&app).await?;
-    let identity = identity::ensure_identity(&app, &pool).await?;
+    let identity = crate::people::ensure_identity(&app, &pool).await?;
     card::local_card_view(&app, &identity).await
 }
 
@@ -219,7 +219,7 @@ pub async fn contacts_regenerate_card<R: Runtime>(
 ) -> Result<LocalCardView, ContactsError> {
     ensure_card_endpoint(&app).await;
     let pool = contacts_pool(&app).await?;
-    let identity = identity::ensure_identity(&app, &pool).await?;
+    let identity = crate::people::ensure_identity(&app, &pool).await?;
     let identity = rotate_card(&pool, identity).await?;
     card::local_card_view(&app, &identity).await
 }
@@ -232,7 +232,7 @@ pub async fn contacts_parse_card<R: Runtime>(
     let signed = ganbaru_contacts::decode_card_text(&text)
         .map_err(|error| ContactsError::InvalidCard(error.to_string()))?;
     let pool = contacts_pool(&app).await?;
-    let identity = identity::load_identity(&app, &pool).await?;
+    let identity = crate::people::load_identity(&app, &pool).await?;
     let public_key = signed.card.public_key.to_text();
     let existing = store::contact_by_key(&pool, &public_key).await?;
     let pending_sent =
@@ -274,7 +274,7 @@ pub async fn contacts_send_request<R: Runtime>(
 ) -> Result<ContactsSnapshot, ContactsError> {
     ensure_card_endpoint(&app).await;
     let pool = contacts_pool(&app).await?;
-    let identity = identity::ensure_identity(&app, &pool).await?;
+    let identity = crate::people::ensure_identity(&app, &pool).await?;
     requests::send_request(
         &app,
         &pool,
@@ -299,7 +299,7 @@ pub async fn contacts_send_member_request<R: Runtime>(
         .map_err(|error| ContactsError::InvalidCard(format!("person key: {error}")))?;
     ensure_card_endpoint(&app).await;
     let pool = contacts_pool(&app).await?;
-    let identity = identity::ensure_identity(&app, &pool).await?;
+    let identity = crate::people::ensure_identity(&app, &pool).await?;
     let now_ms = crate::vault::now_utc().timestamp_millis();
     let card = crate::collaboration::member_cards::member_card_of(&pool, &person, now_ms)
         .await?
@@ -456,7 +456,7 @@ pub async fn contacts_sync_requests<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<ContactsSnapshot, ContactsError> {
     let pool = contacts_pool(&app).await?;
-    if let Some(identity) = identity::load_identity(&app, &pool).await?
+    if let Some(identity) = crate::people::load_identity(&app, &pool).await?
         && identity.key.is_some()
         && !requests::follows_coordinator(&app)?
     {

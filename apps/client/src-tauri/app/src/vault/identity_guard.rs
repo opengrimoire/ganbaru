@@ -130,8 +130,8 @@ fn stored_vaults(directory: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::lan::transport::tests::TestDirectory;
     use crate::vault::process_managers::ProcessManagers;
+    use crate::vault::test_support::TestDirectory;
     use ganbaru_sync_contracts::SpaceId;
     use ganbaru_sync_network::key_wrap::{TestKeyWrapper, network_key_alias};
     use std::path::PathBuf;
@@ -145,7 +145,8 @@ mod tests {
     async fn vault(config_dir: &Path) -> PathBuf {
         let path = config_dir.join("vault");
         let database =
-            crate::vault::activate_test_vault(config_dir, &path, VAULT_ID, "d-any").expect("vault");
+            crate::vault::test_support::activate_test_vault(config_dir, &path, VAULT_ID, "d-any")
+                .expect("vault");
         let registry = DatabasePoolRegistry::default();
         registry
             .connect_path(&database)

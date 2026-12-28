@@ -1,11 +1,11 @@
 //! Device-local Chat bindings and provider runtime metadata.
 
-use ganbaru_chat::scheduling::QuietPeriodPreferences;
 use ganbaru_chat_contracts::events::RateLimitStatusEvent;
 use ganbaru_chat_contracts::models::{
     ChatThreadId, ProjectWorkingFolderId, ProviderInstanceId, ProviderModelCatalog,
     ProviderProbeResult, UtcTimestamp,
 };
+use ganbaru_chat_contracts::quiet_periods::QuietPeriodPreferences;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

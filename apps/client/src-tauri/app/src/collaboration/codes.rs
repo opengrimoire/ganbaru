@@ -1355,7 +1355,7 @@ pub(super) async fn load_identity<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
 ) -> Result<crate::people::identity::LocalIdentity, CollaborationError> {
-    crate::people::identity::load_identity(app, pool)
+    crate::people::load_identity(app, pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))
 }

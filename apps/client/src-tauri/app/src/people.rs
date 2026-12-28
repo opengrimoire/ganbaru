@@ -7,13 +7,18 @@
 
 mod card_nonce;
 pub(crate) mod identity;
+pub(crate) mod keys;
 pub(crate) mod profile;
+mod shorthands;
 pub(crate) mod sources;
 pub(crate) mod store;
 
 pub(crate) use card_nonce::rotate_card;
 use ganbaru_contacts::TrustKind;
 use serde::Serialize;
+pub(crate) use shorthands::{
+    connect_with_identity, ensure_identity, load_identity, local_person, read_profile,
+};
 use store::{ContactState, RequestDirection, RequestState};
 
 /// Stable Contacts failure codes the frontend branches on.

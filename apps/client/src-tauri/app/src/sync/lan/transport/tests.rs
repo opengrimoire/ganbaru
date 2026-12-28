@@ -8,33 +8,11 @@ use crate::sync::lan::enrollment_approval::{
 use crate::sync::lan::pairing::random_token;
 use crate::sync::lan::protocol::{DeviceKind, MAX_ARCHIVE_BYTES, PROTOCOL_VERSION};
 use crate::sync::lan::sha256_file;
+use crate::vault::test_support::TestDirectory;
 use base64::Engine;
 use ganbaru_sync_replica::serve::member::MemberAdmissionSource;
 use std::fs;
 use tokio::net::TcpListener;
-
-pub(crate) struct TestDirectory(PathBuf);
-
-impl TestDirectory {
-    pub(crate) fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "ganbaru-transport-{label}-{}",
-            random_token("test").expect("random test directory")
-        ));
-        fs::create_dir_all(&path).expect("create test directory");
-        Self(path)
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TestDirectory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// The sync device key test devices send when they enroll.
 pub(crate) fn test_sync_device_key() -> ganbaru_sync_contracts::DevicePublicKey {

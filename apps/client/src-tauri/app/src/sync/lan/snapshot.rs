@@ -6,7 +6,7 @@ use super::pairing::{PairingManager, random_token};
 use super::protocol::{BundleMetadata, PROTOCOL_VERSION};
 use super::transport::{PreparedSnapshot, SnapshotPreparer, SnapshotRequest};
 use super::{current_compatibility, sha256_file};
-use crate::vault::quiescence::begin_snapshot_quiescence;
+use crate::vault::begin_snapshot_quiescence;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

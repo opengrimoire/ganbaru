@@ -236,7 +236,9 @@ pub async fn collaboration_claim_invitation_notices<R: Runtime>(
             .map(|contact| contact.display_name);
         candidates.push(candidate_of(entry, name));
     }
-    let view = crate::vault::preferences::effective_view(&app).await?;
+    let view = crate::vault::preference_service(&app)?
+        .effective_view()
+        .await?;
     let gate = if !preference(&view, NOTIFY_INVITATIONS_PATH, NOTIFY_INVITATIONS_DEFAULT) {
         NoticeGate::Disabled
     } else if crate::chat::quiet_periods::focus_phase_activity(&app)
@@ -249,8 +251,7 @@ pub async fn collaboration_claim_invitation_notices<R: Runtime>(
             include_content: preference(&view, NOTICE_CONTENT_PATH, INCLUDE_CONTENT_DEFAULT),
         }
     };
-    crate::vault::preferences::update_native_device_entry(
-        &app,
+    crate::vault::access(&app)?.update_device_entry(
         NOTICES_DEVICE_ENTRY,
         |stored| {
             let mut ledger = NoticeLedger::parse(stored);

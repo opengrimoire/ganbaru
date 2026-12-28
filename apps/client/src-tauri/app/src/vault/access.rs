@@ -1,11 +1,13 @@
 //! The handle through which a service reaches the active vault without a user interface runtime.
 
-use crate::db::{self, DatabaseState, DatabaseTarget, resolved_vault::ActiveVault};
-use crate::vault::{self, WritableVaultPath, write_fence::VaultWriteFence};
+use crate::db::{DatabaseState, DatabaseTarget, pools as db, resolved_vault::ActiveVault};
+use crate::vault::{self, VaultAppState, WritableVaultPath, write_fence::VaultWriteFence};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::runtime::Handle;
+
+mod working_folders;
 
 /// Access to the active vault of one app config directory.
 ///
@@ -54,7 +56,6 @@ impl VaultAccess {
     }
 
     /// The managed write fence of this process.
-    #[cfg(test)]
     pub(crate) fn write_fence(&self) -> &VaultWriteFence {
         &self.write_fence
     }
@@ -85,6 +86,11 @@ impl VaultAccess {
         db::connect_active_vault_in(&self.pools, &self.config_dir).await
     }
 
+    /// Closes every pool of this process, for a transition that holds the connection gate.
+    pub(crate) async fn close_pools(&self) -> Result<(), String> {
+        self.pools.close_all().await
+    }
+
     /// The id of the active vault.
     pub(crate) fn vault_id(&self) -> Result<String, String> {
         vault::active_vault_id_in(&self.config_dir)
@@ -98,6 +104,19 @@ impl VaultAccess {
     /// The root folder of the active vault, with a permit for one managed write.
     pub(crate) fn writable_vault_path(&self) -> Result<WritableVaultPath, String> {
         vault::writable_vault_path_in(&self.config_dir, &self.write_fence)
+    }
+
+    /// The device-local app state.
+    pub(crate) fn app_state(&self) -> Result<Arc<VaultAppState>, String> {
+        vault::read_app_state_in(&self.config_dir)
+    }
+
+    /// Changes the device-local app state through `change` and saves it.
+    pub(crate) fn update_app_state<T>(
+        &self,
+        change: impl FnOnce(&mut VaultAppState) -> Result<T, String>,
+    ) -> Result<T, String> {
+        vault::update_app_state_in(&self.config_dir, change)
     }
 
     /// The stable identifier of this installation, created on first use.

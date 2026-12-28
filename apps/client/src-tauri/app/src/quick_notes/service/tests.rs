@@ -1,7 +1,7 @@
 use super::*;
 use crate::db::DatabaseState;
+use crate::vault::test_support::{activate_test_vault, unique_path};
 use crate::vault::write_fence::VaultWriteFence;
-use crate::vault::{activate_test_vault, tests::unique_path};
 use base64::{Engine as _, engine::general_purpose};
 
 /// A one pixel PNG.

@@ -60,7 +60,7 @@ impl SyncPasses {
                 "open the sync host",
                 HeadlessHost::open_with(
                     config_dir,
-                    &ProcessManagers::default(),
+                    &ProcessManagers::for_tests(),
                     crate::runtime::vault_pools(),
                     &crate::runtime::sync_domains::SYNC_DOMAINS,
                 ),

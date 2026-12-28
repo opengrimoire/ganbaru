@@ -327,9 +327,9 @@ impl DesktopPresentation {
         pool: Option<&SqlitePool>,
     ) -> Result<(), FocusExecutionError> {
         if self.preferences_generation != Some(generation) || self.preferences_stale {
-            let view = crate::vault::preferences::effective_view(app)
-                .await
-                .map_err(|error| format!("Read native Focus preferences: {error}"))?;
+            let unread = |error| format!("Read native Focus preferences: {error}");
+            let preferences = crate::vault::preference_service(app).map_err(unread)?;
+            let view = preferences.effective_view().await.map_err(unread)?;
             self.preferences = Preferences::parse(&view);
             self.preferences_generation = Some(generation);
             self.preferences_stale = false;

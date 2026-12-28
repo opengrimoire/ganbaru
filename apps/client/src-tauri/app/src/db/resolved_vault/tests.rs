@@ -42,9 +42,13 @@ impl Fixture {
         ));
         let config = folder.join("config");
         fs::create_dir_all(&config).unwrap();
-        let database =
-            vault::activate_test_vault(&config, &folder.join("one"), "vault-one", "device")
-                .unwrap();
+        let database = vault::test_support::activate_test_vault(
+            &config,
+            &folder.join("one"),
+            "vault-one",
+            "device",
+        )
+        .unwrap();
         Self {
             root: database.parent().unwrap().to_path_buf(),
             folder,
@@ -129,7 +133,7 @@ async fn switching_vaults_resolves_the_new_vault() {
     let fixture = Fixture::new("switch");
     fixture.open().await.unwrap();
     let before = resolved_vault().generation();
-    vault::activate_test_vault(
+    vault::test_support::activate_test_vault(
         &fixture.config,
         &fixture.folder.join("two"),
         "vault-two",

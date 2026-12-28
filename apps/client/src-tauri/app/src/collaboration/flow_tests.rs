@@ -16,8 +16,8 @@ use super::scoped::{
 use crate::contacts::collaboration as records_store;
 use crate::people::sources::people_sources;
 use crate::sync::host::{HeadlessHost, SyncHost};
-use crate::sync::lan::transport::tests::TestDirectory;
 use crate::vault::process_managers::ProcessManagers;
+use crate::vault::test_support::TestDirectory;
 use ganbaru_collaboration::{ChildSpaces, IssuedState, ShareableScopes};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, RelayAddress};
 use ganbaru_db::DatabasePoolRegistry;
@@ -42,7 +42,7 @@ pub(super) const MAX_PASSES: usize = 20;
 
 /// An unsynced coordinator vault in `config_dir` holding the person identity and one project.
 pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyPair) {
-    let database = crate::vault::activate_test_vault(
+    let database = crate::vault::test_support::activate_test_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
@@ -68,9 +68,9 @@ pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: 
     add_project(&pool, "shared").await;
     drop(pool);
     registry.close_all().await.expect("close vault pools");
-    crate::people::identity::write_key_file(
+    crate::people::keys::write_key_file(
         crate::vault::key_protection::test_wrapper().as_ref(),
-        &crate::people::identity::person_key_path_in(config_dir, VAULT_ID),
+        &crate::people::keys::person_key_path_in(config_dir, VAULT_ID),
         VAULT_ID,
         person_pkcs8,
     )
@@ -178,7 +178,7 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
     coordinator(&config_dir, &person_pkcs8, &alice).await;
     let host = HeadlessHost::open_with(
         &config_dir,
-        &ProcessManagers::default(),
+        &ProcessManagers::for_tests(),
         crate::runtime::vault_pools(),
         &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
@@ -344,7 +344,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     coordinator(&config_dir, &person_pkcs8, &alice).await;
     let host = HeadlessHost::open_with(
         &config_dir,
-        &ProcessManagers::default(),
+        &ProcessManagers::for_tests(),
         crate::runtime::vault_pools(),
         &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
@@ -876,7 +876,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
     coordinator(&config_dir, &person_pkcs8, &alice).await;
     let host = HeadlessHost::open_with(
         &config_dir,
-        &ProcessManagers::default(),
+        &ProcessManagers::for_tests(),
         crate::runtime::vault_pools(),
         &crate::runtime::sync_domains::SYNC_DOMAINS,
     )

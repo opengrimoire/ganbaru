@@ -7,10 +7,8 @@
 
 use std::fmt;
 
+use super::{LAST_MINUTE_OF_DAY, QuietPeriodPreferences, QuietWindow};
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime};
-use serde::{Deserialize, Serialize};
-
-use super::{LAST_MINUTE_OF_DAY, WeekdaySet};
 
 /// Most quiet windows one device keeps.
 pub const MAX_QUIET_WINDOWS: usize = 8;
@@ -19,26 +17,6 @@ pub const MAX_QUIET_WINDOWS: usize = 8;
 /// reaching past them covers the whole week and has no end.
 const MERGE_HORIZON_DAYS: u64 = 8;
 const MINUTES_PER_HOUR: u16 = 60;
-
-/// A weekly local window during which the device is quiet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct QuietWindow {
-    /// Days the window starts on.
-    pub weekdays: WeekdaySet,
-    /// Local minute the window starts, from 0 to 1439.
-    pub start_minute: u16,
-    /// Local minute the window ends, exclusive; before `start_minute` when it crosses midnight.
-    pub end_minute: u16,
-}
-
-/// The quiet windows of one device.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct QuietPeriodPreferences {
-    /// Weekly windows, at most [`MAX_QUIET_WINDOWS`].
-    pub windows: Vec<QuietWindow>,
-}
 
 /// This device's Focus state as quiet period evaluation sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +204,7 @@ mod tests {
     use chrono::Weekday;
 
     use super::*;
+    use crate::scheduling::WeekdaySet;
 
     fn at(value: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M").unwrap()

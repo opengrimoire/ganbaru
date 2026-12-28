@@ -6,9 +6,10 @@ use super::{
 };
 use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::sync::lan::pairing::PinnedCharter;
-use crate::sync::lan::transport::tests::{LocalPair, TestDirectory};
+use crate::sync::lan::transport::tests::LocalPair;
 use crate::sync::status::{SyncErrorCode, SyncState};
 use crate::vault::process_managers::ProcessManagers;
+use crate::vault::test_support::TestDirectory;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::{Engine, SpaceContext, local};
@@ -97,7 +98,7 @@ pub(super) async fn enrolled_phone_counting(
 pub(super) fn open_host(config_dir: &Path) -> HeadlessHost {
     HeadlessHost::open_with(
         config_dir,
-        &ProcessManagers::default(),
+        &ProcessManagers::for_tests(),
         crate::runtime::vault_pools(),
         &crate::runtime::sync_domains::SYNC_DOMAINS,
     )

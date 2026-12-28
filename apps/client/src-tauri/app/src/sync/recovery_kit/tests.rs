@@ -1,5 +1,5 @@
 use super::*;
-use crate::sync::lan::transport::tests::TestDirectory;
+use crate::vault::test_support::TestDirectory;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync_contracts::{AdminKeyPair, DeviceKeyPair};

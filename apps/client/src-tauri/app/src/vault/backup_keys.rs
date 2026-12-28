@@ -9,9 +9,8 @@ use ganbaru_sync_contracts::{
 use ganbaru_sync_replica::backup::BackupSealKeys;
 use ganbaru_sync_replica::backup::seal_keys::{self, opened_space_keys, space_state};
 use sqlx::SqliteConnection;
-use tauri::{AppHandle, Runtime};
 
-use super::sync_state;
+use super::access::VaultAccess;
 
 /// The space of a vault and how many devices other than this one its log enrolled.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,19 +93,19 @@ pub(crate) async fn enrollment_summary(
 
 /// The keys a backup of the active vault is sealed to, see
 /// [`seal_keys::backup_seal_keys`].
-pub(crate) async fn backup_seal_keys<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn backup_seal_keys(
+    vault: &VaultAccess,
     conn: &mut SqliteConnection,
     vault_id: &str,
 ) -> Result<Option<BackupSealKeys>, String> {
-    seal_keys::backup_seal_keys(conn, sync_state::key_store(app)?, vault_id).await
+    seal_keys::backup_seal_keys(conn, vault.sync_keys()?, vault_id).await
 }
 
 /// The key of `epoch` in the active vault's space when this installation opened it, so a
 /// backup of this space opens without the kit. `None` for another space, epoch 0, or an
 /// epoch this installation never held.
-pub(crate) async fn active_epoch_key<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn active_epoch_key(
+    vault: &VaultAccess,
     conn: &mut SqliteConnection,
     vault_id: &str,
     space: &SpaceId,
@@ -118,6 +117,6 @@ pub(crate) async fn active_epoch_key<R: Runtime>(
     let Some((ctx, _)) = space_state(conn, vault_id).await? else {
         return Ok(None);
     };
-    let space_keys = opened_space_keys(conn, sync_state::key_store(app)?, vault_id, &ctx).await?;
+    let space_keys = opened_space_keys(conn, vault.sync_keys()?, vault_id, &ctx).await?;
     Ok(space_keys.epoch_key(epoch))
 }

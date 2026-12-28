@@ -1,12 +1,11 @@
 //! Write exclusion and blocker checks for vault snapshots and replacements.
 
+use super::access::VaultAccess;
 use super::participants::TransitionParticipants;
 use super::transition_order::{TransitionOwner, pause_in_order};
-use super::write_fence::VaultWriteFence;
 use crate::db;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
-use tauri::{Manager, Runtime};
 
 /// How long one native owner may take to pause before a vault transition fails. Pausing on Android
 /// can start the separate Guardian process, which Android ends after ten seconds when a phone short
@@ -88,25 +87,25 @@ struct FrozenWrites {
     resume_runtimes: ResumeRuntimes,
 }
 
-async fn freeze_and_fence<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn freeze_and_fence(
+    vault: &VaultAccess,
     participants: &TransitionParticipants,
     transition: VaultTransition,
 ) -> Result<FrozenWrites, String> {
     let resume_runtimes = freeze_runtimes(participants, transition).await?;
-    let fence_app = app.clone();
+    let write_fence = vault.write_fence().clone();
     // The worker owns reactivation until the blocking writer drain actually finishes.
-    tauri::async_runtime::spawn_blocking(move || {
-        let managed_write_fence = fence_app
-            .state::<VaultWriteFence>()
-            .fence_managed_writes()?;
-        Ok(FrozenWrites {
-            managed_write_fence,
-            resume_runtimes,
+    vault
+        .runtime()
+        .spawn_blocking(move || {
+            let managed_write_fence = write_fence.fence_managed_writes()?;
+            Ok(FrozenWrites {
+                managed_write_fence,
+                resume_runtimes,
+            })
         })
-    })
-    .await
-    .map_err(|error| format!("vault writer drain worker failed: {error}"))?
+        .await
+        .map_err(|error| format!("vault writer drain worker failed: {error}"))?
 }
 
 /// Holds the central write boundaries while creating a vault snapshot.
@@ -130,13 +129,6 @@ impl SnapshotQuiescence {
     }
 }
 
-/// Briefly excludes central writers while a vault snapshot is created.
-pub(crate) async fn begin_snapshot_quiescence<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<SnapshotQuiescence, String> {
-    begin_reserved_quiescence(app, reserve_vault_transition()?, RunningTerminals::Continue).await
-}
-
 /// Whether shells already running in the active vault may outlive the transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunningTerminals {
@@ -147,28 +139,24 @@ pub(crate) enum RunningTerminals {
 }
 
 /// Drains native owners before excluding writes or closing the active database.
-pub(crate) async fn begin_reserved_quiescence<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn begin_reserved_quiescence(
+    vault: &VaultAccess,
+    participants: &TransitionParticipants,
     transition: VaultTransition,
     running_terminals: RunningTerminals,
 ) -> Result<SnapshotQuiescence, String> {
-    let participants = app
-        .try_state::<TransitionParticipants>()
-        .ok_or("the vault is still starting; retry in a moment")?
-        .inner()
-        .clone();
     let replaces_vault = running_terminals == RunningTerminals::Block;
     if replaces_vault {
         participants.check_replacement()?;
     }
     let closed_work = participants.plan_closed_work();
-    let frozen = freeze_and_fence(app, &participants, transition).await?;
+    let frozen = freeze_and_fence(vault, participants, transition).await?;
     if replaces_vault {
         // Creation is paused now, so this count cannot grow before the database closes.
         participants.check_replacement()?;
     }
     let database_guard = db::begin_vault_exclusive().await;
-    db::close_all_sqlite_pools_for_restore(app).await?;
+    vault.close_pools().await?;
     for work in closed_work {
         work().await;
     }
@@ -182,6 +170,7 @@ pub(crate) async fn begin_reserved_quiescence<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::write_fence::VaultWriteFence;
 
     #[test]
     fn concurrent_vault_operations_are_rejected_until_retained_cleanup_finishes() {

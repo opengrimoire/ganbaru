@@ -5,7 +5,7 @@ use crate::sync::lan::pairing::{PendingAcknowledgement, random_token};
 use crate::sync::lan::protocol::unix_time_ms;
 use crate::sync::lan::snapshot::{archive_active_vault, bundle_metadata};
 use crate::sync::lan::transport::BUNDLE_BUSY_CODE;
-use crate::vault::quiescence::begin_snapshot_quiescence;
+use crate::vault::begin_snapshot_quiescence;
 use std::fs;
 use std::time::Instant;
 use tauri::Runtime;

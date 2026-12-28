@@ -311,7 +311,7 @@ pub async fn profile_image_delete_file<R: Runtime>(
 ) -> Result<(), String> {
     let _write_permit = vault::active_writable_vault_path(&app)?;
     let file_name = validate_profile_image_relative_path(&relative_path)?;
-    let view = vault::preferences::effective_view(&app).await?;
+    let view = vault::preference_service(&app)?.effective_view().await?;
     if is_configured_profile_image(&view, file_name) {
         return Err("the saved profile image cannot be deleted".to_string());
     }

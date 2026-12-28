@@ -3,7 +3,7 @@
 use super::{CardView, LocalCardView};
 use crate::people::ContactsError;
 use crate::people::identity::LocalIdentity;
-use crate::people::profile::read_profile;
+use crate::people::read_profile;
 use crate::sync::lan::pairing::PairingManager;
 use crate::sync::lan::protocol::{decode_qr_bytes_luma, qr_matrix_for_bytes, unix_time_ms};
 use ganbaru_contacts::{

@@ -13,7 +13,7 @@ use super::service::{AuthorityAction, SyncRuntime};
 use crate::sync::lan::pairing::{PairingManager, PinnedCharter, random_token};
 use crate::sync::lan::protocol::encode_sync_charter;
 use crate::sync::lan::snapshot::{archive_active_vault, bundle_metadata};
-use crate::vault::quiescence::begin_snapshot_quiescence;
+use crate::vault::begin_snapshot_quiescence;
 use ganbaru_sync::{AuthorizationView, Engine, EnrolledDevice, local};
 use ganbaru_sync_contracts::authorization::Server;
 use ganbaru_sync_contracts::{DeviceKind, DeviceRole};

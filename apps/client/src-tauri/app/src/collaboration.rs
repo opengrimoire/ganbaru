@@ -271,7 +271,7 @@ async fn run_pass<R: Runtime>(
         // Nothing to poll or send: skip before the person key is read from the keyring.
         return Ok(false);
     }
-    let Some(identity) = crate::people::identity::load_identity(app, &pool).await? else {
+    let Some(identity) = crate::people::load_identity(app, &pool).await? else {
         return Ok(false);
     };
     let Some(key) = identity.key.as_ref() else {
@@ -600,7 +600,7 @@ async fn create_person_mailbox<R: Runtime>(
             "this device already has a mailbox".to_string(),
         ));
     }
-    let identity = crate::people::identity::ensure_identity(app, &pool)
+    let identity = crate::people::ensure_identity(app, &pool)
         .await
         .map_err(|error| CollaborationError::Failed(error.into_message()))?;
     let key = identity

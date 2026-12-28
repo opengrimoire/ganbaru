@@ -226,12 +226,6 @@ fn open_lock_file(path: &Path) -> io::Result<File> {
     }
 }
 
-/// Reports how this process holds its active vault, for the Data settings warning.
-#[tauri::command]
-pub fn vault_lock_status() -> VaultLockStatus {
-    process_vault_lock().status()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,7 +237,7 @@ mod tests {
     const CHILD_READY: &str = "vault lock held";
 
     fn unique_root(name: &str) -> PathBuf {
-        let root = crate::vault::tests::unique_path(&format!("lock-{name}"));
+        let root = crate::vault::test_support::unique_path(&format!("lock-{name}"));
         std::fs::create_dir_all(&root).unwrap();
         root
     }

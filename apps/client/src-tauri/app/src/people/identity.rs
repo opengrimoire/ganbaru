@@ -1,22 +1,15 @@
-//! The local person identity row and the device-local copy of the signing key.
+//! The local person identity row and the service that pairs it with the device-local signing key.
 
 use super::card_nonce::heal_unreadable_nonce;
+use super::keys::PersonKeyStore;
 use super::{ContactsError, IdentityView};
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use crate::vault::access::VaultAccess;
 use ganbaru_contacts::{
     CARD_NONCE_BYTES, PersonKeyPair, PersonPublicKey, decode_nonce, encode_nonce, random_bytes,
 };
-#[cfg(any(mobile, test))]
-use ganbaru_sync_network::key_wrap::{self, KeyWrapper};
 use ganbaru_sync_network::pairing::PairingManager;
 use sqlx::{FromRow, SqlitePool};
-use std::sync::Mutex;
-use tauri::{AppHandle, Manager, Runtime};
-
-#[cfg(desktop)]
-const KEYRING_SERVICE: &str = "com.ganbaru.contacts";
-const KEY_REFERENCE_PREFIX: &str = "person-key:";
+use std::sync::{Arc, Mutex};
 
 /// The vault id and identity public key whose key copy this device has already confirmed, so
 /// reconnect polls skip the lookup while the identity row still names that key.
@@ -26,28 +19,155 @@ static KEY_CONFIRMED: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// service.
 static IDENTITY_CREATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Connects to the vault database after the person identity exists, for the commands whose rows
-/// name their author by person id, such as Notes. The first such use of a vault creates the
-/// identity; later uses read only the stored public key row. A linked device that cannot create it
-/// waits for sync to deliver the coordinator's identity, and writes then refuse with a clear message
-/// until it arrives.
-pub(crate) async fn connect_with_identity<R: Runtime>(
-    app: AppHandle<R>,
-    db_url: String,
-) -> Result<SqlitePool, String> {
-    let pool = crate::db::connect_sqlite(app.clone(), db_url).await?;
-    let has_identity =
-        sqlx::query_scalar::<_, i64>("SELECT 1 FROM contacts_local_identity WHERE singleton = 1")
-            .fetch_optional(&pool)
-            .await
-            .map_err(|error| format!("read person identity: {error}"))?
-            .is_some();
-    if has_identity {
-        return Ok(pool);
+/// The local person of the active vault: the identity row and this device's copy of the signing
+/// key.
+#[derive(Clone)]
+pub(crate) struct LocalPerson {
+    vault: VaultAccess,
+    pairing: PairingManager,
+    keys: Arc<dyn PersonKeyStore>,
+}
+
+impl LocalPerson {
+    /// The person of the active vault `vault` reaches, whose signing keys `keys` holds. A device
+    /// that `pairing` pins to a coordinator never creates the identity.
+    pub(crate) fn new(
+        vault: VaultAccess,
+        pairing: PairingManager,
+        keys: Arc<dyn PersonKeyStore>,
+    ) -> Self {
+        Self {
+            vault,
+            pairing,
+            keys,
+        }
     }
-    match ensure_identity(&app, &pool).await {
-        Ok(_) | Err(ContactsError::IdentityUnavailable(_)) => Ok(pool),
-        Err(error) => Err(format!("create person identity: {}", error.into_message())),
+
+    /// Opens the database `db_url` names after the person identity exists, for the commands whose
+    /// rows name their author by person id, such as Notes. The first such use of a vault creates
+    /// the identity; later uses read only the stored public key row. A linked device that cannot
+    /// create it waits for sync to deliver the coordinator's identity, and writes then refuse with
+    /// a clear message until it arrives.
+    pub(crate) async fn connect(&self, db_url: &str) -> Result<SqlitePool, String> {
+        let pool = self.vault.open(self.vault.authorize(db_url)?).await?;
+        let has_identity = sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM contacts_local_identity WHERE singleton = 1",
+        )
+        .fetch_optional(&pool)
+        .await
+        .map_err(|error| format!("read person identity: {error}"))?
+        .is_some();
+        if has_identity {
+            return Ok(pool);
+        }
+        match self.ensure_identity(&pool).await {
+            Ok(_) | Err(ContactsError::IdentityUnavailable(_)) => Ok(pool),
+            Err(error) => Err(format!("create person identity: {}", error.into_message())),
+        }
+    }
+
+    /// The device-local copy of the person key when it matches `public_key`. It reads no vault
+    /// database, so it is usable while the vault is quiesced.
+    pub(crate) async fn key_matching(
+        &self,
+        public_key: &PersonPublicKey,
+    ) -> Result<Option<PersonKeyPair>, String> {
+        let key = self.load_key(&self.vault.vault_id()?).await?;
+        Ok(key
+            .and_then(|bytes| PersonKeyPair::from_pkcs8(&bytes).ok())
+            .filter(|key| key.public_key() == *public_key))
+    }
+
+    /// Loads the identity with whichever key copy this device holds, without creating one.
+    pub(crate) async fn load_identity(
+        &self,
+        pool: &SqlitePool,
+    ) -> Result<Option<LocalIdentity>, String> {
+        let load_key = || async { self.load_key(&self.vault.vault_id()?).await };
+        let identity = read_identity(pool, &load_key).await?;
+        Ok(identity.map(|(identity, _)| identity))
+    }
+
+    /// Loads the identity, creating it on the first writable use of a vault that has none and
+    /// rotating a card nonce that does not decode.
+    pub(crate) async fn ensure_identity(
+        &self,
+        pool: &SqlitePool,
+    ) -> Result<LocalIdentity, ContactsError> {
+        // Every key step names the vault read here, so a vault switch while this runs never moves
+        // the key into another vault's entry.
+        let vault_id = self.vault.vault_id()?;
+        // Callers race on a fresh vault, and a losing insert removes the stored key, so creation
+        // runs under the guard `existing_identity` returns.
+        let _creating = match existing_identity(pool, || self.load_key(&vault_id)).await? {
+            ExistingIdentity::Ready(identity) => return Ok(*identity),
+            ExistingIdentity::Missing(creating) => creating,
+        };
+        if self.pairing.coordinator_pin()?.is_some() {
+            return Err(ContactsError::IdentityUnavailable(
+                "the coordinator creates the person identity".to_string(),
+            ));
+        }
+        let (pkcs8, key) = PersonKeyPair::generate()
+            .map_err(|error| ContactsError::Failed(format!("generate person key: {error}")))?;
+        let mut card_nonce = [0u8; CARD_NONCE_BYTES];
+        random_bytes(&mut card_nonce)
+            .map_err(|error| ContactsError::Failed(format!("generate card nonce: {error}")))?;
+        let public_key = key.public_key();
+        self.store_key(&vault_id, pkcs8).await?;
+        let now = super::store::format_time(super::store::now());
+        let inserted = insert_identity(
+            pool,
+            &public_key.to_text(),
+            &encode_nonce(&card_nonce),
+            &now,
+        )
+        .await;
+        if let Err(error) = inserted {
+            let _ = self.remove_key(&vault_id).await;
+            return Err(ContactsError::Failed(format!(
+                "store person identity: {error}"
+            )));
+        }
+        Ok(LocalIdentity {
+            public_key,
+            card_nonce: Some(card_nonce),
+            card_revision: 1,
+            key: Some(key),
+        })
+    }
+
+    /// The key copy this device stores for the vault `vault_id`.
+    pub(crate) async fn load_key(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String> {
+        self.with_keys(vault_id, |keys, vault_id| keys.read(vault_id))
+            .await
+    }
+
+    /// Stores the key copy `pkcs8` of the vault `vault_id` on this device.
+    pub(crate) async fn store_key(&self, vault_id: &str, pkcs8: Vec<u8>) -> Result<(), String> {
+        self.with_keys(vault_id, move |keys, vault_id| keys.write(vault_id, &pkcs8))
+            .await
+    }
+
+    async fn remove_key(&self, vault_id: &str) -> Result<(), String> {
+        forget_confirmation(vault_id);
+        self.with_keys(vault_id, |keys, vault_id| keys.remove(vault_id))
+            .await
+    }
+
+    /// Runs `operation` on a blocking worker, because a key store can wait for the user.
+    async fn with_keys<T: Send + 'static>(
+        &self,
+        vault_id: &str,
+        operation: impl FnOnce(&dyn PersonKeyStore, &str) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let keys = self.keys.clone();
+        let vault_id = vault_id.to_string();
+        self.vault
+            .runtime()
+            .spawn_blocking(move || operation(keys.as_ref(), &vault_id))
+            .await
+            .map_err(|error| format!("person key task: {error}"))?
     }
 }
 
@@ -129,27 +249,6 @@ pub(crate) fn identity_from_row(
     })
 }
 
-/// The device-local copy of the person key when it matches `public_key`. It reads no vault
-/// database, so it is usable while the vault is quiesced.
-pub(crate) async fn person_key_matching<R: Runtime>(
-    app: &AppHandle<R>,
-    public_key: &PersonPublicKey,
-) -> Result<Option<PersonKeyPair>, String> {
-    let key = load_key(app).await?;
-    Ok(key
-        .and_then(|bytes| PersonKeyPair::from_pkcs8(&bytes).ok())
-        .filter(|key| key.public_key() == *public_key))
-}
-
-/// Loads the identity with whichever key copy this device holds, without creating one.
-pub(crate) async fn load_identity<R: Runtime>(
-    app: &AppHandle<R>,
-    pool: &SqlitePool,
-) -> Result<Option<LocalIdentity>, String> {
-    let identity = read_identity(pool, &|| load_key(app)).await?;
-    Ok(identity.map(|(identity, _)| identity))
-}
-
 /// Reads the identity row, then the key copy `load_key` returns, and pairs the identity with the
 /// card nonce text exactly as stored.
 async fn read_identity<L, K>(
@@ -225,233 +324,6 @@ async fn insert_identity(
     .execute(&mut *tx)
     .await?;
     tx.commit().await
-}
-
-/// Loads the identity, creating it on the first writable use of a vault that has none and
-/// rotating a card nonce that does not decode.
-pub(crate) async fn ensure_identity<R: Runtime>(
-    app: &AppHandle<R>,
-    pool: &SqlitePool,
-) -> Result<LocalIdentity, ContactsError> {
-    // Every key step names the vault read here, so a vault switch while this runs never moves
-    // the key into another vault's entry.
-    let vault_id = crate::vault::active_vault_id(app)?;
-    // Callers race on a fresh vault, and a losing insert removes the stored key, so creation
-    // runs under the guard `existing_identity` returns.
-    let _creating = match existing_identity(pool, || load_key_for_vault(app, &vault_id)).await? {
-        ExistingIdentity::Ready(identity) => return Ok(*identity),
-        ExistingIdentity::Missing(creating) => creating,
-    };
-    if app.state::<PairingManager>().coordinator_pin()?.is_some() {
-        return Err(ContactsError::IdentityUnavailable(
-            "the coordinator creates the person identity".to_string(),
-        ));
-    }
-    let (pkcs8, key) = PersonKeyPair::generate()
-        .map_err(|error| ContactsError::Failed(format!("generate person key: {error}")))?;
-    let mut card_nonce = [0u8; CARD_NONCE_BYTES];
-    random_bytes(&mut card_nonce)
-        .map_err(|error| ContactsError::Failed(format!("generate card nonce: {error}")))?;
-    let public_key = key.public_key();
-    store_key(app, &vault_id, pkcs8).await?;
-    let now = super::store::format_time(super::store::now());
-    let inserted = insert_identity(
-        pool,
-        &public_key.to_text(),
-        &encode_nonce(&card_nonce),
-        &now,
-    )
-    .await;
-    if let Err(error) = inserted {
-        let _ = remove_key(app, &vault_id).await;
-        return Err(ContactsError::Failed(format!(
-            "store person identity: {error}"
-        )));
-    }
-    Ok(LocalIdentity {
-        public_key,
-        card_nonce: Some(card_nonce),
-        card_revision: 1,
-        key: Some(key),
-    })
-}
-
-fn key_reference(vault_id: &str) -> String {
-    format!("{KEY_REFERENCE_PREFIX}{vault_id}")
-}
-
-#[cfg(desktop)]
-fn keyring_entry(vault_id: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, &key_reference(vault_id))
-        .map_err(|error| format!("open person key store: {error}"))
-}
-
-#[cfg(desktop)]
-fn read_key_sync(vault_id: &str) -> Result<Option<Vec<u8>>, String> {
-    match keyring_entry(vault_id)?.get_password() {
-        Ok(encoded) => URL_SAFE_NO_PAD
-            .decode(encoded)
-            .map(Some)
-            .map_err(|error| format!("decode stored person key: {error}")),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(format!("read person key: {error}")),
-    }
-}
-
-#[cfg(desktop)]
-fn write_key_sync(vault_id: &str, pkcs8: &[u8]) -> Result<(), String> {
-    keyring_entry(vault_id)?
-        .set_password(&URL_SAFE_NO_PAD.encode(pkcs8))
-        .map_err(|error| format!("store person key: {error}"))
-}
-
-#[cfg(desktop)]
-fn remove_key_sync(vault_id: &str) -> Result<(), String> {
-    match keyring_entry(vault_id)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(format!("remove person key: {error}")),
-    }
-}
-
-#[cfg(mobile)]
-fn key_path<R: Runtime>(app: &AppHandle<R>, vault_id: &str) -> Result<std::path::PathBuf, String> {
-    let directory = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("find app config directory: {error}"))?;
-    Ok(person_key_path_in(&directory, vault_id))
-}
-
-/// The file that holds the device-local person key copy of `vault_id` on Android, inside the
-/// app config directory `config_dir`.
-#[cfg(any(mobile, test))]
-pub(crate) fn person_key_path_in(
-    config_dir: &std::path::Path,
-    vault_id: &str,
-) -> std::path::PathBuf {
-    config_dir
-        .join(crate::vault::key_protection::PERSON_KEY_DIRECTORY)
-        .join(format!("{}.key", key_reference(vault_id).replace(':', "-")))
-}
-
-/// The person key of `vault_id` sealed in the file at `path` when it matches `public_key`. It
-/// reads no vault database, so it is usable while the vault is quiesced.
-#[cfg(any(mobile, test))]
-pub(crate) fn person_key_file_matching(
-    wrapper: &dyn KeyWrapper,
-    path: &std::path::Path,
-    vault_id: &str,
-    public_key: &PersonPublicKey,
-) -> Result<Option<PersonKeyPair>, String> {
-    Ok(read_key_file(wrapper, path, vault_id)?
-        .and_then(|bytes| PersonKeyPair::from_pkcs8(&bytes).ok())
-        .filter(|key| key.public_key() == *public_key))
-}
-
-/// The person key of `vault_id` sealed in the file at `path`, sealed with the vault's platform
-/// key.
-#[cfg(any(mobile, test))]
-fn read_key_file(
-    wrapper: &dyn KeyWrapper,
-    path: &std::path::Path,
-    vault_id: &str,
-) -> Result<Option<Vec<u8>>, String> {
-    key_wrap::read_protected_file(
-        wrapper,
-        &key_wrap::vault_keys_alias(vault_id),
-        &key_reference(vault_id),
-        path,
-    )
-    .map_err(|error| format!("read person key: {error}"))
-}
-
-/// Seals the person key `pkcs8` of `vault_id` into the file at `path`.
-#[cfg(any(mobile, test))]
-pub(crate) fn write_key_file(
-    wrapper: &dyn KeyWrapper,
-    path: &std::path::Path,
-    vault_id: &str,
-    pkcs8: &[u8],
-) -> Result<(), String> {
-    key_wrap::write_protected_file(
-        wrapper,
-        &key_wrap::vault_keys_alias(vault_id),
-        &key_reference(vault_id),
-        path,
-        pkcs8,
-    )
-    .map_err(|error| format!("store person key: {error}"))
-}
-
-#[cfg(mobile)]
-fn remove_key_sync(path: &std::path::Path) -> Result<(), String> {
-    key_wrap::remove_key_file(path).map_err(|error| format!("remove person key: {error}"))
-}
-
-/// The platform key that seals the person key on mobile.
-#[cfg(mobile)]
-fn platform_wrapper() -> std::sync::Arc<dyn KeyWrapper> {
-    crate::vault::process_managers::process_managers().key_wrapper()
-}
-
-async fn load_key<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Vec<u8>>, String> {
-    load_key_for_vault(app, &crate::vault::active_vault_id(app)?).await
-}
-
-pub(crate) async fn load_key_for_vault<R: Runtime>(
-    #[cfg_attr(desktop, allow(unused_variables))] app: &AppHandle<R>,
-    vault_id: &str,
-) -> Result<Option<Vec<u8>>, String> {
-    let vault_id = vault_id.to_string();
-    #[cfg(desktop)]
-    let task = tauri::async_runtime::spawn_blocking(move || read_key_sync(&vault_id));
-    #[cfg(mobile)]
-    let task = {
-        let path = key_path(app, &vault_id)?;
-        let wrapper = platform_wrapper();
-        tauri::async_runtime::spawn_blocking(move || {
-            read_key_file(wrapper.as_ref(), &path, &vault_id)
-        })
-    };
-    task.await
-        .map_err(|error| format!("person key task: {error}"))?
-}
-
-pub(crate) async fn store_key<R: Runtime>(
-    #[cfg_attr(desktop, allow(unused_variables))] app: &AppHandle<R>,
-    vault_id: &str,
-    pkcs8: Vec<u8>,
-) -> Result<(), String> {
-    let vault_id = vault_id.to_string();
-    #[cfg(desktop)]
-    let task = tauri::async_runtime::spawn_blocking(move || write_key_sync(&vault_id, &pkcs8));
-    #[cfg(mobile)]
-    let task = {
-        let path = key_path(app, &vault_id)?;
-        let wrapper = platform_wrapper();
-        tauri::async_runtime::spawn_blocking(move || {
-            write_key_file(wrapper.as_ref(), &path, &vault_id, &pkcs8)
-        })
-    };
-    task.await
-        .map_err(|error| format!("person key task: {error}"))?
-}
-
-async fn remove_key<R: Runtime>(
-    #[cfg_attr(desktop, allow(unused_variables))] app: &AppHandle<R>,
-    vault_id: &str,
-) -> Result<(), String> {
-    forget_confirmation(vault_id);
-    let vault_id = vault_id.to_string();
-    #[cfg(desktop)]
-    let task = tauri::async_runtime::spawn_blocking(move || remove_key_sync(&vault_id));
-    #[cfg(mobile)]
-    let task = {
-        let path = key_path(app, &vault_id)?;
-        tauri::async_runtime::spawn_blocking(move || remove_key_sync(&path))
-    };
-    task.await
-        .map_err(|error| format!("person key task: {error}"))?
 }
 
 /// Whether the key `pkcs8` decodes and belongs to the identity `row` names.

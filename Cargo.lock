@@ -1890,6 +1890,7 @@ dependencies = [
 name = "ganbaru-chat-contracts"
 version = "0.1.5"
 dependencies = [
+ "chrono",
  "ganbaru-working-folders",
  "serde",
  "serde_json",

@@ -871,7 +871,7 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
         let root = seeded.path.parent().expect("vault folder").to_path_buf();
         let config_dir: PathBuf = root.join("idle-ledger-config");
         std::fs::create_dir_all(&config_dir).expect("create config folder");
-        let database = crate::vault::activate_test_vault(
+        let database = crate::vault::test_support::activate_test_vault(
             &config_dir,
             &root,
             SEEDED_VAULT_ID,

@@ -16,9 +16,7 @@
 use super::encrypted_backup::{
     BACKUP_EXTENSION, active_seal_keys, stamped_file_name, transfer_root,
 };
-use super::preferences::{
-    AUTOMATIC_BACKUP_DEVICE_ENTRY, read_native_device_entry, update_native_device_entry,
-};
+use super::preferences::AUTOMATIC_BACKUP_DEVICE_ENTRY;
 use super::{now_utc, quiescence};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use ganbaru_sync_replica::backup::{ArchiveGate, BackupSealKeys, create_encrypted_backup};
@@ -261,7 +259,11 @@ fn parse_schedule(value: Option<&Value>) -> Result<Schedule, String> {
 }
 
 fn read_schedule(app: &tauri::AppHandle) -> Result<Schedule, String> {
-    parse_schedule(read_native_device_entry(app, AUTOMATIC_BACKUP_DEVICE_ENTRY)?.as_ref())
+    parse_schedule(
+        super::access(app)?
+            .device_entry(AUTOMATIC_BACKUP_DEVICE_ENTRY)?
+            .as_ref(),
+    )
 }
 
 /// Applies `change` to the stored schedule and returns the result. A malformed entry fails the
@@ -271,8 +273,7 @@ fn update_schedule(
     replace_malformed: bool,
     change: impl FnOnce(&mut Schedule),
 ) -> Result<Schedule, String> {
-    update_native_device_entry(
-        app,
+    super::access(app)?.update_device_entry(
         AUTOMATIC_BACKUP_DEVICE_ENTRY,
         |current| {
             let mut schedule = match parse_schedule(current) {

@@ -4,9 +4,9 @@
 #[cfg(desktop)]
 use crate::people::identity::identity_from_row;
 use crate::people::identity::{
-    IdentityRow, confirm_key, is_confirmed, key_matches_row, load_identity_row, load_key_for_vault,
-    store_key,
+    IdentityRow, confirm_key, is_confirmed, key_matches_row, load_identity_row,
 };
+use crate::people::local_person;
 #[cfg(desktop)]
 use crate::sync::lan::coordinator::CoordinatorResponse;
 use base64::Engine;
@@ -30,7 +30,7 @@ pub(crate) async fn release_key_for_coordinator<R: Runtime>(
     let pool = super::contacts_pool(app).await?;
     let row = load_identity_row(&pool).await?;
     let pkcs8 = match row {
-        Some(_) => load_key_for_vault(app, vault_id).await?,
+        Some(_) => local_person(app)?.load_key(vault_id).await?,
         None => None,
     };
     key_release_response(row, pkcs8)
@@ -134,11 +134,11 @@ impl<R: Runtime> PersonKeyCopies for AppKeyCopies<'_, R> {
     }
 
     async fn load(&self, vault_id: &str) -> Result<Option<Vec<u8>>, String> {
-        load_key_for_vault(self.0, vault_id).await
+        local_person(self.0)?.load_key(vault_id).await
     }
 
     async fn store(&self, vault_id: &str, pkcs8: Vec<u8>) -> Result<(), String> {
-        store_key(self.0, vault_id, pkcs8).await
+        local_person(self.0)?.store_key(vault_id, pkcs8).await
     }
 }
 

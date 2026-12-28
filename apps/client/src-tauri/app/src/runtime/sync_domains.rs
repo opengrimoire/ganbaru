@@ -97,7 +97,10 @@ impl AppliedReactions for DomainReactions {
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         let app = &self.0;
         Box::pin(async move {
-            crate::vault::preferences::on_sync_notices(app, notices).await;
+            match crate::vault::preference_service(app) {
+                Ok(preferences) => preferences.on_sync_notices(notices).await,
+                Err(error) => eprintln!("react to synced preferences: {error}"),
+            }
             if focus_calendar_changed(notices) {
                 crate::pomodoro::invalidate_calendar(app);
             }

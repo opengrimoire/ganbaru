@@ -127,7 +127,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str, full: bool) -> Self {
-        let vault = crate::vault::tests::unique_path(name);
+        let vault = crate::vault::test_support::unique_path(name);
         fs::create_dir_all(&vault).unwrap();
         let fixture = Self { vault, full };
         fixture.write_data(&fixture.vault, LIVE, "live-vault");
@@ -220,7 +220,7 @@ impl Drop for Fixture {
 fn write_manifest(folder: &Path, vault_id: &str) {
     let manifest = serde_json::json!({
         "app": "ganbaru",
-        "schemaVersion": crate::vault::VAULT_SCHEMA_VERSION,
+        "schemaVersion": ganbaru_sync_replica::backup::VAULT_SCHEMA_VERSION,
         "vaultId": vault_id,
         "displayName": "Test",
         "createdAt": "2026-10-18T07:00:00.000Z",
@@ -443,24 +443,6 @@ async fn copies_are_neither_created_nor_pruned_nor_restored_while_a_restore_is_p
     assert_eq!(list_rollbacks(&fixture.vault).unwrap().len(), 1);
 }
 
-#[test]
-fn a_vault_swap_waits_for_a_pending_restore() {
-    let fixture = Fixture::new("restore-swap", false);
-    fs::write(fixture.journal(), b"not a journal").unwrap();
-    let staging = fixture.vault.with_extension("staging");
-    fs::create_dir_all(&staging).unwrap();
-    write_manifest(&staging, "live-vault");
-    let swapped = crate::vault::backup::swap_journal::swap(
-        &staging,
-        &fixture.vault,
-        crate::vault::backup::swap_journal::Replacement::SameVault { flagged: false },
-    );
-    assert_eq!(swapped, Err(RESTORE_RECOVERY_PENDING.to_string()));
-    assert!(staging.join(VAULT_MANIFEST_FILE).exists());
-    assert_holds(&fixture, &fixture.vault, LIVE, "live-vault");
-    fs::remove_dir_all(staging).unwrap();
-}
-
 /// Writes a migrated database marked by `marker_pragma` at `path` and closes it, so no log remains.
 async fn write_marked_database(path: &Path, marker_pragma: &'static str) {
     ganbaru_db::test_support::write_migrated_database(path)
@@ -474,10 +456,11 @@ async fn write_marked_database(path: &Path, marker_pragma: &'static str) {
 
 #[tokio::test]
 async fn opening_the_vault_after_a_crash_settles_the_restore_instead_of_creating_a_database() {
-    let config = crate::vault::tests::unique_path("restore-open-config");
-    let vault = crate::vault::tests::unique_path("restore-open-vault");
+    let config = crate::vault::test_support::unique_path("restore-open-config");
+    let vault = crate::vault::test_support::unique_path("restore-open-vault");
     let database =
-        crate::vault::activate_test_vault(&config, &vault, "live-vault", "device-a").unwrap();
+        crate::vault::test_support::activate_test_vault(&config, &vault, "live-vault", "device-a")
+            .unwrap();
     let vault = database.parent().unwrap().to_path_buf();
     write_marked_database(&database, "PRAGMA application_id = 1").await;
     let source = vault.join(DATABASE_ROLLBACK_DIRECTORY).join(source_id());

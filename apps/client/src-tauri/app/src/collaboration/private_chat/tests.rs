@@ -11,8 +11,8 @@ use crate::collaboration::scoped::{
     InvitationOffer, InvitingDevice, ScopeTarget, issue_invitation, share,
 };
 use crate::sync::host::{HeadlessHost, SyncHost};
-use crate::sync::lan::transport::tests::TestDirectory;
 use crate::vault::process_managers::ProcessManagers;
+use crate::vault::test_support::TestDirectory;
 use ganbaru_contacts::{PersonKeyPair, RelayAddress};
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::{Capabilities, EncryptionKeyPair};
@@ -51,7 +51,7 @@ impl Anchor {
         coordinator(&config_dir, &person_pkcs8, &alice).await;
         let host = HeadlessHost::open_with(
             &config_dir,
-            &ProcessManagers::default(),
+            &ProcessManagers::for_tests(),
             crate::runtime::vault_pools(),
             &crate::runtime::sync_domains::SYNC_DOMAINS,
         )

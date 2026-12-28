@@ -112,7 +112,8 @@ pub(crate) fn load<R: Runtime>(
     app: &AppHandle<R>,
     now_ms: i64,
 ) -> Result<HiddenInvitations, CollaborationError> {
-    let stored = crate::vault::preferences::read_native_device_entry(app, HIDDEN_DEVICE_ENTRY)
+    let stored = crate::vault::access(app)
+        .and_then(|vault| vault.device_entry(HIDDEN_DEVICE_ENTRY))
         .map_err(CollaborationError::Failed)?;
     let mut hidden = HiddenInvitations::parse(stored.as_ref());
     hidden.prune(now_ms);
@@ -137,17 +138,18 @@ pub async fn collaboration_hide_invitations<R: Runtime>(
     let pool = crate::contacts::contacts_pool(&app).await?;
     let records = crate::contacts::collaboration::load(&pool).await?;
     let now_ms = crate::vault::now_utc().timestamp_millis();
-    crate::vault::preferences::update_native_device_entry(
-        &app,
-        HIDDEN_DEVICE_ENTRY,
-        |stored| {
-            let mut hidden = HiddenInvitations::parse(stored);
-            hidden.prune(now_ms);
-            hidden.hide(&records, &ids, now_ms);
-            Ok((hidden.to_value(), ()))
-        },
-        CollaborationError::Failed,
-    )?;
+    crate::vault::access(&app)
+        .map_err(CollaborationError::Failed)?
+        .update_device_entry(
+            HIDDEN_DEVICE_ENTRY,
+            |stored| {
+                let mut hidden = HiddenInvitations::parse(stored);
+                hidden.prune(now_ms);
+                hidden.hide(&records, &ids, now_ms);
+                Ok((hidden.to_value(), ()))
+            },
+            CollaborationError::Failed,
+        )?;
     super::emit_changed(&app);
     Ok(())
 }

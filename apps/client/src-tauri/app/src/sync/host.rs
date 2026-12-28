@@ -525,7 +525,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        crate::vault::sync_state::key_store(self)
+        crate::vault::access(self)?.sync_keys()
     }
 
     fn engine(&self) -> Result<Engine, String> {
@@ -552,7 +552,9 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         &self,
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
-        crate::people::identity::person_key_matching(self, public_key).await
+        crate::people::local_person(self)?
+            .key_matching(public_key)
+            .await
     }
 
     async fn repair_notes(&self, pool: &SqlitePool) -> Result<Vec<String>, String> {
@@ -560,7 +562,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     async fn create_identity(&self, pool: &SqlitePool) -> Result<bool, String> {
-        match crate::people::identity::ensure_identity(self, pool).await {
+        match crate::people::ensure_identity(self, pool).await {
             Ok(_) => Ok(true),
             Err(crate::people::ContactsError::IdentityUnavailable(_)) => Ok(false),
             Err(error) => Err(format!("create person identity: {}", error.into_message())),
@@ -832,11 +834,11 @@ impl SyncHost for HeadlessHost {
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
         let vault_id = self.active_vault_id()?;
-        let path = crate::people::identity::person_key_path_in(&self.0.config_dir, &vault_id);
+        let path = crate::people::keys::person_key_path_in(&self.0.config_dir, &vault_id);
         let public_key = *public_key;
         let wrapper = self.0.key_protection.clone();
         super::service::blocking(move || {
-            crate::people::identity::person_key_file_matching(
+            crate::people::keys::person_key_file_matching(
                 wrapper.as_ref(),
                 &path,
                 &vault_id,

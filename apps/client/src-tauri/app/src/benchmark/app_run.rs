@@ -396,8 +396,13 @@ mod tests {
         let config = dir.path().join("config");
         let vault = dir.path().join("vault");
         std::fs::create_dir_all(&config).expect("config dir");
-        crate::vault::activate_test_vault(&config, &vault, vault_id, "device-app-run")
-            .expect("activate vault");
+        crate::vault::test_support::activate_test_vault(
+            &config,
+            &vault,
+            vault_id,
+            "device-app-run",
+        )
+        .expect("activate vault");
         Fixture {
             _dir: dir,
             config,

@@ -4,6 +4,7 @@ use crate::{
     calendar, chat, contacts, music, navigation, notes, notifications, pomodoro, profile_images,
     projects, quick_notes, themes, vault,
 };
+use std::sync::Arc;
 use tauri::Manager;
 
 /// Run the mobile application without desktop-only processes or lifecycle hooks.
@@ -32,7 +33,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 .write_fence()
                 .clone(),
         )
-        .manage(vault::preferences::PreferencesState::default())
+        .manage(Arc::<vault::preferences::PreferencesState>::default())
         .manage(
             vault::process_managers::process_managers()
                 .pairing()
@@ -49,7 +50,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_use_default,
             vault::vault_release_starter,
             vault::vault_active_info,
-            vault::vault_lock::vault_lock_status,
+            vault::vault_lock_status,
             crate::sync::lan::sync_decode_pairing_qr,
             crate::sync::lan::sync_enroll,
             crate::sync::lan::sync_enrollment_code,

@@ -192,7 +192,7 @@ fn note(id: &str, title: &str, revision: i64) -> (String, String, i64) {
 
 #[tokio::test]
 async fn replacement_carries_operations_and_device_state_through_failed_attempts() {
-    let parent = crate::vault::tests::unique_path("carry-replacement");
+    let parent = crate::vault::test_support::unique_path("carry-replacement");
     let source = parent.join("owner");
     let target = parent.join("receiver");
     let staging = parent.join("staging");
@@ -367,7 +367,7 @@ async fn replacement_carries_operations_and_device_state_through_failed_attempts
 /// with its other operations, so a replacement that predates an enrollment keeps it.
 #[tokio::test]
 async fn replacement_carries_the_anchors_unsent_authorization_entries() {
-    let parent = crate::vault::tests::unique_path("carry-authorization");
+    let parent = crate::vault::test_support::unique_path("carry-authorization");
     let source = parent.join("owner");
     let staging = parent.join("staging");
     fs::create_dir_all(&source).unwrap();
@@ -473,7 +473,7 @@ async fn replacement_carries_the_anchors_unsent_authorization_entries() {
 
 #[tokio::test]
 async fn failed_carry_keeps_the_live_vault() {
-    let parent = crate::vault::tests::unique_path("carry-staged-head");
+    let parent = crate::vault::test_support::unique_path("carry-staged-head");
     let source = parent.join("owner");
     let target = parent.join("receiver");
     let staging = parent.join("staging");

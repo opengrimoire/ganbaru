@@ -1,5 +1,5 @@
 use super::*;
-use crate::vault::database_rollback::{RollbackOrigin, list_rollbacks, restore_rollback};
+use crate::vault::rollbacks::{RollbackOrigin, list_rollbacks, restore_rollback};
 use crate::vault::{VAULT_MANIFEST_FILE, database_path};
 
 const PREVIOUS_MARKER: i64 = 1;
@@ -418,7 +418,7 @@ const ASSET: &str = "assets/kept.bin";
 
 impl Fixture {
     async fn new(name: &str, same_vault: bool) -> Self {
-        let parent = crate::vault::tests::unique_path(name);
+        let parent = crate::vault::test_support::unique_path(name);
         let target = parent.join("Ganbaru");
         let staging = parent.join(STAGING);
         fs::create_dir_all(&target).unwrap();
@@ -628,14 +628,10 @@ async fn a_crash_after_retaining_finishes_only_while_the_copy_is_there() {
             &rollback,
             2,
         );
-        let copy = database_rollback::retain_replaced_vault(
-            &rollback,
-            &vault,
-            true,
-            crate::vault::now_utc(),
-        )
-        .unwrap()
-        .unwrap();
+        let copy =
+            rollbacks::retain_replaced_vault(&rollback, &vault, true, crate::vault::now_utc())
+                .unwrap()
+                .unwrap();
         let mut record = SwapRecord::load(&fixture.target).unwrap().unwrap().unwrap();
         record
             .advance(Event::RetentionKept {
@@ -915,4 +911,24 @@ async fn another_vault_replacing_one_whose_database_is_lost_keeps_its_files() {
         assert_eq!(files_named(&fixture.parent, "README.md").len(), 1);
         assert_eq!(fixture.kept_whole().is_some(), !empty_database);
     }
+}
+
+#[tokio::test]
+async fn a_vault_swap_waits_for_a_pending_restore() {
+    let fixture = Fixture::new("restore-swap", true).await;
+    let copies = rollbacks::rollback_root(&fixture.target);
+    fs::create_dir_all(&copies).unwrap();
+    fs::write(copies.join("restore.json"), b"not a journal").unwrap();
+    assert!(rollbacks::has_unfinished_restore(&fixture.target));
+    let swapped = swap(
+        &fixture.staging,
+        &fixture.target,
+        Replacement::SameVault { flagged: false },
+    );
+    assert_eq!(
+        swapped,
+        Err(rollbacks::RESTORE_RECOVERY_PENDING.to_string())
+    );
+    assert!(fixture.staging.join(VAULT_MANIFEST_FILE).exists());
+    assert_eq!(read_marker(&fixture.target).await, PREVIOUS_MARKER);
 }

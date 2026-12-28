@@ -1,9 +1,9 @@
 //! The profile fields this person shares on a contact card, read from the vault preferences.
 
 use super::ContactsError;
+use crate::vault::preferences::Preferences;
 use ganbaru_contacts::{MAX_DISPLAY_NAME_BYTES, is_disallowed_display_character};
 use ganbaru_sync::domains::collaboration::MAX_MEMBER_FULL_NAME_CHARS;
-use tauri::{AppHandle, Runtime};
 
 const PROFILE_KEY: &str = "profile";
 const DISPLAY_NAME_KEY: &str = "displayName";
@@ -22,11 +22,8 @@ pub(crate) struct CardProfile {
 }
 
 /// Reads the profile display name and color from the vault preference view.
-pub(crate) async fn read_profile<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<CardProfile, ContactsError> {
-    let view = crate::vault::preferences::effective_view(app).await?;
-    profile_from_view(&view)
+pub(crate) async fn read_profile(preferences: &Preferences) -> Result<CardProfile, ContactsError> {
+    profile_from_view(preferences.effective_view().await?.as_ref())
 }
 
 /// The card profile of a preference view, refused when the display name is missing.

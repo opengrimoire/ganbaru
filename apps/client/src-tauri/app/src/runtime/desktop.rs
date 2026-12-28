@@ -1,6 +1,7 @@
 use crate::system_command::{is_valid_relaunch_target, relaunch_target_path};
 use crate::*;
 use std::process::Stdio;
+use std::sync::Arc;
 use tauri::Manager;
 
 #[cfg(target_os = "linux")]
@@ -160,10 +161,7 @@ async fn reset_database(app: tauri::AppHandle) -> Result<(), String> {
     distractions::runtime::stop_for_vault_replacement(&app).await?;
     distractions::clear_distractions_enforcement_state(&app)?;
     db::close_all_sqlite_pools(&app).await?;
-    vault::database_rollback::move_database_to_rollback(
-        writable_vault.as_ref(),
-        chrono::Utc::now(),
-    )?;
+    vault::rollbacks::move_database_to_rollback(writable_vault.as_ref(), chrono::Utc::now())?;
 
     app.exit(0);
     Ok(())
@@ -273,7 +271,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(super::vault_pools().clone())
         .manage(updates::PendingUpdate::default())
         .manage(vault::write_fence::VaultWriteFence::default())
-        .manage(vault::preferences::PreferencesState::default())
+        .manage(Arc::<vault::preferences::PreferencesState>::default())
         .manage(sync::lan::pairing::PairingManager::default())
         .manage(sync::lan::CoordinatorLifecycle::default())
         .manage(sync::lan::MemberListenerLifecycle::default())
@@ -738,7 +736,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::database_rollback::vault_database_rollbacks,
             vault::database_rollback::vault_restore_database_rollback,
             vault::database_rollback::vault_dismiss_database_rollback,
-            vault::vault_lock::vault_lock_status,
+            vault::vault_lock_status,
             sync::lan::sync_create_pairing_invitation,
             #[cfg(target_os = "linux")]
             sync::lan::sync_grant_network_access,

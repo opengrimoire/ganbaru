@@ -11,29 +11,32 @@
 //! composed into the nested object the frontend and native readers expect. Loading the view runs
 //! no side effects; vault replacement resumes the native runtimes itself.
 //!
-//! After a change, [`run_preference_effects`] tells native owners that cache a preference. Native
+//! After a change, the listener of [`Preferences::on_change`] tells native owners that cache a
+//! preference. Native
 //! Focus caches its presentation preferences, so a change under `preferences` invalidates it.
 //! Music and Contacts read the view when they act, so they need no notice.
 
 pub(crate) mod chat_behavior;
 mod device;
+mod patch;
 mod registry;
 mod view;
 
+pub(crate) use patch::VaultConfigPatch;
 pub(crate) use view::value_at;
 
-use super::config::{VaultConfigPatch, validate_config_patch_path};
-use super::{active_vault_id, active_writable_vault_path, now_utc};
+use super::access::VaultAccess;
+use super::now_utc;
 use chrono::SecondsFormat;
 use ganbaru_sync::ChangeNotice;
 use ganbaru_sync::domains::preferences::PREFERENCE_TOPIC;
+use patch::validate_config_patch_path;
 use registry::{PATH_SEPARATOR, PreferenceSpec, Scope, Shape, Target};
 use serde_json::{Map, Value};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
-use tauri::{AppHandle, Manager, Runtime};
 use view::PortableRow;
 
 /// The top-level branch whose values native Focus presentation parses.
@@ -67,7 +70,7 @@ const NATIVE_DEVICE_ENTRIES: &[&str] = &[
     HIDDEN_DEVICE_ENTRY,
 ];
 
-/// Managed cache of the active vault's effective preference view.
+/// Cache of the active vault's effective preference view, one per process.
 #[derive(Default)]
 pub(crate) struct PreferencesState {
     view: RwLock<Option<CachedView>>,
@@ -75,8 +78,8 @@ pub(crate) struct PreferencesState {
     /// never stores its result.
     generation: AtomicU64,
     /// Serializes loads and patch batches.
-    load: tauri::async_runtime::Mutex<()>,
-    /// Told what each change affects. Composition sets it once during setup.
+    load: tokio::sync::Mutex<()>,
+    /// Told what each change affects. Composition sets it once at startup.
     listener: OnceLock<Box<dyn Fn(PreferenceEffects) + Send + Sync>>,
 }
 
@@ -87,7 +90,8 @@ struct CachedView {
 }
 
 impl PreferencesState {
-    /// Drops the cached view after the vault was replaced or the active vault changed.
+    /// Drops the cached view after the vault was replaced or the active vault changed. Call it
+    /// before native runtimes resume, so they read the replaced vault's preferences.
     pub(crate) fn reset(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.invalidate_view();
@@ -123,17 +127,11 @@ impl PreferencesState {
     }
 }
 
-/// Drops the cached view after a vault replacement. Call it before native runtimes resume, so
-/// they read the replaced vault's preferences.
-pub(crate) fn reset<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(state) = app.try_state::<PreferencesState>() {
-        state.reset();
-    }
-}
-
-/// The active vault's effective preference view.
-pub(crate) async fn effective_view<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Value>, String> {
-    read_view(app).await.map_err(|error| error.to_string())
+/// The preferences of the active vault. Clones share one cached view.
+#[derive(Clone)]
+pub(crate) struct Preferences {
+    vault: VaultAccess,
+    state: Arc<PreferencesState>,
 }
 
 /// Why the effective preference view could not be read.
@@ -171,19 +169,173 @@ impl ViewReadError {
     }
 }
 
-/// The active vault's effective preference view, telling a busy database apart from a vault
-/// that cannot be read.
-pub(crate) async fn read_view<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Value>, ViewReadError> {
-    let state = managed_state(app)?;
-    let vault_id = active_vault_id(app)?;
-    if let Some(view) = state.cached(&vault_id) {
-        return Ok(view);
+impl Preferences {
+    /// The preferences that `vault` stores, cached in `state`.
+    pub(crate) fn new(vault: VaultAccess, state: Arc<PreferencesState>) -> Self {
+        Self { vault, state }
     }
-    let _load = state.load.lock().await;
-    if let Some(view) = state.cached(&vault_id) {
-        return Ok(view);
+
+    /// The active vault's effective preference view.
+    pub(crate) async fn effective_view(&self) -> Result<Arc<Value>, String> {
+        self.read_view().await.map_err(|error| error.to_string())
     }
-    load_locked(app, &state, &vault_id).await
+
+    /// The active vault's effective preference view, telling a busy database apart from a vault
+    /// that cannot be read.
+    pub(crate) async fn read_view(&self) -> Result<Arc<Value>, ViewReadError> {
+        let state = &self.state;
+        let vault_id = self.vault.vault_id()?;
+        if let Some(view) = state.cached(&vault_id) {
+            return Ok(view);
+        }
+        let _load = state.load.lock().await;
+        if let Some(view) = state.cached(&vault_id) {
+            return Ok(view);
+        }
+        self.load_locked(&vault_id).await
+    }
+
+    /// Composes the view from storage and caches it. The caller holds the load lock.
+    async fn load_locked(&self, vault_id: &str) -> Result<Arc<Value>, ViewReadError> {
+        let generation = self.state.generation.load(Ordering::Acquire);
+        let pool = self.vault.connect().await?;
+        let rows = view::load_portable_rows(&pool)
+            .await
+            .map_err(ViewReadError::reading_rows)?;
+        let device_path = self.device_path(vault_id)?;
+        let device = match self
+            .blocking(move || device::read_device_file(&device_path))
+            .await
+        {
+            Ok(device) => device,
+            Err(error) => {
+                eprintln!("device preferences read as defaults: {error}");
+                Map::new()
+            }
+        };
+        let composed = Arc::new(view::compose(&rows, &device));
+        self.state
+            .store(vault_id, generation, Arc::clone(&composed));
+        Ok(composed)
+    }
+
+    /// Applies a validated patch batch: portable values in one transaction and device values in
+    /// one file write. The view is composed again afterwards and the side effects of the changed
+    /// paths run, also when a later store failed after an earlier one committed.
+    pub(crate) async fn apply_patches(&self, patches: Vec<VaultConfigPatch>) -> Result<(), String> {
+        let plan = plan_patches(patches)?;
+        let vault_id = self.vault.vault_id()?;
+        let load = self.state.load.lock().await;
+        let changed_paths = plan.changed_paths.clone();
+        let result = self.write_plan(&vault_id, plan).await;
+        self.state.invalidate_view();
+        if let Err(error) = self.load_locked(&vault_id).await {
+            eprintln!("compose preferences after a change: {error}");
+        }
+        drop(load);
+        self.run_effects(&changed_paths);
+        result
+    }
+
+    async fn write_plan(&self, vault_id: &str, plan: PatchPlan) -> Result<(), String> {
+        if !plan.portable.is_empty() {
+            let _write_permit = self.vault.writable_vault_path()?;
+            let pool = self.vault.connect().await?;
+            apply_portable(&pool, &plan.portable, &timestamp()).await?;
+        }
+        if !plan.device.is_empty() {
+            let device_path = self.device_path(vault_id)?;
+            let ops = plan.device;
+            self.blocking(move || {
+                device::update_device_file(&device_path, |entries| apply_device_ops(entries, ops))
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Tells the native owners that cache a preference about changed paths.
+    fn run_effects(&self, paths: &[String]) {
+        let effects = effects_for(paths.iter().map(String::as_str));
+        if effects == PreferenceEffects::default() {
+            return;
+        }
+        if let Some(listener) = self.state.listener.get() {
+            listener(effects);
+        }
+    }
+
+    /// Sets what learns about preference changes that affect a native owner. The first call wins.
+    pub(crate) fn on_change(&self, listener: impl Fn(PreferenceEffects) + Send + Sync + 'static) {
+        let _ = self.state.listener.set(Box::new(listener));
+    }
+
+    /// Reacts to the portable preference rows that a sync apply or seal changed, as `notices`
+    /// report them.
+    pub(crate) async fn on_sync_notices(&self, notices: &[ChangeNotice]) {
+        self.on_replicated_keys(&replicated_preference_keys(notices.iter()))
+            .await;
+    }
+
+    /// Reacts to portable preference rows that sync applied: drops the cached view so the next read
+    /// composes the merged rows, and tells the native owners that cache one of `keys`. Holding the
+    /// load lock keeps a load that read the rows before the apply from caching them afterwards.
+    async fn on_replicated_keys(&self, keys: &[String]) {
+        if keys.is_empty() {
+            return;
+        }
+        {
+            let _load = self.state.load.lock().await;
+            self.state.invalidate_view();
+        }
+        self.run_effects(keys);
+    }
+
+    fn device_path(&self, vault_id: &str) -> Result<PathBuf, String> {
+        device::device_file_path(self.vault.config_dir(), vault_id)
+    }
+
+    async fn blocking<T: Send + 'static>(
+        &self,
+        task: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        self.vault
+            .runtime()
+            .spawn_blocking(task)
+            .await
+            .map_err(|error| format!("preference worker failed: {error}"))?
+    }
+}
+
+/// The native-owned entries of the device preference file.
+impl VaultAccess {
+    /// The native-owned entry `name` of the active vault's device preference file, if present.
+    pub(crate) fn device_entry(&self, name: &'static str) -> Result<Option<Value>, String> {
+        let path = self.native_device_path(name)?;
+        Ok(device::read_device_file(&path)?.remove(name))
+    }
+
+    /// Replaces the native-owned entry `name` of the active vault's device preference file with the
+    /// value `replace` returns for the current entry, under the device file lock, and returns the
+    /// rest of its result. An error from `replace` leaves the file unchanged.
+    pub(crate) fn update_device_entry<T, E>(
+        &self,
+        name: &'static str,
+        replace: impl FnOnce(Option<&Value>) -> Result<(Value, T), E>,
+        storage_error: impl Fn(String) -> E,
+    ) -> Result<T, E> {
+        let path = self.native_device_path(name).map_err(&storage_error)?;
+        update_native_entry_at(&path, name, replace, storage_error)
+    }
+
+    fn native_device_path(&self, name: &'static str) -> Result<PathBuf, String> {
+        if !NATIVE_DEVICE_ENTRIES.contains(&name) {
+            return Err(format!(
+                "device preference entry {name} is not native-owned"
+            ));
+        }
+        device::device_file_path(self.config_dir(), &self.vault_id()?)
+    }
 }
 
 /// The effective preference view of vault `vault_id` in `pool`, with the device file of the app
@@ -205,37 +357,6 @@ pub(crate) async fn view_in(
             Map::new()
         });
     Ok(view::compose(&rows, &device))
-}
-
-fn managed_state<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<tauri::State<'_, PreferencesState>, String> {
-    app.try_state::<PreferencesState>()
-        .ok_or_else(|| "vault preferences are unavailable".to_owned())
-}
-
-/// Composes the view from storage and caches it. The caller holds the load lock.
-async fn load_locked<R: Runtime>(
-    app: &AppHandle<R>,
-    state: &PreferencesState,
-    vault_id: &str,
-) -> Result<Arc<Value>, ViewReadError> {
-    let generation = state.generation.load(Ordering::Acquire);
-    let pool = crate::db::connect_vault(app).await?;
-    let rows = view::load_portable_rows(&pool)
-        .await
-        .map_err(ViewReadError::reading_rows)?;
-    let device_path = device_path(app, vault_id)?;
-    let device = match blocking(move || device::read_device_file(&device_path)).await {
-        Ok(device) => device,
-        Err(error) => {
-            eprintln!("device preferences read as defaults: {error}");
-            Map::new()
-        }
-    };
-    let composed = Arc::new(view::compose(&rows, &device));
-    state.store(vault_id, generation, Arc::clone(&composed));
-    Ok(composed)
 }
 
 /// One portable write of a patch batch.
@@ -452,50 +573,6 @@ fn apply_device_ops(entries: &mut Map<String, Value>, ops: Vec<DeviceOp>) -> boo
     changed
 }
 
-/// Applies a validated patch batch: portable values in one transaction and device values in one
-/// file write. The view is composed again afterwards and the side
-/// effects of the changed paths run, also when a later store failed after an earlier one
-/// committed.
-pub(crate) async fn apply_patches<R: Runtime>(
-    app: &AppHandle<R>,
-    patches: Vec<VaultConfigPatch>,
-) -> Result<(), String> {
-    let plan = plan_patches(patches)?;
-    let state = managed_state(app)?;
-    let vault_id = active_vault_id(app)?;
-    let load = state.load.lock().await;
-    let changed_paths = plan.changed_paths.clone();
-    let result = write_plan(app, &vault_id, plan).await;
-    state.invalidate_view();
-    if let Err(error) = load_locked(app, &state, &vault_id).await {
-        eprintln!("compose preferences after a change: {error}");
-    }
-    drop(load);
-    run_preference_effects(app, &changed_paths);
-    result
-}
-
-async fn write_plan<R: Runtime>(
-    app: &AppHandle<R>,
-    vault_id: &str,
-    plan: PatchPlan,
-) -> Result<(), String> {
-    if !plan.portable.is_empty() {
-        let _write_permit = active_writable_vault_path(app)?;
-        let pool = crate::db::connect_vault(app).await?;
-        apply_portable(&pool, &plan.portable, &timestamp()).await?;
-    }
-    if !plan.device.is_empty() {
-        let device_path = device_path(app, vault_id)?;
-        let ops = plan.device;
-        blocking(move || {
-            device::update_device_file(&device_path, |entries| apply_device_ops(entries, ops))
-        })
-        .await?;
-    }
-    Ok(())
-}
-
 /// The native owners a set of changed preference paths affects.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PreferenceEffects {
@@ -513,36 +590,6 @@ pub(crate) fn effects_for<'a>(paths: impl IntoIterator<Item = &'a str>) -> Prefe
     effects
 }
 
-/// Tells the native owners that cache a preference about changed paths.
-pub(crate) fn run_preference_effects<R: Runtime>(app: &AppHandle<R>, paths: &[String]) {
-    let effects = effects_for(paths.iter().map(String::as_str));
-    if effects == PreferenceEffects::default() {
-        return;
-    }
-    if let Some(listener) = app
-        .try_state::<PreferencesState>()
-        .and_then(|state| state.inner().listener.get())
-    {
-        listener(effects);
-    }
-}
-
-/// Sets what learns about preference changes that affect a native owner. The first call wins.
-pub(crate) fn on_change<R: Runtime>(
-    app: &AppHandle<R>,
-    listener: impl Fn(PreferenceEffects) + Send + Sync + 'static,
-) {
-    if let Some(state) = app.try_state::<PreferencesState>() {
-        let _ = state.listener.set(Box::new(listener));
-    }
-}
-
-/// Reacts to the portable preference rows that a sync apply or seal changed, as `notices`
-/// report them.
-pub(crate) async fn on_sync_notices<R: Runtime>(app: &AppHandle<R>, notices: &[ChangeNotice]) {
-    on_replicated_keys(app, &replicated_preference_keys(notices.iter())).await;
-}
-
 /// The distinct preference keys among sync change notices, in first-seen order.
 fn replicated_preference_keys<'a>(notices: impl Iterator<Item = &'a ChangeNotice>) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
@@ -554,43 +601,7 @@ fn replicated_preference_keys<'a>(notices: impl Iterator<Item = &'a ChangeNotice
     keys
 }
 
-/// Reacts to portable preference rows that sync applied: drops the cached view so the next read
-/// composes the merged rows, and tells the native owners that cache one of `keys`. Holding the
-/// load lock keeps a load that read the rows before the apply from caching them afterwards.
-async fn on_replicated_keys<R: Runtime>(app: &AppHandle<R>, keys: &[String]) {
-    if keys.is_empty() {
-        return;
-    }
-    if let Some(state) = app.try_state::<PreferencesState>() {
-        let _load = state.load.lock().await;
-        state.invalidate_view();
-    }
-    run_preference_effects(app, keys);
-}
-
-/// The native-owned entry `name` of the active vault's device preference file, if present.
-pub(crate) fn read_native_device_entry<R: Runtime>(
-    app: &AppHandle<R>,
-    name: &'static str,
-) -> Result<Option<Value>, String> {
-    let path = native_device_path(app, name)?;
-    Ok(device::read_device_file(&path)?.remove(name))
-}
-
-/// Replaces the native-owned entry `name` of the active vault's device preference file with the
-/// value `replace` returns for the current entry, under the device file lock, and returns the
-/// rest of its result. An error from `replace` leaves the file unchanged.
-pub(crate) fn update_native_device_entry<R: Runtime, T, E>(
-    app: &AppHandle<R>,
-    name: &'static str,
-    replace: impl FnOnce(Option<&Value>) -> Result<(Value, T), E>,
-    storage_error: impl Fn(String) -> E,
-) -> Result<T, E> {
-    let path = native_device_path(app, name).map_err(&storage_error)?;
-    update_native_entry_at(&path, name, replace, storage_error)
-}
-
-/// [`update_native_device_entry`] on the device preference file at `path`.
+/// [`VaultAccess::update_device_entry`] on the device preference file at `path`.
 fn update_native_entry_at<T, E>(
     path: &Path,
     name: &'static str,
@@ -623,36 +634,8 @@ fn replace_native_entry<T, E>(
     }
 }
 
-fn native_device_path<R: Runtime>(
-    app: &AppHandle<R>,
-    name: &'static str,
-) -> Result<PathBuf, String> {
-    if !NATIVE_DEVICE_ENTRIES.contains(&name) {
-        return Err(format!(
-            "device preference entry {name} is not native-owned"
-        ));
-    }
-    device_path(app, &active_vault_id(app)?)
-}
-
-fn device_path<R: Runtime>(app: &AppHandle<R>, vault_id: &str) -> Result<PathBuf, String> {
-    let directory = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("resolve the app config directory: {error}"))?;
-    device::device_file_path(&directory, vault_id)
-}
-
 fn timestamp() -> String {
     now_utc().to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-async fn blocking<T: Send + 'static>(
-    task: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(task)
-        .await
-        .map_err(|error| format!("preference worker failed: {error}"))?
 }
 
 #[cfg(test)]
@@ -994,7 +977,7 @@ pub(crate) mod tests {
     /// what the other stored.
     #[test]
     fn preferences_native_entry_and_generic_patches_keep_each_other_in_the_device_file() {
-        let directory = super::super::tests::unique_path("native-device-entry");
+        let directory = crate::vault::test_support::unique_path("native-device-entry");
         let path = device::device_file_path(&directory, "vault-1").unwrap();
         let chat = json!({ "panels": { "sessionList": { "collapsed": true } } });
         let replace_with = |value: Value| {

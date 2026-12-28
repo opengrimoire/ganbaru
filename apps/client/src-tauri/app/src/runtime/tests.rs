@@ -36,7 +36,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "chat::organization::access::chat_preview_channel_membership_removal",
         "vault::vault_use_default",
         "vault::vault_pick_open",
-        "vault::vault_lock::vault_lock_status",
+        "vault::vault_lock_status",
         "calendar::reads::calendar_load_window",
         "calendar::reads::calendar_load_notification_scheduler_window",
         "calendar::conflicts::calendar_conflicts",

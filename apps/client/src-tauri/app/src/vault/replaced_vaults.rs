@@ -6,11 +6,12 @@
 //! Data lists them with restore, export to Downloads sealed to the recovery kit of the vault in
 //! use, and delete. When the backup cannot be written, the replacement is refused.
 
+use super::VAULT_MANIFEST_FILE;
 use super::encrypted_backup::BackupRefusal;
-use super::{MAX_VAULT_MANIFEST_BYTES, VAULT_MANIFEST_FILE, parse_vault_manifest};
 use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_replica::backup::{
-    ArchiveGate, BackupSealKeys, create_backup_archive, seal_archive,
+    ArchiveGate, BackupSealKeys, MAX_VAULT_MANIFEST_BYTES, VaultManifest, create_backup_archive,
+    parse_vault_manifest, seal_archive,
 };
 use serde::Serialize;
 use std::fs;
@@ -217,7 +218,7 @@ fn archived_display_name(path: &Path) -> Option<String> {
 }
 
 /// Reads the vault marker inside a backup, or `None` when it is unreadable.
-fn archived_manifest(path: &Path) -> Option<super::VaultManifest> {
+fn archived_manifest(path: &Path) -> Option<VaultManifest> {
     let file = fs::File::open(path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
     let manifest = archive.by_name(VAULT_MANIFEST_FILE).ok()?;
@@ -357,7 +358,7 @@ mod tests {
     use ganbaru_sync_replica::backup::{decrypt_backup, read_backup_header};
 
     fn unique_root(name: &str) -> PathBuf {
-        crate::vault::tests::unique_path(name)
+        crate::vault::test_support::unique_path(name)
     }
 
     fn vault_at(parent: &Path, name: &str) -> PathBuf {

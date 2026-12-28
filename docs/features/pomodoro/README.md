@@ -64,7 +64,7 @@ Each focus phase can be extended once, from the ending warning shown one minute 
 
 ## Breaks
 
-Break transitions open a full break screen on desktop and a notification on Android. When a break ends, the app waits for the user to return; overtime is explicit and never silently converts into focus. See [Break screen](break-screen.md) and [Idle and suspend](idle-and-suspend.md).
+Break transitions open a full break screen on desktop. On Android they post a notification and cover the app with a break screen. When a break ends, the app waits for the user to return; overtime is explicit and never silently converts into focus. See [Break screen](break-screen.md) and [Idle and suspend](idle-and-suspend.md).
 
 ## Progress surfaces
 

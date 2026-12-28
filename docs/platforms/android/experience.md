@@ -116,7 +116,7 @@ Selected text shows the app's own selection handles, the same on every phone.
 
 ## Android Back
 
-The frontend intercepts Back only when the UI has state to close: dialogs, menus, pickers, full-screen builders, navigation levels, editor layers, task details, and sheets. The topmost layer closes first. With no layer open, Back in Projects closes a nested route, then returns to the first workspace tab, then shows Calendar. In Calendar, Back follows native Android behavior. Two layers cannot consume the same press.
+The frontend intercepts Back only when the UI has state to close: dialogs, menus, pickers, full-screen builders, navigation levels, editor layers, task details, and sheets. The topmost layer closes first. With no layer open, Back in Projects closes a nested route, then returns to the first workspace tab, then shows Calendar. In Calendar, Back follows native Android behavior. Two layers cannot consume the same press. The [break screen](../../features/pomodoro/break-screen.md#android) consumes Back and stays open.
 
 The state model must stay compatible with predictive Back without a separate navigation history. [Validation and release](validation-and-release.md#current-validation-state) tracks predictive Back validation.
 

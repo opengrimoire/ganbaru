@@ -3,6 +3,7 @@
   import { onMount, untrack } from "svelte";
   import { notesHeldEditNotice, reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
   import MobileTopBar, { type MobileSearchFieldComponent } from "$lib/components/mobile/MobileTopBar.svelte";
+  import MobileBreakScreen from "$lib/components/mobile/MobileBreakScreen.svelte";
   import MobileBottomBar, { type MobileBarDestination } from "$lib/components/mobile/MobileBottomBar.svelte";
   import MobileNotifications from "$lib/components/mobile/MobileNotifications.svelte";
   import MobilePomodoroMenu from "$lib/components/mobile/MobilePomodoroMenu.svelte";
@@ -42,6 +43,8 @@
   import { mobileProjectsStartSettled, mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { MOBILE_KEPT_PLACE_LIMIT, isMobileKeptPlace, nextMobilePlaces, type MobileKeptPlaceName, type MobilePlaceEntry } from "$lib/mobile/kept-places";
   import { availableAppViews, type View } from "$lib/navigation";
+  import { breakScreenShown, breakScreenView } from "$lib/pomodoro/break-screen";
+  import type { FocusIntent } from "$lib/pomodoro/native-focus";
   import { keepProjectPicturesReady, useReadyProjectPictures } from "$lib/projects/ready-pictures.svelte";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
@@ -265,8 +268,41 @@
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const suspendDecisionOpen = $derived(suspendInfo !== null);
+  /** Whether the break screen covers the shell; it changes only with the accepted phase, never with the running time. */
+  const breakShown = $derived.by(() => {
+    const snapshot = pomodoro.nativeSnapshot;
+    return snapshot !== null && snapshot.segment !== null && breakScreenShown({ phase: snapshot.segment.phase, mode: snapshot.mode });
+  });
+  const breakRemainingSeconds = $derived(breakShown ? pomodoro.remainingSeconds : 0);
+  const breakOvertimeSeconds = $derived(breakShown ? pomodoro.breakOvertimeSeconds : 0);
+  const breakView = $derived.by(() => {
+    const snapshot = pomodoro.nativeSnapshot;
+    if (!breakShown || !snapshot?.run || !snapshot.segment) return null;
+    return breakScreenView({
+      phase: snapshot.segment.phase,
+      mode: snapshot.mode,
+      phaseDeadlineMs: snapshot.phaseDeadlineMs,
+      runDeadlineMs: snapshot.run.plannedEndMs,
+      remainingSeconds: breakRemainingSeconds,
+      overtimeSeconds: breakOvertimeSeconds,
+      breakExtensionMs: snapshot.breakExtensionMs,
+      extensionLimitMinutes: preferences.focusBreakExtensionLimit,
+      endPresses: preferences.focusBreakEndEscPresses,
+    });
+  });
+
+  /** Sends an intent bound to the break on screen, so a late tap cannot act on the phase after it. */
+  async function sendBreakIntent(intent: FocusIntent): Promise<void> {
+    const snapshot = pomodoro.nativeSnapshot;
+    const vault = pomodoro.vaultContext;
+    if (!vault || !snapshot?.run || !snapshot.segment) throw new Error("There is no Focus break to control");
+    await pomodoro.controlOverlay(intent, {
+      vaultGeneration: vault.vaultGeneration, runId: snapshot.run.id, segmentId: snapshot.segment.id,
+    });
+  }
+
   /** The section stays mounted under a page, but out of reach until the page closes. */
-  const sectionCovered = $derived(page !== null || suspendDecisionOpen);
+  const sectionCovered = $derived(page !== null || suspendDecisionOpen || breakShown);
   const showsCalendar = $derived(section === "calendar");
   const currentTitle = $derived(t(`titleBar.tab.${showsCalendar ? "calendar" : nav.current}`));
   /** Workspace shown for the current tab; a project tab shows its open Notes or Chat view. */
@@ -997,7 +1033,15 @@
     return mobileBackStack.activate({ handle: () => onboardingReplay.close() });
   });
 
+  // The break screen takes Back without acting on it. Registering keeps the system listener on while it shows.
+  $effect(() => {
+    if (!breakShown) return;
+    return mobileBackStack.activate({ handle: () => undefined });
+  });
+
   function handleSystemBack(): void {
+    // A layer that opens under the break screen registers above it, so the screen answers before the stack.
+    if (breakShown) return;
     const action = resolveMobileBackAction({
       featureLayerOpen: mobileBackStack.hasActiveLayer,
       section,
@@ -1041,6 +1085,13 @@
     loadSearchField();
     const detachPersistenceLifecycle = persistenceLifecycle.attach();
     const stopInteractionHolds = watchInteractionHolds(document, deferredSurfaces);
+    // Menus and drafts under the break screen close on a press outside them. Listening from the start of the shell puts
+    // this before their own window listeners; the buttons of the screen act on the click that follows.
+    const pressEvents = ["pointerdown", "mousedown", "touchstart"] as const;
+    const keepPressOnBreakScreen = (event: Event): void => {
+      if (breakShown) event.stopImmediatePropagation();
+    };
+    for (const type of pressEvents) window.addEventListener(type, keepPressOnBreakScreen, true);
     let schedulerResume: Promise<void> | null = null;
     const handleMusicAssignmentInspection = (event: Event): void => {
       if (!(event instanceof CustomEvent) || event.detail?.ready === true || (section === "calendar" && page === null)) return;
@@ -1106,6 +1157,7 @@
     return () => {
       mobileAppDisposed = true;
       stopInteractionHolds();
+      for (const type of pressEvents) window.removeEventListener(type, keepPressOnBreakScreen, true);
       deferredSurfaces.dispose();
       stopQuickNoteReminderWatch?.();
       stopQuickNoteReminderWatch = null;
@@ -1513,4 +1565,7 @@
     {/await}
   {/if}
   <ConfirmationHost />
+  {#if breakView}
+    <MobileBreakScreen view={breakView} onIntent={sendBreakIntent} />
+  {/if}
 </div>

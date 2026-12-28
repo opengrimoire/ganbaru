@@ -2,7 +2,7 @@
 
 use ganbaru_pomodoro::{
     FocusExecutionError, FocusExecutionSnapshot, FocusMode, FocusPhase, FocusRunSnapshot,
-    FocusSegmentSnapshot, FocusSegmentStatus,
+    FocusSegmentSnapshot, FocusSegmentStatus, FollowedFocusRun,
 };
 use serde::{Deserialize, Serialize};
 
@@ -81,13 +81,28 @@ pub struct AcceptedNotification {
     pause_lifts_blocking: bool,
     remaining_seconds: i64,
     total_seconds: i64,
-    config_json: String,
+    /// The rhythm of the run. A followed run has none, because its device owns the rhythm.
+    config_json: Option<String>,
     phases: [AcceptedPhase; 1],
     copy: FocusNotificationCopy,
 }
 
 fn seconds(milliseconds: i64) -> i64 {
     milliseconds.saturating_add(MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
+}
+
+/// The trimmed title within the platform limit, or `None` when nothing is left of it.
+fn bounded_title(title: Option<&str>) -> Option<String> {
+    let trimmed = title?.trim();
+    let mut units = 0;
+    let bounded: String = trimmed
+        .chars()
+        .take_while(|character| {
+            units += character.len_utf16();
+            units <= MAX_TEXT_UTF16_UNITS
+        })
+        .collect();
+    (!bounded.is_empty()).then_some(bounded)
 }
 
 /// Waiting, failed and closed phases revoke presentation; they never publish a successor.
@@ -180,29 +195,13 @@ fn notification_payload(
 ) -> Result<AcceptedNotification, FocusExecutionError> {
     let total_seconds = seconds(segment.chosen_duration_ms);
     let remaining_seconds = seconds(timing.remaining_ms).min(total_seconds);
-    let title = run.title.as_ref().and_then(|title| {
-        let trimmed = title.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let mut units = 0;
-        Some(
-            trimmed
-                .chars()
-                .take_while(|character| {
-                    units += character.len_utf16();
-                    units <= MAX_TEXT_UTF16_UNITS
-                })
-                .collect(),
-        )
-    });
     Ok(AcceptedNotification {
         run_id: run.id.clone(),
         event_id: run
             .event_id
             .clone()
             .unwrap_or_else(|| run.occurrence_id.clone()),
-        event_title: title,
+        event_title: bounded_title(run.title.as_deref()),
         event_date: run.event_date.clone(),
         event_ends_at_epoch_ms: run.planned_end_ms,
         generated_at_epoch_ms: timing.now,
@@ -211,8 +210,10 @@ fn notification_payload(
         pause_lifts_blocking: timing.pause_lifts_blocking,
         remaining_seconds,
         total_seconds,
-        config_json: serde_json::to_string(&run.configuration)
-            .map_err(|error| format!("Encode accepted Focus configuration: {error}"))?,
+        config_json: Some(
+            serde_json::to_string(&run.configuration)
+                .map_err(|error| format!("Encode accepted Focus configuration: {error}"))?,
+        ),
         phases: [AcceptedPhase {
             id: segment.id.clone(),
             phase: segment.phase,
@@ -222,6 +223,66 @@ fn notification_payload(
         }],
         copy,
     })
+}
+
+/// The phase of another device's run, shown under the same rules as a phase of this device. A
+/// finished break that waits for the user there shows nothing.
+fn followed_notification(
+    followed: &FollowedFocusRun,
+    now: i64,
+    copy: FocusNotificationCopy,
+    pause_lifts_blocking: bool,
+) -> Result<Option<AcceptedNotification>, FocusExecutionError> {
+    copy.validate()?;
+    let running = followed.mode == FocusMode::Running;
+    let resumable = followed.mode == FocusMode::ManualPause;
+    let paused = matches!(
+        followed.mode,
+        FocusMode::ManualPause | FocusMode::IdlePause | FocusMode::Suspended
+    );
+    let remaining_ms = followed
+        .paused_remaining_ms
+        .unwrap_or_else(|| followed.phase_ends_at_ms.saturating_sub(now));
+    if !(running || paused)
+        || now >= followed.valid_until_ms
+        || remaining_ms <= 0
+        || followed.total_ms <= 0
+    {
+        return Ok(None);
+    }
+    let total_seconds = seconds(followed.total_ms);
+    Ok(Some(AcceptedNotification {
+        run_id: followed.run_id.clone(),
+        event_id: followed.event_id.clone(),
+        event_title: bounded_title(followed.event_title.as_deref()),
+        event_date: followed.event_date.clone(),
+        event_ends_at_epoch_ms: followed.phase_ends_at_ms,
+        generated_at_epoch_ms: now,
+        is_running: running,
+        is_resumable: resumable,
+        pause_lifts_blocking: paused && pause_lifts_blocking,
+        remaining_seconds: seconds(remaining_ms).min(total_seconds),
+        total_seconds,
+        config_json: None,
+        phases: [AcceptedPhase {
+            id: followed.phase_id.clone(),
+            phase: followed.phase,
+            rhythm_position: followed.rhythm_position,
+            // The clock of the other device may be ahead of this one.
+            starts_at_epoch_ms: followed.phase_started_at_ms.min(now),
+            ends_at_epoch_ms: followed.phase_ends_at_ms,
+        }],
+        copy,
+    }))
+}
+
+#[cfg(target_os = "android")]
+/// What the notification depends on. The write time of the facts alone changes nothing shown.
+fn displayed(followed: &FollowedFocusRun) -> FollowedFocusRun {
+    FollowedFocusRun {
+        updated_at_ms: 0,
+        ..followed.clone()
+    }
 }
 
 /// Canonical closed segments can deliver reminders even if their alarm was revoked first.
@@ -268,6 +329,7 @@ struct PublishedPhase {
     run_id: Option<String>,
     phase_id: Option<String>,
     active: bool,
+    followed: Option<FollowedFocusRun>,
 }
 
 /// A closed phase must follow a current accepted publication attempt, not old history.
@@ -343,6 +405,7 @@ impl AndroidPresentation {
         &mut self,
         service: &super::FocusService,
         projection: &super::FocusProjection,
+        followed: Option<&FollowedFocusRun>,
         now: i64,
     ) -> Result<(), FocusExecutionError> {
         let Some(snapshot) = &projection.snapshot else {
@@ -368,12 +431,14 @@ impl AndroidPresentation {
                 || snapshot
                     .phase_deadline_ms
                     .is_some_and(|deadline| now < deadline));
+        let followed = followed.filter(|_| !has_phase);
         let key = PublishedPhase {
             generation: projection.vault_generation,
             revision: snapshot.revision,
             run_id: snapshot.run.as_ref().map(|run| run.id.clone()),
             phase_id: snapshot.segment.as_ref().map(|segment| segment.id.clone()),
             active: has_phase,
+            followed: followed.map(displayed),
         };
         if self.published.as_ref() == Some(&key) && !self.copy_changed {
             return Ok(());
@@ -384,7 +449,7 @@ impl AndroidPresentation {
             snapshot,
         );
         let has_completion = closed.is_some() || self.pending_completion.is_some();
-        if (has_phase || has_completion) && self.copy.is_none() {
+        if (has_phase || has_completion || followed.is_some()) && self.copy.is_none() {
             let host = std::sync::Arc::clone(&service.state.surroundings);
             self.copy = service
                 .state
@@ -405,6 +470,15 @@ impl AndroidPresentation {
                     .state
                     .neighbors
                     .pause_lifts_blocking(snapshot.mode.kind()),
+            )?
+        } else if let Some(followed) = followed {
+            followed_notification(
+                followed,
+                now,
+                self.copy
+                    .clone()
+                    .ok_or_else(|| "Focus notification language is not ready".to_owned())?,
+                service.state.neighbors.pause_lifts_blocking(followed.mode),
             )?
         } else {
             None

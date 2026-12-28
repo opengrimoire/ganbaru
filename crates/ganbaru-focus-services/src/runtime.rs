@@ -13,6 +13,7 @@ pub use control::{FocusControlFailure, FocusControlStatus, OutgoingControl, Remo
 mod delivery;
 mod effects;
 mod execution;
+mod follow;
 #[cfg(any(test, feature = "test-support"))]
 pub use execution::{ObservedInTransaction, apply_observation_in_transaction};
 mod local_time;
@@ -307,6 +308,10 @@ struct Owner {
     next_retry_ms: Option<i64>,
     /// When requests between devices need a look without a wake from sync.
     next_control_ms: i64,
+    /// The run of another device, as the last read found it.
+    followed: Option<FollowedFocusRun>,
+    /// When the followed run needs another read without a wake from sync.
+    next_follow_ms: i64,
     last_clock: Option<clock::ClockObservation>,
     calendar_undo: Option<calendar_edit::UndoSlot>,
     idle_grace: clock::IdleGraceClock,
@@ -444,6 +449,8 @@ impl FocusOwner {
             calendar_commitment: true,
             next_retry_ms: None,
             next_control_ms: 0,
+            followed: None,
+            next_follow_ms: 0,
             last_clock: None,
             calendar_undo: None,
             idle_grace: clock::IdleGraceClock::default(),
@@ -513,6 +520,7 @@ impl FocusOwner {
                         owner.effects.invalidate_preferences();
                         let result = async { owner.ensure_context(true).await?; owner.observe(FocusObservation::CalendarChanged, owner.service.now_ms()?).await }.await;
                         owner.next_control_ms = 0;
+                        owner.next_follow_ms = 0;
                         match result {
                             Ok(()) => owner.follow_control().await,
                             Err(error) => owner.record_failure(error),
@@ -1077,6 +1085,22 @@ impl Owner {
             }
             #[cfg(target_os = "android")]
             Request::NotificationResume { run_id, segment_id } => {
+                let followed = self.followed_run().filter(|followed| {
+                    followed.run_id == run_id
+                        && followed.phase_id == segment_id
+                        && followed.mode == FocusMode::ManualPause
+                });
+                if let Some(followed) = followed {
+                    let request = RemoteControlRequest {
+                        target_device_id: followed.device_id.clone(),
+                        run_id,
+                        intent: FocusControlIntent::Resume,
+                        seconds: None,
+                        seen_updated_at_ms: followed.updated_at_ms,
+                    };
+                    self.send_control_request(request).await?;
+                    return Ok(self.projection.clone().into());
+                }
                 let snapshot = self.projection.snapshot.as_ref().ok_or_else(|| {
                     error(
                         FocusErrorCode::Unavailable,
@@ -1170,6 +1194,7 @@ impl Owner {
             self.pool = None;
             self.idle_grace = clock::IdleGraceClock::default();
             self.detach_control();
+            self.detach_follow();
             self.effects.freeze().await?;
             self.projection.vault_generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
             self.projection.vault_id = Some(vault_id.clone());
@@ -1283,7 +1308,8 @@ impl Owner {
         next = next
             .min(self.next_heartbeat_ms)
             .min(self.next_activity_ms)
-            .min(self.next_control_ms);
+            .min(self.next_control_ms)
+            .min(self.next_follow_ms);
         if let Some(snapshot) = &self.projection.snapshot {
             next = next.min(snapshot.phase_deadline_ms.unwrap_or(i64::MAX));
             if let Some(run) = snapshot
@@ -1327,6 +1353,7 @@ impl Owner {
         if calendar_dirty {
             self.effects.invalidate_preferences();
             self.next_control_ms = 0;
+            self.next_follow_ms = 0;
         }
         self.ensure_context(true).await?;
         let wall_now = self.service.now_ms()?;
@@ -1400,6 +1427,7 @@ impl Owner {
         }
         // A due phase change comes first, because a request must match the state it leaves.
         self.follow_control().await;
+        self.follow_other_device().await;
         if let Some(observation) = self.projection.snapshot.as_ref().and_then(|snapshot| {
             self.idle_grace.elapsed_observation(
                 self.projection.vault_generation,

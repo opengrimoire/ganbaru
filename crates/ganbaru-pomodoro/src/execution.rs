@@ -15,6 +15,7 @@ mod activity;
 mod activity_segments;
 mod companion;
 mod control;
+mod follow;
 pub use activity::{
     FOCUS_ACTIVITY_PAUSED_GRACE_MS, FOCUS_ACTIVITY_RUNNING_GRACE_MS, FocusActivityProjection,
     FocusActivityState, FocusDeviceActivity, focus_activity_projection,
@@ -32,6 +33,7 @@ pub use control::{
     focus_read_control_requests, focus_read_control_settlement, focus_read_own_control_request,
     focus_settle_control_request, focus_write_control_request_tx,
 };
+pub use follow::{FollowedFocusRun, focus_followed_run};
 mod adaptive;
 mod calendar;
 mod observations;

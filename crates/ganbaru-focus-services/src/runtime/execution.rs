@@ -352,7 +352,10 @@ impl Owner {
         if self.projection.snapshot.is_none() {
             return;
         }
-        if let Err(error) = self.effects.publish(&self.projection, self.pool.as_ref()) {
+        if let Err(error) =
+            self.effects
+                .publish(&self.projection, self.followed_run(), self.pool.as_ref())
+        {
             self.projection.error = Some(error.to_string());
             self.subscriptions.publish(&self.projection);
         }

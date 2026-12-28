@@ -7,11 +7,17 @@ use ganbaru_distractions_services::state_files::last_extension_contact;
 use ganbaru_focus_services::FocusNeighbors;
 #[cfg(desktop)]
 use ganbaru_focus_services::{CompletionSound, Delivery};
+#[cfg(not(target_os = "ios"))]
+use ganbaru_music_services::session::{FollowedFocusPhase, FollowedFocusState, MusicActivityPhase};
 #[cfg(desktop)]
 use ganbaru_music_services::surroundings::{ExtensionContact, MusicNeighbors};
-use ganbaru_pomodoro::{CommittedFocusEffect, FocusPhaseActivity, FocusPhaseReader};
 #[cfg(desktop)]
-use ganbaru_pomodoro::{FocusExecutionSnapshot, FocusMode, FocusPhase};
+use ganbaru_pomodoro::FocusExecutionSnapshot;
+use ganbaru_pomodoro::{
+    CommittedFocusEffect, FocusPhaseActivity, FocusPhaseReader, FollowedFocusRun,
+};
+#[cfg(not(target_os = "ios"))]
+use ganbaru_pomodoro::{FocusMode, FocusPhase};
 use std::future::Future;
 use std::pin::Pin;
 #[cfg(desktop)]
@@ -85,6 +91,29 @@ impl HostNeighbors {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
+fn followed_phase(followed: &FollowedFocusRun) -> FollowedFocusPhase {
+    FollowedFocusPhase {
+        event_id: followed.event_id.clone(),
+        phase: match followed.phase {
+            FocusPhase::Focus => MusicActivityPhase::Focus,
+            FocusPhase::ShortBreak => MusicActivityPhase::ShortBreak,
+            FocusPhase::LongBreak => MusicActivityPhase::LongBreak,
+        },
+        state: match followed.mode {
+            FocusMode::Running => FollowedFocusState::Running,
+            FocusMode::ManualPause | FocusMode::IdlePause | FocusMode::Suspended => {
+                FollowedFocusState::Paused
+            }
+            // The resolver follows no ended run, so what is left waits for the user.
+            FocusMode::ReturnWait
+            | FocusMode::Stopped
+            | FocusMode::IdleFailed
+            | FocusMode::Expired => FollowedFocusState::Waiting,
+        },
+    }
+}
+
 impl FocusNeighbors for HostNeighbors {
     #[cfg(not(target_os = "ios"))]
     fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String> {
@@ -95,6 +124,18 @@ impl FocusNeighbors for HostNeighbors {
 
     #[cfg(target_os = "ios")]
     fn reconcile_music(&self, _effect: CommittedFocusEffect) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn follow_music(&self, followed: Option<&FollowedFocusRun>) -> Result<(), String> {
+        self.services.music().map_or(Ok(()), |music| {
+            music.follow_focus_phase(followed.map(followed_phase))
+        })
+    }
+
+    #[cfg(target_os = "ios")]
+    fn follow_music(&self, _followed: Option<&FollowedFocusRun>) -> Result<(), String> {
         Ok(())
     }
 

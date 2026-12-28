@@ -83,9 +83,14 @@ impl Fixture {
 }
 
 fn focus_of(event_id: &str) -> Option<FollowedFocusPhase> {
+    focus_in(event_id, FollowedFocusState::Running)
+}
+
+fn focus_in(event_id: &str, state: FollowedFocusState) -> Option<FollowedFocusPhase> {
     Some(FollowedFocusPhase {
         event_id: event_id.into(),
         phase: MusicActivityPhase::Focus,
+        state,
     })
 }
 
@@ -214,4 +219,46 @@ async fn a_saved_queue_that_is_gone_does_not_refuse_the_first_phase() {
     assert_eq!(starts(&playback), 0);
     second.stop().await.expect("stop Music");
     assert!(fixture.device.path().exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn music_pauses_and_resumes_with_the_followed_phase_and_ends_with_its_run() {
+    let fixture = Fixture::new().await;
+    let playback = RecordingPlayback::default();
+    let service = fixture.start(&playback);
+    let playing = follow(&service, focus_of("desktop")).await;
+    assert_ne!(playing.status, SessionStatus::Paused);
+
+    let paused = follow(&service, focus_in("desktop", FollowedFocusState::Paused)).await;
+    assert_eq!(paused.status, SessionStatus::Paused);
+    let resumed = follow(&service, focus_of("desktop")).await;
+    assert_ne!(resumed.status, SessionStatus::Paused);
+
+    let waiting = follow(&service, focus_in("desktop", FollowedFocusState::Waiting)).await;
+    assert_eq!(waiting.status, SessionStatus::Paused);
+    follow(&service, focus_of("desktop")).await;
+    let ended = follow(&service, None).await;
+    assert_eq!(ended.status, SessionStatus::Paused);
+    service.stop().await.expect("stop Music");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_of_the_listener_stays_above_the_followed_pause_and_end() {
+    let fixture = Fixture::new().await;
+    let playback = RecordingPlayback::default();
+    let service = fixture.start(&playback);
+    follow(&service, focus_of("desktop")).await;
+    follow(&service, focus_in("desktop", FollowedFocusState::Paused)).await;
+    service
+        .dispatch_control(SessionIntent::Play)
+        .expect("press play");
+    let manual = service.snapshot().await.expect("read the session");
+    assert_ne!(manual.status, SessionStatus::Paused);
+
+    follow(&service, focus_of("desktop")).await;
+    let paused = follow(&service, focus_in("desktop", FollowedFocusState::Paused)).await;
+    assert_eq!(paused.status, manual.status);
+    let ended = follow(&service, None).await;
+    assert_eq!(ended.status, manual.status);
+    service.stop().await.expect("stop Music");
 }

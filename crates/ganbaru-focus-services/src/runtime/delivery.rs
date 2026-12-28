@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use ganbaru_pomodoro::{FocusErrorCode, FocusExecutionError, FocusMode, FocusSegmentSnapshot};
+use ganbaru_pomodoro::{
+    FocusErrorCode, FocusExecutionError, FocusMode, FocusSegmentSnapshot, FollowedFocusRun,
+};
 use tokio::sync::watch;
 
 use super::{FocusProjection, FocusService, error};
@@ -12,6 +14,8 @@ mod worker;
 #[derive(Clone)]
 struct AcceptedDelivery {
     projection: FocusProjection,
+    /// The run of another device to present while this device executes none.
+    followed: Option<FollowedFocusRun>,
     pool: Option<sqlx::SqlitePool>,
 }
 
@@ -67,6 +71,7 @@ impl DeliveryHandle {
     pub fn publish(
         &self,
         projection: &FocusProjection,
+        followed: Option<&FollowedFocusRun>,
         pool: Option<&sqlx::SqlitePool>,
     ) -> Result<(), FocusExecutionError> {
         self.require_worker()?;
@@ -76,6 +81,7 @@ impl DeliveryHandle {
             desired.sequence = desired.sequence.saturating_add(1);
             desired.accepted = Some(AcceptedDelivery {
                 projection: projection.clone(),
+                followed: followed.cloned(),
                 pool: pool.cloned(),
             });
         });

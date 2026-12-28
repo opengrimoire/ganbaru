@@ -46,7 +46,10 @@ impl Owner {
             return Ok(());
         }
         if effect.run_id.is_some()
-            && !matches!(effect.mode, FocusMode::Stopped | FocusMode::Expired)
+            && !matches!(
+                effect.mode,
+                FocusMode::Stopped | FocusMode::IdleFailed | FocusMode::Expired
+            )
         {
             // A run of this device takes over from a followed one.
             self.followed = None;
@@ -136,9 +139,7 @@ impl Owner {
             if !self.focus_effect_is_current(&effect).await? {
                 return Ok(());
             }
-            let mut next = self.state.clone();
-            let transition = next.apply(SessionIntent::Play, now_ms());
-            self.commit(next, transition, None, true).await?;
+            self.focus_play().await?;
         }
         self.focus = Some(lease);
         Ok(())
@@ -176,7 +177,7 @@ impl Owner {
         Ok(())
     }
 
-    async fn focus_pause(&mut self, expired: bool) -> MusicLibraryResult<()> {
+    pub(super) async fn focus_pause(&mut self, expired: bool) -> MusicLibraryResult<()> {
         let mut next = self.state.clone();
         let transition = next.apply(SessionIntent::Pause, now_ms());
         if expired {
@@ -185,6 +186,13 @@ impl Owner {
         if let Some(context) = &mut next.context {
             context.state = "paused".into();
         }
+        self.commit(next, transition, None, true).await
+    }
+
+    /// Resumes the music that a Focus pause stopped.
+    pub(super) async fn focus_play(&mut self) -> MusicLibraryResult<()> {
+        let mut next = self.state.clone();
+        let transition = next.apply(SessionIntent::Play, now_ms());
         self.commit(next, transition, None, true).await
     }
 
@@ -208,7 +216,7 @@ impl Owner {
         }
     }
 
-    async fn pause_with_focus(&self) -> MusicLibraryResult<bool> {
+    pub(super) async fn pause_with_focus(&self) -> MusicLibraryResult<bool> {
         self.music_preference("preferences.musicPauseOnPomodoroPause")
             .await
     }

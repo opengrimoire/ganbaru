@@ -200,6 +200,7 @@ fn completion_delivery_requires_a_new_close_of_the_previously_published_phase() 
         run_id: Some("run".into()),
         phase_id: Some("phase".into()),
         active: true,
+        followed: None,
     };
     let mut ended = snapshot(FocusMode::ReturnWait);
     ended.revision = 2;
@@ -230,4 +231,70 @@ fn completion_delivery_requires_a_new_close_of_the_previously_published_phase() 
     );
     ended.run.as_mut().unwrap().id = "other-run".into();
     assert!(newly_closed_phase(Some(&previous), 1, &ended).is_none());
+}
+
+fn followed(mode: FocusMode) -> FollowedFocusRun {
+    let paused = mode != FocusMode::Running;
+    FollowedFocusRun {
+        device_id: "desktop".into(),
+        run_id: "run".into(),
+        event_id: "event".into(),
+        event_title: Some(" Work ".into()),
+        event_date: "2026-10-03".into(),
+        phase_id: "phase".into(),
+        rhythm_position: 1,
+        phase: FocusPhase::Focus,
+        mode,
+        phase_started_at_ms: 100_000,
+        phase_ends_at_ms: 220_000,
+        paused_remaining_ms: paused.then_some(60_000),
+        total_ms: 120_000,
+        updated_at_ms: 100_000,
+        valid_until_ms: 220_000,
+        projected: false,
+    }
+}
+
+fn encoded_followed(followed: &FollowedFocusRun, now: i64) -> Option<Value> {
+    followed_notification(followed, now, copy(), true)
+        .unwrap()
+        .map(|value| serde_json::to_value(value).unwrap())
+}
+
+#[test]
+fn a_followed_phase_counts_down_to_its_planned_end_without_a_rhythm() {
+    let notification = encoded_followed(&followed(FocusMode::Running), 130_000).unwrap();
+    assert_eq!(notification["eventTitle"], "Work");
+    assert_eq!(notification["isRunning"], true);
+    assert_eq!(notification["pauseLiftsBlocking"], false);
+    assert_eq!(notification["remainingSeconds"], 90);
+    assert_eq!(notification["totalSeconds"], 120);
+    assert_eq!(notification["configJson"], Value::Null);
+    assert_eq!(notification["phases"][0]["endsAtEpochMs"], 220_000);
+    assert_eq!(
+        encoded_followed(&followed(FocusMode::Running), 220_000),
+        None
+    );
+}
+
+#[test]
+fn a_followed_phase_of_a_device_with_a_clock_ahead_starts_now() {
+    let notification = encoded_followed(&followed(FocusMode::Running), 99_000).unwrap();
+    assert_eq!(notification["phases"][0]["startsAtEpochMs"], 99_000);
+    assert_eq!(notification["remainingSeconds"], 120);
+}
+
+#[test]
+fn a_followed_pause_offers_resume_only_when_the_user_paused() {
+    let manual = encoded_followed(&followed(FocusMode::ManualPause), 130_000).unwrap();
+    assert_eq!(manual["isRunning"], false);
+    assert_eq!(manual["isResumable"], true);
+    assert_eq!(manual["pauseLiftsBlocking"], true);
+    assert_eq!(manual["remainingSeconds"], 60);
+    let idle = encoded_followed(&followed(FocusMode::IdlePause), 130_000).unwrap();
+    assert_eq!(idle["isResumable"], false);
+    assert_eq!(
+        encoded_followed(&followed(FocusMode::ReturnWait), 130_000),
+        None
+    );
 }

@@ -9,7 +9,7 @@ use chrono::{DateTime, NaiveDate, SecondsFormat};
 use ganbaru_calendar::events::scope::DeviceDate;
 use ganbaru_pomodoro::{
     CommittedFocusEffect, FocusCommand, FocusExecutionError, FocusExecutionSnapshot, FocusIntent,
-    FocusMode, FocusPhase,
+    FocusMode, FocusPhase, FollowedFocusRun,
 };
 use ganbaru_vault::access::VaultAccess;
 use ganbaru_vault::preferences::{Preferences, PreferencesState};
@@ -29,6 +29,8 @@ const CLOCK_WAIT: Duration = Duration::from_millis(1_100);
 pub struct Received {
     /// The effects that Music follows.
     pub music: Vec<CommittedFocusEffect>,
+    /// Each run of another device that Music follows, where `None` ends it.
+    pub followed_music: Vec<Option<FollowedFocusRun>>,
     /// The effects that the blocking rules follow.
     pub rules: Vec<CommittedFocusEffect>,
     /// The mode and phase of each shown status.
@@ -133,6 +135,11 @@ impl FocusSurroundings for RecordingSurroundings {
 impl FocusNeighbors for RecordingSurroundings {
     fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String> {
         self.lock().music.push(effect);
+        Ok(())
+    }
+
+    fn follow_music(&self, followed: Option<&FollowedFocusRun>) -> Result<(), String> {
+        self.lock().followed_music.push(followed.cloned());
         Ok(())
     }
 

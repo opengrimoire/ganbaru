@@ -64,6 +64,7 @@ impl DeliveryBackend for NativeDelivery {
             .apply(
                 &self.service,
                 &projection,
+                accepted.followed.as_ref(),
                 self.service.now_ms()?,
                 super::super::EFFECT_LEASE_MS,
                 accepted.pool.as_ref(),

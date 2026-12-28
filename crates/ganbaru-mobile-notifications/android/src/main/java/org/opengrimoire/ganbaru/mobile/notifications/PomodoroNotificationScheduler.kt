@@ -73,7 +73,8 @@ internal data class PomodoroNotificationProjection(
   val pauseLiftsBlocking: Boolean,
   val remainingSeconds: Int,
   val totalSeconds: Int,
-  val configJson: String,
+  /** The rhythm of the run, or null for a run that another device executes. */
+  val configJson: String?,
   val phases: List<PomodoroNotificationPhase>,
   val copy: PomodoroNotificationCopy,
 )
@@ -402,7 +403,7 @@ internal object PomodoroNotificationScheduler {
     require(projection.remainingSeconds in 0..projection.totalSeconds && projection.totalSeconds > 0) {
       "Pomodoro remaining and total seconds are invalid"
     }
-    validateConfig(projection.configJson)
+    projection.configJson?.let(::validateConfig)
     require(projection.phases.isNotEmpty() && projection.phases.size <= MAX_PHASES) {
       "Pomodoro phase projection must contain 1 to $MAX_PHASES phases"
     }
@@ -503,7 +504,7 @@ internal object PomodoroNotificationScheduler {
     .put("pauseLiftsBlocking", projection.pauseLiftsBlocking)
     .put("remainingSeconds", projection.remainingSeconds)
     .put("totalSeconds", projection.totalSeconds)
-    .put("configJson", projection.configJson)
+    .put("configJson", projection.configJson ?: JSONObject.NULL)
     .put("phases", JSONArray().apply {
       projection.phases.forEach { phase ->
         put(JSONObject()
@@ -547,7 +548,7 @@ internal object PomodoroNotificationScheduler {
       pauseLiftsBlocking = value.getBoolean("pauseLiftsBlocking"),
       remainingSeconds = value.getInt("remainingSeconds"),
       totalSeconds = value.getInt("totalSeconds"),
-      configJson = value.getString("configJson"),
+      configJson = if (value.isNull("configJson")) null else value.getString("configJson"),
       phases = phases,
       copy = decodeCopy(copy),
     ).also(::validate)

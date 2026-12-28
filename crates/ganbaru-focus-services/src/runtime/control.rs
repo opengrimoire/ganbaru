@@ -251,6 +251,7 @@ impl Owner {
                     state_changed_at_ms,
                 },
             });
+        self.next_follow_ms = 0;
         Ok(i64::MAX)
     }
 
@@ -320,6 +321,7 @@ impl Owner {
             .min(now.saturating_add(FOCUS_CONTROL_TIMEOUT_MS));
         self.service
             .set_outgoing_control(OutgoingControl::Pending(request));
+        self.next_follow_ms = 0;
         Ok(())
     }
 

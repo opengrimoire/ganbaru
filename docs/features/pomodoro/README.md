@@ -48,6 +48,8 @@ A run starts automatically when a Pomodoro-enabled Calendar event is due. On des
 
 Every device runs Focus on its own. Closed runs replicate, so Calendar history shows sessions from every device. The Focus menu shows what other devices are focusing on, with controls to pause or resume the session, end its break, or stop it. The other device applies the request while its app runs, and a request without an answer ends after 60 seconds. [Focus authority](../../algorithms/pomodoro/focus-authority.md#control-between-devices) owns the rules. Automatic admission skips an event that another device is focusing on. An explicit start of such an event first asks for confirmation and names that device and event.
 
+A phone without a run of its own follows the run of another device. It shows the same notification, blocks the same apps, and covers the app during a break. It follows only while its app process runs.
+
 UI countdowns render the accepted phase. A missed event or an unanswered break return never creates a later focus interval. See [Focus authority and evidence](../../algorithms/pomodoro/focus-authority.md).
 
 Only one run is active at a time. Starting another requires an explicit stop or an adjacent-event handoff.

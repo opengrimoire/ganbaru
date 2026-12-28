@@ -397,11 +397,12 @@ impl MusicService {
     /// - A Focus run of this device has priority. It refuses a new followed phase and ends the
     ///   current one.
     /// - The Calendar soundtrack check waits while a phase is followed.
-    /// - `None` ends the followed run. Its automatic soundscape stops, and music stays with the
-    ///   listener.
+    /// - Music that this service started pauses and resumes with the followed phase, under the same
+    ///   preference as a run of this device. A command of the listener stays above it.
+    /// - `None` ends the followed run. Its automatic soundscape and the music it started stop.
     ///
     /// The caller owns the liveness of the followed run. It must send `None` when the run stops or
-    /// its device goes silent, and it must pause music itself when the followed run pauses.
+    /// its device goes silent.
     pub fn follow_focus_phase(&self, followed: Option<FollowedFocusPhase>) -> Result<(), String> {
         self.post(
             Request::FollowFocus(followed),

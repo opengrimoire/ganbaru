@@ -50,7 +50,7 @@ Each event names the kind of device that plays its music: desktop or phone. The 
 - A manual play always works on every device.
 - A playlist is selected even when none of its tracks can play on the device. Those tracks stay visible as unavailable.
 - Calendar activation runs only on desktop, so an event without Pomodoro that names the phone does not start by itself.
-- Planned: a device follows a Focus run that another device executes and applies the same rule.
+- A device follows a Focus run that another device executes and applies the same rule. Its music starts, pauses, and resumes with that run, as [Following](../../algorithms/pomodoro/focus-authority.md#following) defines.
 
 ## Calendar activation (desktop)
 

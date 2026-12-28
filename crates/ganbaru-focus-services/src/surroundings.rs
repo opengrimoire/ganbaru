@@ -6,9 +6,9 @@ use crate::runtime::FocusNativeContext;
 #[cfg(target_os = "android")]
 use crate::runtime::{AcceptedNotification, FocusService, NotificationCopy};
 use ganbaru_calendar::events::scope::DeviceDate;
-use ganbaru_pomodoro::CommittedFocusEffect;
 #[cfg(desktop)]
 use ganbaru_pomodoro::FocusExecutionSnapshot;
+use ganbaru_pomodoro::{CommittedFocusEffect, FollowedFocusRun};
 #[cfg(desktop)]
 use std::future::Future;
 #[cfg(desktop)]
@@ -109,6 +109,10 @@ pub struct Presence {
 pub trait FocusNeighbors: Send + Sync {
     /// Hands Music the committed effect it follows.
     fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String>;
+
+    /// Hands Music the run of another device that this device follows, or `None` when it follows
+    /// none. An unchanged run repeats.
+    fn follow_music(&self, followed: Option<&FollowedFocusRun>) -> Result<(), String>;
 
     /// Whether the setting that lifts blocking during a pause applies in `mode`.
     #[cfg(target_os = "android")]

@@ -194,7 +194,8 @@ impl Owner {
             }
             SessionOwner::CalendarEvent if self.followed.is_some() => {
                 if let Some(followed) = self.followed.clone() {
-                    self.apply_followed_assignment(&followed, action).await?;
+                    self.apply_followed_assignment(&followed.phase, action)
+                        .await?;
                 }
             }
             #[cfg(desktop)]

@@ -1,4 +1,4 @@
-use ganbaru_pomodoro::{CommittedFocusEffect, FocusExecutionError};
+use ganbaru_pomodoro::{CommittedFocusEffect, FocusExecutionError, FollowedFocusRun};
 use std::time::{Duration, Instant};
 
 use super::{FocusProjection, FocusService};
@@ -101,6 +101,8 @@ mod tests;
 #[derive(Default)]
 pub(super) struct FocusEffects {
     last: Option<CommittedFocusEffect>,
+    /// The followed run that Music took last.
+    followed_music: Option<FollowedFocusRun>,
     pending: bool,
     #[cfg(desktop)]
     desktop: super::presentation::DesktopPresentation,
@@ -108,11 +110,18 @@ pub(super) struct FocusEffects {
     mobile: super::mobile::AndroidPresentation,
 }
 
+/// Whether Music has nothing to do between two states of the followed run.
+fn same_music(previous: Option<&FollowedFocusRun>, next: Option<&FollowedFocusRun>) -> bool {
+    let facts = |run: &FollowedFocusRun| (run.event_id.clone(), run.phase, run.mode);
+    previous.map(facts) == next.map(facts)
+}
+
 impl FocusEffects {
     pub async fn apply(
         &mut self,
         service: &FocusService,
         projection: &FocusProjection,
+        followed: Option<&FollowedFocusRun>,
         now_ms: i64,
         lease_ms: i64,
         pool: Option<&sqlx::SqlitePool>,
@@ -128,6 +137,7 @@ impl FocusEffects {
                 .to_owned()
                 .into());
         }
+        let followed = followed.filter(|followed| now_ms < followed.valid_until_ms);
         let neighbors = &service.state.neighbors;
         // Renew at one third of the lease, rather than fsyncing a device snapshot
         // or enqueueing the same Music state on every visual second.
@@ -162,6 +172,8 @@ impl FocusEffects {
                 .map_err(FocusExecutionError::from)
                 .and(rules_result)
         };
+        // After the local effect, because a stopped local run pauses its own music first.
+        let followed_result = self.follow_music(service, followed, !fresh);
         #[cfg(desktop)]
         neighbors.follow_phase(snapshot);
         #[cfg(desktop)]
@@ -179,11 +191,35 @@ impl FocusEffects {
         #[cfg(mobile)]
         let _ = pool;
         #[cfg(target_os = "android")]
-        let presentation_result = self.mobile.apply(service, projection, now_ms).await;
+        let presentation_result = self
+            .mobile
+            .apply(service, projection, followed, now_ms)
+            .await;
         #[cfg(target_os = "ios")]
         let presentation_result: Result<(), FocusExecutionError> = Ok(());
         consumers_result?;
+        followed_result?;
         presentation_result?;
+        Ok(())
+    }
+
+    /// Hands Music the followed run when it changed, or again when `repeat` is set.
+    fn follow_music(
+        &mut self,
+        service: &FocusService,
+        followed: Option<&FollowedFocusRun>,
+        repeat: bool,
+    ) -> Result<(), FocusExecutionError> {
+        let previous = self.followed_music.as_ref();
+        if (previous.is_none() && followed.is_none()) || (!repeat && same_music(previous, followed))
+        {
+            return Ok(());
+        }
+        if let Err(error) = service.state.neighbors.follow_music(followed) {
+            self.pending = true;
+            return Err(error.into());
+        }
+        self.followed_music = followed.cloned();
         Ok(())
     }
 
@@ -194,6 +230,7 @@ impl FocusEffects {
         let presentation_result = self.mobile.revoke(service).await;
         #[cfg(target_os = "ios")]
         let presentation_result: Result<(), FocusExecutionError> = Ok(());
+        let followed_result = self.follow_music(service, None, false);
         if let Some(effect) = &self.last {
             let mut revoked = effect.clone();
             revoked.valid_until_ms = 0;
@@ -201,7 +238,7 @@ impl FocusEffects {
             self.last = None;
             self.pending = false;
         }
-        presentation_result
+        followed_result.and(presentation_result)
     }
 
     #[cfg(not(target_os = "ios"))]

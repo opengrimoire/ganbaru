@@ -365,3 +365,85 @@ async fn a_restarted_owner_withdraws_a_request_that_waited_too_long() {
     bench.wait_until_withdrawn(&service).await;
     service.stop().await.expect("stop Focus");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_run_of_another_device_is_followed_until_the_user_stops_it_or_it_ends() {
+    const MINUTE: i64 = 60_000;
+    let bench = bench("focus-follow").await;
+    let surroundings = RecordingSurroundings::default();
+    let service = start(bench.vault.clone(), &surroundings, bench.clock.clone());
+    let started = chrono::Utc::now().timestamp_millis();
+    let sync = async |mode: &str, changed_at_ms: i64, handled: serde_json::Value| {
+        let segment = serde_json::json!([{
+            "id": "phase", "eventDate": "2026-10-03", "rhythmPosition": 1, "phase": "focus",
+            "status": "active", "plannedStartMs": started, "plannedEndMs": started + 25 * MINUTE,
+            "actualStartMs": started, "actualEndMs": null, "chosenDurationMs": 25 * MINUTE,
+            "pauses": [],
+        }]);
+        let companion = serde_json::json!({
+            "version": 1, "mode": mode, "remainingMs": 25 * MINUTE, "totalMs": 25 * MINUTE,
+            "eventEndsAtMs": started + 60 * MINUTE, "stateChangedAtMs": changed_at_ms,
+            "handledRequests": handled,
+        });
+        sqlx::query(
+            "INSERT INTO pomodoro_device_activity
+                 (device_id, state, run_id, occurrence_id, phase_started_at_ms, phase_ends_at_ms,
+                  expires_at_ms, updated_at_ms, segments_json, companion_json)
+             VALUES (?1, ?2, 'run', 'event::2026-10-03', ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (device_id) DO UPDATE SET state = excluded.state,
+                 phase_ends_at_ms = excluded.phase_ends_at_ms,
+                 updated_at_ms = excluded.updated_at_ms,
+                 companion_json = excluded.companion_json",
+        )
+        .bind(OTHER)
+        .bind(if mode == "running" { "focus" } else { "paused" })
+        .bind(started)
+        .bind((mode == "running").then_some(started + 25 * MINUTE))
+        .bind(started + 60 * MINUTE)
+        .bind(changed_at_ms)
+        .bind(segment.to_string())
+        .bind(companion.to_string())
+        .execute(&bench.pool)
+        .await
+        .unwrap();
+        service.invalidate_calendar();
+    };
+    let none = serde_json::json!([]);
+    let music = || {
+        let last = surroundings.received().followed_music.last().cloned();
+        last.flatten().map(|run| (run.event_id, run.mode))
+    };
+    let followed = async |what: &str, expected: Option<FocusMode>| {
+        let expected = expected.map(|mode| ("event".to_owned(), mode));
+        wait_until(&service, what, async || music() == expected).await;
+    };
+
+    sync("running", started, none.clone()).await;
+    followed("the followed phase", Some(FocusMode::Running)).await;
+    assert_eq!(
+        current(&service).await.map(|state| state.0),
+        Some(FocusMode::Stopped)
+    );
+
+    sync("manual_pause", started + 1, none).await;
+    followed("the followed pause", Some(FocusMode::ManualPause)).await;
+
+    let stop = RemoteControlRequest {
+        intent: FocusControlIntent::Stop,
+        ..ask("run")
+    };
+    service.request_remote_control(stop).await.unwrap();
+    followed("the stop from here", None).await;
+
+    let sent = bench.own_request().await.expect("the stored request");
+    let refused = serde_json::json!([{
+        "deviceId": LOCAL, "requestId": sent.request_id, "outcome": "rejected",
+        "code": "state_changed", "handledAtMs": started + 2,
+    }]);
+    sync("running", started + 2, refused).await;
+    followed("the refused stop", Some(FocusMode::Running)).await;
+    bench.clock.advance(Duration::from_secs(26 * 60));
+    service.invalidate_calendar();
+    followed("the end of the phase", None).await;
+    service.stop().await.expect("stop Focus");
+}

@@ -113,7 +113,19 @@ The Focus menu shows a pending request on its control. A rejected or expired req
 
 The executing device writes the companion document with its activity row, in the same transaction, and clears it when the run ends. [The Pomodoro schema](../../data/schema/pomodoro.md) owns its content. There is no heartbeat. A document with an unknown version or a wrong shape counts as absent, and that run then has no remote controls.
 
-A companion document is a cached projection. A device must not create running state, focus history, or phase enforcement from it. Silence from a device means unavailable, never focus or idle.
+A companion document is a cached projection. A device must not create running state or focus history from it. Phase enforcement from it needs the limits of the next section. Silence from a device means unavailable, never focus or idle.
+
+### Following
+
+A device without an open run follows the newest run of another device. It stores nothing about it.
+
+- While a phase runs, Music follows it, and Android shows its notification and applies its app rules.
+- Every followed phase has an end. A running phase ends at its planned end, and a pause ends when the activity row expires. After that end, the device enforces nothing until new facts arrive.
+- After the planned end, the device can continue with the one next phase that the document announces, and no later one.
+- A stop request from the device ends the following at once, also without an answer. A rejected request starts it again.
+- A local run always has priority over a followed run.
+- The [break screen](../../features/pomodoro/break-screen.md#android) covers only a confirmed break, never an announced one.
+- The process must be alive to follow. A phone in the background learns about a change at its next sync.
 
 ### Limits
 

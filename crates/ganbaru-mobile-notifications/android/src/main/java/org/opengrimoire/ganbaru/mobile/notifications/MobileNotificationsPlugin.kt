@@ -101,7 +101,7 @@ internal class PomodoroNotificationStateArgs {
   var pauseLiftsBlocking: Boolean = false
   var remainingSeconds: Int = 0
   var totalSeconds: Int = 0
-  lateinit var configJson: String
+  var configJson: String? = null
   var phases: List<PomodoroNotificationPhaseArgs> = listOf()
   lateinit var copy: PomodoroNotificationCopyArgs
 }

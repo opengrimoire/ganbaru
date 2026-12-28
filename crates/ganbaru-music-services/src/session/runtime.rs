@@ -37,7 +37,7 @@ mod service;
 mod tab;
 #[cfg(desktop)]
 pub use completion::CompletionSound;
-pub use followed::FollowedFocusPhase;
+pub use followed::{FollowedFocusPhase, FollowedFocusState};
 pub use service::{MusicHost, MusicService};
 #[cfg(test)]
 mod tests;
@@ -144,7 +144,7 @@ struct Owner {
     native_drain_generation: Option<u64>,
     focus: Option<focus::FocusLease>,
     /// The accepted Focus phase of another device, which holds back the Calendar soundtrack.
-    followed: Option<FollowedFocusPhase>,
+    followed: Option<followed::FollowedLease>,
     #[cfg(desktop)]
     calendar: context::CalendarActivationState,
     lifecycle: LifecycleControl,

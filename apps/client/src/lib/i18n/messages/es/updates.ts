@@ -2,14 +2,14 @@ import type { updates as enUpdates } from "../en/updates";
 import type { MessageShape } from "../types";
 
 export const updates = {
-  checkingFeed: "Revisando el feed de versiones configurado",
+  checkingFeed: "Revisando el feed de versiones configurado...",
   current: "Ganbaru está actualizado",
   versionAvailable: (version: string) => `La versión ${version} está disponible`,
   updateAvailable: "Hay una actualización disponible",
-  downloadingBytes: (bytes: string) => `Descargando ${bytes}`,
-  downloadingPercent: (percent: number) => `Descargando ${percent}%`,
-  installingPackage: "Instalando con el gestor de paquetes del sistema",
-  installedRestarting: "Actualización instalada. Reiniciando Ganbaru",
+  downloadingBytes: (bytes: string) => `Descargando ${bytes}...`,
+  downloadingPercent: (percent: number) => `Descargando ${percent}%...`,
+  installingPackage: "Instalando con el gestor de paquetes del sistema...",
+  installedRestarting: "Actualización instalada. Reiniciando Ganbaru...",
   checkFailed: "Falló la revisión de actualizaciones",
   installFailed: "No se pudo instalar la actualización.",
   openLinkFailed: "No se pudo abrir la página de la versión.",

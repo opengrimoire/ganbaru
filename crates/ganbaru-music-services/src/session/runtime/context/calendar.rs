@@ -120,7 +120,10 @@ impl Owner {
     ) -> MusicLibraryResult<()> {
         self.calendar.observe_focus(self.focus.is_some());
         let captured_now = now_ms();
-        if !self.calendar.due(captured_now) || self.state.owner == SessionOwner::Review {
+        if self.followed.is_some()
+            || !self.calendar.due(captured_now)
+            || self.state.owner == SessionOwner::Review
+        {
             return Ok(());
         }
         // A failed check retries on the short interval; a settled one schedules its own wake.

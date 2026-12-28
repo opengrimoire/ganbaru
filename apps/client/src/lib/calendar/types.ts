@@ -1,4 +1,5 @@
 import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
+import type { MusicOutputDevice } from "$lib/music/output-device";
 
 export const CALENDAR_VIEW_MODES = ["day", "workweek", "week", "month"] as const;
 export type CalendarViewMode = (typeof CALENDAR_VIEW_MODES)[number];
@@ -189,6 +190,8 @@ export interface CalendarEvent {
   projectGroupId?: string;
   environmentId?: string;
   playlistId?: string;
+  /** Kind of device that plays the music of the event; an event without one plays on a desktop. */
+  musicOutputDevice?: MusicOutputDevice;
   musicSnapshotAssignments?: MusicContextAssignmentDraft[];
   musicOverrideAssignments?: MusicContextAssignmentDraft[];
   color?: EventColor;

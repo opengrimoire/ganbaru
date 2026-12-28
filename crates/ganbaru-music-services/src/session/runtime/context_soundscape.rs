@@ -350,6 +350,7 @@ impl Owner {
                     )
                 })?)
             }
+            super::context::AssignmentAuthority::Followed => None,
             #[cfg(desktop)]
             super::context::AssignmentAuthority::Calendar { .. } => None,
         };

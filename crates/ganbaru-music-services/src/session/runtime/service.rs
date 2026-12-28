@@ -389,6 +389,26 @@ impl MusicService {
         self.post(Request::Focus(effect), "enqueue committed Focus music")
     }
 
+    /// Follows a Focus phase that another device runs: applies the soundtrack of its event under the
+    /// same rules as a phase of this device, so music starts only on the kind of device that the
+    /// event chose, and any other device selects the playlist when it plays nothing.
+    ///
+    /// - Repeating the followed phase changes nothing.
+    /// - A Focus run of this device has priority. It refuses a new followed phase and ends the
+    ///   current one.
+    /// - The Calendar soundtrack check waits while a phase is followed.
+    /// - `None` ends the followed run. Its automatic soundscape stops, and music stays with the
+    ///   listener.
+    ///
+    /// The caller owns the liveness of the followed run. It must send `None` when the run stops or
+    /// its device goes silent, and it must pause music itself when the followed run pauses.
+    pub fn follow_focus_phase(&self, followed: Option<FollowedFocusPhase>) -> Result<(), String> {
+        self.post(
+            Request::FollowFocus(followed),
+            "enqueue followed Focus music",
+        )
+    }
+
     /// Wakes the Calendar soundtrack check on the next observation tick after a Calendar or
     /// soundtrack assignment change, and makes it read again whether any assignment exists.
     #[cfg(desktop)]

@@ -22,6 +22,21 @@ impl Owner {
         {
             self.release_completion().await?;
         }
+        // The service may have stopped or never connected, and a load needs it. The load reports its
+        // own failure.
+        #[cfg(target_os = "android")]
+        if self
+            .state
+            .current_entry()
+            .is_some_and(|entry| entry.backend == SessionBackend::NativeAudio)
+            && transition
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, SessionEffect::Load { .. }))
+            && let Err(error) = self.host.backend.attach().await
+        {
+            eprintln!("music session: attach Android music service: {error}");
+        }
         for effect in transition.effects {
             if let Err(error) = self.apply_effect(effect).await {
                 self.state.status = SessionStatus::Error;

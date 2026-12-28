@@ -97,6 +97,7 @@ pub(super) fn validate_update_field(field: &CalendarEventUpdateField) -> Result<
             Ok(())
         }
         CalendarEventUpdateField::Color(value) => validate_color(*value, "color"),
+        CalendarEventUpdateField::MusicOutputDevice(_) => Ok(()),
         CalendarEventUpdateField::Description(_) => Ok(()),
         CalendarEventUpdateField::Rrule(_) => Ok(()),
         CalendarEventUpdateField::RepeatUntil(_) => Ok(()),

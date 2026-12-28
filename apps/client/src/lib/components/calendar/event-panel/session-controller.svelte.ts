@@ -34,6 +34,7 @@ import {
   type PanelSaveData,
 } from "./payloads";
 import { hasMeetingState } from "$lib/calendar/meeting-state";
+import { UNSET_MUSIC_OUTPUT_DEVICE, type MusicOutputDevice } from "$lib/music/output-device";
 import {
   COUNT_PRESET_RHYTHMS,
   DEFAULT_POMODORO_PRESET_KEY,
@@ -87,6 +88,8 @@ export class EventPanelSessionController {
   place = $state.raw<EventPlace>(NO_EVENT_PLACE);
   environmentId = $state<string>();
   playlistId = $state<string>();
+  /** Kind of device that plays the music of the event. */
+  musicOutputDevice = $state<MusicOutputDevice>(UNSET_MUSIC_OUTPUT_DEVICE);
   description = $state("");
   scope = $state<RecurringScope>("this");
   allDay = $state(false);
@@ -252,6 +255,7 @@ export class EventPanelSessionController {
     this.place = eventPlace(event);
     this.environmentId = event.environmentId;
     this.playlistId = event.playlistId;
+    this.musicOutputDevice = event.musicOutputDevice ?? UNSET_MUSIC_OUTPUT_DEVICE;
     this.recurrence = event.recurrence ? { ...event.recurrence } : undefined;
     this.allDay = event.allDay ?? false;
     this.dateTime.resetAllDayStash();
@@ -294,6 +298,7 @@ export class EventPanelSessionController {
     this.place = eventPlace(createData);
     this.environmentId = createData.environmentId;
     this.playlistId = createData.playlistId;
+    this.musicOutputDevice = createData.musicOutputDevice ?? UNSET_MUSIC_OUTPUT_DEVICE;
     this.description = createData.description ?? "";
     this.recurrence = createData.recurrence ? { ...createData.recurrence } : undefined;
     // A present key without a config means the defaults of the event turn Focus off.
@@ -469,6 +474,7 @@ export class EventPanelSessionController {
       linkedTaskIds: [],
       environmentId: this.environmentId,
       playlistId: this.playlistId,
+      musicOutputDevice: this.musicOutputDevice,
       description: this.description,
       recurrence: this.recurrence,
       notifications: collectEventPanelNotifications({

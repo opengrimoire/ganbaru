@@ -24,6 +24,7 @@ fn event_row() -> DbFullEventRow {
         project_group_id: None,
         environment_id: None,
         playlist_id: None,
+        music_output_device: None,
         color: None,
         description: String::new(),
         rrule: None,

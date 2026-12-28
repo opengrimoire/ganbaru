@@ -18,6 +18,7 @@ import type {
   RecurrenceConfig,
 } from "$lib/calendar/types";
 import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
+import type { MusicOutputDevice } from "$lib/music/output-device";
 
 export type PanelSaveData = {
   title: string;
@@ -29,6 +30,7 @@ export type PanelSaveData = {
   linkedTaskIds?: string[];
   environmentId?: string;
   playlistId?: string;
+  musicOutputDevice?: MusicOutputDevice;
   musicSnapshotAssignments?: MusicContextAssignmentDraft[];
   musicOverrideAssignments?: MusicContextAssignmentDraft[];
   description: string;
@@ -78,6 +80,7 @@ export interface EventPanelPayloadInput {
   linkedTaskIds: readonly string[];
   environmentId: string | undefined;
   playlistId: string | undefined;
+  musicOutputDevice: MusicOutputDevice;
   description: string;
   recurrence: RecurrenceConfig | undefined;
   notifications: number[] | undefined;
@@ -187,6 +190,7 @@ function buildPayload(input: EventPanelPayloadInput): PanelSaveData {
     linkedTaskIds: [...input.linkedTaskIds],
     environmentId: input.environmentId,
     playlistId: input.playlistId,
+    musicOutputDevice: input.musicOutputDevice,
     description: input.description,
     recurrence: input.recurrence,
     notifications: input.notifications,

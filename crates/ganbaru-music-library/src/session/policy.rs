@@ -505,7 +505,8 @@ impl SessionPolicy {
     fn no_eligible(&mut self, now_ms: i64, transition: &mut Transition) {
         self.status = SessionStatus::Paused;
         self.issue = Some(self.nothing_to_play(now_ms));
-        transition.effects.push(SessionEffect::Pause {
+        // The player may hold no source of this generation, and it refuses a Pause without one.
+        transition.effects.push(SessionEffect::Stop {
             generation: self.generation,
         });
         transition.changed = true;
@@ -622,8 +623,11 @@ impl SessionPolicy {
             } else if let Some(issue) = self.passed_over_tab_issue(now_ms) {
                 self.issue = Some(issue);
             }
-            transition.effects.push(SessionEffect::Pause {
-                generation: self.generation,
+            let generation = self.generation;
+            transition.effects.push(if self.current.is_some() {
+                SessionEffect::Pause { generation }
+            } else {
+                SessionEffect::Stop { generation }
             });
             transition.changed = true;
         }

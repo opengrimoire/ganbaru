@@ -259,6 +259,18 @@ describe("EventPanelSessionController", () => {
     expect(session.pomodoroEnabled).toBe(true);
   });
 
+  it("carries the music output device through the draft and keeps it when the project changes", () => {
+    const selected = project();
+    const { session } = controller(selected, { mode: "edit" });
+    session.initializeEdit(event("plain"));
+    expect(session.saveData().musicOutputDevice).toBe("desktop");
+    session.initializeEdit(event("phone", { musicOutputDevice: "mobile" }));
+    session.handlePlaceSelect({ kind: "project", id: selected.id });
+    expect(session.saveData().musicOutputDevice).toBe("mobile");
+    session.initializeCreate({ musicOutputDevice: "mobile" }, "2026-07-12 09:00", "2026-07-12 10:00", false);
+    expect(session.changesPayload().musicOutputDevice).toBe("mobile");
+  });
+
   it("takes the color of the selected project", () => {
     const existing = project({ color: 2 });
     const { session } = controller(existing);

@@ -258,6 +258,20 @@ describe("panel initial changes", () => {
     expect(result.pomodoroConfig).toBeUndefined();
   });
 
+  it("starts a new event on the kind of device that creates it and keeps a copied choice", () => {
+    const seeded = buildCreatePanelInitialChanges("2026-04-16 09:00", "2026-04-16 10:00");
+    expect(seeded.musicOutputDevice).toBe("desktop");
+    const copied = buildCreatePanelInitialChanges(
+      "2026-04-16 09:00", "2026-04-16 10:00", false, undefined, { musicOutputDevice: "mobile" },
+    );
+    expect(copied.musicOutputDevice).toBe("mobile");
+  });
+
+  it("shows an event without an output device as a desktop event in its baseline", () => {
+    expect(buildEditPanelInitialChanges(makeEvent()).musicOutputDevice).toBe("desktop");
+    expect(buildEditPanelInitialChanges(makeEvent({ musicOutputDevice: "mobile" })).musicOutputDevice).toBe("mobile");
+  });
+
   it("uses focus idle defaults when seeding a create baseline", () => {
     const result = buildCreatePanelInitialChanges(
       "2026-04-16 09:00",

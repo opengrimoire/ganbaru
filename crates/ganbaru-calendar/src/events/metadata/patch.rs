@@ -51,6 +51,12 @@ impl Metadata {
                 }
                 Field::EnvironmentId(value) => assign!(environment_id, value.clone()),
                 Field::PlaylistId(value) => assign!(playlist_id, value.clone()),
+                Field::MusicOutputDevice(value) => {
+                    assign!(
+                        music_output_device,
+                        value.map(|device| device.as_ref().to_owned())
+                    )
+                }
                 Field::Color(value) => assign!(color, *value),
                 Field::Description(value) => assign!(description, value.clone()),
                 Field::Location(value) => assign!(location, value.clone()),

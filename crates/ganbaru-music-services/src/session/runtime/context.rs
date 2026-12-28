@@ -97,6 +97,8 @@ pub(super) async fn test_pool() -> SqlitePool {
 #[derive(Clone)]
 pub(super) enum AssignmentAuthority {
     Focus(Box<CommittedFocusEffect>),
+    /// A Focus phase that another device runs. It applies while no run is open on this device.
+    Followed,
     #[cfg(desktop)]
     Calendar {
         start_ms: i64,
@@ -117,6 +119,7 @@ impl ContextActivation {
     pub(super) fn owner(&self) -> SessionOwner {
         match self.authority {
             AssignmentAuthority::Focus(_) => SessionOwner::Pomodoro,
+            AssignmentAuthority::Followed => SessionOwner::CalendarEvent,
             #[cfg(desktop)]
             AssignmentAuthority::Calendar { .. } => SessionOwner::CalendarEvent,
         }
@@ -133,25 +136,28 @@ impl ContextActivation {
                     MusicLibraryError::runtime("check soundtrack Focus authority", error)
                 })
             }
+            AssignmentAuthority::Followed => no_open_focus(phases),
             #[cfg(desktop)]
             AssignmentAuthority::Calendar { start_ms, end_ms } => {
                 let now = now_ms();
-                let focus = phases.current_effect(now).map_err(|error| {
-                    MusicLibraryError::runtime("check soundtrack Focus priority", error)
-                })?;
-                Ok(now >= *start_ms
-                    && now < *end_ms
-                    && focus.is_none_or(|effect| {
-                        effect.run_id.is_none()
-                            || matches!(
-                                effect.mode,
-                                ganbaru_pomodoro::FocusMode::Stopped
-                                    | ganbaru_pomodoro::FocusMode::Expired
-                            )
-                    }))
+                Ok(now >= *start_ms && now < *end_ms && no_open_focus(phases)?)
             }
         }
     }
+}
+
+/// Whether no Focus run of this device holds priority over another soundtrack.
+fn no_open_focus(phases: &SharedFocusPhases) -> MusicLibraryResult<bool> {
+    let focus = phases
+        .current_effect(now_ms())
+        .map_err(|error| MusicLibraryError::runtime("check soundtrack Focus priority", error))?;
+    Ok(focus.is_none_or(|effect| {
+        effect.run_id.is_none()
+            || matches!(
+                effect.mode,
+                ganbaru_pomodoro::FocusMode::Stopped | ganbaru_pomodoro::FocusMode::Expired
+            )
+    }))
 }
 
 impl Owner {
@@ -186,6 +192,11 @@ impl Owner {
                 }
                 self.apply_focus_assignment(&effect, &key, action).await?;
             }
+            SessionOwner::CalendarEvent if self.followed.is_some() => {
+                if let Some(followed) = self.followed.clone() {
+                    self.apply_followed_assignment(&followed, action).await?;
+                }
+            }
             #[cfg(desktop)]
             SessionOwner::CalendarEvent => {
                 self.calendar.retry();
@@ -210,9 +221,22 @@ impl Owner {
         if self.state.owner == SessionOwner::Review {
             return Ok(false);
         }
-        let Some(assignment) =
-            resolve_assignment(&mut transaction, &activation.event_id, activation.phase).await?
-        else {
+        let resolved =
+            resolve_assignment(&mut transaction, &activation.event_id, activation.phase).await?;
+        let admitted = match resolved {
+            Some(assignment) => {
+                output_device::admit_assignment(
+                    &mut transaction,
+                    &activation.event_id,
+                    assignment,
+                    output_device::local_output_device(),
+                    output_device::session_plays(&self.state),
+                )
+                .await?
+            }
+            None => None,
+        };
+        let Some(assignment) = admitted else {
             let phases = self.host.phases.clone();
             let check = activation.clone();
             if !tokio::task::spawn_blocking(move || check.current(&phases))
@@ -505,6 +529,8 @@ impl Owner {
         self.publish(false)
     }
 }
+
+mod output_device;
 
 #[cfg(desktop)]
 mod calendar;

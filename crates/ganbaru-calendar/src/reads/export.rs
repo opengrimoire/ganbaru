@@ -225,6 +225,7 @@ async fn read_export_rows_on_connection(
                 "project_group_id",
                 "environment_id",
                 "playlist_id",
+                "music_output_device",
                 "description",
                 "rrule",
                 "repeat_until",

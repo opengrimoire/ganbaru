@@ -826,3 +826,20 @@ fn a_spotify_entry_needs_a_track_and_plays_at_its_own_speed() {
         );
     }
 }
+
+#[test]
+fn a_queue_without_a_playable_entry_stops_the_player_instead_of_pausing_a_missing_source() {
+    for autoplay in [true, false] {
+        let mut state = session(1);
+        std::sync::Arc::make_mut(&mut state.queue)[0].bound = false;
+        let transition = state.initial(None, None, autoplay, 100);
+        assert_eq!(state.current, None);
+        assert_eq!(state.queue.len(), 1);
+        assert_eq!(
+            transition.effects,
+            vec![SessionEffect::Stop {
+                generation: state.generation
+            }]
+        );
+    }
+}

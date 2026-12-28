@@ -31,11 +31,13 @@ pub use context::{quiet_check_vault_work, read_snapshot as read_calendar_snapsho
 mod context_soundscape;
 mod delivery;
 mod focus;
+mod followed;
 mod service;
 #[cfg(desktop)]
 mod tab;
 #[cfg(desktop)]
 pub use completion::CompletionSound;
+pub use followed::FollowedFocusPhase;
 pub use service::{MusicHost, MusicService};
 #[cfg(test)]
 mod tests;
@@ -92,6 +94,7 @@ enum Request {
     },
     Control(SessionIntent),
     Focus(ganbaru_pomodoro::CommittedFocusEffect),
+    FollowFocus(Option<FollowedFocusPhase>),
     #[cfg(desktop)]
     CalendarChanged,
     #[cfg(desktop)]
@@ -140,6 +143,8 @@ struct Owner {
     backend_error_pending: Option<SessionObservation>,
     native_drain_generation: Option<u64>,
     focus: Option<focus::FocusLease>,
+    /// The accepted Focus phase of another device, which holds back the Calendar soundtrack.
+    followed: Option<FollowedFocusPhase>,
     #[cfg(desktop)]
     calendar: context::CalendarActivationState,
     lifecycle: LifecycleControl,
@@ -239,6 +244,7 @@ impl Owner {
             backend_error_pending: None,
             native_drain_generation: None,
             focus: None,
+            followed: None,
             #[cfg(desktop)]
             calendar: context::CalendarActivationState::default(),
             lifecycle,
@@ -337,6 +343,7 @@ impl Owner {
         self.state.generation = generation;
         self.state.tab_players = tab_players;
         self.focus = None;
+        self.followed = None;
         #[cfg(desktop)]
         {
             self.calendar = context::CalendarActivationState::default();
@@ -345,12 +352,11 @@ impl Owner {
         {
             self.completion_duck = None;
         }
+        // The session keeps its selection without the service, and a later load attaches it again.
         #[cfg(target_os = "android")]
-        self.host
-            .backend
-            .attach()
-            .await
-            .map_err(|error| MusicLibraryError::runtime("attach Android music service", error))?;
+        if let Err(error) = self.host.backend.attach().await {
+            eprintln!("music session: attach Android music service: {error}");
+        }
         let pool = self.pool.as_ref().expect("session pool initialized");
         // Bindings live in app state, so links they imply may be missing from a vault opened
         // after a restore, a snapshot copy, or an app that stopped before recording them.
@@ -372,19 +378,36 @@ impl Owner {
             let mut transaction = pool.begin().await.map_err(|error| {
                 MusicLibraryError::database("read recovered music queue", error)
             })?;
-            queue::load_queue(
+            match queue::load_queue(
                 &mut transaction,
                 &self.roots,
                 definition,
                 &mut restored,
                 now_ms(),
             )
-            .await?;
-            transaction.commit().await.map_err(|error| {
-                MusicLibraryError::database("finish recovered music queue", error)
-            })?;
-            let transition = persistence::restore(&mut restored, &saved, selection, now_ms());
-            self.commit(restored, transition, None, true).await?;
+            .await
+            {
+                Ok(_) => {
+                    transaction.commit().await.map_err(|error| {
+                        MusicLibraryError::database("finish recovered music queue", error)
+                    })?;
+                    let transition =
+                        persistence::restore(&mut restored, &saved, selection, now_ms());
+                    self.commit(restored, transition, None, true).await?;
+                }
+                // A saved queue whose source is gone must not refuse the request that opened the
+                // session, such as a Focus phase with its own playlist.
+                Err(error)
+                    if matches!(
+                        error.code,
+                        ganbaru_music::error::MusicLibraryErrorCode::NotFound
+                            | ganbaru_music::error::MusicLibraryErrorCode::Validation
+                    ) =>
+                {
+                    eprintln!("music session: saved queue is gone: {error}");
+                }
+                Err(error) => return Err(error),
+            }
         }
         #[cfg(desktop)]
         self.open_tab_for_library().await;
@@ -470,6 +493,7 @@ impl Owner {
             self.frozen = false;
             self.pool = None;
             self.focus = None;
+            self.followed = None;
             return Ok(self.state.projection(false, now_ms()));
         }
         let include_queue = matches!(
@@ -583,6 +607,7 @@ impl Owner {
             }
             Request::Control(intent) => self.intent(intent, None).await?,
             Request::Focus(effect) => self.reconcile_focus(effect).await?,
+            Request::FollowFocus(followed) => self.follow_focus(followed).await?,
             #[cfg(target_os = "android")]
             Request::BackendUnavailable {
                 session_id,

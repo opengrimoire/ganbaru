@@ -40,6 +40,18 @@ Precedence is event override, then a future work-environment assignment, then th
 
 Deleting a playlist with a replacement rewrites Music phase assignments only. Project and event playlist settings that named it fall back to no playlist, and the delete dialog counts them before the user confirms. The replacement applies on every device. A phase assignment that another device later sets to the deleted playlist reports it as unavailable.
 
+## Output device
+
+Each event names the kind of device that plays its music: desktop or phone. The rule stops two devices from starting music by themselves at the same time. It covers both the Calendar and the Focus activation.
+
+- An event created in the app names the kind of the device that creates it. An event without a choice plays on a desktop.
+- On a device of the other kind, the activation only selects the playlist, and only while Music plays nothing there. No playlist and no soundscape starts.
+- The activation never replaces, pauses, or stops music that plays on a device of the other kind.
+- A manual play always works on every device.
+- A playlist is selected even when none of its tracks can play on the device. Those tracks stay visible as unavailable.
+- Calendar activation runs only on desktop, so an event without Pomodoro that names the phone does not start by itself.
+- Planned: a device follows a Focus run that another device executes and applies the same rule.
+
 ## Calendar activation (desktop)
 
 While a timed event without Pomodoro is active, the native owner reads canonical Calendar occurrences and resolves the event's assignment.

@@ -1552,6 +1552,7 @@
             overrides={musicAssignments.musicOverrides}
             snapshots={musicAssignments.musicSnapshots}
             playlists={musicAssignments.musicPlaylists}
+            outputDevice={session.musicOutputDevice}
             pomodoroEnabled={session.pomodoroEnabled}
             expanded={openSection === "music"}
             allowReadOnlyExpand={browsingReadOnly}
@@ -1559,6 +1560,10 @@
             loading={musicAssignments.musicAssignmentsLoading}
             error={musicAssignments.musicAssignmentsError}
             onOverridesChange={(assignments) => musicAssignments.setMusicOverrides(assignments)}
+            onOutputDeviceChange={(device) => {
+              session.musicOutputDevice = device;
+              session.emitChange();
+            }}
             onExpand={() => handleExpand("music")}
             onRetry={() => musicAssignments.initializeMusicAssignments(session.lastInitKey)} />
         {/if}

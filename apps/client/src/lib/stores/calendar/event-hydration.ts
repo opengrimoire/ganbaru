@@ -171,6 +171,7 @@ export function slimEvent(event: CalendarEvent): CalendarEvent {
   if (event.projectGroupId) slim.projectGroupId = event.projectGroupId;
   if (event.environmentId) slim.environmentId = event.environmentId;
   if (event.playlistId) slim.playlistId = event.playlistId;
+  if (event.musicOutputDevice) slim.musicOutputDevice = event.musicOutputDevice;
   if (event.color !== undefined) slim.color = event.color;
   if (event.recurrence) slim.recurrence = event.recurrence;
   if (event.notifications && event.notifications.length > 0) slim.notifications = event.notifications;

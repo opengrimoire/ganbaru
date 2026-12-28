@@ -8,7 +8,7 @@ pub mod subscriptions;
 pub use ganbaru_music_library::session::models;
 use ganbaru_music_library::session::{persistence, policy, queue};
 
-pub use runtime::{MusicHost, MusicService};
+pub use runtime::{FollowedFocusPhase, MusicHost, MusicService};
 
 #[cfg(desktop)]
 pub use models::{PlaybackOrder, SessionIntent, SessionProjection, SourceKind};

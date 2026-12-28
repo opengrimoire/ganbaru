@@ -63,7 +63,7 @@ Task scheduling links reference exact task and event identities and record what 
 
 Pomodoro configuration attaches to the event, but each run snapshots the rhythm and event context that its history needs. Later Calendar edits never rewrite elapsed runs or segments. A run's references to Calendar events are nullable current aliases; the original run identity and segment facts never change. See invariants 6 and 7 in [Data invariants](../invariants.md).
 
-`music_output_device` on an event names the kind of device that plays its music: `desktop` or `mobile`. Null means desktop. Archives, restores, and series splits keep the value. No command or interface sets it yet.
+`music_output_device` on an event names the kind of device that plays its music: `desktop` or `mobile`. Null means desktop. Archives, restores, and series splits keep the value. Events created in the app store the kind of the creating device. Imports and other writers leave null.
 
 ## Deletion and repair
 

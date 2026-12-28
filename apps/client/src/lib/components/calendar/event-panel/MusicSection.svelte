@@ -3,6 +3,8 @@
   import { slide } from "svelte/transition";
   import { eventPanelSectionSlide } from "./section-motion";
   import Music from "@lucide/svelte/icons/eighth-notes";
+  import Monitor from "@lucide/svelte/icons/monitor";
+  import Smartphone from "@lucide/svelte/icons/smartphone";
   import MusicPlaylistSelect from "$lib/components/music/MusicPlaylistSelect.svelte";
   import MusicSoundSelect from "$lib/components/music/soundscape/MusicSoundSelect.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -21,20 +23,24 @@
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicActivityPhase, MusicContextAssignmentDraft } from "$lib/music/context-assignment";
   import type { MusicSoundChoice } from "$lib/music/sound-choice";
+  import { musicOutputDeviceLabelKey, nextMusicOutputDevice, type MusicOutputDevice } from "$lib/music/output-device";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
+  import { cn } from "$lib/utils";
 
   let {
     overrides,
     snapshots,
     playlists,
+    outputDevice,
     pomodoroEnabled,
     expanded,
     disabled = false,
     loading = false,
     error = null,
     onOverridesChange,
+    onOutputDeviceChange,
     onExpand,
     allowReadOnlyExpand = false,
     onRetry,
@@ -42,12 +48,15 @@
     overrides: readonly MusicContextAssignmentDraft[];
     snapshots: readonly MusicContextAssignmentDraft[];
     playlists: readonly MusicPlaylistSummary[];
+    /** Kind of device that plays the music of the event. */
+    outputDevice: MusicOutputDevice;
     pomodoroEnabled: boolean;
     expanded: boolean;
     disabled?: boolean;
     loading?: boolean;
     error?: string | null;
     onOverridesChange: (overrides: MusicContextAssignmentDraft[]) => void;
+    onOutputDeviceChange: (device: MusicOutputDevice) => void;
     onExpand: () => void;
     /** Lets a read-only panel open the section to show its details, which stay unchangeable. */
     allowReadOnlyExpand?: boolean;
@@ -74,6 +83,8 @@
     };
   }));
   const enabled = $derived(rows.some((row) => row.plays));
+  const outputDeviceLabel = $derived(t(musicOutputDeviceLabelKey(outputDevice)));
+  const OutputIcon = $derived(outputDevice === "mobile" ? Smartphone : Monitor);
   /** Names the playlist and sound without Pomodoro, or which phases play something with it. */
   const summary = $derived.by(() => {
     if (!enabled) return "";
@@ -147,6 +158,20 @@
         {#if error}
           <Notice class="col-span-full px-1 text-[0.65rem]" message={t("calendar.eventPanel.musicLoadFailed")} copy={error} {onRetry} />
         {/if}
+        <span class="music-label truncate text-[0.8rem] text-foreground">{t("calendar.eventPanel.musicPlaysOn")}</span>
+        <div class="min-w-0">
+          <button
+            type="button"
+            class={cn("flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent", triggerClass)}
+            aria-label={t("calendar.eventPanel.musicPlaysOnDevice", outputDeviceLabel)}
+            {disabled}
+            onclick={() => onOutputDeviceChange(nextMusicOutputDevice(outputDevice))}
+          >
+            <OutputIcon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
+            <span class="min-w-0 flex-1 truncate">{outputDeviceLabel}</span>
+          </button>
+        </div>
+        {#if phaseColumns}<span aria-hidden="true"></span>{/if}
         {#each rows as row (row.phase)}
           <span class="music-label truncate text-[0.8rem] text-foreground">{row.label}</span>
           <MusicPlaylistSelect

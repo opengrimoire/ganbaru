@@ -45,6 +45,12 @@ impl Owner {
         if !self.focus_effect_is_current(&effect).await? {
             return Ok(());
         }
+        if effect.run_id.is_some()
+            && !matches!(effect.mode, FocusMode::Stopped | FocusMode::Expired)
+        {
+            // A run of this device takes over from a followed one.
+            self.followed = None;
+        }
         if let Some(lease) = &mut self.focus {
             if effect.vault_generation < lease.effect.vault_generation
                 || (effect.vault_generation == lease.effect.vault_generation
@@ -185,7 +191,7 @@ impl Owner {
     /// Ends the soundscape a phase started as soon as its run ends. The Calendar poll ends it too
     /// once nothing is active, but only after its interval.
     #[cfg(not(target_os = "ios"))]
-    async fn release_run_soundscape(&mut self) -> MusicLibraryResult<()> {
+    pub(super) async fn release_run_soundscape(&mut self) -> MusicLibraryResult<()> {
         let _permit = self.write_permit().await?;
         let mut connection = self
             .pool

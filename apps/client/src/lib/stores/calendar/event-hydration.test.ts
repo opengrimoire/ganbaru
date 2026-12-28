@@ -20,10 +20,12 @@ describe("slimEvent", () => {
       projectId: "project-a",
       environmentId: "environment-a",
       playlistId: "playlist-a",
+      musicOutputDevice: "mobile",
     }));
 
     expect(result.projectId).toBe("project-a");
     expect(result.environmentId).toBe("environment-a");
     expect(result.playlistId).toBe("playlist-a");
+    expect(result.musicOutputDevice).toBe("mobile");
   });
 });

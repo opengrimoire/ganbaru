@@ -17,13 +17,13 @@ static PLANNER: LazyLock<tokio::sync::Mutex<FlushPlanner>> =
     LazyLock::new(|| tokio::sync::Mutex::new(FlushPlanner::default()));
 
 /// The usage retention window around today's UTC date.
-pub(crate) fn current_usage_date_window() -> UsageDateWindow {
+pub fn current_usage_date_window() -> UsageDateWindow {
     usage_date_window(ganbaru_vault::now_utc().date_naive())
 }
 
 /// Flushes the due totals of `device_id` in `vault_id`; `force` flushes every stale bucket.
 /// Returns how many totals were written.
-pub(crate) async fn flush(
+pub async fn flush(
     pool: &SqlitePool,
     vault_id: &str,
     device_id: &str,
@@ -47,14 +47,14 @@ pub(crate) async fn flush(
 /// fails, so samples the journal already holds keep reaching the vault; the first error is
 /// returned afterwards.
 #[cfg(desktop)]
-pub(crate) async fn drain_and_flush(
+pub async fn drain_and_flush(
     config_dir: &Path,
     pool: &SqlitePool,
     vault_id: &str,
     device_id: &str,
     force: bool,
 ) -> Result<usize, String> {
-    let drained = crate::distractions::spool::drain(
+    let drained = crate::spool::drain(
         config_dir,
         pool,
         vault_id,
@@ -62,9 +62,7 @@ pub(crate) async fn drain_and_flush(
         &current_usage_date_window(),
     )
     .await;
-    let ingested =
-        crate::distractions::spool::ingest_block_events(config_dir, pool, vault_id, device_id)
-            .await;
+    let ingested = crate::spool::ingest_block_events(config_dir, pool, vault_id, device_id).await;
     let flushed = flush(pool, vault_id, device_id, force).await;
     drained?;
     ingested?;

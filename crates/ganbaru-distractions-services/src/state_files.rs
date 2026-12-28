@@ -151,7 +151,7 @@ fn accepted_phase(
 
 /// Build phase-dependent rules only from accepted native execution. Waiting,
 /// expired, and failed phases cannot authorize a successor phase's rules.
-pub(crate) fn committed_focus_state(
+pub fn committed_focus_state(
     effect: &ganbaru_pomodoro::CommittedFocusEffect,
     now_ms: i64,
 ) -> Result<DistractionsRuntimeState, String> {

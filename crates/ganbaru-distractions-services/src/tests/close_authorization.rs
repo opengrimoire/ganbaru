@@ -647,12 +647,8 @@ fn limit_close_uses_last_good_totals() {
     let failing_for_a_minute = at("2026-07-10T12:01:00.000Z");
     assert!(read_fresh_limit_state(&path, failing_for_a_minute, &database_path).is_none());
 
-    crate::distractions::state_files::republish_limit_state(
-        &path,
-        &state,
-        at("2026-07-10T12:00:58.000Z"),
-    )
-    .unwrap();
+    crate::state_files::republish_limit_state(&path, &state, at("2026-07-10T12:00:58.000Z"))
+        .unwrap();
     let cached = read_fresh_limit_state(&path, failing_for_a_minute, &database_path)
         .expect("closes keep the last good totals while reads fail");
     let close = |config: &serde_json::Value| {

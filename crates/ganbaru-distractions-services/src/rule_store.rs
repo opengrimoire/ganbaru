@@ -17,17 +17,17 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// Assembled rules of one vault at one revision.
 #[derive(Clone)]
-pub(crate) struct RulesSnapshot {
+pub struct RulesSnapshot {
     /// Rule revision captured before the read.
-    pub(crate) revision: u64,
+    pub revision: u64,
     /// Vault the rules were read from.
-    pub(crate) vault_id: String,
+    pub vault_id: String,
     /// The rules under a `distractions` key, the shape policy and budget readers take.
-    pub(crate) root: Value,
+    pub root: Value,
 }
 
 /// Reads the active vault's rules. The vault must stay active through the read.
-pub(crate) async fn snapshot(vault: &VaultAccess) -> Result<RulesSnapshot, String> {
+pub async fn snapshot(vault: &VaultAccess) -> Result<RulesSnapshot, String> {
     let revision = REVISION.load(Ordering::Acquire);
     let active = vault.connect_active().await?;
     let config = store::read(&active.pool)
@@ -44,7 +44,7 @@ pub(crate) async fn snapshot(vault: &VaultAccess) -> Result<RulesSnapshot, Strin
 }
 
 /// Whether no rule change was published since `revision` was captured.
-pub(crate) fn is_current(revision: u64) -> bool {
+pub fn is_current(revision: u64) -> bool {
     REVISION.load(Ordering::Acquire) == revision
 }
 
@@ -77,7 +77,7 @@ fn revoke_snapshots() {
 
 /// The current rule revision, for readers that reuse a snapshot until it changes.
 #[cfg(test)]
-pub(crate) fn revision() -> u64 {
+pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
 

@@ -5,7 +5,7 @@ use super::{
     projection::{GuardianCapture, LastGoodUsage, NotificationCopy, fallback_sources},
     retry_until, synchronize_locked,
 };
-use crate::distractions::{limits, service::DistractionsService};
+use crate::{limits, service::DistractionsService};
 use ganbaru_distractions::device_apps::{self, PublishSchedule};
 use ganbaru_vault::quiescence::RUNTIME_PAUSE_LIMIT;
 use serde_json::Value;
@@ -38,7 +38,7 @@ struct UsageReadState {
 }
 
 /// What the publisher shares with its callers.
-pub(in crate::distractions) struct Control {
+pub struct Control {
     frame: Mutex<Frame>,
     usage: Mutex<UsageReadState>,
     device_apps: Mutex<PublishSchedule>,
@@ -64,7 +64,7 @@ fn revise(frame: &mut Frame) -> Result<(), String> {
 }
 
 /// The state of a new publisher.
-pub(in crate::distractions) fn state() -> Arc<Control> {
+pub fn state() -> Arc<Control> {
     Arc::new(Control {
         frame: Mutex::new(Frame {
             generation: 1,
@@ -80,7 +80,7 @@ pub(in crate::distractions) fn state() -> Arc<Control> {
 }
 
 /// Start one serialized native loop. Guardian continues observing when the application process is absent.
-pub(in crate::distractions) fn start(service: DistractionsService) {
+pub fn start(service: DistractionsService) {
     let control = Arc::clone(service.control());
     let runtime = service.vault().runtime().clone();
     runtime.spawn(async move {
@@ -197,20 +197,20 @@ fn device_apps_schedule(schedule: &Mutex<PublishSchedule>) -> MutexGuard<'_, Pub
 }
 
 /// Native lifecycle and persisted configuration changes wake the existing owner.
-pub(crate) fn wake(service: &DistractionsService) {
+pub fn wake(service: &DistractionsService) {
     service.control().wake.notify_one();
 }
 
 /// The app came back to the foreground, so its rules are published again and the phone's apps
 /// may have changed.
-pub(crate) fn resumed(service: &DistractionsService) {
+pub fn resumed(service: &DistractionsService) {
     let control = service.control();
     device_apps_schedule(&control.device_apps).request();
     control.wake.notify_one();
 }
 
 /// Revoke old publication and Guardian enforcement before a configuration write can become visible.
-pub(crate) fn commit_configuration(
+pub fn commit_configuration(
     service: &DistractionsService,
     write: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
@@ -243,9 +243,7 @@ fn freeze_until(service: &DistractionsService, deadline: Instant) -> Result<(), 
 }
 
 /// Wait for the sole capture/import operation before SQLite is fenced for a vault replacement.
-pub(crate) async fn stop_for_vault_replacement(
-    service: &DistractionsService,
-) -> Result<(), String> {
+pub async fn stop_for_vault_replacement(service: &DistractionsService) -> Result<(), String> {
     let deadline = Instant::now() + RUNTIME_PAUSE_LIMIT;
     let freezing = service.clone();
     service
@@ -262,7 +260,7 @@ pub(crate) async fn stop_for_vault_replacement(
 }
 
 /// Reactivate from the newly selected native context after database/write fences release.
-pub(crate) fn resume_after_vault_replacement(service: &DistractionsService) -> Result<(), String> {
+pub fn resume_after_vault_replacement(service: &DistractionsService) -> Result<(), String> {
     let control = service.control();
     let mut frame = retry_until(Instant::now() + RESUME_WAIT, PAUSE_RETRY_INTERVAL, || {
         current_frame(control)
@@ -277,7 +275,7 @@ pub(crate) fn resume_after_vault_replacement(service: &DistractionsService) -> R
 }
 
 /// Stop application publication while retaining Guardian's independent background policy.
-pub(crate) fn stop(service: &DistractionsService) {
+pub fn stop(service: &DistractionsService) {
     let control = service.control();
     control.stopped.store(true, Ordering::Release);
     if let Ok(mut frame) = current_frame(control) {
@@ -426,7 +424,7 @@ async fn refresh(
     let vault_id = access.vault_id()?;
     let path = access.vault_path()?;
     let device_id = access.device_id()?;
-    let rules = crate::distractions::rule_store::snapshot(access).await?;
+    let rules = crate::rule_store::snapshot(access).await?;
     if rules.vault_id != vault_id {
         return Err("Guardian vault changed while its rules were read".into());
     }
@@ -452,7 +450,7 @@ async fn refresh(
         .clone()
         .or_else(|| capture.copy.clone())
         .ok_or("Guardian notification language is not ready")?;
-    let config = crate::distractions::limits_or_phase_only(&root);
+    let config = crate::limits_or_phase_only(&root);
     // Other devices' replicated totals, this device's own journal, and Guardian events not yet
     // imported form one bounded source window; a read needs no write permit.
     let pool = access.connect().await?;
@@ -477,7 +475,7 @@ async fn refresh(
                 || frame.generation != generation
                 || publication_access.vault_path()? != path
                 || publication_access.vault_id()? != vault_id
-                || !crate::distractions::rule_store::is_current(rules_revision)
+                || !crate::rule_store::is_current(rules_revision)
             {
                 return Err("Guardian publication context changed during accounting".into());
             }

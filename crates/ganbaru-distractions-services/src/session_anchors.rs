@@ -704,7 +704,7 @@ mod tests {
                 name: "customapp".to_string(),
                 match_names: vec!["customapp".to_string()],
             }];
-            crate::distractions::processes::scan_blocked_desktop_app_matches(
+            crate::processes::scan_blocked_desktop_app_matches(
                 &fixture.root,
                 400,
                 apps,

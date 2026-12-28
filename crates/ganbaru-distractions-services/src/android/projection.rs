@@ -1,7 +1,7 @@
 //! Typed Guardian capture and rule projection derived from persisted native policy.
 
 use super::{MAX_JOURNAL_EVENTS, PendingEvent, normalize_event};
-use crate::distractions::limits::{self as limits, BudgetTotal, UsageSourceDay, UsageWindow};
+use crate::limits::{self as limits, BudgetTotal, UsageSourceDay, UsageWindow};
 use ganbaru_sync::domains::distractions::is_android_package_name;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -362,7 +362,7 @@ pub(super) fn build(
     revision: &str,
 ) -> Result<(Value, Value), String> {
     copy.validate()?;
-    let config = crate::distractions::limits_or_phase_only(root);
+    let config = crate::limits_or_phase_only(root);
     let budgets = limits::totals(&config, sources, &capture.local_date)?.budgets;
     let mut mobile: MobileSchedule = serde_json::from_value(
         root.pointer("/distractions/mobile")
@@ -629,7 +629,7 @@ mod tests {
     #[test]
     fn name_normalization_matches_the_kotlin_decoder() {
         let source = include_str!(
-            "../../../../../../../crates/ganbaru-mobile-distractions/android/src/main/java/org/opengrimoire/ganbaru/mobile/distractions/DistractionsModels.kt"
+            "../../../ganbaru-mobile-distractions/android/src/main/java/org/opengrimoire/ganbaru/mobile/distractions/DistractionsModels.kt"
         );
         assert_eq!(
             kotlin_name_bound(source, "\"app name\""),

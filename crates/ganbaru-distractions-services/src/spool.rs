@@ -6,7 +6,7 @@
 //! The browser host never opens the vault; it spools its block events here, and ingestion moves
 //! them into the replicated `distractions_block_events`.
 
-use crate::distractions::DistractionsUsageSampleRow;
+use crate::DistractionsUsageSampleRow;
 use ganbaru_distractions::contracts::spool::{SPOOL_RESET_SQL, SPOOL_SCHEMA_VERSION};
 use ganbaru_distractions::usage::totals::insert_own_samples;
 use ganbaru_distractions::usage::{
@@ -68,7 +68,7 @@ async fn open_spool(path: &Path) -> Result<SqlitePool, String> {
 }
 
 /// Allocate a restart-independent namespace without opening a usage database during idle startup.
-pub(crate) fn new_accounting_session() -> Result<String, String> {
+pub fn new_accounting_session() -> Result<String, String> {
     let mut nonce = [0_u8; ACCOUNTING_SESSION_BYTES];
     rustls::crypto::ring::default_provider()
         .secure_random
@@ -78,7 +78,7 @@ pub(crate) fn new_accounting_session() -> Result<String, String> {
 }
 
 /// Persist a native interval batch before publishing totals or attempting limit enforcement.
-pub(crate) async fn enqueue_native_samples(
+pub async fn enqueue_native_samples(
     config_dir: &Path,
     vault_id: &str,
     device_id: &str,
@@ -368,7 +368,7 @@ async fn read_pending(
 
 /// Moves this device's pending samples into the vault's usage journal. Returns how many samples
 /// left the spool.
-pub(crate) async fn drain(
+pub async fn drain(
     config_dir: &Path,
     pool: &SqlitePool,
     vault_id: &str,
@@ -459,7 +459,7 @@ async fn drain_at(
 }
 
 /// Whether the browser host left block events of this device in `vault_id` for the vault.
-pub(crate) async fn has_pending_block_events(
+pub async fn has_pending_block_events(
     config_dir: &Path,
     vault_id: &str,
     device_id: &str,
@@ -468,7 +468,7 @@ pub(crate) async fn has_pending_block_events(
 }
 
 /// [`has_pending_block_events`] against the spool at `path`.
-pub(crate) async fn has_pending_block_events_at(
+pub async fn has_pending_block_events_at(
     path: &Path,
     vault_id: &str,
     device_id: &str,
@@ -494,7 +494,7 @@ pub(crate) async fn has_pending_block_events_at(
 
 /// Moves the block events the browser host spooled for this device into the vault. Returns how
 /// many events left the spool.
-pub(crate) async fn ingest_block_events(
+pub async fn ingest_block_events(
     config_dir: &Path,
     pool: &SqlitePool,
     vault_id: &str,

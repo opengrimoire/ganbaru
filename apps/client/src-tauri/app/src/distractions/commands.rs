@@ -1,8 +1,11 @@
 //! Desktop commands that read what the distraction owner and this device report.
 
-use super::catalog::{self, DesktopAppListRequest};
-use super::limits_read::UsageProjection;
-use super::{DistractionsDesktopAppCandidate, DistractionsExtensionStatus, handles, state_files};
+use super::handles;
+use ganbaru_distractions_services::catalog::{self, DesktopAppListRequest};
+use ganbaru_distractions_services::limits_read::UsageProjection;
+use ganbaru_distractions_services::{
+    DistractionsDesktopAppCandidate, DistractionsExtensionStatus, state_files,
+};
 use tauri::{AppHandle, Runtime};
 
 /// Reads when the browser extension last connected.

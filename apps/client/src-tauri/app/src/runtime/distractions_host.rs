@@ -1,10 +1,10 @@
 //! The app around the distraction owner: the notices it gives and the Android observer it drives.
 
 #[cfg(target_os = "android")]
-use crate::distractions::android::{Guardian, PendingEvent};
+use ganbaru_distractions_services::android::{Guardian, PendingEvent};
 #[cfg(desktop)]
-use crate::distractions::notices::ClosedAppNotice;
-use crate::distractions::service::{DistractionsHost, DistractionsService};
+use ganbaru_distractions_services::notices::ClosedAppNotice;
+use ganbaru_distractions_services::service::{DistractionsHost, DistractionsService};
 #[cfg(target_os = "android")]
 use ganbaru_mobile_distractions::MobileDistractionsExt;
 #[cfg(target_os = "android")]

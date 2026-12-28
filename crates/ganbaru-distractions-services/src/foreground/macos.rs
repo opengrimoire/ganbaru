@@ -10,8 +10,7 @@ fn normalized_ns_app_name(
 }
 
 #[cfg(target_os = "macos")]
-pub(in crate::distractions) fn foreground_desktop_app_status()
--> DistractionsForegroundDesktopAppStatus {
+pub fn foreground_desktop_app_status() -> DistractionsForegroundDesktopAppStatus {
     use objc2_app_kit::NSWorkspace;
 
     let workspace = NSWorkspace::sharedWorkspace();
@@ -38,7 +37,7 @@ pub(in crate::distractions) fn foreground_desktop_app_status()
 }
 
 #[cfg(target_os = "macos")]
-pub(in crate::distractions) fn close_current_foreground_desktop_app(
+pub fn close_current_foreground_desktop_app(
     expected: DistractionsForegroundDesktopAppExpectation,
     authorize: &mut dyn FnMut(&DistractionsForegroundDesktopAppStatus) -> Result<(), String>,
 ) -> Result<(), String> {

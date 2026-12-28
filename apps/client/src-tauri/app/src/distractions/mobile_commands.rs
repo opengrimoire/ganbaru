@@ -1,6 +1,6 @@
 //! Android commands around the native Guardian publisher.
 
-use super::android::NotificationCopy;
+use ganbaru_distractions_services::android::NotificationCopy;
 use tauri::{AppHandle, Runtime};
 
 /// Update localized notification text without accepting frontend enforcement policy.

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, oneshot};
 
-pub(crate) const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
+pub const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_ACTION_AGE: Duration = Duration::from_secs(5);
 const FREEZE_TIMEOUT: Duration = Duration::from_secs(5);
 const LIMIT_CLOSE_INTERVAL: Duration = Duration::from_secs(60);
@@ -503,7 +503,7 @@ impl Owner {
 
     async fn flush_pending(&mut self) -> Result<(), String> {
         if let Some(pending) = &self.pending {
-            crate::distractions::spool::enqueue_native_samples(
+            crate::spool::enqueue_native_samples(
                 self.service.vault().config_dir(),
                 &pending.vault_id,
                 &pending.device_id,
@@ -641,7 +641,7 @@ impl Owner {
             eprintln!("native Distractions block event import: {error}");
         }
         if self.session.is_none() {
-            self.session = Some(crate::distractions::spool::new_accounting_session()?);
+            self.session = Some(crate::spool::new_accounting_session()?);
         }
         let binding = (generation, context.vault_id.clone());
         if self.binding.as_ref() != Some(&binding) {
@@ -788,7 +788,7 @@ impl Owner {
     /// spooled for the next observation.
     async fn ingest_block_events(&self, context: &Context) -> Result<(), String> {
         let device_id = &context.device_id;
-        if !crate::distractions::spool::has_pending_block_events(
+        if !crate::spool::has_pending_block_events(
             self.service.vault().config_dir(),
             &context.vault_id,
             device_id,
@@ -801,7 +801,7 @@ impl Owner {
         context.validate_binding(self.service.vault())?;
         let pool = self.service.vault().connect().await?;
         context.validate_binding(self.service.vault())?;
-        crate::distractions::spool::ingest_block_events(
+        crate::spool::ingest_block_events(
             self.service.vault().config_dir(),
             &pool,
             &context.vault_id,
@@ -1034,11 +1034,11 @@ mod tests {
                 "id": "habit", "minutesPerDay": 10,
                 "entries": [{"id": "site", "websiteHost": website_host}]}]}}})
         };
-        let config = crate::distractions::limits_or_phase_only(&limits(" "));
+        let config = crate::limits_or_phase_only(&limits(" "));
         assert!(!config.enabled);
         assert!(config.items.is_empty());
 
-        let config = crate::distractions::limits_or_phase_only(&limits("video.example.com"));
+        let config = crate::limits_or_phase_only(&limits("video.example.com"));
         assert!(config.enabled);
         assert_eq!(config.items.len(), 1);
     }

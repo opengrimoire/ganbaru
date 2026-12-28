@@ -62,7 +62,7 @@ fn first_exec_token(exec: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(in crate::distractions) fn process_name_from_exec(exec: &str) -> Option<String> {
+pub fn process_name_from_exec(exec: &str) -> Option<String> {
     let token = first_exec_token(exec)?;
     normalize_process_match_name(&token)
 }
@@ -172,7 +172,7 @@ fn linux_desktop_entry_is_system_utility(name: &str, categories: &[String], deta
 /// Which desktop entries a scan keeps.
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::distractions) enum DesktopEntryScope {
+pub enum DesktopEntryScope {
     /// Entries the app picker offers in the current desktop session.
     Picker,
     /// Every application entry, so a rule picked in one desktop session still resolves in another.
@@ -180,7 +180,7 @@ pub(in crate::distractions) enum DesktopEntryScope {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-pub(in crate::distractions) fn parse_desktop_entry(
+pub fn parse_desktop_entry(
     contents: &str,
     detail: String,
 ) -> Option<DistractionsDesktopAppCandidate> {
@@ -188,7 +188,7 @@ pub(in crate::distractions) fn parse_desktop_entry(
 }
 
 #[cfg(target_os = "linux")]
-pub(in crate::distractions) fn parse_desktop_entry_in(
+pub fn parse_desktop_entry_in(
     contents: &str,
     detail: String,
     scope: DesktopEntryScope,

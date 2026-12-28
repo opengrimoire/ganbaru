@@ -79,7 +79,7 @@ impl FocusSurroundings for AppSurroundings {
 
     #[cfg(target_os = "android")]
     fn pause_lifts_blocking(&self, mode: ganbaru_pomodoro::FocusMode) -> bool {
-        crate::distractions::focus_pause::FocusPhaseHold::of(mode).pause_lifts_blocking()
+        ganbaru_distractions_services::focus_pause::FocusPhaseHold::of(mode).pause_lifts_blocking()
     }
 
     #[cfg(target_os = "android")]

@@ -5,7 +5,7 @@ use ganbaru_pomodoro::FocusMode;
 
 /// Whether a Focus mode holds an accepted phase, and why the phase is paused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FocusPhaseHold {
+pub enum FocusPhaseHold {
     /// The phase is running.
     Running,
     /// The phase is paused for this reason.
@@ -16,7 +16,7 @@ pub(crate) enum FocusPhaseHold {
 
 impl FocusPhaseHold {
     /// The hold a committed Focus mode places on its phase.
-    pub(crate) fn of(mode: FocusMode) -> Self {
+    pub fn of(mode: FocusMode) -> Self {
         match mode {
             FocusMode::Running => Self::Running,
             FocusMode::ManualPause => Self::Paused(PauseReason::Manual),
@@ -32,7 +32,7 @@ impl FocusPhaseHold {
     /// Whether the `pauseDuringFocusPause` setting lifts phase blocking for this hold. Only the
     /// Android notification bridge sends it; desktop applies the rule inside its authority.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub(crate) fn pause_lifts_blocking(self) -> bool {
+    pub fn pause_lifts_blocking(self) -> bool {
         matches!(self, Self::Paused(reason) if reason.lifts_phase_blocking())
     }
 }

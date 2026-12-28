@@ -2038,6 +2038,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-distractions-services"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-distractions",
+ "ganbaru-pomodoro",
+ "ganbaru-sync",
+ "ganbaru-vault",
+ "jiff",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "windows",
+ "x11rb",
+]
+
+[[package]]
 name = "ganbaru-focus-services"
 version = "0.1.0"
 dependencies = [
@@ -2447,6 +2476,7 @@ dependencies = [
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-distractions",
+ "ganbaru-distractions-services",
  "ganbaru-focus-services",
  "ganbaru-mobile-distractions",
  "ganbaru-mobile-documents",
@@ -2503,12 +2533,9 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
- "wayland-client",
- "wayland-protocols-wlr",
  "webkit2gtk",
  "webview2-com",
  "windows",
- "x11rb",
  "zip",
 ]
 

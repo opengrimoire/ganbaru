@@ -31,6 +31,7 @@ ganbaru-chat-services = { workspace = true }
 ganbaru-civil-time = { workspace = true }
 ganbaru-db = { workspace = true }
 ganbaru-distractions = { workspace = true }
+ganbaru-distractions-services = { workspace = true }
 ganbaru-sync-network = { workspace = true }
 ganbaru-music = { workspace = true }
 ganbaru-music-library = { workspace = true }
@@ -101,9 +102,6 @@ ganbaru-voice-capture = { workspace = true }
 gtk = { workspace = true }
 rustix = { workspace = true }
 webkit2gtk = { workspace = true }
-wayland-client = { workspace = true }
-wayland-protocols-wlr = { workspace = true }
-x11rb = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = { workspace = true }
@@ -123,6 +121,7 @@ ganbaru-chat-services = { workspace = true, features = ["test-support"] }
 ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
 ganbaru-db = { workspace = true, features = ["test-support"] }
 ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
+ganbaru-distractions-services = { workspace = true, features = ["test-support"] }
 ganbaru-focus-services = { workspace = true, features = ["test-support"] }
 ganbaru-people = { workspace = true, features = ["test-support"] }
 ganbaru-sync-network = { workspace = true, features = ["test-support"] }

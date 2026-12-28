@@ -1,7 +1,7 @@
 //! Canonical budget reads and native publication for desktop and browser enforcement.
 
 use super::{limits::*, *};
-pub(crate) use crate::distractions::limits::store::read_source_days;
+pub use crate::limits::store::read_source_days;
 use serde::Serialize;
 use std::sync::LazyLock;
 
@@ -110,7 +110,7 @@ pub(super) async fn derive_usage_projection(
             return Err("native usage vault changed before its read".into());
         }
         let pool = access.connect().await?;
-        crate::distractions::usage_totals::drain_and_flush(
+        crate::usage_totals::drain_and_flush(
             access.config_dir(),
             &pool,
             &vault_id,

@@ -47,7 +47,6 @@ use crate::benchmark::seeded_vault::{
 };
 use crate::collaboration;
 use crate::contacts::requests;
-use crate::distractions::{runtime as distraction_runtime, spool};
 use crate::music::session::runtime as music_runtime;
 use crate::people;
 use crate::people::store::RequestDirection;
@@ -62,6 +61,7 @@ use chrono::{DateTime, Utc};
 use ganbaru_calendar::reads::focus_context;
 use ganbaru_calendar::recurrence::canonical::Window;
 use ganbaru_db::test_support::sql_trace::SqlTrace;
+use ganbaru_distractions_services::{runtime as distraction_runtime, spool};
 use ganbaru_focus_services::{self as focus_runtime, apply_observation_in_transaction};
 use ganbaru_sync_replica::service::test_support::{COMMIT_DEBOUNCE, FALLBACK_INTERVAL, PassEnd};
 use sqlx::SqlitePool;

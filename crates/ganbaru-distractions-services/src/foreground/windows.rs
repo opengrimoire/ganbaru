@@ -95,8 +95,7 @@ fn windows_status_for_window(
 }
 
 #[cfg(windows)]
-pub(in crate::distractions) fn foreground_desktop_app_status()
--> DistractionsForegroundDesktopAppStatus {
+pub fn foreground_desktop_app_status() -> DistractionsForegroundDesktopAppStatus {
     let Some(hwnd) = windows_foreground_window() else {
         return unavailable_foreground_desktop_app_status("no foreground window is active");
     };
@@ -104,7 +103,7 @@ pub(in crate::distractions) fn foreground_desktop_app_status()
 }
 
 #[cfg(windows)]
-pub(in crate::distractions) fn close_current_foreground_desktop_app(
+pub fn close_current_foreground_desktop_app(
     expected: DistractionsForegroundDesktopAppExpectation,
     authorize: &mut dyn FnMut(&DistractionsForegroundDesktopAppStatus) -> Result<(), String>,
 ) -> Result<(), String> {

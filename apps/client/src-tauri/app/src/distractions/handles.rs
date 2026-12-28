@@ -1,10 +1,10 @@
 //! The distraction owner of an app handle, for shell code that keeps one. An app that composes no
 //! owner has nothing to pause and enforces nothing.
 
-use super::rule_store;
-use super::service::DistractionsService;
+use ganbaru_distractions_services::rule_store;
+use ganbaru_distractions_services::service::DistractionsService;
 #[cfg(desktop)]
-use super::usage_totals;
+use ganbaru_distractions_services::usage_totals;
 use tauri::{AppHandle, Manager, Runtime};
 
 /// The distraction owner of this app, or `None` where setup did not compose it.
@@ -69,7 +69,7 @@ pub(crate) fn clear_distractions_enforcement_state<R: Runtime>(
                 .path()
                 .app_config_dir()
                 .map_err(|error| format!("find app config dir: {error}"))?;
-            super::state_files::clear_enforcement_state(&config_dir)
+            ganbaru_distractions_services::state_files::clear_enforcement_state(&config_dir)
         }
     }
 }

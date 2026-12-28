@@ -1,7 +1,7 @@
 use super::*;
 
 #[cfg(target_os = "linux")]
-pub(in crate::distractions) fn is_wayland_session() -> bool {
+pub fn is_wayland_session() -> bool {
     std::env::var("XDG_SESSION_TYPE")
         .map(|value| value.eq_ignore_ascii_case("wayland"))
         .unwrap_or(false)
@@ -9,7 +9,7 @@ pub(in crate::distractions) fn is_wayland_session() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub(in crate::distractions) fn x11_intern_atom<C: x11rb::connection::Connection>(
+pub fn x11_intern_atom<C: x11rb::connection::Connection>(
     conn: &C,
     name: &[u8],
 ) -> Result<u32, String> {
@@ -23,7 +23,7 @@ pub(in crate::distractions) fn x11_intern_atom<C: x11rb::connection::Connection>
 }
 
 #[cfg(target_os = "linux")]
-pub(in crate::distractions) fn x11_property_u32<C: x11rb::connection::Connection>(
+pub fn x11_property_u32<C: x11rb::connection::Connection>(
     conn: &C,
     window: u32,
     property: u32,
@@ -361,8 +361,7 @@ fn wayland_close_active_window(
 }
 
 #[cfg(target_os = "linux")]
-pub(in crate::distractions) fn foreground_desktop_app_status()
--> DistractionsForegroundDesktopAppStatus {
+pub fn foreground_desktop_app_status() -> DistractionsForegroundDesktopAppStatus {
     if is_wayland_session() {
         return wayland_foreground_window_status()
             .unwrap_or_else(unavailable_foreground_desktop_app_status);
@@ -377,7 +376,7 @@ pub(in crate::distractions) fn foreground_desktop_app_status()
 }
 
 #[cfg(target_os = "linux")]
-pub(in crate::distractions) fn close_current_foreground_desktop_app(
+pub fn close_current_foreground_desktop_app(
     expected: DistractionsForegroundDesktopAppExpectation,
     authorize: &mut dyn FnMut(&DistractionsForegroundDesktopAppStatus) -> Result<(), String>,
 ) -> Result<(), String> {

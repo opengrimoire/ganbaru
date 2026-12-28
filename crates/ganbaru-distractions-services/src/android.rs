@@ -14,7 +14,7 @@ mod journal;
 mod projection;
 pub use projection::NotificationCopy;
 #[cfg(target_os = "android")]
-pub(crate) mod runtime;
+pub mod runtime;
 
 #[cfg(target_os = "android")]
 static GUARDIAN_SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -105,7 +105,7 @@ fn normalize_event(mut event: PendingEvent) -> Result<PendingEvent, String> {
     if event.display_name.is_empty() {
         return Err("mobile Distractions display name is required".to_string());
     }
-    if !crate::distractions::limits::is_valid_local_date(&event.local_date) {
+    if !crate::limits::is_valid_local_date(&event.local_date) {
         return Err("mobile Distractions local date is invalid".to_string());
     }
     if event.started_at_ms < 0 || event.occurred_at_ms < 0 {
@@ -217,7 +217,7 @@ async fn synchronize_locked(
     let imported = if events.is_empty() {
         Ok(0)
     } else {
-        let window = crate::distractions::usage_totals::current_usage_date_window();
+        let window = crate::usage_totals::current_usage_date_window();
         match journal::import_journal_batch(&pool, events, &active_vault_id, &window).await {
             Ok(import) => acknowledge_guardian(service, &import.processed_ids)
                 .await
@@ -226,8 +226,7 @@ async fn synchronize_locked(
         }
     };
     // Totals already in the journal flush even when this batch failed, so limits keep holding.
-    let flushed =
-        crate::distractions::usage_totals::flush(&pool, &active_vault_id, &device_id, force).await;
+    let flushed = crate::usage_totals::flush(&pool, &active_vault_id, &device_id, force).await;
     let imported = imported?;
     flushed?;
     Ok(MobileDistractionsSyncResult {
@@ -351,7 +350,7 @@ mod tests {
     /// Guardian source that validates published package names. Kotlin tests do not run in the
     /// Rust gates, so this test reads the source to keep both grammars in step.
     const GUARDIAN_MODELS_SOURCE: &str = include_str!(
-        "../../../../../../crates/ganbaru-mobile-distractions/android/src/main/java/org/opengrimoire/ganbaru/mobile/distractions/DistractionsModels.kt"
+        "../../ganbaru-mobile-distractions/android/src/main/java/org/opengrimoire/ganbaru/mobile/distractions/DistractionsModels.kt"
     );
 
     /// The regular expression that states [`is_android_package_name`]: dotted segments, at least
@@ -424,7 +423,7 @@ mod tests {
         let excluded = canonical_pending_ids(&mut tx, &capture).await.unwrap();
         assert_eq!(excluded, std::collections::HashSet::from(["local".into()]));
         let sources = projection::include_pending(
-            vec![crate::distractions::limits::UsageSourceDay {
+            vec![crate::limits::UsageSourceDay {
                 source_type: "mobile-app".into(),
                 source_key: "com.example.video".into(),
                 local_date: "2026-10-02".into(),

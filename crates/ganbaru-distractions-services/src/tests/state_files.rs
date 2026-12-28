@@ -103,7 +103,7 @@ fn native_phase_rules_are_bounded_by_accepted_phase_event_and_owner_validity() {
         valid_until_ms: 16000,
     };
     let committed = |effect: &CommittedFocusEffect, now_ms: i64| {
-        crate::distractions::state_files::committed_focus_state(effect, now_ms).unwrap()
+        crate::state_files::committed_focus_state(effect, now_ms).unwrap()
     };
     let running = committed(&effect, 1000);
     assert_eq!(

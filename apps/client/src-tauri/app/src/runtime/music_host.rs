@@ -67,7 +67,8 @@ impl MusicSurroundings for AppSurroundings {
 
     fn extension_contact(&self) -> Option<ExtensionContact> {
         let config_dir = self.0.path().app_config_dir().ok()?;
-        let contact = crate::distractions::state_files::last_extension_contact(&config_dir)?;
+        let contact =
+            ganbaru_distractions_services::state_files::last_extension_contact(&config_dir)?;
         Some(ExtensionContact {
             at: contact.at,
             message_type: contact.message_type,

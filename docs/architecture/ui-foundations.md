@@ -144,7 +144,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 
 - Every scrollable panel body fades the edge that has more content beyond it with `scrollEdgeFadeAction`.
 - The fade is a mask. Put it on an inner scroll element, never on the bordered surface.
-- On desktop, a scroll container takes its horizontal padding from `scroll-gutter-px-*`, so a scrollbar does not narrow the content.
+- On desktop, a scroll container takes its scrolling and horizontal padding from `scroll-gutter-px-*`, so the content does not narrow or move when the scrollbar appears.
 - The mobile shell shows no scrollbars. `installMobileScrollFades` applies the fade to every vertical scroll container; use `data-mobile-scroll-fade` for containers styled in a component stylesheet.
 - The Calendar opts out with `data-mobile-scroll-fade-off`, so the fade does not mask the time grid.
 

@@ -6,6 +6,8 @@
 //! [`FocusSurroundings`], which hold every window, sound, and platform call, so this crate has no
 //! window toolkit. A host pauses the owner before it replaces the vault and resumes it afterwards.
 
+#[cfg(desktop)]
+pub mod overlay;
 mod runtime;
 mod surroundings;
 #[cfg(all(desktop, any(test, feature = "test-support")))]

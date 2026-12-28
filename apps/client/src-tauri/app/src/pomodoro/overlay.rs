@@ -1,6 +1,11 @@
 //! Native Focus overlay windows: break, idle, and completion surfaces with focus enforcement.
 
-use serde::{Deserialize, Serialize};
+use ganbaru_focus_services::overlay::{
+    CompletionScope as PomodoroCompletionScope, OverlayColor, OverlayLifecycle, OverlayVisualState,
+    completion_visual_state_from_kind, normalize_break_end_esc_presses,
+    normalize_break_extension_limit,
+};
+use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, window::Color};
 
@@ -121,24 +126,6 @@ enum OverlayKind {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OverlayVisualState {
-    Idle,
-    IdleFailed,
-    BreakCountdown,
-    BreakFinished,
-    EventFinished,
-    DayComplete,
-    WorkweekComplete,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct OverlayColor {
-    red: u8,
-    green: u8,
-    blue: u8,
-}
-
 #[derive(Clone, Serialize)]
 struct PomodoroOverlayStateChangedPayload {
     state: String,
@@ -150,19 +137,17 @@ struct PomodoroOverlayBlockerActionPayload {
     kind: String,
 }
 
-impl OverlayColor {
-    fn tauri(self) -> Color {
-        Color(self.red, self.green, self.blue, 255)
-    }
+fn window_color(color: OverlayColor) -> Color {
+    Color(color.red, color.green, color.blue, 255)
+}
 
-    #[cfg(target_os = "linux")]
-    fn gtk_rgb(self) -> (f64, f64, f64) {
-        (
-            f64::from(self.red) / 255.0,
-            f64::from(self.green) / 255.0,
-            f64::from(self.blue) / 255.0,
-        )
-    }
+#[cfg(target_os = "linux")]
+fn gtk_rgb(color: OverlayColor) -> (f64, f64, f64) {
+    (
+        f64::from(color.red) / 255.0,
+        f64::from(color.green) / 255.0,
+        f64::from(color.blue) / 255.0,
+    )
 }
 
 impl OverlayKind {
@@ -175,72 +160,10 @@ impl OverlayKind {
     }
 }
 
-impl OverlayVisualState {
-    fn from_id(id: &str) -> Result<Self, String> {
-        match id {
-            "idle" => Ok(Self::Idle),
-            "idle_failed" => Ok(Self::IdleFailed),
-            "break_countdown" => Ok(Self::BreakCountdown),
-            "break_finished" => Ok(Self::BreakFinished),
-            "event_finished" => Ok(Self::EventFinished),
-            "day_complete" => Ok(Self::DayComplete),
-            "workweek_complete" => Ok(Self::WorkweekComplete),
-            _ => Err(format!("unknown pomodoro overlay state: {id}")),
-        }
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::IdleFailed => "idle_failed",
-            Self::BreakCountdown => "break_countdown",
-            Self::BreakFinished => "break_finished",
-            Self::EventFinished => "event_finished",
-            Self::DayComplete => "day_complete",
-            Self::WorkweekComplete => "workweek_complete",
-        }
-    }
-
-    fn background_color(self) -> OverlayColor {
-        match self {
-            Self::Idle | Self::IdleFailed => OverlayColor {
-                red: 0xA3,
-                green: 0x37,
-                blue: 0x28,
-            },
-            Self::BreakCountdown => OverlayColor {
-                red: 0x03,
-                green: 0x5B,
-                blue: 0x33,
-            },
-            Self::BreakFinished => OverlayColor {
-                red: 0xEE,
-                green: 0xBA,
-                blue: 0x04,
-            },
-            Self::EventFinished => OverlayColor {
-                red: 0x0E,
-                green: 0x74,
-                blue: 0x90,
-            },
-            Self::DayComplete => OverlayColor {
-                red: 0xEE,
-                green: 0xBA,
-                blue: 0x04,
-            },
-            Self::WorkweekComplete => OverlayColor {
-                red: 0x1D,
-                green: 0x4E,
-                blue: 0xD8,
-            },
-        }
-    }
-}
-
 pub(crate) struct PomodoroOverlayState {
     /// Serializes opening, closing, and repairing the overlay, including main-thread window work.
     lifecycle: Mutex<()>,
-    state: Mutex<OverlayLifecycle>,
+    state: Mutex<OverlayLifecycle<OverlaySession>>,
 }
 
 impl Default for PomodoroOverlayState {
@@ -248,44 +171,6 @@ impl Default for PomodoroOverlayState {
         Self {
             lifecycle: Mutex::new(()),
             state: Mutex::new(OverlayLifecycle::Closed),
-        }
-    }
-}
-
-/// Overlay lifecycle: `Closed` and `Open` alternate until `ShutDown`, which is terminal and
-/// refuses every later overlay.
-enum OverlayLifecycle {
-    Closed,
-    Open(Box<OverlaySession>),
-    ShutDown,
-}
-
-impl OverlayLifecycle {
-    fn session(&self) -> Option<&OverlaySession> {
-        match self {
-            Self::Open(session) => Some(session),
-            Self::Closed | Self::ShutDown => None,
-        }
-    }
-
-    fn session_mut(&mut self) -> Option<&mut OverlaySession> {
-        match self {
-            Self::Open(session) => Some(session),
-            Self::Closed | Self::ShutDown => None,
-        }
-    }
-
-    /// Takes the open session and leaves `Closed`, or `ShutDown` when `shut_down` is set or the
-    /// lifecycle already ended.
-    fn close(&mut self, shut_down: bool) -> Option<OverlaySession> {
-        let next = if shut_down || matches!(self, Self::ShutDown) {
-            Self::ShutDown
-        } else {
-            Self::Closed
-        };
-        match std::mem::replace(self, next) {
-            Self::Open(session) => Some(*session),
-            Self::Closed | Self::ShutDown => None,
         }
     }
 }
@@ -310,7 +195,7 @@ struct OverlaySessionSnapshot {
 }
 
 impl PomodoroOverlayState {
-    fn lock_state(&self) -> std::sync::MutexGuard<'_, OverlayLifecycle> {
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, OverlayLifecycle<OverlaySession>> {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -733,7 +618,7 @@ fn configure_svelte_overlay_window(
     let _ = window.set_fullscreen(false);
     let _ = window.set_position(tauri::LogicalPosition::new(x, y));
     let _ = window.set_size(tauri::LogicalSize::new(width, height));
-    let _ = window.set_background_color(Some(background_color.tauri()));
+    let _ = window.set_background_color(Some(window_color(background_color)));
     let _ = window.set_shadow(false);
     let _ = window.set_fullscreen(true);
     let _ = window.set_always_on_top(true);
@@ -774,7 +659,7 @@ fn build_svelte_overlay_window(
         .focused(focused)
         .fullscreen(false)
         .visible(false)
-        .background_color(background_color.tauri())
+        .background_color(window_color(background_color))
         .build()
         .map_err(|e| format!("create pomodoro overlay window {label}: {e}"))?;
 
@@ -882,7 +767,7 @@ fn build_linux_native_blocker_windows(
         let draw_color = std::rc::Rc::clone(&color);
         window.connect_draw(move |_, cr| {
             let color = draw_color.get();
-            let (red, green, blue) = color.gtk_rgb();
+            let (red, green, blue) = gtk_rgb(color);
             cr.set_source_rgb(red, green, blue);
             let _ = cr.paint();
             gtk::glib::Propagation::Proceed
@@ -1120,33 +1005,6 @@ pub(crate) fn close_pomodoro_overlay(
     overlays.close(&app);
 }
 
-/// Dismiss only the completion surface that supplied this native window's identity.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PomodoroCompletionScope {
-    vault_generation: u64,
-    run_id: String,
-    segment_id: String,
-}
-
-impl PomodoroCompletionScope {
-    fn matches_retained(
-        &self,
-        generation: u64,
-        run_id: Option<&str>,
-        segment_id: Option<&str>,
-    ) -> bool {
-        self.vault_generation > 0
-            && self.vault_generation == generation
-            && !self.run_id.is_empty()
-            && self.run_id.len() <= 128
-            && Some(self.run_id.as_str()) == run_id
-            && !self.segment_id.is_empty()
-            && self.segment_id.len() <= 128
-            && Some(self.segment_id.as_str()) == segment_id
-    }
-}
-
 /// Completion dismissal cannot close an idle warning, break, or newer native run.
 #[tauri::command(async)]
 pub(crate) fn dismiss_pomodoro_completion(
@@ -1211,7 +1069,7 @@ pub(crate) fn set_pomodoro_overlay_state(
 
         for label in labels {
             if let Some(window) = app_for_setup.get_webview_window(&label) {
-                let _ = window.set_background_color(Some(background_color.tauri()));
+                let _ = window.set_background_color(Some(window_color(background_color)));
             }
         }
         Ok(())
@@ -1248,22 +1106,6 @@ pub(crate) fn show_break_overlay(
     )
 }
 
-fn normalize_break_end_esc_presses(value: Option<u32>) -> Option<u32> {
-    match value {
-        Some(1 | 3 | 10 | 20 | 50) => value,
-        Some(_) => Some(10),
-        None => None,
-    }
-}
-
-fn normalize_break_extension_limit(value: Option<u32>) -> Option<u32> {
-    match value {
-        Some(1 | 3 | 5 | 10 | 15) => value,
-        Some(_) => Some(3),
-        None => None,
-    }
-}
-
 pub(crate) fn show_idle_overlay(
     app: tauri::AppHandle,
     idle_seconds: u32,
@@ -1279,15 +1121,6 @@ pub(crate) fn show_idle_overlay(
         block_system_shortcuts,
     )?;
     Ok(true)
-}
-
-fn completion_visual_state_from_kind(kind: &str) -> Result<OverlayVisualState, String> {
-    match kind {
-        "event" => Ok(OverlayVisualState::EventFinished),
-        "day" => Ok(OverlayVisualState::DayComplete),
-        "workweek" => Ok(OverlayVisualState::WorkweekComplete),
-        _ => Err(format!("unknown pomodoro completion kind: {kind}")),
-    }
 }
 
 pub(crate) fn show_pomodoro_completion_overlay(

@@ -15,6 +15,7 @@ pub mod links;
 pub mod local_user;
 pub mod mention_notifications;
 pub mod models;
+pub mod navigation_places;
 pub mod page_history;
 pub mod page_lifecycle;
 pub mod page_property_storage;

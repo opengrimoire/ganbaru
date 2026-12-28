@@ -3,16 +3,13 @@ use tauri::{AppHandle, Runtime};
 
 pub use ganbaru_notes::project_history::{
     NotesHistoricalPageDto, NotesHistoryRetentionImpactDto, NotesMutationResultDto,
-    NotesProjectHistoryRestorePlanDto, NotesProjectHistoryScheduleDto, NotesProjectHistoryTreeDto,
-    NotesProjectHistoryVersionDto, NotesProjectHistoryVersionListDto,
-};
-pub(crate) use ganbaru_notes::project_history::{
-    ensure_page_baseline_for_mutation, mutation_result,
+    NotesProjectHistoryRestorePlanDto, NotesProjectHistoryTreeDto, NotesProjectHistoryVersionDto,
+    NotesProjectHistoryVersionListDto,
 };
 
 pub mod commands {
     use super::*;
-    use crate::notes::guard::{self, Item, NoteWrite};
+    use ganbaru_notes::guarded;
 
     #[tauri::command]
     pub async fn notes_preview_project_history_restore<R: Runtime>(
@@ -36,12 +33,7 @@ pub mod commands {
         version_id: String,
     ) -> Result<NotesProjectHistoryVersionDto, String> {
         let pool = connect_notes(app, db_url).await?;
-        let project = [Item::project(&project_id)];
-        guard::require(&pool, &project, NoteWrite::Content).await?;
-        ganbaru_notes::project_history::commands::notes_restore_project_history_version(
-            &pool, project_id, version_id,
-        )
-        .await
+        guarded::history::restore_project_history_version(&pool, &project_id, &version_id).await
     }
 }
 
@@ -143,14 +135,5 @@ pub mod schedule {
             &pool, project_id,
         )
         .await
-    }
-
-    #[tauri::command]
-    pub async fn notes_flush_due_project_history<R: Runtime>(
-        app: AppHandle<R>,
-        db_url: String,
-    ) -> Result<NotesProjectHistoryScheduleDto, String> {
-        let pool = connect_notes(app, db_url).await?;
-        ganbaru_notes::project_history::schedule::notes_flush_due_project_history(&pool).await
     }
 }

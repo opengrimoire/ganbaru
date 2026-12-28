@@ -3,6 +3,8 @@
 //! Each owner that runs on a timer is driven through one simulated hour: the Focus owner with
 //! its activity probes, the distraction owner, the Music session owner, the sync service,
 //! contact request polling, the collaboration mailbox pass, and the automatic backup scheduler.
+//! The job timers (`runtime/job_timers.rs`) sleep until due work and never poll, so a vault
+//! without due work gives them no row. The Notes history timer still has its maintenance pass.
 //! The ledger owns the clock. It wakes the owners in time order at the intervals their own
 //! modules export, runs the vault work of that wake for real, and counts it. Nothing sleeps.
 //!

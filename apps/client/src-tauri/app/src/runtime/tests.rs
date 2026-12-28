@@ -77,7 +77,6 @@ fn mobile_runtime_registers_portable_core_commands() {
         "music::session::runtime::music_session_acknowledge",
         "music::session::runtime::music_session_unsubscribe",
         "quick_notes::quick_notes_list",
-        "quick_notes::quick_notes_purge_expired_trash",
         "quick_notes::quick_notes_save_checklist",
         "quick_notes::quick_notes_add_reminder",
         "quick_notes::quick_notes_remove_reminder",

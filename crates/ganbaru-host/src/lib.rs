@@ -134,6 +134,7 @@ impl Host {
     #[cfg(desktop)]
     pub fn start(&self) {
         background::start(&self.chat);
+        self.chat.store().scheduled_dispatch().start();
     }
 
     /// Pauses every service and keeps the vault closed until the returned value finishes or drops.
@@ -183,6 +184,23 @@ fn participant(
             ganbaru_chat_services::terminal::transition_participant(move || {
                 Some(workspaces.clone())
             })
+        }
+        #[cfg(desktop)]
+        TransitionOwner::Sync => {
+            let paused = chat.store().scheduled_dispatch().clone();
+            let resumed = paused.clone();
+            TransitionParticipant::default()
+                .on_pause(move || {
+                    let timer = paused.clone();
+                    async move {
+                        timer.pause().await;
+                        Ok(())
+                    }
+                })
+                .on_resume(move || {
+                    resumed.resume();
+                    Ok(())
+                })
         }
         _ => TransitionParticipant::default(),
     }

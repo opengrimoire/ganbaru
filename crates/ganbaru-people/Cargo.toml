@@ -21,14 +21,18 @@ workspace = true
 [dependencies]
 base64 = { workspace = true }
 chrono = { workspace = true }
+ganbaru-atomic-files = { workspace = true }
 ganbaru-collaboration = { workspace = true }
 ganbaru-contacts = { workspace = true }
+ganbaru-image-metadata = { workspace = true }
+ganbaru-notes = { workspace = true }
 ganbaru-sync = { workspace = true }
 ganbaru-sync-contracts = { workspace = true }
 ganbaru-sync-network = { workspace = true }
 ganbaru-vault = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
 

@@ -46,8 +46,19 @@ fn raise_window_for_second_launch(app: &tauri::AppHandle) {
 /// longer than the reveal fallback, finds it on screen already, and showing it again would hide a
 /// WebView that is painting, which can leave the window on its last frame. A window the user closed
 /// to the tray also stays there.
+///
+/// The page calls this once its first content is ready, so the timed work of the vault starts here.
 #[tauri::command]
 fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Result<(), String> {
+    let revealed = show_revealed_main_window(&app, background);
+    super::job_timers::start(&app);
+    revealed
+}
+
+fn show_revealed_main_window(
+    app: &tauri::AppHandle,
+    background: Option<[u8; 3]>,
+) -> Result<(), String> {
     use std::sync::atomic::Ordering;
 
     let window = app
@@ -63,7 +74,7 @@ fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Res
         MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
         return Ok(());
     }
-    show_initialized_main_window(&app, &window)?;
+    show_initialized_main_window(app, &window)?;
     MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
     window.set_focus().map_err(|error| error.to_string())
 }
@@ -274,9 +285,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(Arc::<vault::preferences::PreferencesState>::default())
         .manage(sync::lan::pairing::PairingManager::default())
         .manage(super::peers_host::events::SyncSubscribers::default())
-        .manage(notes::notion_api_import::NotionApiImportCancellations::default())
+        .manage(
+            ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
+        )
         .manage(ganbaru_navigation::NavigationSessions::default())
-        .manage(calendar::import::PickedIcsFiles::default())
+        .manage(ganbaru_calendar::ics::PickedIcsFiles::default())
         .manage(sound_effects::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
         .manage(music::player::MediaPlayerState::default())
@@ -292,6 +305,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                     api.prevent_close();
                     overlays.focus(window);
                 }
+            }
+            tauri::WindowEvent::Focused(true) if window.label() == "main" => {
+                super::job_timers::wake(window.app_handle());
             }
             tauri::WindowEvent::Destroyed => {
                 music::media_server::release_window_media(window);
@@ -464,7 +480,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::commands::organization::chat_retry_scheduled_message,
             chat::commands::organization::chat_update_scheduled_message,
             chat::commands::organization::chat_send_scheduled_message_now,
-            chat::commands::organization::chat_dispatch_due_scheduled_messages,
             chat::commands::quiet_periods::chat_read_quiet_periods,
             chat::commands::quiet_periods::chat_save_quiet_periods,
             chat::commands::quiet_periods::chat_read_quiet_state,
@@ -918,7 +933,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::notes_restore_page_history_snapshot,
             notes::notes_copy_page_history_blocks,
             notes::project_history::schedule::notes_initialize_project_history,
-            notes::project_history::schedule::notes_flush_due_project_history,
             notes::project_history::reads::notes_list_project_history_versions,
             notes::project_history::reads::notes_load_project_history_tree,
             notes::project_history::reads::notes_load_project_history_page,
@@ -1034,7 +1048,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_restore,
             quick_notes::quick_notes_delete_permanently,
             quick_notes::quick_notes_empty_trash,
-            quick_notes::quick_notes_purge_expired_trash,
             quick_notes::quick_notes_list_tags,
             quick_notes::quick_notes_create_tag,
             quick_notes::quick_notes_update_tag,
@@ -1212,6 +1225,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             super::vault_participants::register(app.handle());
             super::sync_domains::register(app.handle());
             super::domain_events::register(app.handle());
+            super::job_timers::register(app.handle());
             super::listen_for_preference_changes(app.handle());
             app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
             super::peers_host::load_pairing(app.handle());
@@ -1301,6 +1315,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                     "Pomodoro overlay remained active during an exit request that cannot be delayed"
                 );
             }
+            tauri::async_runtime::block_on(super::job_timers::finish(app_handle));
             tauri::async_runtime::block_on(chat::background::stop_agents(
                 chat::handles::runs(app_handle),
                 std::time::Duration::from_secs(4),
@@ -1362,7 +1377,6 @@ mod tests {
         ));
         for command in [
             "notes::project_history::schedule::notes_initialize_project_history",
-            "notes::project_history::schedule::notes_flush_due_project_history",
             "notes::project_history::reads::notes_list_project_history_versions",
             "notes::project_history::reads::notes_load_project_history_tree",
             "notes::project_history::reads::notes_load_project_history_page",

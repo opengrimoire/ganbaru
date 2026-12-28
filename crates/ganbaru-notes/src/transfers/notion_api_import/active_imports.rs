@@ -1,4 +1,6 @@
-use ganbaru_notes::transfers::notion_api_import::{NotionImportCancellation, validate_import_id};
+//! Stop signals of the running Notion API imports of one host, addressed by import id.
+
+use super::{NotionImportCancellation, validate_import_id};
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -12,8 +14,21 @@ pub struct NotionApiImportCancellations {
 }
 
 impl NotionApiImportCancellations {
+    /// The stop signal of an import that starts now. One with an id can be stopped by it until the
+    /// returned value drops; one without an id runs to its end.
+    pub fn start(&self, import_id: Option<&str>) -> Result<RegisteredNotionImport<'_>, String> {
+        match import_id {
+            Some(import_id) => self.register(import_id),
+            None => Ok(RegisteredNotionImport {
+                registry: self,
+                import_id: None,
+                cancellation: NotionImportCancellation::new(),
+            }),
+        }
+    }
+
     /// Registers a running import; the returned guard removes it when the import ends.
-    pub(crate) fn register(&self, import_id: &str) -> Result<RegisteredNotionImport<'_>, String> {
+    fn register(&self, import_id: &str) -> Result<RegisteredNotionImport<'_>, String> {
         let import_id = validate_import_id(import_id)?.to_string();
         let mut active = self.lock();
         if active.contains_key(&import_id) {
@@ -26,13 +41,13 @@ impl NotionApiImportCancellations {
         active.insert(import_id.clone(), cancellation.clone());
         Ok(RegisteredNotionImport {
             registry: self,
-            import_id,
+            import_id: Some(import_id),
             cancellation,
         })
     }
 
     /// Signals the import to stop; `false` when no import with this ID is running.
-    pub(crate) fn cancel(&self, import_id: &str) -> Result<bool, String> {
+    pub fn cancel(&self, import_id: &str) -> Result<bool, String> {
         let import_id = validate_import_id(import_id)?;
         let Some(cancellation) = self.lock().get(import_id).cloned() else {
             return Ok(false);
@@ -46,22 +61,25 @@ impl NotionApiImportCancellations {
     }
 }
 
-/// Registration of one running import, removed on every exit path when dropped.
-pub(crate) struct RegisteredNotionImport<'a> {
+/// One running import, removed from the registry on every exit path when dropped.
+pub struct RegisteredNotionImport<'a> {
     registry: &'a NotionApiImportCancellations,
-    import_id: String,
+    import_id: Option<String>,
     cancellation: NotionImportCancellation,
 }
 
 impl RegisteredNotionImport<'_> {
-    pub(crate) fn cancellation(&self) -> &NotionImportCancellation {
+    /// The signal the import watches.
+    pub fn cancellation(&self) -> &NotionImportCancellation {
         &self.cancellation
     }
 }
 
 impl Drop for RegisteredNotionImport<'_> {
     fn drop(&mut self) {
-        self.registry.lock().remove(&self.import_id);
+        if let Some(import_id) = &self.import_id {
+            self.registry.lock().remove(import_id);
+        }
     }
 }
 
@@ -80,6 +98,18 @@ mod tests {
         drop(registered);
         assert!(!imports.cancel("import-1").unwrap());
         assert!(imports.register("import-1").is_ok());
+    }
+
+    #[test]
+    fn an_import_without_an_id_runs_beside_every_other_and_removes_none() {
+        let imports = NotionApiImportCancellations::default();
+        let addressed = imports.start(Some("import-1")).unwrap();
+        let unaddressed = imports.start(None).unwrap();
+        assert!(imports.cancel("import-1").unwrap());
+        assert!(addressed.cancellation().is_canceled());
+        assert!(!unaddressed.cancellation().is_canceled());
+        drop(unaddressed);
+        assert!(imports.cancel("import-1").unwrap());
     }
 
     #[test]

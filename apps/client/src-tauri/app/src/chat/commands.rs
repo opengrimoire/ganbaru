@@ -38,8 +38,11 @@ pub mod secrets;
 pub mod send_commands;
 #[cfg(desktop)]
 pub mod settings_commands;
+// Mobile registers provider-free settings under the same command path as desktop.
 #[cfg(mobile)]
 pub mod settings_commands_mobile;
+#[cfg(mobile)]
+pub use settings_commands_mobile as settings_commands;
 #[cfg(desktop)]
 pub mod source_control;
 #[cfg(desktop)]

@@ -87,7 +87,8 @@ fn participant(app: &AppHandle, owner: TransitionOwner) -> TransitionParticipant
     }
 }
 
-/// Sync also seals the changes made before the pause, once nothing else can write.
+/// The timed work of the vault pauses and resumes together with sync. Sync also seals the changes
+/// made before the pause, once nothing else can write.
 fn sync(app: &AppHandle) -> TransitionParticipant {
     let (planning, pausing, resuming) = (app.clone(), app.clone(), app.clone());
     TransitionParticipant::default()
@@ -105,13 +106,17 @@ fn sync(app: &AppHandle) -> TransitionParticipant {
         .on_pause(move || {
             let app = pausing.clone();
             async move {
-                match try_sync(&app) {
-                    Some(peers) => crate::sync::stop_for_vault_replacement(peers).await,
-                    None => Ok(()),
-                }
+                let ((), sync) = tokio::join!(super::job_timers::pause(&app), async {
+                    match try_sync(&app) {
+                        Some(peers) => crate::sync::stop_for_vault_replacement(peers).await,
+                        None => Ok(()),
+                    }
+                });
+                sync
             }
         })
         .on_resume(move || {
+            super::job_timers::resume(&resuming);
             try_sync(&resuming).map_or(Ok(()), crate::sync::resume_after_vault_replacement)
         })
 }

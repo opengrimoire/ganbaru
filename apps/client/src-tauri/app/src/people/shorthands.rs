@@ -1,9 +1,7 @@
 //! Shorthands that resolve the local person of an app handle.
 
-use ganbaru_people::ContactsError;
 use ganbaru_people::identity::LocalPerson;
 use ganbaru_people::keys::{self, PersonKeyStore};
-use ganbaru_people::profile::{self, CardProfile};
 use ganbaru_sync_network::pairing::PairingManager;
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -34,11 +32,4 @@ pub(crate) async fn connect_with_identity<R: Runtime>(
     db_url: String,
 ) -> Result<SqlitePool, String> {
     local_person(&app)?.connect(&db_url).await
-}
-
-/// Reads the card profile of this app's active vault.
-pub(crate) async fn read_profile<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<CardProfile, ContactsError> {
-    profile::read_profile(&crate::vault::preference_service(app)?).await
 }

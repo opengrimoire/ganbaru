@@ -8,7 +8,9 @@
 mod card_nonce;
 pub mod identity;
 pub mod keys;
+pub mod notes;
 pub mod profile;
+pub mod profile_images;
 pub mod sources;
 pub mod store;
 

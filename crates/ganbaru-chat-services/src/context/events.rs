@@ -2,7 +2,7 @@
 
 use crate::terminal::ChatTerminalRead;
 use crate::workspace::observer::ChatWorkspaceChangeBatch;
-use ganbaru_chat_contracts::models::ChatChangeNotification;
+use ganbaru_chat_contracts::models::{ChatChangeNotification, ChatScheduledMessageDispatchRead};
 
 /// A committed change that views follow.
 #[derive(Clone, Copy, Debug)]
@@ -11,6 +11,8 @@ pub enum ChatEvent<'a> {
     ThreadChanged(&'a ChatChangeNotification),
     /// Organizational rows changed for work without a thread.
     OrganizationChanged,
+    /// Scheduled messages were sent, skipped, or failed.
+    ScheduledMessagesDispatched(&'a ChatScheduledMessageDispatchRead),
     /// The recorded use, limits, or readiness of a provider changed.
     ProviderActivity,
     /// A terminal exited.

@@ -40,9 +40,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 .clone(),
         )
         .manage(super::peers_host::events::SyncSubscribers::default())
-        .manage(notes::notion_api_import::NotionApiImportCancellations::default())
+        .manage(
+            ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
+        )
         .manage(ganbaru_navigation::NavigationSessions::default())
-        .manage(calendar::import::PickedIcsFiles::default())
+        .manage(ganbaru_calendar::ics::PickedIcsFiles::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_default_location,
             vault::vault_use_default,
@@ -143,7 +145,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::commands::organization::chat_retry_scheduled_message,
             chat::commands::organization::chat_update_scheduled_message,
             chat::commands::organization::chat_send_scheduled_message_now,
-            chat::commands::organization::chat_dispatch_due_scheduled_messages,
             chat::commands::quiet_periods::chat_read_quiet_periods,
             chat::commands::quiet_periods::chat_save_quiet_periods,
             chat::commands::quiet_periods::chat_read_quiet_state,
@@ -455,7 +456,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::notes_restore_page_history_snapshot,
             notes::notes_copy_page_history_blocks,
             notes::project_history::schedule::notes_initialize_project_history,
-            notes::project_history::schedule::notes_flush_due_project_history,
             notes::project_history::reads::notes_list_project_history_versions,
             notes::project_history::reads::notes_load_project_history_tree,
             notes::project_history::reads::notes_load_project_history_page,
@@ -567,7 +567,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_restore,
             quick_notes::quick_notes_delete_permanently,
             quick_notes::quick_notes_empty_trash,
-            quick_notes::quick_notes_purge_expired_trash,
             quick_notes::quick_notes_list_tags,
             quick_notes::quick_notes_create_tag,
             quick_notes::quick_notes_update_tag,
@@ -719,6 +718,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::icons::projects_icon_save_image_data_url,
             projects::icons::projects_icon_asset_data_url,
             projects::icons::projects_icon_delete_assets_if_unreferenced,
+            #[cfg(mobile)]
+            super::job_timers::start_job_timers,
             crate::view_snapshot::view_snapshot,
             themes::themes_load_all,
             themes::themes_insert,
@@ -734,6 +735,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             super::vault_participants::register(app.handle());
             super::sync_domains::register(app.handle());
             super::domain_events::register(app.handle());
+            super::job_timers::register(app.handle());
             super::listen_for_preference_changes(app.handle());
             app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
             super::peers_host::load_pairing(app.handle());
@@ -780,6 +782,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 peers.runtime().sync_now();
             }
             crate::distractions::android::runtime::resumed(_app);
+            super::job_timers::enter_foreground(_app);
         }
         // Moving to the background forces this device's usage totals into the vault, because
         // Android may end the process without an exit event.
@@ -791,6 +794,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 ..
             }
         ) {
+            super::job_timers::enter_background(_app);
             let app = _app.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = crate::distractions::android::drain_and_flush_usage(app).await {

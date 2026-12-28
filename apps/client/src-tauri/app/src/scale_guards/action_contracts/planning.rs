@@ -6,7 +6,7 @@ use crate::pomodoro::{
     FocusExecutionContext, FocusExecutionSnapshot, FocusObservation, FocusPlatform,
     focus_apply_observation_tx, focus_read_execution_snapshot, focus_read_execution_snapshot_tx,
 };
-use crate::projects::guard;
+
 use crate::scale_guards::actions::{
     TaskViewQuery, calendar_window_request, done, next_cursor, task_view_request, week_view,
 };
@@ -19,6 +19,7 @@ use ganbaru_calendar::events::scope::DeviceDate;
 use ganbaru_calendar::reads::native_window::{self, NativeCalendarWindow, WindowPurpose};
 use ganbaru_calendar::recurrence::canonical::Window;
 use ganbaru_projects::ProjectOptionalDataKind;
+use ganbaru_projects::guard;
 use ganbaru_projects::reorder::{ProjectReorderRequest, ReorderItem, TaskOrderAxis, reorder_item};
 use ganbaru_projects::shared_writes::SharedWrite;
 use ganbaru_projects::task_bulk::{

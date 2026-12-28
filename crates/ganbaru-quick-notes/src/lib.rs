@@ -22,6 +22,7 @@ mod order;
 pub mod recordings;
 mod reminders;
 pub mod tags;
+pub mod vault_files;
 
 use checklist::{Checklist, load_checklists};
 pub use checklist::{
@@ -512,9 +513,10 @@ pub async fn load_note_from_pool(pool: &SqlitePool, id: &str) -> Result<QuickNot
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickNotesTrashPurge {
-    purged: u64,
+    /// How many notes the pass deleted.
+    pub purged: u64,
     /// When the oldest remaining trashed note expires.
-    next_purge_at: Option<String>,
+    pub next_purge_at: Option<String>,
 }
 
 /// Deletes trash past its retention and reports when the oldest remaining trash expires.

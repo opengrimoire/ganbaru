@@ -33,6 +33,6 @@ pub async fn projects_resolve_conflict<R: Runtime>(
     let vault_id = crate::vault::active_vault_id(&app)?;
     let now_ms = ganbaru_sync_replica::now_ms()?;
     let pool = connect_sqlite(app, db_url).await?;
-    super::guard::require_request(&pool, &resolution).await?;
-    ganbaru_projects::conflicts::resolve_from_pool(&pool, &vault_id, resolution, now_ms).await
+    ganbaru_projects::guarded::projects::resolve_conflict(&pool, &vault_id, resolution, now_ms)
+        .await
 }

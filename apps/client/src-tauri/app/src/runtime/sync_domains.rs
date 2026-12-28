@@ -31,11 +31,11 @@ pub(crate) static SYNC_DOMAINS: SyncDomains = SyncDomains {
         ),
         (
             &ICON_CLASS,
-            crate::projects::icons::check_synced_project_icon,
+            ganbaru_projects::icon_files::check_synced_project_icon,
         ),
         (
             &PROFILE_CLASS,
-            crate::profile_images::check_synced_profile_image,
+            ganbaru_people::profile_images::check_synced_profile_image,
         ),
         (
             &PAGE_ICONS_CLASS,
@@ -87,7 +87,10 @@ impl AppliedReactions for DomainReactions {
         crate::distractions::rule_store::on_sync_changes(&self.0, tables);
         if let Some(store) = crate::chat::handles::try_store(&self.0) {
             crate::chat::authority_epoch::on_sync_changes(store, tables);
+            #[cfg(desktop)]
+            crate::chat::scheduled_dispatch::on_sync_changes(store, tables);
         }
+        crate::quick_notes::trash_purge::on_sync_changes(&self.0, tables);
         #[cfg(desktop)]
         if let Some(peers) = crate::peers::handles::try_collaboration(&self.0) {
             crate::collaboration::on_sync_changes(peers, tables);

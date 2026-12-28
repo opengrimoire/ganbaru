@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { workManagerForegroundServiceFailures } from "../bundle-contracts/android-work-manager.mjs";
+import { pluginInvokeArgFailures } from "./android-invoke-args.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const clientDir = path.resolve(scriptDir, "..", "..");
@@ -436,6 +437,8 @@ if (countText(manifest, "<uses-permission ") !== 4) {
 failures.push(
   ...(await workManagerForegroundServiceFailures(manifest, path.join(androidDir, "app", "build"))),
 );
+// Release minification renames a plugin argument class without the annotation, which rejects its command.
+failures.push(...(await pluginInvokeArgFailures(path.resolve(clientDir, "..", "..", "crates"))));
 
 requireText(
   mobileSyncManifest,

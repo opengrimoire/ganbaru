@@ -63,6 +63,7 @@ internal class QuickNoteReminderBatchArgs {
   var reminders: List<QuickNoteReminderArgs> = listOf()
 }
 
+@InvokeArg
 internal class PomodoroNotificationPhaseArgs {
   lateinit var id: String
   lateinit var phase: String
@@ -71,6 +72,7 @@ internal class PomodoroNotificationPhaseArgs {
   var endsAtEpochMs: Long = 0
 }
 
+@InvokeArg
 internal class PomodoroNotificationCopyArgs {
   lateinit var channelName: String
   lateinit var channelDescription: String
@@ -86,6 +88,7 @@ internal class PomodoroNotificationCopyArgs {
   lateinit var sessionCompleteText: String
 }
 
+@InvokeArg
 internal class PomodoroNotificationStateArgs {
   lateinit var runId: String
   lateinit var eventId: String
@@ -122,6 +125,7 @@ internal class FocusNotificationCopyArgs {
   var processNonce: Long = 0
 }
 
+@InvokeArg
 internal class PomodoroReminderArgs {
   lateinit var id: String
   lateinit var eventId: String

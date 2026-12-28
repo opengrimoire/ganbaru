@@ -4,14 +4,20 @@
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 
+mod legacy_names;
+
 const MAX_ZONE_NAME_BYTES: usize = 255;
 
 /// Resolve an explicit home zone without silently substituting the device zone.
+///
+/// A former IANA name resolves even when the system installs only current names.
 pub fn zone(name: &str) -> Result<TimeZone, String> {
     if name.is_empty() || name.len() > MAX_ZONE_NAME_BYTES {
         return Err("Calendar timezone name is empty or exceeds its size limit".into());
     }
-    TimeZone::get(name).map_err(|error| format!("unsupported Calendar timezone {name}: {error}"))
+    TimeZone::get(name)
+        .or_else(|error| legacy_names::current_name(name).map_or(Err(error), TimeZone::get))
+        .map_err(|error| format!("unsupported Calendar timezone {name}: {error}"))
 }
 
 /// Capture the native device zone once for one decision; detection failure is explicit.

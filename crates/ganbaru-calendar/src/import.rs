@@ -22,8 +22,8 @@ pub(crate) const MAX_ICALENDAR_COMPONENT_DEPTH: usize = 32;
 /// Total bytes of preserved component jCal one import may store; each component carries only its own
 /// properties, so this stays proportional to the source file.
 const MAX_PRESERVED_JCAL_BYTES: usize = 64 * 1024 * 1024;
-/// Most events one import may carry, five times the 50,000 components the frontend parser accepts
-/// from one file.
+/// Most events one import may carry, five times the 50,000 components the reader accepts from
+/// one file.
 const MAX_IMPORT_EVENTS: usize = 250_000;
 /// Most attendees one imported event may carry before it is skipped with a warning.
 const MAX_IMPORT_EVENT_ATTENDEES: usize = 10_000;
@@ -38,131 +38,131 @@ const MAX_IMPORT_EVENT_DATES: usize = 50_000;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarBulkImportPayload {
-    target_calendar_id: String,
-    now: String,
+    pub(crate) target_calendar_id: String,
+    pub(crate) now: String,
     #[serde(default)]
-    preservation: Option<CalendarImportPreservation>,
-    events: Vec<CalendarImportEvent>,
+    pub(crate) preservation: Option<CalendarImportPreservation>,
+    pub(crate) events: Vec<CalendarImportEvent>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CalendarImportPreservation {
-    source_kind: String,
-    source_name: String,
-    source_fingerprint: String,
-    objects: Vec<CalendarImportPreservedObject>,
+pub(crate) struct CalendarImportPreservation {
+    pub(crate) source_kind: String,
+    pub(crate) source_name: String,
+    pub(crate) source_fingerprint: String,
+    pub(crate) objects: Vec<CalendarImportPreservedObject>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CalendarImportPreservedObject {
-    id: String,
-    prodid: Option<String>,
-    version: Option<String>,
-    method: Option<String>,
-    calendar_scale: Option<String>,
-    raw_jcal: String,
-    diagnostics: String,
-    components: Vec<CalendarImportPreservedComponent>,
+pub(crate) struct CalendarImportPreservedObject {
+    pub(crate) id: String,
+    pub(crate) prodid: Option<String>,
+    pub(crate) version: Option<String>,
+    pub(crate) method: Option<String>,
+    pub(crate) calendar_scale: Option<String>,
+    pub(crate) raw_jcal: String,
+    pub(crate) diagnostics: String,
+    pub(crate) components: Vec<CalendarImportPreservedComponent>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CalendarImportPreservedComponent {
-    id: String,
-    component_type: String,
-    uid: Option<String>,
-    recurrence_id: Option<String>,
-    recurrence_id_value_type: Option<String>,
-    sequence: Option<i64>,
-    dtstart_key: Option<String>,
-    raw_jcal: String,
-    preservation_status: String,
-    projection_warnings: String,
-    components: Vec<CalendarImportPreservedComponent>,
+pub(crate) struct CalendarImportPreservedComponent {
+    pub(crate) id: String,
+    pub(crate) component_type: String,
+    pub(crate) uid: Option<String>,
+    pub(crate) recurrence_id: Option<String>,
+    pub(crate) recurrence_id_value_type: Option<String>,
+    pub(crate) sequence: Option<i64>,
+    pub(crate) dtstart_key: Option<String>,
+    pub(crate) raw_jcal: String,
+    pub(crate) preservation_status: String,
+    pub(crate) projection_warnings: String,
+    pub(crate) components: Vec<CalendarImportPreservedComponent>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CalendarImportEvent {
-    candidate_id: String,
-    icalendar_component_id: Option<String>,
-    title: String,
-    start_time: String,
-    end_time: String,
-    timezone: String,
-    color: Option<i64>,
-    description: String,
-    rrule: Option<String>,
-    notifications: Option<String>,
-    exceptions: Option<String>,
-    repeat_until: Option<String>,
-    all_day: bool,
-    location: String,
-    url: String,
-    transparency: String,
-    status: String,
-    source_uid: Option<String>,
-    visibility: String,
-    priority: Option<i64>,
-    categories: Option<String>,
-    geo: Option<String>,
-    sequence: i64,
-    rdate: Option<String>,
-    extended_properties: Option<String>,
-    organizer: Option<String>,
-    meeting_enabled: bool,
-    guest_can_modify: bool,
-    guest_can_invite_others: bool,
-    guest_can_see_other_guests: bool,
-    attendees: Vec<CalendarImportAttendee>,
-    alarms: Vec<CalendarImportAlarm>,
-    overrides: Vec<CalendarImportOverride>,
+pub(crate) struct CalendarImportEvent {
+    pub(crate) candidate_id: String,
+    pub(crate) icalendar_component_id: Option<String>,
+    pub(crate) title: String,
+    pub(crate) start_time: String,
+    pub(crate) end_time: String,
+    pub(crate) timezone: String,
+    pub(crate) color: Option<i64>,
+    pub(crate) description: String,
+    pub(crate) rrule: Option<String>,
+    pub(crate) notifications: Option<String>,
+    pub(crate) exceptions: Option<String>,
+    pub(crate) repeat_until: Option<String>,
+    pub(crate) all_day: bool,
+    pub(crate) location: String,
+    pub(crate) url: String,
+    pub(crate) transparency: String,
+    pub(crate) status: String,
+    pub(crate) source_uid: Option<String>,
+    pub(crate) visibility: String,
+    pub(crate) priority: Option<i64>,
+    pub(crate) categories: Option<String>,
+    pub(crate) geo: Option<String>,
+    pub(crate) sequence: i64,
+    pub(crate) rdate: Option<String>,
+    pub(crate) extended_properties: Option<String>,
+    pub(crate) organizer: Option<String>,
+    pub(crate) meeting_enabled: bool,
+    pub(crate) guest_can_modify: bool,
+    pub(crate) guest_can_invite_others: bool,
+    pub(crate) guest_can_see_other_guests: bool,
+    pub(crate) attendees: Vec<CalendarImportAttendee>,
+    pub(crate) alarms: Vec<CalendarImportAlarm>,
+    pub(crate) overrides: Vec<CalendarImportOverride>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CalendarImportAttendee {
-    id: String,
-    icalendar_component_id: Option<String>,
-    icalendar_property_index: Option<i64>,
-    name: Option<String>,
-    email: String,
-    role: String,
-    status: String,
-    rsvp: bool,
+pub(crate) struct CalendarImportAttendee {
+    pub(crate) id: String,
+    pub(crate) icalendar_component_id: Option<String>,
+    pub(crate) icalendar_property_index: Option<i64>,
+    pub(crate) name: Option<String>,
+    pub(crate) email: String,
+    pub(crate) role: String,
+    pub(crate) status: String,
+    pub(crate) rsvp: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CalendarImportAlarm {
-    id: String,
-    icalendar_component_id: Option<String>,
-    action: String,
-    trigger_type: String,
-    trigger_value: String,
-    description: Option<String>,
+pub(crate) struct CalendarImportAlarm {
+    pub(crate) id: String,
+    pub(crate) icalendar_component_id: Option<String>,
+    pub(crate) action: String,
+    pub(crate) trigger_type: String,
+    pub(crate) trigger_value: String,
+    pub(crate) description: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CalendarImportOverride {
-    id: String,
-    icalendar_component_id: Option<String>,
-    recurrence_id: String,
-    recurrence_range: Option<String>,
-    title: Option<String>,
-    start_time: Option<String>,
-    end_time: Option<String>,
-    description: Option<String>,
-    location: Option<String>,
-    url: Option<String>,
-    color: Option<i64>,
-    status: Option<String>,
-    transparency: Option<String>,
-    visibility: Option<String>,
-    extended_properties: Option<String>,
+pub(crate) struct CalendarImportOverride {
+    pub(crate) id: String,
+    pub(crate) icalendar_component_id: Option<String>,
+    pub(crate) recurrence_id: String,
+    pub(crate) recurrence_range: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) start_time: Option<String>,
+    pub(crate) end_time: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) location: Option<String>,
+    pub(crate) url: Option<String>,
+    pub(crate) color: Option<i64>,
+    pub(crate) status: Option<String>,
+    pub(crate) transparency: Option<String>,
+    pub(crate) visibility: Option<String>,
+    pub(crate) extended_properties: Option<String>,
 }
 
 #[derive(Deserialize)]

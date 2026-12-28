@@ -3,9 +3,7 @@
 #[cfg(any(test, mobile))]
 use ganbaru_calendar::reads::CalendarNotificationSchedulerRows;
 use ganbaru_calendar::reads::native_window::{NativeCalendarWindow, NativeWindowRequest};
-use ganbaru_calendar::reads::{
-    CalendarExportSnapshot, CalendarFullEventRows, CalendarPanelEventRows, CalendarWindowRows,
-};
+use ganbaru_calendar::reads::{CalendarFullEventRows, CalendarPanelEventRows, CalendarWindowRows};
 use tauri::{AppHandle, Runtime};
 
 use crate::db::connect_sqlite;
@@ -41,17 +39,6 @@ pub async fn calendar_load_native_notification_window<R: Runtime>(
 ) -> Result<NativeCalendarWindow, String> {
     let pool = connect_sqlite(app, db_url).await?;
     ganbaru_calendar::reads::load_native_notification_window(&pool, request).await
-}
-
-/// Return one bounded, consistent Calendar export snapshot from the active vault.
-#[tauri::command]
-pub async fn calendar_load_export_snapshot<R: Runtime>(
-    app: AppHandle<R>,
-    db_url: String,
-    calendar_id: String,
-) -> Result<CalendarExportSnapshot, String> {
-    let pool = connect_sqlite(app, db_url).await?;
-    ganbaru_calendar::reads::load_export_snapshot(&pool, calendar_id).await
 }
 
 /// Load the stored events and overrides that intersect one render window.

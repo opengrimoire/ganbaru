@@ -4,7 +4,7 @@
   import Download from "@lucide/svelte/icons/download";
   import Trash2 from "@lucide/svelte/icons/trash";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import { invoke } from "@tauri-apps/api/core";
+  import { exportCalendarFile } from "$lib/api/calendar-export";
   import { getCalendars } from "$lib/stores/calendars.svelte";
   import { getCalendar } from "$lib/stores/calendar.svelte";
   import type { Calendar } from "$lib/calendar/types";
@@ -106,12 +106,12 @@
 
   async function handleExport(calendar: Calendar) {
     try {
-      const ics = await calendarStore.exportCalendarAsIcs(calendar);
-      const displayName = calendarDisplayName(calendar);
-      const saved = await invoke<boolean>("vault_pick_and_write_ics_export", {
-        defaultName: `${displayName.replace(/[^\w.-]+/g, "_")}.ics`,
-        contents: ics,
-      });
+      const { saved, mixedMethods } = await exportCalendarFile(calendar.id, calendarDisplayName(calendar));
+      if (mixedMethods) {
+        console.warn(
+          "iCalendar export used METHOD:PUBLISH because this calendar contains mixed preserved METHOD values.",
+        );
+      }
       if (saved) flashToast(t("settings.calendars.exportedToFile"));
     } catch (err) {
       console.error("ics export failed", err);

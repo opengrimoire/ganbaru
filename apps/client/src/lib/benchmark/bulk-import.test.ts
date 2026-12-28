@@ -2,9 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { CalendarEvent } from "$lib/calendar/types";
-import type { IcsPreservationPayload } from "$lib/calendar/ics/types";
-import { parseIcs } from "$lib/calendar/ics/parser";
-import { buildBulkImportPayload, type CalendarBulkImportPayload } from "./bulk-import";
+import { buildBulkImportPayload } from "./bulk-import";
 
 const NOW = "2026-04-29 10:00:00";
 const ZONE = "UTC";
@@ -13,7 +11,7 @@ const CALENDAR_ID = "cal-1";
 function makeEvent(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
   return {
     id: "ignored",
-    title: "Imported event",
+    title: "Benchmark event",
     start: "2026-05-01 10:00",
     end: "2026-05-01 11:00",
     timezone: ZONE,
@@ -207,7 +205,7 @@ describe("buildBulkImportPayload", () => {
     expect(event.overrides[0].endTime).toBe("2026-05-01T13:00:00Z");
   });
 
-  it("stores imported UTC events from the parser display zone without applying the event timezone twice", () => {
+  it("stores imported UTC events from the display zone without applying the event timezone twice", () => {
     const payload = buildBulkImportPayload(
       [
         makeEvent({
@@ -228,7 +226,7 @@ describe("buildBulkImportPayload", () => {
     expect(payload.events[0].timezone).toBe("UTC");
   });
 
-  it("stores imported override wall clocks from the parser display zone", () => {
+  it("stores imported override wall clocks from the display zone", () => {
     const payload = buildBulkImportPayload(
       [
         makeEvent({
@@ -304,66 +302,6 @@ describe("buildBulkImportPayload", () => {
     expect(event.extendedProperties).toBeNull();
   });
 
-  describe("clamps an out of range SEQUENCE", () => {
-    function icsWithSequence(sequence: string): string {
-      return [
-        "BEGIN:VCALENDAR",
-        "VERSION:2.0",
-        "PRODID:-//Test//EN",
-        "BEGIN:VEVENT",
-        "UID:sequence@example.com",
-        "DTSTAMP:20260501T100000Z",
-        "DTSTART:20260501T100000Z",
-        "DTEND:20260501T110000Z",
-        "SUMMARY:Sequence",
-        `SEQUENCE:${sequence}`,
-        "END:VEVENT",
-        "END:VCALENDAR",
-      ].join("\r\n");
-    }
-
-    function payloadSequences(sequence: string): { event: number; component: number | null } {
-      const parsed = parseIcs(icsWithSequence(sequence), CALENDAR_ID);
-      const payload = buildBulkImportPayload(
-        parsed.events,
-        CALENDAR_ID,
-        NOW,
-        ZONE,
-        deterministicIds(),
-        parsed.preservation ?? null,
-      );
-      // The command receives JSON, so this reads what serialization delivers.
-      const delivered: CalendarBulkImportPayload = JSON.parse(JSON.stringify(payload));
-      const component = delivered.preservation?.objects[0].components.find(
-        (candidate) => candidate.componentType === "vevent",
-      );
-      return { event: delivered.events[0].sequence, component: component?.sequence ?? null };
-    }
-
-    it.each([
-      ["an exported stored maximum", "9223372036854776000"],
-      ["a value past 64 bits", "99999999999999999999999"],
-    ])("keeps %s inside the importer's integer range", (_label, sequence) => {
-      expect(payloadSequences(sequence)).toEqual({
-        event: Number.MAX_SAFE_INTEGER,
-        component: Number.MAX_SAFE_INTEGER,
-      });
-    });
-
-    it("delivers a value too long for a finite number", () => {
-      const sequence = payloadSequences("9".repeat(400));
-      expect(sequence.event).toBe(Number.MAX_SAFE_INTEGER);
-    });
-
-    it("raises a negative value to zero", () => {
-      expect(payloadSequences("-99999999999999999999999")).toEqual({ event: 0, component: 0 });
-    });
-
-    it("keeps a value already in range", () => {
-      expect(payloadSequences("7")).toEqual({ event: 7, component: 7 });
-    });
-  });
-
   it("sanitizes imported event and override descriptions before persistence", () => {
     const payload = buildBulkImportPayload(
       [
@@ -389,218 +327,5 @@ describe("buildBulkImportPayload", () => {
     const event = payload.events[0];
     expect(event.description).toBe("<p>Safe <strong>text</strong></p>");
     expect(event.overrides[0].description).toBe("<u>Override</u>");
-  });
-
-  it("adds structured iCalendar preservation data to the import payload", () => {
-    const preservation: IcsPreservationPayload = {
-      sourceFingerprint: "abc123",
-      objects: [
-        {
-          prodid: "fixture",
-          version: "2.0",
-          method: "PUBLISH",
-          calendarScale: "GREGORIAN",
-          rawJcal: ["vcalendar", [], []],
-          diagnostics: ["kept unsupported component"],
-          components: [
-            {
-              componentType: "vtodo",
-              uid: "todo@example.com",
-              rawJcal: ["vtodo", [["uid", {}, "text", "todo@example.com"]], []],
-              preservationStatus: "unsupported",
-              projectionWarnings: [],
-              components: [],
-            },
-          ],
-        },
-      ],
-    };
-
-    const payload = buildBulkImportPayload(
-      [],
-      CALENDAR_ID,
-      NOW,
-      ZONE,
-      deterministicIds(),
-      preservation,
-      "tasks.ics",
-      "import-file",
-    );
-
-    expect(payload.preservation?.sourceName).toBe("tasks.ics");
-    expect(payload.preservation?.sourceFingerprint).toBe("abc123");
-    expect(payload.preservation?.objects[0]).toMatchObject({
-      id: "new-1",
-      prodid: "fixture",
-      version: "2.0",
-      method: "PUBLISH",
-      calendarScale: "GREGORIAN",
-    });
-    expect(payload.preservation?.objects[0].components[0]).toMatchObject({
-      id: "new-2",
-      componentType: "vtodo",
-      uid: "todo@example.com",
-      preservationStatus: "unsupported",
-    });
-    expect(payload.preservation?.objects[0].components[0].rawJcal).toContain("vtodo");
-  });
-
-  it("links projected rows to preserved iCalendar components", () => {
-    const preservation: IcsPreservationPayload = {
-      sourceFingerprint: "abc123",
-      objects: [
-        {
-          rawJcal: ["vcalendar", [], []],
-          diagnostics: [],
-          components: [
-            {
-              componentType: "vevent",
-              uid: "uid-1@example.com",
-              rawJcal: [
-                "vevent",
-                [
-                  ["uid", {}, "text", "uid-1@example.com"],
-                  ["attendee", {}, "cal-address", "mailto:user@example.com"],
-                ],
-                [
-                  [
-                    "valarm",
-                    [
-                      ["action", {}, "text", "DISPLAY"],
-                      ["trigger", {}, "duration", "-PT15M"],
-                    ],
-                    [],
-                  ],
-                ],
-              ],
-              preservationStatus: "partial",
-              projectionWarnings: [],
-              components: [
-                {
-                  componentType: "valarm",
-                  rawJcal: [
-                    "valarm",
-                    [
-                      ["action", {}, "text", "DISPLAY"],
-                      ["trigger", {}, "duration", "-PT15M"],
-                    ],
-                    [],
-                  ],
-                  preservationStatus: "partial",
-                  projectionWarnings: [],
-                  components: [],
-                },
-              ],
-            },
-            {
-              componentType: "vevent",
-              uid: "uid-1@example.com",
-              recurrenceId: "20260502T100000Z",
-              rawJcal: [
-                "vevent",
-                [
-                  ["uid", {}, "text", "uid-1@example.com"],
-                  ["recurrence-id", {}, "date-time", "20260502T100000Z"],
-                ],
-                [],
-              ],
-              preservationStatus: "partial",
-              projectionWarnings: [],
-              components: [],
-            },
-          ],
-        },
-      ],
-    };
-
-    const payload = buildBulkImportPayload(
-      [
-        makeEvent({
-          attendees: [
-            {
-              id: "att-1",
-              email: "user@example.com",
-              role: "req-participant",
-              status: "needs-action",
-              rsvp: false,
-            },
-          ],
-          alarms: [
-            {
-              id: "alarm-1",
-              action: "display",
-              triggerType: "relative",
-              triggerValue: "-PT15M",
-            },
-          ],
-          overrides: [
-            {
-              id: "override-1",
-              parentEventId: "ignored",
-              recurrenceId: "2026-05-02T10:00:00Z",
-            },
-          ],
-        }),
-      ],
-      CALENDAR_ID,
-      NOW,
-      ZONE,
-      deterministicIds(),
-      preservation,
-      "meeting.ics",
-      "import-file",
-    );
-
-    const event = payload.events[0];
-    expect(event.icalendarComponentId).toBe("new-2");
-    expect(event.attendees[0].icalendarComponentId).toBe("new-2");
-    expect(event.attendees[0].icalendarPropertyIndex).toBe(1);
-    expect(event.alarms[0].icalendarComponentId).toBe("new-3");
-    expect(event.overrides[0].icalendarComponentId).toBe("new-4");
-  });
-
-  it("links duplicate master events to the highest sequence preserved component", () => {
-    const preservation: IcsPreservationPayload = {
-      sourceFingerprint: "abc123",
-      objects: [
-        {
-          rawJcal: ["vcalendar", [], []],
-          diagnostics: [],
-          components: [
-            {
-              componentType: "vevent",
-              uid: "duplicate@example.com",
-              sequence: 0,
-              rawJcal: ["vevent", [["uid", {}, "text", "duplicate@example.com"]], []],
-              preservationStatus: "partial",
-              projectionWarnings: [],
-              components: [],
-            },
-            {
-              componentType: "vevent",
-              uid: "duplicate@example.com",
-              sequence: 1,
-              rawJcal: ["vevent", [["uid", {}, "text", "duplicate@example.com"]], []],
-              preservationStatus: "partial",
-              projectionWarnings: [],
-              components: [],
-            },
-          ],
-        },
-      ],
-    };
-
-    const payload = buildBulkImportPayload(
-      [makeEvent({ sourceUid: "duplicate@example.com" })],
-      CALENDAR_ID,
-      NOW,
-      ZONE,
-      deterministicIds(),
-      preservation,
-      "duplicate.ics",
-      "import-file",
-    );
-
-    expect(payload.events[0].icalendarComponentId).toBe("new-3");
   });
 });

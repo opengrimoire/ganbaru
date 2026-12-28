@@ -282,6 +282,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(crate::collaboration::CollaborationPass::default())
         .manage(notes::notion_api_import::NotionApiImportCancellations::default())
         .manage(ganbaru_navigation::NavigationSessions::default())
+        .manage(calendar::import::PickedIcsFiles::default())
         .manage(sound_effects::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
         .manage(music::player::MediaPlayerState::default())
@@ -750,7 +751,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_read_config,
             vault::vault_patch_config,
             vault::vault_pick_and_read_ics_import,
-            vault::vault_pick_and_write_ics_export,
             vault::vault_pick_and_read_theme_json,
             vault::vault_pick_and_write_theme_json,
             vault::vault_pick_and_write_recovery_kit,
@@ -768,11 +768,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             calendar::reads::calendar_load_native_notification_window,
             calendar::reads::calendar_load_panel_event,
             calendar::reads::calendar_load_full_event,
-            calendar::reads::calendar_load_export_snapshot,
+            calendar::export::calendar_export_ics,
             calendar::events::preview::calendar_preview_edit,
             calendar::events::commit::calendar_commit_edit,
             pomodoro::native_runtime::calendar_edit::calendar_dismiss_delete_undo,
             calendar::import::calendar_bulk_import,
+            calendar::import::calendar_import_picked_ics,
             calendar::calendars::calendar_list_calendars,
             calendar::calendars::calendar_find_imported_calendar,
             calendar::calendars::calendar_count_events,

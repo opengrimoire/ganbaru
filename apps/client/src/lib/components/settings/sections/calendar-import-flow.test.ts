@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { idleAsyncResource, type AsyncResource } from "$lib/utils/async-resource";
+import type { PickedCalendarFile } from "$lib/api/calendar-import";
 import {
   EMPTY_CALENDAR_IMPORT_TOTALS,
   isCalendarImportBusy,
   refreshCalendarEventCounts,
   runCalendarImport,
   type CalendarEventCounts,
-  type CalendarImportEntry,
   type CalendarImportPhase,
 } from "./calendar-import-flow";
 
@@ -19,10 +19,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const entries: CalendarImportEntry[] = [
-  { name: "work.ics", contents: "A" },
-  { name: "home.ics", contents: "B" },
-];
+const entries: PickedCalendarFile[] = [{ name: "work.ics" }, { name: "home.ics" }];
 
 function entryResult(added: number, warnings: string[] = []) {
   return { ...EMPTY_CALENDAR_IMPORT_TOTALS, added, calendars: 1, warnings };
@@ -42,16 +39,11 @@ describe("runCalendarImport", () => {
 
   it("names each entry in flight and folds every entry into the done totals", async () => {
     const phases: CalendarImportPhase[] = [];
-    const kinds: string[] = [];
     const outcome = await runCalendarImport({
       pick: async () => entries,
-      importEntry: async (entry, kind) => {
-        kinds.push(kind);
-        return entryResult(entry.name === "work.ics" ? 2 : 3, [`${entry.name} warning`]);
-      },
+      importEntry: async (position) => entryResult(position + 2, [`${entries[position].name} warning`]),
       onPhase: (phase) => phases.push(phase),
     });
-    expect(kinds).toEqual(["import-zip-entry", "import-zip-entry"]);
     expect(phases.filter((phase) => phase.phase === "importing")).toMatchObject([
       { index: 1, total: 2, label: "work.ics" },
       { index: 2, total: 2, label: "home.ics" },
@@ -63,25 +55,12 @@ describe("runCalendarImport", () => {
     });
   });
 
-  it("imports a single picked file as a file rather than a zip entry", async () => {
-    const kinds: string[] = [];
-    await runCalendarImport({
-      pick: async () => [entries[0]],
-      importEntry: async (_entry, kind) => {
-        kinds.push(kind);
-        return entryResult(1);
-      },
-      onPhase: () => {},
-    });
-    expect(kinds).toEqual(["import-file"]);
-  });
-
   it("keeps the totals of entries committed before a later entry fails", async () => {
     const failure = new Error("parse failed");
     const outcome = await runCalendarImport({
       pick: async () => entries,
-      importEntry: async (entry) => {
-        if (entry.name === "home.ics") throw failure;
+      importEntry: async (position) => {
+        if (position === 1) throw failure;
         return entryResult(4);
       },
       onPhase: () => {},

@@ -1,4 +1,4 @@
-//! Consistent, bounded Calendar export reads. The frontend retains the iCalendar codec.
+//! Consistent, bounded Calendar export reads.
 
 use ganbaru_db::impl_sqlite_from_row;
 use std::collections::BTreeMap;
@@ -24,11 +24,11 @@ static EXPORT_GATE: WorkGate = WorkGate::new();
 
 #[derive(Serialize)]
 pub struct CalendarExportHeader {
-    id: String,
-    name: String,
-    color: String,
-    source: String,
-    source_url: Option<String>,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) color: String,
+    pub(crate) source: String,
+    pub(crate) source_url: Option<String>,
 }
 impl_sqlite_from_row!(CalendarExportHeader {
     id,
@@ -40,11 +40,11 @@ impl_sqlite_from_row!(CalendarExportHeader {
 
 #[derive(Serialize)]
 pub struct CalendarExportSnapshot {
-    calendar: CalendarExportHeader,
-    events: Vec<CalendarFullEventRows>,
-    timezones: Vec<Value>,
-    passthrough_components: Vec<Value>,
-    metadata: CalendarIcalendarExportMetadata,
+    pub(crate) calendar: CalendarExportHeader,
+    pub(crate) events: Vec<CalendarFullEventRows>,
+    pub(crate) timezones: Vec<Value>,
+    pub(crate) passthrough_components: Vec<Value>,
+    pub(crate) metadata: CalendarIcalendarExportMetadata,
 }
 
 /// Read one authorized SQLite snapshot, then assemble bounded preservation off the async runtime.

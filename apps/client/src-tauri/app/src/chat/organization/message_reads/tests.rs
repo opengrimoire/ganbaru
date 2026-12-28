@@ -503,7 +503,7 @@ async fn the_seeded_vault_reads_every_page_as_its_messages_alone() {
     let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
         .await
         .unwrap();
-    let pool = crate::db::vault_pools()
+    let pool = crate::runtime::vault_pools()
         .connect_path(&seeded.path)
         .await
         .unwrap();

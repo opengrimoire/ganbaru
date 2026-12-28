@@ -181,7 +181,7 @@ async fn the_seeded_vault_lists_the_members_of_each_conversation() {
     let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
         .await
         .unwrap();
-    let pool = crate::db::vault_pools()
+    let pool = crate::runtime::vault_pools()
         .connect_path(&seeded.path)
         .await
         .unwrap();

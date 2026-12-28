@@ -877,7 +877,7 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
             names::SEEDED_DEVICE_ID,
         )
         .expect("activate seeded vault");
-        let registry = crate::db::vault_pools();
+        let registry = crate::runtime::vault_pools();
         let pool = registry
             .connect_path(&database)
             .await

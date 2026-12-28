@@ -790,7 +790,7 @@ fn hot_queries_scan_growing_tables_only_where_registered() {
     block_on(async {
         let options = SeedOptions::standalone(SeedProfile::Tiny);
         let seeded = done("seed the tiny vault", seeded_database(options).await);
-        let registry = crate::db::vault_pools();
+        let registry = crate::runtime::vault_pools();
         let pool = done(
             "open the seeded vault",
             registry.connect_path(&seeded.path).await,

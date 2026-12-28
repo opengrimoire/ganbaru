@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
-pub(super) fn unique_path(suffix: &str) -> PathBuf {
+pub(crate) fn unique_path(suffix: &str) -> PathBuf {
     // Salt paths with process, time, and sequence values so filesystem
     // tests can share this helper without colliding.
     let nanos = SystemTime::now()

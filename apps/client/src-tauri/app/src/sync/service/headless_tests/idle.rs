@@ -76,7 +76,7 @@ impl PairedVault {
 
     /// The vault connection the phone's passes and its other background owners share.
     pub(crate) async fn pool(&self) -> SqlitePool {
-        crate::db::vault_pools()
+        crate::runtime::vault_pools()
             .connect_path(&self.phone.phone_database)
             .await
             .expect("open phone vault")
@@ -99,7 +99,7 @@ impl PairedVault {
 
     /// Closes the vaults of both devices.
     pub(crate) async fn close(self) {
-        crate::db::vault_pools()
+        crate::runtime::vault_pools()
             .close_path(&self.phone.phone_database)
             .await
             .expect("close phone vault");

@@ -287,7 +287,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation_guard::init())
-        .manage(db::vault_pools().clone())
+        .manage(super::vault_pools().clone())
         .manage(updates::PendingUpdate::default())
         .manage(vault::write_fence::VaultWriteFence::default())
         .manage(vault::preferences::PreferencesState::default())
@@ -1244,6 +1244,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 eprintln!("app config directory permissions are unchanged: {error}");
             }
             super::vault_participants::register(app.handle());
+            super::listen_for_preference_changes(app.handle());
             app.manage(chat::live_execution::RemoteApprovals::new(
                 app.handle().clone(),
             ));

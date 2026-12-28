@@ -175,8 +175,12 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
     let directory = TestDirectory::new("collaboration-flow");
     let config_dir = directory.path().to_path_buf();
     coordinator(&config_dir, &person_pkcs8, &alice).await;
-    let host =
-        HeadlessHost::open_with(&config_dir, &ProcessManagers::default()).expect("open the host");
+    let host = HeadlessHost::open_with(
+        &config_dir,
+        &ProcessManagers::default(),
+        crate::runtime::vault_pools(),
+    )
+    .expect("open the host");
     // A desktop that added a server alone seals without a LAN link.
     host.sync_files(VAULT_ID)
         .expect("sync files")
@@ -336,8 +340,12 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
     let directory = TestDirectory::new("collaboration-child-flow");
     let config_dir = directory.path().to_path_buf();
     coordinator(&config_dir, &person_pkcs8, &alice).await;
-    let host =
-        HeadlessHost::open_with(&config_dir, &ProcessManagers::default()).expect("open the host");
+    let host = HeadlessHost::open_with(
+        &config_dir,
+        &ProcessManagers::default(),
+        crate::runtime::vault_pools(),
+    )
+    .expect("open the host");
     host.sync_files(VAULT_ID)
         .expect("sync files")
         .mark_server_sync()
@@ -863,8 +871,12 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
     let directory = TestDirectory::new("collaboration-project-adoption-flow");
     let config_dir = directory.path().to_path_buf();
     coordinator(&config_dir, &person_pkcs8, &alice).await;
-    let host =
-        HeadlessHost::open_with(&config_dir, &ProcessManagers::default()).expect("open the host");
+    let host = HeadlessHost::open_with(
+        &config_dir,
+        &ProcessManagers::default(),
+        crate::runtime::vault_pools(),
+    )
+    .expect("open the host");
     host.sync_files(VAULT_ID)
         .expect("sync files")
         .mark_server_sync()

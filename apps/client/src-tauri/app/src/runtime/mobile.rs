@@ -1,8 +1,8 @@
 //! Mobile Tauri composition with app-private persistence and portable commands.
 
 use crate::{
-    calendar, chat, contacts, db, music, navigation, notes, notifications, pomodoro,
-    profile_images, projects, quick_notes, themes, vault,
+    calendar, chat, contacts, music, navigation, notes, notifications, pomodoro, profile_images,
+    projects, quick_notes, themes, vault,
 };
 
 /// Run the mobile application without desktop-only processes or lifecycle hooks.
@@ -25,7 +25,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init());
     let app = builder
-        .manage(db::vault_pools().clone())
+        .manage(super::vault_pools().clone())
         .manage(
             vault::process_managers::process_managers()
                 .write_fence()
@@ -728,6 +728,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         ])
         .setup(|app| {
             super::vault_participants::register(app.handle());
+            super::listen_for_preference_changes(app.handle());
             crate::sync::lan::initialize(app.handle());
             #[cfg(target_os = "android")]
             vault::backup::recover_interrupted_restore_for_app(app.handle())?;

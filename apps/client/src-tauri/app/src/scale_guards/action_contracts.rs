@@ -329,7 +329,7 @@ async fn run_actions(profile: SeedProfile, actions: &[ActionSpec]) -> RunReport 
             names::SEEDED_DEVICE_ID,
         ),
     );
-    let registry = crate::db::vault_pools();
+    let registry = crate::runtime::vault_pools();
     let pool = done("open the vault", registry.connect_path(&database).await);
     let clock = Clock::at(options);
     let mut connection = done("acquire", pool.acquire().await);

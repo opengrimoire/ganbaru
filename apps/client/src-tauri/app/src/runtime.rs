@@ -9,12 +9,55 @@ mod mobile;
 
 mod vault_participants;
 
+use crate::db::DatabaseState;
+use tauri::AppHandle;
+
 #[cfg(target_os = "linux")]
 pub(crate) use desktop::relaunch_target_path;
 #[cfg(desktop)]
 pub use desktop::run;
 #[cfg(mobile)]
 pub use mobile::run;
+
+/// Native Focus caches its presentation preferences and calendar plan.
+fn listen_for_preference_changes(app: &AppHandle) {
+    let listener = app.clone();
+    crate::vault::preferences::on_change(app, move |effects| {
+        if effects.focus {
+            crate::pomodoro::invalidate_calendar(&listener);
+        }
+    });
+}
+
+/// The process pool registry, ready to open vaults. Every process entry, with or without a
+/// window, takes the registry from here before it opens a vault.
+pub(crate) fn vault_pools() -> &'static DatabaseState {
+    crate::db::settle_opened_vaults_with(std::sync::Arc::new(|pool| {
+        Box::pin(async move { settle_music_refreshes(&pool).await })
+    }));
+    crate::db::vault_pools()
+}
+
+/// Settles Music refreshes a previous process left queued or running. Local refreshes run
+/// only on desktop.
+#[cfg(desktop)]
+async fn settle_music_refreshes(pool: &sqlx::SqlitePool) -> Result<(), String> {
+    let settled_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| format!("read the clock to settle music refreshes: {error}"))?
+        .as_millis();
+    let settled_at = i64::try_from(settled_at)
+        .map_err(|error| format!("read the clock to settle music refreshes: {error}"))?;
+    ganbaru_music_library::local_refresh::settle_interrupted(pool, settled_at)
+        .await
+        .map_err(|error| format!("settle interrupted music refreshes: {error}"))
+}
+
+/// Local Music refreshes do not run on mobile, so there is nothing to settle.
+#[cfg(mobile)]
+async fn settle_music_refreshes(_pool: &sqlx::SqlitePool) -> Result<(), String> {
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests;

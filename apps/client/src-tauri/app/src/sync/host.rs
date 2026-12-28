@@ -754,19 +754,24 @@ impl HeadlessHost {
         Self::open_with(
             config_dir,
             crate::vault::process_managers::process_managers(),
+            crate::db::vault_pools(),
         )
     }
 
     /// Opens a host on `managers`, loading pairing state from `config_dir` as app startup does
     /// unless the process already loaded it. The host reads only the app config directory and
-    /// the active vault it points at.
-    pub(crate) fn open_with(config_dir: &Path, managers: &ProcessManagers) -> Result<Self, String> {
+    /// the active vault it points at, through `pools`.
+    pub(crate) fn open_with(
+        config_dir: &Path,
+        managers: &ProcessManagers,
+        pools: &DatabaseState,
+    ) -> Result<Self, String> {
         managers.load_pairing(config_dir)?;
         Ok(Self(Arc::new(HeadlessParts {
             config_dir: config_dir.to_path_buf(),
             pairing: managers.pairing().clone(),
             write_fence: managers.write_fence().clone(),
-            pools: crate::db::vault_pools().clone(),
+            pools: pools.clone(),
             key_protection: managers.key_protection(),
             hooks: Box::new(vault_hooks),
         })))

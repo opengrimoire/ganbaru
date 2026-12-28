@@ -48,8 +48,12 @@ impl Anchor {
         let directory = TestDirectory::new(name);
         let config_dir = directory.path().to_path_buf();
         coordinator(&config_dir, &person_pkcs8, &alice).await;
-        let host = HeadlessHost::open_with(&config_dir, &ProcessManagers::default())
-            .expect("open the host");
+        let host = HeadlessHost::open_with(
+            &config_dir,
+            &ProcessManagers::default(),
+            crate::runtime::vault_pools(),
+        )
+        .expect("open the host");
         host.sync_files(VAULT_ID)
             .expect("sync files")
             .mark_server_sync()

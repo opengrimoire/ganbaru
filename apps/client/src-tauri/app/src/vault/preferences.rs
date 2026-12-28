@@ -32,7 +32,7 @@ use serde_json::{Map, Value};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use tauri::{AppHandle, Manager, Runtime};
 use view::PortableRow;
 
@@ -76,6 +76,8 @@ pub(crate) struct PreferencesState {
     generation: AtomicU64,
     /// Serializes loads and patch batches.
     load: tauri::async_runtime::Mutex<()>,
+    /// Told what each change affects. Composition sets it once during setup.
+    listener: OnceLock<Box<dyn Fn(PreferenceEffects) + Send + Sync>>,
 }
 
 struct CachedView {
@@ -514,8 +516,24 @@ pub(crate) fn effects_for<'a>(paths: impl IntoIterator<Item = &'a str>) -> Prefe
 /// Tells the native owners that cache a preference about changed paths.
 pub(crate) fn run_preference_effects<R: Runtime>(app: &AppHandle<R>, paths: &[String]) {
     let effects = effects_for(paths.iter().map(String::as_str));
-    if effects.focus {
-        crate::pomodoro::invalidate_calendar(app);
+    if effects == PreferenceEffects::default() {
+        return;
+    }
+    if let Some(listener) = app
+        .try_state::<PreferencesState>()
+        .and_then(|state| state.inner().listener.get())
+    {
+        listener(effects);
+    }
+}
+
+/// Sets what learns about preference changes that affect a native owner. The first call wins.
+pub(crate) fn on_change<R: Runtime>(
+    app: &AppHandle<R>,
+    listener: impl Fn(PreferenceEffects) + Send + Sync + 'static,
+) {
+    if let Some(state) = app.try_state::<PreferencesState>() {
+        let _ = state.listener.set(Box::new(listener));
     }
 }
 

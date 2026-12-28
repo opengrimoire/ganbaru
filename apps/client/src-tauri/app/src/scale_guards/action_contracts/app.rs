@@ -58,7 +58,11 @@ impl SyncPasses {
         Self {
             host: done(
                 "open the sync host",
-                HeadlessHost::open_with(config_dir, &ProcessManagers::default()),
+                HeadlessHost::open_with(
+                    config_dir,
+                    &ProcessManagers::default(),
+                    crate::runtime::vault_pools(),
+                ),
             ),
             passes: ServicePasses::new(&runtime),
             runtime,
@@ -148,7 +152,7 @@ pub(super) async fn sync_status(run: &mut Run) -> u64 {
 /// so the open counts toward the time only.
 pub(super) async fn vault_open(run: &mut Run) -> u64 {
     run.service = None;
-    let registry = crate::db::vault_pools();
+    let registry = crate::runtime::vault_pools();
     done("close the vault", registry.close_path(&run.database).await);
     run.pool = run
         .calls

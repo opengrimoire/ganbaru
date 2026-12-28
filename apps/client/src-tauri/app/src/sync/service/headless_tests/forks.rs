@@ -95,7 +95,12 @@ pub(super) async fn enrolled_phone_counting(
 }
 
 pub(super) fn open_host(config_dir: &Path) -> HeadlessHost {
-    HeadlessHost::open_with(config_dir, &ProcessManagers::default()).expect("open headless host")
+    HeadlessHost::open_with(
+        config_dir,
+        &ProcessManagers::default(),
+        crate::runtime::vault_pools(),
+    )
+    .expect("open headless host")
 }
 
 async fn run_pass(config_dir: &Path, label: &str) -> HeadlessPass {

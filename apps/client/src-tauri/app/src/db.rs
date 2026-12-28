@@ -9,6 +9,7 @@ use resolved_vault::ActiveVault;
 pub(crate) mod resolved_vault;
 
 pub use ganbaru_db::DatabasePoolRegistry as DatabaseState;
+use ganbaru_db::MigratedHook;
 
 /// File name of the isolated benchmark database in the app config directory.
 pub(crate) const BENCHMARK_SQLITE_FILE: &str = "benchmark.sqlite";
@@ -22,12 +23,16 @@ static VAULT_COMMITS: LazyLock<Arc<Notify>> = LazyLock::new(Arc::default);
 
 /// The pool registry of this process, which the Tauri app manages and a headless sync pass
 /// shares, so the process never holds two pools on one vault database.
-static VAULT_POOLS: LazyLock<DatabaseState> = LazyLock::new(|| {
+static VAULT_POOLS: LazyLock<DatabaseState> = LazyLock::new(process_registry);
+
+/// A registry that signals commits, keeps a copy before an upgrade, and refuses every writable
+/// open until [`settle_opened_vaults_with`] supplies the settling work.
+fn process_registry() -> DatabaseState {
     let registry = DatabaseState::default();
     registry.set_connection_hook(Some(ganbaru_sync_replica::access::vault_connection_hook(
         vault_commits().clone(),
     )));
-    registry.set_migrated_hook(Some(Arc::new(|pool| Box::pin(settle_migrated_vault(pool)))));
+    registry.set_migrated_hook(Some(Arc::new(|_| Box::pin(refuse_unregistered_open()))));
     registry.set_pending_migrations_hook(Some(Arc::new(|pool, path| {
         Box::pin(vault::database_rollback::keep_before_upgrade(
             pool,
@@ -36,37 +41,20 @@ static VAULT_POOLS: LazyLock<DatabaseState> = LazyLock::new(|| {
         ))
     })));
     registry
-});
-
-/// Settles Music refreshes a previous process left queued or running, before this process can
-/// start one.
-async fn settle_migrated_vault(pool: sqlx::SqlitePool) -> Result<(), String> {
-    settle_music_refreshes(&pool).await
 }
 
-/// Settles Music refreshes a previous process left queued or running. Local refreshes run
-/// only on desktop.
-#[cfg(desktop)]
-async fn settle_music_refreshes(pool: &sqlx::SqlitePool) -> Result<(), String> {
-    let settled_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| format!("read the clock to settle music refreshes: {error}"))?
-        .as_millis();
-    let settled_at = i64::try_from(settled_at)
-        .map_err(|error| format!("read the clock to settle music refreshes: {error}"))?;
-    ganbaru_music_library::local_refresh::settle_interrupted(pool, settled_at)
-        .await
-        .map_err(|error| format!("settle interrupted music refreshes: {error}"))
+async fn refuse_unregistered_open() -> Result<(), String> {
+    Err("the vault opened before startup registered its settling work".to_string())
 }
 
-/// Local Music refreshes do not run on mobile, so there is nothing to settle.
-#[cfg(mobile)]
-async fn settle_music_refreshes(_pool: &sqlx::SqlitePool) -> Result<(), String> {
-    Ok(())
+/// Registers the work that settles what a previous process left behind in a vault. It runs on
+/// each writable open, after migrations and before the first writer. Composition calls it before
+/// the first pool opens.
+pub(crate) fn settle_opened_vaults_with(settle: MigratedHook) {
+    VAULT_POOLS.set_migrated_hook(Some(settle));
 }
 
-/// The process pool registry. Its connection hook, which signals commits, and its
-/// post-migration refresh settling are in place before the first pool opens.
+/// The process pool registry. A writable open fails until [`settle_opened_vaults_with`] ran.
 pub(crate) fn vault_pools() -> &'static DatabaseState {
     &VAULT_POOLS
 }
@@ -375,7 +363,22 @@ mod tests {
     use super::{
         ALLOWED_SQLITE_FILES, DatabaseTarget, admit_database_target, select_database_target_in,
     };
-    use std::sync::OnceLock;
+    use std::sync::{Arc, OnceLock};
+
+    #[tokio::test]
+    async fn a_vault_never_opens_before_its_settling_work_is_registered() {
+        let folder = crate::vault::tests::unique_path("pools");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(super::vault::APP_SQLITE_FILE);
+        let registry = super::process_registry();
+        let error = registry.connect_path(&path).await.unwrap_err();
+        assert!(error.contains("before startup registered"), "{error}");
+
+        registry.set_migrated_hook(Some(Arc::new(|_| Box::pin(std::future::ready(Ok(()))))));
+        registry.connect_path(&path).await.unwrap();
+        registry.close_all().await.unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn commands_reach_only_the_selected_database() {

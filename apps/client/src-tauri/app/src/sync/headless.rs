@@ -521,6 +521,7 @@ pub extern "system" fn native_sync_run_pass<'local>(
     records: jni::objects::JString<'local>,
 ) -> jni::sys::jstring {
     let result = catch_unwind(AssertUnwindSafe(|| {
+        crate::runtime::vault_pools();
         let config_dir = read_java_text(&mut env, &config_dir, MAX_CONFIG_DIR_BYTES);
         let records = read_java_text(&mut env, &records, MAX_RECORDS_BYTES);
         let json = run_pass_json(

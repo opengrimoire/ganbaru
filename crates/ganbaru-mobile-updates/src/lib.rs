@@ -15,7 +15,7 @@ mod openpgp;
 mod release;
 mod version;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use checksums::{ChecksumError, ChecksumManifest, to_hex};
 pub use error::{UpdateError, UpdateErrorCode};
@@ -59,6 +59,20 @@ pub enum UpdateEvent {
     Verifying,
     /// Android is installing, or waiting for the person to confirm.
     Installing,
+}
+
+/// The system notification that offers a newer version, in the person's language.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateNotice {
+    /// The offered version. Each version is posted once.
+    pub version: String,
+    pub title: String,
+    pub body: String,
+    /// The name of its notification channel in Android's settings.
+    pub channel_name: String,
+    /// The description of its notification channel in Android's settings.
+    pub channel_description: String,
 }
 
 /// How an update that did not fail ended.

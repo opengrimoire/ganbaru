@@ -343,6 +343,10 @@
   const keyboardOverShell = $derived(searchShown || searchKeyboardLeaving);
   /** Any other keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
   const bottomNavigationVisible = $derived(keyboardOverShell || !viewport.bottomChromeCovered);
+  /** Whether an update offer above the bar covers nothing: only a section shows, and it is not Chat with its message box there. */
+  const updateOfferFits = $derived(
+    !sectionCovered && bottomNavigationVisible && !searchShown && !projectSetupShown && (showsCalendar || workspaceSurface !== "chat"),
+  );
   const barDestination = $derived<MobileBarDestination>(page ?? section);
   /** A page's frame: the visible area between the status bar and the bottom bar. */
   const PAGE_FRAME_STYLE = "background-color: var(--cal-bg); left: var(--visual-viewport-offset-left); top: calc(var(--visual-viewport-offset-top) + var(--safe-area-top)); width: var(--visual-viewport-width); height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-bottom-chrome-h)); padding: 0 var(--safe-area-right) 0 var(--safe-area-left);";
@@ -1515,6 +1519,10 @@
     {#await import("$lib/components/sync/SyncHealthToastHost.svelte") then module}
       {@const SyncHealthToastHost = module.default}
       <SyncHealthToastHost />
+    {/await}
+    {#await import("$lib/components/mobile/MobileUpdatePrompt.svelte") then module}
+      {@const MobileUpdatePrompt = module.default}
+      <MobileUpdatePrompt offerFits={updateOfferFits} settingsOpen={page === "settings"} inert={suspendDecisionOpen} />
     {/await}
   {/if}
   {#if notesHeldEditNotice.current}

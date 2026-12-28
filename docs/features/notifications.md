@@ -74,4 +74,4 @@ On Android, Chat mentions, direct messages, and Notes person mentions post a sys
 - They disappear when their row is read on any device.
 - Opening one shows the notifications list.
 
-The other kinds have no system notification on Android.
+A newer version of the directly installed release APK posts one silent notification, which a newer version replaces. The other kinds have no system notification on Android.

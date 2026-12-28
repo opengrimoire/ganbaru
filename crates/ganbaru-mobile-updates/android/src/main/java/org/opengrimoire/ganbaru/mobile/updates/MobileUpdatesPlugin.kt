@@ -55,6 +55,8 @@ private const val FILE_PROVIDER_SUFFIX = ".updates.fileprovider"
 private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 /** Delay after the confirmation closes before an unanswered, vanished session counts as cancelled. */
 private const val CANCEL_CHECK_DELAY_MS = 1_500L
+/** Tells the page that a tap on the update notification waits to be taken. */
+private const val NOTICE_TAPPED_EVENT = "ganbaru:update-notice-tapped"
 private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
 
 /** Rejection codes; the Rust bridge maps them to update error codes. */
@@ -113,13 +115,43 @@ class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val installRunning = AtomicBoolean(false)
   @Volatile private var pendingInstall: PendingInstall? = null
+  private var webView: WebView? = null
+  private val noticeTapped = AtomicBoolean(false)
 
   private fun updateDirectory(): File = File(activity.cacheDir, UPDATE_DIRECTORY)
 
   override fun load(webView: WebView) {
     super.load(webView)
+    this.webView = webView
+    noticeTapped.set(UpdateNotice.takeTap(activity.intent))
+    UpdateNotice.clearFromEarlierBuild(activity)
     // A successful update replaces the process before Rust can clean up, so leftovers go here.
     thread(name = "ganbaru-apk-update-cleanup") { updateDirectory().deleteRecursively() }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (!UpdateNotice.takeTap(intent)) return
+    noticeTapped.set(true)
+    // The page may still be starting; it also asks for a waiting tap when it is ready.
+    webView?.evaluateJavascript("window.dispatchEvent(new Event('$NOTICE_TAPPED_EVENT'))", null)
+  }
+
+  @Command
+  fun postNotice(invoke: Invoke) {
+    UpdateNotice.post(activity, invoke.parseArgs(UpdateNoticeArgs::class.java))
+    invoke.resolve()
+  }
+
+  @Command
+  fun clearNotice(invoke: Invoke) {
+    UpdateNotice.clear(activity)
+    invoke.resolve()
+  }
+
+  @Command
+  fun takeNoticeTap(invoke: Invoke) {
+    invoke.resolve(JSObject().apply { put("tapped", noticeTapped.getAndSet(false)) })
   }
 
   @Command
@@ -294,6 +326,7 @@ class MobileUpdatesPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("An install is already running", Codes.BUSY)
       return
     }
+    UpdateNotice.hide(activity)
     thread(name = "ganbaru-apk-update-install") {
       try {
         val apk = fileInsideUpdateDirectory(args.path)

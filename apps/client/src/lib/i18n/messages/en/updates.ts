@@ -12,6 +12,7 @@ export const updates = {
   openLinkFailed: "The release page could not be opened.",
   notChecked: "No update check has run in this window",
   promptAvailable: (version: string) => `There's an update available: ${version}`,
+  updateTo: (version: string) => `Update to ${version}`,
   downloaded: (bytes: string) => `${bytes} downloaded`,
   downloadedOfTotal: (downloaded: string, total: string) => `${downloaded} of ${total}`,
   restartConfirmTitle: "Update and restart?",

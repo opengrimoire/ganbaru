@@ -292,6 +292,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notifications::android::mobile_notification_open_settings,
             crate::mobile_updates::mobile_update_availability,
             crate::mobile_updates::mobile_update_install,
+            crate::mobile_updates::mobile_update_sync_notice,
+            crate::mobile_updates::mobile_update_take_notice_tap,
             calendar::reads::calendar_load_panel_event,
             calendar::reads::calendar_load_full_event,
             calendar::reads::calendar_load_export_snapshot,

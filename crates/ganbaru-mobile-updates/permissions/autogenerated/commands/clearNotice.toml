@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-clearNotice"
+description = "Enables the clearNotice command without any pre-configured scope."
+commands.allow = ["clearNotice"]
+
+[[permission]]
+identifier = "deny-clearNotice"
+description = "Denies the clearNotice command without any pre-configured scope."
+commands.deny = ["clearNotice"]

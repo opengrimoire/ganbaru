@@ -15,6 +15,7 @@ export const updates = {
   openLinkFailed: "No se pudo abrir la página de la versión.",
   notChecked: "No se ha revisado si hay actualizaciones en esta ventana",
   promptAvailable: (version: string) => `Hay una actualización disponible: ${version}`,
+  updateTo: (version: string) => `Actualizar a ${version}`,
   downloaded: (bytes: string) => `${bytes} descargados`,
   downloadedOfTotal: (downloaded: string, total: string) => `${downloaded} de ${total}`,
   restartConfirmTitle: "¿Actualizar y reiniciar?",

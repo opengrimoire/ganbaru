@@ -20,9 +20,9 @@ use url::Url;
 
 use crate::{
     InstallOutcome, MAX_APK_BYTES, MAX_CHECKSUM_MANIFEST_BYTES, MAX_CHECKSUM_SIGNATURE_BYTES,
-    UpdateError, UpdateErrorCode, UpdateEvent, build_release_repository, follow_redirect,
-    is_release_download_url, package_repository_key, release_assets, target_version, to_hex,
-    verified_apk_digest,
+    UpdateError, UpdateErrorCode, UpdateEvent, UpdateNotice, build_release_repository,
+    follow_redirect, is_release_download_url, package_repository_key, release_assets,
+    target_version, to_hex, verified_apk_digest,
 };
 
 const PLUGIN_IDENTIFIER: &str = "org.opengrimoire.ganbaru.mobile.updates";
@@ -60,6 +60,11 @@ struct StatusResponse {
 #[derive(Deserialize)]
 struct GrantResponse {
     granted: bool,
+}
+
+#[derive(Deserialize)]
+struct NoticeTapResponse {
+    tapped: bool,
 }
 
 #[derive(Deserialize)]
@@ -237,6 +242,35 @@ impl<R: Runtime> MobileUpdates<R> {
             eprintln!("APK update downloads were not removed: {error}");
         }
         result
+    }
+
+    /// Post the notification that offers `notice.version`, in place of the one for an older version.
+    ///
+    /// A version is posted once, so the notification does not return after the person removes it.
+    pub async fn post_notice(&self, notice: &UpdateNotice) -> Result<(), UpdateError> {
+        self.handle
+            .run_mobile_plugin_async::<serde::de::IgnoredAny>("postNotice", notice)
+            .await
+            .map(|_| ())
+            .map_err(|error| native_error(error, UpdateErrorCode::Unavailable))
+    }
+
+    /// Remove the notification, since this build is the newest one.
+    pub async fn clear_notice(&self) -> Result<(), UpdateError> {
+        self.handle
+            .run_mobile_plugin_async::<serde::de::IgnoredAny>("clearNotice", ())
+            .await
+            .map(|_| ())
+            .map_err(|error| native_error(error, UpdateErrorCode::Unavailable))
+    }
+
+    /// Whether a tap on the notification opened the app since the last call.
+    pub async fn take_notice_tap(&self) -> Result<bool, UpdateError> {
+        self.handle
+            .run_mobile_plugin_async::<NoticeTapResponse>("takeNoticeTap", ())
+            .await
+            .map(|response| response.tapped)
+            .map_err(|error| native_error(error, UpdateErrorCode::Unavailable))
     }
 
     async fn status(&self) -> Result<StatusResponse, UpdateError> {

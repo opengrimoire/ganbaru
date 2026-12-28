@@ -52,7 +52,7 @@ Reference-device checks cover the Android 10 shell, lifecycle, layout, navigatio
 
 The distribution source owns installation and updates. Android does not package the desktop self-updater.
 
-Direct GitHub installations check the latest published release through the GitHub API when the app starts, and then once a day while it is used. When a newer release exists, a release build of the direct APK offers Update. After the user confirms that the app closes for a moment, the app does these steps:
+Direct GitHub installations check the latest published release through the GitHub API when the app starts, and then once a day while it is used. When a newer release exists, a release build of the direct APK offers Update in a prompt above the bottom bar, in Notifications, in Settings > About, and in one silent system notification. A tap on the notification opens the app and asks to install. A newer version replaces the notification of an older one, and each version posts it once. After the user confirms that the app closes for a moment, the app does these steps:
 
 1. Ask for the install-unknown-apps access when it is missing.
 2. Download the exact versioned universal APK into the app-private cache.

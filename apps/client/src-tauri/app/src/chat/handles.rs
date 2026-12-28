@@ -1,7 +1,8 @@
 //! The Chat contexts of an app handle, for shell code that keeps one.
 
+use ganbaru_chat_services::context::AgentRuns;
 #[cfg(desktop)]
-use ganbaru_chat_services::context::{AgentRuns, ChatStore, Workspaces};
+use ganbaru_chat_services::context::{ChatStore, Workspaces};
 use tauri::{AppHandle, Manager, Runtime};
 
 /// The Chat rows of this app.

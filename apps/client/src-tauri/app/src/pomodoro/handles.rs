@@ -4,7 +4,9 @@
 #[cfg(desktop)]
 use ganbaru_focus_services::FocusNativeContext;
 use ganbaru_focus_services::FocusService;
-use ganbaru_pomodoro::{FocusErrorCode, FocusExecutionError, FocusPhaseReader};
+#[cfg(desktop)]
+use ganbaru_pomodoro::FocusPhaseReader;
+use ganbaru_pomodoro::{FocusErrorCode, FocusExecutionError};
 use tauri::{AppHandle, Runtime};
 
 /// The Focus owner of this app, or `None` where setup did not compose it.
